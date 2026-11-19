@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+:root {
+  --color-bg: #11101B;
+  --color-surface: #1D1A30;
+  --color-surface-raised: #25213D;
+  --color-border: #423963;
+  --color-primary: #9E79FF;
+  --color-primary-strong: #7B53E7;
+  --color-pink: #F2A6D8;
+  --color-mint: #79E0CC;
+  --color-warning: #F2D089;
+  --color-error: #EE7393;
+  --color-text: #F4F1FF;
+  --color-text-muted: #AEA6CB;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: "Segoe UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  margin: 0;
+}

@@ -1,0 +1,31 @@
+import { Routes, Route, Navigate } from "react-router-dom";
+import { AppShell } from "./components/AppShell";
+import { ProjectsPage } from "./pages/ProjectsPage";
+import { AssetsPage } from "./pages/AssetsPage";
+import { ClipsPage } from "./pages/ClipsPage";
+import { RendersPage } from "./pages/RendersPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { AnalysisPage } from "./pages/AnalysisPage";
+import { CandidatesPage } from "./pages/CandidatesPage";
+import { BatchesPage } from "./pages/BatchesPage";
+import { CompositionPage } from "./pages/CompositionPage";
+
+export function App() {
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/project/:projectId/assets" element={<AssetsPage />} />
+        <Route path="/project/:projectId/clips" element={<ClipsPage />} />
+        <Route path="/project/:projectId/renders" element={<RendersPage />} />
+        <Route path="/project/:projectId/analysis" element={<AnalysisPage />} />
+        <Route path="/project/:projectId/candidates" element={<CandidatesPage />} />
+        <Route path="/project/:projectId/batches" element={<BatchesPage />} />
+        <Route path="/project/:projectId/composition" element={<CompositionPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/" element={<Navigate to="/projects" replace />} />
+        <Route path="*" element={<Navigate to="/projects" replace />} />
+      </Route>
+    </Routes>
+  );
+}

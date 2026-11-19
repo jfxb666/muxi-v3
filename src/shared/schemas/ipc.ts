@@ -1,0 +1,43 @@
+import { z } from "zod";
+
+export type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
+export type IpcResponse = IpcResult;
+
+export const createProjectSchema = z.object({
+  name: z.string().min(1).max(200),
+  rootPath: z.string().min(1).max(1000),
+});
+
+export const renameProjectSchema = z.object({
+  projectId: z.string().uuid(),
+  newName: z.string().min(1).max(200),
+});
+
+export const projectIdSchema = z.object({ projectId: z.string().uuid() });
+export const assetIdSchema = z.object({ assetId: z.string().uuid() });
+export const clipIdSchema = z.object({ clipId: z.string().uuid() });
+export const jobIdSchema = z.object({ jobId: z.string().uuid() });
+
+export const importAssetSchema = z.object({
+  projectId: z.string().uuid(),
+  filePath: z.string().min(1).max(1000),
+});
+
+export const createClipSchema = z.object({
+  projectId: z.string().uuid(),
+  assetId: z.string().uuid(),
+  name: z.string().max(200).optional(),
+  startMs: z.number().int().min(0),
+  endMs: z.number().int().min(1),
+});
+
+export const updateClipRangeSchema = z.object({
+  clipId: z.string().uuid(),
+  startMs: z.number().int().min(0),
+  endMs: z.number().int().min(1),
+});
+
+export const startRenderSchema = z.object({
+  clipId: z.string().uuid(),
+  outputDir: z.string().max(1000).optional(),
+});

@@ -1,0 +1,74 @@
+import { app, BrowserWindow } from "electron";
+import path from "node:path";
+import { registerIpcHandlers } from "./ipc/register-ipc";
+import { getDatabase, closeDatabase } from "./database/connection";
+import { registerMediaProtocol } from "./media/media-protocol";
+import { recoverInterruptedJobs } from "./services/recovery-service";
+import { log } from "./services/logger";
+
+app.commandLine.appendSwitch("disable-crashpad-reporter");
+app.disableHardwareAcceleration();
+app.setName("muxi-v3");
+
+function createMainWindow(): void {
+  const mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1120,
+    minHeight: 720,
+    title: "MUXI",
+    webPreferences: {
+      preload: path.join(__dirname, "../preload/index.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webSecurity: true,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
+  if (process.env.VITE_DEV_SERVER_URL) {
+    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+    mainWindow.webContents.openDevTools({ mode: "detach" });
+  } else {
+    mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+  }
+}
+
+process.on("uncaughtException", (err) => {
+  log.error(`未捕获异常: ${err.message}`);
+});
+
+process.on("unhandledRejection", (reason) => {
+  log.error(`未处理的 Promise 拒绝: ${reason instanceof Error ? reason.message : String(reason)}`);
+});
+
+app.whenReady().then(() => {
+  getDatabase();
+  registerMediaProtocol();
+  registerIpcHandlers();
+  const recovery = recoverInterruptedJobs();
+  if (recovery.recoveredToQueued > 0 || recovery.markedFailed > 0 || recovery.orphanPartials > 0) {
+    log.info(`重启恢复完成: recovered=${recovery.recoveredToQueued} failed=${recovery.markedFailed} orphans=${recovery.orphanPartials}`);
+  }
+  createMainWindow();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow();
+    }
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    closeDatabase();
+    app.quit();
+  }
+});
+
+app.on("before-quit", () => {
+  closeDatabase();
+});
+

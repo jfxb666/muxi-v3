@@ -1,0 +1,15 @@
+node_modules/
+dist/
+out/
+coverage/
+*.log
+.tsbuildinfo
+test-media/
+.DS_Store
+Thumbs.db
+.env
+.env.local
+app-*.txt
+smoke-*.txt
+e2e-*.txt
+minimal*.js
