@@ -1,4 +1,5 @@
-import { app, ipcMain, dialog, shell, BrowserWindow } from "electron";
+import { app, ipcMain, dialog, shell, BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import * as projectService from "../services/project-service";
 import * as assetService from "../services/asset-service";
@@ -42,19 +43,53 @@ function validate<T>(schema: { parse: (data: unknown) => T }, data: unknown): T 
   return schema.parse(data);
 }
 
+type IpcHandler = (event: IpcMainInvokeEvent, ...args: any[]) => any;
+
+function assertTrustedIpcSender(event: IpcMainInvokeEvent): void {
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (!window || window.isDestroyed()) throw new Error("拒绝来自非应用窗口的 IPC 调用");
+  if (event.senderFrame !== event.sender.mainFrame) throw new Error("拒绝来自非主 Frame 的 IPC 调用");
+
+  try {
+    if (app.isPackaged) {
+      const actualPath = path.resolve(fileURLToPath(event.senderFrame.url));
+      const expectedPath = path.resolve(app.getAppPath(), "dist", "renderer", "index.html");
+      if (actualPath !== expectedPath) throw new Error("拒绝来自非应用页面的 IPC 调用");
+      return;
+    }
+    const configuredDevUrl = process.env.VITE_DEV_SERVER_URL;
+    if (!configuredDevUrl) throw new Error("开发环境未配置受信任的 Renderer URL");
+    const expected = new URL(configuredDevUrl);
+    const actual = new URL(event.senderFrame.url);
+    if (actual.origin !== expected.origin || actual.protocol !== expected.protocol) {
+      throw new Error("拒绝来自非受信任开发页面的 IPC 调用");
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("拒绝")) throw error;
+    throw new Error("拒绝来自非受信任页面的 IPC 调用");
+  }
+}
+
+function secureHandle(channel: string, handler: IpcHandler): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    assertTrustedIpcSender(event);
+    return handler(event, ...args);
+  });
+}
+
 export function registerIpcHandlers(): void {
-  ipcMain.handle("muxi:projects:list", () => {
+  secureHandle("muxi:projects:list", () => {
     try { return ok(projectService.listProjects()); } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:projects:create", (_event, raw: unknown) => {
+  secureHandle("muxi:projects:create", (_event, raw: unknown) => {
     try {
       const input = validate(createProjectSchema, raw);
       return ok(projectService.createProject(input));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:projects:get", (_event, raw: unknown) => {
+  secureHandle("muxi:projects:get", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       const project = projectService.getProjectById(projectId);
@@ -63,18 +98,18 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:projects:createSample", async () => {
+  secureHandle("muxi:projects:createSample", async () => {
     try { return ok(await createSampleProject()); } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:projects:rename", (_event, raw: unknown) => {
+  secureHandle("muxi:projects:rename", (_event, raw: unknown) => {
     try {
       const input = validate(renameProjectSchema, raw);
       return ok(projectService.renameProject(input.projectId, input.newName));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:projects:delete", (_event, raw: unknown) => {
+  secureHandle("muxi:projects:delete", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       projectService.deleteProject(projectId);
@@ -82,7 +117,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:assets:import", async (_event, raw: unknown) => {
+  secureHandle("muxi:assets:import", async (_event, raw: unknown) => {
     try {
       const input = validate(importAssetSchema, raw);
       const asset = await assetService.importAsset(input);
@@ -90,14 +125,14 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:assets:list", (_event, raw: unknown) => {
+  secureHandle("muxi:assets:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       return ok(assetService.listAssets(projectId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:assets:remove", (_event, raw: unknown) => {
+  secureHandle("muxi:assets:remove", (_event, raw: unknown) => {
     try {
       const { assetId } = validate(assetIdSchema, raw);
       assetService.removeAsset(assetId);
@@ -105,35 +140,35 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:assets:recheck", (_event, raw: unknown) => {
+  secureHandle("muxi:assets:recheck", (_event, raw: unknown) => {
     try {
       const { assetId } = validate(assetIdSchema, raw);
       return ok(assetService.recheckAssetAvailability(assetId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:clips:create", (_event, raw: unknown) => {
+  secureHandle("muxi:clips:create", (_event, raw: unknown) => {
     try {
       const input = validate(createClipSchema, raw);
       return ok(clipService.createClip(input));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:clips:list", (_event, raw: unknown) => {
+  secureHandle("muxi:clips:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       return ok(clipService.listClips(projectId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:clips:updateRange", (_event, raw: unknown) => {
+  secureHandle("muxi:clips:updateRange", (_event, raw: unknown) => {
     try {
       const input = validate(updateClipRangeSchema, raw);
       return ok(clipService.updateClipRange(input.clipId, input.startMs, input.endMs));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:clips:delete", (_event, raw: unknown) => {
+  secureHandle("muxi:clips:delete", (_event, raw: unknown) => {
     try {
       const { clipId } = validate(clipIdSchema, raw);
       clipService.deleteClip(clipId);
@@ -141,21 +176,21 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:render:start", (_event, raw: unknown) => {
+  secureHandle("muxi:render:start", (_event, raw: unknown) => {
     try {
       const input = validate(startRenderSchema, raw);
       return ok(renderService.startRender(input));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:render:list", (_event, raw: unknown) => {
+  secureHandle("muxi:render:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       return ok(renderService.listRenderJobs(projectId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:render:get", (_event, raw: unknown) => {
+  secureHandle("muxi:render:get", (_event, raw: unknown) => {
     try {
       const { jobId } = validate(jobIdSchema, raw);
       const job = renderService.getRenderJobById(jobId);
@@ -164,7 +199,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:render:cancel", (_event, raw: unknown) => {
+  secureHandle("muxi:render:cancel", (_event, raw: unknown) => {
     try {
       const { jobId } = validate(jobIdSchema, raw);
       const cancelled = renderService.cancelRender(jobId);
@@ -172,42 +207,42 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:render:pause", (_event, raw: unknown) => {
+  secureHandle("muxi:render:pause", (_event, raw: unknown) => {
     try {
       const { jobId } = validate(jobIdSchema, raw);
       return ok(renderService.pauseRender(jobId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:render:resume", (_event, raw: unknown) => {
+  secureHandle("muxi:render:resume", (_event, raw: unknown) => {
     try {
       const { jobId } = validate(jobIdSchema, raw);
       return ok(renderService.resumeRender(jobId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:render:retry", (_event, raw: unknown) => {
+  secureHandle("muxi:render:retry", (_event, raw: unknown) => {
     try {
       const { jobId } = validate(jobIdSchema, raw);
       return ok(renderService.retryRender(jobId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:tasks:events", (_event, raw: unknown) => {
+  secureHandle("muxi:tasks:events", (_event, raw: unknown) => {
     try {
       const { jobId } = validate(jobIdSchema, raw);
       return ok(taskService.getTaskEvents(jobId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:tasks:list", (_event, raw: unknown) => {
+  secureHandle("muxi:tasks:list", (_event, raw: unknown) => {
     try {
       const { projectId, filter, limit } = validate(taskListSchema, raw);
       return ok(taskService.listTasks(projectId, filter ?? "all", limit ?? 100));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:tasks:detail", (_event, raw: unknown) => {
+  secureHandle("muxi:tasks:detail", (_event, raw: unknown) => {
     try {
       const { taskId } = validate(taskDetailSchema, raw);
       const detail = taskService.getTaskDetail(taskId);
@@ -216,28 +251,28 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:system:dbPath", () => {
+  secureHandle("muxi:system:dbPath", () => {
     return ok(getDatabasePath());
   });
 
-  ipcMain.handle("muxi:system:toolPaths", () => {
+  secureHandle("muxi:system:toolPaths", () => {
     return ok({ ffmpeg: resolveFfmpegPath(), ffprobe: resolveFfprobePath() });
   });
 
-  ipcMain.handle("muxi:system:asrStatus", () => {
+  secureHandle("muxi:system:asrStatus", () => {
     try { return ok(getWhisperStatus()); } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:system:health", async () => {
+  secureHandle("muxi:system:health", async () => {
     try { return ok(await diagnosticsService.getSystemHealth()); } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:system:closeDb", () => {
+  secureHandle("muxi:system:closeDb", () => {
     closeDatabase();
     return ok(null);
   });
 
-  ipcMain.handle("muxi:dialog:selectDirectory", async (event) => {
+  secureHandle("muxi:dialog:selectDirectory", async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return { ok: false, error: "无窗口上下文" };
     const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
@@ -245,7 +280,7 @@ export function registerIpcHandlers(): void {
     return ok(result.filePaths[0]);
   });
 
-  ipcMain.handle("muxi:dialog:selectFile", async (event, _raw: unknown) => {
+  secureHandle("muxi:dialog:selectFile", async (event, _raw: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return { ok: false, error: "无窗口上下文" };
     const result = await dialog.showOpenDialog(win, {
@@ -258,7 +293,7 @@ export function registerIpcHandlers(): void {
     return ok(result.filePaths[0]);
   });
 
-  ipcMain.handle("muxi:shell:showItemInFolder", (_event, raw: unknown) => {
+  secureHandle("muxi:shell:showItemInFolder", (_event, raw: unknown) => {
     try {
       const parsed = z_string.parse(raw);
       shell.showItemInFolder(parsed);
@@ -266,11 +301,11 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:providers:list", () => {
+  secureHandle("muxi:providers:list", () => {
     try { return ok(providerService.listProviders()); } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:providers:create", (_event, raw: unknown) => {
+  secureHandle("muxi:providers:create", (_event, raw: unknown) => {
     try {
       const input = z.object({
         displayName: z.string().min(1).max(100),
@@ -286,7 +321,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:providers:update", (_event, raw: unknown) => {
+  secureHandle("muxi:providers:update", (_event, raw: unknown) => {
     try {
       const input = z.object({
         providerId: z.string().uuid(),
@@ -304,7 +339,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:providers:delete", (_event, raw: unknown) => {
+  secureHandle("muxi:providers:delete", (_event, raw: unknown) => {
     try {
       const { providerId } = validate(z.object({ providerId: z.string().uuid() }), raw);
       providerService.deleteProvider(providerId);
@@ -312,7 +347,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:providers:test", async (_event, raw: unknown) => {
+  secureHandle("muxi:providers:test", async (_event, raw: unknown) => {
     try {
       const { providerId } = validate(z.object({ providerId: z.string().uuid() }), raw);
       const result = await providerService.testProviderConnection(providerId);
@@ -320,7 +355,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:providers:setRole", (_event, raw: unknown) => {
+  secureHandle("muxi:providers:setRole", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ role: z.enum(["story_analysis", "variant_planning", "quality_review"]), providerId: z.string().uuid(), model: z.string().min(1).max(100) }), raw);
       providerService.setProviderRole(input.role, input.providerId, input.model);
@@ -328,14 +363,14 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:providers:getRole", (_event, raw: unknown) => {
+  secureHandle("muxi:providers:getRole", (_event, raw: unknown) => {
     try {
       const { role } = validate(z.object({ role: z.string().min(1) }), raw);
       return ok(providerService.getRoleConfig(role));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:ai:analyze", async (_event, raw: unknown) => {
+  secureHandle("muxi:ai:analyze", async (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         projectId: z.string().uuid(),
@@ -350,7 +385,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:ai:requestPreview", (_event, raw: unknown) => {
+  secureHandle("muxi:ai:requestPreview", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         userHint: z.string().max(2000).optional(),
@@ -376,14 +411,14 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:candidates:list", (_event, raw: unknown) => {
+  secureHandle("muxi:candidates:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       return ok(candidateService.listCandidates(projectId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:candidates:review", (_event, raw: unknown) => {
+  secureHandle("muxi:candidates:review", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         candidateId: z.string().uuid(),
@@ -395,7 +430,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:candidates:updateRange", (_event, raw: unknown) => {
+  secureHandle("muxi:candidates:updateRange", (_event, raw: unknown) => {
     try {
       const input = validate(updateClipRangeSchema, raw);
       candidateService.updateCandidateRange(input.clipId, input.startMs, input.endMs);
@@ -403,7 +438,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:candidates:delete", (_event, raw: unknown) => {
+  secureHandle("muxi:candidates:delete", (_event, raw: unknown) => {
     try {
       const { clipId } = validate(clipIdSchema, raw);
       candidateService.deleteCandidate(clipId);
@@ -411,7 +446,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:candidates:confirmEvidence", (_event, raw: unknown) => {
+  secureHandle("muxi:candidates:confirmEvidence", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         candidateId: z.string().uuid(),
@@ -422,7 +457,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:evidence:ensure", async (_event, raw: unknown) => {
+  secureHandle("muxi:evidence:ensure", async (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         projectId: z.string().uuid(),
@@ -436,14 +471,14 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:evidence:list", (_event, raw: unknown) => {
+  secureHandle("muxi:evidence:list", (_event, raw: unknown) => {
     try {
       const { assetId } = validate(assetIdSchema, raw);
       return ok(evidenceService.listEvidenceForAsset(assetId, "scene"));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:evidence:transcribe", async (_event, raw: unknown) => {
+  secureHandle("muxi:evidence:transcribe", async (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         projectId: z.string().uuid(),
@@ -457,21 +492,21 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:evidence:transcripts", (_event, raw: unknown) => {
+  secureHandle("muxi:evidence:transcripts", (_event, raw: unknown) => {
     try {
       const { assetId } = validate(assetIdSchema, raw);
       return ok(evidenceService.listEvidenceForAsset(assetId, "transcript"));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:evidence:forCandidate", (_event, raw: unknown) => {
+  secureHandle("muxi:evidence:forCandidate", (_event, raw: unknown) => {
     try {
       const { candidateId } = validate(z.object({ candidateId: z.string().uuid() }), raw);
       return ok(evidenceService.getEvidenceForCandidate(candidateId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:create", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:create", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         projectId: z.string().uuid(),
@@ -498,49 +533,49 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:list", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       return ok(batchService.listBatches(projectId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:estimate", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:estimate", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ projectId: z.string().uuid(), durationMinSec: z.number().int(), durationMaxSec: z.number().int() }), raw);
       return ok(batchService.estimateCapacity(input.projectId, input.durationMinSec, input.durationMaxSec));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:generatePlan", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:generatePlan", (_event, raw: unknown) => {
     try {
       const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
       return ok(batchService.generateBatchPlan(batchId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:variants", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:variants", (_event, raw: unknown) => {
     try {
       const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
       return ok(batchService.listVariants(batchId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:segments", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:segments", (_event, raw: unknown) => {
     try {
       const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
       return ok(batchService.listVariantSegments(variantId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:validate", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:validate", (_event, raw: unknown) => {
     try {
       const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
       return ok(validateVariant(variantId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:similarities", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:similarities", (_event, raw: unknown) => {
     try {
       const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
       const batch = batchService.getBatchById(batchId);
@@ -549,7 +584,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:savePlan", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:savePlan", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         variantId: z.string().uuid(),
@@ -565,21 +600,21 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:versions", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:versions", (_event, raw: unknown) => {
     try {
       const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
       return ok(planService.listPlanVersions(variantId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:restoreVersion", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:restoreVersion", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ variantId: z.string().uuid(), versionId: z.string().uuid() }), raw);
       return ok(planService.restorePlanVersion(input.variantId, input.versionId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:batches:startRender", (_event, raw: unknown) => {
+  secureHandle("muxi:batches:startRender", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         projectId: z.string().uuid(),
@@ -591,7 +626,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:approvals:create", (_event, raw: unknown) => {
+  secureHandle("muxi:approvals:create", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         renderJobId: z.string().uuid(),
@@ -613,7 +648,7 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:approvals:list", (_event, raw: unknown) => {
+  secureHandle("muxi:approvals:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       const db = getDatabase();
@@ -623,21 +658,21 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:reports:batch", (_event, raw: unknown) => {
+  secureHandle("muxi:reports:batch", (_event, raw: unknown) => {
     try {
       const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
       return ok(reportService.getBatchReport(batchId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:reports:list", (_event, raw: unknown) => {
+  secureHandle("muxi:reports:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
       return ok(reportService.listBatchReports(projectId));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:backup:create", (_event, raw: unknown) => {
+  secureHandle("muxi:backup:create", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         projectId: z.string().uuid(),
@@ -649,14 +684,14 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:backup:preview", (_event, raw: unknown) => {
+  secureHandle("muxi:backup:preview", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ backupPath: z.string().min(1).max(1000) }), raw);
       return ok(backupService.previewProjectBackup(input.backupPath));
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:backup:restore", (_event, raw: unknown) => {
+  secureHandle("muxi:backup:restore", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         backupPath: z.string().min(1).max(1000),
@@ -667,11 +702,11 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:diagnostics:info", async () => {
+  secureHandle("muxi:diagnostics:info", async () => {
     try { return ok(await diagnosticsService.getDiagnosticsInfo()); } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:diagnostics:export", async (_event, raw: unknown) => {
+  secureHandle("muxi:diagnostics:export", async (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ targetDir: z.string().min(1).max(1000) }), raw);
       return ok(await diagnosticsService.exportDiagnostics(input.targetDir));
