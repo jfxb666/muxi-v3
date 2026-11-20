@@ -1,5 +1,6 @@
-import { app, ipcMain, dialog, shell, BrowserWindow } from "electron";
+import { app, ipcMain, dialog, shell, BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
+import { assertTrustedIpcSender } from "./trusted-sender";
 import * as projectService from "../services/project-service";
 import * as assetService from "../services/asset-service";
 import * as clipService from "../services/clip-service";
@@ -46,7 +47,26 @@ function validate<T>(schema: { parse: (data: unknown) => T }, data: unknown): T 
   return schema.parse(data);
 }
 
+type IpcHandler = (event: IpcMainInvokeEvent, ...args: any[]) => any;
+
+function withTrustedSender(original: typeof ipcMain.handle): typeof ipcMain.handle {
+  return (channel, listener) => original(channel, (event, ...args) => {
+    assertTrustedIpcSender(event);
+    return (listener as IpcHandler)(event, ...args);
+  });
+}
+
 export function registerIpcHandlers(): void {
+  const originalHandle = ipcMain.handle;
+  ipcMain.handle = withTrustedSender(originalHandle);
+  try {
+    registerIpcHandlersGuarded();
+  } finally {
+    ipcMain.handle = originalHandle;
+  }
+}
+
+function registerIpcHandlersGuarded(): void {
   ipcMain.handle("muxi:projects:list", () => {
     try { return ok(projectService.listProjects()); } catch (err) { return fail(err); }
   });
