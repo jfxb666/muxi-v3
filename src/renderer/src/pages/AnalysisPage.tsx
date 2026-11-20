@@ -16,6 +16,7 @@ interface Asset {
   availability_status: string;
   thumbnail_path: string | null;
   analysis_status: string | null;
+  analysis_error: string | null;
   has_audio: number;
   width: number | null;
   height: number | null;
@@ -455,8 +456,17 @@ export function AnalysisPage() {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[10.5px] truncate" style={{ color: "var(--color-text)" }} title={asset.source_path}>{fileNameOf(asset.source_path)}</span>
-                    <span className="block text-[9px] mt-0.5" style={{ color: "var(--color-text-dim)" }}>
-                      {timecode(asset.duration_ms)} · {asset.has_audio ? "有声" : "无声"} · {asset.analysis_status === "completed" ? "已识别" : "待识别"}
+                    <span
+                      className="block text-[9px] mt-0.5"
+                      style={{ color: asset.analysis_status === "failed" ? "var(--color-error)" : "var(--color-text-dim)" }}
+                      title={asset.analysis_error || undefined}
+                    >
+                      {timecode(asset.duration_ms)} · {asset.has_audio ? "有声" : "无声"} · {
+                        asset.analysis_status === "completed" ? "已识别"
+                          : asset.analysis_status === "failed" ? "识别失败"
+                            : asset.analysis_status === "running" ? "识别中"
+                              : "待识别"
+                      }
                     </span>
                   </span>
                 </button>
@@ -466,7 +476,12 @@ export function AnalysisPage() {
           <div className="border-t px-3 py-2.5 text-[10px] flex items-center justify-between"
             style={{ borderColor: "rgba(55,49,95,0.55)", color: "var(--color-text-dim)" }}>
             <span>已选择 {selectedIds.size} 个</span>
-            <span>{assets.filter((asset) => asset.analysis_status === "completed").length} 个已识别</span>
+            <span>
+              {assets.filter((asset) => asset.analysis_status === "completed").length} 个已识别
+              {assets.some((asset) => asset.analysis_status === "failed")
+                ? ` · ${assets.filter((asset) => asset.analysis_status === "failed").length} 个失败`
+                : ""}
+            </span>
           </div>
         </Panel>
 

@@ -77,6 +77,22 @@ describe("approval service", () => {
       .toThrow(/阻断项/);
   });
 
+  it("allows rejecting a failed QA so the user can return to editing", () => {
+    addQa("q1", "failed", "2026-01-01 00:00:00");
+    const id = createApproval({
+      renderJobId: JOB_ID,
+      decision: "rejected",
+      reason: "黑场检测未通过，退回修改",
+    });
+    const row = testState.db!.prepare("SELECT decision, reason, qa_report_id FROM approvals WHERE id = ?").get(id) as {
+      decision: string; reason: string; qa_report_id: string;
+    };
+    expect(row.decision).toBe("rejected");
+    expect(row.reason).toContain("退回修改");
+    expect(row.qa_report_id).toBe("q1");
+    expect(() => getExportAuthorization(JOB_ID)).toThrow(/QA 未通过|人工审核未通过/);
+  });
+
   it("requires a reason when approving a QA warning", () => {
     addQa("q1", "warning", "2026-01-01 00:00:00");
     expect(() => createApproval({ renderJobId: JOB_ID, decision: "approved" }))

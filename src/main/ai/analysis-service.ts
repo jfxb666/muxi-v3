@@ -143,138 +143,165 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
      VALUES (?, ?, ?, ?, ?, ?, 'running')`
   ).run(analysisRunId, request.projectId, request.assetId, request.provider.id, request.provider.defaultModel, PROMPT_VERSION);
 
-  const prompt = buildPrompt(asset.duration_ms, request.userHint || "", request.targetCount, scenes, transcripts);
-  const messages = prompt.messages;
-  const result = await chatCompletion(request.provider, messages, { jsonMode: true, temperature: 0.6 });
-
-  if (!result.ok) {
-    db.prepare(
-      "UPDATE analysis_runs SET status = 'failed', error_message = ? WHERE id = ?"
-    ).run(result.errorSummary ?? "请求失败", analysisRunId);
-    return { ok: false, errorSummary: result.errorSummary, httpStatus: result.httpStatus };
-  }
-
-  let parsed: unknown;
+  let transactionOpen = false;
   try {
-    parsed = JSON.parse(result.content);
-  } catch {
-    db.prepare(
-      "UPDATE analysis_runs SET status = 'failed', raw_response_excerpt = ?, error_message = '模型返回非 JSON 内容' WHERE id = ?"
-    ).run(result.content.slice(0, 2000), analysisRunId);
-    return { ok: false, errorSummary: `模型返回非 JSON 内容: ${result.content.slice(0, 120)}`, httpStatus: result.httpStatus };
-  }
+    const prompt = buildPrompt(asset.duration_ms, request.userHint || "", request.targetCount, scenes, transcripts);
+    const messages = prompt.messages;
+    const result = await chatCompletion(request.provider, messages, { jsonMode: true, temperature: 0.6 });
 
-  const validated = analysisResponseSchema.safeParse(parsed);
-  if (!validated.success) {
-    const issues = validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
-    db.prepare(
-      "UPDATE analysis_runs SET status = 'failed', raw_response_excerpt = ?, error_message = ? WHERE id = ?"
-    ).run(result.content.slice(0, 2000), `Schema 校验失败: ${issues}`, analysisRunId);
-    return { ok: false, errorSummary: `模型输出 Schema 校验失败: ${issues}`, httpStatus: result.httpStatus };
-  }
-
-  let created = 0;
-  let rejected = 0;
-  let evidenced = 0;
-  let inferred = 0;
-  const durationMs = asset.duration_ms;
-
-  for (const candidate of validated.data.candidates) {
-    const boundaryValid =
-      candidate.endMs > candidate.startMs &&
-      candidate.startMs >= 0 &&
-      (durationMs === null || candidate.endMs <= durationMs);
-
-    if (!boundaryValid) {
-      rejected++;
-      continue;
+    if (!result.ok) {
+      db.prepare(
+        "UPDATE analysis_runs SET status = 'failed', error_message = ? WHERE id = ?"
+      ).run(result.errorSummary ?? "请求失败", analysisRunId);
+      return { ok: false, errorSummary: result.errorSummary, httpStatus: result.httpStatus };
     }
 
-    const classification = classifyCandidateEvidence(
-      candidate.sceneIds,
-      scenes,
-      candidate.startMs,
-      candidate.endMs
-    );
-    const overlappingTranscriptIds = transcripts
-      .filter((transcript) =>
-        Math.min(candidate.endMs, transcript.endMs) - Math.max(candidate.startMs, transcript.startMs) >= 200
-      )
-      .map((transcript) => transcript.id);
-    const evidenceIds = Array.from(new Set([
-      ...classification.evidenceIds,
-      ...overlappingTranscriptIds,
-    ]));
-    const riskFlags = Array.from(new Set([...candidate.riskFlags, ...classification.issues]));
-    if (classification.status === "verified") evidenced++;
-    else inferred++;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.content);
+    } catch {
+      db.prepare(
+        "UPDATE analysis_runs SET status = 'failed', raw_response_excerpt = ?, error_message = '模型返回非 JSON 内容' WHERE id = ?"
+      ).run(result.content.slice(0, 2000), analysisRunId);
+      return { ok: false, errorSummary: `模型返回非 JSON 内容: ${result.content.slice(0, 120)}`, httpStatus: result.httpStatus };
+    }
+
+    const validated = analysisResponseSchema.safeParse(parsed);
+    if (!validated.success) {
+      const issues = validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      db.prepare(
+        "UPDATE analysis_runs SET status = 'failed', raw_response_excerpt = ?, error_message = ? WHERE id = ?"
+      ).run(result.content.slice(0, 2000), `Schema 校验失败: ${issues}`, analysisRunId);
+      return { ok: false, errorSummary: `模型输出 Schema 校验失败: ${issues}`, httpStatus: result.httpStatus };
+    }
+
+    let created = 0;
+    let rejected = 0;
+    let evidenced = 0;
+    let inferred = 0;
+    const durationMs = asset.duration_ms;
+
+    db.exec("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    for (const candidate of validated.data.candidates) {
+      const boundaryValid =
+        candidate.endMs > candidate.startMs &&
+        candidate.startMs >= 0 &&
+        (durationMs === null || candidate.endMs <= durationMs);
+
+      if (!boundaryValid) {
+        rejected++;
+        continue;
+      }
+
+      const classification = classifyCandidateEvidence(
+        candidate.sceneIds,
+        scenes,
+        candidate.startMs,
+        candidate.endMs
+      );
+      const overlappingTranscriptIds = transcripts
+        .filter((transcript) =>
+          Math.min(candidate.endMs, transcript.endMs) - Math.max(candidate.startMs, transcript.startMs) >= 200
+        )
+        .map((transcript) => transcript.id);
+      const evidenceIds = Array.from(new Set([
+        ...classification.evidenceIds,
+        ...overlappingTranscriptIds,
+      ]));
+      const riskFlags = Array.from(new Set([...candidate.riskFlags, ...classification.issues]));
+      if (classification.status === "verified") evidenced++;
+      else inferred++;
+
+      db.prepare(
+        `INSERT INTO candidates
+         (id, asset_id, project_id, start_ms, end_ms, reason, evidence_ids, evidence_status, analysis_run_id, risk_flags, confidence, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai')`
+      ).run(
+        randomUUID(),
+        request.assetId,
+        request.projectId,
+        candidate.startMs,
+        candidate.endMs,
+        candidate.reason,
+        JSON.stringify(evidenceIds),
+        classification.status,
+        analysisRunId,
+        JSON.stringify(riskFlags),
+        candidate.confidence
+      );
+      created++;
+    }
+
+    const providerRow = getProviderById(request.provider.id);
+    const prices = {
+      inputPricePerMillion: providerRow?.input_price_per_million ?? null,
+      outputPricePerMillion: providerRow?.output_price_per_million ?? null,
+    };
+    const inputTokens = result.usage?.promptTokens
+      ?? estimateTokensFromChars(messages.reduce((sum, message) => sum + message.content.length, 0));
+    const outputTokens = result.usage?.completionTokens ?? estimateTokensFromChars(result.content.length);
+    const usageEstimated = result.usage?.promptTokens === undefined || result.usage?.completionTokens === undefined;
+    const usage = {
+      inputTokens,
+      outputTokens,
+      costUsd: computeActualCost(inputTokens, outputTokens, prices),
+    };
 
     db.prepare(
-      `INSERT INTO candidates
-       (id, asset_id, project_id, start_ms, end_ms, reason, evidence_ids, evidence_status, analysis_run_id, risk_flags, confidence, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai')`
+      `UPDATE analysis_runs
+          SET status = 'completed', summary = ?, raw_response_excerpt = ?,
+              input_tokens = ?, output_tokens = ?, estimated_cost_usd = ?
+        WHERE id = ?`
     ).run(
-      randomUUID(),
-      request.assetId,
-      request.projectId,
-      candidate.startMs,
-      candidate.endMs,
-      candidate.reason,
-      JSON.stringify(evidenceIds),
-      classification.status,
-      analysisRunId,
-      JSON.stringify(riskFlags),
-      candidate.confidence
+      validated.data.summary,
+      result.content.slice(0, 2000),
+      usage.inputTokens,
+      usage.outputTokens,
+      usage.costUsd,
+      analysisRunId
     );
-    created++;
+    db.exec("COMMIT");
+    transactionOpen = false;
+
+    return {
+      ok: true,
+      summary: validated.data.summary,
+      candidatesCreated: created,
+      evidencedCount: evidenced,
+      inferredCount: inferred,
+      sceneCount: scenes.length,
+      transcriptCount: transcripts.length,
+      transcriptTruncated: prompt.transcriptTruncated,
+      rejectedCount: rejected,
+      warning: sceneWarning,
+      httpStatus: result.httpStatus,
+      inputTokens: usage.inputTokens ?? undefined,
+      outputTokens: usage.outputTokens ?? undefined,
+      usageEstimated,
+      estimatedCostUsd: usage.costUsd ?? undefined,
+    };
+  } catch (err) {
+    if (transactionOpen) {
+      try { db.exec("ROLLBACK"); } catch { /* transaction may already be closed */ }
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    try {
+      db.prepare(
+        "UPDATE analysis_runs SET status = 'failed', error_message = ? WHERE id = ?"
+      ).run(message.slice(0, 500), analysisRunId);
+    } catch { /* preserve the original failure for the caller */ }
+    return { ok: false, errorSummary: message };
   }
+}
 
-  const providerRow = getProviderById(request.provider.id);
-  const prices = {
-    inputPricePerMillion: providerRow?.input_price_per_million ?? null,
-    outputPricePerMillion: providerRow?.output_price_per_million ?? null,
-  };
-  const inputTokens = result.usage?.promptTokens
-    ?? estimateTokensFromChars(messages.reduce((sum, message) => sum + message.content.length, 0));
-  const outputTokens = result.usage?.completionTokens ?? estimateTokensFromChars(result.content.length);
-  const usageEstimated = result.usage?.promptTokens === undefined || result.usage?.completionTokens === undefined;
-  const usage = {
-    inputTokens,
-    outputTokens,
-    costUsd: computeActualCost(inputTokens, outputTokens, prices),
-  };
-
-  db.prepare(
+export function recoverInterruptedAnalysisRuns(): number {
+  const result = getDatabase().prepare(
     `UPDATE analysis_runs
-        SET status = 'completed', summary = ?, raw_response_excerpt = ?,
-            input_tokens = ?, output_tokens = ?, estimated_cost_usd = ?
-      WHERE id = ?`
-  ).run(
-    validated.data.summary,
-    result.content.slice(0, 2000),
-    usage.inputTokens,
-    usage.outputTokens,
-    usage.costUsd,
-    analysisRunId
-  );
-
-  return {
-    ok: true,
-    summary: validated.data.summary,
-    candidatesCreated: created,
-    evidencedCount: evidenced,
-    inferredCount: inferred,
-    sceneCount: scenes.length,
-    transcriptCount: transcripts.length,
-    transcriptTruncated: prompt.transcriptTruncated,
-    rejectedCount: rejected,
-    warning: sceneWarning,
-    httpStatus: result.httpStatus,
-    inputTokens: usage.inputTokens ?? undefined,
-    outputTokens: usage.outputTokens ?? undefined,
-    usageEstimated,
-    estimatedCostUsd: usage.costUsd ?? undefined,
-  };
+        SET status = 'failed', error_message = '应用重启时识别任务中断，可重新识别'
+      WHERE status = 'running'`
+  ).run();
+  return Number(result.changes);
 }
 
 export function buildRequestPreview(provider: ProviderConfig, userHint: string, sceneCount = 0, options: {

@@ -149,10 +149,10 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:assets:recheck", (_event, raw: unknown) => {
+  ipcMain.handle("muxi:assets:recheck", async (_event, raw: unknown) => {
     try {
       const { assetId } = validate(assetIdSchema, raw);
-      return ok(assetService.recheckAssetAvailability(assetId));
+      return ok(await assetService.recheckAssetAvailability(assetId));
     } catch (err) { return fail(err); }
   });
 

@@ -15,16 +15,19 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 vi.mock("../src/main/media/ffmpeg", () => ({
-  ffprobeMedia: vi.fn(async (filePath: string) => ({
-    durationMs: 5000,
-    width: 320,
-    height: 180,
-    fps: 25,
-    videoCodec: "h264",
-    audioCodec: "aac",
-    hasAudio: true,
-    fileSizeBytes: fs.statSync(filePath).size,
-  })),
+  ffprobeMedia: vi.fn(async (filePath: string) => {
+    if (filePath.endsWith("broken.mp4")) throw new Error("ffprobe failed");
+    return {
+      durationMs: 5000,
+      width: 320,
+      height: 180,
+      fps: 25,
+      videoCodec: "h264",
+      audioCodec: "aac",
+      hasAudio: true,
+      fileSizeBytes: fs.statSync(filePath).size,
+    };
+  }),
 }));
 
 vi.mock("../src/main/services/thumbnail-service", () => ({
@@ -96,6 +99,56 @@ describe("project directory scan", () => {
     expect(finished.imported_count).toBe(0);
     expect(finished.skipped_count).toBe(2);
     expect(latestScanRun(PROJECT_ID)?.id).toBe(second.id);
+  });
+
+  it("counts probe failures and finishes with errors", async () => {
+    fs.writeFileSync(path.join(root, "broken.mp4"), "not a real video");
+    const scan = startProjectScan({ projectId: PROJECT_ID });
+    await waitForFinal(scan.id);
+    const finished = getScanRun(scan.id)!;
+
+    expect(finished.status).toBe("completed_with_errors");
+    expect(finished.failed_count).toBe(1);
+    const broken = testState.db!.prepare(
+      "SELECT availability_status, probe_error FROM assets WHERE source_path LIKE '%broken.mp4'"
+    ).get() as { availability_status: string; probe_error: string };
+    expect(broken.availability_status).toBe("probe_failed");
+    expect(broken.probe_error).toContain("ffprobe failed");
+  });
+
+  it("marks registered assets as missing when their source file disappears", async () => {
+    const first = startProjectScan({ projectId: PROJECT_ID });
+    await waitForFinal(first.id);
+    const target = path.join(root, "a.mp4");
+    fs.rmSync(target);
+
+    const second = startProjectScan({ projectId: PROJECT_ID });
+    await waitForFinal(second.id);
+    const finished = getScanRun(second.id)!;
+    expect(finished.status).toBe("completed_with_errors");
+    expect(finished.failed_count).toBe(1);
+    const row = testState.db!.prepare(
+      "SELECT availability_status, probe_error FROM assets WHERE source_path = ?"
+    ).get(target) as { availability_status: string; probe_error: string };
+    expect(row.availability_status).toBe("missing");
+    expect(row.probe_error).toContain("未找到源文件");
+  });
+
+  it("does not mark assets outside the project root as missing", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-outside-"));
+    const outsideFile = path.join(outside, "external.mp4");
+    fs.writeFileSync(outsideFile, "external-video");
+    testState.db!.prepare(
+      "INSERT INTO assets (id, project_id, source_path, availability_status) VALUES ('outside-1', ?, ?, 'available')"
+    ).run(PROJECT_ID, outsideFile);
+
+    const scan = startProjectScan({ projectId: PROJECT_ID });
+    await waitForFinal(scan.id);
+    const row = testState.db!.prepare(
+      "SELECT availability_status FROM assets WHERE id = 'outside-1'"
+    ).get() as { availability_status: string };
+    expect(row.availability_status).toBe("available");
+    fs.rmSync(outside, { recursive: true, force: true });
   });
 
   it("marks interrupted scans as recoverable failures", () => {

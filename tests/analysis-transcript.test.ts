@@ -5,6 +5,7 @@ import { runMigrations } from "../src/main/database/migrations";
 const state = vi.hoisted(() => ({
   db: null as DatabaseSync | null,
   messages: [] as Array<{ role: string; content: string }>,
+  chatCompletion: vi.fn(),
 }));
 
 vi.mock("../src/main/database/connection", () => ({
@@ -15,28 +16,13 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 vi.mock("../src/main/ai/provider-adapter", () => ({
-  chatCompletion: async (_provider: unknown, messages: Array<{ role: string; content: string }>) => {
-    state.messages = messages;
-    return {
-      ok: true,
-      httpStatus: 200,
-      usage: { promptTokens: 1200, completionTokens: 600 },
-      content: JSON.stringify({
-        summary: "两人在咖啡馆讨论短剧方案。",
-        candidates: [{
-          startMs: 0,
-          endMs: 4000,
-          sceneIds: [1],
-          reason: "对白交代了见面和计划，适合作为开场钩子。",
-          confidence: "high",
-          riskFlags: [],
-        }],
-      }),
-    };
-  },
+  chatCompletion: state.chatCompletion,
 }));
 
-import { analyzeAsset, buildRequestPreview } from "../src/main/ai/analysis-service";
+import {
+  analyzeAsset, buildRequestPreview, recoverInterruptedAnalysisRuns,
+} from "../src/main/ai/analysis-service";
+import { listAssets } from "../src/main/services/asset-service";
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const ASSET_ID = "22222222-2222-4222-8222-222222222222";
@@ -48,6 +34,29 @@ describe("analysis with local transcripts", () => {
   beforeEach(() => {
     state.db = new DatabaseSync(":memory:");
     state.messages = [];
+    state.chatCompletion.mockReset();
+    state.chatCompletion.mockImplementation(async (
+      _provider: unknown,
+      messages: Array<{ role: string; content: string }>,
+    ) => {
+      state.messages = messages;
+      return {
+        ok: true,
+        httpStatus: 200,
+        usage: { promptTokens: 1200, completionTokens: 600 },
+        content: JSON.stringify({
+          summary: "两人在咖啡馆讨论短剧方案。",
+          candidates: [{
+            startMs: 0,
+            endMs: 4000,
+            sceneIds: [1],
+            reason: "对白交代了见面和计划，适合作为开场钩子。",
+            confidence: "high",
+            riskFlags: [],
+          }],
+        }),
+      };
+    });
     runMigrations(state.db);
     state.db.prepare(
       "INSERT INTO projects (id, name, root_path) VALUES (?, '对白项目', 'C:/tmp/muxi')"
@@ -124,5 +133,80 @@ describe("analysis with local transcripts", () => {
       expect.objectContaining({ name: "本地 ASR 对白", included: true })
     );
     expect(preview.estimatedInputTokens).toBeGreaterThan(0);
+  });
+
+  it("persists an unexpected provider exception as a failed run", async () => {
+    state.chatCompletion.mockRejectedValueOnce(new Error("network down"));
+    const result = await analyzeAsset({
+      projectId: PROJECT_ID,
+      assetId: ASSET_ID,
+      targetCount: 3,
+      provider: {
+        id: PROVIDER_ID,
+        displayName: "测试 Provider",
+        baseUrl: "https://example.com/v1",
+        defaultModel: "test-model",
+        timeoutMs: 1000,
+        maxRetries: 0,
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.errorSummary).toContain("network down");
+    const run = state.db!.prepare(
+      "SELECT status, error_message FROM analysis_runs ORDER BY created_at DESC LIMIT 1"
+    ).get() as { status: string; error_message: string };
+    expect(run.status).toBe("failed");
+    expect(run.error_message).toContain("network down");
+    const asset = listAssets(PROJECT_ID)[0];
+    expect(asset.analysis_status).toBe("failed");
+    expect(asset.analysis_error).toContain("network down");
+  });
+
+  it("rolls back candidates when persistence fails mid-run", async () => {
+    state.db!.exec(`
+      CREATE TRIGGER reject_candidate BEFORE INSERT ON candidates
+      BEGIN
+        SELECT RAISE(ABORT, 'forced candidate failure');
+      END;
+    `);
+    const result = await analyzeAsset({
+      projectId: PROJECT_ID,
+      assetId: ASSET_ID,
+      targetCount: 3,
+      provider: {
+        id: PROVIDER_ID,
+        displayName: "测试 Provider",
+        baseUrl: "https://example.com/v1",
+        defaultModel: "test-model",
+        timeoutMs: 1000,
+        maxRetries: 0,
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    const count = state.db!.prepare(
+      "SELECT COUNT(*) AS count FROM candidates WHERE project_id = ?"
+    ).get(PROJECT_ID) as { count: number };
+    expect(count.count).toBe(0);
+    const run = state.db!.prepare(
+      "SELECT status FROM analysis_runs ORDER BY created_at DESC LIMIT 1"
+    ).get() as { status: string };
+    expect(run.status).toBe("failed");
+  });
+
+  it("marks interrupted running analyses as failed on restart", () => {
+    state.db!.prepare(
+      `INSERT INTO analysis_runs
+         (id, project_id, asset_id, provider_id, model, prompt_version, status)
+       VALUES ('interrupted-run', ?, ?, ?, 'test-model', 'v1', 'running')`
+    ).run(PROJECT_ID, ASSET_ID, PROVIDER_ID);
+
+    expect(recoverInterruptedAnalysisRuns()).toBe(1);
+    const run = state.db!.prepare(
+      "SELECT status, error_message FROM analysis_runs WHERE id = 'interrupted-run'"
+    ).get() as { status: string; error_message: string };
+    expect(run.status).toBe("failed");
+    expect(run.error_message).toContain("应用重启");
   });
 });

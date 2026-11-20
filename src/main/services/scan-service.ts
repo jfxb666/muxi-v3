@@ -160,6 +160,38 @@ async function walkVideos(rootPath: string): Promise<WalkResult> {
   return { files, truncated, errors };
 }
 
+function isInsideProjectRoot(filePath: string, rootPath: string): boolean {
+  const relative = path.relative(rootPath, filePath);
+  return relative !== "" && relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function reconcileMissingAssets(projectId: string, rootPath: string): number {
+  const db = getDatabase();
+  const rows = db.prepare(
+    "SELECT id, source_path FROM assets WHERE project_id = ? AND availability_status <> 'missing'"
+  ).all(projectId) as Array<{ id: string; source_path: string }>;
+
+  let missing = 0;
+  for (const row of rows) {
+    if (!isInsideProjectRoot(row.source_path, rootPath)) continue;
+    let isFile = false;
+    try {
+      isFile = fs.statSync(row.source_path).isFile();
+    } catch {
+      isFile = false;
+    }
+    if (isFile) continue;
+    db.prepare(
+      `UPDATE assets SET availability_status = 'missing', probe_error = ?,
+         updated_at = datetime('now') WHERE id = ?`
+    ).run("扫描未找到源文件或路径不是文件", row.id);
+    missing++;
+    log.warn(`扫描发现素材缺失: ${sanitizeLogMessage(path.basename(row.source_path))}`);
+  }
+  return missing;
+}
+
 async function runScan(scanId: string): Promise<void> {
   if (activeScans.has(scanId)) return;
   activeScans.add(scanId);
@@ -173,11 +205,12 @@ async function runScan(scanId: string): Promise<void> {
     appendTaskEvent({ taskId: scanId, eventType: "scan_started", stage: "walking", message: "开始递归扫描项目目录" });
 
     const walk = await walkVideos(scan.root_path);
+    const missingAssets = walk.errors === 0 ? reconcileMissingAssets(scan.project_id, scan.root_path) : 0;
     db.prepare(
       "UPDATE project_scan_runs SET discovered_count = ?, failed_count = ?, error_message = ?, updated_at = datetime('now') WHERE id = ?"
     ).run(
       walk.files.length,
-      walk.errors,
+      walk.errors + missingAssets,
       walk.truncated ? `目录文件超过 ${MAX_FILES} 个或层级过深，已截断扫描` : null,
       scanId
     );
@@ -186,15 +219,15 @@ async function runScan(scanId: string): Promise<void> {
       eventType: "scan_discovered",
       stage: "probing",
       progress: 0,
-      message: `发现 ${walk.files.length} 个视频文件`,
-      payloadSafe: { truncated: walk.truncated, walkErrors: walk.errors },
+      message: `发现 ${walk.files.length} 个视频文件${missingAssets > 0 ? `，${missingAssets} 个已入库素材缺失` : ""}`,
+      payloadSafe: { truncated: walk.truncated, walkErrors: walk.errors, missingAssets },
     });
 
     let processed = 0;
     let imported = 0;
     let updated = 0;
     let skipped = 0;
-    let failed = walk.errors;
+    let failed = walk.errors + missingAssets;
     let cancelled = false;
 
     const processOne = async (filePath: string) => {
@@ -206,7 +239,8 @@ async function runScan(scanId: string): Promise<void> {
       ).run(processed, filePath, scanId);
       try {
         const result = await ingestAsset({ projectId: scan.project_id, filePath, scanRunId: scanId });
-        if (result.created) imported++;
+        if (result.asset.availability_status === "probe_failed") failed++;
+        else if (result.created) imported++;
         else if (result.skipped) skipped++;
         else updated++;
         if (result.asset.availability_status !== "probe_failed" && !result.asset.thumbnail_path) {
@@ -254,7 +288,7 @@ async function runScan(scanId: string): Promise<void> {
       progress: 100,
       message: finalStatus === "cancelled"
         ? `扫描已取消，已处理 ${processed} 个文件`
-        : `扫描完成：发现 ${walk.files.length}，新增 ${imported}，更新 ${updated}，跳过 ${skipped}，失败 ${failed}`,
+        : `扫描完成：发现 ${walk.files.length}，新增 ${imported}，更新 ${updated}，跳过 ${skipped}，失败 ${failed}${missingAssets > 0 ? `（含缺失 ${missingAssets}）` : ""}`,
     });
     touchProject(scan.project_id);
   } finally {

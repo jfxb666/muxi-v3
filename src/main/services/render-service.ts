@@ -14,6 +14,7 @@ import { validateVariant } from "./variant-validator";
 import { assertDiskSpace, estimateRenderBytes } from "../media/disk";
 import { assertBatchBudgetAllowsStart } from "./budget-service";
 import { invalidateApprovals } from "./approval-service";
+import { quarantineRenderArtifacts } from "../media/render-artifacts";
 
 export interface StartRenderInput {
   clipId: string;
@@ -583,10 +584,17 @@ export function resumeRender(jobId: string): RenderJobRow {
   if (!job) throw new Error(`渲染任务不存在: ${jobId}`);
   if (job.status !== "paused") throw new Error(`当前状态不可继续: ${job.status}`);
 
+  const previousOutput = quarantineRenderArtifacts(job.output_path);
   db.prepare(
     "UPDATE render_jobs SET status = 'queued', progress_stage = 'queued', pause_requested = 0, error_code = NULL, error_message = NULL, updated_at = datetime('now') WHERE id = ?"
   ).run(jobId);
-  appendTaskEvent({ taskId: jobId, eventType: "resumed", stage: "queued", message: "任务继续" });
+  appendTaskEvent({
+    taskId: jobId,
+    eventType: "resumed",
+    stage: "queued",
+    message: previousOutput ? `任务继续，旧输出已保留为 ${path.basename(previousOutput)}` : "任务继续",
+    payloadSafe: previousOutput ? { previousOutput: path.basename(previousOutput) } : undefined,
+  });
 
   if (job.variant_id && job.batch_id) {
     const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(job.batch_id) as
@@ -637,11 +645,18 @@ export function retryRender(jobId: string): RenderJobRow {
     throw new Error(`当前状态不可重试: ${job.status}`);
   }
 
+  const previousOutput = quarantineRenderArtifacts(job.output_path);
   invalidateApprovals(jobId, "渲染任务重试，原批准失效");
   db.prepare(
     "UPDATE render_jobs SET status = 'queued', progress_stage = 'queued', progress_percent = 0, error_code = NULL, error_message = NULL, updated_at = datetime('now') WHERE id = ?"
   ).run(jobId);
-  appendTaskEvent({ taskId: jobId, eventType: "retrying", stage: "queued", message: "任务重试" });
+  appendTaskEvent({
+    taskId: jobId,
+    eventType: "retrying",
+    stage: "queued",
+    message: previousOutput ? `任务重试，旧输出已保留为 ${path.basename(previousOutput)}` : "任务重试",
+    payloadSafe: previousOutput ? { previousOutput: path.basename(previousOutput) } : undefined,
+  });
 
   if (job.variant_id && job.batch_id) {
     const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(job.batch_id) as

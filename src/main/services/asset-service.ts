@@ -179,11 +179,13 @@ export function listAssets(projectId: string) {
   return db.prepare(
     `SELECT a.*,
             (SELECT ar.status FROM analysis_runs ar WHERE ar.asset_id = a.id ORDER BY ar.created_at DESC LIMIT 1) AS analysis_status,
+            (SELECT ar.error_message FROM analysis_runs ar WHERE ar.asset_id = a.id ORDER BY ar.created_at DESC LIMIT 1) AS analysis_error,
             (SELECT COUNT(*) FROM candidates c WHERE c.asset_id = a.id AND c.review_status = 'pending') AS pending_candidates,
             (SELECT COUNT(*) FROM candidates c WHERE c.asset_id = a.id AND c.review_status = 'approved') AS approved_candidates
        FROM assets a WHERE a.project_id = ? ORDER BY a.created_at ASC`
   ).all(projectId) as Array<NonNullable<ReturnType<typeof getAssetById>> & {
     analysis_status: string | null;
+    analysis_error: string | null;
     pending_candidates: number;
     approved_candidates: number;
   }>;
@@ -195,15 +197,55 @@ export function removeAsset(assetId: string) {
   if (result.changes === 0) throw new Error(`素材不存在: ${assetId}`);
 }
 
-export function recheckAssetAvailability(assetId: string) {
+export async function recheckAssetAvailability(assetId: string) {
   const db = getDatabase();
   const asset = getAssetById(assetId);
   if (!asset) throw new Error(`素材不存在: ${assetId}`);
-  const exists = fs.existsSync(asset.source_path);
-  db.prepare("UPDATE assets SET availability_status = ?, updated_at = datetime('now') WHERE id = ?").run(
-    exists ? "available" : "missing",
-    assetId
-  );
+
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.stat(asset.source_path);
+  } catch {
+    db.prepare(
+      `UPDATE assets SET availability_status = 'missing', probe_error = ?,
+         updated_at = datetime('now') WHERE id = ?`
+    ).run("源文件不可访问或不存在", assetId);
+    touchProject(asset.project_id);
+    return getAssetById(assetId);
+  }
+
+  if (!stat.isFile()) {
+    db.prepare(
+      `UPDATE assets SET availability_status = 'probe_failed', probe_error = ?,
+         updated_at = datetime('now') WHERE id = ?`
+    ).run("源路径不是文件", assetId);
+    touchProject(asset.project_id);
+    return getAssetById(assetId);
+  }
+
+  try {
+    const probe = await ffprobeMedia(asset.source_path);
+    db.prepare(
+      `UPDATE assets SET duration_ms = ?, width = ?, height = ?, fps = ?,
+         video_codec = ?, audio_codec = ?, has_audio = ?, file_size_bytes = ?,
+         availability_status = 'available', probe_error = NULL,
+         source_mtime_ms = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(
+      probe.durationMs, probe.width, probe.height, probe.fps,
+      probe.videoCodec, probe.audioCodec, probe.hasAudio ? 1 : 0, probe.fileSizeBytes,
+      Math.round(stat.mtimeMs), assetId
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    db.prepare(
+      `UPDATE assets SET availability_status = 'probe_failed', probe_error = ?,
+         file_size_bytes = ?, source_mtime_ms = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(message.slice(0, 500), stat.size, Math.round(stat.mtimeMs), assetId);
+    log.warn(`素材重检失败 ${path.basename(asset.source_path)}: ${sanitizeLogMessage(message)}`);
+  }
+  touchProject(asset.project_id);
   return getAssetById(assetId);
 }
 

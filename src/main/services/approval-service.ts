@@ -69,7 +69,9 @@ export function createApproval(input: CreateApprovalInput): string {
 
   const qa = getLatestQaReport(input.renderJobId);
   if (!qa) throw new Error("缺少 QA 记录，不能审批");
-  if (qa.overall_status === "failed") throw new Error("QA 存在阻断项，不能批准");
+  if (qa.overall_status === "failed" && input.decision === "approved") {
+    throw new Error("QA 存在阻断项，不能批准");
+  }
   if (input.decision === "approved" && qa.overall_status === "warning" && !input.reason?.trim()) {
     throw new Error("QA 为警告状态，批准时必须填写人工确认理由");
   }
