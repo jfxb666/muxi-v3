@@ -95,7 +95,7 @@ try {
     if (fs.existsSync(dbPath)) {
       try {
         const current = readSchema();
-        if (current.schemaVersion >= 8) {
+        if (current.schemaVersion >= 10) {
           schema = current;
           break;
         }
@@ -111,7 +111,7 @@ try {
 
   const signature = signatureStatus(exePath);
   result = {
-    ok: integrity === "ok" && migrationCount === 8 && schemaVersion === 8 && whisperBundled && child.exitCode === null,
+    ok: integrity === "ok" && migrationCount === 10 && schemaVersion === 10 && whisperBundled && child.exitCode === null,
     exePath,
     userData,
     dbPath,

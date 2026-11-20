@@ -1,8 +1,25 @@
-import { useEffect, useState, useCallback } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Sparkles, Eye, Mic, Scissors } from "lucide-react";
+import {
+  AlertTriangle, Check, CheckCircle2, Cloud, Eye, Film, Loader2, Lock,
+  Mic, Play, Scissors, ShieldCheck, Sparkles, Square, Subtitles, XCircle,
+} from "lucide-react";
+import {
+  Chip, EmptyState, ErrorBanner, Field, InlineNote, NoticeBanner, PageHeader,
+  Panel, PanelHead, ProgressBar, Toggle, cx, timecode, fileNameOf,
+} from "../components/ui";
 
-interface Asset { id: string; source_path: string; duration_ms: number | null; availability_status: string; }
+interface Asset {
+  id: string;
+  source_path: string;
+  duration_ms: number | null;
+  availability_status: string;
+  thumbnail_path: string | null;
+  analysis_status: string | null;
+  has_audio: number;
+  width: number | null;
+  height: number | null;
+}
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
@@ -44,15 +61,33 @@ interface TranscriptionData {
   warning?: string;
 }
 
-function msToTimecode(ms: number): string {
-  const total = Math.max(0, Math.round(ms / 1000));
-  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+interface RoleBinding {
+  providerId: string;
+  model: string;
 }
+
+type StageState = "idle" | "running" | "done" | "failed" | "skipped";
+interface AssetStages {
+  scene: StageState;
+  asr: StageState;
+  analyze: StageState;
+}
+
+interface LogRow {
+  id: number;
+  time: string;
+  text: string;
+  tone: "info" | "ok" | "warn" | "error";
+}
+
+const EMPTY_STAGES: AssetStages = { scene: "idle", asr: "idle", analyze: "idle" };
 
 export function AnalysisPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [assets, setAssets] = useState<Asset[]>([]);
-  const [assetId, setAssetId] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [activeAssetId, setActiveAssetId] = useState("");
+  const [query, setQuery] = useState("");
   const [userHint, setUserHint] = useState("");
   const [targetCount, setTargetCount] = useState(5);
   const [preview, setPreview] = useState<PreviewData | null>(null);
@@ -64,75 +99,175 @@ export function AnalysisPage() {
   const [transcriptInfo, setTranscriptInfo] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<TranscriptRow[]>([]);
   const [asrStatus, setAsrStatus] = useState<AsrStatus | null>(null);
+  const [role, setRole] = useState<RoleBinding | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stages, setStages] = useState<Record<string, AssetStages>>({});
+  const [logs, setLogs] = useState<LogRow[]>([]);
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
+  const [options, setOptions] = useState({ scene: true, asr: true, analyze: false });
+
+  const addLog = useCallback((text: string, tone: LogRow["tone"] = "info") => {
+    setLogs((current) => [
+      ...current,
+      { id: Date.now() + Math.floor(Math.random() * 1000), time: new Date().toLocaleTimeString("zh-CN", { hour12: false }), text, tone },
+    ].slice(-80));
+  }, []);
 
   const load = useCallback(async () => {
     if (!projectId) return;
-    const res = (await window.muxi.assets.list({ projectId })) as IpcResult;
-    if (res.ok) {
-      const list = ((res.data as Asset[]) || []).filter((a) => a.availability_status === "available");
+    const [assetsResult, asrResult, roleResult] = await Promise.all([
+      window.muxi.assets.list({ projectId }) as Promise<IpcResult>,
+      window.muxi.system.asrStatus() as Promise<IpcResult>,
+      window.muxi.providers.getRole({ role: "story_analysis" }) as Promise<IpcResult>,
+    ]);
+    if (assetsResult.ok) {
+      const list = ((assetsResult.data as Asset[]) || []).filter((asset) => asset.availability_status === "available");
       setAssets(list);
-      if (list.length && !assetId) setAssetId(list[0].id);
+      setStages((current) => {
+        const next = { ...current };
+        for (const asset of list) if (!next[asset.id]) next[asset.id] = { ...EMPTY_STAGES };
+        return next;
+      });
+      const saved = (() => {
+        try {
+          const raw = sessionStorage.getItem("muxi.analysis.selection");
+          return raw ? (JSON.parse(raw) as string[]) : [];
+        } catch {
+          return [];
+        }
+      })();
+      const validSaved = saved.filter((id) => list.some((asset) => asset.id === id));
+      if (validSaved.length > 0) {
+        setSelectedIds(new Set(validSaved));
+        setActiveAssetId((current) => validSaved.includes(current) ? current : validSaved[0]);
+      } else if (list.length > 0) {
+        setSelectedIds((current) => current.size > 0 ? current : new Set([list[0].id]));
+        setActiveAssetId((current) => current || list[0].id);
+      }
+    } else {
+      setError(assetsResult.error || "加载素材失败");
     }
-  }, [projectId, assetId]);
+    if (asrResult.ok) setAsrStatus(asrResult.data as AsrStatus);
+    if (roleResult.ok) {
+      const configuredRole = (roleResult.data as RoleBinding | null) || null;
+      setRole(configuredRole);
+      if (configuredRole) setOptions((current) => ({ ...current, analyze: true }));
+    }
+  }, [projectId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
-    (async () => {
-      const res = (await window.muxi.system.asrStatus()) as IpcResult;
-      if (res.ok) setAsrStatus(res.data as AsrStatus);
-    })();
-  }, []);
-
-  useEffect(() => {
-    (async () => {
-      if (!assetId) {
-        setTranscripts([]);
-        return;
-      }
-      const res = (await window.muxi.evidence.transcripts({ assetId })) as IpcResult;
-      if (res.ok) {
-        const rows = (res.data as TranscriptRow[]) || [];
+    if (!activeAssetId) {
+      setTranscripts([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const result = (await window.muxi.evidence.transcripts({ assetId: activeAssetId })) as IpcResult;
+      if (cancelled) return;
+      if (result.ok) {
+        const rows = (result.data as TranscriptRow[]) || [];
         setTranscripts(rows);
-        setTranscriptInfo(rows.length > 0 ? `已有本地转写：${rows.length} 段` : null);
+        if (rows.length > 0 && !transcriptInfo) setTranscriptInfo(`已有本地转写：${rows.length} 段`);
       }
     })();
-  }, [assetId]);
+    return () => { cancelled = true; };
+  }, [activeAssetId]);
 
-  const loadPreview = async () => {
-    const res = (await window.muxi.ai.requestPreview({
+  const filteredAssets = useMemo(() => assets.filter((asset) => {
+    if (!query.trim()) return true;
+    return fileNameOf(asset.source_path).toLowerCase().includes(query.trim().toLowerCase());
+  }), [assets, query]);
+
+  const activeAsset = assets.find((asset) => asset.id === activeAssetId) || null;
+  const primaryAssetId = [...selectedIds][0] || activeAssetId;
+  const primaryAsset = assets.find((asset) => asset.id === primaryAssetId) || activeAsset;
+
+  const setStage = (assetId: string, stage: keyof AssetStages, status: StageState) => {
+    setStages((current) => ({
+      ...current,
+      [assetId]: { ...(current[assetId] || EMPTY_STAGES), [stage]: status },
+    }));
+  };
+
+  const totalSteps = [...selectedIds].length * ((options.scene ? 1 : 0) + (options.asr ? 1 : 0) + (options.analyze ? 1 : 0));
+  const completedSteps = [...selectedIds].reduce((sum, id) => {
+    const row = stages[id] || EMPTY_STAGES;
+    return sum
+      + (options.scene && row.scene === "done" ? 1 : 0)
+      + (options.asr && (row.asr === "done" || row.asr === "skipped") ? 1 : 0)
+      + (options.analyze && (row.analyze === "done" || row.analyze === "skipped") ? 1 : 0);
+  }, 0);
+  const runProgress = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0;
+
+  const toggleAsset = (assetId: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(assetId)) next.delete(assetId);
+      else next.add(assetId);
+      return next;
+    });
+    setActiveAssetId(assetId);
+    setPreview(null);
+    setConsent(false);
+  };
+
+  const loadPreview = async (assetId = primaryAssetId) => {
+    if (!assetId) {
+      setError("请先选择素材");
+      return;
+    }
+    setError(null);
+    const result = (await window.muxi.ai.requestPreview({
       userHint: userHint || undefined,
-      assetId: assetId || undefined,
+      assetId,
       targetCount,
     })) as IpcResult;
-    if (res.ok) { setPreview(res.data as PreviewData); setConsent(false); }
-    else setError(res.error || "获取预览失败");
-  };
-
-  const handleEnsureEvidence = async () => {
-    if (!projectId || !assetId) return;
-    setError(null); setDetecting(true); setSceneInfo(null);
-    const res = (await window.muxi.evidence.ensure({ projectId, assetId })) as IpcResult;
-    setDetecting(false);
-    const data = res.data as { created: number; sceneCount: number; frameCount: number; warning?: string } | undefined;
-    if (res.ok && data) {
-      setSceneInfo(`本地场景切分完成：${data.sceneCount} 个场景，${data.frameCount} 张关键帧${data.warning ? `（${data.warning}）` : ""}`);
-      loadPreview();
+    if (result.ok) {
+      setPreview(result.data as PreviewData);
+      setConsent(false);
+      addLog("已生成云端请求预览，等待确认发送范围", "info");
     } else {
-      setError(res.error || "场景切分失败");
+      setError(result.error || "获取请求预览失败");
     }
   };
 
-  const handleTranscribe = async () => {
+  const handleEnsureEvidence = async (assetId = primaryAssetId) => {
     if (!projectId || !assetId) return;
-    setError(null); setTranscribing(true); setTranscriptInfo(null);
-    const res = (await window.muxi.evidence.transcribe({ projectId, assetId })) as IpcResult;
+    setError(null);
+    setDetecting(true);
+    setSceneInfo(null);
+    const result = (await window.muxi.evidence.ensure({ projectId, assetId })) as IpcResult;
+    setDetecting(false);
+    const data = result.data as { created: number; sceneCount: number; frameCount: number; warning?: string } | undefined;
+    if (result.ok && data) {
+      const info = `本地场景切分完成：${data.sceneCount} 个场景，${data.frameCount} 张关键帧${data.warning ? `（${data.warning}）` : ""}`;
+      setSceneInfo(info);
+      addLog(info, "ok");
+      setStage(assetId, "scene", "done");
+    } else {
+      setStage(assetId, "scene", "failed");
+      setError(result.error || "场景切分失败");
+      addLog(result.error || "场景切分失败", "error");
+    }
+  };
+
+  const handleTranscribe = async (assetId = activeAssetId || primaryAssetId) => {
+    if (!projectId || !assetId) return;
+    setError(null);
+    setTranscribing(true);
+    setTranscriptInfo(null);
+    setStage(assetId, "asr", "running");
+    addLog(`开始本地 ASR：${fileNameOf(assets.find((asset) => asset.id === assetId)?.source_path)}`, "info");
+    const result = (await window.muxi.evidence.transcribe({ projectId, assetId })) as IpcResult;
     setTranscribing(false);
-    const data = res.data as TranscriptionData | undefined;
-    if (!res.ok || !data) {
-      setError(res.error || "本地转写失败");
+    const data = result.data as TranscriptionData | undefined;
+    if (!result.ok || !data) {
+      setStage(assetId, "asr", "failed");
+      setError(result.error || "本地转写失败");
+      addLog(result.error || "本地转写失败", "error");
       return;
     }
     setTranscripts(data.segments.map((segment) => ({
@@ -142,157 +277,464 @@ export function AnalysisPage() {
       text: segment.text,
       source: "whisper.cpp",
     })));
-    setTranscriptInfo(
-      data.warning
-        ? data.warning
-        : `本地转写${data.cached ? "已存在" : "完成"}：${data.created} 段 · 模型 ${data.model} · 语言 ${data.language} · ${(data.elapsedMs / 1000).toFixed(1)} 秒`
-    );
-    if (!data.warning) loadPreview();
+    const info = data.warning
+      ? data.warning
+      : `本地转写完成：${data.created} 段 · 模型 ${data.model} · 语言 ${data.language} · ${(data.elapsedMs / 1000).toFixed(1)} 秒`;
+    setTranscriptInfo(info);
+    setStage(assetId, "asr", data.warning ? "skipped" : "done");
+    addLog(data.warning ? `ASR 提示：${data.warning}` : `ASR 完成：${data.created} 段 · ${(data.elapsedMs / 1000).toFixed(1)} 秒`, data.warning ? "warn" : "ok");
+  };
+
+  const handleAnalyzeOne = async (assetId: string) => {
+    if (!projectId || !assetId) return { ok: false, candidates: 0 };
+    const result = (await window.muxi.ai.analyze({
+      projectId,
+      assetId,
+      userHint: userHint || undefined,
+      targetCount,
+    })) as IpcResult;
+    const data = result.data as {
+      ok: boolean; errorSummary?: string; warning?: string; candidatesCreated?: number; rejectedCount?: number;
+      summary?: string; sceneCount?: number; transcriptCount?: number; transcriptTruncated?: boolean;
+      evidencedCount?: number; inferredCount?: number; inputTokens?: number; outputTokens?: number;
+      usageEstimated?: boolean; estimatedCostUsd?: number;
+    } | undefined;
+    if (result.ok && data?.ok) {
+      const line =
+        `分析完成：生成 ${data.candidatesCreated ?? 0} 条候选，越界拒绝 ${data.rejectedCount ?? 0} 条。` +
+        `场景 ${data.sceneCount ?? 0} 个，对白 ${data.transcriptCount ?? 0} 段，有证据 ${data.evidencedCount ?? 0} 条，模型推断 ${data.inferredCount ?? 0} 条。` +
+        `${data.transcriptTruncated ? " 对白过多，发送时已截断。" : ""}` +
+        `${data.inputTokens !== undefined ? ` Token ${data.inputTokens} 输入 / ${data.outputTokens ?? 0} 输出${data.usageEstimated ? "（估算）" : ""}。` : ""}` +
+        `${data.estimatedCostUsd !== undefined ? ` 估算成本 $${data.estimatedCostUsd.toFixed(4)}。` : ""}` +
+        `${data.warning ? ` 注意：${data.warning}` : ""}${data.summary ? ` 剧情摘要：${data.summary}` : ""}`;
+      setResult(line);
+      setStage(assetId, "analyze", "done");
+      addLog(line, data.warning ? "warn" : "ok");
+      return { ok: true, candidates: data.candidatesCreated ?? 0 };
+    }
+    const message = data?.errorSummary || result.error || "分析失败";
+    setError(message);
+    setStage(assetId, "analyze", "failed");
+    addLog(message, "error");
+    return { ok: false, candidates: 0 };
   };
 
   const handleAnalyze = async () => {
-    if (!consent) { setError("请先确认请求预览"); return; }
-    setError(null); setResult(null); setRunning(true);
-    const res = (await window.muxi.ai.analyze({ projectId: projectId!, assetId, userHint: userHint || undefined, targetCount })) as IpcResult;
-    setRunning(false);
-    const data = res.data as {
-      ok: boolean; errorSummary?: string; warning?: string; candidatesCreated?: number; rejectedCount?: number;
-      summary?: string; sceneCount?: number; transcriptCount?: number; transcriptTruncated?: boolean;
-      evidencedCount?: number; inferredCount?: number;
-      inputTokens?: number; outputTokens?: number; usageEstimated?: boolean; estimatedCostUsd?: number;
-    } | undefined;
-    if (res.ok && data?.ok) {
-      setResult(
-        `分析完成：生成 ${data.candidatesCreated ?? 0} 条候选，越界拒绝 ${data.rejectedCount ?? 0} 条。` +
-        `本地场景 ${data.sceneCount ?? 0} 个，本地对白 ${data.transcriptCount ?? 0} 段，有证据候选 ${data.evidencedCount ?? 0} 条，模型推断 ${data.inferredCount ?? 0} 条。` +
-        `${data.transcriptTruncated ? " 对白过多，发送给模型时已截断。" : ""}` +
-        `${data.inputTokens !== undefined ? ` Token${data.usageEstimated ? "（估算）" : ""}：${data.inputTokens} 输入 / ${data.outputTokens ?? 0} 输出。` : ""}` +
-        `${data.estimatedCostUsd !== undefined ? ` 估算成本 $${data.estimatedCostUsd.toFixed(4)}。` : ""}` +
-        `${data.warning ? ` 注意：${data.warning}` : ""}${data.summary ? ` 剧情摘要：${data.summary}` : ""}`
-      );
-      setSceneInfo(`当前素材场景证据：${data.sceneCount ?? 0} 个`);
-    } else {
-      setError(data?.errorSummary || res.error || "分析失败");
+    if (!consent) {
+      setError("请先确认云端请求预览");
+      return;
     }
+    setError(null);
+    setResult(null);
+    setRunning(true);
+    setRunStartedAt(Date.now());
+    addLog("开始云端剧情分析", "info");
+    await handleAnalyzeOne(primaryAssetId);
+    setRunning(false);
   };
 
-  return (
-    <div className="max-w-3xl">
-      <div className="flex items-center gap-2 mb-6">
-        <Sparkles size={20} style={{ color: "var(--color-primary)" }} />
-        <h1 className="text-xl font-bold">AI 识别</h1>
-      </div>
+  const runPipeline = async () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) {
+      setError("请至少选择一个素材");
+      return;
+    }
+    if (options.analyze && !consent) {
+      setError("已勾选云端剧情分析。请先点击「请求预览」并确认发送范围，或取消该选项只跑本地预处理。");
+      return;
+    }
+    setError(null);
+    setResult(null);
+    setRunning(true);
+    setRunStartedAt(Date.now());
+    addLog(`开始识别 ${ids.length} 个素材`, "info");
+    for (const id of ids) {
+      const name = fileNameOf(assets.find((asset) => asset.id === id)?.source_path);
+      if (options.scene) {
+        setStage(id, "scene", "running");
+        addLog(`${name}：场景切分`, "info");
+        await handleEnsureEvidence(id);
+      }
+      if (options.asr) {
+        if (!asrStatus?.ready) {
+          setStage(id, "asr", "skipped");
+          addLog(`${name}：本地 ASR 未安装，跳过`, "warn");
+        } else {
+          await handleTranscribe(id);
+        }
+      }
+      if (options.analyze) {
+        setStage(id, "analyze", "running");
+        addLog(`${name}：云端剧情与高光分析`, "info");
+        await handleAnalyzeOne(id);
+      }
+    }
+    addLog("本轮识别流程结束", "ok");
+    setRunning(false);
+  };
 
-      {error && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>{error}</div>}
-      {result && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-surface-raised)", color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}>{result}</div>}
-      {sceneInfo && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-surface-raised)", color: "var(--color-text-muted)", border: "1px solid var(--color-border)" }}>{sceneInfo}</div>}
-      {transcriptInfo && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-surface-raised)", color: "var(--color-text-muted)", border: "1px solid var(--color-border)" }}>{transcriptInfo}</div>}
+  const elapsed = runStartedAt ? Math.max(0, Math.round((Date.now() - runStartedAt) / 1000)) : 0;
+
+  return (
+    <div className="mui-page mui-page-tight">
+      <PageHeader
+        eyebrow="识别工作台"
+        icon={Sparkles}
+        title="AI 识别"
+        subtitle="本地场景切分与 ASR 先跑；只有配置并确认后的云端模型才会收到必要文本，不会上传原始视频。"
+        actions={(
+          <>
+            <Chip tone={asrStatus?.ready ? "mint" : "warning"}>
+              {asrStatus?.ready ? <CheckCircle2 size={10} /> : <AlertTriangle size={10} />}
+              {asrStatus?.ready ? "本地 ASR 就绪" : "本地 ASR 不可用"}
+            </Chip>
+            <button className="mui-btn mui-btn-primary" onClick={runPipeline} disabled={running || selectedIds.size === 0}>
+              {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+              {running ? "识别进行中…" : "开始识别"}
+            </button>
+          </>
+        )}
+      />
+
+      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
       {asrStatus && !asrStatus.ready && (
-        <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-surface-raised)", color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}>
-          {asrStatus.error}
-        </div>
+        <InlineNote tone="warning" icon={AlertTriangle}>{asrStatus.error || "本地 ASR 未就绪，仍可运行场景切分；转写阶段会被跳过。"}</InlineNote>
       )}
 
-      {assets.length === 0 ? (
-        <div className="text-center py-16" style={{ color: "var(--color-text-muted)" }}>
-          <p>请先在「素材管理」导入至少一个可用视频。</p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="p-4 rounded-lg space-y-3" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
-            <div>
-              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>选择素材</label>
-              <select className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-bg)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                value={assetId} onChange={(e) => { setAssetId(e.target.value); setSceneInfo(null); setTranscriptInfo(null); setPreview(null); setConsent(false); }}>
-                {assets.map((a) => <option key={a.id} value={a.id}>{a.source_path.split(/[\\/]/).pop()}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>剧情提示（可选，会发送给模型）</label>
-              <textarea className="w-full px-3 py-2 rounded text-sm" rows={2}
-                style={{ background: "var(--color-bg)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                value={userHint} onChange={(e) => setUserHint(e.target.value)}
-                placeholder="例如：这是一部都市爱情短剧，重点找冲突和反转片段" />
-            </div>
-            <div>
-              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>候选数量：{targetCount}</label>
-              <input type="range" min={1} max={20} value={targetCount} onChange={(e) => setTargetCount(Number(e.target.value))} className="w-full" />
-            </div>
+      <div className="grid grid-cols-1 xl:grid-cols-[252px_minmax(0,1fr)_280px] gap-3 items-start mt-3">
+        <Panel className="xl:sticky xl:top-3">
+          <PanelHead
+            title="选择视频素材"
+            icon={Film}
+            meta={`${selectedIds.size}/${assets.length}`}
+            actions={(
+              <button
+                className="mui-btn !px-2 !py-1 !text-[10px]"
+                onClick={() => setSelectedIds(new Set(assets.map((asset) => asset.id)))}
+                disabled={assets.length === 0}
+              >
+                全选
+              </button>
+            )}
+          />
+          <div className="p-2.5">
+            <input
+              className="mui-input !py-1.5 !text-[11px]"
+              placeholder="搜索素材"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
           </div>
+          <div className="px-2 pb-2.5 max-h-[330px] overflow-auto mui-scroll space-y-1">
+            {assets.length === 0 ? (
+              <EmptyState icon={Film} title="没有可用素材" hint="先在素材管理扫描项目目录或导入视频。" />
+            ) : filteredAssets.map((asset) => {
+              const checked = selectedIds.has(asset.id);
+              const active = activeAssetId === asset.id;
+              return (
+                <button
+                  key={asset.id}
+                  className={cx("w-full flex items-center gap-2 rounded-lg p-1.5 text-left transition-colors", active && "ring-1 ring-[var(--color-primary)]")}
+                  style={{ background: active ? "rgba(163,91,255,0.1)" : "transparent" }}
+                  onClick={() => { setActiveAssetId(asset.id); setPreview(null); setConsent(false); }}
+                >
+                  <span
+                    className="w-5 h-5 rounded-md flex-shrink-0 flex items-center justify-center"
+                    style={{
+                      background: checked ? "var(--color-primary-strong)" : "rgba(8,8,24,0.6)",
+                      border: `1px solid ${checked ? "var(--color-primary)" : "rgba(255,255,255,0.18)"}`,
+                    }}
+                    onClick={(event) => { event.stopPropagation(); toggleAsset(asset.id); }}
+                  >
+                    {checked && <Check size={11} />}
+                  </span>
+                  <span className="w-[62px] h-[36px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
+                    {asset.thumbnail_path
+                      ? <img src={`muxi-media://thumbnail/${asset.id}`} alt="" className="w-full h-full object-cover" />
+                      : <Film size={14} className="m-auto" style={{ color: "var(--color-text-dim)" }} />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[10.5px] truncate" style={{ color: "var(--color-text)" }} title={asset.source_path}>{fileNameOf(asset.source_path)}</span>
+                    <span className="block text-[9px] mt-0.5" style={{ color: "var(--color-text-dim)" }}>
+                      {timecode(asset.duration_ms)} · {asset.has_audio ? "有声" : "无声"} · {asset.analysis_status === "completed" ? "已识别" : "待识别"}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="border-t px-3 py-2.5 text-[10px] flex items-center justify-between"
+            style={{ borderColor: "rgba(55,49,95,0.55)", color: "var(--color-text-dim)" }}>
+            <span>已选择 {selectedIds.size} 个</span>
+            <span>{assets.filter((asset) => asset.analysis_status === "completed").length} 个已识别</span>
+          </div>
+        </Panel>
+
+        <div className="space-y-3 min-w-0">
+          <Panel>
+            <PanelHead
+              title="识别能力与模型"
+              icon={Sparkles}
+              actions={(
+                <Chip tone={role ? "mint" : "warning"}>
+                  {role ? `${role.model}` : "未配置剧情分析模型"}
+                </Chip>
+              )}
+            />
+            <div className="p-3.5 space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                  <Toggle
+                    checked={options.scene}
+                    onChange={(value) => setOptions((current) => ({ ...current, scene: value }))}
+                    label={<span className="flex items-center gap-1.5"><Scissors size={11} /> 场景切分</span>}
+                    hint="FFmpeg 镜头边界 + 关键帧，本地执行"
+                  />
+                </div>
+                <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                  <Toggle
+                    checked={options.asr}
+                    onChange={(value) => setOptions((current) => ({ ...current, asr: value }))}
+                    label={<span className="flex items-center gap-1.5"><Mic size={11} /> 本地语音转写</span>}
+                    hint={asrStatus?.ready ? `whisper.cpp · ${asrStatus.modelName}` : "未安装，运行时会跳过"}
+                    disabled={!asrStatus?.ready}
+                  />
+                </div>
+                <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                  <Toggle
+                    checked={options.analyze}
+                    onChange={(value) => {
+                      setOptions((current) => ({ ...current, analyze: value }));
+                      if (value) void loadPreview(primaryAssetId);
+                    }}
+                    label={<span className="flex items-center gap-1.5"><Cloud size={11} /> 剧情与高光分析</span>}
+                    hint={role ? `云端 ${role.model} · 仅发送文本与时间码` : "未配置剧情分析角色，无法启用"}
+                    disabled={!role}
+                  />
+                </div>
+                <div className="rounded-xl p-3 opacity-55" style={{ background: "rgba(10,10,30,0.46)", border: "1px dashed rgba(85,77,132,0.6)" }}>
+                  <div className="flex items-center gap-1.5 text-[11.5px]"><Subtitles size={11} /> OCR 字幕识别 <Chip>未启用</Chip></div>
+                  <div className="mui-hint mt-1">未安装 OCR 引擎；不会把 ASR 对白冒充画面文字。</div>
+                </div>
+                <div className="rounded-xl p-3 opacity-55" style={{ background: "rgba(10,10,30,0.46)", border: "1px dashed rgba(85,77,132,0.6)" }}>
+                  <div className="flex items-center gap-1.5 text-[11.5px]"><Eye size={11} /> 视觉画面理解 <Chip>未配置</Chip></div>
+                  <div className="mui-hint mt-1">当前模型只接收文本与场景元数据，不能生成画面内容结论。</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-[1fr_180px] gap-3">
+                <Field label="剧情提示（可选，会发送给云端模型）" hint="例如：都市爱情短剧，重点找冲突和反转。">
+                  <textarea
+                    className="mui-input !min-h-[58px]"
+                    rows={2}
+                    value={userHint}
+                    onChange={(event) => setUserHint(event.target.value)}
+                    placeholder="描述题材、节奏或需要保留的情绪点"
+                  />
+                </Field>
+                <Field label={`候选数量：${targetCount}`} hint="模型会在证据范围内挑选候选。">
+                  <input
+                    type="range"
+                    min={1}
+                    max={20}
+                    value={targetCount}
+                    onChange={(event) => setTargetCount(Number(event.target.value))}
+                    className="w-full"
+                  />
+                </Field>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button className="mui-btn" onClick={() => handleEnsureEvidence()} disabled={detecting || !primaryAssetId}>
+                  <Scissors size={13} /> {detecting ? "场景切分中…" : "本地场景切分"}
+                </button>
+                <button className="mui-btn" onClick={() => handleTranscribe()} disabled={transcribing || !primaryAssetId || asrStatus?.ready === false}>
+                  <Mic size={13} /> {transcribing ? "本地转写中…" : "本地转写"}
+                </button>
+                <button className="mui-btn" onClick={() => loadPreview()} disabled={!primaryAssetId}>
+                  <Eye size={13} /> 请求预览
+                </button>
+                <button className="mui-btn" onClick={handleAnalyze} disabled={running || !consent || !primaryAssetId}>
+                  <Sparkles size={13} /> 开始分析
+                </button>
+                <span className="ml-auto text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+                  {running ? `运行 ${elapsed}s` : `${totalSteps} 个步骤 · 已完成 ${completedSteps}`}
+                </span>
+              </div>
+            </div>
+          </Panel>
 
           {preview && (
-            <div className="p-4 rounded-lg" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-primary)" }}>
-              <div className="font-medium mb-2 text-sm">请求预览</div>
-              <div className="text-xs mb-3" style={{ color: "var(--color-text-muted)" }}>
-                Provider: {preview.providerName} · 模型: {preview.model} · 用途: {preview.purpose}
-              </div>
-              <div className="text-xs mb-3" style={{ color: "var(--color-text-muted)" }}>
-                预计 Token：{preview.estimatedInputTokens} 输入 / {preview.estimatedOutputTokens} 输出 ·{" "}
-                {preview.estimatedCostUsdMin !== null && preview.estimatedCostUsdMax !== null
-                  ? `成本约 $${preview.estimatedCostUsdMin.toFixed(4)}–$${preview.estimatedCostUsdMax.toFixed(4)}`
-                  : "金额未知"}
-                <span className="block mt-0.5">{preview.costNote}</span>
-              </div>
-              <table className="w-full text-xs mb-3">
-                <thead><tr style={{ color: "var(--color-text-muted)" }}><th className="text-left py-1">字段</th><th className="text-left py-1">是否发送</th><th className="text-left py-1">说明</th></tr></thead>
-                <tbody>
-                  {preview.fields.map((f) => (
-                    <tr key={f.name}>
-                      <td className="py-1">{f.name}</td>
-                      <td className="py-1" style={{ color: f.included ? "var(--color-warning)" : "var(--color-mint)" }}>{f.included ? "发送" : "不上传"}</td>
-                      <td className="py-1">{f.note}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-                我确认同意按上述范围发送数据
-              </label>
-            </div>
-          )}
-
-          {transcripts.length > 0 && (
-            <div className="p-4 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
-              <div className="flex items-center justify-between mb-2">
-                <div className="text-sm font-medium">本地对白转写</div>
-                <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>{transcripts.length} 段 · 仅本地保存</div>
-              </div>
-              <div className="space-y-1 max-h-40 overflow-auto">
-                {transcripts.slice(0, 8).map((item) => (
-                  <div key={item.id} className="text-xs">
-                    <span style={{ color: "var(--color-text-muted)" }}>{msToTimecode(item.start_ms)} - {msToTimecode(item.end_ms)}</span>{" "}
-                    <span>{item.text}</span>
+            <Panel>
+              <PanelHead
+                title="云端请求预览"
+                icon={ShieldCheck}
+                meta={`${preview.providerName} · ${preview.model}`}
+                actions={<Chip tone="warning">需要确认</Chip>}
+              />
+              <div className="p-3.5 space-y-2.5">
+                <div className="grid grid-cols-3 gap-2 text-[10px]">
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(8,8,25,0.46)" }}>
+                    <div style={{ color: "var(--color-text-dim)" }}>输入 Token</div>
+                    <div className="text-[13px] font-semibold mt-0.5">{preview.estimatedInputTokens}</div>
                   </div>
-                ))}
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(8,8,25,0.46)" }}>
+                    <div style={{ color: "var(--color-text-dim)" }}>输出 Token</div>
+                    <div className="text-[13px] font-semibold mt-0.5">{preview.estimatedOutputTokens}</div>
+                  </div>
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(8,8,25,0.46)" }}>
+                    <div style={{ color: "var(--color-text-dim)" }}>预估成本</div>
+                    <div className="text-[13px] font-semibold mt-0.5">
+                      {preview.estimatedCostUsdMin !== null && preview.estimatedCostUsdMax !== null
+                        ? `$${preview.estimatedCostUsdMin.toFixed(4)}–$${preview.estimatedCostUsdMax.toFixed(4)}`
+                        : "未知"}
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  {preview.fields.map((field) => (
+                    <div key={field.name} className="flex items-start gap-2 text-[10.5px]">
+                      <span style={{ color: field.included ? "var(--color-warning)" : "var(--color-mint)" }}>
+                        {field.included ? "发送" : "不上传"}
+                      </span>
+                      <span style={{ color: "var(--color-text-muted)" }}>{field.name}</span>
+                      <span className="ml-auto text-right max-w-[54%]" style={{ color: "var(--color-text-dim)" }}>{field.note}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{preview.costNote}</div>
+                <label className="flex items-center gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
+                  <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+                  我确认按上述范围发送数据，仅用于本次剧情与高光分析
+                </label>
               </div>
-              {transcripts.length > 8 && (
-                <div className="text-xs mt-2" style={{ color: "var(--color-text-muted)" }}>仅显示前 8 段，完整转写已写入证据库。</div>
-              )}
-            </div>
+            </Panel>
           )}
 
-          <div className="flex gap-2 justify-end">
-            <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}
-              onClick={handleEnsureEvidence} disabled={detecting || !assetId}>
-              <Scissors size={14} /> {detecting ? "场景切分中…" : "本地场景切分"}
-            </button>
-            <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}
-              onClick={handleTranscribe} disabled={transcribing || !assetId || asrStatus?.ready === false}>
-              <Mic size={14} /> {transcribing ? "本地转写中…" : "本地转写"}
-            </button>
-            <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}
-              onClick={loadPreview}>
-              <Eye size={14} /> 请求预览
-            </button>
-            <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm text-white disabled:opacity-50"
-              style={{ background: "var(--color-primary-strong)" }}
-              onClick={handleAnalyze} disabled={running || !consent || !assetId}>
-              <Sparkles size={14} /> {running ? "分析中…" : "开始分析"}
-            </button>
-          </div>
+          {result && <NoticeBanner>{result}</NoticeBanner>}
+
+          <Panel>
+            <PanelHead
+              title="识别任务"
+              icon={Play}
+              meta={running ? "运行中" : completedSteps > 0 ? "已结束" : "等待开始"}
+              actions={<span className="text-[10px] font-normal" style={{ color: "var(--color-text-dim)" }}>{runProgress}%</span>}
+            />
+            <div className="p-3.5">
+              <ProgressBar value={runProgress} tone={running ? "primary" : runProgress === 100 ? "mint" : "primary"} />
+              <div className="mt-3 space-y-1.5">
+                {[...selectedIds].length === 0 ? (
+                  <EmptyState title="尚未选择素材" hint="勾选左侧视频后开始识别。" />
+                ) : [...selectedIds].map((id) => {
+                  const asset = assets.find((row) => row.id === id);
+                  const row = stages[id] || EMPTY_STAGES;
+                  const done = [options.scene && row.scene === "done", options.asr && (row.asr === "done" || row.asr === "skipped"), options.analyze && row.analyze === "done"].filter(Boolean).length;
+                  const total = (options.scene ? 1 : 0) + (options.asr ? 1 : 0) + (options.analyze ? 1 : 0);
+                  return (
+                    <div key={id} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2"
+                      style={{ background: "rgba(9,9,27,0.42)", border: "1px solid rgba(55,49,95,0.5)" }}>
+                      <span className="w-[54px] h-[31px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
+                        {asset?.thumbnail_path && <img src={`muxi-media://thumbnail/${asset.id}`} alt="" className="w-full h-full object-cover" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10.5px] truncate">{fileNameOf(asset?.source_path)}</div>
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <StagePill label="场景" state={row.scene} />
+                          <StagePill label="ASR" state={row.asr} />
+                          <StagePill label="分析" state={row.analyze} />
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-semibold" style={{ color: done === total && total > 0 ? "var(--color-mint)" : "var(--color-text-muted)" }}>
+                        {done}/{total}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </Panel>
         </div>
-      )}
+
+        <div className="space-y-3">
+          <Panel>
+            <PanelHead title="隐私与本地状态" icon={Lock} />
+            <div className="p-3 space-y-2">
+              <div className="flex items-center justify-between text-[10.5px]">
+                <span style={{ color: "var(--color-text-muted)" }}>原始视频</span>
+                <Chip tone="mint">只在本机</Chip>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px]">
+                <span style={{ color: "var(--color-text-muted)" }}>场景与关键帧</span>
+                <Chip tone="mint">本地处理</Chip>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px]">
+                <span style={{ color: "var(--color-text-muted)" }}>云端模型</span>
+                <Chip tone={consent ? "warning" : "neutral"}>{consent ? "已确认发送" : "未发送"}</Chip>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px]">
+                <span style={{ color: "var(--color-text-muted)" }}>OCR / 视觉</span>
+                <Chip>未启用</Chip>
+              </div>
+            </div>
+          </Panel>
+
+          <Panel>
+            <PanelHead title="本地对白" icon={Mic} meta={`${transcripts.length} 段`} />
+            <div className="p-2.5 max-h-[230px] overflow-auto mui-scroll">
+              {transcriptInfo && <div className="text-[10px] px-1.5 pb-2" style={{ color: "var(--color-mint)" }}>{transcriptInfo}</div>}
+              {transcripts.length === 0 ? (
+                <div className="text-[10.5px] px-1.5 py-3" style={{ color: "var(--color-text-dim)" }}>
+                  当前素材还没有本地转写。点击「本地转写」后会写入证据库。
+                </div>
+              ) : transcripts.map((row) => (
+                <div key={row.id} className="px-1.5 py-1.5 border-b last:border-b-0" style={{ borderColor: "rgba(55,49,95,0.4)" }}>
+                  <div className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>{timecode(row.start_ms)} - {timecode(row.end_ms)}</div>
+                  <div className="text-[10.5px] mt-0.5">{row.text}</div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          <Panel>
+            <PanelHead title="处理日志" icon={Square} meta={`${logs.length} 条`} />
+            <div className="p-2.5 max-h-[300px] overflow-auto mui-scroll space-y-1">
+              {logs.length === 0 ? (
+                <div className="text-[10px] py-2" style={{ color: "var(--color-text-dim)" }}>尚未开始。日志只记录真实阶段结果。</div>
+              ) : logs.slice().reverse().map((row) => (
+                <div key={row.id} className="flex gap-2 text-[9.5px] leading-relaxed">
+                  <span className="flex-shrink-0" style={{ color: "var(--color-text-dim)" }}>{row.time}</span>
+                  <span style={{
+                    color: row.tone === "ok" ? "var(--color-mint)"
+                      : row.tone === "warn" ? "var(--color-warning)"
+                      : row.tone === "error" ? "var(--color-error)"
+                      : "var(--color-text-muted)",
+                  }}>{row.text}</span>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          {sceneInfo && <InlineNote tone="mint" icon={CheckCircle2}>{sceneInfo}</InlineNote>}
+        </div>
+      </div>
     </div>
+  );
+}
+
+function StagePill({ label, state }: { label: string; state: StageState }) {
+  const color =
+    state === "done" ? "var(--color-mint)"
+    : state === "running" ? "var(--color-primary)"
+    : state === "failed" ? "var(--color-error)"
+    : state === "skipped" ? "var(--color-warning)"
+    : "var(--color-text-dim)";
+  return (
+    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[8.5px]"
+      style={{ color, border: `1px solid ${color}33`, background: `${color}10` }}>
+      {state === "running" && <Loader2 size={7} className="animate-spin" />}
+      {state === "done" && <Check size={7} />}
+      {state === "failed" && <XCircle size={7} />}
+      {label}
+    </span>
   );
 }

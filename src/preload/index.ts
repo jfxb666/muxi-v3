@@ -9,6 +9,7 @@ function invoke<T>(channel: string, payload?: unknown): Promise<IpcResult<T>> {
 const api = {
   projects: {
     list: () => invoke("muxi:projects:list"),
+    overviews: () => invoke("muxi:projects:overviews"),
     create: (input: { name: string; rootPath: string; rightsConfirmed: true; rightsScope?: string }) => invoke("muxi:projects:create", input),
     get: (input: { projectId: string }) => invoke("muxi:projects:get", input),
     rename: (input: { projectId: string; newName: string }) => invoke("muxi:projects:rename", input),
@@ -20,6 +21,13 @@ const api = {
     list: (input: { projectId: string }) => invoke("muxi:assets:list", input),
     remove: (input: { assetId: string }) => invoke("muxi:assets:remove", input),
     recheck: (input: { assetId: string }) => invoke("muxi:assets:recheck", input),
+  },
+  scan: {
+    start: (input: { projectId: string; mode?: "incremental" | "full" }) => invoke("muxi:scan:start", input),
+    status: (input: { scanId: string }) => invoke("muxi:scan:status", input),
+    latest: (input: { projectId: string }) => invoke("muxi:scan:latest", input),
+    list: (input: { projectId: string }) => invoke("muxi:scan:list", input),
+    cancel: (input: { scanId: string }) => invoke("muxi:scan:cancel", input),
   },
   clips: {
     create: (input: { projectId: string; assetId: string; name?: string; startMs: number; endMs: number }) =>
@@ -62,6 +70,10 @@ const api = {
     }) => invoke("muxi:providers:update", input),
     delete: (input: { providerId: string }) => invoke("muxi:providers:delete", input),
     test: (input: { providerId: string }) => invoke("muxi:providers:test", input),
+    models: (input: { providerId: string; refresh?: boolean }) => invoke("muxi:providers:models", input),
+    addModel: (input: { providerId: string; modelId: string; displayName?: string }) => invoke("muxi:providers:addModel", input),
+    testModel: (input: { providerId: string; modelId?: string; jsonMode?: boolean; prompt?: string }) => invoke("muxi:providers:testModel", input),
+    tests: (input: { providerId: string }) => invoke("muxi:providers:tests", input),
     setRole: (input: { role: string; providerId: string; model: string }) => invoke("muxi:providers:setRole", input),
     getRole: (input: { role: string }) => invoke("muxi:providers:getRole", input),
   },
@@ -84,7 +96,8 @@ const api = {
     forCandidate: (input: { candidateId: string }) => invoke("muxi:evidence:forCandidate", input),
   },
   batches: {
-    create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => invoke("muxi:batches:create", input),
+    create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => invoke("muxi:batches:create", input),
+    updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => invoke("muxi:batches:updateBudget", input),
     list: (input: { projectId: string }) => invoke("muxi:batches:list", input),
     estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => invoke("muxi:batches:estimate", input),
     generatePlan: (input: { batchId: string }) => invoke("muxi:batches:generatePlan", input),
@@ -101,6 +114,12 @@ const api = {
     create: (input: { renderJobId: string; decision: string; reason?: string; reviewerLabel?: string }) => invoke("muxi:approvals:create", input),
     list: (input: { projectId: string }) => invoke("muxi:approvals:list", input),
   },
+  exports: {
+    candidates: (input: { projectId: string }) => invoke("muxi:exports:candidates", input),
+    list: (input: { projectId: string }) => invoke("muxi:exports:list", input),
+    export: (input: { renderJobId: string; targetDir: string; fileName: string; overwrite?: boolean }) =>
+      invoke("muxi:exports:export", input),
+  },
   reports: {
     batch: (input: { batchId: string }) => invoke("muxi:reports:batch", input),
     list: (input: { projectId: string }) => invoke("muxi:reports:list", input),
@@ -114,6 +133,14 @@ const api = {
     info: () => invoke("muxi:diagnostics:info"),
     export: (input: { targetDir: string }) => invoke("muxi:diagnostics:export", input),
   },
+  update: {
+    status: () => invoke("muxi:update:status"),
+    check: () => invoke("muxi:update:check"),
+    download: () => invoke("muxi:update:download"),
+    install: () => invoke("muxi:update:install"),
+    setToken: (input: { token: string }) => invoke("muxi:update:setToken", input),
+    clearToken: () => invoke("muxi:update:clearToken"),
+  },
   dialog: {
     selectDirectory: () => invoke<string | null>("muxi:dialog:selectDirectory"),
     selectFile: () => invoke<string | null>("muxi:dialog:selectFile"),
@@ -121,7 +148,7 @@ const api = {
   shell: {
     showItemInFolder: (path: string) => invoke("muxi:shell:showItemInFolder", path),
   },
-  appVersion: "0.1.0",
+  appVersion: "0.1.1",
 };
 
 contextBridge.exposeInMainWorld("muxi", api);

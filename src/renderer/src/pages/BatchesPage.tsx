@@ -1,12 +1,29 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
-import { Plus, Play, RefreshCw, AlertTriangle } from "lucide-react";
+import { Plus, Play, RefreshCw, AlertTriangle, Wallet } from "lucide-react";
+
+interface BudgetStatus {
+  scope: "project_ai_spend";
+  batchId: string;
+  budgetUsd: number | null;
+  spentUsd: number | null;
+  spentIsLowerBound: boolean;
+  remainingUsd: number | null;
+  pricedRuns: number;
+  unpricedRuns: number;
+  completedRuns: number;
+  allowed: boolean;
+  verified: boolean;
+  severity: "unset" | "ok" | "at_limit" | "over" | "unknown";
+  reason: string;
+  note: string;
+}
 
 interface Batch {
   id: string; name: string; target_count: number; min_count: number; max_count: number;
   duration_min_sec: number; duration_max_sec: number; status: string;
   estimated_capacity_min: number | null; estimated_capacity_max: number | null; estimated_reason: string | null;
-  platform: string; aspect_ratio: string;
+  platform: string; aspect_ratio: string; api_budget_usd: number | null; budget?: BudgetStatus;
 }
 
 interface Variant {
@@ -20,6 +37,27 @@ interface SimilarityPair {
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
+function formatUsd(value: number | null, decimals = 4): string {
+  return value === null ? "未知" : `$${value.toFixed(decimals)}`;
+}
+
+function budgetLabel(status?: BudgetStatus): string {
+  switch (status?.severity) {
+    case "ok": return "预算内";
+    case "over": return "超预算";
+    case "at_limit": return "达到上限";
+    case "unknown": return "无法核对";
+    default: return "未设预算";
+  }
+}
+
+function budgetColor(status?: BudgetStatus): string {
+  if (status?.severity === "over" || status?.severity === "at_limit") return "var(--color-error)";
+  if (status?.severity === "unknown") return "var(--color-warning)";
+  if (status?.severity === "ok") return "var(--color-mint)";
+  return "var(--color-text-muted)";
+}
+
 export function BatchesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [batches, setBatches] = useState<Batch[]>([]);
@@ -30,11 +68,13 @@ export function BatchesPage() {
   const [variants, setVariants] = useState<Variant[]>([]);
   const [similarities, setSimilarities] = useState<SimilarityPair[]>([]);
   const [estimate, setEstimate] = useState<{ minCapacity: number; maxCapacity: number; usableCount: number; assumptions: string[] } | null>(null);
+  const [editingBudget, setEditingBudget] = useState<string | null>(null);
+  const [budgetDraft, setBudgetDraft] = useState("");
 
   const [form, setForm] = useState({
     name: "", targetCount: 10, minCount: 1, maxCount: 20,
     durationMinSec: 30, durationMaxSec: 60, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
-    platform: "generic", aspectRatio: "9:16", resolution: "1080p", fps: 30, crf: 23,
+    platform: "generic", aspectRatio: "9:16", resolution: "1080p", fps: 30, crf: 23, apiBudgetUsd: "",
   });
 
   const load = useCallback(async () => {
@@ -55,7 +95,7 @@ export function BatchesPage() {
 
   const handleCreate = async () => {
     setError(null);
-    const { resolution, ...rest } = form;
+    const { resolution, apiBudgetUsd, ...rest } = form;
     const presets: Record<string, Record<string, [number, number]>> = {
       "9:16": { "720p": [720, 1280], "1080p": [1080, 1920] },
       "16:9": { "720p": [1280, 720], "1080p": [1920, 1080] },
@@ -66,8 +106,29 @@ export function BatchesPage() {
     const renderPreset = size
       ? { width: size[0], height: size[1], fps: form.fps, crf: form.crf, preset: "veryfast" }
       : undefined;
-    const res = (await window.muxi.batches.create({ projectId: projectId!, ...rest, renderPreset })) as IpcResult;
-    if (res.ok) { setShowCreate(false); load(); } else setError(res.error || "创建失败");
+    const budgetValue = apiBudgetUsd.trim() === "" ? null : Number(apiBudgetUsd);
+    const res = (await window.muxi.batches.create({
+      projectId: projectId!, ...rest, apiBudgetUsd: budgetValue, renderPreset,
+    })) as IpcResult;
+    if (res.ok) {
+      setShowCreate(false);
+      setEstimate(null);
+      setForm({ ...form, name: "", apiBudgetUsd: "" });
+      load();
+    } else setError(res.error || "创建失败");
+  };
+
+  const handleUpdateBudget = async (batchId: string) => {
+    setError(null);
+    const value = budgetDraft.trim() === "" ? null : Number(budgetDraft);
+    const res = (await window.muxi.batches.updateBudget({ batchId, apiBudgetUsd: value })) as IpcResult;
+    if (res.ok) {
+      setEditingBudget(null);
+      setBudgetDraft("");
+      load();
+    } else {
+      setError(res.error || "预算更新失败");
+    }
   };
 
   const handleGenerate = async (batchId: string) => {
@@ -95,8 +156,16 @@ export function BatchesPage() {
   const handleStartRender = async (variantId: string) => {
     if (!expandedBatch) return;
     setError(null); setNotice(null);
+    const batch = batches.find((item) => item.id === expandedBatch);
+    if (batch?.budget && !batch.budget.allowed) {
+      setError(batch.budget.reason);
+      return;
+    }
     const res = (await window.muxi.batches.startRender({ projectId: projectId!, batchId: expandedBatch, variantId })) as IpcResult;
-    if (!res.ok) setError(res.error || "启动渲染失败");
+    if (!res.ok) {
+      setError(res.error || "启动渲染失败");
+      load();
+    }
     else setNotice("渲染任务已排队，可到「组合编排」查看进度与交付审核。");
   };
 
@@ -144,6 +213,16 @@ export function BatchesPage() {
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>时长上限（秒）</label>
               <input type="number" min={10} max={900} className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
                 value={form.durationMaxSec} onChange={(e) => setForm({ ...form, durationMaxSec: Number(e.target.value) })} />
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>API 预算上限（USD，可选）</label>
+              <input type="number" min={0} max={10000} step={0.01} data-testid="batch-api-budget"
+                className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                value={form.apiBudgetUsd} onChange={(e) => setForm({ ...form, apiBudgetUsd: e.target.value })}
+                placeholder="例如 5.00；留空不设上限" />
+              <div className="text-[10px] mt-1" style={{ color: "var(--color-text-dim)" }}>
+                按项目累计 AI 成本核对；未设置预算时不阻断。
+              </div>
             </div>
             <div>
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>目标平台</label>
@@ -205,6 +284,12 @@ export function BatchesPage() {
             </div>
           )}
 
+          <div className="flex items-start gap-2 rounded px-3 py-2 text-[11px]"
+            style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}>
+            <Wallet size={13} className="mt-0.5 flex-shrink-0" />
+            <span>预算口径：项目累计 AI 分析成本（分析记录当前未绑定批次）。金额未知时不会显示为“预算通过”。</span>
+          </div>
+
           <div className="flex gap-2 justify-end">
             <button className="px-4 py-2 rounded text-sm" onClick={() => setShowCreate(false)} style={{ color: "var(--color-text-muted)" }}>取消</button>
             <button className="px-4 py-2 rounded text-sm" style={{ border: "1px solid var(--color-border)" }} onClick={handleEstimate}>估算产能</button>
@@ -229,6 +314,67 @@ export function BatchesPage() {
                 </div>
               </div>
               {b.estimated_reason && <div className="text-xs mb-2" style={{ color: "var(--color-text-muted)" }}>{b.estimated_reason}</div>}
+              {(b.budget || b.api_budget_usd !== null) && (
+                <div className="mb-2 px-3 py-2 rounded text-[11px]"
+                  data-testid={`batch-budget-${b.id}`}
+                  style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Wallet size={12} style={{ color: budgetColor(b.budget) }} />
+                    <span style={{ color: "var(--color-text-muted)" }}>API 预算</span>
+                    <span className="font-medium">{b.api_budget_usd === null ? "未设置" : formatUsd(b.api_budget_usd, 2)}</span>
+                    <span style={{ color: "var(--color-text-muted)" }}>
+                      项目累计已用 {b.budget ? formatUsd(b.budget.spentUsd) : "未知"}
+                      {b.budget?.spentIsLowerBound ? "（下限）" : ""}
+                    </span>
+                    {b.budget && b.budget.remainingUsd !== null && (
+                      <span style={{ color: b.budget.remainingUsd < 0 ? "var(--color-error)" : "var(--color-text-muted)" }}>
+                        {b.budget.remainingUsd < 0
+                          ? `超出 ${formatUsd(Math.abs(b.budget.remainingUsd))}`
+                          : `剩余 ${formatUsd(b.budget.remainingUsd)}`}
+                      </span>
+                    )}
+                    <span className="px-1.5 py-0.5 rounded text-[10px]"
+                      data-testid={`batch-budget-badge-${b.id}`}
+                      style={{ color: budgetColor(b.budget), border: `1px solid ${budgetColor(b.budget)}` }}>
+                      {budgetLabel(b.budget)}
+                    </span>
+                    <button className="ml-auto text-[10px] px-1.5 py-0.5 rounded"
+                      data-testid={`batch-budget-edit-${b.id}`}
+                      style={{ color: "var(--color-primary)", border: "1px solid var(--color-primary)" }}
+                      onClick={() => {
+                        setEditingBudget(b.id);
+                        setBudgetDraft(b.api_budget_usd === null ? "" : String(b.api_budget_usd));
+                      }}>
+                      调整预算
+                    </button>
+                  </div>
+                  <div className="mt-1" data-testid={`batch-budget-reason-${b.id}`} style={{ color: budgetColor(b.budget) }}>
+                    {b.budget?.reason || "预算状态未知"}
+                  </div>
+                  <div className="mt-1 text-[10px]" style={{ color: "var(--color-text-dim)" }}>{b.budget?.note}</div>
+                  {editingBudget === b.id && (
+                    <div className="flex items-center gap-2 mt-2">
+                      <input type="number" min={0} max={10000} step={0.01}
+                        data-testid={`batch-budget-input-${b.id}`}
+                        className="px-2 py-1 rounded text-xs w-36"
+                        style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                        value={budgetDraft}
+                        onChange={(event) => setBudgetDraft(event.target.value)}
+                        placeholder="留空表示不设上限" />
+                      <button className="text-[10px] px-2 py-1 rounded"
+                        data-testid={`batch-budget-save-${b.id}`}
+                        style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                        onClick={() => handleUpdateBudget(b.id)}>
+                        保存预算
+                      </button>
+                      <button className="text-[10px] px-2 py-1 rounded" style={{ color: "var(--color-text-muted)" }}
+                        onClick={() => { setEditingBudget(null); setBudgetDraft(""); }}>
+                        取消
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex gap-2">
                 <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-primary)", border: "1px solid var(--color-primary)" }}
                   onClick={() => handleGenerate(b.id)}>
@@ -262,8 +408,12 @@ export function BatchesPage() {
                         </div>
                         <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>{v.hook}</div>
                       </div>
-                      <button className="text-xs px-2 py-1 rounded disabled:opacity-40" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
-                        onClick={() => handleStartRender(v.id)} disabled={v.plan_status !== "valid"}>
+                      <button className="text-xs px-2 py-1 rounded disabled:opacity-40"
+                        data-testid={`variant-render-${v.id}`}
+                        title={b.budget && !b.budget.allowed ? b.budget.reason : undefined}
+                        style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                        onClick={() => handleStartRender(v.id)}
+                        disabled={v.plan_status !== "valid" || b.budget?.allowed === false}>
                         渲染
                       </button>
                     </div>

@@ -5,6 +5,7 @@ declare global {
     muxi: {
       projects: {
         list: () => Promise<import("../../../shared/schemas/ipc").IpcResponse>;
+        overviews: () => Promise<import("../../../shared/schemas/ipc").IpcResponse>;
         create: (input: { name: string; rootPath: string; rightsConfirmed: true; rightsScope?: string }) => Promise<unknown>;
         get: (input: { projectId: string }) => Promise<unknown>;
         rename: (input: { projectId: string; newName: string }) => Promise<unknown>;
@@ -16,6 +17,13 @@ declare global {
         list: (input: { projectId: string }) => Promise<unknown>;
         remove: (input: { assetId: string }) => Promise<unknown>;
         recheck: (input: { assetId: string }) => Promise<unknown>;
+      };
+      scan: {
+        start: (input: { projectId: string; mode?: "incremental" | "full" }) => Promise<unknown>;
+        status: (input: { scanId: string }) => Promise<unknown>;
+        latest: (input: { projectId: string }) => Promise<unknown>;
+        list: (input: { projectId: string }) => Promise<unknown>;
+        cancel: (input: { scanId: string }) => Promise<unknown>;
       };
       clips: {
         create: (input: { projectId: string; assetId: string; name?: string; startMs: number; endMs: number }) => Promise<unknown>;
@@ -57,6 +65,10 @@ declare global {
         }) => Promise<unknown>;
         delete: (input: { providerId: string }) => Promise<unknown>;
         test: (input: { providerId: string }) => Promise<unknown>;
+        models: (input: { providerId: string; refresh?: boolean }) => Promise<unknown>;
+        addModel: (input: { providerId: string; modelId: string; displayName?: string }) => Promise<unknown>;
+        testModel: (input: { providerId: string; modelId?: string; jsonMode?: boolean; prompt?: string }) => Promise<unknown>;
+        tests: (input: { providerId: string }) => Promise<unknown>;
         setRole: (input: { role: string; providerId: string; model: string }) => Promise<unknown>;
         getRole: (input: { role: string }) => Promise<unknown>;
       };
@@ -79,7 +91,8 @@ declare global {
         forCandidate: (input: { candidateId: string }) => Promise<unknown>;
       };
       batches: {
-        create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<unknown>;
+        create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<unknown>;
+        updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
         estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => Promise<unknown>;
         generatePlan: (input: { batchId: string }) => Promise<unknown>;
@@ -96,6 +109,11 @@ declare global {
         create: (input: { renderJobId: string; decision: string; reason?: string; reviewerLabel?: string }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
       };
+      exports: {
+        candidates: (input: { projectId: string }) => Promise<unknown>;
+        list: (input: { projectId: string }) => Promise<unknown>;
+        export: (input: { renderJobId: string; targetDir: string; fileName: string; overwrite?: boolean }) => Promise<unknown>;
+      };
       reports: {
         batch: (input: { batchId: string }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
@@ -108,6 +126,14 @@ declare global {
       diagnostics: {
         info: () => Promise<unknown>;
         export: (input: { targetDir: string }) => Promise<unknown>;
+      };
+      update: {
+        status: () => Promise<unknown>;
+        check: () => Promise<unknown>;
+        download: () => Promise<unknown>;
+        install: () => Promise<unknown>;
+        setToken: (input: { token: string }) => Promise<unknown>;
+        clearToken: () => Promise<unknown>;
       };
       dialog: {
         selectDirectory: () => Promise<unknown>;

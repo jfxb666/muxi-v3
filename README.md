@@ -6,6 +6,35 @@ MUXI 是 Local-first AI 短剧视频生产桌面软件。本仓库是从零重�
 
 素材导入 → 媒体探测 → 内容分析 → 高光候选 → 人工审核 → 剪辑方案 → 本地渲染 → QA → 导出
 
+P0-A 已打通的真实能力：
+
+- 创建项目后自动扫描工作目录（增量、可取消、重启可恢复），素材入库并生成缩略图。
+- Provider 支持获取模型列表、选择模型、测试连接与显式模型推理测试；测试结果落库。
+- 导出成片受门禁保护：渲染完成 + QA 非失败 + 最近审批通过；复制后校验可解码并记录 SHA-256。
+- 当前流程与状态机详见 `docs/current-flow-audit.md`。
+
+P0-B 已完成的六页工作台：
+
+- 项目总览、素材管理、AI 识别、高光审核、组合编排、导出成片按原型重构为深蓝紫三栏工作台。
+- 页面数据全部来自现有 IPC / SQLite / FFmpeg 服务；没有前端 Mock、静态业务数据或路由内假状态。
+- 1440×900 下五个工作区页面保持右侧栏并排；1120×720 下自动改为单列且无横向溢出。
+- 视觉对照与差异说明见 `docs/p0b-visual-comparison.md`，实际截图见 `docs/p0b-screenshots/`。
+- 视觉回归由 `e2e/p0b-visual.spec.ts` 生成真实临时工程、候选、证据、方案、渲染、QA、批准与导出记录后启动 Electron 截图。
+
+P0 阶段 4 的 API 预算闸门：
+
+- 批次可设置 `API 预算上限`（USD）；主进程在启动渲染前强制核对，超预算直接拒绝，不依赖前端禁用按钮。
+- 预算按“项目累计已完成 AI 分析成本”核算，因为当前 `analysis_runs` 未绑定批次；批次卡片明确展示这一口径，不把项目累计冒充本批次消耗。
+- Provider 未配置单价或部分分析没有金额时，界面显示“无法核对 / 以下限计”，不会宣称预算通过；已知下限已超预算时仍会阻断。
+- 预算可在批次卡片内调整或清空；变更只影响后续启动，不追溯已经发生的 API 请求。
+- `e2e/budget.spec.ts` 使用真实 SQLite + IPC 验证超预算拒绝、预算编辑与恢复；对照说明见 `docs/p0-budget-visual.md`，截图见 `docs/p0-budget-blocked.png` 与 `docs/p0-budget-within.png`。
+
+界面保留的真实边界：
+
+- 场景切分不等于视觉理解，ASR 不等于 OCR；未实现的 OCR / 画面语义能力明确显示“未启用 / 未配置”。
+- 当前导出只做 MP4 原片流复制，不提供伪造的转码分辨率、码率或多格式选项。
+- 候选排序使用真实时间码/文件名/时长，不宣称不存在的 AI 评分。
+
 ## 技术栈
 
 - Electron + React + TypeScript + Vite
@@ -37,7 +66,7 @@ npm run setup:whisper
 npm run dist
 ```
 
-产物：`out/MUXI-Setup-0.1.0.exe`（NSIS 安装包，约 232 MB，含 ASR 模型）与 `out/win-unpacked/MUXI.exe`（免安装版）。
+产物：`out/MUXI-Setup-<version>.exe`（NSIS 安装包，约 232 MB，含 ASR 模型）与 `out/win-unpacked/MUXI.exe`（免安装版）。
 
 本地 ASR 资源（`resources/whisper/bin` 与 `ggml-base.bin`）被 Git 忽略，新机器或 CI 首次打包前必须执行 `npm run setup:whisper`；`release:smoke` 会校验安装包内是否包含 `whisper-cli.exe` 与模型。详见 `resources/whisper/README.md`。
 
@@ -49,6 +78,15 @@ npm run dist
 
 图标由 `scripts/generate-icon.ps1` 生成为 `build/icon.ico` 与 `build/icon-256.png`，安装包、卸载器和可执行文件均使用该图标。
 
+## 版本与自动更新
+
+- 每次发版先执行 `npm run release:version`（默认递增 patch，也支持 `--minor` / `--major` / 显式版本号），一次性同步 `package.json`、`package-lock.json`、主进程/Preload 版本常量与侧边栏版本号。
+- 再执行 `npm run release:new`：构建 NSIS 安装包、生成并校验 `latest.yml` 与 `.blockmap`、运行 release/install 冒烟，然后用 `gh` 创建新 tag 的 GitHub Release。脚本拒绝覆盖已存在的 Release，避免旧版本被静默替换。
+- 自动更新使用 `electron-updater`，默认在打包版启动后检查更新；**下载与安装都必须由用户在设置页手动确认**，不会静默下载或退出安装。
+- 仓库为私有仓库，需要在「设置 → 系统与存储 → 应用更新」填写具备 Release 读取权限的 GitHub Token。Token 通过 Electron `safeStorage`（Windows DPAPI）加密保存在本机，不写入日志、数据库明文、诊断包或 Git。
+- 开发模式（`npm run electron:dev` / E2E）不连接更新源，避免测试触发真实网络请求；更新检查只在打包版且已配置 Token 时执行。
+- 发布资产必须同时包含 `MUXI-Setup-<version>.exe`、`latest.yml` 与 `MUXI-Setup-<version>.exe.blockmap`，否则 `electron-updater` 无法完成版本发现与增量下载。完整流程见 `docs/release-process.md`。
+
 ## 发布验收
 
 ```bash
@@ -59,7 +97,7 @@ npm run release:asr-smoke
 npm run release:install-smoke
 ```
 
-- `release:smoke` 使用独立 `MUXI_USER_DATA_DIR` 启动免安装版，验证 schema v8 迁移（8 条）、数据库完整性、签名状态，以及产物内是否包含本地 ASR 的 CLI 与模型。
+- `release:smoke` 使用独立 `MUXI_USER_DATA_DIR` 启动免安装版，验证 schema v10 迁移（10 条）、数据库完整性、签名状态，以及产物内是否包含本地 ASR 的 CLI 与模型。
 - `release:ui-smoke` 用 Playwright 启动免安装版，断言主内容区真实渲染“项目总览”与“本地 ASR”，防止打包后路由空白或资源缺失被数据库冒烟漏过。
 - `release:asr-smoke` 在免安装版里用真实中文 TTS 走“导入素材 → 本地转写 → SQLite 证据”链路，验证打包后的 `resourcesPath` 能正确找到 whisper.cpp 与模型。
 - `release:install-smoke` 将 NSIS 安装包静默安装到临时目录，启动安装版，验证数据库与 ASR 资源，再执行卸载并确认主程序移除。

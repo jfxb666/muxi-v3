@@ -305,6 +305,91 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE analysis_runs ADD COLUMN estimated_cost_usd REAL;
     `,
   },
+  {
+    version: 9,
+    name: "project-scan-provider-models-exports",
+    sql: `
+      CREATE TABLE IF NOT EXISTS project_scan_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        root_path TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        mode TEXT NOT NULL DEFAULT 'incremental',
+        cancel_requested INTEGER NOT NULL DEFAULT 0,
+        discovered_count INTEGER NOT NULL DEFAULT 0,
+        imported_count INTEGER NOT NULL DEFAULT 0,
+        updated_count INTEGER NOT NULL DEFAULT 0,
+        skipped_count INTEGER NOT NULL DEFAULT 0,
+        failed_count INTEGER NOT NULL DEFAULT 0,
+        processed_count INTEGER NOT NULL DEFAULT 0,
+        current_path TEXT,
+        error_message TEXT,
+        started_at TEXT,
+        finished_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_scan_project ON project_scan_runs(project_id, created_at DESC);
+
+      ALTER TABLE assets ADD COLUMN source_mtime_ms INTEGER;
+      ALTER TABLE assets ADD COLUMN thumbnail_path TEXT;
+      ALTER TABLE assets ADD COLUMN last_scanned_at TEXT;
+      ALTER TABLE assets ADD COLUMN scan_run_id TEXT;
+
+      CREATE TABLE IF NOT EXISTS provider_models (
+        provider_id TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+        model_id TEXT NOT NULL,
+        display_name TEXT,
+        source TEXT NOT NULL DEFAULT 'api',
+        fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (provider_id, model_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS provider_tests (
+        id TEXT PRIMARY KEY,
+        provider_id TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+        model_id TEXT,
+        kind TEXT NOT NULL,
+        ok INTEGER NOT NULL,
+        latency_ms INTEGER,
+        http_status INTEGER,
+        error_code TEXT,
+        error_summary TEXT,
+        response_excerpt TEXT,
+        usage_json TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_provider_tests ON provider_tests(provider_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS export_records (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        render_job_id TEXT NOT NULL REFERENCES render_jobs(id) ON DELETE CASCADE,
+        variant_id TEXT,
+        source_path TEXT NOT NULL,
+        target_path TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        format TEXT NOT NULL DEFAULT 'mp4',
+        params_json TEXT,
+        status TEXT NOT NULL DEFAULT 'exported',
+        file_size_bytes INTEGER,
+        content_hash TEXT,
+        error_message TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_exports_project ON export_records(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_exports_render ON export_records(render_job_id);
+    `,
+  },
+  {
+    version: 10,
+    name: "batch-api-budget",
+    sql: `
+      ALTER TABLE batches ADD COLUMN api_budget_usd REAL
+        CHECK (api_budget_usd IS NULL OR (api_budget_usd >= 0 AND api_budget_usd <= 10000));
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

@@ -12,66 +12,151 @@ export interface ImportAssetInput {
   filePath: string;
 }
 
-const VIDEO_EXTENSIONS = new Set([".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v", ".ts"]);
+export interface IngestAssetInput {
+  projectId: string;
+  filePath: string;
+  scanRunId?: string | null;
+  force?: boolean;
+}
+
+export interface IngestAssetResult {
+  asset: NonNullable<ReturnType<typeof getAssetById>>;
+  created: boolean;
+  updated: boolean;
+  skipped: boolean;
+  duplicateCandidates: Array<{ id: string; source_path: string }>;
+}
+
+export const VIDEO_EXTENSIONS = new Set([
+  ".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v", ".ts",
+  ".mts", ".m2ts", ".mxf", ".mpg", ".mpeg", ".3gp", ".ogv",
+]);
+
+export function isSupportedVideoFile(filePath: string): boolean {
+  return VIDEO_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
 
 export async function importAsset(input: ImportAssetInput) {
-  const db = getDatabase();
-  const { projectId, filePath } = input;
+  const result = await ingestAsset({ ...input, force: true });
+  if (result.skipped) throw new Error(`素材已导入: ${path.basename(input.filePath)}`);
+  return { ...result.asset, duplicate_candidates: result.duplicateCandidates };
+}
 
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`文件不存在: ${filePath}`);
-  }
-  const stat = fs.statSync(filePath);
-  if (!stat.isFile()) throw new Error(`路径不是文件: ${filePath}`);
-  if (!VIDEO_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
-    throw new Error(`不支持的文件类型: ${path.extname(filePath)}`);
-  }
-
-  const existing = db.prepare("SELECT id FROM assets WHERE project_id = ? AND source_path = ?").get(projectId, filePath);
-  if (existing) throw new Error(`素材已导入: ${path.basename(filePath)}`);
-
-  const id = randomUUID();
-  let contentHash: string | null = null;
-
+async function hashFile(filePath: string): Promise<string | null> {
   try {
     const hash = createHash("sha256");
     const stream = fs.createReadStream(filePath, { highWaterMark: 4 * 1024 * 1024 });
     for await (const chunk of stream) {
       hash.update(chunk as Buffer);
     }
-    contentHash = hash.digest("hex");
+    return hash.digest("hex");
   } catch (err) {
     log.warn(`素材哈希计算失败: ${sanitizeLogMessage(err instanceof Error ? err.message : String(err))}`);
+    return null;
   }
+}
+
+export async function ingestAsset(input: IngestAssetInput): Promise<IngestAssetResult> {
+  const db = getDatabase();
+  const { projectId, filePath, scanRunId, force } = input;
+
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`文件不存在: ${filePath}`);
+  }
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile()) throw new Error(`路径不是文件: ${filePath}`);
+  if (!isSupportedVideoFile(filePath)) {
+    throw new Error(`不支持的文件类型: ${path.extname(filePath)}`);
+  }
+
+  const existing = db.prepare("SELECT * FROM assets WHERE project_id = ? AND source_path = ?").get(projectId, filePath) as
+    | ({ id: string; source_mtime_ms: number | null; file_size_bytes: number | null; content_hash: string | null; probe_error: string | null })
+    | undefined;
+
+  const unchanged = !!existing && !force
+    && existing.source_mtime_ms !== null
+    && Number(existing.source_mtime_ms) === Math.round(stat.mtimeMs)
+    && Number(existing.file_size_bytes ?? -1) === stat.size
+    && !!existing.content_hash;
+
+  if (unchanged && existing) {
+    db.prepare("UPDATE assets SET last_scanned_at = datetime('now'), scan_run_id = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(scanRunId ?? null, existing.id);
+    const asset = getAssetById(existing.id)!;
+    return { asset, created: false, updated: false, skipped: true, duplicateCandidates: duplicateCandidates(projectId, existing.id, existing.content_hash) };
+  }
+
+  const id = existing?.id ?? randomUUID();
+  const contentHash = existing?.content_hash && unchanged ? existing.content_hash : await hashFile(filePath);
 
   try {
     const probe = await ffprobeMedia(filePath);
-    db.prepare(
-      `INSERT INTO assets (id, project_id, source_path, content_hash, duration_ms, width, height, fps, video_codec, audio_codec, has_audio, file_size_bytes, availability_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')`
-    ).run(
-      id, projectId, filePath, contentHash,
-      probe.durationMs, probe.width, probe.height, probe.fps,
-      probe.videoCodec, probe.audioCodec, probe.hasAudio ? 1 : 0, probe.fileSizeBytes
-    );
+    if (existing) {
+      db.prepare(
+        `UPDATE assets SET content_hash = ?, duration_ms = ?, width = ?, height = ?, fps = ?,
+           video_codec = ?, audio_codec = ?, has_audio = ?, file_size_bytes = ?,
+           availability_status = 'available', probe_error = NULL, source_mtime_ms = ?,
+           last_scanned_at = datetime('now'), scan_run_id = ?, updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(
+        contentHash, probe.durationMs, probe.width, probe.height, probe.fps,
+        probe.videoCodec, probe.audioCodec, probe.hasAudio ? 1 : 0, probe.fileSizeBytes,
+        Math.round(stat.mtimeMs), scanRunId ?? null, id
+      );
+    } else {
+      db.prepare(
+        `INSERT INTO assets (id, project_id, source_path, content_hash, duration_ms, width, height, fps,
+           video_codec, audio_codec, has_audio, file_size_bytes, availability_status, source_mtime_ms,
+           last_scanned_at, scan_run_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', ?, datetime('now'), ?)`
+      ).run(
+        id, projectId, filePath, contentHash,
+        probe.durationMs, probe.width, probe.height, probe.fps,
+        probe.videoCodec, probe.audioCodec, probe.hasAudio ? 1 : 0, probe.fileSizeBytes,
+        Math.round(stat.mtimeMs), scanRunId ?? null
+      );
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    db.prepare(
-      `INSERT INTO assets (id, project_id, source_path, content_hash, file_size_bytes, availability_status, probe_error)
-       VALUES (?, ?, ?, ?, ?, 'probe_failed', ?)`
-    ).run(id, projectId, filePath, contentHash, stat.size, message.slice(0, 500));
+    if (existing) {
+      db.prepare(
+        `UPDATE assets SET content_hash = ?, file_size_bytes = ?, availability_status = 'probe_failed',
+           probe_error = ?, source_mtime_ms = ?, last_scanned_at = datetime('now'),
+           scan_run_id = ?, updated_at = datetime('now') WHERE id = ?`
+      ).run(contentHash, stat.size, message.slice(0, 500), Math.round(stat.mtimeMs), scanRunId ?? null, id);
+    } else {
+      db.prepare(
+        `INSERT INTO assets (id, project_id, source_path, content_hash, file_size_bytes, availability_status,
+           probe_error, source_mtime_ms, last_scanned_at, scan_run_id)
+         VALUES (?, ?, ?, ?, ?, 'probe_failed', ?, ?, datetime('now'), ?)`
+      ).run(id, projectId, filePath, contentHash, stat.size, message.slice(0, 500), Math.round(stat.mtimeMs), scanRunId ?? null);
+    }
     log.warn(`素材探测失败 ${path.basename(filePath)}: ${sanitizeLogMessage(message)}`);
   }
 
   touchProject(projectId);
-  const created = getAssetById(id);
-  if (!created) throw new Error("素材写入失败");
-  const duplicateCandidates = contentHash
-    ? (db.prepare(
-        "SELECT id, source_path FROM assets WHERE project_id = ? AND content_hash = ? AND id <> ? ORDER BY created_at ASC"
-      ).all(projectId, contentHash, id) as unknown as Array<{ id: string; source_path: string }>)
-    : [];
-  return { ...created, duplicate_candidates: duplicateCandidates };
+  const asset = getAssetById(id);
+  if (!asset) throw new Error("素材写入失败");
+  return {
+    asset,
+    created: !existing,
+    updated: !!existing,
+    skipped: false,
+    duplicateCandidates: duplicateCandidates(projectId, id, contentHash),
+  };
+}
+
+function duplicateCandidates(projectId: string, assetId: string, contentHash: string | null) {
+  if (!contentHash) return [];
+  const db = getDatabase();
+  return db.prepare(
+    "SELECT id, source_path FROM assets WHERE project_id = ? AND content_hash = ? AND id <> ? ORDER BY created_at ASC"
+  ).all(projectId, contentHash, assetId) as Array<{ id: string; source_path: string }>;
+}
+
+export function setAssetThumbnail(assetId: string, thumbnailPath: string): void {
+  const db = getDatabase();
+  db.prepare("UPDATE assets SET thumbnail_path = ?, updated_at = datetime('now') WHERE id = ?").run(thumbnailPath, assetId);
 }
 
 export function getAssetById(id: string) {
@@ -82,14 +167,26 @@ export function getAssetById(id: string) {
         duration_ms: number | null; width: number | null; height: number | null; fps: number | null;
         video_codec: string | null; audio_codec: string | null; has_audio: number;
         file_size_bytes: number | null; availability_status: string; rights_note: string | null;
-        probe_error: string | null; created_at: string; updated_at: string;
+        probe_error: string | null; thumbnail_path: string | null; source_mtime_ms: number | null;
+        last_scanned_at: string | null; scan_run_id: string | null;
+        created_at: string; updated_at: string;
       }
     | undefined;
 }
 
 export function listAssets(projectId: string) {
   const db = getDatabase();
-  return db.prepare("SELECT * FROM assets WHERE project_id = ? ORDER BY created_at ASC").all(projectId) as ReturnType<typeof getAssetById>[];
+  return db.prepare(
+    `SELECT a.*,
+            (SELECT ar.status FROM analysis_runs ar WHERE ar.asset_id = a.id ORDER BY ar.created_at DESC LIMIT 1) AS analysis_status,
+            (SELECT COUNT(*) FROM candidates c WHERE c.asset_id = a.id AND c.review_status = 'pending') AS pending_candidates,
+            (SELECT COUNT(*) FROM candidates c WHERE c.asset_id = a.id AND c.review_status = 'approved') AS approved_candidates
+       FROM assets a WHERE a.project_id = ? ORDER BY a.created_at ASC`
+  ).all(projectId) as Array<NonNullable<ReturnType<typeof getAssetById>> & {
+    analysis_status: string | null;
+    pending_candidates: number;
+    approved_candidates: number;
+  }>;
 }
 
 export function removeAsset(assetId: string) {
