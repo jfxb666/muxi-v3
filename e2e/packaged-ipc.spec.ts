@@ -5,6 +5,8 @@ import path from "node:path";
 
 const root = path.resolve(__dirname, "..");
 const exe = path.join(root, "out", "win-unpacked", "MUXI.exe");
+const asar = path.join(root, "out", "win-unpacked", "resources", "app.asar");
+const builtMain = path.join(root, "dist", "main", "index.js");
 
 test.describe("packaged Windows build", () => {
   test.skip(!fs.existsSync(exe), "run `npm run dist` first to produce out/win-unpacked/MUXI.exe");
@@ -12,6 +14,16 @@ test.describe("packaged Windows build", () => {
   let app: ElectronApplication | null = null;
   let tempRoot = "";
   let userData = "";
+
+  test.beforeAll(() => {
+    if (!fs.existsSync(exe)) return;
+    if (!fs.existsSync(asar) || !fs.existsSync(builtMain)) {
+      throw new Error("缺少打包产物，请运行 `npm run pack`");
+    }
+    if (fs.statSync(asar).mtimeMs + 1000 < fs.statSync(builtMain).mtimeMs) {
+      throw new Error("out/win-unpacked 早于 dist/main，打包产物已过期；请运行 `npm run pack`");
+    }
+  });
 
   test.beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-packaged-"));
@@ -90,6 +102,20 @@ test.describe("packaged Windows build", () => {
     });
     expect(rejected.rejected).toBe(true);
     expect(rejected.message).toMatch(/非受信任页面|非主 Frame|非应用窗口/);
+  });
+
+  test("blocks main-window navigation to an untrusted URL", async () => {
+    const { page } = await launch();
+
+    await page.evaluate(() => {
+      window.location.href = "https://example.invalid/foreign";
+    }).catch(() => undefined);
+    await page.waitForTimeout(1000);
+
+    expect(page.url()).toContain("app.asar");
+    expect(page.url()).not.toContain("example.invalid");
+    const health = await page.evaluate(async () => (window as any).muxi.system.health());
+    expect(health.ok).toBe(true);
   });
 
   test("persists encrypted provider keys and model roles across restarts", async () => {

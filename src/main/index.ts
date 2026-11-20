@@ -1,6 +1,7 @@
 import { app, BrowserWindow } from "electron";
 import path from "node:path";
 import { registerIpcHandlers } from "./ipc/register-ipc";
+import { isTrustedRendererUrl } from "./ipc/trusted-sender";
 import { getDatabase, closeDatabase } from "./database/connection";
 import { registerMediaProtocol } from "./media/media-protocol";
 import { recoverInterruptedJobs } from "./services/recovery-service";
@@ -37,12 +38,17 @@ function createMainWindow(): void {
       preload: path.join(__dirname, "../preload/index.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webSecurity: true,
     },
   });
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const guardNavigation = (event: Electron.Event, url: string): void => {
+    if (!isTrustedRendererUrl(url)) event.preventDefault();
+  };
+  mainWindow.webContents.on("will-navigate", guardNavigation);
+  mainWindow.webContents.on("will-redirect", guardNavigation);
 
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);

@@ -30,7 +30,7 @@
 | 项目 | 当前值 |
 | --- | --- |
 | 分支 | `feature/muxi-commercial-upgrade-2026-11-21` |
-| HEAD | `3165769` (`docs: align interactive agent prompt with commercial upgrade plan`) |
+| HEAD | 以分支最新提交为准；阶段 0 基线测试在 `a90c4c2` 上完成 |
 | 工作区 | 干净，无未提交改动 |
 | 与远程 | 与 `origin/feature/muxi-commercial-upgrade-2026-11-21` 完全一致 |
 | 基线 | `b5f3280`（WIP + 安全整改集成） |
@@ -42,6 +42,7 @@
 3. `d33a574` — 首次打开空项目目录的 E2E 覆盖
 4. `74017cb` — 商业化升级执行计划
 5. `3165769` — 交互式 Agent 提示词对齐
+6. `a90c4c2` — 交互式提示词与阶段 0 基线
 
 2026-11-21 在当前 HEAD 上真实执行过：
 
@@ -50,14 +51,20 @@
 | `npm run typecheck` | 通过，退出码 0 |
 | `npm test` | 通过，27 个测试文件 / 129 个测试 |
 | `npm run build` | 通过，退出码 0（Vite 2162 modules） |
+| `npm run dist` | 通过，生成 `out/MUXI-Setup-0.1.1.exe`（未签名） |
+| `npm run e2e` | 通过，17/17（含打包态 IPC、导航拦截与六页截图） |
+| `npm run media:regression` | 通过，13/13，`failures: []` |
 
-**未执行，不得写成通过：** `npm run e2e`、`npm run media:regression`、`npm run dist`、`release:*`、干净 Windows 10/11 安装验收。
+**未执行，不得写成通过：** `release:smoke`、`release:ui-smoke`、`release:asr-smoke`、`release:install-smoke`、干净 Windows 10/11 安装/卸载验收、代码签名。
+
+**打包态 E2E 已加固：** 新增 `npm run pack`，`npm run e2e` 会先重新打包再测试；`packaged-ipc.spec.ts` 还会校验 `app.asar` 不早于 `dist/main`，过期产物直接失败。
 
 安全分支状态：
 
 - PR #1 `security/auth-hardening-2026-11`：open + draft，**未合并**。
 - PR #2 `security/ipc-dns-followup-2026-11-21`：**未合并**。
-- 两者都不得擅自合并；DNS 解析到内网 IP 的 SSRF 风险仍未完全关闭。
+- 两者都不得擅自合并。
+- DNS SSRF：集成分支已实现“解析全部地址 → 拒绝私有/回环 → 固定已验证 IP 连接 → 拒绝重定向”，12 项安全单测通过；仍需阶段 5 做独立复核，不能仅凭单测宣称外部渗透通过。
 
 **关于“未提交改动”：** `muxi-v3` 仓库当前没有任何未提交改动。唯一未跟踪的是 `dist/`、`out/`、`node_modules/`、`test-results/` 等构建产物（已被 `.gitignore` 忽略）。父目录 `E:\chatgpt workspace\MUXI` 是另一个空 Git 仓库，不属于本项目，不要把它的未跟踪内容当成 `muxi-v3` 的改动。
 
@@ -162,8 +169,8 @@ npm run build
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
-| 0 | 项目接管与代码基线 | 进行中；分支/HEAD/提交已核对，基线报告尚未生成 |
-| 1 | 业务闭环与数据可靠性 | 未开始 |
+| 0 | 项目接管与代码基线 | **已完成**；报告见 `docs/commercial-upgrade-baseline-2026-11-21.md` |
+| 1 | 业务闭环与数据可靠性 | **进行中**（下一阶段） |
 | 2 | 全局 UI 与毛玻璃设计系统 | 未开始（仅有基础 Token） |
 | 3 | 六个核心工作区体验 | 未开始 |
 | 4 | AI 与媒体能力增强 | 未开始，需先评估 |
@@ -171,7 +178,7 @@ npm run build
 | 6 | 自动化测试、Windows CI、发布验收 | 未开始 |
 | 7 | 最终交付与用户验收 | 未开始 |
 
-**下一步：** 生成 `docs/commercial-upgrade-baseline-2026-11-21.md`，包含六页 → 组件 → 服务 → IPC → 数据表 → 测试矩阵，以及业务闭环缺口清单。
+**下一步：** 按阶段 1 的 10 项核对业务闭环与数据可靠性。已修复打包态 E2E 复用旧产物、主窗口沙箱与导航拦截；仍需补 Windows CI，并逐项验证失败/取消/重试/恢复语义。
 
 ### 六个核心页面
 
