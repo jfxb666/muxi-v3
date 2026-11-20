@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 export interface ProbeResult {
@@ -86,6 +87,12 @@ export interface RenderOptions {
   outputPath: string;
   startMs: number;
   endMs: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  hasAudio?: boolean;
+  crf?: number;
+  preset?: string;
   onProgress?: (percent: number, timemarkSec: number) => void;
   onStderr?: (line: string) => void;
   signal?: AbortSignal;
@@ -103,23 +110,53 @@ export function ffmpegRenderClip(options: RenderOptions): Promise<RenderResult> 
   const startSec = (startMs / 1000).toFixed(3);
   const durationSec = (durationMs / 1000).toFixed(3);
 
-  const outDir = path.dirname(outputPath);
   const args = [
     "-y",
     "-ss", startSec,
     "-i", inputPath,
+  ];
+
+  if (options.hasAudio === false) {
+    args.push("-f", "lavfi", "-t", durationSec, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+  }
+
+  args.push(
     "-t", durationSec,
+    "-map", "0:v:0",
+  );
+  if (options.hasAudio === false) {
+    args.push("-map", "1:a:0", "-shortest");
+  } else {
+    args.push("-map", "0:a:0?");
+  }
+
+  const filters: string[] = [];
+  if (options.width && options.height) {
+    filters.push(
+      `scale=${options.width}:${options.height}:force_original_aspect_ratio=decrease`,
+      `pad=${options.width}:${options.height}:(ow-iw)/2:(oh-ih)/2`,
+      "setsar=1"
+    );
+  }
+  if (options.fps) filters.push(`fps=${options.fps}`);
+  if (filters.length > 0) args.push("-vf", filters.join(","));
+
+  args.push(
     "-c:v", "libx264",
-    "-preset", "veryfast",
-    "-crf", "23",
+    "-preset", options.preset || "veryfast",
+    "-crf", String(options.crf ?? 23),
+    "-pix_fmt", "yuv420p",
     "-c:a", "aac",
+    "-ac", "2",
+    "-ar", "48000",
     "-b:a", "128k",
+    "-video_track_timescale", "90000",
     "-movflags", "+faststart",
     "-f", "mp4",
     "-progress", "pipe:1",
     "-nostats",
     outputPath,
-  ];
+  );
 
   return new Promise((resolve, reject) => {
     const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
@@ -173,5 +210,160 @@ export function ffmpegRenderClip(options: RenderOptions): Promise<RenderResult> 
       resolve({ exitCode: 0, outputPath, durationMs: Math.round(lastTimemarkSec * 1000) });
     });
   });
+}
+
+export interface RenderSegmentInput {
+  inputPath: string;
+  startMs: number;
+  endMs: number;
+  hasAudio: boolean;
+}
+
+export interface RenderSegmentsOptions {
+  segments: RenderSegmentInput[];
+  outputPath: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  crf?: number;
+  preset?: string;
+  onProgress?: (percent: number, timemarkSec: number) => void;
+  onStderr?: (line: string) => void;
+  signal?: AbortSignal;
+  workingDir?: string;
+  resumeCompleted?: number;
+  onSegmentComplete?: (completedCount: number) => void;
+}
+
+function escapeConcatPath(filePath: string): string {
+  return path.resolve(filePath).replace(/\\/g, "/").replace(/'/g, "'\\''");
+}
+
+async function ffmpegConcatParts(
+  partPaths: string[],
+  outputPath: string,
+  signal?: AbortSignal
+): Promise<void> {
+  const listPath = `${outputPath}.concat.txt`;
+  fs.writeFileSync(listPath, partPaths.map((item) => `file '${escapeConcatPath(item)}'`).join("\n"), "utf8");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const args = [
+        "-y", "-hide_banner", "-nostdin",
+        "-f", "concat", "-safe", "0", "-i", listPath,
+        "-c", "copy",
+        "-movflags", "+faststart",
+        "-f", "mp4",
+        outputPath,
+      ];
+      const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
+      let stderrTail = "";
+      const abortHandler = () => proc.kill("SIGTERM");
+      signal?.addEventListener("abort", abortHandler, { once: true });
+      proc.stderr.on("data", (chunk) => (stderrTail = (stderrTail + chunk.toString()).slice(-2000)));
+      proc.on("error", (err) => {
+        signal?.removeEventListener("abort", abortHandler);
+        reject(new Error(`FFmpeg 拼接启动失败: ${err.message}`));
+      });
+      proc.on("close", (code) => {
+        signal?.removeEventListener("abort", abortHandler);
+        if (signal?.aborted) {
+          reject(new Error("FFMPEG_CANCELLED"));
+        } else if (code !== 0) {
+          reject(new Error(`FFmpeg 拼接退出码 ${code}: ${stderrTail.slice(-500)}`));
+        } else {
+          resolve();
+        }
+      });
+    });
+  } finally {
+    try { fs.unlinkSync(listPath); } catch { /* ignore */ }
+  }
+}
+
+export async function ffmpegRenderSegments(options: RenderSegmentsOptions): Promise<RenderResult> {
+  const { segments, outputPath, onProgress, onStderr, signal } = options;
+  if (segments.length === 0) throw new Error("没有可渲染片段");
+
+  const durations = segments.map((segment) => segment.endMs - segment.startMs);
+  const totalMs = durations.reduce((sum, value) => sum + value, 0);
+
+  if (segments.length === 1) {
+    return ffmpegRenderClip({
+      inputPath: segments[0].inputPath,
+      outputPath,
+      startMs: segments[0].startMs,
+      endMs: segments[0].endMs,
+      width: options.width,
+      height: options.height,
+      fps: options.fps,
+      hasAudio: segments[0].hasAudio,
+      crf: options.crf,
+      preset: options.preset,
+      onProgress,
+      onStderr,
+      signal,
+    });
+  }
+
+  const tempDir = options.workingDir || `${outputPath}.segments`;
+  fs.mkdirSync(tempDir, { recursive: true });
+  const partPaths: string[] = [];
+  let completedMs = 0;
+  let startIndex = Math.min(options.resumeCompleted ?? 0, segments.length);
+
+  try {
+    for (let index = 0; index < startIndex; index++) {
+      const partPath = path.join(tempDir, `part_${String(index + 1).padStart(3, "0")}.mp4`);
+      if (!fs.existsSync(partPath)) {
+        startIndex = index;
+        break;
+      }
+      partPaths.push(partPath);
+      completedMs += durations[index];
+    }
+
+    for (let index = startIndex; index < segments.length; index++) {
+      if (signal?.aborted) throw new Error("FFMPEG_CANCELLED");
+      const segment = segments[index];
+      const partPath = path.join(tempDir, `part_${String(index + 1).padStart(3, "0")}.mp4`);
+      partPaths.push(partPath);
+      const durationMs = durations[index];
+      await ffmpegRenderClip({
+        inputPath: segment.inputPath,
+        outputPath: partPath,
+        startMs: segment.startMs,
+        endMs: segment.endMs,
+        width: options.width,
+        height: options.height,
+        fps: options.fps,
+        hasAudio: segment.hasAudio,
+        crf: options.crf,
+        preset: options.preset,
+        signal,
+        onStderr,
+        onProgress: (percent, timemarkSec) => {
+          const overall = ((completedMs + (durationMs * percent) / 100) / totalMs) * 95;
+          onProgress?.(Math.min(95, overall), timemarkSec);
+        },
+      });
+      completedMs += durationMs;
+      options.onSegmentComplete?.(index + 1);
+    }
+
+    onProgress?.(97, totalMs / 1000);
+    await ffmpegConcatParts(partPaths, outputPath, signal);
+    onProgress?.(100, totalMs / 1000);
+    return { exitCode: 0, outputPath, durationMs: totalMs };
+  } catch (err) {
+    if (!(err instanceof Error) || err.message !== "FFMPEG_CANCELLED") {
+      try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+    throw err;
+  } finally {
+    if (!signal?.aborted) {
+      try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
 }
 

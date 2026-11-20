@@ -1,4 +1,5 @@
-import { ipcMain, dialog, shell, BrowserWindow } from "electron";
+import { app, ipcMain, dialog, shell, BrowserWindow } from "electron";
+import path from "node:path";
 import * as projectService from "../services/project-service";
 import * as assetService from "../services/asset-service";
 import * as clipService from "../services/clip-service";
@@ -7,13 +8,23 @@ import * as taskService from "../services/task-service";
 import * as providerService from "../services/provider-service";
 import * as candidateService from "../services/candidate-service";
 import * as batchService from "../services/batch-service";
+import * as evidenceService from "../services/evidence-service";
+import * as transcriptionService from "../services/transcription-service";
+import * as planService from "../services/plan-service";
+import { validateVariant, listVariantSimilarities } from "../services/variant-validator";
+import * as reportService from "../services/report-service";
+import * as backupService from "../services/backup-service";
+import * as diagnosticsService from "../services/diagnostics-service";
+import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
+import { getWhisperStatus } from "../media/whisper";
 import {
   createProjectSchema, renameProjectSchema, projectIdSchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
+  taskListSchema, taskDetailSchema,
 } from "../../shared/schemas/ipc";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -50,6 +61,10 @@ export function registerIpcHandlers(): void {
       if (!project) throw new Error("项目不存在");
       return ok(project);
     } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:projects:createSample", async () => {
+    try { return ok(await createSampleProject()); } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:projects:rename", (_event, raw: unknown) => {
@@ -157,6 +172,20 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:render:pause", (_event, raw: unknown) => {
+    try {
+      const { jobId } = validate(jobIdSchema, raw);
+      return ok(renderService.pauseRender(jobId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:render:resume", (_event, raw: unknown) => {
+    try {
+      const { jobId } = validate(jobIdSchema, raw);
+      return ok(renderService.resumeRender(jobId));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:render:retry", (_event, raw: unknown) => {
     try {
       const { jobId } = validate(jobIdSchema, raw);
@@ -171,12 +200,36 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:tasks:list", (_event, raw: unknown) => {
+    try {
+      const { projectId, filter, limit } = validate(taskListSchema, raw);
+      return ok(taskService.listTasks(projectId, filter ?? "all", limit ?? 100));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:tasks:detail", (_event, raw: unknown) => {
+    try {
+      const { taskId } = validate(taskDetailSchema, raw);
+      const detail = taskService.getTaskDetail(taskId);
+      if (!detail) throw new Error("任务不存在");
+      return ok(detail);
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:system:dbPath", () => {
     return ok(getDatabasePath());
   });
 
   ipcMain.handle("muxi:system:toolPaths", () => {
     return ok({ ffmpeg: resolveFfmpegPath(), ffprobe: resolveFfprobePath() });
+  });
+
+  ipcMain.handle("muxi:system:asrStatus", () => {
+    try { return ok(getWhisperStatus()); } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:system:health", async () => {
+    try { return ok(await diagnosticsService.getSystemHealth()); } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:system:closeDb", () => {
@@ -226,6 +279,8 @@ export function registerIpcHandlers(): void {
         defaultModel: z.string().min(1).max(100),
         timeoutMs: z.number().int().min(5000).max(300000).optional(),
         maxRetries: z.number().int().min(0).max(5).optional(),
+        inputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
+        outputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
       }).parse(raw);
       return ok(providerService.createProvider(input));
     } catch (err) { return fail(err); }
@@ -241,6 +296,8 @@ export function registerIpcHandlers(): void {
         defaultModel: z.string().min(1).max(100).optional(),
         timeoutMs: z.number().int().min(5000).max(300000).optional(),
         maxRetries: z.number().int().min(0).max(5).optional(),
+        inputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
+        outputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
       }).parse(raw);
       const { providerId, ...rest } = input;
       return ok(providerService.updateProvider(providerId, rest));
@@ -295,10 +352,27 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle("muxi:ai:requestPreview", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ userHint: z.string().max(2000).optional() }), raw);
+      const input = validate(z.object({
+        userHint: z.string().max(2000).optional(),
+        assetId: z.string().uuid().optional(),
+        targetCount: z.number().int().min(1).max(20).optional(),
+      }), raw);
       const provider = providerService.getProviderForRole("story_analysis");
       if (!provider) throw new Error("未配置 story_analysis 角色");
-      return ok(buildRequestPreview(provider, input.userHint || ""));
+      const providerRow = providerService.getProviderById(provider.id);
+      const sceneRows = input.assetId
+        ? evidenceService.listEvidenceForAsset(input.assetId, "scene")
+        : [];
+      const transcriptRows = input.assetId
+        ? evidenceService.listEvidenceForAsset(input.assetId, "transcript")
+        : [];
+      return ok(buildRequestPreview(provider, input.userHint || "", sceneRows.length, {
+        targetCount: input.targetCount ?? 5,
+        transcriptCount: transcriptRows.length,
+        transcriptChars: transcriptRows.reduce((sum, row) => sum + row.text.length, 0),
+        inputPricePerMillion: providerRow?.input_price_per_million ?? null,
+        outputPricePerMillion: providerRow?.output_price_per_million ?? null,
+      }));
     } catch (err) { return fail(err); }
   });
 
@@ -337,6 +411,66 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:candidates:confirmEvidence", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        candidateId: z.string().uuid(),
+        note: z.string().max(500).optional(),
+      }), raw);
+      evidenceService.confirmCandidateEvidence(input.candidateId, input.note);
+      return ok(null);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:evidence:ensure", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        assetId: z.string().uuid(),
+        force: z.boolean().optional(),
+      }), raw);
+      const asset = assetService.getAssetById(input.assetId);
+      if (!asset) throw new Error("素材不存在");
+      if (asset.project_id !== input.projectId) throw new Error("素材不属于该项目");
+      return ok(await evidenceService.ensureSceneEvidence(input.assetId, { force: input.force }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:evidence:list", (_event, raw: unknown) => {
+    try {
+      const { assetId } = validate(assetIdSchema, raw);
+      return ok(evidenceService.listEvidenceForAsset(assetId, "scene"));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:evidence:transcribe", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        assetId: z.string().uuid(),
+        force: z.boolean().optional(),
+      }), raw);
+      const asset = assetService.getAssetById(input.assetId);
+      if (!asset) throw new Error("素材不存在");
+      if (asset.project_id !== input.projectId) throw new Error("素材不属于该项目");
+      return ok(await transcriptionService.ensureTranscriptEvidence(input.assetId, { force: input.force }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:evidence:transcripts", (_event, raw: unknown) => {
+    try {
+      const { assetId } = validate(assetIdSchema, raw);
+      return ok(evidenceService.listEvidenceForAsset(assetId, "transcript"));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:evidence:forCandidate", (_event, raw: unknown) => {
+    try {
+      const { candidateId } = validate(z.object({ candidateId: z.string().uuid() }), raw);
+      return ok(evidenceService.getEvidenceForCandidate(candidateId));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:batches:create", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
@@ -350,6 +484,15 @@ export function registerIpcHandlers(): void {
         qualityThreshold: z.enum(["low", "medium", "high"]),
         dedupeThreshold: z.number().min(0).max(1),
         strategy: z.string().max(50),
+        platform: z.enum(["generic", "douyin", "kuaishou", "wechat_channels", "xiaohongshu", "youtube_shorts"]).optional(),
+        aspectRatio: z.enum(["original", "9:16", "16:9", "1:1", "4:5"]).optional(),
+        renderPreset: z.object({
+          width: z.number().int().min(16).max(7680).optional(),
+          height: z.number().int().min(16).max(7680).optional(),
+          fps: z.number().int().min(1).max(120).optional(),
+          crf: z.number().int().min(0).max(51).optional(),
+          preset: z.string().max(20).optional(),
+        }).optional(),
       }), raw);
       return ok(batchService.createBatch(input));
     } catch (err) { return fail(err); }
@@ -383,6 +526,59 @@ export function registerIpcHandlers(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:batches:segments", (_event, raw: unknown) => {
+    try {
+      const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
+      return ok(batchService.listVariantSegments(variantId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:validate", (_event, raw: unknown) => {
+    try {
+      const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
+      return ok(validateVariant(variantId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:similarities", (_event, raw: unknown) => {
+    try {
+      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      const batch = batchService.getBatchById(batchId);
+      if (!batch) throw new Error("批次不存在");
+      return ok(listVariantSimilarities(batchId, batch.dedupe_threshold));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:savePlan", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        variantId: z.string().uuid(),
+        segments: z.array(z.object({
+          candidateId: z.string().uuid(),
+          startMs: z.number().int().min(0),
+          endMs: z.number().int().min(1),
+          role: z.string().max(20).optional(),
+        })).min(1).max(8),
+        label: z.string().max(100).optional(),
+      }), raw);
+      return ok(planService.saveVariantPlan(input.variantId, input.segments, input.label));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:versions", (_event, raw: unknown) => {
+    try {
+      const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
+      return ok(planService.listPlanVersions(variantId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:restoreVersion", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ variantId: z.string().uuid(), versionId: z.string().uuid() }), raw);
+      return ok(planService.restorePlanVersion(input.variantId, input.versionId));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:batches:startRender", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
@@ -401,6 +597,7 @@ export function registerIpcHandlers(): void {
         renderJobId: z.string().uuid(),
         decision: z.enum(["approved", "rejected"]),
         reason: z.string().max(500).optional(),
+        reviewerLabel: z.string().max(80).optional(),
       }), raw);
       const db = getDatabase();
       const job = renderService.getRenderJobById(input.renderJobId);
@@ -409,8 +606,8 @@ export function registerIpcHandlers(): void {
         throw new Error("QA 未通过（存在阻断项），不能批准");
       }
       const { randomUUID } = require("node:crypto") as typeof import("node:crypto");
-      db.prepare("INSERT INTO approvals (id, render_job_id, decision, reason) VALUES (?, ?, ?, ?)").run(
-        randomUUID(), input.renderJobId, input.decision, input.reason ?? null
+      db.prepare("INSERT INTO approvals (id, render_job_id, decision, reason, reviewer_label) VALUES (?, ?, ?, ?, ?)").run(
+        randomUUID(), input.renderJobId, input.decision, input.reason ?? null, input.reviewerLabel?.trim() || null
       );
       return ok(null);
     } catch (err) { return fail(err); }
@@ -423,6 +620,61 @@ export function registerIpcHandlers(): void {
       return ok(db.prepare(
         "SELECT a.*, rj.output_path FROM approvals a JOIN render_jobs rj ON rj.id = a.render_job_id WHERE rj.project_id = ? ORDER BY a.created_at DESC"
       ).all(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:reports:batch", (_event, raw: unknown) => {
+    try {
+      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      return ok(reportService.getBatchReport(batchId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:reports:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(projectIdSchema, raw);
+      return ok(reportService.listBatchReports(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:backup:create", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        targetDir: z.string().max(1000).optional(),
+        includeMedia: z.boolean().optional(),
+      }), raw);
+      const targetDir = input.targetDir?.trim() || path.join(app.getPath("userData"), "backups");
+      return ok(backupService.createProjectBackup({ ...input, targetDir }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:backup:preview", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ backupPath: z.string().min(1).max(1000) }), raw);
+      return ok(backupService.previewProjectBackup(input.backupPath));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:backup:restore", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        backupPath: z.string().min(1).max(1000),
+        targetDir: z.string().max(1000).optional(),
+      }), raw);
+      const targetDir = input.targetDir?.trim() || path.join(app.getPath("userData"), "restores");
+      return ok(backupService.restoreProjectBackup({ ...input, targetDir }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:diagnostics:info", async () => {
+    try { return ok(await diagnosticsService.getDiagnosticsInfo()); } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:diagnostics:export", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ targetDir: z.string().min(1).max(1000) }), raw);
+      return ok(await diagnosticsService.exportDiagnostics(input.targetDir));
     } catch (err) { return fail(err); }
   });
 }

@@ -1,11 +1,16 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
-import { Check, X, Clock, Trash2, Pencil, Play } from "lucide-react";
+import { Check, X, Clock, Trash2, Pencil, Play, ShieldCheck } from "lucide-react";
 import { VideoPreviewModal } from "../components/VideoPreviewModal";
+
+interface EvidenceItem {
+  id: string; kind: string; start_ms: number; end_ms: number; text: string; frame_path: string | null;
+}
 
 interface Candidate {
   id: string; asset_id: string; start_ms: number; end_ms: number; reason: string;
   confidence: string; source: string; review_status: string; risk_flags: string;
+  evidence_status: string; evidence: EvidenceItem[];
 }
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
@@ -21,6 +26,13 @@ const reviewConfig: Record<string, { label: string; color: string }> = {
   rejected: { label: "已驳回", color: "var(--color-error)" },
 };
 
+const evidenceConfig: Record<string, { label: string; color: string }> = {
+  verified: { label: "场景证据", color: "var(--color-mint)" },
+  inferred: { label: "模型推断 · 待核实", color: "var(--color-warning)" },
+  manual: { label: "手工创建", color: "var(--color-primary)" },
+  human_verified: { label: "人工已核实", color: "var(--color-mint)" },
+};
+
 export function CandidatesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -30,6 +42,7 @@ export function CandidatesPage() {
   const [startSec, setStartSec] = useState("");
   const [endSec, setEndSec] = useState("");
   const [previewCandidate, setPreviewCandidate] = useState<Candidate | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!projectId) return;
@@ -61,6 +74,17 @@ export function CandidatesPage() {
     const endMs = Math.round(Number(endSec) * 1000);
     const res = (await window.muxi.candidates.updateRange({ clipId: editing.id, startMs, endMs })) as IpcResult;
     if (res.ok) { setEditing(null); load(); } else setError(res.error || "更新失败");
+  };
+
+  const handleConfirmEvidence = async (candidateId: string) => {
+    if (!window.confirm("确认已人工核对该候选的时间码与内容？确认后可进入自动批量生产。")) return;
+    setError(null);
+    const res = (await window.muxi.candidates.confirmEvidence({
+      candidateId,
+      note: "人工核实：已确认时间码与内容",
+    })) as IpcResult;
+    if (!res.ok) setError(res.error || "操作失败");
+    load();
   };
 
   const filtered = filter === "all" ? candidates : candidates.filter((c) => c.review_status === filter);
@@ -118,7 +142,9 @@ export function CandidatesPage() {
         <div className="space-y-3">
           {filtered.map((c) => {
             const review = reviewConfig[c.review_status] || reviewConfig.pending;
+            const evidenceState = evidenceConfig[c.evidence_status] || evidenceConfig.inferred;
             const risks = JSON.parse(c.risk_flags || "[]") as string[];
+            const evidence = c.evidence || [];
             return (
               <div key={c.id} className="px-4 py-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
                 <div className="flex items-start justify-between mb-2">
@@ -127,12 +153,47 @@ export function CandidatesPage() {
                     <span className="text-xs ml-2" style={{ color: "var(--color-text-muted)" }}>
                       {((c.end_ms - c.start_ms) / 1000).toFixed(1)}s · {c.source === "ai" ? "AI" : "手工"} · 置信度 {c.confidence}
                     </span>
+                    <span className="text-xs ml-2 px-1.5 py-0.5 rounded" style={{ color: evidenceState.color, border: `1px solid ${evidenceState.color}` }}>
+                      {evidenceState.label}{evidence.length > 0 ? ` · ${evidence.length}` : ""}
+                    </span>
                   </div>
                   <span className="text-xs px-2 py-0.5 rounded" style={{ color: review.color, border: `1px solid ${review.color}` }}>{review.label}</span>
                 </div>
                 <div className="text-sm mb-2">{c.reason}</div>
                 {risks.length > 0 && (
                   <div className="text-xs mb-2" style={{ color: "var(--color-warning)" }}>风险: {risks.join(", ")}</div>
+                )}
+                {evidence.length > 0 && (
+                  <div className="mb-2">
+                    <button className="text-xs px-2 py-1 rounded" style={{ color: "var(--color-text-muted)", border: "1px solid var(--color-border)" }}
+                      onClick={() => setExpandedId(expandedId === c.id ? null : c.id)}>
+                      {expandedId === c.id ? "收起证据" : `查看证据 ${evidence.length} 条`}
+                    </button>
+                    {expandedId === c.id && (
+                      <div className="mt-2 grid grid-cols-2 gap-2">
+                        {evidence.map((item) => (
+                          <div key={item.id} className="flex gap-2 p-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
+                            <img
+                              src={`muxi-media://evidence/${item.id}`}
+                              alt={item.text}
+                              className="rounded object-cover"
+                              style={{ width: 96, height: 54, background: "var(--color-bg)" }}
+                              onError={(event) => { (event.currentTarget as HTMLImageElement).style.display = "none"; }}
+                            />
+                            <div className="text-xs">
+                              <div>{item.text}</div>
+                              <div style={{ color: "var(--color-text-muted)" }}>{msToTimecode(item.start_ms)} → {msToTimecode(item.end_ms)}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {c.evidence_status === "inferred" && (
+                  <div className="text-xs mb-2" style={{ color: "var(--color-warning)" }}>
+                    无自动场景证据：该候选不会进入批量自动渲染，需人工核实或重新分析。
+                  </div>
                 )}
                 <div className="flex gap-2">
                   <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-primary)", border: "1px solid var(--color-primary)" }}
@@ -155,6 +216,12 @@ export function CandidatesPage() {
                     onClick={() => { setEditing(c); setStartSec((c.start_ms / 1000).toString()); setEndSec((c.end_ms / 1000).toString()); }}>
                     <Pencil size={12} /> 修改时间
                   </button>
+                  {c.evidence_status === "inferred" && (
+                    <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                      onClick={() => handleConfirmEvidence(c.id)}>
+                      <ShieldCheck size={12} /> 人工核实
+                    </button>
+                  )}
                   <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-text-muted)", border: "1px solid var(--color-border)" }}
                     onClick={() => handleDelete(c.id)}>
                     <Trash2 size={12} />

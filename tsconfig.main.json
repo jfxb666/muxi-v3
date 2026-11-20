@@ -14,5 +14,5 @@
     "declaration": false,
     "sourceMap": false
   },
-    "include": ["src/main/**/*", "src/shared/schemas/**/*"]
+  "include": ["src/main/**/*", "src/shared/**/*"]
 }

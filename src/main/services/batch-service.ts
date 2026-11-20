@@ -2,6 +2,9 @@ import { getDatabase } from "../database/connection";
 import { randomUUID } from "node:crypto";
 import { getAssetById } from "./asset-service";
 import { touchProject } from "./project-service";
+import { isAutoRenderEligible } from "../ai/evidence-logic";
+import { computeVariantSimilarity, type VariantComposition } from "./variant-similarity";
+import { validateVariant } from "./variant-validator";
 
 export interface CreateBatchInput {
   projectId: string;
@@ -14,7 +17,13 @@ export interface CreateBatchInput {
   qualityThreshold: string;
   dedupeThreshold: number;
   strategy: string;
+  platform?: string;
+  aspectRatio?: string;
+  renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string };
 }
+
+const PLATFORMS = new Set(["generic", "douyin", "kuaishou", "wechat_channels", "xiaohongshu", "youtube_shorts"]);
+const ASPECT_RATIOS = new Set(["original", "9:16", "16:9", "1:1", "4:5"]);
 
 export function createBatch(input: CreateBatchInput) {
   const db = getDatabase();
@@ -22,14 +31,19 @@ export function createBatch(input: CreateBatchInput) {
   if (input.targetCount > input.maxCount) throw new Error("targetCount 不能大于 maxCount");
   if (input.durationMinSec >= input.durationMaxSec) throw new Error("时长下限必须小于上限");
   if (input.dedupeThreshold < 0 || input.dedupeThreshold > 1) throw new Error("去重阈值必须在 0-1 之间");
+  const platform = input.platform || "generic";
+  const aspectRatio = input.aspectRatio || "original";
+  if (!PLATFORMS.has(platform)) throw new Error(`不支持的平台: ${platform}`);
+  if (!ASPECT_RATIOS.has(aspectRatio)) throw new Error(`不支持的画幅: ${aspectRatio}`);
 
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, quality_threshold, dedupe_threshold, strategy, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning')`
+    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, quality_threshold, dedupe_threshold, strategy, status, platform, aspect_ratio, render_preset)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
   ).run(
     id, input.projectId, input.name?.trim() || "", input.targetCount, input.minCount, input.maxCount,
-    input.durationMinSec, input.durationMaxSec, input.qualityThreshold, input.dedupeThreshold, input.strategy
+    input.durationMinSec, input.durationMaxSec, input.qualityThreshold, input.dedupeThreshold, input.strategy,
+    platform, aspectRatio, JSON.stringify(input.renderPreset || {})
   );
   touchProject(input.projectId);
   return getBatchById(id);
@@ -42,7 +56,8 @@ export function getBatchById(id: string) {
         id: string; project_id: string; name: string; target_count: number; min_count: number; max_count: number;
         duration_min_sec: number; duration_max_sec: number; quality_threshold: string; dedupe_threshold: number;
         strategy: string; status: string; estimated_capacity_min: number | null; estimated_capacity_max: number | null;
-        estimated_reason: string | null; created_at: string; updated_at: string;
+        estimated_reason: string | null; platform: string; aspect_ratio: string; render_preset: string;
+        created_at: string; updated_at: string;
       }
     | undefined;
 }
@@ -55,10 +70,13 @@ export function listBatches(projectId: string) {
 export function estimateCapacity(projectId: string, durationMinSec: number, durationMaxSec: number) {
   const db = getDatabase();
   const approvedCandidates = db.prepare(
-    "SELECT id, start_ms, end_ms FROM candidates WHERE project_id = ? AND review_status = 'approved'"
-  ).all(projectId) as Array<{ id: string; start_ms: number; end_ms: number }>;
+    "SELECT id, start_ms, end_ms, evidence_status FROM candidates WHERE project_id = ? AND review_status = 'approved'"
+  ).all(projectId) as Array<{ id: string; start_ms: number; end_ms: number; evidence_status: string }>;
 
-  const inRange = approvedCandidates.filter((c) => {
+  const evidenceEligible = approvedCandidates.filter((c) => isAutoRenderEligible(c.evidence_status));
+  const excludedNoEvidence = approvedCandidates.length - evidenceEligible.length;
+
+  const inRange = evidenceEligible.filter((c) => {
     const durSec = (c.end_ms - c.start_ms) / 1000;
     return durSec >= durationMinSec * 0.8 && durSec <= durationMaxSec * 1.5;
   });
@@ -67,8 +85,11 @@ export function estimateCapacity(projectId: string, durationMinSec: number, dura
   if (approvedCandidates.length === 0) {
     assumptions.push("暂无已审核通过的高光候选，请先在高光审核中通过至少 1 条");
   }
+  if (excludedNoEvidence > 0) {
+    assumptions.push(`${excludedNoEvidence} 条候选缺少可追溯场景证据，已从自动批量产能中排除，可在高光审核中人工核实`);
+  }
   const usableCount = inRange.length;
-  if (approvedCandidates.length > 0 && usableCount === 0) {
+  if (evidenceEligible.length > 0 && usableCount === 0) {
     assumptions.push(`有 ${approvedCandidates.length} 条候选但均不满足时长范围 ${durationMinSec}-${durationMaxSec}s`);
   }
 
@@ -77,6 +98,8 @@ export function estimateCapacity(projectId: string, durationMinSec: number, dura
 
   return {
     candidateCount: approvedCandidates.length,
+    evidenceEligibleCount: evidenceEligible.length,
+    excludedNoEvidence,
     usableCount,
     minCapacity,
     maxCapacity,
@@ -99,6 +122,107 @@ export interface GeneratePlanResult {
   errorSummary?: string;
   variantCount?: number;
   dedupeMerged?: number;
+  excludedNoEvidence?: number;
+}
+
+interface UsableCandidate {
+  id: string;
+  asset_id: string;
+  start_ms: number;
+  end_ms: number;
+  reason: string;
+  confidence: string;
+  evidence_status: string;
+}
+
+interface PlannedSegment {
+  candidate: UsableCandidate;
+  startMs: number;
+  endMs: number;
+  role: string;
+}
+
+function buildComposition(
+  seed: number,
+  usable: UsableCandidate[],
+  batch: { duration_min_sec: number; duration_max_sec: number; strategy: string }
+): { strategyName: string; segments: PlannedSegment[]; title: string; hook: string; synopsis: string } | null {
+  const strategyNames = Object.keys(STRATEGY_OPENERS);
+  const strategyName = batch.strategy === "auto" ? strategyNames[seed % strategyNames.length] : batch.strategy;
+  const anchor = usable[seed % usable.length];
+  const companion = usable.length > 1 ? usable[(seed + 1) % usable.length] : null;
+
+  const minMs = batch.duration_min_sec * 1000;
+  const maxMs = batch.duration_max_sec * 1000;
+  const span = Math.max(0, maxMs - minMs);
+  const desiredMs = Math.round(minMs + ((seed % 5) / 4) * span);
+
+  const anchorDuration = anchor.end_ms - anchor.start_ms;
+  const wantsCompanion = !!companion && companion.id !== anchor.id && desiredMs >= 10_000;
+
+  let anchorLen = wantsCompanion ? Math.min(anchorDuration, Math.round(desiredMs * 0.6)) : Math.min(anchorDuration, desiredMs);
+  let companionLen = wantsCompanion ? desiredMs - anchorLen : 0;
+
+  if (wantsCompanion && companion) {
+    const companionDuration = companion.end_ms - companion.start_ms;
+    companionLen = Math.min(companionLen, companionDuration);
+    anchorLen = Math.min(anchorDuration, desiredMs - companionLen);
+    if (desiredMs - anchorLen - companionLen > 0) {
+      const extra = Math.min(anchorDuration - anchorLen, desiredMs - anchorLen - companionLen);
+      anchorLen += extra;
+    }
+  }
+
+  const lateWindow = strategyName === "结果先行" || strategyName === "反转揭示";
+  const pickStart = (candidate: UsableCandidate, length: number, late: boolean) => {
+    if (length >= candidate.end_ms - candidate.start_ms) return candidate.start_ms;
+    return late
+      ? candidate.end_ms - length
+      : candidate.start_ms;
+  };
+
+  const segments: PlannedSegment[] = [];
+  const anchorStart = pickStart(anchor, anchorLen, lateWindow);
+  const anchorSegment: PlannedSegment = {
+    candidate: anchor,
+    startMs: anchorStart,
+    endMs: anchorStart + anchorLen,
+    role: wantsCompanion ? (lateWindow ? "payoff" : "body") : "body",
+  };
+
+  if (wantsCompanion && companion && companionLen >= 3000) {
+    const companionLate = strategyName === "悬念递进";
+    const companionStart = pickStart(companion, companionLen, companionLate);
+    const companionSegment: PlannedSegment = {
+      candidate: companion,
+      startMs: companionStart,
+      endMs: companionStart + companionLen,
+      role: "hook",
+    };
+    const hookFirst = strategyName === "强钩子开场" || strategyName === "结果先行";
+    if (hookFirst) {
+      segments.push(companionSegment, anchorSegment);
+      anchorSegment.role = "body";
+    } else {
+      anchorSegment.role = "body";
+      segments.push(anchorSegment, companionSegment);
+    }
+  } else {
+    segments.push(anchorSegment);
+  }
+
+  const totalMs = segments.reduce((sum, segment) => sum + (segment.endMs - segment.startMs), 0);
+  if (totalMs < minMs || totalMs > maxMs) return null;
+
+  return {
+    strategyName,
+    segments,
+    title: "",
+    hook: STRATEGY_OPENERS[strategyName]?.(seed) || strategyName,
+    synopsis: segments
+      .map((segment) => `${(segment.startMs / 1000).toFixed(1)}-${(segment.endMs / 1000).toFixed(1)}s`)
+      .join(" + "),
+  };
 }
 
 export function generateBatchPlan(batchId: string): GeneratePlanResult {
@@ -108,79 +232,140 @@ export function generateBatchPlan(batchId: string): GeneratePlanResult {
 
   const approvedCandidates = db.prepare(
     "SELECT * FROM candidates WHERE project_id = ? AND review_status = 'approved' ORDER BY start_ms ASC"
-  ).all(batch.project_id) as Array<{
-    id: string; asset_id: string; start_ms: number; end_ms: number; reason: string; confidence: string;
-  }>;
+  ).all(batch.project_id) as unknown as UsableCandidate[];
 
   if (approvedCandidates.length === 0) {
     return { ok: false, errorSummary: "没有已审核通过的高光候选，无法生成方案" };
   }
 
-  const usable = approvedCandidates.filter((c) => {
+  const evidenceEligible = approvedCandidates.filter((c) => isAutoRenderEligible(c.evidence_status));
+  const excludedNoEvidence = approvedCandidates.length - evidenceEligible.length;
+  if (evidenceEligible.length === 0) {
+    return {
+      ok: false,
+      errorSummary: `${approvedCandidates.length} 条已通过候选均缺少可追溯场景证据，已阻止自动组合；请在高光审核中逐条人工核实或重新分析`,
+      excludedNoEvidence,
+    };
+  }
+
+  const usable = evidenceEligible.filter((c) => {
     const durSec = (c.end_ms - c.start_ms) / 1000;
-    return durSec >= batch.duration_min_sec * 0.8 && durSec <= batch.duration_max_sec * 1.5;
+    return durSec >= 3 && durSec <= batch.duration_max_sec * 1.5;
   });
   if (usable.length === 0) {
-    return { ok: false, errorSummary: `候选片段均不满足时长范围 ${batch.duration_min_sec}-${batch.duration_max_sec}s` };
+    return { ok: false, errorSummary: `候选片段过短或超出可用范围（批次 ${batch.duration_min_sec}-${batch.duration_max_sec}s）` };
   }
 
   db.prepare("DELETE FROM variants WHERE batch_id = ?").run(batchId);
 
-  const strategyNames = Object.keys(STRATEGY_OPENERS);
-  const targetCount = Math.min(batch.target_count, usable.length);
-  const actualCount = Math.max(batch.min_count, Math.min(targetCount, usable.length));
-  const usedCandidates = new Set<string>();
+  const targetCount = Math.min(batch.target_count, batch.max_count);
+  const accepted: VariantComposition[] = [];
   let variantCount = 0;
+  let dedupeMerged = 0;
 
-  for (let i = 0; i < actualCount; i++) {
-    const strategyName = batch.strategy === "auto" ? strategyNames[i % strategyNames.length] : batch.strategy;
-    const candidate = usable[i % usable.length];
+  for (let i = 0; i < targetCount; i++) {
+    let created = false;
+    const attempts = Math.max(6, usable.length * 4);
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const seed = i + attempt * Math.max(1, usable.length);
+      const plan = buildComposition(seed, usable, batch);
+      if (!plan) continue;
 
-    const variantId = randomUUID();
-    db.prepare(
-      "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status) VALUES (?, ?, ?, ?, ?, ?, 'ready')"
-    ).run(
-      variantId,
-      batchId,
-      strategyName,
-      `${batch.name || "批次"}#${i + 1}`,
-      STRATEGY_OPENERS[strategyName]?.(i) || strategyName,
-      `基于候选片段 ${candidate.start_ms}-${candidate.end_ms}ms 构建`
-    );
+      const composition: VariantComposition = {
+        id: "",
+        segments: plan.segments.map((segment, index) => ({
+          candidateId: segment.candidate.id,
+          assetId: segment.candidate.asset_id,
+          startMs: segment.startMs,
+          endMs: segment.endMs,
+          orderIndex: index,
+        })),
+      };
 
-    db.prepare(
-      "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role) VALUES (?, ?, ?, 0, ?)"
-    ).run(randomUUID(), variantId, candidate.id, "body");
-    usedCandidates.add(candidate.id);
-    variantCount++;
+      const duplicate = accepted.some(
+        (item) => computeVariantSimilarity(item, composition, batch.dedupe_threshold).duplicate
+      );
+      if (duplicate) continue;
+
+      const variantId = randomUUID();
+      db.prepare(
+        "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')"
+      ).run(
+        variantId,
+        batchId,
+        plan.strategyName,
+        `${batch.name || "批次"}#${variantCount + 1}`,
+        plan.hook,
+        plan.synopsis
+      );
+      const insertSegment = db.prepare(
+        "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      );
+      plan.segments.forEach((segment, index) => {
+        insertSegment.run(randomUUID(), variantId, segment.candidate.id, index, segment.role, segment.startMs, segment.endMs);
+      });
+      composition.id = variantId;
+      accepted.push(composition);
+      variantCount++;
+      created = true;
+      break;
+    }
+
+    if (!created) dedupeMerged++;
   }
+
+  const variantIds = accepted.map((item) => item.id);
+  for (const variantId of variantIds) validateVariant(variantId);
 
   db.prepare(
     "UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?"
   ).run(
-    Math.max(0, Math.floor(usable.length * 0.5)),
-    usable.length,
-    `可用候选 ${usable.length} 条；已生成 ${variantCount} 条方案`,
+    Math.max(0, Math.floor(variantCount * 0.8)),
+    variantCount,
+    `可用候选 ${usable.length} 条；生成 ${variantCount} 条差异方案；因相似度过高跳过 ${dedupeMerged} 条；排除无证据候选 ${excludedNoEvidence} 条`,
     batchId
   );
 
-  return { ok: true, variantCount, dedupeMerged: 0 };
+  if (variantCount === 0) {
+    return {
+      ok: false,
+      errorSummary: `可用候选不足或组合相似度过高（${batch.dedupe_threshold}），未生成可渲染方案；请补充候选或放宽时长条件`,
+      variantCount: 0,
+      dedupeMerged,
+      excludedNoEvidence,
+    };
+  }
+
+  return { ok: true, variantCount, dedupeMerged, excludedNoEvidence };
 }
 
 export function listVariants(batchId: string) {
   const db = getDatabase();
-  return db.prepare("SELECT * FROM variants WHERE batch_id = ? ORDER BY created_at ASC").all(batchId) as unknown as Array<{
+  return db.prepare(
+    `SELECT v.*,
+            (SELECT count(*) FROM variant_segments vs WHERE vs.variant_id = v.id) AS segment_count,
+            (SELECT COALESCE(SUM(COALESCE(vs.end_ms, c.end_ms) - COALESCE(vs.start_ms, c.start_ms)), 0)
+               FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id
+              WHERE vs.variant_id = v.id) AS total_duration_ms
+       FROM variants v WHERE v.batch_id = ? ORDER BY v.created_at ASC`
+  ).all(batchId) as unknown as Array<{
     id: string; batch_id: string; strategy_type: string; title: string; hook: string; synopsis: string;
-    status: string; plan_status: string; created_at: string; updated_at: string;
+    status: string; plan_status: string; segment_count: number; total_duration_ms: number;
+    created_at: string; updated_at: string;
   }>;
 }
 
 export function listVariantSegments(variantId: string) {
   const db = getDatabase();
   return db.prepare(
-    "SELECT vs.*, c.start_ms, c.end_ms, c.asset_id, c.reason FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id WHERE vs.variant_id = ? ORDER BY vs.order_index ASC"
+    `SELECT vs.*, COALESCE(vs.start_ms, c.start_ms) AS effective_start_ms,
+            COALESCE(vs.end_ms, c.end_ms) AS effective_end_ms,
+            c.start_ms, c.end_ms, c.asset_id, c.reason, c.evidence_status
+       FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id
+      WHERE vs.variant_id = ? ORDER BY vs.order_index ASC`
   ).all(variantId) as unknown as Array<{
     id: string; variant_id: string; candidate_id: string; order_index: number; role: string;
-    start_ms: number; end_ms: number; asset_id: string; reason: string;
+    start_ms: number; end_ms: number; effective_start_ms: number; effective_end_ms: number;
+    asset_id: string; reason: string; evidence_status: string;
   }>;
 }

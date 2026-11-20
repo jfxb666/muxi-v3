@@ -6,6 +6,8 @@ import path from "node:path";
 export interface CreateProjectInput {
   name: string;
   rootPath: string;
+  rightsConfirmed: true;
+  rightsScope?: string;
 }
 
 export function createProject(input: CreateProjectInput) {
@@ -13,16 +15,23 @@ export function createProject(input: CreateProjectInput) {
   if (!input.name.trim()) throw new Error("项目名称不能为空");
   if (!fs.existsSync(input.rootPath)) throw new Error(`目录不存在: ${input.rootPath}`);
   if (!fs.statSync(input.rootPath).isDirectory()) throw new Error(`路径不是目录: ${input.rootPath}`);
+  if (input.rightsConfirmed !== true) throw new Error("必须确认拥有素材版权或已获得剪辑、改编和发布授权");
 
   const id = randomUUID();
-  db.prepare("INSERT INTO projects (id, name, root_path) VALUES (?, ?, ?)").run(id, input.name.trim(), input.rootPath);
+  db.prepare(
+    "INSERT INTO projects (id, name, root_path, rights_confirmed_at, rights_scope) VALUES (?, ?, ?, datetime('now'), ?)"
+  ).run(id, input.name.trim(), input.rootPath, input.rightsScope?.trim() || "");
   return getProjectById(id);
 }
 
 export function getProjectById(id: string) {
   const db = getDatabase();
   return db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as
-    | { id: string; name: string; root_path: string; settings_version: number; created_at: string; updated_at: string }
+    | {
+        id: string; name: string; root_path: string; settings_version: number;
+        rights_confirmed_at: string | null; rights_scope: string;
+        created_at: string; updated_at: string;
+      }
     | undefined;
 }
 
@@ -33,6 +42,8 @@ export function listProjects() {
     name: string;
     root_path: string;
     settings_version: number;
+    rights_confirmed_at: string | null;
+    rights_scope: string;
     created_at: string;
     updated_at: string;
   }>;

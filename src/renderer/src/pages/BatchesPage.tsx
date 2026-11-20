@@ -1,15 +1,21 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
-import { Plus, Play, RefreshCw } from "lucide-react";
+import { Plus, Play, RefreshCw, AlertTriangle } from "lucide-react";
 
 interface Batch {
   id: string; name: string; target_count: number; min_count: number; max_count: number;
   duration_min_sec: number; duration_max_sec: number; status: string;
   estimated_capacity_min: number | null; estimated_capacity_max: number | null; estimated_reason: string | null;
+  platform: string; aspect_ratio: string;
 }
 
 interface Variant {
   id: string; strategy_type: string; title: string; hook: string; status: string;
+  plan_status: string; segment_count: number; total_duration_ms: number;
+}
+
+interface SimilarityPair {
+  aId: string; bId: string; score: number; reasons: string[];
 }
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
@@ -19,13 +25,16 @@ export function BatchesPage() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [expandedBatch, setExpandedBatch] = useState<string | null>(null);
   const [variants, setVariants] = useState<Variant[]>([]);
+  const [similarities, setSimilarities] = useState<SimilarityPair[]>([]);
   const [estimate, setEstimate] = useState<{ minCapacity: number; maxCapacity: number; usableCount: number; assumptions: string[] } | null>(null);
 
   const [form, setForm] = useState({
     name: "", targetCount: 10, minCount: 1, maxCount: 20,
     durationMinSec: 30, durationMaxSec: 60, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
+    platform: "generic", aspectRatio: "9:16", resolution: "1080p", fps: 30, crf: 23,
   });
 
   const load = useCallback(async () => {
@@ -46,27 +55,49 @@ export function BatchesPage() {
 
   const handleCreate = async () => {
     setError(null);
-    const res = (await window.muxi.batches.create({ projectId: projectId!, ...form })) as IpcResult;
+    const { resolution, ...rest } = form;
+    const presets: Record<string, Record<string, [number, number]>> = {
+      "9:16": { "720p": [720, 1280], "1080p": [1080, 1920] },
+      "16:9": { "720p": [1280, 720], "1080p": [1920, 1080] },
+      "1:1": { "720p": [720, 720], "1080p": [1080, 1080] },
+      "4:5": { "720p": [720, 900], "1080p": [1080, 1350] },
+    };
+    const size = presets[form.aspectRatio]?.[resolution];
+    const renderPreset = size
+      ? { width: size[0], height: size[1], fps: form.fps, crf: form.crf, preset: "veryfast" }
+      : undefined;
+    const res = (await window.muxi.batches.create({ projectId: projectId!, ...rest, renderPreset })) as IpcResult;
     if (res.ok) { setShowCreate(false); load(); } else setError(res.error || "创建失败");
   };
 
   const handleGenerate = async (batchId: string) => {
-    setError(null);
+    setError(null); setNotice(null);
     const res = (await window.muxi.batches.generatePlan({ batchId })) as IpcResult;
-    const data = res.data as { ok: boolean; errorSummary?: string; variantCount?: number } | undefined;
-    if (res.ok && data?.ok) { setError(null); load(); } else setError(data?.errorSummary || res.error || "生成失败");
+    const data = res.data as { ok: boolean; errorSummary?: string; variantCount?: number; dedupeMerged?: number; excludedNoEvidence?: number } | undefined;
+    if (res.ok && data?.ok) {
+      setNotice(`生成 ${data.variantCount ?? 0} 条差异方案；因相似度或时长跳过 ${data.dedupeMerged ?? 0} 条；排除无证据候选 ${data.excludedNoEvidence ?? 0} 条。`);
+      load();
+      loadVariants(batchId);
+    } else {
+      setError(data?.errorSummary || res.error || "生成失败");
+    }
   };
 
   const loadVariants = async (batchId: string) => {
-    const res = (await window.muxi.batches.variants({ batchId })) as IpcResult;
+    const [res, simRes] = await Promise.all([
+      window.muxi.batches.variants({ batchId }) as Promise<IpcResult>,
+      window.muxi.batches.similarities({ batchId }) as Promise<IpcResult>,
+    ]);
     if (res.ok) { setVariants((res.data as Variant[]) || []); setExpandedBatch(batchId); }
+    if (simRes.ok) setSimilarities((simRes.data as SimilarityPair[]) || []);
   };
 
   const handleStartRender = async (variantId: string) => {
     if (!expandedBatch) return;
-    setError(null);
+    setError(null); setNotice(null);
     const res = (await window.muxi.batches.startRender({ projectId: projectId!, batchId: expandedBatch, variantId })) as IpcResult;
     if (!res.ok) setError(res.error || "启动渲染失败");
+    else setNotice("渲染任务已排队，可到「组合编排」查看进度与交付审核。");
   };
 
   return (
@@ -89,6 +120,7 @@ export function BatchesPage() {
       </p>
 
       {error && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>{error}</div>}
+      {notice && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-surface-raised)", color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}>{notice}</div>}
 
       {showCreate && (
         <div className="mb-6 p-4 rounded-lg space-y-3" style={{ background: "var(--color-surface-raised)" }}>
@@ -112,6 +144,54 @@ export function BatchesPage() {
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>时长上限（秒）</label>
               <input type="number" min={10} max={900} className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
                 value={form.durationMaxSec} onChange={(e) => setForm({ ...form, durationMaxSec: Number(e.target.value) })} />
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>目标平台</label>
+              <select className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })}>
+                <option value="generic">通用</option>
+                <option value="douyin">抖音</option>
+                <option value="kuaishou">快手</option>
+                <option value="wechat_channels">视频号</option>
+                <option value="xiaohongshu">小红书</option>
+                <option value="youtube_shorts">YouTube Shorts</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>画幅</label>
+              <select className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                value={form.aspectRatio} onChange={(e) => setForm({ ...form, aspectRatio: e.target.value })}>
+                <option value="original">保持原始</option>
+                <option value="9:16">9:16 竖屏</option>
+                <option value="16:9">16:9 横屏</option>
+                <option value="1:1">1:1 方形</option>
+                <option value="4:5">4:5 竖版</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>输出分辨率</label>
+              <select className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                value={form.resolution} onChange={(e) => setForm({ ...form, resolution: e.target.value })} disabled={form.aspectRatio === "original"}>
+                <option value="720p">720p</option>
+                <option value="1080p">1080p</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>帧率 / 质量</label>
+              <div className="flex gap-2">
+                <select className="flex-1 px-2 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                  value={form.fps} onChange={(e) => setForm({ ...form, fps: Number(e.target.value) })}>
+                  <option value={30}>30 fps</option>
+                  <option value={25}>25 fps</option>
+                  <option value={60}>60 fps</option>
+                </select>
+                <select className="flex-1 px-2 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                  value={form.crf} onChange={(e) => setForm({ ...form, crf: Number(e.target.value) })}>
+                  <option value={20}>高质量</option>
+                  <option value={23}>标准</option>
+                  <option value={26}>小体积</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -145,7 +225,7 @@ export function BatchesPage() {
               <div className="flex items-center justify-between mb-2">
                 <div className="font-medium text-sm">{b.name || "（未命名批次）"}</div>
                 <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  目标 {b.target_count} · 估算 {b.estimated_capacity_min ?? "?"}–{b.estimated_capacity_max ?? "?"} · {b.status}
+                  目标 {b.target_count} · 估算 {b.estimated_capacity_min ?? "?"}–{b.estimated_capacity_max ?? "?"} · {b.status} · {b.platform} · {b.aspect_ratio}
                 </div>
               </div>
               {b.estimated_reason && <div className="text-xs mb-2" style={{ color: "var(--color-text-muted)" }}>{b.estimated_reason}</div>}
@@ -161,16 +241,29 @@ export function BatchesPage() {
               </div>
               {expandedBatch === b.id && (
                 <div className="mt-3 space-y-2">
+                  {similarities.length > 0 && (
+                    <div className="p-2 rounded text-xs" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-warning)", color: "var(--color-warning)" }}>
+                      <div className="flex items-center gap-1 mb-1"><AlertTriangle size={12} /> 近重复方案提示</div>
+                      {similarities.map((pair) => {
+                        const a = variants.find((v) => v.id === pair.aId)?.title || pair.aId.slice(0, 6);
+                        const c = variants.find((v) => v.id === pair.bId)?.title || pair.bId.slice(0, 6);
+                        return <div key={`${pair.aId}-${pair.bId}`}>{a} ↔ {c}：相似度 {pair.score}（{pair.reasons.join("、")}）</div>;
+                      })}
+                    </div>
+                  )}
                   {variants.length === 0 ? (
                     <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>暂无方案，请先生成。</div>
                   ) : variants.map((v) => (
                     <div key={v.id} className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
                       <div>
-                        <div className="text-xs font-medium">{v.title} · {v.strategy_type}</div>
+                        <div className="text-xs font-medium">
+                          {v.title} · {v.strategy_type} · {v.segment_count} 段 · {(v.total_duration_ms / 1000).toFixed(1)}s
+                          <span className="ml-2" style={{ color: v.plan_status === "valid" ? "var(--color-mint)" : "var(--color-error)" }}>{v.plan_status}</span>
+                        </div>
                         <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>{v.hook}</div>
                       </div>
-                      <button className="text-xs px-2 py-1 rounded" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
-                        onClick={() => handleStartRender(v.id)}>
+                      <button className="text-xs px-2 py-1 rounded disabled:opacity-40" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                        onClick={() => handleStartRender(v.id)} disabled={v.plan_status !== "valid"}>
                         渲染
                       </button>
                     </div>

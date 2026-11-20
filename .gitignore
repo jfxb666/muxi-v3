@@ -2,6 +2,8 @@ node_modules/
 dist/
 out/
 coverage/
+test-results/
+playwright-report/
 *.log
 tsconfig.tsbuildinfo
 test-media/
@@ -13,3 +15,6 @@ app-*.txt
 smoke-*.txt
 e2e-*.txt
 minimal*.js
+resources/whisper/bin/
+resources/whisper/*.bin
+resources/whisper/*.zip

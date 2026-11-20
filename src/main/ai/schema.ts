@@ -3,6 +3,7 @@ import { z } from "zod";
 export const candidateSchema = z.object({
   startMs: z.number().int().min(0),
   endMs: z.number().int().min(1),
+  sceneIds: z.array(z.number().int().positive()).max(50).default([]),
   reason: z.string().min(1),
   confidence: z.enum(["high", "medium", "low"]),
   riskFlags: z.array(z.string()).default([]),

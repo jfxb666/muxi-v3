@@ -9,10 +9,11 @@ function invoke<T>(channel: string, payload?: unknown): Promise<IpcResult<T>> {
 const api = {
   projects: {
     list: () => invoke("muxi:projects:list"),
-    create: (input: { name: string; rootPath: string }) => invoke("muxi:projects:create", input),
+    create: (input: { name: string; rootPath: string; rightsConfirmed: true; rightsScope?: string }) => invoke("muxi:projects:create", input),
     get: (input: { projectId: string }) => invoke("muxi:projects:get", input),
     rename: (input: { projectId: string; newName: string }) => invoke("muxi:projects:rename", input),
     delete: (input: { projectId: string }) => invoke("muxi:projects:delete", input),
+    createSample: () => invoke("muxi:projects:createSample"),
   },
   assets: {
     import: (input: { projectId: string; filePath: string }) => invoke("muxi:assets:import", input),
@@ -32,19 +33,33 @@ const api = {
     list: (input: { projectId: string }) => invoke("muxi:render:list", input),
     get: (input: { jobId: string }) => invoke("muxi:render:get", input),
     cancel: (input: { jobId: string }) => invoke("muxi:render:cancel", input),
+    pause: (input: { jobId: string }) => invoke("muxi:render:pause", input),
+    resume: (input: { jobId: string }) => invoke("muxi:render:resume", input),
     retry: (input: { jobId: string }) => invoke("muxi:render:retry", input),
   },
   tasks: {
+    list: (input: { projectId: string; filter?: "all" | "active" | "failed" | "done"; limit?: number }) => invoke("muxi:tasks:list", input),
+    detail: (input: { taskId: string }) => invoke("muxi:tasks:detail", input),
     events: (input: { jobId: string }) => invoke("muxi:tasks:events", input),
   },
   system: {
     dbPath: () => invoke("muxi:system:dbPath"),
     toolPaths: () => invoke("muxi:system:toolPaths"),
+    asrStatus: () => invoke("muxi:system:asrStatus"),
+    health: () => invoke("muxi:system:health"),
   },
   providers: {
     list: () => invoke("muxi:providers:list"),
-    create: (input: { displayName: string; baseUrl: string; apiKey: string; defaultModel: string; timeoutMs?: number; maxRetries?: number }) => invoke("muxi:providers:create", input),
-    update: (input: { providerId: string; displayName?: string; baseUrl?: string; apiKey?: string; defaultModel?: string }) => invoke("muxi:providers:update", input),
+    create: (input: {
+      displayName: string; baseUrl: string; apiKey: string; defaultModel: string;
+      timeoutMs?: number; maxRetries?: number;
+      inputPricePerMillion?: number | null; outputPricePerMillion?: number | null;
+    }) => invoke("muxi:providers:create", input),
+    update: (input: {
+      providerId: string; displayName?: string; baseUrl?: string; apiKey?: string; defaultModel?: string;
+      timeoutMs?: number; maxRetries?: number;
+      inputPricePerMillion?: number | null; outputPricePerMillion?: number | null;
+    }) => invoke("muxi:providers:update", input),
     delete: (input: { providerId: string }) => invoke("muxi:providers:delete", input),
     test: (input: { providerId: string }) => invoke("muxi:providers:test", input),
     setRole: (input: { role: string; providerId: string; model: string }) => invoke("muxi:providers:setRole", input),
@@ -52,25 +67,52 @@ const api = {
   },
   ai: {
     analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number }) => invoke("muxi:ai:analyze", input),
-    requestPreview: (input: { userHint?: string }) => invoke("muxi:ai:requestPreview", input),
+    requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number }) => invoke("muxi:ai:requestPreview", input),
   },
   candidates: {
     list: (input: { projectId: string }) => invoke("muxi:candidates:list", input),
     review: (input: { candidateId: string; decision: string; reviewerNote?: string }) => invoke("muxi:candidates:review", input),
     updateRange: (input: { clipId: string; startMs: number; endMs: number }) => invoke("muxi:candidates:updateRange", input),
     delete: (input: { clipId: string }) => invoke("muxi:candidates:delete", input),
+    confirmEvidence: (input: { candidateId: string; note?: string }) => invoke("muxi:candidates:confirmEvidence", input),
+  },
+  evidence: {
+    ensure: (input: { projectId: string; assetId: string; force?: boolean }) => invoke("muxi:evidence:ensure", input),
+    list: (input: { assetId: string }) => invoke("muxi:evidence:list", input),
+    transcribe: (input: { projectId: string; assetId: string; force?: boolean }) => invoke("muxi:evidence:transcribe", input),
+    transcripts: (input: { assetId: string }) => invoke("muxi:evidence:transcripts", input),
+    forCandidate: (input: { candidateId: string }) => invoke("muxi:evidence:forCandidate", input),
   },
   batches: {
-    create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; qualityThreshold: string; dedupeThreshold: number; strategy: string }) => invoke("muxi:batches:create", input),
+    create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => invoke("muxi:batches:create", input),
     list: (input: { projectId: string }) => invoke("muxi:batches:list", input),
     estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => invoke("muxi:batches:estimate", input),
     generatePlan: (input: { batchId: string }) => invoke("muxi:batches:generatePlan", input),
     variants: (input: { batchId: string }) => invoke("muxi:batches:variants", input),
+    segments: (input: { variantId: string }) => invoke("muxi:batches:segments", input),
+    validate: (input: { variantId: string }) => invoke("muxi:batches:validate", input),
+    similarities: (input: { batchId: string }) => invoke("muxi:batches:similarities", input),
+    savePlan: (input: { variantId: string; segments: Array<{ candidateId: string; startMs: number; endMs: number; role?: string }>; label?: string }) => invoke("muxi:batches:savePlan", input),
+    versions: (input: { variantId: string }) => invoke("muxi:batches:versions", input),
+    restoreVersion: (input: { variantId: string; versionId: string }) => invoke("muxi:batches:restoreVersion", input),
     startRender: (input: { projectId: string; batchId: string; variantId: string; outputDir?: string }) => invoke("muxi:batches:startRender", input),
   },
   approvals: {
-    create: (input: { renderJobId: string; decision: string; reason?: string }) => invoke("muxi:approvals:create", input),
+    create: (input: { renderJobId: string; decision: string; reason?: string; reviewerLabel?: string }) => invoke("muxi:approvals:create", input),
     list: (input: { projectId: string }) => invoke("muxi:approvals:list", input),
+  },
+  reports: {
+    batch: (input: { batchId: string }) => invoke("muxi:reports:batch", input),
+    list: (input: { projectId: string }) => invoke("muxi:reports:list", input),
+  },
+  backup: {
+    create: (input: { projectId: string; targetDir?: string; includeMedia?: boolean }) => invoke("muxi:backup:create", input),
+    preview: (input: { backupPath: string }) => invoke("muxi:backup:preview", input),
+    restore: (input: { backupPath: string; targetDir?: string }) => invoke("muxi:backup:restore", input),
+  },
+  diagnostics: {
+    info: () => invoke("muxi:diagnostics:info"),
+    export: (input: { targetDir: string }) => invoke("muxi:diagnostics:export", input),
   },
   dialog: {
     selectDirectory: () => invoke<string | null>("muxi:dialog:selectDirectory"),

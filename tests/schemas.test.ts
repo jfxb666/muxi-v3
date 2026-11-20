@@ -5,13 +5,18 @@ import {
 
 describe("IPC schemas", () => {
   it("accepts valid project creation", () => {
-    const result = createProjectSchema.safeParse({ name: "测试", rootPath: "C:\\videos" });
+    const result = createProjectSchema.safeParse({ name: "测试", rootPath: "C:\\videos", rightsConfirmed: true });
     expect(result.success).toBe(true);
   });
 
   it("rejects empty project name", () => {
     const result = createProjectSchema.safeParse({ name: "", rootPath: "C:\\videos" });
     expect(result.success).toBe(false);
+  });
+
+  it("requires explicit rights confirmation", () => {
+    expect(createProjectSchema.safeParse({ name: "测试", rootPath: "C:\\videos" }).success).toBe(false);
+    expect(createProjectSchema.safeParse({ name: "测试", rootPath: "C:\\videos", rightsConfirmed: false }).success).toBe(false);
   });
 
   it("rejects invalid clip timecode", () => {

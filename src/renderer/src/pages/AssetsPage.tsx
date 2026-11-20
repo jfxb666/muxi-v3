@@ -40,6 +40,7 @@ export function AssetsPage() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
 
   const load = useCallback(async () => {
@@ -53,12 +54,20 @@ export function AssetsPage() {
 
   const handleImport = async () => {
     setError(null);
+    setNotice(null);
     const fileRes = (await window.muxi.dialog.selectFile()) as IpcResult;
     if (!fileRes.ok || !fileRes.data) return;
     setImporting(true);
     const res = (await window.muxi.assets.import({ projectId: projectId!, filePath: fileRes.data as string })) as IpcResult;
     setImporting(false);
-    if (!res.ok) setError(res.error || "导入失败");
+    if (!res.ok) {
+      setError(res.error || "导入失败");
+    } else {
+      const duplicates = (res.data as { duplicate_candidates?: Array<{ source_path: string }> })?.duplicate_candidates ?? [];
+      if (duplicates.length > 0) {
+        setNotice(`检测到 ${duplicates.length} 个内容相同的素材：${duplicates.map((item) => item.source_path.split(/[\\\\/]/).pop()).join("、")}`);
+      }
+    }
     load();
   };
 
@@ -92,6 +101,12 @@ export function AssetsPage() {
       {error && (
         <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-warning)", color: "#2a1b05" }}>
+          {notice}。MUXI 只做引用提示，不会自动删除或去重文件。
         </div>
       )}
 

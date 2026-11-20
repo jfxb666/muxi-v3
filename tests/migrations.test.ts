@@ -26,7 +26,7 @@ describe("migrations", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(2);
+    expect(count.c).toBe(8);
   });
 
   it("enforces clip time constraints", () => {

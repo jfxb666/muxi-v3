@@ -6,6 +6,8 @@ export type IpcResponse = IpcResult;
 export const createProjectSchema = z.object({
   name: z.string().min(1).max(200),
   rootPath: z.string().min(1).max(1000),
+  rightsConfirmed: z.literal(true),
+  rightsScope: z.string().max(500).optional(),
 });
 
 export const renameProjectSchema = z.object({
@@ -17,6 +19,12 @@ export const projectIdSchema = z.object({ projectId: z.string().uuid() });
 export const assetIdSchema = z.object({ assetId: z.string().uuid() });
 export const clipIdSchema = z.object({ clipId: z.string().uuid() });
 export const jobIdSchema = z.object({ jobId: z.string().uuid() });
+export const taskListSchema = z.object({
+  projectId: z.string().uuid(),
+  filter: z.enum(["all", "active", "failed", "done"]).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+});
+export const taskDetailSchema = z.object({ taskId: z.string().uuid() });
 
 export const importAssetSchema = z.object({
   projectId: z.string().uuid(),

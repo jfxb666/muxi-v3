@@ -64,7 +64,14 @@ export async function importAsset(input: ImportAssetInput) {
   }
 
   touchProject(projectId);
-  return getAssetById(id);
+  const created = getAssetById(id);
+  if (!created) throw new Error("素材写入失败");
+  const duplicateCandidates = contentHash
+    ? (db.prepare(
+        "SELECT id, source_path FROM assets WHERE project_id = ? AND content_hash = ? AND id <> ? ORDER BY created_at ASC"
+      ).all(projectId, contentHash, id) as unknown as Array<{ id: string; source_path: string }>)
+    : [];
+  return { ...created, duplicate_candidates: duplicateCandidates };
 }
 
 export function getAssetById(id: string) {

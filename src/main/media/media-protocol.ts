@@ -5,6 +5,7 @@ import { getDatabase } from "../database/connection";
 
 const PROTOCOL_SCHEME = "muxi-media";
 const MEDIA_EXTENSIONS = new Set([".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".ts"]);
+const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
 function resolveAssetPath(token: string): string | null {
   try {
@@ -18,17 +19,55 @@ function resolveAssetPath(token: string): string | null {
   }
 }
 
+function resolveEvidenceFrame(evidenceId: string): string | null {
+  try {
+    const db = getDatabase();
+    const row = db.prepare("SELECT frame_path FROM evidence WHERE id = ?").get(evidenceId) as
+      | { frame_path: string | null }
+      | undefined;
+    return row?.frame_path ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function contentTypeFor(filePath: string): string {
+  switch (path.extname(filePath).toLowerCase()) {
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".png":
+      return "image/png";
+    case ".webp":
+      return "image/webp";
+    case ".webm":
+      return "video/webm";
+    case ".mkv":
+      return "video/x-matroska";
+    case ".mov":
+      return "video/quicktime";
+    case ".ts":
+      return "video/mp2t";
+    default:
+      return "video/mp4";
+  }
+}
+
 export function registerMediaProtocol(): void {
   protocol.handle(PROTOCOL_SCHEME, (request) => {
     const url = new URL(request.url);
-    const assetId = url.hostname || url.pathname.replace(/^\/+/, "");
-    if (!assetId) {
-      return new Response("missing asset id", { status: 400 });
+    const isEvidence = url.hostname === "evidence";
+    const token = isEvidence
+      ? url.pathname.replace(/^\/+/, "")
+      : url.hostname || url.pathname.replace(/^\/+/, "");
+    if (!token) {
+      return new Response("missing media id", { status: 400 });
     }
 
-    const filePath = resolveAssetPath(assetId);
-    if (!filePath || !MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
-      return new Response("asset not found", { status: 404 });
+    const filePath = isEvidence ? resolveEvidenceFrame(token) : resolveAssetPath(token);
+    const extension = filePath ? path.extname(filePath).toLowerCase() : "";
+    if (!filePath || (!MEDIA_EXTENSIONS.has(extension) && !IMAGE_EXTENSIONS.has(extension))) {
+      return new Response(isEvidence ? "evidence frame not found" : "asset not found", { status: 404 });
     }
     if (!fs.existsSync(filePath)) {
       return new Response("file missing", { status: 404 });
@@ -48,7 +87,7 @@ export function registerMediaProtocol(): void {
         return new Response(streamToWeb(stream), {
           status: 206,
           headers: {
-            "Content-Type": "video/mp4",
+            "Content-Type": contentTypeFor(filePath),
             "Content-Length": String(end - start + 1),
             "Content-Range": `bytes ${start}-${end}/${stat.size}`,
             "Accept-Ranges": "bytes",
@@ -61,7 +100,7 @@ export function registerMediaProtocol(): void {
     return new Response(streamToWeb(stream), {
       status: 200,
       headers: {
-        "Content-Type": "video/mp4",
+        "Content-Type": contentTypeFor(filePath),
         "Content-Length": String(stat.size),
         "Accept-Ranges": "bytes",
       },

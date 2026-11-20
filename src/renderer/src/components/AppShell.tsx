@@ -1,5 +1,5 @@
 import { NavLink, useNavigate, useParams, Outlet } from "react-router-dom";
-import { FolderOpen, Film, Scissors, MonitorPlay, Settings, HardDrive, Sparkles, Star, Layers, Boxes } from "lucide-react";
+import { FolderOpen, Film, Scissors, MonitorPlay, Settings, HardDrive, Sparkles, Star, Layers, Boxes, BarChart3, ListChecks } from "lucide-react";
 import { useEffect, useState } from "react";
 
 const navItems = [
@@ -11,6 +11,8 @@ const navItems = [
   { to: "/project/:projectId/composition", label: "组合编排", icon: Layers },
   { to: "/project/:projectId/clips", label: "剪辑片段", icon: Scissors },
   { to: "/project/:projectId/renders", label: "渲染任务", icon: MonitorPlay },
+  { to: "/project/:projectId/tasks", label: "任务中心", icon: ListChecks },
+  { to: "/project/:projectId/reports", label: "批次报告", icon: BarChart3 },
   { to: "/settings", label: "设置", icon: Settings },
 ];
 
@@ -18,17 +20,24 @@ export function AppShell() {
   const params = useParams();
   const navigate = useNavigate();
   const [projectName, setProjectName] = useState<string>("");
+  const [rightsMissing, setRightsMissing] = useState(false);
   const projectId = params.projectId;
 
   useEffect(() => {
     if (!projectId) {
       setProjectName("");
+      setRightsMissing(false);
       return;
     }
     window.muxi.projects.get({ projectId }).then((res) => {
-      const r = res as { ok: boolean; data?: { name: string }; error?: string };
-      if (r.ok && r.data) setProjectName((r.data as { name: string }).name);
-      else setProjectName("项目加载失败");
+      const r = res as { ok: boolean; data?: { name: string; rights_confirmed_at: string | null }; error?: string };
+      if (r.ok && r.data) {
+        setProjectName(r.data.name);
+        setRightsMissing(!r.data.rights_confirmed_at);
+      } else {
+        setProjectName("项目加载失败");
+        setRightsMissing(false);
+      }
     });
   }, [projectId]);
 
@@ -80,6 +89,11 @@ export function AppShell() {
           <span className="text-sm font-medium" style={{ color: "var(--color-text)" }}>
             {projectName ? `项目：${projectName}` : "未选择项目"}
           </span>
+          {rightsMissing && (
+            <span className="ml-3 text-xs px-2 py-1 rounded" style={{ background: "var(--color-warning)", color: "#2a1b05" }}>
+              历史项目未记录素材授权
+            </span>
+          )}
           {!projectId && (
             <button
               className="ml-4 text-xs px-3 py-1 rounded"

@@ -12,6 +12,11 @@ app.commandLine.appendSwitch("disable-crashpad-reporter");
 app.disableHardwareAcceleration();
 app.setName("muxi-v3");
 
+const userDataOverride = process.env.MUXI_USER_DATA_DIR;
+if (userDataOverride) {
+  app.setPath("userData", path.resolve(userDataOverride));
+}
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "muxi-media",

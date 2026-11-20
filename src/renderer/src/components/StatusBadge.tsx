@@ -4,6 +4,8 @@ const statusConfig: Record<string, { label: string; color: string }> = {
   rendering: { label: "渲染中", color: "var(--color-primary)" },
   running: { label: "运行中", color: "var(--color-primary)" },
   qa_checking: { label: "QA 检查中", color: "var(--color-warning)" },
+  pause_requested: { label: "即将暂停", color: "var(--color-warning)" },
+  paused: { label: "已暂停", color: "var(--color-warning)" },
   completed: { label: "已完成", color: "var(--color-mint)" },
   rendered: { label: "已渲染", color: "var(--color-mint)" },
   failed: { label: "失败", color: "var(--color-error)" },

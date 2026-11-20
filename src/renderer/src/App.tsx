@@ -9,6 +9,8 @@ import { AnalysisPage } from "./pages/AnalysisPage";
 import { CandidatesPage } from "./pages/CandidatesPage";
 import { BatchesPage } from "./pages/BatchesPage";
 import { CompositionPage } from "./pages/CompositionPage";
+import { ReportsPage } from "./pages/ReportsPage";
+import { TasksPage } from "./pages/TasksPage";
 
 export function App() {
   return (
@@ -18,10 +20,12 @@ export function App() {
         <Route path="/project/:projectId/assets" element={<AssetsPage />} />
         <Route path="/project/:projectId/clips" element={<ClipsPage />} />
         <Route path="/project/:projectId/renders" element={<RendersPage />} />
+        <Route path="/project/:projectId/tasks" element={<TasksPage />} />
         <Route path="/project/:projectId/analysis" element={<AnalysisPage />} />
         <Route path="/project/:projectId/candidates" element={<CandidatesPage />} />
         <Route path="/project/:projectId/batches" element={<BatchesPage />} />
         <Route path="/project/:projectId/composition" element={<CompositionPage />} />
+        <Route path="/project/:projectId/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/" element={<Navigate to="/projects" replace />} />
         <Route path="*" element={<Navigate to="/projects" replace />} />

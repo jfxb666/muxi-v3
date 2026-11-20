@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
-import { Play, XCircle, RotateCcw, FolderOpen, RefreshCw } from "lucide-react";
+import { Play, XCircle, RotateCcw, FolderOpen, RefreshCw, Pause, PlayCircle } from "lucide-react";
 import { StatusBadge } from "../components/StatusBadge";
 
 interface RenderJob {
@@ -63,6 +63,20 @@ export function RendersPage() {
     setError(null);
     const res = (await window.muxi.render.retry({ jobId })) as IpcResult;
     if (!res.ok) setError(res.error || "重试失败");
+    load();
+  };
+
+  const handlePause = async (jobId: string) => {
+    setError(null);
+    const res = (await window.muxi.render.pause({ jobId })) as IpcResult;
+    if (!res.ok) setError(res.error || "暂停失败");
+    load();
+  };
+
+  const handleResume = async (jobId: string) => {
+    setError(null);
+    const res = (await window.muxi.render.resume({ jobId })) as IpcResult;
+    if (!res.ok) setError(res.error || "继续失败");
     load();
   };
 
@@ -130,7 +144,7 @@ export function RendersPage() {
               <div className="text-xs mb-2" style={{ color: "var(--color-text-muted)" }}>
                 {job.output_path.split(/[\\/]/).pop()}
               </div>
-              {["running", "qa_checking"].includes(job.status) && (
+              {["running", "qa_checking", "paused"].includes(job.status) && (
                 <div className="mb-2">
                   <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--color-border)" }}>
                     <div
@@ -151,10 +165,31 @@ export function RendersPage() {
               <div className="flex gap-2">
                 {["queued", "running", "qa_checking"].includes(job.status) && (
                   <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
+                    style={{ color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}
+                    onClick={() => handlePause(job.id)}>
+                    <Pause size={12} /> 暂停
+                  </button>
+                )}
+                {["queued", "running", "qa_checking"].includes(job.status) && (
+                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
                     style={{ color: "var(--color-error)", border: "1px solid var(--color-error)" }}
                     onClick={() => handleCancel(job.id)}>
                     <XCircle size={12} /> 取消
                   </button>
+                )}
+                {job.status === "paused" && (
+                  <>
+                    <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
+                      style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                      onClick={() => handleResume(job.id)}>
+                      <PlayCircle size={12} /> 继续
+                    </button>
+                    <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
+                      style={{ color: "var(--color-error)", border: "1px solid var(--color-error)" }}
+                      onClick={() => handleCancel(job.id)}>
+                      <XCircle size={12} /> 取消
+                    </button>
+                  </>
                 )}
                 {["failed", "cancelled", "qa_failed"].includes(job.status) && (
                   <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"

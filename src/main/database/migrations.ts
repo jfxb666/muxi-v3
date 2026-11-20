@@ -204,6 +204,107 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE render_jobs ADD COLUMN batch_id TEXT REFERENCES batches(id) ON DELETE CASCADE;
     `,
   },
+  {
+    version: 3,
+    name: "evidence-traceability",
+    sql: `
+      CREATE TABLE IF NOT EXISTS analysis_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        provider_id TEXT,
+        model TEXT NOT NULL DEFAULT '',
+        prompt_version TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        summary TEXT,
+        raw_response_excerpt TEXT,
+        error_message TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_analysis_runs_asset ON analysis_runs(asset_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS evidence (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        text TEXT NOT NULL DEFAULT '',
+        frame_path TEXT,
+        confidence TEXT NOT NULL DEFAULT 'medium',
+        source TEXT NOT NULL DEFAULT 'local',
+        payload_safe TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (end_ms > start_ms),
+        CHECK (start_ms >= 0)
+      );
+      CREATE INDEX IF NOT EXISTS idx_evidence_asset ON evidence(asset_id, start_ms);
+      CREATE INDEX IF NOT EXISTS idx_evidence_project ON evidence(project_id);
+
+      ALTER TABLE candidates ADD COLUMN evidence_status TEXT NOT NULL DEFAULT 'inferred';
+      ALTER TABLE candidates ADD COLUMN analysis_run_id TEXT REFERENCES analysis_runs(id) ON DELETE SET NULL;
+      UPDATE candidates SET evidence_status = 'manual' WHERE source = 'manual';
+      CREATE INDEX IF NOT EXISTS idx_candidates_evidence ON candidates(project_id, evidence_status);
+    `,
+  },
+  {
+    version: 4,
+    name: "variant-composition",
+    sql: `
+      ALTER TABLE variant_segments ADD COLUMN start_ms INTEGER;
+      ALTER TABLE variant_segments ADD COLUMN end_ms INTEGER;
+
+      CREATE TABLE IF NOT EXISTS variant_plan_versions (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL REFERENCES variants(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        segments TEXT NOT NULL DEFAULT '[]',
+        label TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(variant_id, version)
+      );
+      CREATE INDEX IF NOT EXISTS idx_variant_versions_variant ON variant_plan_versions(variant_id, version);
+
+      ALTER TABLE batches ADD COLUMN platform TEXT NOT NULL DEFAULT 'generic';
+      ALTER TABLE batches ADD COLUMN aspect_ratio TEXT NOT NULL DEFAULT 'original';
+      ALTER TABLE batches ADD COLUMN render_preset TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
+  {
+    version: 5,
+    name: "render-pause-resume",
+    sql: `
+      ALTER TABLE render_jobs ADD COLUMN pause_requested INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_render_jobs_status ON render_jobs(project_id, status);
+    `,
+  },
+  {
+    version: 6,
+    name: "project-rights-confirmation",
+    sql: `
+      ALTER TABLE projects ADD COLUMN rights_confirmed_at TEXT;
+      ALTER TABLE projects ADD COLUMN rights_scope TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    version: 7,
+    name: "approval-audit-fields",
+    sql: `
+      ALTER TABLE approvals ADD COLUMN reviewer_label TEXT;
+    `,
+  },
+  {
+    version: 8,
+    name: "api-cost-tracking",
+    sql: `
+      ALTER TABLE providers ADD COLUMN input_price_per_million REAL;
+      ALTER TABLE providers ADD COLUMN output_price_per_million REAL;
+      ALTER TABLE analysis_runs ADD COLUMN input_tokens INTEGER;
+      ALTER TABLE analysis_runs ADD COLUMN output_tokens INTEGER;
+      ALTER TABLE analysis_runs ADD COLUMN estimated_cost_usd REAL;
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

@@ -12,6 +12,8 @@ export interface ProviderRow {
   enabled: number;
   timeout_ms: number;
   max_retries: number;
+  input_price_per_million: number | null;
+  output_price_per_million: number | null;
   last_test_at: string | null;
   last_test_ok: number | null;
   created_at: string;
@@ -25,6 +27,15 @@ export interface CreateProviderInput {
   defaultModel: string;
   timeoutMs?: number;
   maxRetries?: number;
+  inputPricePerMillion?: number | null;
+  outputPricePerMillion?: number | null;
+}
+
+function validatePrice(value: number | null | undefined, label: string): void {
+  if (value === null || value === undefined) return;
+  if (!Number.isFinite(value) || value < 0 || value > 10_000) {
+    throw new Error(`${label}必须是 0–10000 之间的数字（美元 / 百万 token）`);
+  }
 }
 
 export function createProvider(input: CreateProviderInput): ProviderRow {
@@ -34,12 +45,20 @@ export function createProvider(input: CreateProviderInput): ProviderRow {
   if (!urlCheck.ok) throw new Error(urlCheck.error);
   if (!input.apiKey.trim()) throw new Error("API Key 不能为空");
   if (!input.defaultModel.trim()) throw new Error("模型 ID 不能为空");
+  validatePrice(input.inputPricePerMillion, "输入单价");
+  validatePrice(input.outputPricePerMillion, "输出单价");
 
   const id = randomUUID();
   setSecret(id, input.apiKey);
   db.prepare(
-    "INSERT INTO providers (id, display_name, base_url, default_model, timeout_ms, max_retries) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(id, input.displayName.trim(), input.baseUrl.trim(), input.defaultModel.trim(), input.timeoutMs ?? 60000, input.maxRetries ?? 2);
+    `INSERT INTO providers
+       (id, display_name, base_url, default_model, timeout_ms, max_retries, input_price_per_million, output_price_per_million)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id, input.displayName.trim(), input.baseUrl.trim(), input.defaultModel.trim(),
+    input.timeoutMs ?? 60000, input.maxRetries ?? 2,
+    input.inputPricePerMillion ?? null, input.outputPricePerMillion ?? null
+  );
   return getProviderById(id)!;
 }
 
@@ -64,6 +83,15 @@ export function updateProvider(id: string, input: Partial<CreateProviderInput>):
     if (!urlCheck.ok) throw new Error(urlCheck.error);
   }
   if (input.apiKey) setSecret(id, input.apiKey);
+  validatePrice(input.inputPricePerMillion, "输入单价");
+  validatePrice(input.outputPricePerMillion, "输出单价");
+
+  const nextInputPrice = input.inputPricePerMillion !== undefined
+    ? input.inputPricePerMillion
+    : existing.input_price_per_million;
+  const nextOutputPrice = input.outputPricePerMillion !== undefined
+    ? input.outputPricePerMillion
+    : existing.output_price_per_million;
 
   db.prepare(
     `UPDATE providers SET
@@ -72,6 +100,8 @@ export function updateProvider(id: string, input: Partial<CreateProviderInput>):
        default_model = COALESCE(?, default_model),
        timeout_ms = COALESCE(?, timeout_ms),
        max_retries = COALESCE(?, max_retries),
+       input_price_per_million = ?,
+       output_price_per_million = ?,
        updated_at = datetime('now')
      WHERE id = ?`
   ).run(
@@ -80,6 +110,8 @@ export function updateProvider(id: string, input: Partial<CreateProviderInput>):
     input.defaultModel?.trim() ?? null,
     input.timeoutMs ?? null,
     input.maxRetries ?? null,
+    nextInputPrice,
+    nextOutputPrice,
     id
   );
   return getProviderById(id)!;
