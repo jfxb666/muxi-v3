@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
-import { Upload, Trash2, RefreshCw } from "lucide-react";
+import { Upload, Trash2, RefreshCw, Play } from "lucide-react";
 import { StatusBadge } from "../components/StatusBadge";
+import { VideoPreviewModal } from "../components/VideoPreviewModal";
 
 interface Asset {
   id: string;
@@ -39,6 +40,7 @@ export function AssetsPage() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
 
   const load = useCallback(async () => {
     if (!projectId) return;
@@ -130,6 +132,12 @@ export function AssetsPage() {
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex gap-1">
+                        {a.availability_status === "available" && (
+                          <button className="p-1.5 rounded" style={{ color: "var(--color-mint)" }}
+                            onClick={() => setPreviewAsset(a)} title="预览">
+                            <Play size={13} />
+                          </button>
+                        )}
                         <button className="p-1.5 rounded" style={{ color: "var(--color-text-muted)" }}
                           onClick={() => handleRecheck(a.id)} title="重新检查文件">
                           <RefreshCw size={13} />
@@ -146,6 +154,14 @@ export function AssetsPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {previewAsset && (
+        <VideoPreviewModal
+          assetId={previewAsset.id}
+          title={previewAsset.source_path.split(/[\\/]/).pop() || "视频预览"}
+          onClose={() => setPreviewAsset(null)}
+        />
       )}
     </div>
   );

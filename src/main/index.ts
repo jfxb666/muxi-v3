@@ -6,9 +6,18 @@ import { registerMediaProtocol } from "./media/media-protocol";
 import { recoverInterruptedJobs } from "./services/recovery-service";
 import { log } from "./services/logger";
 
+import { protocol } from "electron";
+
 app.commandLine.appendSwitch("disable-crashpad-reporter");
 app.disableHardwareAcceleration();
 app.setName("muxi-v3");
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "muxi-media",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  },
+]);
 
 function createMainWindow(): void {
   const mainWindow = new BrowserWindow({

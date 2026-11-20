@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
-import { Check, X, Clock, Trash2, Pencil } from "lucide-react";
+import { Check, X, Clock, Trash2, Pencil, Play } from "lucide-react";
+import { VideoPreviewModal } from "../components/VideoPreviewModal";
 
 interface Candidate {
   id: string; asset_id: string; start_ms: number; end_ms: number; reason: string;
@@ -28,6 +29,7 @@ export function CandidatesPage() {
   const [editing, setEditing] = useState<Candidate | null>(null);
   const [startSec, setStartSec] = useState("");
   const [endSec, setEndSec] = useState("");
+  const [previewCandidate, setPreviewCandidate] = useState<Candidate | null>(null);
 
   const load = useCallback(async () => {
     if (!projectId) return;
@@ -133,6 +135,10 @@ export function CandidatesPage() {
                   <div className="text-xs mb-2" style={{ color: "var(--color-warning)" }}>风险: {risks.join(", ")}</div>
                 )}
                 <div className="flex gap-2">
+                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-primary)", border: "1px solid var(--color-primary)" }}
+                    onClick={() => setPreviewCandidate(c)}>
+                    <Play size={12} /> 预览
+                  </button>
                   <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
                     onClick={() => handleReview(c.id, "approved")} disabled={c.review_status === "approved"}>
                     <Check size={12} /> 通过
@@ -158,6 +164,16 @@ export function CandidatesPage() {
             );
           })}
         </div>
+      )}
+
+      {previewCandidate && (
+        <VideoPreviewModal
+          assetId={previewCandidate.asset_id}
+          title={`候选片段 · ${previewCandidate.source === "ai" ? "AI" : "手工"} · 置信度 ${previewCandidate.confidence}`}
+          startMs={previewCandidate.start_ms}
+          endMs={previewCandidate.end_ms}
+          onClose={() => setPreviewCandidate(null)}
+        />
       )}
     </div>
   );
