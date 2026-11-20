@@ -31,6 +31,30 @@ function resolveEvidenceFrame(evidenceId: string): string | null {
   }
 }
 
+function resolveAssetThumbnail(assetId: string): string | null {
+  try {
+    const db = getDatabase();
+    const row = db.prepare("SELECT thumbnail_path FROM assets WHERE id = ?").get(assetId) as
+      | { thumbnail_path: string | null }
+      | undefined;
+    return row?.thumbnail_path ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveRenderOutput(jobId: string): string | null {
+  try {
+    const db = getDatabase();
+    const row = db.prepare("SELECT output_path FROM render_jobs WHERE id = ?").get(jobId) as
+      | { output_path: string }
+      | undefined;
+    return row?.output_path ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function contentTypeFor(filePath: string): string {
   switch (path.extname(filePath).toLowerCase()) {
     case ".jpg":
@@ -57,17 +81,31 @@ export function registerMediaProtocol(): void {
   protocol.handle(PROTOCOL_SCHEME, (request) => {
     const url = new URL(request.url);
     const isEvidence = url.hostname === "evidence";
-    const token = isEvidence
+    const isThumbnail = url.hostname === "thumbnail";
+    const isRender = url.hostname === "render";
+    const token = isEvidence || isThumbnail || isRender
       ? url.pathname.replace(/^\/+/, "")
       : url.hostname || url.pathname.replace(/^\/+/, "");
     if (!token) {
       return new Response("missing media id", { status: 400 });
     }
 
-    const filePath = isEvidence ? resolveEvidenceFrame(token) : resolveAssetPath(token);
+    const filePath = isEvidence
+      ? resolveEvidenceFrame(token)
+      : isThumbnail
+      ? resolveAssetThumbnail(token)
+      : isRender
+      ? resolveRenderOutput(token)
+      : resolveAssetPath(token);
     const extension = filePath ? path.extname(filePath).toLowerCase() : "";
     if (!filePath || (!MEDIA_EXTENSIONS.has(extension) && !IMAGE_EXTENSIONS.has(extension))) {
-      return new Response(isEvidence ? "evidence frame not found" : "asset not found", { status: 404 });
+      return new Response(
+        isEvidence ? "evidence frame not found"
+          : isThumbnail ? "thumbnail not found"
+          : isRender ? "render output not found"
+          : "asset not found",
+        { status: 404 },
+      );
     }
     if (!fs.existsSync(filePath)) {
       return new Response("file missing", { status: 404 });

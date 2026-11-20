@@ -12,6 +12,7 @@ import { log, sanitizeLogMessage } from "./logger";
 import { assertVariantEvidenceReady } from "../ai/evidence-logic";
 import { validateVariant } from "./variant-validator";
 import { assertDiskSpace, estimateRenderBytes } from "../media/disk";
+import { assertBatchBudgetAllowsStart } from "./budget-service";
 
 export interface StartRenderInput {
   clipId: string;
@@ -192,6 +193,8 @@ export function startVariantRender(input: {
     | undefined;
   if (!batch) throw new Error(`批次不存在: ${input.batchId}`);
   if (batch.project_id !== input.projectId) throw new Error("批次不属于该项目");
+
+  assertBatchBudgetAllowsStart(input.batchId);
 
   const segments = resolveSegments(input.variantId);
   if (segments.length === 0) throw new Error("方案没有片段");

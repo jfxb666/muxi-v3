@@ -1,113 +1,323 @@
-import { NavLink, useNavigate, useParams, Outlet } from "react-router-dom";
-import { FolderOpen, Film, Scissors, MonitorPlay, Settings, HardDrive, Sparkles, Star, Layers, Boxes, BarChart3, ListChecks } from "lucide-react";
-import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
+import {
+  BarChart3, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
+  Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, X,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Chip } from "./ui";
 
-const navItems = [
+const primaryNav = [
   { to: "/projects", label: "项目总览", icon: FolderOpen },
   { to: "/project/:projectId/assets", label: "素材管理", icon: Film },
   { to: "/project/:projectId/analysis", label: "AI 识别", icon: Sparkles },
   { to: "/project/:projectId/candidates", label: "高光审核", icon: Star },
-  { to: "/project/:projectId/batches", label: "批量生产", icon: Boxes },
   { to: "/project/:projectId/composition", label: "组合编排", icon: Layers },
-  { to: "/project/:projectId/clips", label: "剪辑片段", icon: Scissors },
-  { to: "/project/:projectId/renders", label: "渲染任务", icon: MonitorPlay },
+  { to: "/project/:projectId/export", label: "导出成片", icon: Download },
+];
+
+const secondaryNav = [
+  { to: "/project/:projectId/batches", label: "批量生产", icon: Boxes },
   { to: "/project/:projectId/tasks", label: "任务中心", icon: ListChecks },
   { to: "/project/:projectId/reports", label: "批次报告", icon: BarChart3 },
-  { to: "/settings", label: "设置", icon: Settings },
+  { to: "/project/:projectId/clips", label: "剪辑片段", icon: Scissors },
+  { to: "/project/:projectId/renders", label: "渲染任务", icon: MonitorPlay },
 ];
+
+interface Overview {
+  id: string;
+  name: string;
+  root_path: string;
+  rights_confirmed_at: string | null;
+  asset_count: number;
+  assets_ready: number;
+  analyzed_count: number;
+  pending_candidates: number;
+  approved_candidates: number;
+  completed_renders: number;
+  export_count: number;
+  last_export_at: string | null;
+}
+
+function NavItem({
+  item,
+  projectId,
+}: {
+  item: { to: string; label: string; icon: typeof FolderOpen };
+  projectId?: string;
+}) {
+  const to = item.to.replace(":projectId", projectId || "_");
+  const needsProject = item.to.includes(":projectId");
+  const disabled = needsProject && !projectId;
+  return (
+    <NavLink
+      to={disabled ? "/projects" : to}
+      onClick={(event) => {
+        if (disabled) event.preventDefault();
+      }}
+      className={({ isActive }) => `mui-nav-item ${isActive && !disabled ? "is-active" : ""} ${disabled ? "is-disabled" : ""}`}
+    >
+      <item.icon size={16} strokeWidth={1.8} className="flex-shrink-0" />
+      <span className="nav-text truncate">{item.label}</span>
+    </NavLink>
+  );
+}
+
+function assistantMessage(route: string, overview: Overview | null): string {
+  if (!overview) return "先选择一个项目，我会根据本机数据库告诉你下一步。";
+  if (overview.asset_count === 0) return "素材库还是空的。到素材管理扫描项目目录，我会把视频逐个登记好。";
+  if (overview.analyzed_count === 0) return "素材已就位，下一步去 AI 识别。先跑场景切分和本地 ASR，再决定是否调用云端模型。";
+  if (overview.pending_candidates > 0) return `有 ${overview.pending_candidates} 个候选待审核，建议逐条核对时间码和证据。`;
+  if (overview.approved_candidates === 0) return "还没有通过的候选。完成审核后才能进入组合编排。";
+  if (overview.completed_renders === 0) return "审核已通过。到组合编排保存并校验方案，然后渲染成片。";
+  if (overview.export_count === 0) return "渲染完成，还差 QA 与人工批准。确认后到导出成片完成交付。";
+  if (route.includes("/export")) return `已完成 ${overview.export_count} 次导出，最近一次在 ${overview.last_export_at?.slice(0, 16) || "本机记录中"}。`;
+  return "这条生产链已经跑通。可以继续生产下一批，或回到总览检查任务状态。";
+}
 
 export function AppShell() {
   const params = useParams();
   const navigate = useNavigate();
-  const [projectName, setProjectName] = useState<string>("");
+  const location = useLocation();
+  const [projectName, setProjectName] = useState("");
+  const [rootPath, setRootPath] = useState("");
   const [rightsMissing, setRightsMissing] = useState(false);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const projectId = params.projectId;
 
   useEffect(() => {
     if (!projectId) {
       setProjectName("");
+      setRootPath("");
       setRightsMissing(false);
+      setOverview(null);
       return;
     }
-    window.muxi.projects.get({ projectId }).then((res) => {
-      const r = res as { ok: boolean; data?: { name: string; rights_confirmed_at: string | null }; error?: string };
-      if (r.ok && r.data) {
-        setProjectName(r.data.name);
-        setRightsMissing(!r.data.rights_confirmed_at);
+    let cancelled = false;
+    void (async () => {
+      const result = (await window.muxi.projects.get({ projectId })) as {
+        ok: boolean;
+        data?: { name: string; root_path: string; rights_confirmed_at: string | null };
+      };
+      if (cancelled) return;
+      if (result.ok && result.data) {
+        setProjectName(result.data.name);
+        setRootPath(result.data.root_path);
+        setRightsMissing(!result.data.rights_confirmed_at);
       } else {
         setProjectName("项目加载失败");
+        setRootPath("");
         setRightsMissing(false);
       }
-    });
-  }, [projectId]);
+    })();
+    void (async () => {
+      const result = (await window.muxi.projects.overviews()) as { ok: boolean; data?: Overview[] };
+      if (cancelled) return;
+      setOverview(result.ok ? result.data?.find((row) => row.id === projectId) || null : null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, location.pathname]);
+
+  const message = useMemo(() => assistantMessage(location.pathname, overview), [location.pathname, overview]);
 
   return (
-    <div className="flex h-screen" style={{ background: "var(--color-bg)" }}>
-      <aside
-        className="w-56 flex-shrink-0 flex flex-col border-r"
-        style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
-      >
-        <div className="px-4 py-4 text-lg font-bold" style={{ color: "var(--color-primary)" }}>
-          MUXI
-        </div>
-        <nav className="flex-1 px-2 space-y-1">
-          {navItems.map((item) => {
-            const to = item.to.replace(":projectId", projectId || "_");
-            const needsProject = item.to.includes(":projectId");
-            const disabled = needsProject && !projectId;
-            return (
-              <NavLink
-                key={item.to}
-                to={disabled ? "/projects" : to}
-                onClick={(e) => { if (disabled) e.preventDefault(); }}
-                className={({ isActive }) =>
-                  `flex items-center gap-2 px-3 py-2 rounded-md text-sm ${isActive ? "font-semibold" : ""} ${disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-[var(--color-surface-raised)]"}`
-                }
-                style={({ isActive }) => ({
-                  background: isActive ? "var(--color-surface-raised)" : undefined,
-                  color: isActive ? "var(--color-primary)" : "var(--color-text-muted)",
-                })}
-              >
-                <item.icon size={16} />
-                {item.label}
-              </NavLink>
-            );
-          })}
-        </nav>
-        <div className="px-4 py-3 text-xs" style={{ color: "var(--color-text-muted)" }}>
-          <div className="flex items-center gap-1">
-            <HardDrive size={12} />
-            本机运行 · 素材不上传
+    <div className="mui-app">
+      <aside className="mui-sidebar">
+        <div className="px-4 pt-5 pb-4 flex items-center gap-3">
+          <div className="mui-logo-mark flex-shrink-0" />
+          <div className="sidebar-brand-text min-w-0">
+            <div className="text-[16px] font-extrabold tracking-[0.16em] mui-glow-text">MUXI</div>
+            <div className="text-[10px] tracking-[0.12em]" style={{ color: "var(--color-text-dim)" }}>让创作更简单</div>
           </div>
         </div>
+
+        <div className="px-3 pb-1">
+          <div className="nav-section mui-eyebrow px-2 mb-1.5">制作流程</div>
+          <nav className="space-y-0.5">
+            {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+          </nav>
+        </div>
+
+        <div className="px-3 py-2">
+          <div className="nav-section mui-eyebrow px-2 mb-1.5">生产工具</div>
+          <nav className="space-y-0.5">
+            {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+          </nav>
+        </div>
+
+        <div className="sidebar-assistant px-3 mt-auto mb-2">
+          <div className="mui-assistant">
+            <div className="mui-avatar">幕</div>
+            <div className="mui-bubble min-w-0">
+              {overview
+                ? "本地状态已同步，随时可以继续。"
+                : "选好项目后，我会把下一步告诉你。"}
+            </div>
+          </div>
+        </div>
+
+        <div className="px-3 pb-3 space-y-1 relative z-10">
+          <div className="sidebar-footnote rounded-lg px-2.5 py-2 text-[10px] flex items-center gap-1.5"
+            style={{ background: "rgba(23,23,53,0.65)", border: "1px solid rgba(55,49,95,0.6)", color: "var(--color-text-dim)" }}>
+            <HardDrive size={11} style={{ color: "var(--color-mint)" }} />
+            本机运行 · 素材不出本机
+          </div>
+          <NavLink
+            to="/settings"
+            className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`}
+          >
+            <Settings size={16} strokeWidth={1.8} className="flex-shrink-0" />
+            <span className="nav-text">设置</span>
+          </NavLink>
+        </div>
       </aside>
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <header
-          className="h-12 flex items-center px-4 border-b flex-shrink-0"
-          style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
-        >
-          <span className="text-sm font-medium" style={{ color: "var(--color-text)" }}>
-            {projectName ? `项目：${projectName}` : "未选择项目"}
-          </span>
-          {rightsMissing && (
-            <span className="ml-3 text-xs px-2 py-1 rounded" style={{ background: "var(--color-warning)", color: "#2a1b05" }}>
-              历史项目未记录素材授权
+
+      <div className="mui-main">
+        <header className="mui-topbar">
+          <div className="flex items-center gap-2 min-w-0">
+            <FolderOpen size={14} style={{ color: "var(--color-primary)" }} />
+            <span className="text-[13px] font-semibold truncate max-w-[240px]" title={projectName || undefined}>
+              {projectName || "项目总览"}
             </span>
-          )}
-          {!projectId && (
+            {rootPath && (
+              <span className="text-[10px] truncate max-w-[300px] hidden 2xl:block" style={{ color: "var(--color-text-dim)" }} title={rootPath}>
+                {rootPath}
+              </span>
+            )}
+            <Chip tone="mint">
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--color-mint)" }} />
+              {projectId ? "本机工程" : "本机模式"}
+            </Chip>
+            {rightsMissing && <Chip tone="warning">历史项目未记录素材授权</Chip>}
+          </div>
+
+          <div className="ml-auto flex items-center gap-1.5">
+            {projectId && (
+              <NavLink
+                to={`/project/${projectId}/tasks`}
+                className={({ isActive }) => `mui-chip ${isActive ? "mui-chip-primary" : ""}`}
+                title="打开任务中心"
+              >
+                <ListChecks size={11} />
+                任务
+              </NavLink>
+            )}
             <button
-              className="ml-4 text-xs px-3 py-1 rounded"
-              style={{ background: "var(--color-primary-strong)", color: "white" }}
-              onClick={() => navigate("/projects")}
+              type="button"
+              className="mui-btn mui-btn-ghost !px-2.5 !py-1.5"
+              onClick={() => setAssistantOpen((value) => !value)}
+              title="打开小幕助手"
             >
-              选择项目
+              <Sparkles size={13} style={{ color: "var(--color-primary-soft)" }} />
+              小幕
             </button>
-          )}
+            {!projectId && (
+              <button type="button" className="mui-btn mui-btn-primary !px-3 !py-1.5" onClick={() => navigate("/projects")}>
+                选择项目
+              </button>
+            )}
+          </div>
         </header>
-        <main className="flex-1 overflow-auto p-6">
+
+        <main className="mui-content">
           <Outlet />
         </main>
+
+        <footer className="mui-statusbar">
+          <span className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--color-mint)" }} />
+            本地存储
+          </span>
+          {overview && (
+            <>
+              <span>素材 {overview.asset_count}</span>
+              <span>已识别 {overview.analyzed_count}</span>
+              <span>待审 {overview.pending_candidates}</span>
+              <span>已批准 {overview.approved_candidates}</span>
+              <span>导出 {overview.export_count}</span>
+            </>
+          )}
+          <span className="ml-auto">MUXI v0.1.1 · Local-first</span>
+        </footer>
       </div>
+
+      {assistantOpen && (
+        <aside
+          className="w-[322px] flex-shrink-0 border-l flex flex-col"
+          style={{
+            background: "linear-gradient(180deg, rgba(16,15,39,0.98), rgba(9,9,25,0.98))",
+            borderColor: "rgba(55,49,95,0.65)",
+          }}
+        >
+          <div className="h-[58px] px-4 flex items-center justify-between border-b flex-shrink-0"
+            style={{ borderColor: "rgba(55,49,95,0.65)" }}>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="mui-avatar">幕</div>
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-semibold">小幕 · 创作助手</div>
+                <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>读取本地真实状态</div>
+              </div>
+            </div>
+            <button className="mui-icon-btn" onClick={() => setAssistantOpen(false)} aria-label="关闭助手">
+              <X size={15} />
+            </button>
+          </div>
+          <div className="p-4 space-y-3 text-[11.5px] leading-relaxed mui-scroll">
+            <div className="mui-bubble" style={{ background: "rgba(163,91,255,0.12)", border: "1px solid rgba(163,91,255,0.22)" }}>
+              {message}
+            </div>
+            <div className="mui-card-flat p-3 space-y-2">
+              <div className="mui-eyebrow">真实状态</div>
+              {[
+                ["素材", overview?.asset_count ?? 0],
+                ["可用素材", overview?.assets_ready ?? 0],
+                ["识别完成", overview?.analyzed_count ?? 0],
+                ["待审候选", overview?.pending_candidates ?? 0],
+                ["已完成渲染", overview?.completed_renders ?? 0],
+                ["导出记录", overview?.export_count ?? 0],
+              ].map(([label, value]) => (
+                <div key={String(label)} className="flex justify-between gap-3">
+                  <span style={{ color: "var(--color-text-muted)" }}>{label}</span>
+                  <span className="font-semibold">{value}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mui-card-flat p-3 space-y-1.5" style={{ color: "var(--color-text-muted)" }}>
+              <div className="mui-eyebrow">下一步</div>
+              <button className="flex items-center justify-between w-full text-left" onClick={() => navigate("/projects")}>
+                <span>回到项目总览</span><ChevronRight size={12} />
+              </button>
+              {projectId && (
+                <button className="flex items-center justify-between w-full text-left" onClick={() => navigate(`/project/${projectId}/tasks`)}>
+                  <span>查看任务中心</span><ChevronRight size={12} />
+                </button>
+              )}
+            </div>
+            <p className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+              小幕只读取本地数据库与任务状态，不会自动上传素材或产生云端费用。
+            </p>
+          </div>
+        </aside>
+      )}
+
+      {!assistantOpen && (
+        <button
+          type="button"
+          className="fixed bottom-9 right-5 z-30 flex items-center gap-2 pl-3 pr-4 py-2 rounded-full text-[12px]"
+          style={{
+            background: "linear-gradient(135deg,#A35BFF,#6B2FE0)",
+            boxShadow: "0 10px 28px rgba(125,63,240,0.42)",
+            color: "#fff",
+          }}
+          onClick={() => setAssistantOpen(true)}
+        >
+          <Sparkles size={14} />
+          小幕
+          <ChevronRight size={13} />
+        </button>
+      )}
     </div>
   );
 }

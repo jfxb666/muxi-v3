@@ -5,6 +5,7 @@ import { touchProject } from "./project-service";
 import { isAutoRenderEligible } from "../ai/evidence-logic";
 import { computeVariantSimilarity, type VariantComposition } from "./variant-similarity";
 import { validateVariant } from "./variant-validator";
+import { getBatchBudgetStatus, normalizeApiBudget } from "./budget-service";
 
 export interface CreateBatchInput {
   projectId: string;
@@ -19,6 +20,7 @@ export interface CreateBatchInput {
   strategy: string;
   platform?: string;
   aspectRatio?: string;
+  apiBudgetUsd?: number | null;
   renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string };
 }
 
@@ -35,18 +37,21 @@ export function createBatch(input: CreateBatchInput) {
   const aspectRatio = input.aspectRatio || "original";
   if (!PLATFORMS.has(platform)) throw new Error(`不支持的平台: ${platform}`);
   if (!ASPECT_RATIOS.has(aspectRatio)) throw new Error(`不支持的画幅: ${aspectRatio}`);
+  const apiBudgetUsd = normalizeApiBudget(input.apiBudgetUsd);
 
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, quality_threshold, dedupe_threshold, strategy, status, platform, aspect_ratio, render_preset)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
+    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, quality_threshold, dedupe_threshold, strategy, api_budget_usd, status, platform, aspect_ratio, render_preset)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
   ).run(
     id, input.projectId, input.name?.trim() || "", input.targetCount, input.minCount, input.maxCount,
     input.durationMinSec, input.durationMaxSec, input.qualityThreshold, input.dedupeThreshold, input.strategy,
-    platform, aspectRatio, JSON.stringify(input.renderPreset || {})
+    apiBudgetUsd, platform, aspectRatio, JSON.stringify(input.renderPreset || {})
   );
   touchProject(input.projectId);
-  return getBatchById(id);
+  const created = getBatchById(id);
+  if (!created) throw new Error("批次创建后读取失败");
+  return { ...created, budget: getBatchBudgetStatus(id) };
 }
 
 export function getBatchById(id: string) {
@@ -57,6 +62,7 @@ export function getBatchById(id: string) {
         duration_min_sec: number; duration_max_sec: number; quality_threshold: string; dedupe_threshold: number;
         strategy: string; status: string; estimated_capacity_min: number | null; estimated_capacity_max: number | null;
         estimated_reason: string | null; platform: string; aspect_ratio: string; render_preset: string;
+        api_budget_usd: number | null;
         created_at: string; updated_at: string;
       }
     | undefined;
@@ -64,7 +70,22 @@ export function getBatchById(id: string) {
 
 export function listBatches(projectId: string) {
   const db = getDatabase();
-  return db.prepare("SELECT * FROM batches WHERE project_id = ? ORDER BY created_at DESC").all(projectId) as unknown as ReturnType<typeof getBatchById>[];
+  const rows = db.prepare("SELECT * FROM batches WHERE project_id = ? ORDER BY created_at DESC").all(projectId) as unknown as NonNullable<ReturnType<typeof getBatchById>>[];
+  return rows.map((row) => ({ ...row, budget: getBatchBudgetStatus(row.id) }));
+}
+
+export function updateBatchBudget(batchId: string, apiBudgetUsd: unknown) {
+  const db = getDatabase();
+  const batch = getBatchById(batchId);
+  if (!batch) throw new Error("批次不存在");
+  const budget = normalizeApiBudget(apiBudgetUsd);
+  db.prepare(
+    "UPDATE batches SET api_budget_usd = ?, updated_at = datetime('now') WHERE id = ?"
+  ).run(budget, batchId);
+  touchProject(batch.project_id);
+  const updated = getBatchById(batchId);
+  if (!updated) throw new Error("批次更新后读取失败");
+  return { ...updated, budget: getBatchBudgetStatus(batchId) };
 }
 
 export function estimateCapacity(projectId: string, durationMinSec: number, durationMaxSec: number) {

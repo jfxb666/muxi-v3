@@ -43,7 +43,7 @@ test("first-run onboarding creates a real sample project with clips", async () =
   await sampleButton.click();
 
   await expect(page).toHaveURL(/\/project\/[^/]+\/assets/, { timeout: 90_000 });
-  await expect(page.getByText("sample.mp4")).toBeVisible();
+  await expect(page.getByText("sample.mp4", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "剪辑片段" }).click();
   await expect(page.getByText("开场")).toBeVisible();

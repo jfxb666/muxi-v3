@@ -81,7 +81,8 @@ test("imports real media through the file picker, flags duplicates and missing f
   await expect(page.getByText("MUXI").first()).toBeVisible();
   await page.getByText("E2E 导入项目").click();
   await expect(page).toHaveURL(/\/project\/[^/]+\/assets/);
-  await expect(page.getByText("暂无素材")).toBeVisible();
+  await expect(page.getByText("素材库为空")).toBeVisible();
+  await page.getByTitle("列表视图").click();
 
   await stubFileDialog(mediaPath);
   await page.getByRole("button", { name: "导入视频" }).click();

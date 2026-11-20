@@ -4,7 +4,9 @@ import { registerIpcHandlers } from "./ipc/register-ipc";
 import { getDatabase, closeDatabase } from "./database/connection";
 import { registerMediaProtocol } from "./media/media-protocol";
 import { recoverInterruptedJobs } from "./services/recovery-service";
+import { recoverInterruptedScans } from "./services/scan-service";
 import { log } from "./services/logger";
+import { scheduleAutoUpdateCheck } from "./services/update-service";
 
 import { protocol } from "electron";
 
@@ -63,10 +65,15 @@ app.whenReady().then(() => {
   registerMediaProtocol();
   registerIpcHandlers();
   const recovery = recoverInterruptedJobs();
+  const interruptedScans = recoverInterruptedScans();
   if (recovery.recoveredToQueued > 0 || recovery.markedFailed > 0 || recovery.orphanPartials > 0) {
     log.info(`重启恢复完成: recovered=${recovery.recoveredToQueued} failed=${recovery.markedFailed} orphans=${recovery.orphanPartials}`);
   }
+  if (interruptedScans > 0) {
+    log.info(`扫描任务重启恢复: ${interruptedScans} 个中断扫描标记为可重试`);
+  }
   createMainWindow();
+  scheduleAutoUpdateCheck();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {

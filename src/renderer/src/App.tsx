@@ -9,6 +9,7 @@ import { AnalysisPage } from "./pages/AnalysisPage";
 import { CandidatesPage } from "./pages/CandidatesPage";
 import { BatchesPage } from "./pages/BatchesPage";
 import { CompositionPage } from "./pages/CompositionPage";
+import { ExportPage } from "./pages/ExportPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { TasksPage } from "./pages/TasksPage";
 
@@ -25,6 +26,7 @@ export function App() {
         <Route path="/project/:projectId/candidates" element={<CandidatesPage />} />
         <Route path="/project/:projectId/batches" element={<BatchesPage />} />
         <Route path="/project/:projectId/composition" element={<CompositionPage />} />
+        <Route path="/project/:projectId/export" element={<ExportPage />} />
         <Route path="/project/:projectId/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/" element={<Navigate to="/projects" replace />} />

@@ -49,6 +49,40 @@ export function listProjects() {
   }>;
 }
 
+export interface ProjectOverview {
+  id: string;
+  name: string;
+  root_path: string;
+  rights_confirmed_at: string | null;
+  updated_at: string;
+  asset_count: number;
+  assets_ready: number;
+  analyzed_count: number;
+  pending_candidates: number;
+  approved_candidates: number;
+  completed_renders: number;
+  export_count: number;
+  last_export_at: string | null;
+}
+
+export function listProjectOverviews(): ProjectOverview[] {
+  const db = getDatabase();
+  return db.prepare(`
+    SELECT p.id, p.name, p.root_path, p.rights_confirmed_at, p.updated_at,
+      (SELECT COUNT(*) FROM assets a WHERE a.project_id = p.id) AS asset_count,
+      (SELECT COUNT(*) FROM assets a WHERE a.project_id = p.id AND a.availability_status = 'available') AS assets_ready,
+      (SELECT COUNT(*) FROM assets a WHERE a.project_id = p.id
+        AND (SELECT ar.status FROM analysis_runs ar WHERE ar.asset_id = a.id ORDER BY ar.created_at DESC LIMIT 1) = 'completed') AS analyzed_count,
+      (SELECT COUNT(*) FROM candidates c WHERE c.project_id = p.id AND c.review_status = 'pending') AS pending_candidates,
+      (SELECT COUNT(*) FROM candidates c WHERE c.project_id = p.id AND c.review_status = 'approved') AS approved_candidates,
+      (SELECT COUNT(*) FROM render_jobs r WHERE r.project_id = p.id AND r.status = 'completed') AS completed_renders,
+      (SELECT COUNT(*) FROM export_records e WHERE e.project_id = p.id AND e.status = 'exported') AS export_count,
+      (SELECT MAX(e.created_at) FROM export_records e WHERE e.project_id = p.id AND e.status = 'exported') AS last_export_at
+    FROM projects p
+    ORDER BY p.updated_at DESC
+  `).all() as unknown as ProjectOverview[];
+}
+
 export function renameProject(id: string, newName: string) {
   const db = getDatabase();
   if (!newName.trim()) throw new Error("项目名称不能为空");

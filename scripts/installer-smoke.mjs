@@ -8,7 +8,16 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const installerArgument = process.argv.slice(2).find((arg) => arg.toLowerCase().endsWith(".exe"));
-const installerPath = path.resolve(installerArgument || path.join(root, "out", "MUXI-Setup-0.1.0.exe"));
+const defaultInstaller = (() => {
+  const outputDir = path.join(root, "out");
+  const candidates = fs.readdirSync(outputDir)
+    .filter((name) => /^MUXI-Setup-.+\.exe$/i.test(name))
+    .map((name) => path.join(outputDir, name))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+  return candidates[0];
+})();
+if (!installerArgument && !defaultInstaller) throw new Error("out 目录中没有找到 MUXI-Setup-*.exe，请先运行 npm run dist");
+const installerPath = path.resolve(installerArgument || defaultInstaller);
 const tempBase = path.resolve(os.tmpdir());
 const tempRoot = fs.mkdtempSync(path.join(tempBase, "muxi-install-smoke-"));
 const installDir = path.join(tempRoot, "app");
@@ -84,7 +93,7 @@ try {
     if (fs.existsSync(dbPath)) {
       try {
         const current = readSchema(dbPath);
-        if (current.schemaVersion >= 8) {
+        if (current.schemaVersion >= 10) {
           schema = current;
           break;
         }

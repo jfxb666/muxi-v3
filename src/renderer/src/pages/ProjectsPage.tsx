@@ -1,7 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CheckCircle2, FolderOpen, Pencil, Plus, RefreshCw, Settings, Sparkles, Trash2, XCircle } from "lucide-react";
+import {
+  AlertTriangle, ArrowUpRight, CheckCircle2, Clock3, FolderOpen, Loader2,
+  Plus, RefreshCw, Settings, Sparkles, Star, Trash2, Upload, XCircle,
+} from "lucide-react";
 import { OnboardingWizard } from "../components/OnboardingWizard";
+import {
+  Chip, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar,
+  StatCard, formatBytes, cx, fileNameOf,
+} from "../components/ui";
 
 interface Project {
   id: string;
@@ -13,6 +20,17 @@ interface Project {
   updated_at: string;
 }
 
+interface ProjectOverview extends Project {
+  asset_count: number;
+  assets_ready: number;
+  analyzed_count: number;
+  pending_candidates: number;
+  approved_candidates: number;
+  completed_renders: number;
+  export_count: number;
+  last_export_at: string | null;
+}
+
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
 interface SystemHealth {
@@ -22,10 +40,45 @@ interface SystemHealth {
   whisper: { available: boolean; version: string | null };
 }
 
+interface ScanRun {
+  id: string;
+  status: string;
+  discovered_count: number;
+  processed_count: number;
+  imported_count: number;
+  updated_count: number;
+  skipped_count: number;
+  failed_count: number;
+  error_message: string | null;
+}
+
+interface ProjectVisual {
+  thumbnailAssetId: string | null;
+  assetCount: number;
+  sizeBytes: number;
+  lastModified: string | null;
+}
+
 const ONBOARDING_KEY = "muxi.onboarding.completed";
+
+function scanChip(scan: ScanRun | null | undefined) {
+  if (!scan) return { tone: "neutral" as const, label: "等待扫描", icon: Clock3 };
+  if (scan.status === "queued" || scan.status === "running") {
+    return { tone: "primary" as const, label: scan.status === "queued" ? "扫描排队" : "正在扫描", icon: Loader2 };
+  }
+  if (scan.status === "failed") return { tone: "danger" as const, label: "扫描失败", icon: AlertTriangle };
+  if (scan.status === "cancelled") return { tone: "warning" as const, label: "扫描已取消", icon: AlertTriangle };
+  if (scan.failed_count > 0 || scan.status === "completed_with_errors") {
+    return { tone: "warning" as const, label: "扫描完成 · 有失败项", icon: AlertTriangle };
+  }
+  return { tone: "mint" as const, label: "扫描完成", icon: CheckCircle2 };
+}
 
 export function ProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [overviews, setOverviews] = useState<ProjectOverview[]>([]);
+  const [visuals, setVisuals] = useState<Record<string, ProjectVisual>>({});
+  const [scans, setScans] = useState<Record<string, ScanRun | null>>({});
   const [loaded, setLoaded] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
@@ -33,76 +86,143 @@ export function ProjectsPage() {
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
   const [rightsScope, setRightsScope] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [creatingSample, setCreatingSample] = useState(false);
   const [onboardingDone, setOnboardingDone] = useState(() => localStorage.getItem(ONBOARDING_KEY) === "1");
   const navigate = useNavigate();
 
-  const load = async () => {
-    const res = (await window.muxi.projects.list()) as IpcResult;
-    if (res.ok) setProjects((res.data as Project[]) || []);
-    else setError(res.error || "加载失败");
+  const load = useCallback(async () => {
+    const [projectsRes, overviewRes] = await Promise.all([
+      window.muxi.projects.list() as Promise<IpcResult>,
+      window.muxi.projects.overviews() as Promise<IpcResult>,
+    ]);
+    if (!projectsRes.ok) {
+      setError(projectsRes.error || "加载项目失败");
+      setLoaded(true);
+      return;
+    }
+    const rows = (projectsRes.data as Project[]) || [];
+    setProjects(rows);
+    setOverviews(overviewRes.ok ? (overviewRes.data as ProjectOverview[]) || [] : []);
+
+    const scanEntries = await Promise.all(rows.map(async (project) => {
+      const result = (await window.muxi.scan.latest({ projectId: project.id })) as IpcResult;
+      return [project.id, result.ok ? (result.data as ScanRun | null) : null] as const;
+    }));
+    setScans(Object.fromEntries(scanEntries));
+
+    const visualEntries = await Promise.all(rows.map(async (project) => {
+      const result = (await window.muxi.assets.list({ projectId: project.id })) as IpcResult;
+      const assets = result.ok
+        ? ((result.data as Array<{
+            id: string; thumbnail_path: string | null; file_size_bytes: number | null;
+            updated_at?: string | null; source_path: string;
+          }>) || [])
+        : [];
+      const withThumb = assets.find((asset) => asset.thumbnail_path);
+      const totalSize = assets.reduce((sum, asset) => sum + (asset.file_size_bytes || 0), 0);
+      return [project.id, {
+        thumbnailAssetId: withThumb?.id || null,
+        assetCount: assets.length,
+        sizeBytes: totalSize,
+        lastModified: withThumb?.updated_at || null,
+      }] as const;
+    }));
+    setVisuals(Object.fromEntries(visualEntries));
     setLoaded(true);
-  };
+  }, []);
 
-  const loadHealth = async () => {
+  const loadHealth = useCallback(async () => {
     setCheckingHealth(true);
-    const res = (await window.muxi.system.health()) as IpcResult;
+    const result = (await window.muxi.system.health()) as IpcResult;
     setCheckingHealth(false);
-    if (res.ok) setHealth(res.data as SystemHealth);
-    else setError(res.error || "系统检查失败");
-  };
+    if (result.ok) setHealth(result.data as SystemHealth);
+    else setError(result.error || "系统检查失败");
+  }, []);
 
-  useEffect(() => { load(); loadHealth(); }, []);
+  useEffect(() => {
+    void load();
+    void loadHealth();
+  }, [load, loadHealth]);
+
+  useEffect(() => {
+    if (!Object.values(scans).some((scan) => scan && ["queued", "running"].includes(scan.status))) return;
+    const timer = setInterval(() => { void load(); }, 1800);
+    return () => clearInterval(timer);
+  }, [scans, load]);
+
+  const totals = useMemo(() => ({
+    assets: overviews.reduce((sum, project) => sum + project.asset_count, 0),
+    analyzed: overviews.reduce((sum, project) => sum + project.analyzed_count, 0),
+    pending: overviews.reduce((sum, project) => sum + project.pending_candidates, 0),
+    exports: overviews.reduce((sum, project) => sum + project.export_count, 0),
+  }), [overviews]);
 
   const handleCreate = async () => {
     setError(null);
     if (!name.trim()) { setError("请填写项目名称"); return; }
     if (!rootPath) { setError("请选择工作目录"); return; }
     if (!rightsConfirmed) { setError("请确认素材授权声明"); return; }
-    const res = (await window.muxi.projects.create({
+    const result = (await window.muxi.projects.create({
       name: name.trim(),
       rootPath,
       rightsConfirmed: true,
       rightsScope: rightsScope.trim() || undefined,
     })) as IpcResult;
-    if (res.ok) {
-      setShowCreate(false);
-      setName("");
-      setRootPath("");
-      setRightsConfirmed(false);
-      setRightsScope("");
-      load();
-    } else {
-      setError(res.error || "创建失败");
+    if (!result.ok) {
+      setError(result.error || "创建失败");
+      return;
     }
+    const created = result.data as Project;
+    setShowCreate(false);
+    setName("");
+    setRootPath("");
+    setRightsConfirmed(false);
+    setRightsScope("");
+    void load();
+    if (created?.id) navigate(`/project/${created.id}/assets`);
   };
 
   const handleDelete = async (projectId: string, projectName: string) => {
     if (!window.confirm(`确定删除项目 "${projectName}" 吗？项目下的素材引用和片段将一并删除（不会删除源文件）。`)) return;
-    const res = (await window.muxi.projects.delete({ projectId })) as IpcResult;
-    if (res.ok) load();
-    else setError(res.error || "删除失败");
+    const result = (await window.muxi.projects.delete({ projectId })) as IpcResult;
+    if (result.ok) void load();
+    else setError(result.error || "删除失败");
   };
 
   const selectDirectory = async () => {
-    const res = (await window.muxi.dialog.selectDirectory()) as IpcResult;
-    if (res.ok && res.data) setRootPath(res.data as string);
+    const result = (await window.muxi.dialog.selectDirectory()) as IpcResult;
+    if (result.ok && result.data) setRootPath(result.data as string);
+  };
+
+  const openExistingProject = async () => {
+    setError(null);
+    setNotice(null);
+    const result = (await window.muxi.dialog.selectDirectory()) as IpcResult;
+    if (!result.ok || !result.data) return;
+    const selected = String(result.data).replace(/[\\/]+$/, "").toLowerCase();
+    const match = projects.find((project) => project.root_path.replace(/[\\/]+$/, "").toLowerCase() === selected);
+    if (match) {
+      navigate(`/project/${match.id}/assets`);
+      return;
+    }
+    setNotice("这个目录还没有关联项目。可以点击「新建项目」，把该目录设为项目工作目录。");
   };
 
   const handleCreateSample = async () => {
     setCreatingSample(true);
     setError(null);
-    const res = (await window.muxi.projects.createSample()) as IpcResult;
+    const result = (await window.muxi.projects.createSample()) as IpcResult;
     setCreatingSample(false);
-    if (!res.ok) {
-      setError(res.error || "创建样例项目失败");
+    if (!result.ok) {
+      setError(result.error || "创建样例项目失败");
       return;
     }
-    const project = (res.data as { project?: { id: string } } | undefined)?.project;
+    const project = (result.data as { project?: { id: string } } | undefined)?.project;
     if (project?.id) navigate(`/project/${project.id}/assets`);
-    else load();
+    else void load();
   };
 
   const toolsReady = !!health && health.ffmpeg.available && health.ffprobe.available;
@@ -112,216 +232,335 @@ export function ProjectsPage() {
     sessionStorage.removeItem("muxi.onboarding.step");
     setOnboardingDone(true);
     if (action === "project") setShowCreate(true);
-    if (action === "sample") handleCreateSample();
+    if (action === "sample") void handleCreateSample();
   };
 
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-xl font-bold">项目总览</h1>
-        <button
-          className="flex items-center gap-1.5 px-4 py-2 rounded text-sm text-white"
-          style={{ background: "var(--color-primary-strong)" }}
-          onClick={() => setShowCreate(true)}
-        >
-          <Plus size={16} /> 新建项目
-        </button>
-      </div>
+  const showOnboarding = projects.length === 0 && !onboardingDone;
+  const showFirstRun = projects.length === 0 && onboardingDone;
 
-      {error && (
-        <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>
-          {error}
+  return (
+    <div className="mui-page">
+      <PageHeader
+        eyebrow="MUXI 创作工作台"
+        icon={FolderOpen}
+        title="项目总览"
+        subtitle="本地优先的短剧生产链：扫描素材、识别高光、编排方案，再把成片交付到本机。"
+        actions={(
+          <button className="mui-btn mui-btn-primary" onClick={() => setShowCreate(true)}>
+            <Plus size={14} /> 新建项目
+          </button>
+        )}
+      />
+
+      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {notice && (
+        <div className="mb-4 rounded-lg px-3.5 py-2.5 text-[11.5px]"
+          style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
+          {notice}
         </div>
       )}
 
-      {showCreate && (
-        <div className="mb-6 p-4 rounded-lg space-y-3" style={{ background: "var(--color-surface-raised)" }}>
-          {health && (!health.ffmpeg.available || !health.ffprobe.available) && (
-            <div className="px-3 py-2 rounded text-xs" style={{ background: "var(--color-warning)", color: "#2a1b05" }}>
-              媒体工具未就绪。请安装 FFmpeg/FFprobe，或通过 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 指定路径。
-            </div>
-          )}
-          <div>
-            <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>项目名称</label>
-            <input
-              className="w-full px-3 py-2 rounded text-sm outline-none"
-              style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例如：夜色短剧"
-            />
-          </div>
-          <div>
-            <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>工作目录</label>
-            <div className="flex gap-2">
-              <input
-                className="flex-1 px-3 py-2 rounded text-sm outline-none"
-                style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                value={rootPath}
-                onChange={(e) => setRootPath(e.target.value)}
-                placeholder="选择本地目录"
-                readOnly
-              />
-              <button
-                className="px-3 py-2 rounded text-sm"
-                style={{ background: "var(--color-border)", color: "var(--color-text)" }}
-                onClick={selectDirectory}
-              >
-                浏览
+      <section className="mui-hero mb-4">
+        <div className="relative z-10 max-w-[62%]">
+          <div className="mui-eyebrow mb-2">你好，我是小幕</div>
+          <h2 className="text-[24px] font-bold leading-tight">今天也要一起创作精彩的短剧吗？</h2>
+          <p className="mt-2 max-w-[520px]">
+            我不会替你伪造进度或数据。所有素材、候选、渲染与导出状态，都来自这台电脑上的真实工程。
+          </p>
+          <div className="flex flex-wrap items-center gap-2 mt-4">
+            <button className="mui-btn mui-btn-primary !px-4 !py-2" onClick={() => setShowCreate(true)}>
+              <Plus size={15} /> 开始创作
+            </button>
+            <button className="mui-btn mui-btn-ghost !px-3.5 !py-2" onClick={openExistingProject} disabled={projects.length === 0}>
+              <FolderOpen size={14} /> 打开项目目录
+            </button>
+            {projects.length === 0 && onboardingDone && (
+              <button className="mui-btn !px-3.5 !py-2" onClick={handleCreateSample} disabled={creatingSample}>
+                <Sparkles size={14} /> {creatingSample ? "生成样例中…" : "创建样例项目"}
               </button>
-            </div>
+            )}
           </div>
-          <div className="p-3 rounded space-y-2" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
-            <label className="flex items-start gap-2 text-xs cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
-              <input type="checkbox" className="mt-0.5" checked={rightsConfirmed} onChange={(e) => setRightsConfirmed(e.target.checked)} />
-              <span>我确认拥有该项目素材的版权，或已获得必要的剪辑、改编和发布授权。该声明会记录确认时间，但不替代正式法律授权文件。</span>
-            </label>
-            <input className="w-full px-3 py-2 rounded text-xs" value={rightsScope}
-              onChange={(e) => setRightsScope(e.target.value)}
-              placeholder="授权范围 / 来源备注（可选，例如：自制短剧，拥有完整版权）"
-              style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)", color: "var(--color-text)" }} />
+          <div className="flex items-center gap-3 mt-4 text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+            <span className="flex items-center gap-1"><CheckCircle2 size={11} style={{ color: "var(--color-mint)" }} /> 本机处理</span>
+            <span className="flex items-center gap-1"><CheckCircle2 size={11} style={{ color: "var(--color-mint)" }} /> 不上传原始素材</span>
+            <span className="flex items-center gap-1"><CheckCircle2 size={11} style={{ color: "var(--color-mint)" }} /> 可恢复任务</span>
           </div>
-          <div className="flex gap-2 justify-end">
-            <button className="px-4 py-2 rounded text-sm" onClick={() => setShowCreate(false)}
-              style={{ color: "var(--color-text-muted)" }}>
-              取消
-            </button>
-            <button className="px-4 py-2 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }}
-              onClick={handleCreate} disabled={!rightsConfirmed || (!!health && (!health.ffmpeg.available || !health.ffprobe.available))}>
-              创建
-            </button>
-          </div>
+        </div>
+        <div className="mui-hero-orb" />
+        <div className="absolute right-6 top-5 rounded-2xl px-3 py-2 text-[11px] hidden xl:block"
+          style={{ background: "rgba(8,8,24,0.62)", border: "1px solid rgba(163,91,255,0.28)", color: "var(--color-text-muted)" }}>
+          素材不出本机 · 云端仅发必要文本
+        </div>
+      </section>
+
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+        <StatCard label="项目" value={projects.length} note="本机工程记录" icon={FolderOpen} />
+        <StatCard label="素材" value={totals.assets} note={`${overviews.reduce((sum, p) => sum + p.assets_ready, 0)} 个可用`} icon={Upload} tone="mint" />
+        <StatCard label="识别完成" value={totals.analyzed} note={`待审核候选 ${totals.pending}`} icon={Sparkles} />
+        <StatCard label="导出记录" value={totals.exports} note="已完成并通过校验" icon={Star} tone="mint" />
+      </div>
+
+      {showOnboarding && (
+        <div className="mb-4">
+          <OnboardingWizard
+            health={health}
+            checkingHealth={checkingHealth}
+            toolsReady={toolsReady}
+            creatingSample={creatingSample}
+            onRecheck={loadHealth}
+            onOpenSettings={() => navigate("/settings")}
+            onFinish={finishOnboarding}
+          />
         </div>
       )}
 
       {!loaded ? (
-        <div className="text-center py-16 text-sm" style={{ color: "var(--color-text-muted)" }}>加载中…</div>
-      ) : projects.length === 0 && !onboardingDone ? (
-        <OnboardingWizard
-          health={health}
-          checkingHealth={checkingHealth}
-          toolsReady={toolsReady}
-          creatingSample={creatingSample}
-          onRecheck={loadHealth}
-          onOpenSettings={() => navigate("/settings")}
-          onFinish={finishOnboarding}
-        />
-      ) : projects.length === 0 ? (
-        <div className="max-w-2xl mx-auto py-10">
-          <div className="p-6 rounded-xl" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
-            <div className="flex items-center gap-2 mb-2">
-              <Sparkles size={18} style={{ color: "var(--color-primary)" }} />
-              <h2 className="text-lg font-semibold">首次启动</h2>
+        <div className="flex items-center justify-center py-20 text-[12px]" style={{ color: "var(--color-text-muted)" }}>
+          <Loader2 size={15} className="animate-spin mr-2" /> 正在读取本机项目…
+        </div>
+      ) : showFirstRun ? (
+        <Panel padded className="max-w-2xl mx-auto">
+          <div className="flex items-center gap-2 mb-1">
+            <Sparkles size={17} style={{ color: "var(--color-primary)" }} />
+            <h2 className="text-[15px] font-semibold">首次启动</h2>
+          </div>
+          <p className="text-[11.5px] mb-4" style={{ color: "var(--color-text-muted)" }}>
+            先确认本地媒体工具，再创建项目。AI Provider 可以稍后配置，手工剪辑不依赖云端模型。
+          </p>
+          <div className="grid grid-cols-2 gap-2 mb-4">
+            {[
+              { label: "FFmpeg", ok: !!health?.ffmpeg.available, value: health?.ffmpeg.version || "未找到" },
+              { label: "FFprobe", ok: !!health?.ffprobe.available, value: health?.ffprobe.version || "未找到" },
+              { label: "本地 ASR（Whisper）", ok: !!health?.whisper.available, value: health?.whisper.available ? "可用" : "未安装（可选）" },
+              { label: "AI Provider", ok: true, value: "可选" },
+            ].map((item) => (
+              <div key={item.label} className="mui-card-flat px-3 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-[11.5px] flex items-center gap-1.5">
+                  {item.ok
+                    ? <CheckCircle2 size={13} style={{ color: "var(--color-mint)" }} />
+                    : <XCircle size={13} style={{ color: "var(--color-error)" }} />}
+                  {item.label}
+                </span>
+                <span className="text-[10px] truncate" style={{ color: "var(--color-text-muted)" }}>
+                  {checkingHealth ? "检测中…" : item.value}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className="mui-btn mui-btn-primary" onClick={() => setShowCreate(true)}
+              disabled={!!health && (!health.ffmpeg.available || !health.ffprobe.available)}>
+              <Plus size={14} /> 创建第一个项目
+            </button>
+            <button className="mui-btn" onClick={handleCreateSample}
+              disabled={creatingSample || (!!health && (!health.ffmpeg.available || !health.ffprobe.available))}>
+              <Sparkles size={14} /> {creatingSample ? "生成样例中…" : "创建样例项目"}
+            </button>
+            <button className="mui-btn" onClick={() => void loadHealth()} disabled={checkingHealth}>
+              <RefreshCw size={13} /> 重新检测
+            </button>
+            <button className="mui-btn" onClick={() => navigate("/settings")}>
+              <Settings size={13} /> 配置 AI
+            </button>
+            <button className="mui-btn" data-testid="reopen-onboarding" onClick={() => setOnboardingDone(false)}>
+              <Sparkles size={13} /> 重新打开向导
+            </button>
+          </div>
+        </Panel>
+      ) : showOnboarding ? null : (
+        <div>
+          <div className="flex items-end justify-between mb-3">
+            <div>
+              <div className="mui-eyebrow">最近项目</div>
+              <div className="text-[13px] font-semibold mt-1">继续你的短剧制作</div>
             </div>
-            <p className="text-sm mb-5" style={{ color: "var(--color-text-muted)" }}>
-              先确认本地媒体工具，再创建项目。AI Provider 可以稍后配置，手工剪辑不依赖云端模型。
-            </p>
+            <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+              数据来自本机 SQLite · {projects.length} 个项目
+            </div>
+          </div>
 
-            <div className="space-y-2 mb-5">
-              <div className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
-                <span className="text-sm flex items-center gap-2">
-                  {health?.ffmpeg.available ? <CheckCircle2 size={15} style={{ color: "var(--color-mint)" }} /> : <XCircle size={15} style={{ color: "var(--color-error)" }} />}
-                  FFmpeg
-                </span>
-                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  {checkingHealth ? "检测中…" : health?.ffmpeg.available ? (health.ffmpeg.version || "可用") : "未找到"}
-                </span>
+          {projects.length === 0 ? (
+            <EmptyState
+              icon={FolderOpen}
+              title="还没有项目"
+              hint="选择一个包含短剧视频的目录，MUXI 会自动扫描并建立素材库。"
+              action={<button className="mui-btn mui-btn-primary" onClick={() => setShowCreate(true)}><Plus size={14} /> 新建项目</button>}
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {projects.map((project) => {
+                const overview = overviews.find((row) => row.id === project.id);
+                const visual = visuals[project.id];
+                const scan = scans[project.id];
+                const chip = scanChip(scan);
+                const progress = scan && scan.discovered_count > 0
+                  ? Math.min(100, Math.round((scan.processed_count / scan.discovered_count) * 100))
+                  : scan?.status === "completed" || scan?.status === "completed_with_errors" ? 100 : 0;
+                const ChipIcon = chip.icon;
+                return (
+                  <article
+                    key={project.id}
+                    data-testid="project-card"
+                    className="mui-project-card"
+                    onClick={() => navigate(`/project/${project.id}/assets`)}
+                  >
+                    <div className="mui-project-cover">
+                      {visual?.thumbnailAssetId ? (
+                        <img src={`muxi-media://thumbnail/${visual.thumbnailAssetId}`} alt={project.name} />
+                      ) : (
+                        <div className="absolute inset-0 flex items-center justify-center" style={{ color: "rgba(199,186,255,0.35)" }}>
+                          <FolderOpen size={32} strokeWidth={1.3} />
+                        </div>
+                      )}
+                      <div className="absolute left-3 top-3 z-10">
+                        <Chip tone={chip.tone}>
+                          <ChipIcon size={10} className={scan?.status === "running" ? "animate-spin" : undefined} />
+                          {chip.label}
+                        </Chip>
+                      </div>
+                      <div className="absolute right-3 top-3 z-10 text-[10px] px-2 py-0.5 rounded-full"
+                        style={{ background: "rgba(8,8,24,0.65)", color: "var(--color-text-muted)" }}>
+                        {overview?.asset_count ?? 0} 素材
+                      </div>
+                    </div>
+                    <div className="p-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-[13.5px] font-semibold truncate" title={project.name}>{project.name}</h3>
+                          <div className="text-[10px] truncate mt-0.5" style={{ color: "var(--color-text-dim)" }} title={project.root_path}>
+                            {project.root_path}
+                          </div>
+                        </div>
+                        <button
+                          className="mui-icon-btn !w-7 !h-7 flex-shrink-0"
+                          title="删除项目"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleDelete(project.id, project.name);
+                          }}
+                        >
+                          <Trash2 size={13} style={{ color: "var(--color-error)" }} />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5 mt-3">
+                        {[
+                          ["已识别", overview?.analyzed_count ?? 0],
+                          ["待审", overview?.pending_candidates ?? 0],
+                          ["渲染", overview?.completed_renders ?? 0],
+                          ["导出", overview?.export_count ?? 0],
+                        ].map(([label, value]) => (
+                          <div key={String(label)} className="rounded-md px-1.5 py-1 text-center"
+                            style={{ background: "rgba(8,8,25,0.46)", border: "1px solid rgba(55,49,95,0.5)" }}>
+                            <div className="text-[12px] font-semibold">{value}</div>
+                            <div className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>{label}</div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {scan && ["queued", "running"].includes(scan.status) && (
+                        <div className="mt-2.5">
+                          <div className="flex justify-between text-[9.5px] mb-1" style={{ color: "var(--color-text-muted)" }}>
+                            <span>扫描 {scan.processed_count}/{scan.discovered_count}</span>
+                            <span>{progress}%</span>
+                          </div>
+                          <ProgressBar value={progress} />
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 mt-2.5">
+                        <div className="text-[10px] flex items-center gap-2 min-w-0" style={{ color: "var(--color-text-dim)" }}>
+                          {visual ? <span>{formatBytes(visual.sizeBytes)}</span> : null}
+                          {project.rights_confirmed_at
+                            ? <span style={{ color: "var(--color-mint)" }}>授权已记录</span>
+                            : <span style={{ color: "var(--color-warning)" }}>未记录授权</span>}
+                        </div>
+                        <span className="text-[10px] flex items-center gap-1" style={{ color: "var(--color-primary-soft)" }}>
+                          打开 <ArrowUpRight size={11} />
+                        </span>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {showCreate && (
+        <div className="mui-scrim" onClick={() => setShowCreate(false)}>
+          <div className="mui-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="px-5 py-4 border-b flex items-center justify-between"
+              style={{ borderColor: "rgba(55,49,95,0.65)" }}>
+              <div>
+                <div className="mui-eyebrow">创建工程</div>
+                <h2 className="text-[16px] font-semibold mt-0.5">新建项目</h2>
               </div>
-              <div className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
-                <span className="text-sm flex items-center gap-2">
-                  {health?.ffprobe.available ? <CheckCircle2 size={15} style={{ color: "var(--color-mint)" }} /> : <XCircle size={15} style={{ color: "var(--color-error)" }} />}
-                  FFprobe
-                </span>
-                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  {checkingHealth ? "检测中…" : health?.ffprobe.available ? (health.ffprobe.version || "可用") : "未找到"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
-                <span className="text-sm flex items-center gap-2">
-                  {health?.whisper.available ? <CheckCircle2 size={15} style={{ color: "var(--color-mint)" }} /> : <XCircle size={15} style={{ color: "var(--color-text-muted)" }} />}
-                  本地 ASR（Whisper）
-                </span>
-                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  {checkingHealth ? "检测中…" : health?.whisper.available ? (health.whisper.version || "可用") : "未安装（可选）"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
-                <span className="text-sm flex items-center gap-2"><FolderOpen size={15} /> 工作目录</span>
-                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>创建项目时选择</span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
-                <span className="text-sm flex items-center gap-2"><Sparkles size={15} /> AI Provider</span>
-                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>可选</span>
+              <button className="mui-icon-btn" onClick={() => setShowCreate(false)}>✕</button>
+            </div>
+            <div className="p-5 space-y-3.5">
+              {health && (!health.ffmpeg.available || !health.ffprobe.available) && (
+                <div className="rounded-lg px-3 py-2 text-[11px]"
+                  style={{ background: "rgba(243,183,94,0.1)", border: "1px solid rgba(243,183,94,0.3)", color: "#f3cf9b" }}>
+                  媒体工具未就绪。请安装 FFmpeg / FFprobe，或通过 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 指定路径。
+                </div>
+              )}
+              <Field label="项目名称">
+                <input
+                  data-testid="project-name"
+                  className="mui-input"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="例如：夜色短剧"
+                />
+              </Field>
+              <Field label="工作目录" hint="创建后会自动递归扫描该目录中的视频，源文件不会被复制或移动。">
+                <div className="flex gap-2">
+                  <input
+                    data-testid="project-root"
+                    className="mui-input flex-1"
+                    value={rootPath}
+                    readOnly
+                    placeholder="选择本地目录"
+                  />
+                  <button data-testid="project-browse" className="mui-btn flex-shrink-0" onClick={selectDirectory}>
+                    <FolderOpen size={14} /> 浏览
+                  </button>
+                </div>
+              </Field>
+              <div className="rounded-xl p-3 space-y-2.5"
+                style={{ background: "rgba(8,8,25,0.42)", border: "1px solid rgba(55,49,95,0.7)" }}>
+                <label className="flex items-start gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
+                  <input
+                    data-testid="project-rights"
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={rightsConfirmed}
+                    onChange={(event) => setRightsConfirmed(event.target.checked)}
+                  />
+                  <span>我确认拥有该项目素材的版权，或已获得必要的剪辑、改编和发布授权。该声明会记录确认时间，但不替代正式法律授权文件。</span>
+                </label>
+                <input
+                  className="mui-input"
+                  value={rightsScope}
+                  onChange={(event) => setRightsScope(event.target.value)}
+                  placeholder="授权范围 / 来源备注（可选）"
+                />
               </div>
             </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }}
-                onClick={() => setShowCreate(true)} disabled={!!health && (!health.ffmpeg.available || !health.ffprobe.available)}>
-                <Plus size={15} /> 创建第一个项目
-              </button>
-              <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm"
-                style={{ border: "1px solid var(--color-primary)", color: "var(--color-primary)" }}
-                onClick={handleCreateSample}
-                disabled={creatingSample || (!!health && (!health.ffmpeg.available || !health.ffprobe.available))}>
-                <Sparkles size={15} /> {creatingSample ? "生成样例中…" : "创建样例项目"}
-              </button>
-              <button className="flex items-center gap-1.5 px-3 py-2 rounded text-sm" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
-                onClick={loadHealth} disabled={checkingHealth}>
-                <RefreshCw size={14} /> 重新检测
-              </button>
-              <button className="flex items-center gap-1.5 px-3 py-2 rounded text-sm" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
-                onClick={() => navigate("/settings")}>
-                <Settings size={14} /> 配置 AI
-              </button>
-              <button className="flex items-center gap-1.5 px-3 py-2 rounded text-sm" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
-                data-testid="reopen-onboarding"
-                onClick={() => { setOnboardingDone(false); }}>
-                <Sparkles size={14} /> 重新打开向导
+            <div className="px-5 py-3.5 border-t flex justify-end gap-2" style={{ borderColor: "rgba(55,49,95,0.65)" }}>
+              <button className="mui-btn mui-btn-ghost" onClick={() => setShowCreate(false)}>取消</button>
+              <button
+                data-testid="project-create-submit"
+                className="mui-btn mui-btn-primary"
+                onClick={handleCreate}
+                disabled={!rightsConfirmed || (!!health && (!health.ffmpeg.available || !health.ffprobe.available))}
+              >
+                创建并扫描
               </button>
             </div>
           </div>
-        </div>
-      ) : (
-        <div className="grid gap-3">
-          {projects.map((p) => (
-            <div
-              key={p.id}
-              data-testid="project-card"
-              className="flex items-center justify-between px-4 py-3 rounded-lg cursor-pointer hover:opacity-90"
-              style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}
-              onClick={() => navigate(`/project/${p.id}/assets`)}
-            >
-              <div>
-                <div className="font-medium">{p.name}</div>
-                <div className="text-xs mt-0.5" style={{ color: "var(--color-text-muted)" }}>
-                  {p.root_path}
-                </div>
-                <div className="text-[11px] mt-1" style={{ color: p.rights_confirmed_at ? "var(--color-mint)" : "var(--color-warning)" }}>
-                  {p.rights_confirmed_at ? `授权已确认 · ${p.rights_confirmed_at.slice(0, 16)}` : "未记录素材授权"}
-                  {p.rights_scope ? ` · ${p.rights_scope}` : ""}
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  className="p-1.5 rounded hover:bg-[var(--color-surface-raised)]"
-                  style={{ color: "var(--color-text-muted)" }}
-                  onClick={(e) => { e.stopPropagation(); navigate(`/project/${p.id}/assets`); }}
-                  title="打开项目"
-                >
-                  <Pencil size={14} />
-                </button>
-                <button
-                  className="p-1.5 rounded hover:bg-[var(--color-surface-raised)]"
-                  style={{ color: "var(--color-error)" }}
-                  onClick={(e) => { e.stopPropagation(); handleDelete(p.id, p.name); }}
-                  title="删除项目"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-          ))}
         </div>
       )}
     </div>

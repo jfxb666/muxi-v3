@@ -1,246 +1,656 @@
-import { useEffect, useState, useCallback } from "react";
-import { useParams } from "react-router-dom";
-import { Check, X, Clock, Trash2, Pencil, Play, ShieldCheck } from "lucide-react";
-import { VideoPreviewModal } from "../components/VideoPreviewModal";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import {
+  AlertTriangle, Check, ChevronRight, Clock, Film, Loader2, Pencil, Play,
+  RefreshCw, ShieldCheck, Star, ThumbsDown, ThumbsUp, Trash2, X,
+} from "lucide-react";
+import {
+  Chip, EmptyState, ErrorBanner, NoticeBanner, PageHeader, Panel, PanelHead,
+  ProgressBar, StatCard, timecode, fileNameOf, cx,
+} from "../components/ui";
 
 interface EvidenceItem {
-  id: string; kind: string; start_ms: number; end_ms: number; text: string; frame_path: string | null;
+  id: string;
+  kind: string;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  frame_path: string | null;
 }
 
 interface Candidate {
-  id: string; asset_id: string; start_ms: number; end_ms: number; reason: string;
-  confidence: string; source: string; review_status: string; risk_flags: string;
-  evidence_status: string; evidence: EvidenceItem[];
+  id: string;
+  asset_id: string;
+  start_ms: number;
+  end_ms: number;
+  reason: string;
+  confidence: string;
+  source: string;
+  review_status: string;
+  risk_flags: string;
+  evidence_status: string;
+  evidence: EvidenceItem[];
+}
+
+interface AssetRow {
+  id: string;
+  source_path: string;
+  duration_ms: number | null;
+  thumbnail_path: string | null;
 }
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
-function msToTimecode(ms: number): string {
-  const totalSec = Math.round(ms / 1000);
-  return `${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, "0")}`;
+const reviewConfig: Record<string, { label: string; tone: "mint" | "danger" | "warning" }> = {
+  pending: { label: "待审核", tone: "warning" },
+  approved: { label: "已保留", tone: "mint" },
+  rejected: { label: "已驳回", tone: "danger" },
+};
+
+const evidenceConfig: Record<string, { label: string; tone: "mint" | "warning" | "primary" }> = {
+  verified: { label: "场景证据", tone: "mint" },
+  scene_supported: { label: "场景证据", tone: "mint" },
+  transcript_supported: { label: "对白证据", tone: "mint" },
+  visual_supported: { label: "视觉证据", tone: "mint" },
+  inferred: { label: "模型推断 · 待核实", tone: "warning" },
+  manual: { label: "手工创建", tone: "primary" },
+  human_verified: { label: "人工已核实", tone: "mint" },
+};
+
+function safeJson<T>(raw: string | null | undefined, fallback: T): T {
+  try {
+    return raw ? JSON.parse(raw) as T : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
-const reviewConfig: Record<string, { label: string; color: string }> = {
-  pending: { label: "待审核", color: "var(--color-warning)" },
-  approved: { label: "已通过", color: "var(--color-mint)" },
-  rejected: { label: "已驳回", color: "var(--color-error)" },
-};
+function confidenceLabel(value: string): string {
+  if (value === "high") return "高";
+  if (value === "low") return "低";
+  return "中";
+}
 
-const evidenceConfig: Record<string, { label: string; color: string }> = {
-  verified: { label: "场景证据", color: "var(--color-mint)" },
-  inferred: { label: "模型推断 · 待核实", color: "var(--color-warning)" },
-  manual: { label: "手工创建", color: "var(--color-primary)" },
-  human_verified: { label: "人工已核实", color: "var(--color-mint)" },
-};
+function ClipPlayer({
+  assetId,
+  startMs,
+  endMs,
+  poster,
+  onTime,
+}: {
+  assetId: string;
+  startMs: number;
+  endMs: number;
+  poster?: string;
+  onTime: (ms: number) => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const seek = () => {
+      const next = Math.max(0, startMs / 1000);
+      if (Math.abs(video.currentTime - next) > 0.2) video.currentTime = next;
+      onTime(startMs);
+    };
+    if (video.readyState >= 1) seek();
+    else video.addEventListener("loadedmetadata", seek, { once: true });
+    video.pause();
+    return () => video.removeEventListener("loadedmetadata", seek);
+  }, [assetId, startMs, endMs]);
+
+  return (
+    <div className="mui-player" style={{ aspectRatio: "16 / 9", maxHeight: 430 }}>
+      <video
+        key={assetId}
+        ref={videoRef}
+        src={`muxi-media://${assetId}`}
+        poster={poster}
+        controls
+        preload="metadata"
+        onTimeUpdate={(event) => {
+          const video = event.currentTarget;
+          if (video.currentTime * 1000 > endMs) video.currentTime = startMs / 1000;
+          onTime(Math.round(video.currentTime * 1000));
+        }}
+      />
+      <div className="mui-player-shade" />
+      <div className="absolute left-3 top-3 rounded-lg px-2.5 py-1 text-[10px]"
+        style={{ background: "rgba(6,6,18,0.66)", border: "1px solid rgba(163,91,255,0.3)", color: "#dfccff" }}>
+        {timecode(startMs)} → {timecode(endMs)} · {((endMs - startMs) / 1000).toFixed(1)}s
+      </div>
+    </div>
+  );
+}
 
 export function CandidatesPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const navigate = useNavigate();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [filter, setFilter] = useState<string>("all");
+  const [assets, setAssets] = useState<Record<string, AssetRow>>({});
+  const [filter, setFilter] = useState("all");
+  const [selectedId, setSelectedId] = useState("");
+  const [bulkIds, setBulkIds] = useState<Set<string>>(new Set());
+  const [currentMs, setCurrentMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<Candidate | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [startSec, setStartSec] = useState("");
   const [endSec, setEndSec] = useState("");
-  const [previewCandidate, setPreviewCandidate] = useState<Candidate | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!projectId) return;
-    const res = (await window.muxi.candidates.list({ projectId })) as IpcResult;
-    if (res.ok) setCandidates((res.data as Candidate[]) || []);
-    else setError(res.error || "加载失败");
+    const [candidatesResult, assetsResult] = await Promise.all([
+      window.muxi.candidates.list({ projectId }) as Promise<IpcResult>,
+      window.muxi.assets.list({ projectId }) as Promise<IpcResult>,
+    ]);
+    if (candidatesResult.ok) {
+      const rows = (candidatesResult.data as Candidate[]) || [];
+      setCandidates(rows);
+      setSelectedId((current) => rows.some((row) => row.id === current) ? current : (rows[0]?.id || ""));
+    } else {
+      setError(candidatesResult.error || "加载候选失败");
+    }
+    if (assetsResult.ok) {
+      const map = Object.fromEntries(((assetsResult.data as AssetRow[]) || []).map((asset) => [asset.id, asset]));
+      setAssets(map);
+    }
   }, [projectId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
-  const handleReview = async (candidateId: string, decision: string) => {
-    setError(null);
-    const res = (await window.muxi.candidates.review({ candidateId, decision })) as IpcResult;
-    if (!res.ok) setError(res.error || "操作失败");
-    load();
+  const selected = candidates.find((candidate) => candidate.id === selectedId) || null;
+  const selectedAsset = selected ? assets[selected.asset_id] : null;
+  const filtered = filter === "all" ? candidates : candidates.filter((candidate) => candidate.review_status === filter);
+  const activeAssetCandidates = selected
+    ? candidates.filter((candidate) => candidate.asset_id === selected.asset_id)
+    : [];
+  const activeDuration = selectedAsset?.duration_ms || Math.max(...activeAssetCandidates.map((candidate) => candidate.end_ms), 1);
+
+  const stats = useMemo(() => ({
+    total: candidates.length,
+    pending: candidates.filter((candidate) => candidate.review_status === "pending").length,
+    approved: candidates.filter((candidate) => candidate.review_status === "approved").length,
+    rejected: candidates.filter((candidate) => candidate.review_status === "rejected").length,
+    evidenced: candidates.filter((candidate) => candidate.evidence_status !== "inferred").length,
+  }), [candidates]);
+
+  useEffect(() => {
+    if (selected) {
+      setCurrentMs(selected.start_ms);
+      setEditing(false);
+    }
+  }, [selectedId]);
+
+  const handleReview = async (candidateId: string, decision: string, silent = false) => {
+    if (!silent) setError(null);
+    const result = (await window.muxi.candidates.review({ candidateId, decision })) as IpcResult;
+    if (!result.ok) {
+      setError(result.error || "操作失败");
+      return false;
+    }
+    return true;
+  };
+
+  const reviewOne = async (candidateId: string, decision: string) => {
+    const ok = await handleReview(candidateId, decision);
+    if (ok) {
+      setNotice(
+        decision === "approved" ? "候选已保留，可进入组合编排。"
+          : decision === "rejected" ? "候选已驳回。"
+          : "候选已标记为稍后处理。"
+      );
+      await load();
+    }
+  };
+
+  const reviewBulk = async (decision: "approved" | "rejected" | "pending") => {
+    if (bulkIds.size === 0) return;
+    setBusy(true);
+    let failed = 0;
+    for (const id of bulkIds) {
+      const ok = await handleReview(id, decision, true);
+      if (!ok) failed += 1;
+    }
+    setBusy(false);
+    setNotice(failed > 0 ? `批量操作完成，${failed} 条失败。` : `已批量处理 ${bulkIds.size} 条候选。`);
+    setBulkIds(new Set());
+    await load();
   };
 
   const handleDelete = async (candidateId: string) => {
     if (!window.confirm("确定删除该候选吗？")) return;
-    const res = (await window.muxi.candidates.delete({ clipId: candidateId })) as IpcResult;
-    if (!res.ok) setError(res.error || "删除失败");
-    load();
+    const result = (await window.muxi.candidates.delete({ clipId: candidateId })) as IpcResult;
+    if (!result.ok) setError(result.error || "删除失败");
+    await load();
   };
 
   const handleSaveRange = async () => {
-    if (!editing) return;
-    setError(null);
+    if (!selected) return;
     const startMs = Math.round(Number(startSec) * 1000);
     const endMs = Math.round(Number(endSec) * 1000);
-    const res = (await window.muxi.candidates.updateRange({ clipId: editing.id, startMs, endMs })) as IpcResult;
-    if (res.ok) { setEditing(null); load(); } else setError(res.error || "更新失败");
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+      setError("出点必须大于入点");
+      return;
+    }
+    const result = (await window.muxi.candidates.updateRange({ clipId: selected.id, startMs, endMs })) as IpcResult;
+    if (result.ok) {
+      setEditing(false);
+      setNotice("候选时间范围已更新。");
+      await load();
+    } else {
+      setError(result.error || "更新失败");
+    }
   };
 
   const handleConfirmEvidence = async (candidateId: string) => {
     if (!window.confirm("确认已人工核对该候选的时间码与内容？确认后可进入自动批量生产。")) return;
-    setError(null);
-    const res = (await window.muxi.candidates.confirmEvidence({
+    const result = (await window.muxi.candidates.confirmEvidence({
       candidateId,
       note: "人工核实：已确认时间码与内容",
     })) as IpcResult;
-    if (!res.ok) setError(res.error || "操作失败");
-    load();
+    if (!result.ok) setError(result.error || "操作失败");
+    else setNotice("已记录人工核实。底层证据仍保持原样。");
+    await load();
   };
 
-  const filtered = filter === "all" ? candidates : candidates.filter((c) => c.review_status === filter);
-  const approvedCount = candidates.filter((c) => c.review_status === "approved").length;
+  const toggleBulk = (id: string) => {
+    setBulkIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllFiltered = () => {
+    if (filtered.every((candidate) => bulkIds.has(candidate.id))) {
+      setBulkIds(new Set());
+    } else {
+      setBulkIds(new Set(filtered.map((candidate) => candidate.id)));
+    }
+  };
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-bold">高光审核</h1>
-        <div className="flex gap-2 text-xs">
-          {["all", "pending", "approved", "rejected"].map((f) => (
-            <button key={f} className="px-3 py-1.5 rounded" onClick={() => setFilter(f)}
-              style={{
-                background: filter === f ? "var(--color-primary-strong)" : "var(--color-surface-raised)",
-                color: filter === f ? "white" : "var(--color-text-muted)",
-              }}>
-              {f === "all" ? `全部 ${candidates.length}` : f === "pending" ? `待审 ${candidates.filter((c) => c.review_status === "pending").length}` : f === "approved" ? `通过 ${approvedCount}` : `驳回 ${candidates.filter((c) => c.review_status === "rejected").length}`}
+    <div className="mui-page mui-page-tight">
+      <PageHeader
+        eyebrow="人工审核"
+        icon={Star}
+        title="高光审核"
+        subtitle="逐条确认 AI 识别出的高光片段。模型推断必须与真实场景/对白证据分开看待。"
+        actions={(
+          <>
+            <button className="mui-btn" onClick={() => void load()}>
+              <RefreshCw size={13} /> 刷新结果
             </button>
-          ))}
-        </div>
+            <button
+              className="mui-btn mui-btn-primary"
+              disabled={stats.approved === 0}
+              onClick={() => navigate(`/project/${projectId}/composition`)}
+            >
+              确认审核并进入组合编排 <ChevronRight size={13} />
+            </button>
+          </>
+        )}
+      />
+
+      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {notice && <NoticeBanner>{notice}</NoticeBanner>}
+
+      <div className="grid grid-cols-2 xl:grid-cols-5 gap-2.5 mb-3">
+        <StatCard label="全部候选" value={stats.total} icon={Star} tone="neutral" />
+        <StatCard label="待审核" value={stats.pending} icon={Clock} tone="warning" />
+        <StatCard label="已保留" value={stats.approved} icon={ThumbsUp} tone="mint" />
+        <StatCard label="已驳回" value={stats.rejected} icon={ThumbsDown} tone="danger" />
+        <StatCard label="有真实证据" value={stats.evidenced} icon={ShieldCheck} tone="primary" />
       </div>
 
-      {error && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>{error}</div>}
-
-      {editing && (
-        <div className="mb-6 p-4 rounded-lg space-y-3" style={{ background: "var(--color-surface-raised)" }}>
-          <div className="text-sm font-medium">修改时间范围</div>
-          <div className="flex gap-3">
-            <div className="flex-1">
-              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>起始（秒）</label>
-              <input type="number" min="0" step="0.1" className="w-full px-3 py-2 rounded text-sm"
-                style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                value={startSec} onChange={(e) => setStartSec(e.target.value)} />
-            </div>
-            <div className="flex-1">
-              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>结束（秒）</label>
-              <input type="number" min="0" step="0.1" className="w-full px-3 py-2 rounded text-sm"
-                style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                value={endSec} onChange={(e) => setEndSec(e.target.value)} />
-            </div>
-          </div>
-          <div className="flex gap-2 justify-end">
-            <button className="px-4 py-2 rounded text-sm" style={{ color: "var(--color-text-muted)" }} onClick={() => setEditing(null)}>取消</button>
-            <button className="px-4 py-2 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }} onClick={handleSaveRange}>保存</button>
-          </div>
-        </div>
-      )}
-
-      {filtered.length === 0 ? (
-        <div className="text-center py-16" style={{ color: "var(--color-text-muted)" }}>
-          <p className="mb-2">{filter === "all" ? "暂无候选" : "该状态下没有候选"}</p>
-          <p className="text-sm">先在「AI 识别」生成候选，或在「剪辑片段」手工创建。</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((c) => {
-            const review = reviewConfig[c.review_status] || reviewConfig.pending;
-            const evidenceState = evidenceConfig[c.evidence_status] || evidenceConfig.inferred;
-            const risks = JSON.parse(c.risk_flags || "[]") as string[];
-            const evidence = c.evidence || [];
-            return (
-              <div key={c.id} className="px-4 py-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
-                <div className="flex items-start justify-between mb-2">
-                  <div>
-                    <span className="text-sm font-medium">{msToTimecode(c.start_ms)} → {msToTimecode(c.end_ms)}</span>
-                    <span className="text-xs ml-2" style={{ color: "var(--color-text-muted)" }}>
-                      {((c.end_ms - c.start_ms) / 1000).toFixed(1)}s · {c.source === "ai" ? "AI" : "手工"} · 置信度 {c.confidence}
-                    </span>
-                    <span className="text-xs ml-2 px-1.5 py-0.5 rounded" style={{ color: evidenceState.color, border: `1px solid ${evidenceState.color}` }}>
-                      {evidenceState.label}{evidence.length > 0 ? ` · ${evidence.length}` : ""}
-                    </span>
-                  </div>
-                  <span className="text-xs px-2 py-0.5 rounded" style={{ color: review.color, border: `1px solid ${review.color}` }}>{review.label}</span>
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_332px] gap-3 items-start">
+        <div className="space-y-3 min-w-0">
+          <Panel>
+            <PanelHead
+              title={selected ? `当前片段 · ${fileNameOf(selectedAsset?.source_path)}` : "当前片段"}
+              icon={Play}
+              meta={selected ? `${confidenceLabel(selected.confidence)}置信度` : undefined}
+              actions={selected && (
+                <div className="flex items-center gap-1">
+                  <Chip tone={reviewConfig[selected.review_status]?.tone || "warning"}>
+                    {reviewConfig[selected.review_status]?.label || selected.review_status}
+                  </Chip>
+                  <Chip tone={evidenceConfig[selected.evidence_status]?.tone || "warning"}>
+                    {evidenceConfig[selected.evidence_status]?.label || selected.evidence_status}
+                  </Chip>
                 </div>
-                <div className="text-sm mb-2">{c.reason}</div>
-                {risks.length > 0 && (
-                  <div className="text-xs mb-2" style={{ color: "var(--color-warning)" }}>风险: {risks.join(", ")}</div>
-                )}
-                {evidence.length > 0 && (
-                  <div className="mb-2">
-                    <button className="text-xs px-2 py-1 rounded" style={{ color: "var(--color-text-muted)", border: "1px solid var(--color-border)" }}
-                      onClick={() => setExpandedId(expandedId === c.id ? null : c.id)}>
-                      {expandedId === c.id ? "收起证据" : `查看证据 ${evidence.length} 条`}
+              )}
+            />
+            <div className="p-2.5">
+              {selected && selectedAsset ? (
+                <ClipPlayer
+                  assetId={selected.asset_id}
+                  startMs={selected.start_ms}
+                  endMs={selected.end_ms}
+                  poster={selectedAsset.thumbnail_path ? `muxi-media://thumbnail/${selected.asset_id}` : undefined}
+                  onTime={setCurrentMs}
+                />
+              ) : (
+                <EmptyState icon={Play} title="选择一个候选片段" hint="点击下方候选列表，预览会定位到真实起止时间。" />
+              )}
+
+              {selected && selectedAsset && (
+                <div className="mt-2">
+                  <div className="flex items-center justify-between text-[9.5px] mb-1" style={{ color: "var(--color-text-dim)" }}>
+                    <span>{timecode(currentMs)}</span>
+                    <span>{fileNameOf(selectedAsset.source_path)} · {timecode(selectedAsset.duration_ms)}</span>
+                  </div>
+                  <div className="relative h-[44px] rounded-lg overflow-hidden"
+                    style={{ background: "rgba(8,8,24,0.72)", border: "1px solid rgba(55,49,95,0.65)" }}>
+                    {activeAssetCandidates.map((candidate) => {
+                      const left = (candidate.start_ms / activeDuration) * 100;
+                      const width = Math.max(2.2, ((candidate.end_ms - candidate.start_ms) / activeDuration) * 100);
+                      const active = candidate.id === selectedId;
+                      return (
+                        <button
+                          key={candidate.id}
+                          className="absolute top-1.5 bottom-1.5 rounded-md overflow-hidden text-left"
+                          style={{
+                            left: `${left}%`,
+                            width: `${Math.min(100 - left, width)}%`,
+                            border: `1px solid ${active ? "var(--color-primary)" : "rgba(120,105,190,0.45)"}`,
+                            background: active ? "rgba(163,91,255,0.35)" : "rgba(120,105,190,0.18)",
+                            boxShadow: active ? "0 0 14px rgba(163,91,255,0.25)" : undefined,
+                          }}
+                          title={`${timecode(candidate.start_ms)} → ${timecode(candidate.end_ms)}`}
+                          onClick={() => setSelectedId(candidate.id)}
+                        >
+                          <span className="absolute inset-0 flex items-center px-1 text-[8.5px] truncate" style={{ color: "#e9e1ff" }}>
+                            {timecode(candidate.start_ms)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <span
+                      className="mui-playhead"
+                      style={{ left: `${Math.min(99.5, Math.max(0, (currentMs / activeDuration) * 100))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </Panel>
+
+          <Panel>
+            <PanelHead
+              title="候选片段列表"
+              icon={Star}
+              meta={`共 ${filtered.length} 个`}
+              actions={(
+                <div className="flex items-center gap-1">
+                  {[
+                    ["all", "全部"],
+                    ["pending", "待审"],
+                    ["approved", "已保留"],
+                    ["rejected", "已驳回"],
+                  ].map(([value, label]) => (
+                    <button
+                      key={value}
+                      className={cx("mui-tab", filter === value && "is-active")}
+                      onClick={() => setFilter(value)}
+                    >
+                      {label}
                     </button>
-                    {expandedId === c.id && (
-                      <div className="mt-2 grid grid-cols-2 gap-2">
-                        {evidence.map((item) => (
-                          <div key={item.id} className="flex gap-2 p-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
-                            <img
-                              src={`muxi-media://evidence/${item.id}`}
-                              alt={item.text}
-                              className="rounded object-cover"
-                              style={{ width: 96, height: 54, background: "var(--color-bg)" }}
-                              onError={(event) => { (event.currentTarget as HTMLImageElement).style.display = "none"; }}
-                            />
-                            <div className="text-xs">
-                              <div>{item.text}</div>
-                              <div style={{ color: "var(--color-text-muted)" }}>{msToTimecode(item.start_ms)} → {msToTimecode(item.end_ms)}</div>
-                            </div>
+                  ))}
+                </div>
+              )}
+            />
+            {filtered.length === 0 ? (
+              <div className="p-3">
+                <EmptyState
+                  icon={Star}
+                  title={candidates.length === 0 ? "暂无候选" : "该状态下没有候选"}
+                  hint={candidates.length === 0 ? "先在 AI 识别生成候选，或在剪辑片段手工创建。" : "切换筛选条件查看其他候选。"}
+                />
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 px-3 py-2 border-b text-[10px]"
+                  style={{ borderColor: "rgba(55,49,95,0.55)", color: "var(--color-text-muted)" }}>
+                  <input
+                    type="checkbox"
+                    checked={filtered.every((candidate) => bulkIds.has(candidate.id))}
+                    onChange={toggleAllFiltered}
+                  />
+                  <span>全选（{bulkIds.size}/{filtered.length}）</span>
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <button className="mui-btn !px-2 !py-1 !text-[10px]" onClick={() => reviewBulk("approved")} disabled={bulkIds.size === 0 || busy}>
+                      <Check size={11} /> 批量保留
+                    </button>
+                    <button className="mui-btn mui-btn-danger !px-2 !py-1 !text-[10px]" onClick={() => reviewBulk("rejected")} disabled={bulkIds.size === 0 || busy}>
+                      <X size={11} /> 批量驳回
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-[320px] overflow-auto mui-scroll">
+                  {filtered.map((candidate) => {
+                    const asset = assets[candidate.asset_id];
+                    const review = reviewConfig[candidate.review_status] || reviewConfig.pending;
+                    const evidence = evidenceConfig[candidate.evidence_status] || evidenceConfig.inferred;
+                    const risks = safeJson<string[]>(candidate.risk_flags, []);
+                    const active = candidate.id === selectedId;
+                    return (
+                      <div
+                        key={candidate.id}
+                        className="flex items-center gap-2.5 px-3 py-2 border-b cursor-pointer"
+                        style={{
+                          borderColor: "rgba(55,49,95,0.45)",
+                          background: active ? "rgba(163,91,255,0.1)" : "transparent",
+                        }}
+                        onClick={() => setSelectedId(candidate.id)}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={bulkIds.has(candidate.id)}
+                          onChange={() => toggleBulk(candidate.id)}
+                          onClick={(event) => event.stopPropagation()}
+                          aria-label={`选择候选 ${timecode(candidate.start_ms)}`}
+                        />
+                        <span className="w-[72px] h-[40px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
+                          {asset?.thumbnail_path
+                            ? <img src={`muxi-media://thumbnail/${asset.id}`} alt="" className="w-full h-full object-cover" />
+                            : <Film size={14} className="m-auto" style={{ color: "var(--color-text-dim)" }} />}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10.5px] font-semibold">{timecode(candidate.start_ms)} → {timecode(candidate.end_ms)}</span>
+                            <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
+                              {((candidate.end_ms - candidate.start_ms) / 1000).toFixed(1)}s · {confidenceLabel(candidate.confidence)}
+                            </span>
+                            <Chip tone={evidence.tone}>{evidence.label}</Chip>
+                            {risks.length > 0 && <Chip tone="warning">{risks.length} 风险</Chip>}
                           </div>
-                        ))}
+                          <div className="text-[10px] truncate mt-0.5" style={{ color: "var(--color-text-muted)" }} title={candidate.reason}>
+                            {candidate.reason || "无推荐说明"}
+                          </div>
+                        </div>
+                        <Chip tone={review.tone}>{review.label}</Chip>
+                        <button
+                          className="mui-icon-btn !w-7 !h-7"
+                          title="保留片段"
+                          style={{ color: "var(--color-mint)" }}
+                          onClick={(event) => { event.stopPropagation(); void reviewOne(candidate.id, "approved"); }}
+                        >
+                          <Check size={13} />
+                        </button>
+                        <button
+                          className="mui-icon-btn !w-7 !h-7"
+                          title="驳回片段"
+                          style={{ color: "var(--color-error)" }}
+                          onClick={(event) => { event.stopPropagation(); void reviewOne(candidate.id, "rejected"); }}
+                        >
+                          <X size={13} />
+                        </button>
                       </div>
-                    )}
-                  </div>
-                )}
-                {c.evidence_status === "inferred" && (
-                  <div className="text-xs mb-2" style={{ color: "var(--color-warning)" }}>
-                    无自动场景证据：该候选不会进入批量自动渲染，需人工核实或重新分析。
-                  </div>
-                )}
-                <div className="flex gap-2">
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-primary)", border: "1px solid var(--color-primary)" }}
-                    onClick={() => setPreviewCandidate(c)}>
-                    <Play size={12} /> 预览
-                  </button>
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
-                    onClick={() => handleReview(c.id, "approved")} disabled={c.review_status === "approved"}>
-                    <Check size={12} /> 通过
-                  </button>
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-error)", border: "1px solid var(--color-error)" }}
-                    onClick={() => handleReview(c.id, "rejected")} disabled={c.review_status === "rejected"}>
-                    <X size={12} /> 驳回
-                  </button>
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}
-                    onClick={() => handleReview(c.id, "pending")} disabled={c.review_status === "pending"}>
-                    <Clock size={12} /> 稍后
-                  </button>
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-text-muted)", border: "1px solid var(--color-border)" }}
-                    onClick={() => { setEditing(c); setStartSec((c.start_ms / 1000).toString()); setEndSec((c.end_ms / 1000).toString()); }}>
-                    <Pencil size={12} /> 修改时间
-                  </button>
-                  {c.evidence_status === "inferred" && (
-                    <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
-                      onClick={() => handleConfirmEvidence(c.id)}>
-                      <ShieldCheck size={12} /> 人工核实
-                    </button>
-                  )}
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-text-muted)", border: "1px solid var(--color-border)" }}
-                    onClick={() => handleDelete(c.id)}>
-                    <Trash2 size={12} />
-                  </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </Panel>
+        </div>
+
+        <Panel className="xl:sticky xl:top-3">
+          <PanelHead
+            title="片段详情"
+            icon={Star}
+            meta={selected ? `候选 ${selected.id.slice(0, 6)}` : undefined}
+          />
+          {!selected ? (
+            <div className="p-3">
+              <EmptyState icon={Star} title="选择一个候选" hint="右侧会显示时间范围、证据、推荐理由与风险。" />
+            </div>
+          ) : (
+            <div className="p-3 space-y-3">
+              <div className="relative aspect-video rounded-lg overflow-hidden"
+                style={{ background: "var(--color-surface-raised)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                {selectedAsset?.thumbnail_path
+                  ? <img src={`muxi-media://thumbnail/${selected.asset_id}`} alt="" className="w-full h-full object-cover" />
+                  : <Film size={22} className="absolute inset-0 m-auto" style={{ color: "var(--color-text-dim)" }} />}
+                <div className="absolute inset-x-0 bottom-0 p-2 flex items-end justify-between"
+                  style={{ background: "linear-gradient(0deg,rgba(5,5,16,0.9),transparent)" }}>
+                  <span className="text-[10px] font-semibold">{fileNameOf(selectedAsset?.source_path)}</span>
+                  <Chip tone={reviewConfig[selected.review_status]?.tone || "warning"}>
+                    {reviewConfig[selected.review_status]?.label}
+                  </Chip>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
 
-      {previewCandidate && (
-        <VideoPreviewModal
-          assetId={previewCandidate.asset_id}
-          title={`候选片段 · ${previewCandidate.source === "ai" ? "AI" : "手工"} · 置信度 ${previewCandidate.confidence}`}
-          startMs={previewCandidate.start_ms}
-          endMs={previewCandidate.end_ms}
-          onClose={() => setPreviewCandidate(null)}
-        />
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[10.5px]">
+                {[
+                  ["时间范围", `${timecode(selected.start_ms)} – ${timecode(selected.end_ms)}`],
+                  ["时长", `${((selected.end_ms - selected.start_ms) / 1000).toFixed(1)}s`],
+                  ["来源", selected.source === "ai" ? "AI 识别" : "手工创建"],
+                  ["置信度", confidenceLabel(selected.confidence)],
+                  ["证据状态", evidenceConfig[selected.evidence_status]?.label || selected.evidence_status],
+                  ["证据条数", String(selected.evidence?.length || 0)],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <div style={{ color: "var(--color-text-dim)" }}>{label}</div>
+                    <div className="mt-0.5" style={{ color: "var(--color-text)" }}>{value}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <div className="mui-eyebrow mb-1">推荐理由</div>
+                <div className="text-[10.5px] leading-relaxed rounded-lg px-2.5 py-2"
+                  style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.55)", color: "var(--color-text-muted)" }}>
+                  {selected.reason || "没有记录推荐理由。"}
+                </div>
+              </div>
+
+              {safeJson<string[]>(selected.risk_flags, []).length > 0 && (
+                <div className="rounded-lg px-2.5 py-2 text-[10px]"
+                  style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
+                  <div className="flex items-center gap-1 font-medium mb-1"><AlertTriangle size={11} /> 风险提示</div>
+                  {safeJson<string[]>(selected.risk_flags, []).map((risk) => <div key={risk}>· {risk}</div>)}
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <div className="mui-eyebrow">证据</div>
+                  {selected.evidence_status === "inferred" && (
+                    <button className="text-[9.5px]" style={{ color: "var(--color-mint)" }}
+                      onClick={() => handleConfirmEvidence(selected.id)}>
+                      <ShieldCheck size={10} className="inline mr-0.5" /> 人工核实
+                    </button>
+                  )}
+                </div>
+                {selected.evidence?.length ? (
+                  <div className="space-y-1.5 max-h-[190px] overflow-auto mui-scroll">
+                    {selected.evidence.map((item) => (
+                      <div key={item.id} className="flex gap-2 p-1.5 rounded-lg"
+                        style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.5)" }}>
+                        <img
+                          src={`muxi-media://evidence/${item.id}`}
+                          alt=""
+                          className="w-[64px] h-[36px] rounded-md object-cover flex-shrink-0"
+                          style={{ background: "var(--color-surface-raised)" }}
+                          onError={(event) => { (event.currentTarget as HTMLImageElement).style.visibility = "hidden"; }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[9.5px] leading-relaxed line-clamp-2">{item.text || item.kind}</div>
+                          <div className="text-[8.5px] mt-0.5" style={{ color: "var(--color-text-dim)" }}>
+                            {item.kind} · {timecode(item.start_ms)} → {timecode(item.end_ms)}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[10px] rounded-lg px-2.5 py-2"
+                    style={{ background: "rgba(243,183,94,0.07)", border: "1px solid rgba(243,183,94,0.24)", color: "#e8c78f" }}>
+                    没有自动证据。该候选不会进入批量自动渲染，需人工核实或重新分析。
+                  </div>
+                )}
+              </div>
+
+              {!editing ? (
+                <button className="mui-btn w-full !py-1.5 !text-[10.5px]" onClick={() => {
+                  setEditing(true);
+                  setStartSec((selected.start_ms / 1000).toString());
+                  setEndSec((selected.end_ms / 1000).toString());
+                }}>
+                  <Pencil size={12} /> 修改入点 / 出点
+                </button>
+              ) : (
+                <div className="rounded-lg p-2.5 space-y-2"
+                  style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(163,91,255,0.26)" }}>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="mui-label">入点（秒）</label>
+                      <input className="mui-input !py-1 !text-[11px]" type="number" step="0.1" value={startSec} onChange={(event) => setStartSec(event.target.value)} />
+                    </div>
+                    <div>
+                      <label className="mui-label">出点（秒）</label>
+                      <input className="mui-input !py-1 !text-[11px]" type="number" step="0.1" value={endSec} onChange={(event) => setEndSec(event.target.value)} />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-1.5">
+                    <button className="mui-btn !px-2 !py-1 !text-[10px]" onClick={() => setEditing(false)}>取消</button>
+                    <button className="mui-btn mui-btn-primary !px-2.5 !py-1 !text-[10px]" onClick={handleSaveRange}>保存区间</button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <button className="mui-btn !px-2 !py-1.5 !text-[10.5px]" style={{ color: "var(--color-mint)" }}
+                  onClick={() => reviewOne(selected.id, "approved")} disabled={selected.review_status === "approved"}>
+                  <Check size={12} /> 保留
+                </button>
+                <button className="mui-btn !px-2 !py-1.5 !text-[10.5px]" style={{ color: "var(--color-error)" }}
+                  onClick={() => reviewOne(selected.id, "rejected")} disabled={selected.review_status === "rejected"}>
+                  <X size={12} /> 驳回
+                </button>
+                <button className="mui-btn !px-2 !py-1.5 !text-[10.5px]" style={{ color: "var(--color-warning)" }}
+                  onClick={() => reviewOne(selected.id, "pending")} disabled={selected.review_status === "pending"}>
+                  <Clock size={12} /> 稍后
+                </button>
+              </div>
+              <button className="mui-btn mui-btn-danger w-full !py-1.5 !text-[10.5px]" onClick={() => handleDelete(selected.id)}>
+                <Trash2 size={12} /> 删除候选
+              </button>
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      {busy && (
+        <div className="fixed bottom-10 right-5 z-30 flex items-center gap-2 px-3 py-2 rounded-lg"
+          style={{ background: "rgba(22,20,53,0.96)", border: "1px solid rgba(163,91,255,0.4)" }}>
+          <Loader2 size={13} className="animate-spin" style={{ color: "var(--color-primary)" }} />
+          <span className="text-[10.5px]">正在处理批量审核…</span>
+        </div>
       )}
     </div>
   );

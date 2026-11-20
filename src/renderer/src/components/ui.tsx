@@ -1,0 +1,348 @@
+import type { CSSProperties, ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
+import { AlertTriangle, Inbox } from "lucide-react";
+
+export function cx(...values: Array<string | false | null | undefined>): string {
+  return values.filter(Boolean).join(" ");
+}
+
+export function timecode(ms: number | null | undefined, withMillis = false): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
+  const total = Math.max(0, ms / 1000);
+  const minutes = Math.floor(total / 60);
+  const seconds = Math.floor(total % 60);
+  const base = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  if (!withMillis) return base;
+  return `${base}.${String(Math.floor((total % 1) * 10))}`;
+}
+
+export function shortTimecode(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
+  const total = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+export function fileNameOf(filePath: string | null | undefined): string {
+  if (!filePath) return "—";
+  return filePath.split(/[\\/]/).pop() || filePath;
+}
+
+export function PageHeader({
+  icon: Icon,
+  eyebrow,
+  title,
+  subtitle,
+  actions,
+}: {
+  icon: LucideIcon;
+  eyebrow?: string;
+  title: string;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <header className="mui-page-head">
+      <div className="min-w-0">
+        {eyebrow && <div className="mui-eyebrow mb-1.5">{eyebrow}</div>}
+        <div className="mui-page-title">
+          <Icon size={22} strokeWidth={1.8} />
+          <h1>{title}</h1>
+        </div>
+        {subtitle && <div className="mui-page-subtitle">{subtitle}</div>}
+      </div>
+      {actions && <div className="mui-page-actions">{actions}</div>}
+    </header>
+  );
+}
+
+export function Panel({
+  children,
+  className,
+  style,
+  padded = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+  padded?: boolean;
+}) {
+  return (
+    <section className={cx("mui-card", padded && "mui-card-body", className)} style={style}>
+      {children}
+    </section>
+  );
+}
+
+export function PanelHead({
+  title,
+  icon: Icon,
+  meta,
+  actions,
+}: {
+  title: ReactNode;
+  icon?: LucideIcon;
+  meta?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="mui-card-head">
+      <div className="flex items-center gap-2 min-w-0">
+        {Icon && <Icon size={13} style={{ color: "var(--color-primary)" }} />}
+        <span className="truncate">{title}</span>
+        {meta && <span className="text-[10px] font-normal" style={{ color: "var(--color-text-dim)" }}>{meta}</span>}
+      </div>
+      {actions && <div className="flex items-center gap-1.5">{actions}</div>}
+    </div>
+  );
+}
+
+export function StatCard({
+  label,
+  value,
+  note,
+  icon: Icon,
+  tone = "primary",
+}: {
+  label: string;
+  value: ReactNode;
+  note?: ReactNode;
+  icon?: LucideIcon;
+  tone?: "primary" | "mint" | "warning" | "danger" | "neutral";
+}) {
+  const color =
+    tone === "mint" ? "var(--color-mint)" :
+    tone === "warning" ? "var(--color-warning)" :
+    tone === "danger" ? "var(--color-error)" :
+    tone === "neutral" ? "var(--color-text-muted)" :
+    "var(--color-primary)";
+  return (
+    <div className="mui-stat">
+      <div className="mui-stat-label">
+        {Icon && <Icon size={12} style={{ color }} />}
+        {label}
+      </div>
+      <div className="mui-stat-value" style={{ color: tone === "neutral" ? "var(--color-text)" : color }}>{value}</div>
+      {note && <div className="mui-stat-note">{note}</div>}
+    </div>
+  );
+}
+
+export function Chip({
+  children,
+  tone = "neutral",
+  className,
+  title,
+}: {
+  children: ReactNode;
+  tone?: "neutral" | "primary" | "mint" | "warning" | "danger";
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <span
+      className={cx("mui-chip", tone !== "neutral" && `mui-chip-${tone}`, className)}
+      title={title}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function ProgressBar({
+  value,
+  tone = "primary",
+  className,
+}: {
+  value: number;
+  tone?: "primary" | "mint" | "warning" | "danger";
+  className?: string;
+}) {
+  const background =
+    tone === "mint" ? "linear-gradient(90deg,#149e7b,#27d7aa)" :
+    tone === "warning" ? "linear-gradient(90deg,#b77627,#f3b75e)" :
+    tone === "danger" ? "linear-gradient(90deg,#b33250,#f16a86)" :
+    undefined;
+  return (
+    <div className={cx("mui-progress", className)}>
+      <span style={{ width: `${Math.max(0, Math.min(100, value))}%`, background }} />
+    </div>
+  );
+}
+
+export function EmptyState({
+  title,
+  hint,
+  icon: Icon = Inbox,
+  action,
+}: {
+  title: ReactNode;
+  hint?: ReactNode;
+  icon?: LucideIcon;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="mui-empty">
+      <Icon size={26} strokeWidth={1.5} style={{ opacity: 0.55 }} />
+      <div className="text-[12px] font-medium" style={{ color: "var(--color-text)" }}>{title}</div>
+      {hint && <div className="text-[11px] max-w-[320px]">{hint}</div>}
+      {action && <div className="mt-2">{action}</div>}
+    </div>
+  );
+}
+
+export function Field({
+  label,
+  hint,
+  children,
+  className,
+}: {
+  label: ReactNode;
+  hint?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <label className="mui-label-strong">{label}</label>
+      {children}
+      {hint && <div className="mui-hint mt-1">{hint}</div>}
+    </div>
+  );
+}
+
+export function InlineNote({
+  children,
+  tone = "neutral",
+  icon: Icon,
+}: {
+  children: ReactNode;
+  tone?: "neutral" | "primary" | "mint" | "warning" | "danger";
+  icon?: LucideIcon;
+}) {
+  const color =
+    tone === "mint" ? "var(--color-mint)" :
+    tone === "warning" ? "var(--color-warning)" :
+    tone === "danger" ? "var(--color-error)" :
+    tone === "primary" ? "var(--color-primary-soft)" :
+    "var(--color-text-muted)";
+  const border =
+    tone === "mint" ? "rgba(39,215,170,0.26)" :
+    tone === "warning" ? "rgba(243,183,94,0.26)" :
+    tone === "danger" ? "rgba(241,106,134,0.26)" :
+    tone === "primary" ? "rgba(163,91,255,0.28)" :
+    "rgba(55,49,95,0.7)";
+  return (
+    <div
+      className="flex items-start gap-2 rounded-lg px-3 py-2.5 text-[11px] leading-relaxed"
+      style={{ color, border: `1px solid ${border}`, background: "rgba(9, 9, 27, 0.42)" }}
+    >
+      {Icon && <Icon size={13} className="mt-0.5 flex-shrink-0" />}
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+export function ErrorBanner({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
+  return (
+    <div
+      className="flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4"
+      style={{ background: "rgba(241,106,134,0.12)", border: "1px solid rgba(241,106,134,0.36)", color: "#ffd6df" }}
+    >
+      <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
+      <div className="flex-1 min-w-0">{children}</div>
+      {onClose && <button onClick={onClose} className="mui-icon-btn !w-5 !h-5 text-[10px]">✕</button>}
+    </div>
+  );
+}
+
+export function NoticeBanner({ children, tone = "mint" }: { children: ReactNode; tone?: "mint" | "warning" }) {
+  return (
+    <div
+      className="rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4 break-words"
+      style={{
+        background: tone === "warning" ? "rgba(243,183,94,0.10)" : "rgba(39,215,170,0.09)",
+        border: `1px solid ${tone === "warning" ? "rgba(243,183,94,0.3)" : "rgba(39,215,170,0.3)"}`,
+        color: tone === "warning" ? "#f7cf96" : "#8ff0d6",
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: Array<{ value: T; label: ReactNode; title?: string }>;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="mui-seg-switch">
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          title={option.title}
+          className={option.value === value ? "is-active" : undefined}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  hint,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: ReactNode;
+  hint?: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={cx("flex items-start gap-2.5 cursor-pointer", disabled && "opacity-45 cursor-not-allowed")}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className="relative flex-shrink-0 rounded-full transition-colors"
+        style={{
+          width: 30,
+          height: 17,
+          marginTop: 1,
+          background: checked ? "linear-gradient(90deg,#7d3ff0,#b876ff)" : "rgba(55,49,95,0.85)",
+          boxShadow: checked ? "0 0 12px rgba(163,91,255,0.4)" : undefined,
+        }}
+      >
+        <span
+          className="absolute rounded-full bg-white transition-all"
+          style={{ width: 13, height: 13, top: 2, left: checked ? 15 : 2 }}
+        />
+      </button>
+      <span className="min-w-0">
+        <span className="block text-[11.5px]" style={{ color: "var(--color-text)" }}>{label}</span>
+        {hint && <span className="mui-hint block mt-0.5">{hint}</span>}
+      </span>
+    </label>
+  );
+}

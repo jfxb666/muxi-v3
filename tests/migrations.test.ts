@@ -26,7 +26,38 @@ describe("migrations", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(8);
+    expect(count.c).toBe(10);
+  });
+
+  it("adds scan, provider model and export records schema", () => {
+    runMigrations(db);
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[];
+    const names = tables.map((t) => t.name);
+    expect(names).toContain("project_scan_runs");
+    expect(names).toContain("provider_models");
+    expect(names).toContain("provider_tests");
+    expect(names).toContain("export_records");
+    const assetColumns = db.prepare("PRAGMA table_info(assets)").all() as { name: string }[];
+    expect(assetColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      "source_mtime_ms", "thumbnail_path", "last_scanned_at", "scan_run_id",
+    ]));
+  });
+
+  it("adds nullable, bounded API budget to batches", () => {
+    runMigrations(db);
+    const batchColumns = db.prepare("PRAGMA table_info(batches)").all() as { name: string }[];
+    expect(batchColumns.map((column) => column.name)).toContain("api_budget_usd");
+    db.prepare("INSERT INTO projects (id, name, root_path) VALUES ('p1', 'test', 'C:\\tmp')").run();
+    expect(() =>
+      db.prepare(
+        "INSERT INTO batches (id, project_id, name, target_count, api_budget_usd) VALUES ('b1', 'p1', 'ok', 1, NULL)"
+      ).run()
+    ).not.toThrow();
+    expect(() =>
+      db.prepare(
+        "INSERT INTO batches (id, project_id, name, target_count, api_budget_usd) VALUES ('b2', 'p1', 'too-high', 1, 10001)"
+      ).run()
+    ).toThrow();
   });
 
   it("enforces clip time constraints", () => {
