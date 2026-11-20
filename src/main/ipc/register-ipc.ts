@@ -1,6 +1,6 @@
 import { app, ipcMain, dialog, shell, BrowserWindow, type IpcMainInvokeEvent } from "electron";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { assertTrustedIpcSender } from "./trusted-sender";
 import * as projectService from "../services/project-service";
 import * as assetService from "../services/asset-service";
 import * as clipService from "../services/clip-service";
@@ -44,31 +44,6 @@ function validate<T>(schema: { parse: (data: unknown) => T }, data: unknown): T 
 }
 
 type IpcHandler = (event: IpcMainInvokeEvent, ...args: any[]) => any;
-
-function assertTrustedIpcSender(event: IpcMainInvokeEvent): void {
-  const window = BrowserWindow.fromWebContents(event.sender);
-  if (!window || window.isDestroyed()) throw new Error("拒绝来自非应用窗口的 IPC 调用");
-  if (event.senderFrame !== event.sender.mainFrame) throw new Error("拒绝来自非主 Frame 的 IPC 调用");
-
-  try {
-    if (app.isPackaged) {
-      const actualPath = path.resolve(fileURLToPath(event.senderFrame.url));
-      const expectedPath = path.resolve(app.getAppPath(), "dist", "renderer", "index.html");
-      if (actualPath !== expectedPath) throw new Error("拒绝来自非应用页面的 IPC 调用");
-      return;
-    }
-    const configuredDevUrl = process.env.VITE_DEV_SERVER_URL;
-    if (!configuredDevUrl) throw new Error("开发环境未配置受信任的 Renderer URL");
-    const expected = new URL(configuredDevUrl);
-    const actual = new URL(event.senderFrame.url);
-    if (actual.origin !== expected.origin || actual.protocol !== expected.protocol) {
-      throw new Error("拒绝来自非受信任开发页面的 IPC 调用");
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("拒绝")) throw error;
-    throw new Error("拒绝来自非受信任页面的 IPC 调用");
-  }
-}
 
 function secureHandle(channel: string, handler: IpcHandler): void {
   ipcMain.handle(channel, (event, ...args) => {

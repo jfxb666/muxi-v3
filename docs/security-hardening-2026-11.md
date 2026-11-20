@@ -57,3 +57,10 @@ Then perform manual checks:
 - Public HTTPS provider works; localhost HTTP provider remains supported; private literal IPs and redirects are rejected.
 
 Do not merge this branch until the Agent reports actual command output and fixes any compile/test regressions. DNS-to-private-address protection remains an explicit open security item.
+
+## Follow-up (2026-11-21)
+
+This branch has a follow-up on `security/ipc-dns-followup-2026-11-21`.
+That branch fixes the unpackaged `file://` IPC regression, adds DNS resolution
+validation with pinned socket lookups, and records the executed verification in
+`docs/security-hardening-followup-2026-11-21.md`. The original PR remains unmerged.

@@ -84,5 +84,10 @@
       "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": false
     }
+  },
+  "allowScripts": {
+    "electron@35.7.5": true,
+    "electron-winstaller@5.4.0": true,
+    "esbuild@0.25.12": true
   }
 }
