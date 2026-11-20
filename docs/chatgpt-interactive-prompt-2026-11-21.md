@@ -12,9 +12,14 @@
 
 请先读取以下内容，再开始对话：
 
-1. `docs/chatgpt-development-handoff-2026-11-21.md`
-2. `docs/security-hardening-followup-2026-11-21.md`
-3. PR #2 的 diff：`https://github.com/jfxb666/muxi-v3/pull/2`
+1. 交接文档（PR #2 分支）：
+   `https://github.com/jfxb666/muxi-v3/blob/security/ipc-dns-followup-2026-11-21/docs/chatgpt-development-handoff-2026-11-21.md`
+2. 安全整改报告（PR #2 分支）：
+   `https://github.com/jfxb666/muxi-v3/blob/security/ipc-dns-followup-2026-11-21/docs/security-hardening-followup-2026-11-21.md`
+3. PR #2 的 diff：
+   `https://github.com/jfxb666/muxi-v3/pull/2`
+
+注意：这些文档目前不在 `main` 上。如果你只能读取默认分支，请显式打开上面的带分支 URL，或请用户授予 PR #2 分支的访问权限；不要因为默认分支没有文件就停止。
 
 分支说明：
 
