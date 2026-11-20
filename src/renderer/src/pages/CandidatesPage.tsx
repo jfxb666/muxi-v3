@@ -53,7 +53,7 @@ const evidenceConfig: Record<string, { label: string; tone: "mint" | "warning" |
   transcript_supported: { label: "对白证据", tone: "mint" },
   visual_supported: { label: "视觉证据", tone: "mint" },
   inferred: { label: "模型推断 · 待核实", tone: "warning" },
-  manual: { label: "手工创建", tone: "primary" },
+  manual: { label: "手工创建 · 无自动证据", tone: "primary" },
   human_verified: { label: "人工已核实", tone: "mint" },
 };
 
@@ -173,7 +173,7 @@ export function CandidatesPage() {
     pending: candidates.filter((candidate) => candidate.review_status === "pending").length,
     approved: candidates.filter((candidate) => candidate.review_status === "approved").length,
     rejected: candidates.filter((candidate) => candidate.review_status === "rejected").length,
-    evidenced: candidates.filter((candidate) => candidate.evidence_status !== "inferred").length,
+    evidenced: candidates.filter((candidate) => candidate.evidence.length > 0).length,
   }), [candidates]);
 
   useEffect(() => {
@@ -245,7 +245,7 @@ export function CandidatesPage() {
   };
 
   const handleConfirmEvidence = async (candidateId: string) => {
-    if (!window.confirm("确认已人工核对该候选的时间码与内容？确认后可进入自动批量生产。")) return;
+    if (!window.confirm("确认已人工核对该候选的时间码与内容？确认后仍需在高光审核中保留，才能进入组合。")) return;
     const result = (await window.muxi.candidates.confirmEvidence({
       candidateId,
       note: "人工核实：已确认时间码与内容",
@@ -303,7 +303,7 @@ export function CandidatesPage() {
         <StatCard label="待审核" value={stats.pending} icon={Clock} tone="warning" />
         <StatCard label="已保留" value={stats.approved} icon={ThumbsUp} tone="mint" />
         <StatCard label="已驳回" value={stats.rejected} icon={ThumbsDown} tone="danger" />
-        <StatCard label="有真实证据" value={stats.evidenced} icon={ShieldCheck} tone="primary" />
+        <StatCard label="有自动证据" value={stats.evidenced} icon={ShieldCheck} tone="primary" />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_332px] gap-3 items-start">
@@ -590,7 +590,11 @@ export function CandidatesPage() {
                 ) : (
                   <div className="text-[10px] rounded-lg px-2.5 py-2"
                     style={{ background: "rgba(243,183,94,0.07)", border: "1px solid rgba(243,183,94,0.24)", color: "#e8c78f" }}>
-                    没有自动证据。该候选不会进入批量自动渲染，需人工核实或重新分析。
+                    {selected.evidence_status === "human_verified"
+                      ? "没有自动证据；已记录人工核实，可进入组合，但不会被显示为场景证据。"
+                      : selected.evidence_status === "manual"
+                        ? "手工创建，没有自动场景证据；仍需人工保留审核后才能进入组合。"
+                        : "没有自动证据。未核实前不会进入组合或自动渲染；可人工核实或重新分析。"}
                   </div>
                 )}
               </div>

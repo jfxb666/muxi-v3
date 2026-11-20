@@ -114,9 +114,13 @@ describe("candidate evidence classification", () => {
 
 describe("render evidence gate", () => {
   it("allows verified, manual and human-verified candidates", () => {
-    expect(() => assertVariantEvidenceReady(["verified", "manual", "human_verified"])).not.toThrow();
+    expect(() => assertVariantEvidenceReady([
+      "verified", "manual", "human_verified", "scene_supported", "transcript_supported", "visual_supported",
+    ])).not.toThrow();
     expect(isAutoRenderEligible("verified")).toBe(true);
     expect(isAutoRenderEligible("human_verified")).toBe(true);
+    expect(isAutoRenderEligible("transcript_supported")).toBe(true);
+    expect(isAutoRenderEligible("visual_supported")).toBe(true);
   });
 
   it("blocks inferred candidates", () => {

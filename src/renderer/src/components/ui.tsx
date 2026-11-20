@@ -160,10 +160,12 @@ export function ProgressBar({
   value,
   tone = "primary",
   className,
+  indeterminate = false,
 }: {
   value: number;
   tone?: "primary" | "mint" | "warning" | "danger";
   className?: string;
+  indeterminate?: boolean;
 }) {
   const background =
     tone === "mint" ? "linear-gradient(90deg,#149e7b,#27d7aa)" :
@@ -171,8 +173,16 @@ export function ProgressBar({
     tone === "danger" ? "linear-gradient(90deg,#b33250,#f16a86)" :
     undefined;
   return (
-    <div className={cx("mui-progress", className)}>
-      <span style={{ width: `${Math.max(0, Math.min(100, value))}%`, background }} />
+    <div
+      className={cx("mui-progress", className)}
+      data-indeterminate={indeterminate ? "true" : undefined}
+      aria-busy={indeterminate || undefined}
+    >
+      <span
+        style={indeterminate
+          ? { background }
+          : { width: `${Math.max(0, Math.min(100, value))}%`, background }}
+      />
     </div>
   );
 }

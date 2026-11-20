@@ -30,12 +30,24 @@ function assertPlanInput(variantId: string, segments: PlanSegmentInput[]): void 
 
   for (const segment of segments) {
     const row = db.prepare(
-      "SELECT c.project_id, c.evidence_status, c.start_ms, c.end_ms, a.duration_ms FROM candidates c JOIN assets a ON a.id = c.asset_id WHERE c.id = ?"
+      "SELECT c.project_id, c.review_status, c.evidence_status, c.start_ms, c.end_ms, a.duration_ms FROM candidates c JOIN assets a ON a.id = c.asset_id WHERE c.id = ?"
     ).get(segment.candidateId) as
-      | { project_id: string; evidence_status: string; start_ms: number; end_ms: number; duration_ms: number | null }
+      | {
+        project_id: string;
+        review_status: string;
+        evidence_status: string;
+        start_ms: number;
+        end_ms: number;
+        duration_ms: number | null;
+      }
       | undefined;
     if (!row) throw new Error(`候选不存在: ${segment.candidateId}`);
     if (row.project_id !== variant.project_id) throw new Error("候选不属于该项目");
+    if (row.review_status !== "approved") {
+      throw new Error(
+        `候选 ${segment.candidateId.slice(0, 8)} 尚未通过人工审核（${row.review_status}），不能进入方案`
+      );
+    }
     if (!isAutoRenderEligible(row.evidence_status)) {
       throw new Error(`候选 ${segment.candidateId.slice(0, 8)} 缺少可追溯证据，不能进入方案`);
     }

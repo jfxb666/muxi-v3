@@ -169,7 +169,14 @@ test.describe("packaged Windows build", () => {
     expect(afterRestart.data.every((item: any) => item.hasKey === true)).toBe(true);
     const role = await page.evaluate(async () => (window as any).muxi.providers.getRole({ role: "story_analysis" }));
     expect(role.ok).toBe(true);
-    expect(role.data).toEqual({ providerId: providerA, model: "gpt-a" });
+    expect(role.data).toMatchObject({
+      providerId: providerA,
+      model: "gpt-a",
+      enabled: true,
+      hasApiKey: true,
+      ready: true,
+      reason: null,
+    });
 
     const secretsFile = path.join(userData, "secrets.enc");
     expect(fs.existsSync(secretsFile)).toBe(true);
@@ -197,6 +204,13 @@ test.describe("packaged Windows build", () => {
     expect(afterRotateRestart.data).toHaveLength(1);
     expect(afterRotateRestart.data[0].hasKey).toBe(true);
     const roleAfterRotate = await page.evaluate(async () => (window as any).muxi.providers.getRole({ role: "story_analysis" }));
-    expect(roleAfterRotate.data).toEqual({ providerId: providerA, model: "gpt-a" });
+    expect(roleAfterRotate.data).toMatchObject({
+      providerId: providerA,
+      model: "gpt-a",
+      enabled: true,
+      hasApiKey: true,
+      ready: true,
+      reason: null,
+    });
   });
 });

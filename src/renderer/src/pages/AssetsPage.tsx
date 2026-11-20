@@ -35,6 +35,7 @@ interface ScanRun {
   id: string;
   status: string;
   mode: string;
+  cancel_requested: number;
   discovered_count: number;
   processed_count: number;
   imported_count: number;
@@ -69,6 +70,7 @@ export function AssetsPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
   const [startingScan, setStartingScan] = useState(false);
+  const [cancellingScan, setCancellingScan] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
@@ -169,9 +171,12 @@ export function AssetsPage() {
   };
 
   const handleCancelScan = async () => {
-    if (!scan) return;
+    if (!scan || cancellingScan) return;
+    setCancellingScan(true);
     const result = (await window.muxi.scan.cancel({ scanId: scan.id })) as IpcResult;
+    setCancellingScan(false);
     if (!result.ok) setError(result.error || "取消失败");
+    else setScan(result.data as ScanRun);
     void load();
   };
 
@@ -281,8 +286,15 @@ export function AssetsPage() {
                   全量重扫
                 </button>
                 {scanActive && (
-                  <button className="mui-btn mui-btn-danger !px-2 !py-1 !text-[10px]" onClick={handleCancelScan}>
-                    取消
+                  <button className="mui-btn mui-btn-danger !px-2 !py-1 !text-[10px]"
+                    onClick={handleCancelScan} disabled={cancellingScan || scan.cancel_requested === 1}>
+                    {cancellingScan || scan.cancel_requested === 1 ? "取消中…" : "取消扫描"}
+                  </button>
+                )}
+                {!scanActive && ["failed", "cancelled", "completed_with_errors"].includes(scan.status) && (
+                  <button className="mui-btn mui-btn-primary !px-2 !py-1 !text-[10px]"
+                    onClick={() => handleScan("incremental")} disabled={startingScan}>
+                    {startingScan ? "启动中…" : "重试扫描"}
                   </button>
                 )}
               </div>

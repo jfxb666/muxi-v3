@@ -323,7 +323,11 @@ export function ExportPage() {
             <Panel>
               <PanelHead title="导出任务" icon={Rocket} actions={<Chip tone={exporting ? "primary" : notice ? "mint" : "neutral"}>{exporting ? "进行中" : notice ? "已完成" : "待开始"}</Chip>} />
               <div className="p-3">
-                <ProgressBar value={exporting ? 55 : notice ? 100 : 0} tone={notice ? "mint" : "primary"} />
+                <ProgressBar
+                  value={notice ? 100 : 0}
+                  tone={notice ? "mint" : "primary"}
+                  indeterminate={exporting}
+                />
                 <div className="mt-2 text-[10px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
                   {exporting
                     ? "正在复制成片并校验目标文件可解码性，请稍候。"

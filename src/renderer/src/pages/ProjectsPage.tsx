@@ -29,6 +29,7 @@ interface ProjectOverview extends Project {
   completed_renders: number;
   export_count: number;
   last_export_at: string | null;
+  root_status: "available" | "empty" | "missing" | "not_directory" | "unreadable";
 }
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
@@ -72,6 +73,14 @@ function scanChip(scan: ScanRun | null | undefined) {
     return { tone: "warning" as const, label: "扫描完成 · 有失败项", icon: AlertTriangle };
   }
   return { tone: "mint" as const, label: "扫描完成", icon: CheckCircle2 };
+}
+
+function rootStatusChip(status: ProjectOverview["root_status"] | undefined) {
+  if (!status || status === "available") return null;
+  if (status === "empty") return { tone: "warning" as const, label: "目录为空", icon: FolderOpen };
+  if (status === "not_directory") return { tone: "danger" as const, label: "路径不是目录", icon: AlertTriangle };
+  if (status === "unreadable") return { tone: "danger" as const, label: "目录不可读", icon: AlertTriangle };
+  return { tone: "danger" as const, label: "目录已失效", icon: AlertTriangle };
 }
 
 export function ProjectsPage() {
@@ -393,10 +402,12 @@ export function ProjectsPage() {
                 const visual = visuals[project.id];
                 const scan = scans[project.id];
                 const chip = scanChip(scan);
+                const rootChip = rootStatusChip(overview?.root_status);
+                const displayChip = rootChip ?? chip;
                 const progress = scan && scan.discovered_count > 0
                   ? Math.min(100, Math.round((scan.processed_count / scan.discovered_count) * 100))
                   : scan?.status === "completed" || scan?.status === "completed_with_errors" ? 100 : 0;
-                const ChipIcon = chip.icon;
+                const ChipIcon = displayChip.icon;
                 return (
                   <article
                     key={project.id}
@@ -413,9 +424,9 @@ export function ProjectsPage() {
                         </div>
                       )}
                       <div className="absolute left-3 top-3 z-10">
-                        <Chip tone={chip.tone}>
+                        <Chip tone={displayChip.tone}>
                           <ChipIcon size={10} className={scan?.status === "running" ? "animate-spin" : undefined} />
-                          {chip.label}
+                          {displayChip.label}
                         </Chip>
                       </div>
                       <div className="absolute right-3 top-3 z-10 text-[10px] px-2 py-0.5 rounded-full"
@@ -430,6 +441,16 @@ export function ProjectsPage() {
                           <div className="text-[10px] truncate mt-0.5" style={{ color: "var(--color-text-dim)" }} title={project.root_path}>
                             {project.root_path}
                           </div>
+                          {overview?.root_status === "empty" && (
+                            <div className="text-[9.5px] mt-1" style={{ color: "var(--color-warning)" }}>
+                              工作目录为空，加入视频后重新扫描即可建立素材库。
+                            </div>
+                          )}
+                          {overview && ["missing", "not_directory", "unreadable"].includes(overview.root_status) && (
+                            <div className="text-[9.5px] mt-1" style={{ color: "var(--color-error)" }}>
+                              工作目录不可用，扫描前请重新选择或恢复该目录。
+                            </div>
+                          )}
                         </div>
                         <button
                           className="mui-icon-btn !w-7 !h-7 flex-shrink-0"

@@ -187,6 +187,47 @@ export function getRoleConfig(role: string): { providerId: string; model: string
   return row ? { providerId: row.provider_id, model: row.model } : null;
 }
 
+export interface RoleStatus {
+  providerId: string;
+  providerName: string;
+  model: string;
+  enabled: boolean;
+  hasApiKey: boolean;
+  ready: boolean;
+  reason: string | null;
+}
+
+export function getRoleStatus(role: string): RoleStatus | null {
+  const roleRow = getRoleConfig(role);
+  if (!roleRow) return null;
+  const provider = getProviderById(roleRow.providerId);
+  if (!provider) {
+    return {
+      providerId: roleRow.providerId,
+      providerName: roleRow.providerId,
+      model: roleRow.model,
+      enabled: false,
+      hasApiKey: false,
+      ready: false,
+      reason: "模型角色引用的 Provider 已不存在，请重新分配",
+    };
+  }
+  const enabled = provider.enabled === 1;
+  const hasApiKey = hasSecret(provider.id);
+  let reason: string | null = null;
+  if (!enabled) reason = "Provider 已停用，请启用或重新分配模型角色";
+  else if (!hasApiKey) reason = "Provider 缺少 API Key，请在设置中重新保存密钥";
+  return {
+    providerId: provider.id,
+    providerName: provider.display_name,
+    model: roleRow.model,
+    enabled,
+    hasApiKey,
+    ready: enabled && hasApiKey,
+    reason,
+  };
+}
+
 export function getProviderForRole(role: string): ProviderConfig | null {
   const roleRow = getRoleConfig(role);
   if (!roleRow) return null;

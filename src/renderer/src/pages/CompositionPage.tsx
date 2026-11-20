@@ -212,7 +212,7 @@ export function CompositionPage() {
     ]);
     if (candidateResult.ok) {
       const list = ((candidateResult.data as Candidate[]) || []).filter(
-        (candidate) => candidate.evidence_status !== "inferred"
+        (candidate) => candidate.evidence_status !== "inferred" && candidate.review_status === "approved"
       );
       list.sort((left, right) => {
         if (left.review_status === "approved" && right.review_status !== "approved") return -1;
@@ -305,6 +305,10 @@ export function CompositionPage() {
     setSegments((current) => current.map((segment, i) => i === index ? { ...segment, ...patch } : segment));
   };
   const addSegment = (candidate: Candidate) => {
+    if (candidate.review_status !== "approved") {
+      setError("候选尚未通过人工审核，不能加入方案。请先在高光审核中保留。");
+      return;
+    }
     const next = { candidateId: candidate.id, startMs: candidate.start_ms, endMs: candidate.end_ms, role: "body" };
     setSegments((current) => [...current, next]);
     setSelectedIndex(segments.length);
@@ -498,7 +502,7 @@ export function CompositionPage() {
           </div>
           <div className="px-2 pb-2.5 max-h-[430px] overflow-auto mui-scroll space-y-1">
             {filteredPool.length === 0 ? (
-              <EmptyState icon={Sparkles} title="没有可用片段" hint="先在高光审核保留带证据的候选；模型推断片段不会进入自动方案。" />
+              <EmptyState icon={Sparkles} title="没有可用片段" hint="仅显示已审核通过且具备证据的候选；请先在高光审核保留片段。" />
             ) : filteredPool.map((candidate) => {
               const asset = assets[candidate.asset_id];
               return (
@@ -513,9 +517,7 @@ export function CompositionPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[9.5px] font-semibold">{timecode(candidate.start_ms)} → {timecode(candidate.end_ms)}</span>
-                        <Chip tone={candidate.review_status === "approved" ? "mint" : "warning"}>
-                          {candidate.review_status === "approved" ? "已保留" : "待审"}
-                        </Chip>
+                        <Chip tone="mint">已审核</Chip>
                       </div>
                       <div className="text-[9px] truncate mt-0.5" style={{ color: "var(--color-text-muted)" }} title={candidate.reason}>
                         {candidate.reason || evidenceLabel[candidate.evidence_status]}
@@ -707,7 +709,7 @@ export function CompositionPage() {
                   <div><div style={{ color: "var(--color-text-dim)" }}>片段时长</div><div>{((currentSegment.endMs - currentSegment.startMs) / 1000).toFixed(1)}s</div></div>
                   <div><div style={{ color: "var(--color-text-dim)" }}>排序位置</div><div>{selectedIndex + 1} / {segments.length}</div></div>
                   <div><div style={{ color: "var(--color-text-dim)" }}>证据状态</div><div>{evidenceLabel[currentCandidate?.evidence_status || ""] || "—"}</div></div>
-                  <div><div style={{ color: "var(--color-text-dim)" }}>审核状态</div><div>{currentCandidate?.review_status === "approved" ? "已保留" : "待审"}</div></div>
+                  <div><div style={{ color: "var(--color-text-dim)" }}>审核状态</div><div>{currentCandidate?.review_status === "approved" ? "已审核" : "待审"}</div></div>
                 </div>
                 {currentCandidate?.reason && (
                   <div className="text-[10px] leading-relaxed rounded-lg px-2.5 py-2"

@@ -445,6 +445,12 @@ test.beforeAll(async () => {
     if (message.type() === "error") console.error("[renderer console]", message.text());
   });
   await page.waitForLoadState("domcontentloaded");
+  const keySeeded = await page.evaluate(async ({ providerId }) =>
+    (window as any).muxi.providers.update({
+      providerId,
+      apiKey: "sk-p0b-visual-placeholder",
+    }), { providerId: PROVIDER_ID });
+  expect(keySeeded.ok).toBe(true);
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900);
   });
@@ -483,6 +489,8 @@ test("captures the six P0-B pages with real media and seeded workflow state", as
   await page.getByRole("link", { name: "组合编排" }).click();
   await expect(page.getByRole("heading", { name: "组合编排" })).toBeVisible();
   await expect(page.getByText("可用片段池")).toBeVisible();
+  await expect(page.getByText("天台逆光独白，画面留白充足，适合做预告开场。")).toHaveCount(0);
+  await expect(page.getByText("已审核").first()).toBeVisible();
   await expect(page.getByText("方案已校验").first()).toBeVisible();
   await capture("05-composition.png");
 

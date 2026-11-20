@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import {
-  AlertTriangle, Check, CheckCircle2, Cloud, Eye, Film, Loader2, Lock,
+  AlertTriangle, Check, CheckCircle2, Cloud, Eye, Film, Loader2, Lock, RefreshCw,
   Mic, Play, Scissors, ShieldCheck, Sparkles, Square, Subtitles, XCircle,
 } from "lucide-react";
 import {
@@ -65,6 +65,11 @@ interface TranscriptionData {
 interface RoleBinding {
   providerId: string;
   model: string;
+  providerName?: string;
+  enabled?: boolean;
+  hasApiKey?: boolean;
+  ready?: boolean;
+  reason?: string | null;
 }
 
 type StageState = "idle" | "running" | "done" | "failed" | "skipped";
@@ -85,6 +90,7 @@ const EMPTY_STAGES: AssetStages = { scene: "idle", asr: "idle", analyze: "idle" 
 
 export function AnalysisPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const navigate = useNavigate();
   const [assets, setAssets] = useState<Asset[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeAssetId, setActiveAssetId] = useState("");
@@ -153,7 +159,10 @@ export function AnalysisPage() {
     if (roleResult.ok) {
       const configuredRole = (roleResult.data as RoleBinding | null) || null;
       setRole(configuredRole);
-      if (configuredRole) setOptions((current) => ({ ...current, analyze: true }));
+      setOptions((current) => ({
+        ...current,
+        analyze: configuredRole?.ready === true ? true : false,
+      }));
     }
   }, [projectId]);
 
@@ -311,12 +320,14 @@ export function AnalysisPage() {
       setResult(line);
       setStage(assetId, "analyze", "done");
       addLog(line, data.warning ? "warn" : "ok");
+      void load();
       return { ok: true, candidates: data.candidatesCreated ?? 0 };
     }
     const message = data?.errorSummary || result.error || "分析失败";
     setError(message);
     setStage(assetId, "analyze", "failed");
     addLog(message, "error");
+    void load();
     return { ok: false, candidates: 0 };
   };
 
@@ -491,9 +502,19 @@ export function AnalysisPage() {
               title="识别能力与模型"
               icon={Sparkles}
               actions={(
-                <Chip tone={role ? "mint" : "warning"}>
-                  {role ? `${role.model}` : "未配置剧情分析模型"}
-                </Chip>
+                <div className="flex items-center gap-1.5">
+                  <Chip tone={role?.ready ? "mint" : "warning"}>
+                    {role ? `${role.model}${role.ready ? "" : " · 不可用"}` : "未配置剧情分析模型"}
+                  </Chip>
+                  {!role?.ready && (
+                    <button className="mui-btn !px-2 !py-1 !text-[10px]" onClick={() => navigate("/settings")}>
+                      去配置
+                    </button>
+                  )}
+                  <button className="mui-icon-btn !w-6 !h-6" title="重新检测模型角色" onClick={() => void load()}>
+                    <RefreshCw size={11} />
+                  </button>
+                </div>
               )}
             />
             <div className="p-3.5 space-y-3">
@@ -523,8 +544,10 @@ export function AnalysisPage() {
                       if (value) void loadPreview(primaryAssetId);
                     }}
                     label={<span className="flex items-center gap-1.5"><Cloud size={11} /> 剧情与高光分析</span>}
-                    hint={role ? `云端 ${role.model} · 仅发送文本与时间码` : "未配置剧情分析角色，无法启用"}
-                    disabled={!role}
+                    hint={role?.ready
+                      ? `云端 ${role.model} · 仅发送文本与时间码`
+                      : role?.reason || "未配置剧情分析角色，无法启用"}
+                    disabled={!role?.ready}
                   />
                 </div>
                 <div className="rounded-xl p-3 opacity-55" style={{ background: "rgba(10,10,30,0.46)", border: "1px dashed rgba(85,77,132,0.6)" }}>

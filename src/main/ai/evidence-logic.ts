@@ -1,7 +1,17 @@
-export type CandidateEvidenceStatus = "verified" | "inferred" | "manual" | "human_verified";
+export type CandidateEvidenceStatus =
+  | "verified"
+  | "scene_supported"
+  | "transcript_supported"
+  | "visual_supported"
+  | "inferred"
+  | "manual"
+  | "human_verified";
 
 export const AUTO_RENDER_ALLOWED_STATUSES: CandidateEvidenceStatus[] = [
   "verified",
+  "scene_supported",
+  "transcript_supported",
+  "visual_supported",
   "manual",
   "human_verified",
 ];

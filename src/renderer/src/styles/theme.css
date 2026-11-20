@@ -444,6 +444,15 @@ body {
   box-shadow: 0 0 12px rgba(163, 91, 255, 0.55);
   transition: width 320ms ease;
 }
+.mui-progress[data-indeterminate="true"] > span {
+  width: 38%;
+  transition: none;
+  animation: mui-progress-indeterminate 1.15s ease-in-out infinite;
+}
+@keyframes mui-progress-indeterminate {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(300%); }
+}
 
 .mui-icon-btn {
   display: inline-flex;

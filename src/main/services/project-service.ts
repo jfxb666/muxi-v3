@@ -53,6 +53,7 @@ export interface ProjectOverview {
   id: string;
   name: string;
   root_path: string;
+  root_status: ProjectRootStatus;
   rights_confirmed_at: string | null;
   updated_at: string;
   asset_count: number;
@@ -65,9 +66,20 @@ export interface ProjectOverview {
   last_export_at: string | null;
 }
 
+export type ProjectRootStatus = "available" | "empty" | "missing" | "not_directory" | "unreadable";
+
+export function inspectProjectRoot(rootPath: string): ProjectRootStatus {
+  try {
+    if (!fs.statSync(rootPath).isDirectory()) return "not_directory";
+    return fs.readdirSync(rootPath).length === 0 ? "empty" : "available";
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable";
+  }
+}
+
 export function listProjectOverviews(): ProjectOverview[] {
   const db = getDatabase();
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT p.id, p.name, p.root_path, p.rights_confirmed_at, p.updated_at,
       (SELECT COUNT(*) FROM assets a WHERE a.project_id = p.id) AS asset_count,
       (SELECT COUNT(*) FROM assets a WHERE a.project_id = p.id AND a.availability_status = 'available') AS assets_ready,
@@ -80,7 +92,8 @@ export function listProjectOverviews(): ProjectOverview[] {
       (SELECT MAX(e.created_at) FROM export_records e WHERE e.project_id = p.id AND e.status = 'exported') AS last_export_at
     FROM projects p
     ORDER BY p.updated_at DESC
-  `).all() as unknown as ProjectOverview[];
+  `).all() as unknown as Array<Omit<ProjectOverview, "root_status">>;
+  return rows.map((row) => ({ ...row, root_status: inspectProjectRoot(row.root_path) }));
 }
 
 export function renameProject(id: string, newName: string) {

@@ -11,6 +11,7 @@ export interface ValidatedSegment {
   orderIndex: number;
   role: string;
   evidenceStatus: string;
+  reviewStatus: string;
 }
 
 export interface VariantValidation {
@@ -66,7 +67,7 @@ export function validateVariant(variantId: string): VariantValidation {
     `SELECT vs.order_index, vs.role,
             COALESCE(vs.start_ms, c.start_ms) AS start_ms,
             COALESCE(vs.end_ms, c.end_ms) AS end_ms,
-            c.id AS candidate_id, c.asset_id, c.evidence_status,
+            c.id AS candidate_id, c.asset_id, c.evidence_status, c.review_status,
             a.source_path, a.duration_ms, a.availability_status
      FROM variant_segments vs
      JOIN candidates c ON c.id = vs.candidate_id
@@ -75,7 +76,7 @@ export function validateVariant(variantId: string): VariantValidation {
      ORDER BY vs.order_index ASC`
   ).all(variantId) as unknown as Array<{
     order_index: number; role: string; start_ms: number; end_ms: number;
-    candidate_id: string; asset_id: string; evidence_status: string;
+    candidate_id: string; asset_id: string; evidence_status: string; review_status: string;
     source_path: string; duration_ms: number | null; availability_status: string;
   }>;
 
@@ -88,6 +89,11 @@ export function validateVariant(variantId: string): VariantValidation {
     totalDurationMs += Math.max(0, row.end_ms - row.start_ms);
     if (seenCandidates.has(row.candidate_id)) errors.push(`候选 ${row.candidate_id.slice(0, 8)} 被重复使用`);
     seenCandidates.add(row.candidate_id);
+    if (row.review_status !== "approved") {
+      errors.push(
+        `候选 ${row.candidate_id.slice(0, 8)} 尚未通过人工审核（${row.review_status}），不能进入方案`
+      );
+    }
     if (!isAutoRenderEligible(row.evidence_status)) {
       errors.push(`候选 ${row.candidate_id.slice(0, 8)} 缺少可追溯证据（${row.evidence_status}）`);
     }
@@ -104,6 +110,7 @@ export function validateVariant(variantId: string): VariantValidation {
       orderIndex: row.order_index,
       role: row.role,
       evidenceStatus: row.evidence_status,
+      reviewStatus: row.review_status,
     };
   });
 

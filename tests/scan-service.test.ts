@@ -34,7 +34,9 @@ vi.mock("../src/main/services/thumbnail-service", () => ({
   generateAssetThumbnail: vi.fn(async () => null),
 }));
 
-import { startProjectScan, getScanRun, latestScanRun, recoverInterruptedScans } from "../src/main/services/scan-service";
+import {
+  startProjectScan, getScanRun, latestScanRun, recoverInterruptedScans, cancelProjectScan,
+} from "../src/main/services/scan-service";
 
 const PROJECT_ID = "33333333-3333-4333-8333-333333333333";
 
@@ -74,6 +76,27 @@ afterEach(() => {
 });
 
 describe("project directory scan", () => {
+  it("cancels a queued scan and only requests cancellation for a running scan", () => {
+    const queuedId = "44444444-4444-4444-8444-444444444444";
+    const runningId = "55555555-5555-4555-8555-555555555555";
+    testState.db!.prepare(
+      `INSERT INTO project_scan_runs (id, project_id, root_path, status, mode)
+       VALUES (?, ?, ?, 'queued', 'incremental')`
+    ).run(queuedId, PROJECT_ID, root);
+    testState.db!.prepare(
+      `INSERT INTO project_scan_runs (id, project_id, root_path, status, mode)
+       VALUES (?, ?, ?, 'running', 'incremental')`
+    ).run(runningId, PROJECT_ID, root);
+
+    const cancelled = cancelProjectScan(queuedId);
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.cancel_requested).toBe(1);
+
+    const requesting = cancelProjectScan(runningId);
+    expect(requesting.status).toBe("running");
+    expect(requesting.cancel_requested).toBe(1);
+  });
+
   it("recursively ingests videos, skips unsupported and ignored directories", async () => {
     const scan = startProjectScan({ projectId: PROJECT_ID });
     await waitForFinal(scan.id);

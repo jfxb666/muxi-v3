@@ -1,5 +1,6 @@
 import { getDatabase } from "../database/connection";
 import { getBatchById } from "./batch-service";
+import { isAutoRenderEligible } from "../ai/evidence-logic";
 
 export interface BatchReport {
   batch: {
@@ -49,9 +50,7 @@ export function getBatchReport(batchId: string): BatchReport {
   const approvedCandidates = db.prepare(
     "SELECT evidence_status FROM candidates WHERE project_id = ? AND review_status = 'approved'"
   ).all(batch.project_id) as Array<{ evidence_status: string }>;
-  const evidenceEligible = approvedCandidates.filter((row) =>
-    ["verified", "manual", "human_verified"].includes(row.evidence_status)
-  ).length;
+  const evidenceEligible = approvedCandidates.filter((row) => isAutoRenderEligible(row.evidence_status)).length;
   const inferredCandidates = approvedCandidates.length - evidenceEligible;
 
   const variantRows = db.prepare(

@@ -483,7 +483,7 @@ function registerIpcHandlersGuarded(): void {
   ipcMain.handle("muxi:providers:getRole", (_event, raw: unknown) => {
     try {
       const { role } = validate(z.object({ role: z.string().min(1) }), raw);
-      return ok(providerService.getRoleConfig(role));
+      return ok(providerService.getRoleStatus(role));
     } catch (err) { return fail(err); }
   });
 
@@ -495,8 +495,12 @@ function registerIpcHandlersGuarded(): void {
         userHint: z.string().max(2000).optional(),
         targetCount: z.number().int().min(1).max(20).default(5),
       }), raw);
+      const roleStatus = providerService.getRoleStatus("story_analysis");
+      if (!roleStatus?.ready) {
+        throw new Error(roleStatus?.reason || "未配置 story_analysis 角色，请先在设置中分配");
+      }
       const provider = providerService.getProviderForRole("story_analysis");
-      if (!provider) throw new Error("未配置 story_analysis 角色，请先在设置中分配");
+      if (!provider) throw new Error("剧情分析 Provider 当前不可用，请检查设置");
       const result = await analyzeAsset({ ...input, provider });
       return ok(result);
     } catch (err) { return fail(err); }
@@ -509,8 +513,10 @@ function registerIpcHandlersGuarded(): void {
         assetId: z.string().uuid().optional(),
         targetCount: z.number().int().min(1).max(20).optional(),
       }), raw);
+      const roleStatus = providerService.getRoleStatus("story_analysis");
+      if (!roleStatus?.ready) throw new Error(roleStatus?.reason || "未配置 story_analysis 角色");
       const provider = providerService.getProviderForRole("story_analysis");
-      if (!provider) throw new Error("未配置 story_analysis 角色");
+      if (!provider) throw new Error("剧情分析 Provider 当前不可用，请检查设置");
       const providerRow = providerService.getProviderById(provider.id);
       const sceneRows = input.assetId
         ? evidenceService.listEvidenceForAsset(input.assetId, "scene")
