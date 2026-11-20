@@ -390,6 +390,28 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         CHECK (api_budget_usd IS NULL OR (api_budget_usd >= 0 AND api_budget_usd <= 10000));
     `,
   },
+  {
+    version: 11,
+    name: "approval-qa-binding",
+    sql: `
+      ALTER TABLE approvals ADD COLUMN qa_report_id TEXT REFERENCES qa_reports(id) ON DELETE SET NULL;
+      ALTER TABLE approvals ADD COLUMN invalidated_at TEXT;
+      ALTER TABLE approvals ADD COLUMN invalidated_reason TEXT;
+      UPDATE approvals
+         SET qa_report_id = (
+           SELECT q.id
+             FROM qa_reports q
+            WHERE q.render_job_id = approvals.render_job_id
+              AND q.overall_status <> 'failed'
+              AND q.created_at <= approvals.created_at
+            ORDER BY q.created_at DESC
+            LIMIT 1
+         )
+       WHERE qa_report_id IS NULL AND decision = 'approved';
+      CREATE INDEX IF NOT EXISTS idx_approvals_valid
+        ON approvals(render_job_id, invalidated_at, created_at DESC);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

@@ -333,8 +333,8 @@ function seedDatabase(input: {
     ).run("e1111111-2222-4222-8222-222222222222", "d1111111-2222-4222-8222-222222222222", checks, "2026-11-20 11:12:30");
 
     db.prepare(
-      "INSERT INTO approvals (id, render_job_id, decision, reason, reviewer_label, created_at) VALUES (?, ?, 'approved', '节奏与证据核对完成，可交付。', '林剪辑', ?)"
-    ).run("f1111111-1111-4111-8111-111111111111", "d1111111-1111-4111-8111-111111111111", "2026-11-20 11:25:00");
+      "INSERT INTO approvals (id, render_job_id, decision, reason, reviewer_label, qa_report_id, created_at) VALUES (?, ?, 'approved', '节奏与证据核对完成，可交付。', '林剪辑', ?, ?)"
+    ).run("f1111111-1111-4111-8111-111111111111", "d1111111-1111-4111-8111-111111111111", "e1111111-1111-4111-8111-111111111111", "2026-11-20 11:25:00");
 
     db.prepare(
       `INSERT INTO export_records (id, project_id, render_job_id, variant_id, source_path, target_path, file_name, format, params_json, status, file_size_bytes, content_hash, created_at, completed_at)

@@ -5,6 +5,7 @@ import path from "node:path";
 import { ffprobeMedia } from "../media/ffmpeg";
 import { appendTaskEvent } from "./task-service";
 import { log, sanitizeLogMessage } from "./logger";
+import { getExportAuthorization } from "./approval-service";
 
 export interface ExportRecordRow {
   id: string;
@@ -54,7 +55,16 @@ export function listExportCandidates(projectId: string): ExportCandidateRow[] {
     `SELECT rj.id AS render_job_id, rj.project_id, rj.output_path, rj.status, rj.created_at,
             rj.updated_at AS completed_at, rj.variant_id, v.title AS variant_title, b.name AS batch_name,
             (SELECT overall_status FROM qa_reports q WHERE q.render_job_id = rj.id ORDER BY q.created_at DESC LIMIT 1) AS qa_status,
-            (SELECT decision FROM approvals a WHERE a.render_job_id = rj.id ORDER BY a.created_at DESC LIMIT 1) AS approval_decision,
+            (SELECT a.decision
+               FROM approvals a
+              WHERE a.render_job_id = rj.id
+                AND a.invalidated_at IS NULL
+                AND a.qa_report_id = (
+                  SELECT q.id FROM qa_reports q
+                   WHERE q.render_job_id = rj.id
+                   ORDER BY q.created_at DESC, q.rowid DESC LIMIT 1
+                )
+              ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1) AS approval_decision,
             (SELECT file_size_bytes FROM export_records e WHERE e.render_job_id = rj.id AND e.status = 'exported' ORDER BY e.created_at DESC LIMIT 1) AS file_size_bytes,
             (SELECT completed_at FROM export_records e WHERE e.render_job_id = rj.id AND e.status = 'exported' ORDER BY e.created_at DESC LIMIT 1) AS exported_at,
             (SELECT target_path FROM export_records e WHERE e.render_job_id = rj.id AND e.status = 'exported' ORDER BY e.created_at DESC LIMIT 1) AS export_path
@@ -93,17 +103,7 @@ export async function exportRender(input: ExportInput): Promise<ExportRecordRow>
   if (job.status !== "completed") throw new Error(`渲染未完成（当前状态: ${job.status}），不能导出`);
   if (!fs.existsSync(job.output_path)) throw new Error("渲染成片文件不存在，请重新渲染");
 
-  const qa = db.prepare(
-    "SELECT overall_status FROM qa_reports WHERE render_job_id = ? ORDER BY created_at DESC LIMIT 1"
-  ).get(job.id) as { overall_status: string } | undefined;
-  if (!qa) throw new Error("缺少 QA 记录，不能导出");
-  if (qa.overall_status === "failed") throw new Error("QA 未通过，不能导出");
-
-  const approval = db.prepare(
-    "SELECT decision FROM approvals WHERE render_job_id = ? ORDER BY created_at DESC LIMIT 1"
-  ).get(job.id) as { decision: string } | undefined;
-  if (!approval) throw new Error("尚未人工批准，不能导出");
-  if (approval.decision !== "approved") throw new Error("人工审核未通过（最近一次为驳回），不能导出");
+  getExportAuthorization(job.id);
 
   const targetDir = path.resolve(input.targetDir.trim());
   if (!fs.existsSync(targetDir)) throw new Error(`导出目录不存在: ${targetDir}`);
@@ -112,32 +112,55 @@ export async function exportRender(input: ExportInput): Promise<ExportRecordRow>
   const extension = path.extname(job.output_path).toLowerCase() || ".mp4";
   const fileName = sanitizeFileName(input.fileName, extension);
   const targetPath = path.join(targetDir, fileName);
-  if (fs.existsSync(targetPath) && !input.overwrite) {
+  const normalizedTarget = process.platform === "win32" ? targetPath.toLowerCase() : targetPath;
+  const normalizedSource = process.platform === "win32" ? path.resolve(job.output_path).toLowerCase() : path.resolve(job.output_path);
+  if (normalizedTarget === normalizedSource) {
+    throw new Error("导出目标不能与渲染源文件相同，请选择其他目录或文件名");
+  }
+  const targetExists = fs.existsSync(targetPath);
+  if (targetExists && !input.overwrite) {
     throw new Error(`目标文件已存在: ${targetPath}；请改名或勾选覆盖`);
   }
 
   const id = randomUUID();
+  const partialPath = path.join(targetDir, `.${fileName}.${id}.partial`);
+  const backupPath = path.join(targetDir, `.${fileName}.${id}.backup`);
   db.prepare(
-    `INSERT INTO export_records (id, project_id, render_job_id, variant_id, source_path, target_path, file_name, format, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'exporting')`
-  ).run(id, job.project_id, job.id, job.variant_id, job.output_path, targetPath, fileName, extension.replace(".", ""));
+    `INSERT INTO export_records (id, project_id, render_job_id, variant_id, source_path, target_path, file_name, format, params_json, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'exporting')`
+  ).run(
+    id, job.project_id, job.id, job.variant_id, job.output_path, targetPath, fileName,
+    extension.replace(".", ""), JSON.stringify({ overwrite: !!input.overwrite, atomic: true })
+  );
   appendTaskEvent({ taskId: job.id, eventType: "export_started", stage: "exporting", message: `开始导出到 ${targetPath}` });
 
+  let movedOriginal = false;
+  let committed = false;
   try {
-    fs.copyFileSync(job.output_path, targetPath);
-    const stat = fs.statSync(targetPath);
+    fs.copyFileSync(job.output_path, partialPath, fs.constants.COPYFILE_EXCL);
+    const stat = fs.statSync(partialPath);
     if (stat.size <= 0) throw new Error("导出文件大小为 0");
-    await ffprobeMedia(targetPath);
+    await ffprobeMedia(partialPath);
 
     const hash = createHash("sha256");
-    const stream = fs.createReadStream(targetPath, { highWaterMark: 4 * 1024 * 1024 });
+    const stream = fs.createReadStream(partialPath, { highWaterMark: 4 * 1024 * 1024 });
     for await (const chunk of stream) hash.update(chunk as Buffer);
     const digest = hash.digest("hex");
+
+    if (targetExists) {
+      fs.renameSync(targetPath, backupPath);
+      movedOriginal = true;
+    }
+    fs.renameSync(partialPath, targetPath);
+    committed = true;
 
     db.prepare(
       `UPDATE export_records SET status = 'exported', file_size_bytes = ?, content_hash = ?,
          completed_at = datetime('now') WHERE id = ?`
     ).run(stat.size, digest, id);
+    if (movedOriginal) {
+      try { fs.rmSync(backupPath, { force: true }); movedOriginal = false; } catch { /* keep backup */ }
+    }
     appendTaskEvent({
       taskId: job.id, eventType: "export_completed", stage: "exported", progress: 100,
       message: `导出完成：${targetPath}`, payloadSafe: { exportId: id, size: stat.size },
@@ -145,7 +168,18 @@ export async function exportRender(input: ExportInput): Promise<ExportRecordRow>
     return db.prepare("SELECT * FROM export_records WHERE id = ?").get(id) as unknown as ExportRecordRow;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    try { if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath); } catch { /* keep */ }
+    try { if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath); } catch { /* keep */ }
+    if (committed) {
+      try {
+        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      } catch { /* keep */ }
+    }
+    if (movedOriginal) {
+      try {
+        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+        fs.renameSync(backupPath, targetPath);
+      } catch { /* keep backup */ }
+    }
     db.prepare(
       "UPDATE export_records SET status = 'failed', error_message = ? WHERE id = ?"
     ).run(message.slice(0, 1000), id);

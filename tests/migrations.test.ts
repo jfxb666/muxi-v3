@@ -26,7 +26,7 @@ describe("migrations", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(10);
+    expect(count.c).toBe(11);
   });
 
   it("adds scan, provider model and export records schema", () => {
@@ -58,6 +58,14 @@ describe("migrations", () => {
         "INSERT INTO batches (id, project_id, name, target_count, api_budget_usd) VALUES ('b2', 'p1', 'too-high', 1, 10001)"
       ).run()
     ).toThrow();
+  });
+
+  it("binds approvals to the reviewed QA report and keeps invalidation audit fields", () => {
+    runMigrations(db);
+    const approvalColumns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
+    expect(approvalColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      "qa_report_id", "invalidated_at", "invalidated_reason",
+    ]));
   });
 
   it("enforces clip time constraints", () => {

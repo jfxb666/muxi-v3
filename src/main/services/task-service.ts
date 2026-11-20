@@ -95,7 +95,16 @@ export function listTasks(projectId: string, filter: TaskFilter = "all", limit =
             c.name AS clip_name, a.source_path AS asset_path,
             v.title AS variant_title, b.name AS batch_name,
             (SELECT overall_status FROM qa_reports q WHERE q.render_job_id = rj.id ORDER BY q.created_at DESC LIMIT 1) AS qa_status,
-            (SELECT decision FROM approvals ap WHERE ap.render_job_id = rj.id ORDER BY ap.created_at DESC LIMIT 1) AS approval_decision,
+            (SELECT ap.decision
+               FROM approvals ap
+              WHERE ap.render_job_id = rj.id
+                AND ap.invalidated_at IS NULL
+                AND ap.qa_report_id = (
+                  SELECT q.id FROM qa_reports q
+                   WHERE q.render_job_id = rj.id
+                   ORDER BY q.created_at DESC, q.rowid DESC LIMIT 1
+                )
+              ORDER BY ap.created_at DESC, ap.rowid DESC LIMIT 1) AS approval_decision,
             (SELECT COUNT(*) FROM task_events te WHERE te.task_id = rj.id) AS event_count
        FROM render_jobs rj
        JOIN clips c ON c.id = rj.clip_id
@@ -123,6 +132,9 @@ export interface TaskDetail {
     decision: string;
     reason: string | null;
     reviewer_label: string | null;
+    qa_report_id: string | null;
+    invalidated_at: string | null;
+    invalidated_reason: string | null;
     created_at: string;
   }>;
   events: ReturnType<typeof getTaskEvents>;
@@ -201,7 +213,16 @@ export function getTaskDetail(taskId: string): TaskDetail | null {
             c.name AS clip_name, a.source_path AS asset_path,
             v.title AS variant_title, b.name AS batch_name,
             (SELECT overall_status FROM qa_reports q WHERE q.render_job_id = rj.id ORDER BY q.created_at DESC LIMIT 1) AS qa_status,
-            (SELECT decision FROM approvals ap WHERE ap.render_job_id = rj.id ORDER BY ap.created_at DESC LIMIT 1) AS approval_decision,
+            (SELECT ap.decision
+               FROM approvals ap
+              WHERE ap.render_job_id = rj.id
+                AND ap.invalidated_at IS NULL
+                AND ap.qa_report_id = (
+                  SELECT q.id FROM qa_reports q
+                   WHERE q.render_job_id = rj.id
+                   ORDER BY q.created_at DESC, q.rowid DESC LIMIT 1
+                )
+              ORDER BY ap.created_at DESC, ap.rowid DESC LIMIT 1) AS approval_decision,
             (SELECT COUNT(*) FROM task_events te WHERE te.task_id = rj.id) AS event_count
        FROM render_jobs rj
        JOIN clips c ON c.id = rj.clip_id
@@ -227,12 +248,16 @@ export function getTaskDetail(taskId: string): TaskDetail | null {
   }
 
   const approvals = db.prepare(
-    "SELECT id, decision, reason, reviewer_label, created_at FROM approvals WHERE render_job_id = ? ORDER BY created_at ASC"
+    `SELECT id, decision, reason, reviewer_label, qa_report_id, invalidated_at, invalidated_reason, created_at
+       FROM approvals WHERE render_job_id = ? ORDER BY created_at ASC, rowid ASC`
   ).all(taskId) as Array<{
     id: string;
     decision: string;
     reason: string | null;
     reviewer_label: string | null;
+    qa_report_id: string | null;
+    invalidated_at: string | null;
+    invalidated_reason: string | null;
     created_at: string;
   }>;
 

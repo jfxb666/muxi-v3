@@ -58,7 +58,7 @@ function seed(db: DatabaseSync): void {
     { checkId: "black_frames", category: "visual", severity: "blocker", status: "failed", observedValue: "3.0s", expectedRange: "<50%", message: "黑屏", recommendedAction: "重新渲染" },
   ]));
   db.prepare(
-    "INSERT INTO approvals (id, render_job_id, decision) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ?, 'rejected')"
+    "INSERT INTO approvals (id, render_job_id, decision, qa_report_id) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ?, 'rejected', '99999999-9999-4999-8999-999999999999')"
   ).run(BATCH_JOB_ID);
   db.prepare(
     "INSERT INTO task_events (task_id, sequence, event_type, stage, message) VALUES (?, 1, 'queued', 'queued', '排队')"

@@ -13,6 +13,7 @@ import { assertVariantEvidenceReady } from "../ai/evidence-logic";
 import { validateVariant } from "./variant-validator";
 import { assertDiskSpace, estimateRenderBytes } from "../media/disk";
 import { assertBatchBudgetAllowsStart } from "./budget-service";
+import { invalidateApprovals } from "./approval-service";
 
 export interface StartRenderInput {
   clipId: string;
@@ -636,8 +637,7 @@ export function retryRender(jobId: string): RenderJobRow {
     throw new Error(`当前状态不可重试: ${job.status}`);
   }
 
-  db.prepare("DELETE FROM qa_reports WHERE render_job_id = ?").run(jobId);
-  db.prepare("DELETE FROM task_events WHERE task_id = ?").run(jobId);
+  invalidateApprovals(jobId, "渲染任务重试，原批准失效");
   db.prepare(
     "UPDATE render_jobs SET status = 'queued', progress_stage = 'queued', progress_percent = 0, error_code = NULL, error_message = NULL, updated_at = datetime('now') WHERE id = ?"
   ).run(jobId);

@@ -14,6 +14,7 @@ import * as transcriptionService from "../services/transcription-service";
 import * as planService from "../services/plan-service";
 import { validateVariant, listVariantSimilarities } from "../services/variant-validator";
 import * as reportService from "../services/report-service";
+import * as approvalService from "../services/approval-service";
 import * as backupService from "../services/backup-service";
 import * as diagnosticsService from "../services/diagnostics-service";
 import * as scanService from "../services/scan-service";
@@ -761,17 +762,7 @@ function registerIpcHandlersGuarded(): void {
         reason: z.string().max(500).optional(),
         reviewerLabel: z.string().max(80).optional(),
       }), raw);
-      const db = getDatabase();
-      const job = renderService.getRenderJobById(input.renderJobId);
-      if (!job) throw new Error("渲染任务不存在");
-      if (input.decision === "approved" && job.status === "qa_failed") {
-        throw new Error("QA 未通过（存在阻断项），不能批准");
-      }
-      const { randomUUID } = require("node:crypto") as typeof import("node:crypto");
-      db.prepare("INSERT INTO approvals (id, render_job_id, decision, reason, reviewer_label) VALUES (?, ?, ?, ?, ?)").run(
-        randomUUID(), input.renderJobId, input.decision, input.reason ?? null, input.reviewerLabel?.trim() || null
-      );
-      return ok(null);
+      return ok(approvalService.createApproval(input));
     } catch (err) { return fail(err); }
   });
 

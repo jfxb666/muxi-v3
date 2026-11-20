@@ -62,7 +62,7 @@ function seedDatabase(dbPath: string, mediaPath: string, projectRoot: string): v
     { checkId: "black_frames", category: "visual", severity: "blocker", status: "failed", observedValue: "3.0s / 100%", expectedRange: "黑帧占比 < 50%", message: "黑帧占比 100%，成片可能为黑屏", recommendedAction: "检查素材时间码与渲染输入，重新渲染" },
   ]));
   db.prepare(
-    "INSERT INTO approvals (id, render_job_id, decision) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ?, 'rejected')"
+    "INSERT INTO approvals (id, render_job_id, decision, qa_report_id) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ?, 'rejected', '99999999-9999-4999-8999-999999999999')"
   ).run(BATCH_JOB_ID);
   db.prepare("INSERT INTO task_events (task_id, sequence, event_type, stage, message) VALUES (?, 1, 'queued', 'queued', '批量渲染任务已排队')").run(BATCH_JOB_ID);
   db.prepare("INSERT INTO task_events (task_id, sequence, event_type, stage, message) VALUES (?, 2, 'failed', 'failed', 'QA 未通过')").run(BATCH_JOB_ID);

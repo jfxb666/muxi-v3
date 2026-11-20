@@ -19,6 +19,7 @@ vi.mock("../src/main/media/ffmpeg", () => ({
 }));
 
 import { exportRender, listExportCandidates, listExportRecords } from "../src/main/services/export-service";
+import { ffprobeMedia } from "../src/main/media/ffmpeg";
 
 const PROJECT_ID = "55555555-5555-4555-8555-555555555555";
 const JOB_ID = "66666666-6666-4666-8666-666666666666";
@@ -47,10 +48,10 @@ beforeEach(() => {
     "INSERT INTO render_jobs (id, clip_id, project_id, output_path, status) VALUES (?, 'c1', ?, ?, 'completed')"
   ).run(JOB_ID, PROJECT_ID, sourcePath);
   testState.db.prepare(
-    "INSERT INTO qa_reports (id, render_job_id, overall_status, checks) VALUES ('q1', ?, 'passed', '[]')"
+    "INSERT INTO qa_reports (id, render_job_id, overall_status, checks, created_at) VALUES ('q1', ?, 'passed', '[]', '2026-01-01 00:00:00')"
   ).run(JOB_ID);
   testState.db.prepare(
-    "INSERT INTO approvals (id, render_job_id, decision, reviewer_label) VALUES ('ap1', ?, 'approved', '测试审核')"
+    "INSERT INTO approvals (id, render_job_id, decision, reviewer_label, qa_report_id, created_at) VALUES ('ap1', ?, 'approved', '测试审核', 'q1', '2026-01-01 00:00:01')"
   ).run(JOB_ID);
 });
 
@@ -95,5 +96,44 @@ describe("final export", () => {
     const record = await exportRender({ renderJobId: JOB_ID, targetDir: outputDir, fileName: "exists.mp4", overwrite: true });
     expect(record.status).toBe("exported");
     expect(fs.readFileSync(path.join(outputDir, "exists.mp4"), "utf8")).toBe("rendered-video-content");
+  });
+
+  it("requires the approval to reference the latest QA report", async () => {
+    testState.db!.prepare(
+      "INSERT INTO qa_reports (id, render_job_id, overall_status, checks, created_at) VALUES ('q2', ?, 'passed', '[]', '2026-01-02 00:00:00')"
+    ).run(JOB_ID);
+
+    await expect(exportRender({ renderJobId: JOB_ID, targetDir: outputDir, fileName: "stale.mp4" }))
+      .rejects.toThrow(/未绑定当前 QA/);
+    expect(fs.existsSync(path.join(outputDir, "stale.mp4"))).toBe(false);
+  });
+
+  it("blocks export after a retry invalidates the prior approval", async () => {
+    testState.db!.prepare(
+      "UPDATE approvals SET invalidated_at = '2026-01-03 00:00:00', invalidated_reason = '渲染任务重试' WHERE id = 'ap1'"
+    ).run();
+
+    await expect(exportRender({ renderJobId: JOB_ID, targetDir: outputDir, fileName: "invalidated.mp4" }))
+      .rejects.toThrow(/尚未人工批准/);
+  });
+
+  it("preserves the existing target when overwrite verification fails", async () => {
+    const targetPath = path.join(outputDir, "keep.mp4");
+    fs.writeFileSync(targetPath, "old-content");
+    vi.mocked(ffprobeMedia).mockRejectedValueOnce(new Error("decode failed"));
+
+    await expect(exportRender({
+      renderJobId: JOB_ID, targetDir: outputDir, fileName: "keep.mp4", overwrite: true,
+    })).rejects.toThrow(/导出失败/);
+
+    expect(fs.readFileSync(targetPath, "utf8")).toBe("old-content");
+    expect(fs.readdirSync(outputDir).filter((name) => name.includes(".partial") || name.includes(".backup"))).toEqual([]);
+  });
+
+  it("rejects exporting over the render source itself", async () => {
+    await expect(exportRender({
+      renderJobId: JOB_ID, targetDir: path.dirname(sourcePath), fileName: path.basename(sourcePath),
+    })).rejects.toThrow(/不能与渲染源文件相同/);
+    expect(fs.readFileSync(sourcePath, "utf8")).toBe("rendered-video-content");
   });
 });

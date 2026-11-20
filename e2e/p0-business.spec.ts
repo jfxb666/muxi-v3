@@ -199,7 +199,7 @@ test("exports an approved render to a chosen directory with a real export record
   db.prepare("INSERT INTO render_jobs (id, clip_id, project_id, output_path, status, progress_stage, progress_percent) VALUES (?, ?, ?, ?, 'completed', 'done', 100)")
     .run(jobId, clipId, projectId, renderSource);
   db.prepare("INSERT INTO qa_reports (id, render_job_id, overall_status, checks) VALUES ('qa-e2e', ?, 'passed', '[]')").run(jobId);
-  db.prepare("INSERT INTO approvals (id, render_job_id, decision, reason) VALUES ('ap-e2e', ?, 'approved', 'E2E')").run(jobId);
+  db.prepare("INSERT INTO approvals (id, render_job_id, decision, reason, qa_report_id) VALUES ('ap-e2e', ?, 'approved', 'E2E', 'qa-e2e')").run(jobId);
   db.close();
 
   await launch();

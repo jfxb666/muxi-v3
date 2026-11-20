@@ -17,6 +17,7 @@ const TABLE_COLUMNS: Record<string, string[]> = {
     "id", "project_id", "source_path", "content_hash", "duration_ms", "width", "height", "fps",
     "video_codec", "audio_codec", "has_audio", "file_size_bytes", "availability_status",
     "rights_note", "probe_error", "created_at", "updated_at",
+    "source_mtime_ms", "thumbnail_path", "last_scanned_at", "scan_run_id",
   ],
   clips: ["id", "asset_id", "project_id", "name", "start_ms", "end_ms", "status", "created_at", "updated_at"],
   candidates: [
@@ -37,7 +38,7 @@ const TABLE_COLUMNS: Record<string, string[]> = {
     "id", "project_id", "name", "target_count", "min_count", "max_count", "duration_min_sec",
     "duration_max_sec", "quality_threshold", "dedupe_threshold", "strategy", "status",
     "estimated_capacity_min", "estimated_capacity_max", "estimated_reason", "created_at",
-    "updated_at", "platform", "aspect_ratio", "render_preset",
+    "updated_at", "platform", "aspect_ratio", "render_preset", "api_budget_usd",
   ],
   variants: [
     "id", "batch_id", "strategy_type", "title", "hook", "synopsis", "status", "plan_status",
@@ -52,7 +53,10 @@ const TABLE_COLUMNS: Record<string, string[]> = {
   ],
   task_events: ["task_id", "sequence", "event_type", "stage", "progress", "message", "payload_safe", "created_at"],
   qa_reports: ["id", "render_job_id", "overall_status", "checks", "ruleset_version", "created_at"],
-  approvals: ["id", "render_job_id", "decision", "reason", "reviewer_label", "created_at"],
+  approvals: [
+    "id", "render_job_id", "decision", "reason", "reviewer_label",
+    "qa_report_id", "invalidated_at", "invalidated_reason", "created_at",
+  ],
 };
 
 interface Snapshot {
@@ -562,9 +566,12 @@ export function restoreProjectBackup(input: {
       });
     }
 
+    const qaMap = new Map<string, string>();
     for (const item of snapshot.qaReports) {
+      const qaId = newId();
+      qaMap.set(String(item.id), qaId);
       insertRow("qa_reports", item, {
-        id: newId(),
+        id: qaId,
         render_job_id: requiredMapped(jobMap, item.render_job_id, "渲染任务"),
       });
     }
@@ -573,6 +580,7 @@ export function restoreProjectBackup(input: {
       insertRow("approvals", item, {
         id: newId(),
         render_job_id: requiredMapped(jobMap, item.render_job_id, "渲染任务"),
+        qa_report_id: item.qa_report_id ? requiredMapped(qaMap, item.qa_report_id, "QA 报告") : null,
       });
     }
     db.exec("COMMIT");

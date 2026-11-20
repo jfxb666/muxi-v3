@@ -84,7 +84,7 @@ function seedProject(db: DatabaseSync, rootPath: string): { mediaPath: string; f
     "INSERT INTO qa_reports (id, render_job_id, overall_status, checks) VALUES ('q1', 'rj1', 'passed', '[]')"
   ).run();
   db.prepare(
-    "INSERT INTO approvals (id, render_job_id, decision, reason) VALUES ('ap1', 'rj1', 'approved', 'ok')"
+    "INSERT INTO approvals (id, render_job_id, decision, reason, qa_report_id) VALUES ('ap1', 'rj1', 'approved', 'ok', 'q1')"
   ).run();
 
   return { mediaPath, framePath };
@@ -157,6 +157,15 @@ describe("project backup and restore", () => {
     const planSegments = JSON.parse(plan.segments) as Array<{ candidateId: string }>;
     const newCandidate = db.prepare("SELECT id FROM candidates WHERE project_id = ?").get(restored.projectId) as { id: string };
     expect(planSegments[0].candidateId).toBe(newCandidate.id);
+
+    const restoredApproval = db.prepare(
+      "SELECT qa_report_id FROM approvals WHERE render_job_id IN (SELECT id FROM render_jobs WHERE project_id = ?)"
+    ).get(restored.projectId) as { qa_report_id: string };
+    const restoredQa = db.prepare(
+      "SELECT id FROM qa_reports WHERE render_job_id IN (SELECT id FROM render_jobs WHERE project_id = ?)"
+    ).get(restored.projectId) as { id: string };
+    expect(restoredApproval.qa_report_id).toBe(restoredQa.id);
+    expect(restoredApproval.qa_report_id).not.toBe("q1");
   });
 
   it("rejects a malformed manifest", () => {

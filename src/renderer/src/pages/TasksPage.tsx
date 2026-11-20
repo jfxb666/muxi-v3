@@ -67,6 +67,9 @@ interface TaskDetail {
     decision: string;
     reason: string | null;
     reviewer_label: string | null;
+    qa_report_id: string | null;
+    invalidated_at: string | null;
+    invalidated_reason: string | null;
     created_at: string;
   }>;
   events: TaskEvent[];
@@ -392,10 +395,10 @@ export function TasksPage() {
                   {(detail?.approvals ?? []).length > 0 ? (
                     <div className="space-y-1.5 mb-2">
                       {(detail?.approvals ?? []).map((approval) => (
-                        <div key={approval.id} className="px-2.5 py-2 rounded text-[11px]" style={{ background: "var(--color-surface-raised)" }}>
+                        <div key={approval.id} className="px-2.5 py-2 rounded text-[11px]" style={{ background: "var(--color-surface-raised)", opacity: approval.invalidated_at ? 0.7 : 1 }}>
                           <div className="flex items-center justify-between gap-2">
-                            <span style={{ color: approval.decision === "approved" ? "var(--color-mint)" : "var(--color-warning)" }}>
-                              {approval.decision === "approved" ? "已批准交付" : "已退回修改"}
+                            <span style={{ color: approval.invalidated_at ? "var(--color-text-muted)" : approval.decision === "approved" ? "var(--color-mint)" : "var(--color-warning)" }}>
+                              {approval.invalidated_at ? "已失效" : approval.decision === "approved" ? "已批准交付" : "已退回修改"}
                             </span>
                             <span style={{ color: "var(--color-text-muted)" }}>{formatTime(approval.created_at)}</span>
                           </div>
@@ -403,6 +406,11 @@ export function TasksPage() {
                             审核人：{approval.reviewer_label || "未记录"}
                             {approval.reason ? ` · 理由：${approval.reason}` : ""}
                           </div>
+                          {approval.invalidated_at && (
+                            <div style={{ color: "var(--color-warning)" }}>
+                              失效原因：{approval.invalidated_reason || "渲染或 QA 已变化，需重新审批"}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
