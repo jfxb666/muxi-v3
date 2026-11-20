@@ -3,7 +3,7 @@ dist/
 out/
 coverage/
 *.log
-.tsbuildinfo
+tsconfig.tsbuildinfo
 test-media/
 .DS_Store
 Thumbs.db
