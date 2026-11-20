@@ -271,7 +271,7 @@ export function ProjectsPage() {
             <button className="mui-btn mui-btn-primary !px-4 !py-2" onClick={() => setShowCreate(true)}>
               <Plus size={15} /> 开始创作
             </button>
-            <button className="mui-btn mui-btn-ghost !px-3.5 !py-2" onClick={openExistingProject} disabled={projects.length === 0}>
+            <button className="mui-btn mui-btn-ghost !px-3.5 !py-2" onClick={openExistingProject}>
               <FolderOpen size={14} /> 打开项目目录
             </button>
             {projects.length === 0 && onboardingDone && (
