@@ -3,7 +3,7 @@
 > **用途：** 把本文件全文交给**浏览器版 ChatGPT**（已连接 GitHub 仓库）。它负责判断方向、提问和写任务卡；本地 Codex 负责改代码、跑测试和打包。
 > **仓库：** https://github.com/jfxb666/muxi-v3
 > **开发分支：** `feature/muxi-commercial-upgrade-2026-11-21`
-> **代码快照：** `ef66a73`（2026-11-21）。扫描/素材/恢复与识别失败持久化批次已提交并推送。
+> **代码快照：** `a55e2c352079818d31df7a74a4dac3731ea4ce88`（2026-11-21）。审核门禁、目录状态、扫描取消/重试、模型就绪与证据口径批次已提交；本文件为对应交互式提示词。
 > **主计划：** `docs/commercial-upgrade-plan-2026-11-21.md`
 > **阶段 1 报告：** `docs/commercial-upgrade-phase1-integrity-2026-11-21.md`
 
@@ -29,13 +29,14 @@ git rev-parse origin/feature/muxi-commercial-upgrade-2026-11-21
 git status --ignored --short
 ```
 
-截至代码提交 `ef66a73` 的真实结果：
+截至代码提交 `a55e2c352079818d31df7a74a4dac3731ea4ce88` 的真实结果：
 
-- 本轮代码、测试、截图与交接文档已提交；本地 HEAD 与 `origin/feature/muxi-commercial-upgrade-2026-11-21` 一致。
+- 本轮代码、测试与六页截图已提交为 `a55e2c352079818d31df7a74a4dac3731ea4ce88`；本文档更新随后单独提交并推送。
+- 如果你看到 `M src/...` 或 `M tests/...`，先核对 HEAD 是否早于 `a55e2c352079818d31df7a74a4dac3731ea4ce88`；不要用旧页面判断当前工作区。
 - `git status --ignored --short` 只列出 `dist/`、`node_modules/`、`out/`、`test-results/`、`resources/whisper/bin/` 等构建产物或本地资源。
 - 没有 stash、没有 assume-unchanged / skip-worktree 隐藏改动。
 
-**当前状态：** 阶段 1 的两批修复已提交：`ef66a73`（扫描/素材重检/重启恢复/QA 驳回/识别失败持久化）。最终验证为 `typecheck` 通过、`31` 个测试文件 / `157` 个测试通过、`build` 通过、`17/17` E2E 通过。仍不能据此宣称阶段 1 完成或安装包已验证。
+**当前状态：** 阶段 1 已提交三批修复：`bc559ba`（QA/批准/导出/备份）、`ef66a73`（扫描/素材/恢复/识别失败）、`a55e2c352079818d31df7a74a4dac3731ea4ce88`（组合审核门禁、目录状态、扫描取消/重试、模型就绪、证据口径、真实导出进度）。`a55e2c352079818d31df7a74a4dac3731ea4ce88` 的最终验证为 `typecheck` 通过、`34` 个测试文件 / `168` 个测试通过、`build` 通过、`17/17` E2E 通过。仍不能据此宣称阶段 1 完成或安装包已验证。
 
 **父目录不是本项目。** `E:\chatgpt workspace\MUXI` 是另一个空 Git 仓库（`No commits yet on master`），里面有参考包、旧审查材料和多个独立 checkout。它显示 `?? docs/`、`?? muxi-v3/` 等内容，不代表 `muxi-v3` 有未提交源码。不要把父目录内容提交进 `muxi-v3`。
 
@@ -45,7 +46,7 @@ git status --ignored --short
 | --- | --- | --- |
 | `?? muxi-v3/`、`?? docs/`，且分支是 `master` 且无提交 | 看的是父目录空仓库 | 切换到 `muxi-v3` 仓库与功能分支 |
 | `?? dist/`、`?? out/`、`?? node_modules/` | 构建产物，已被 `.gitignore` 忽略 | 不需要提交 |
-| `M src/...`、`M tests/...` 且位于 `muxi-v3` | 真实源码改动 | 暂停，先审查 diff 再提交 |
+| `M src/...`、`M tests/...` 且位于 `muxi-v3` | 可能是真实未提交改动，也可能看的是旧快照 | 先跑 `git rev-parse HEAD`，确认不早于 `a55e2c352079818d31df7a74a4dac3731ea4ce88`，再审查 diff |
 
 ---
 
@@ -71,9 +72,9 @@ git status --ignored --short
 | 项目 | 当前值 |
 | --- | --- |
 | 分支 | `feature/muxi-commercial-upgrade-2026-11-21` |
-| 代码 HEAD | `ef66a73`（`fix: harden scan analysis and render recovery`） |
-| 工作区 | 干净，无未提交源码 |
-| 与远程 | 与 `origin/feature/muxi-commercial-upgrade-2026-11-21` 一致 |
+| 代码快照 | `a55e2c352079818d31df7a74a4dac3731ea4ce88`（`feat: enforce review gate and expose model readiness`） |
+| 工作区 | 代码批次已提交；仅本文档更新待提交 |
+| 与远程 | 代码提交已推送；文档提交随后推送至 `origin/feature/muxi-commercial-upgrade-2026-11-21` |
 | 基线 | `b5f3280`（WIP + 安全整改集成） |
 | 当前版本 | `0.1.1` |
 
@@ -91,19 +92,20 @@ git status --ignored --short
 | `bc559ba` | 批准绑定 QA、重试失效旧批准、原子导出、备份补字段 |
 | `4bae965` | 交互式 ChatGPT 交接文档对齐阶段 1 |
 | `ef66a73` | 扫描/素材重检/重启恢复、QA 驳回、识别失败持久化 |
+| `a55e2c352079818d31df7a74a4dac3731ea4ce88` | 组合审核门禁、项目目录状态、扫描取消/重试、Provider 角色就绪、证据口径、真实导出进度 |
 
-### 真实测试结果（在 `ef66a73` 上执行）
+### 真实测试结果（在 `a55e2c352079818d31df7a74a4dac3731ea4ce88` 上执行）
 
 | 命令 | 结果 |
 | --- | --- |
 | `npm run typecheck` | 通过，退出码 0 |
-| `npm test` | 通过，**31 个测试文件 / 157 个测试** |
+| `npm test` | 通过，**34 个测试文件 / 168 个测试** |
 | `npm run build` | 通过，退出码 0（Vite 2162 modules） |
-| `npm run e2e` | 通过，**17/17**，约 4.3 分钟，含打包态 IPC、导航拦截与六页截图 |
+| `npm run e2e` | 通过，**17/17**，约 4.1 分钟，含打包态 IPC、导航拦截与六页截图 |
 | `npm run dist` | 通过，生成 `out/MUXI-Setup-0.1.1.exe`（未签名） |
 | `npm run media:regression` | 阶段 0 为 13/13；阶段 1 **尚未重跑** |
 
-安装包事实：
+安装包事实（仍是上一批 `dist` 产物，本批未重新 `dist`）：
 
 ```text
 文件: out/MUXI-Setup-0.1.1.exe
@@ -114,18 +116,16 @@ SHA-256: FE49392AC3FCC4CFF5061FB647BC44A013F0F5DE2DAF32D46BA03B03B9755A6F
 
 **未执行，不得写成通过：** `release:smoke`、`release:ui-smoke`、`release:asr-smoke`、`release:install-smoke`、干净 Windows 10/11 安装/卸载验收、代码签名。
 
-**测试证据归属：** 上表是代码提交 `ef66a73` 上的真实结果，不是在旧快照或文档提交上推断出来的。
+**测试证据归属：** 上表是代码提交 `a55e2c352079818d31df7a74a4dac3731ea4ce88` 上的真实结果，不是在旧快照或文档提交上推断出来的。
 
-### 本轮已提交批次的真实结果
+### `a55e2c352079818d31df7a74a4dac3731ea4ce88` 批次已修复内容
 
-| 命令 | 结果 |
-| --- | --- |
-| `npm run typecheck` | 通过，退出码 0 |
-| `npm test` | 通过，**31 个测试文件 / 157 个测试** |
-| `npm run build` | 通过，2162 modules |
-| `npm run e2e` | 通过，**17/17**，4.3 分钟 |
-
-该批次修复：QA 失败允许驳回、探测失败计入扫描失败、素材重检识别目录并重新 FFprobe、扫描对账缺失素材、重启恢复不再把遗留输出当完成、重试前隔离旧输出、识别异常落库、候选写入事务化、重启恢复中断识别。详见 `docs/commercial-upgrade-phase1-integrity-2026-11-21.md` 第 7–8 节。
+- 组合编排与版本恢复强制 `review_status = 'approved'`，待审/驳回片段不能保存或恢复。
+- 项目总览显示目录 `available / empty / missing / not_directory / unreadable` 状态。
+- 扫描支持取消中状态与失败/取消后的重试入口。
+- `providers:getRole` 返回真实就绪信息（启用、密钥、原因）；AI 分析在缺少密钥时被明确阻断。
+- 场景/对白/视觉支持证据统一进入自动渲染白名单；审核页统计改为“有自动证据”。
+- 导出过程改用不确定进度条，不再显示硬编码 55%。
 
 ### 版本与自动更新现状
 
@@ -161,7 +161,7 @@ SHA-256: FE49392AC3FCC4CFF5061FB647BC44A013F0F5DE2DAF32D46BA03B03B9755A6F
 
 ---
 
-## 4. 本批已修复并提交的完整性缺陷
+## 4. 已修复并提交的完整性缺陷
 
 以下 8 项已按“失败测试优先”修复，并包含在 `ef66a73` 中：
 
@@ -194,7 +194,35 @@ SHA-256: FE49392AC3FCC4CFF5061FB647BC44A013F0F5DE2DAF32D46BA03B03B9755A6F
 8. **缺失素材与目录状态混淆** → **已修复**
    - 重检与扫描对账区分 `missing` 与 `probe_failed`，不删除历史记录。
 
-阶段 1 后续仍需覆盖：项目切换与目录不可用、扫描取消/重试、Provider 不可用恢复、候选证据一致性、审核结果进入组合/批量的约束、组合版本与素材引用校验、渲染真实进度与恢复语义。
+### 4.1 `a55e2c352079818d31df7a74a4dac3731ea4ce88` 批次
+
+1. **待审/驳回候选可进入组合方案** → **已修复**
+   - 保存方案、版本恢复、方案校验三处都要求 `review_status = 'approved'`。
+   - 组合页片段池只显示已审核且有证据的候选；审核撤回后方案标记为 `invalid`。
+   - 新增 5 项 `tests/plan-service.test.ts` 覆盖。
+
+2. **项目目录失效不可见** → **已修复**
+   - 项目总览返回并显示 `available / empty / missing / not_directory / unreadable`。
+   - 新增 2 项 `tests/project-service.test.ts`。
+
+3. **扫描取消与失败后无重试入口** → **已修复**
+   - 取消后显示“取消中…”，禁用重复点击；失败/取消/有失败项时显示“重试扫描”。
+   - 新增扫描取消语义测试，`tests/scan-service.test.ts` 现为 7 项。
+
+4. **角色已配置但缺密钥仍被当成可用** → **已修复**
+   - `getRoleStatus()` 返回启用、密钥、就绪与具体原因；`ai:analyze` 与 `ai:requestPreview` 在不可用时明确阻断。
+   - AI 识别页显示“模型不可用”、原因、“去配置”和“重新检测”。
+   - 新增 3 项 `tests/provider-role-status.test.ts`。
+
+5. **证据状态口径不一致** → **已修复**
+   - `scene_supported / transcript_supported / visual_supported` 与原有可渲染状态使用同一白名单。
+   - 审核页统计改为“有自动证据”，手工候选明确标注无自动证据。
+   - `tests/evidence.test.ts` 现为 13 项。
+
+6. **导出中显示硬编码 55%** → **已修复**
+   - 导出过程改为不确定进度条，不再伪造百分比；完成时才显示 100%。
+
+阶段 1 后续仍需覆盖：备份/诊断异常提示复核、项目目录“重新选择/修复”入口。阶段 1 全部验收后再进入阶段 2 UI。
 
 ---
 
@@ -301,7 +329,7 @@ npm run build
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | 0 | 项目接管与代码基线 | **已完成**；报告见 `docs/commercial-upgrade-baseline-2026-11-21.md` |
-| 1 | 业务闭环与数据可靠性 | **进行中**；QA/批准/导出/备份完整性批次已完成 |
+| 1 | 业务闭环与数据可靠性 | **进行中**；QA/批准/导出/备份、扫描/恢复、审核门禁与模型就绪已提交；剩目录修复入口与备份/诊断异常提示复核 |
 | 2 | 全局 UI 与毛玻璃设计系统 | 未开始（仅有基础 Token） |
 | 3 | 六个核心工作区体验 | 未开始 |
 | 4 | AI 与媒体能力增强 | 未开始，需先评估 |
@@ -309,9 +337,9 @@ npm run build
 | 6 | 自动化测试、Windows CI、发布验收 | 未开始；仓库无 `.github/workflows` |
 | 7 | 最终交付与用户验收 | 未开始 |
 
-**下一步任务卡：** 强制“已审核通过”才能进入手动组合方案。当前 `plan-service.assertPlanInput` 与 `variant-validator` 只校验候选存在、项目归属、证据状态和时间边界，没有校验 `review_status = 'approved'`；批量生成路径已经只取 approved。先写失败测试，再补后端约束，最后确认不修改既有 E2E 选择器。
+**下一步任务卡（建议）：** 项目目录失效后的“重新选择/修复”入口。当前项目总览已能显示 `empty / missing / not_directory / unreadable`，但只提示、不提供修复动作。任务卡应让用户在项目卡片上重新选择目录，校验新目录可用后写回 `root_path`，保留原素材记录并要求重新扫描；不得静默替换或删除历史数据。先写项目服务测试，再加 IPC 与 UI，最后补 E2E。
 
-随后继续：项目目录不可用状态、扫描取消/重试、Provider 恢复入口、候选证据一致性、渲染真实进度。阶段 1 全部验收后再进入阶段 2。
+随后继续：备份/诊断异常提示复核；渲染暂停/恢复语义已有真实进度与 checkpoint，但需在阶段 1 验收时复核一次。阶段 1 全部验收后再进入阶段 2。
 
 ### 六个核心页面
 
@@ -347,6 +375,8 @@ npm run build
 - `secret-store` 无跨进程锁；Provider 记录与密钥文件非事务一致。
 - 未配置 Provider 域名白名单；localhost HTTP 例外需要明确产品策略。
 - DNS SSRF 已有代码级防护，但缺独立安全复核与外部渗透证据。
+- 项目目录失效已有状态提示，但尚未提供“重新选择/修复目录”入口。
+- 导出阶段只有不确定进度，没有字节级真实进度；渲染阶段才有 FFmpeg 真实进度。
 - 未完成干净 Windows 10/11 验收；安装包未签名；缺回滚/降级与跨版本备份迁移。
 - 自动更新已接入，但未做真实 Release 端到端验收，也未做代码签名。
 
@@ -366,11 +396,11 @@ npm run build
 
 仓库：https://github.com/jfxb666/muxi-v3
 分支：feature/muxi-commercial-upgrade-2026-11-21
-代码快照：ef66a73
-已确认证据：typecheck 通过；31 个测试文件 / 157 个测试通过；build 通过；E2E 17/17 通过，约 4.3 分钟。
+代码快照：a55e2c352079818d31df7a74a4dac3731ea4ce88
+已确认证据：typecheck 通过；34 个测试文件 / 168 个测试通过；build 通过；E2E 17/17 通过，约 4.1 分钟。
 
 先核对：
-- 当前分支 HEAD 不应早于 ef66a73。
+- 当前分支 HEAD 不应早于 a55e2c352079818d31df7a74a4dac3731ea4ce88；如果你看到的是旧快照，先刷新 GitHub 页面。
 - 工作区应为干净；如果 GitHub 页面显示旧文件，先刷新或确认分支是否为 feature/muxi-commercial-upgrade-2026-11-21。
 - 如果你看到 “No commits yet on master” 或大量 ?? muxi-v3/、?? docs/，说明你读的是父目录 E:\chatgpt workspace\MUXI，不是项目仓库。
 - 不要因为父目录状态判断“还有未提交改动”，也不要要求用户提交父目录。
@@ -419,5 +449,6 @@ B. 一个问题（只问一个）：给出 2-3 个选项，标出推荐项，并
 | 2026-11-21 | 把交接文档改为交互式协议 |
 | 2026-11-21 | 更新到代码快照 `bc559ba`：补充阶段 1 完整性修复、真实测试证据、安装包 SHA-256、版本/自动更新现状、未提交改动排查、5 个待修缺陷 |
 | 2026-11-21 | 更新到代码快照 `ef66a73`：确认工作区已提交、补齐扫描/素材/恢复与识别失败持久化、测试更新为 31 文件 / 157 项、把开场消息收紧为“先状态卡 + 单问 + 后任务卡” |
+| 2026-11-21 | 更新到代码快照 `a55e2c352079818d31df7a74a4dac3731ea4ce88`：提交审核门禁、目录状态、扫描取消/重试、Provider 角色就绪、证据口径与真实导出进度；测试更新为 34 文件 / 168 项，E2E 17/17；明确“旧快照看到未提交改动”的核对方法 |
 
 **最终原则：真实功能优先、用户数据安全优先、最小 Diff、证据优先、可验证交付。**
