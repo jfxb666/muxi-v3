@@ -114,6 +114,9 @@ test.afterAll(async () => {
 
 test("creates a project, auto-scans the directory and restores state after restart", async () => {
   await expect(page.getByRole("heading", { name: "项目总览" })).toBeVisible();
+  await stubDirectory(projectRoot);
+  await page.getByRole("button", { name: "打开项目目录" }).click();
+  await expect(page.getByText("这个目录还没有关联项目。可以点击「新建项目」，把该目录设为项目工作目录。")).toBeVisible();
   await page.getByRole("button", { name: "新建项目" }).click();
   await page.getByTestId("project-name").fill("E2E 扫描项目");
   await stubDirectory(projectRoot);
