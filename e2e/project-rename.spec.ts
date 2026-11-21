@@ -141,6 +141,8 @@ test("rejects an empty project name with a real error and keeps the dialog open"
   const dialog = page.getByRole("dialog", { name: "重命名项目" });
   const input = dialog.getByTestId("project-rename-input");
   await input.fill("   ");
+  // 受控输入只在 React 提交后才呈现新值：等待该提交，避免 fill 与 Enter 之间的竞态。
+  await expect(input).toHaveValue("   ");
   await input.press("Enter");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText("项目名称不能为空")).toBeVisible();
