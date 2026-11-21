@@ -48,6 +48,16 @@ interface ScanRun {
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
+// B-07：状态筛选的中文标签单一来源（与下拉选项保持一致，供筛选摘要复用）。
+const statusFilterLabels: Record<string, string> = {
+  all: "全部状态",
+  available: "可用",
+  missing: "文件缺失",
+  failed: "探测失败",
+  analyzed: "已识别",
+  unanalyzed: "未识别",
+};
+
 function analysisLabel(asset: Asset): { text: string; color: string } {
   if (asset.analysis_status === "running" || asset.analysis_status === "queued") {
     return { text: "识别中", color: "var(--color-primary)" };
@@ -396,9 +406,29 @@ export function AssetsPage() {
             );
           }}
           disabled={filtered.length === 0}
+          title={filtered.length === 0
+            ? "当前筛选结果为空，没有可选择的素材"
+            : selectedIds.size === filtered.length
+              ? `取消选中当前筛选结果中的 ${filtered.length} 个素材（不会影响被筛选隐藏的素材）`
+              : `全选当前筛选结果中的 ${filtered.length} 个素材（不会选中被筛选隐藏的素材）`}
         >
-          {filtered.length > 0 && selectedIds.size === filtered.length ? "清除全选" : "全选"}
+          {filtered.length > 0 && selectedIds.size === filtered.length ? `清除全选（${filtered.length}）` : `全选筛选结果（${filtered.length}）`}
         </button>
+        {/* B-07：筛选/排序非默认时提供一键恢复，明确当前作用范围。 */}
+        {(query.trim() !== "" || statusFilter !== "all" || sortBy !== "time") && (
+          <button
+            data-testid="asset-clear-filters"
+            className="mui-btn !px-2.5 !py-1 !text-[11px]"
+            onClick={() => {
+              setQuery("");
+              setStatusFilter("all");
+              setSortBy("time");
+            }}
+            title="恢复默认：清空搜索、显示全部状态、按时间排序"
+          >
+            <X size={11} /> 清空筛选
+          </button>
+        )}
         {/* 存在问题素材时，提供直达问题素材的快捷筛选。 */}
         {!scanActive && problemAssets.length > 0 && statusFilter !== problemFilter && (
           <button className="mui-btn mui-btn-danger !px-2.5 !py-1 !text-[11px]" onClick={() => setStatusFilter(problemFilter)}>
@@ -406,7 +436,12 @@ export function AssetsPage() {
           </button>
         )}
         <div className="flex items-center gap-2 text-[10px]" style={{ color: "var(--color-text-dim)" }}>
-          <span>{filtered.length} / {assets.length} 个素材</span>
+          <span data-testid="asset-filter-summary">
+            {statusFilterLabels[statusFilter] || "全部状态"}
+            {query.trim() !== "" && <> · 搜索「{query.trim()}」</>}
+            · {filtered.length} / {assets.length} 个素材
+            {selectedIds.size > 0 && <> · 已选中 {selectedIds.size}</>}
+          </span>
           <span>·</span>
           <span>{formatBytes(assets.reduce((sum, asset) => sum + (asset.file_size_bytes || 0), 0))}</span>
         </div>
