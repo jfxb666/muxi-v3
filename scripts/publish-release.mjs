@@ -24,7 +24,7 @@ const installerName = `MUXI-Setup-${version}.exe`;
 const installerPath = path.join(outputDir, installerName);
 const blockmapPath = `${installerPath}.blockmap`;
 const latestPath = path.join(outputDir, "latest.yml");
-const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const npmExecPath = process.env.npm_execpath;
 const notesPath = notesArg
   ? path.resolve(root, notesArg)
   : path.join(root, "docs", `release-notes-${tag}.md`);
@@ -42,6 +42,13 @@ function run(command, commandArgs, options = {}) {
   return result;
 }
 
+function runNpm(commandArgs) {
+  if (!npmExecPath) {
+    throw new Error("请通过 npm run release:new 运行发布脚本");
+  }
+  run(process.execPath, [npmExecPath, ...commandArgs]);
+}
+
 function sha256(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex").toUpperCase();
 }
@@ -56,13 +63,13 @@ function assertArtifacts() {
 }
 
 if (!skipDist) {
-  run(npmCommand, ["run", "dist"]);
+  runNpm(["run", "dist"]);
 }
 assertArtifacts();
 
 if (!skipSmoke) {
-  run(npmCommand, ["run", "release:smoke"]);
-  run(npmCommand, ["run", "release:install-smoke", "--", installerPath]);
+  runNpm(["run", "release:smoke"]);
+  runNpm(["run", "release:install-smoke", "--", installerPath]);
 }
 
 const digest = sha256(installerPath);
