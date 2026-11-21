@@ -99,6 +99,8 @@ export function ProjectsPage() {
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [creatingSample, setCreatingSample] = useState(false);
+  const [relinkingId, setRelinkingId] = useState<string | null>(null);
+  const [rescanningId, setRescanningId] = useState<string | null>(null);
   const [onboardingDone, setOnboardingDone] = useState(() => localStorage.getItem(ONBOARDING_KEY) === "1");
   const navigate = useNavigate();
 
@@ -218,6 +220,57 @@ export function ProjectsPage() {
       return;
     }
     setNotice("这个目录还没有关联项目。可以点击「新建项目」，把该目录设为项目工作目录。");
+  };
+
+  const handleRelinkRoot = async (project: Project) => {
+    setError(null);
+    setNotice(null);
+    setRelinkingId(project.id);
+    const picked = (await window.muxi.dialog.selectDirectory()) as IpcResult;
+    if (!picked.ok) {
+      setRelinkingId(null);
+      setError(picked.error || "选择目录失败");
+      return;
+    }
+    if (!picked.data) {
+      setRelinkingId(null);
+      return;
+    }
+    const selectedRoot = String(picked.data);
+    const result = (await window.muxi.projects.relinkRoot({
+      projectId: project.id,
+      rootPath: selectedRoot,
+    })) as IpcResult;
+    setRelinkingId(null);
+    if (!result.ok) {
+      setError(result.error || "更新工作目录失败");
+      return;
+    }
+    const status = (result.data as { rootStatus?: ProjectOverview["root_status"] } | undefined)?.rootStatus;
+    const statusText = status === "available"
+      ? "目录可用"
+      : status === "empty"
+        ? "目录为空"
+        : "目录状态已刷新";
+    setNotice(`「${project.name}」工作目录已更新为 ${selectedRoot}（${statusText}）。原有素材记录已保留，请重新扫描核对文件。`);
+    void load();
+  };
+
+  const handleRescan = async (projectId: string) => {
+    setError(null);
+    setNotice(null);
+    setRescanningId(projectId);
+    const result = (await window.muxi.scan.start({
+      projectId,
+      mode: "incremental",
+    })) as IpcResult;
+    setRescanningId(null);
+    if (!result.ok) {
+      setError(result.error || "启动重新扫描失败");
+      return;
+    }
+    setNotice("已启动重新扫描；完成后会核对现有素材文件，不会删除历史记录。");
+    void load();
   };
 
   const handleCreateSample = async () => {
@@ -443,12 +496,12 @@ export function ProjectsPage() {
                           </div>
                           {overview?.root_status === "empty" && (
                             <div className="text-[9.5px] mt-1" style={{ color: "var(--color-warning)" }}>
-                              工作目录为空，加入视频后重新扫描即可建立素材库。
+                              工作目录为空。可重新选择目录，或加入视频后重新扫描。
                             </div>
                           )}
                           {overview && ["missing", "not_directory", "unreadable"].includes(overview.root_status) && (
                             <div className="text-[9.5px] mt-1" style={{ color: "var(--color-error)" }}>
-                              工作目录不可用，扫描前请重新选择或恢复该目录。
+                              工作目录不可用。可重新选择目录，原有素材记录会保留。
                             </div>
                           )}
                         </div>
@@ -486,6 +539,39 @@ export function ProjectsPage() {
                             <span>{progress}%</span>
                           </div>
                           <ProgressBar value={progress} />
+                        </div>
+                      )}
+
+                      {overview && overview.root_status !== "available" && (
+                        <div className="flex flex-wrap gap-1.5 mt-2.5" onClick={(event) => event.stopPropagation()}>
+                          <button
+                            data-testid="project-relink-root"
+                            className="mui-btn mui-btn-primary !px-2 !py-1 !text-[10px]"
+                            disabled={relinkingId === project.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleRelinkRoot(project);
+                            }}
+                          >
+                            {relinkingId === project.id
+                              ? <><Loader2 size={10} className="animate-spin" /> 选择中…</>
+                              : <><FolderOpen size={10} /> 重新选择目录</>}
+                          </button>
+                          <button
+                            data-testid="project-rescan"
+                            className="mui-btn !px-2 !py-1 !text-[10px]"
+                            disabled={!["available", "empty"].includes(overview.root_status)
+                              || rescanningId === project.id
+                              || relinkingId === project.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleRescan(project.id);
+                            }}
+                          >
+                            {rescanningId === project.id
+                              ? <><Loader2 size={10} className="animate-spin" /> 启动中…</>
+                              : <><RefreshCw size={10} /> 重新扫描</>}
+                          </button>
                         </div>
                       )}
 

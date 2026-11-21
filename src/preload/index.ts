@@ -13,6 +13,7 @@ const api = {
     create: (input: { name: string; rootPath: string; rightsConfirmed: true; rightsScope?: string }) => invoke("muxi:projects:create", input),
     get: (input: { projectId: string }) => invoke("muxi:projects:get", input),
     rename: (input: { projectId: string; newName: string }) => invoke("muxi:projects:rename", input),
+    relinkRoot: (input: { projectId: string; rootPath: string }) => invoke("muxi:projects:relinkRoot", input),
     delete: (input: { projectId: string }) => invoke("muxi:projects:delete", input),
     createSample: () => invoke("muxi:projects:createSample"),
   },

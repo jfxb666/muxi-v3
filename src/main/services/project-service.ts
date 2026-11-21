@@ -104,6 +104,41 @@ export function renameProject(id: string, newName: string) {
   return getProjectById(id);
 }
 
+function sameRootPath(left: string, right: string): boolean {
+  const normalize = (value: string) => path.resolve(value).replace(/[\\/]+$/, "");
+  const leftPath = normalize(left);
+  const rightPath = normalize(right);
+  return process.platform === "win32"
+    ? leftPath.toLowerCase() === rightPath.toLowerCase()
+    : leftPath === rightPath;
+}
+
+export function relinkProjectRoot(projectId: string, rootPath: string) {
+  const db = getDatabase();
+  const project = getProjectById(projectId);
+  if (!project) throw new Error(`项目不存在: ${projectId}`);
+  if (!rootPath.trim()) throw new Error("工作目录不能为空");
+  if (!path.isAbsolute(rootPath)) throw new Error("工作目录必须是绝对路径");
+  const normalizedRoot = path.resolve(rootPath.trim());
+  const rootStatus = inspectProjectRoot(normalizedRoot);
+  if (rootStatus === "missing") throw new Error("所选目录不存在，请重新选择");
+  if (rootStatus === "not_directory") throw new Error("所选路径不是目录");
+  if (rootStatus === "unreadable") throw new Error("所选目录不可读，请检查权限");
+
+  const duplicate = listProjects().find(
+    (row) => row.id !== projectId && sameRootPath(row.root_path, normalizedRoot)
+  );
+  if (duplicate) throw new Error(`该目录已被项目「${duplicate.name}」使用`);
+
+  const result = db.prepare(
+    "UPDATE projects SET root_path = ?, updated_at = datetime('now') WHERE id = ?"
+  ).run(normalizedRoot, projectId);
+  if (result.changes === 0) throw new Error(`项目不存在: ${projectId}`);
+  const updated = getProjectById(projectId);
+  if (!updated) throw new Error("工作目录更新失败");
+  return { project: updated, rootStatus };
+}
+
 export function deleteProject(id: string) {
   const db = getDatabase();
   const result = db.prepare("DELETE FROM projects WHERE id = ?").run(id);

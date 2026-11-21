@@ -28,7 +28,7 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, renameProjectSchema, projectIdSchema, importAssetSchema,
+  createProjectSchema, renameProjectSchema, relinkProjectRootSchema, projectIdSchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema,
 } from "../../shared/schemas/ipc";
@@ -107,6 +107,13 @@ function registerIpcHandlersGuarded(): void {
     try {
       const input = validate(renameProjectSchema, raw);
       return ok(projectService.renameProject(input.projectId, input.newName));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:projects:relinkRoot", (_event, raw: unknown) => {
+    try {
+      const input = validate(relinkProjectRootSchema, raw);
+      return ok(projectService.relinkProjectRoot(input.projectId, input.rootPath));
     } catch (err) { return fail(err); }
   });
 

@@ -9,6 +9,7 @@ declare global {
         create: (input: { name: string; rootPath: string; rightsConfirmed: true; rightsScope?: string }) => Promise<unknown>;
         get: (input: { projectId: string }) => Promise<unknown>;
         rename: (input: { projectId: string; newName: string }) => Promise<unknown>;
+        relinkRoot: (input: { projectId: string; rootPath: string }) => Promise<unknown>;
         delete: (input: { projectId: string }) => Promise<unknown>;
         createSample: () => Promise<unknown>;
       };

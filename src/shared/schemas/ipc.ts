@@ -15,6 +15,11 @@ export const renameProjectSchema = z.object({
   newName: z.string().min(1).max(200),
 });
 
+export const relinkProjectRootSchema = z.object({
+  projectId: z.string().uuid(),
+  rootPath: z.string().min(1).max(1000),
+});
+
 export const projectIdSchema = z.object({ projectId: z.string().uuid() });
 export const assetIdSchema = z.object({ assetId: z.string().uuid() });
 export const clipIdSchema = z.object({ clipId: z.string().uuid() });
