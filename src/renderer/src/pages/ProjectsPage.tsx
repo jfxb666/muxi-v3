@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle, ArrowUpRight, CheckCircle2, Clock3, FolderOpen, Loader2,
-  Plus, RefreshCw, Settings, Sparkles, Star, Trash2, Upload, XCircle,
+  Pencil, Plus, RefreshCw, Settings, Sparkles, Star, Trash2, Upload, XCircle,
 } from "lucide-react";
 import { OnboardingWizard } from "../components/OnboardingWizard";
 import { FirstRunGuide } from "../components/FirstRunGuide";
 import { assistantMessage, nextStepAction, productionStages } from "../lib/next-step";
 import {
-  Chip, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar, Skeleton,
+  Chip, Dialog, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar, Skeleton,
   StatCard, formatBytes, cx, fileNameOf,
 } from "../components/ui";
 
@@ -103,6 +103,10 @@ export function ProjectsPage() {
   const [creatingSample, setCreatingSample] = useState(false);
   const [relinkingId, setRelinkingId] = useState<string | null>(null);
   const [rescanningId, setRescanningId] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; current: string } | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameSaving, setRenameSaving] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [onboardingDone, setOnboardingDone] = useState(() => localStorage.getItem(ONBOARDING_KEY) === "1");
   const navigate = useNavigate();
 
@@ -218,6 +222,57 @@ export function ProjectsPage() {
     if (result.ok) void load();
     else setError(result.error || "删除失败");
   };
+
+  const openRename = (project: Project) => {
+    setError(null);
+    setNotice(null);
+    setRenaming({ id: project.id, current: project.name });
+    setRenameValue(project.name);
+    setRenameError(null);
+    setRenameSaving(false);
+  };
+
+  const closeRename = () => {
+    if (renameSaving) return;
+    setRenaming(null);
+    setRenameValue("");
+    setRenameError(null);
+  };
+
+  const submitRename = async () => {
+    if (!renaming || renameSaving) return;
+    const newName = renameValue.trim();
+    if (!newName) {
+      setRenameError("项目名称不能为空");
+      return;
+    }
+    setRenameSaving(true);
+    setRenameError(null);
+    const result = (await window.muxi.projects.rename({ projectId: renaming.id, newName })) as IpcResult;
+    setRenameSaving(false);
+    if (!result.ok) {
+      // IPC 失败时保留用户输入，展示真实错误。
+      setRenameError(result.error || "重命名失败");
+      return;
+    }
+    const renamed = result.data as Project | null;
+    const renamedName = renamed?.name || newName;
+    setRenaming(null);
+    setRenameValue("");
+    setNotice(`项目已重命名为「${renamedName}」。名称只更新本机工程记录，不会重命名磁盘上的工作目录。`);
+    void load();
+  };
+
+  // 重命名弹窗打开后聚焦输入框并全选，便于直接输入替换；晚于 Dialog 的面板聚焦执行。
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!renaming) return;
+    const timer = window.setTimeout(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [renaming]);
 
   const selectDirectory = async () => {
     const result = (await window.muxi.dialog.selectDirectory()) as IpcResult;
@@ -598,16 +653,30 @@ export function ProjectsPage() {
                             </div>
                           )}
                         </div>
-                        <button
-                          className="mui-icon-btn !w-7 !h-7 flex-shrink-0"
-                          title="删除项目"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void handleDelete(project.id, project.name);
-                          }}
-                        >
-                          <Trash2 size={13} style={{ color: "var(--color-error)" }} />
-                        </button>
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          <button
+                            className="mui-icon-btn !w-7 !h-7"
+                            data-testid="project-rename"
+                            title="重命名项目"
+                            aria-label="重命名项目"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openRename(project);
+                            }}
+                          >
+                            <Pencil size={13} style={{ color: "var(--color-text-muted)" }} />
+                          </button>
+                          <button
+                            className="mui-icon-btn !w-7 !h-7 flex-shrink-0"
+                            title="删除项目"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleDelete(project.id, project.name);
+                            }}
+                          >
+                            <Trash2 size={13} style={{ color: "var(--color-error)" }} />
+                          </button>
+                        </div>
                       </div>
 
                       {overview && (
@@ -793,6 +862,54 @@ export function ProjectsPage() {
             </div>
           </div>
         </div>
+      )}
+      {renaming && (
+        <Dialog
+          open
+          onClose={closeRename}
+          title="重命名项目"
+          meta={renaming.current}
+          width={520}
+        >
+          <div className="space-y-3.5">
+            {renameError && <ErrorBanner onClose={() => setRenameError(null)} helpArticleId="muxi-overview">{renameError}</ErrorBanner>}
+            <Field label="项目名称" hint="仅修改本机工程记录中的显示名称，不会重命名磁盘上的工作目录。">
+              <input
+                ref={renameInputRef}
+                data-testid="project-rename-input"
+                className="mui-input"
+                value={renameValue}
+                maxLength={200}
+                onChange={(event) => setRenameValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void submitRename();
+                  }
+                }}
+                placeholder="输入新的项目名称"
+              />
+            </Field>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                data-testid="project-rename-cancel"
+                className="mui-btn mui-btn-ghost"
+                onClick={closeRename}
+                disabled={renameSaving}
+              >
+                取消
+              </button>
+              <button
+                data-testid="project-rename-submit"
+                className="mui-btn mui-btn-primary"
+                onClick={() => void submitRename()}
+                disabled={renameSaving || !renameValue.trim()}
+              >
+                {renameSaving ? <><Loader2 size={13} className="animate-spin" /> 保存中…</> : "保存"}
+              </button>
+            </div>
+          </div>
+        </Dialog>
       )}
     </div>
   );
