@@ -78,7 +78,7 @@ export function ReportsPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="batch-reports">{error}</ErrorBanner>}
 
       {reports.length === 0 ? (
         <div className="text-center py-16" style={{ color: "var(--color-text-muted)" }}>

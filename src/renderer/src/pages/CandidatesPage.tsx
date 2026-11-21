@@ -333,7 +333,7 @@ export function CandidatesPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="review-evidence-detail">{error}</ErrorBanner>}
       {notice && <NoticeBanner>{notice}</NoticeBanner>}
 
       <div className="grid grid-cols-2 xl:grid-cols-5 gap-2.5 mb-3">

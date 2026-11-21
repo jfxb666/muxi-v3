@@ -465,7 +465,7 @@ export function CompositionPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="composition-validation">{error}</ErrorBanner>}
       {message && <NoticeBanner>{message}</NoticeBanner>}
 
       <div className="flex flex-wrap items-center gap-2 mb-3">

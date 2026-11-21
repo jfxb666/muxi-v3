@@ -144,6 +144,8 @@ export function SettingsPage() {
   const [priceEditId, setPriceEditId] = useState<string | null>(null);
   const [priceForm, setPriceForm] = useState({ input: "", output: "" });
   const [error, setError] = useState<string | null>(null);
+  // B-06：备份/恢复流程的独立错误态，帮助链接指向备份恢复说明而非 Provider 连接。
+  const [backupError, setBackupError] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [connectionResults, setConnectionResults] = useState<Record<string, ConnectionResult | { error: string }>>({});
@@ -396,12 +398,13 @@ export function SettingsPage() {
 
   const handleCreateBackup = async () => {
     setError(null);
+    setBackupError(null);
     setDataMessage(null);
-    if (!selectedProjectId) { setError("请先选择要备份的项目"); return; }
+    if (!selectedProjectId) { setBackupError("请先选择要备份的项目"); return; }
     setOperation("backup");
     const res = (await window.muxi.backup.create({ projectId: selectedProjectId, targetDir: backupDir.trim() || undefined, includeMedia })) as IpcResult;
     setOperation(null);
-    if (!res.ok) { setError(res.error || "备份失败"); return; }
+    if (!res.ok) { setBackupError(res.error || "备份失败"); return; }
     const data = res.data as { backupPath: string; manifest: { counts: Record<string, number> } };
     setBackupPath(data.backupPath);
     setDataMessage(`备份完成：${data.backupPath}`);
@@ -409,24 +412,26 @@ export function SettingsPage() {
 
   const handlePreviewBackup = async () => {
     setError(null);
+    setBackupError(null);
     setDataMessage(null);
-    if (!backupPath) { setError("请选择备份目录"); return; }
+    if (!backupPath) { setBackupError("请选择备份目录"); return; }
     setOperation("preview");
     const res = (await window.muxi.backup.preview({ backupPath })) as IpcResult;
     setOperation(null);
-    if (!res.ok) { setBackupPreview(null); setError(res.error || "备份预览失败"); return; }
+    if (!res.ok) { setBackupPreview(null); setBackupError(res.error || "备份预览失败"); return; }
     setBackupPreview(res.data as BackupPreviewData);
   };
 
   const handleRestoreBackup = async () => {
     setError(null);
+    setBackupError(null);
     setDataMessage(null);
-    if (!backupPreview?.valid) { setError("请先预览并通过备份校验"); return; }
+    if (!backupPreview?.valid) { setBackupError("请先预览并通过备份校验"); return; }
     if (!window.confirm("将备份恢复为一个新项目，不会覆盖现有项目。继续吗？")) return;
     setOperation("restore");
     const res = (await window.muxi.backup.restore({ backupPath, targetDir: restoreDir.trim() || undefined })) as IpcResult;
     setOperation(null);
-    if (!res.ok) { setError(res.error || "恢复失败"); return; }
+    if (!res.ok) { setBackupError(res.error || "恢复失败"); return; }
     const data = res.data as { projectName: string; rootPath: string; counts: Record<string, number> };
     setDataMessage(`已恢复项目「${data.projectName}」到 ${data.rootPath}；素材 ${data.counts.assets}，候选 ${data.counts.candidates}，渲染任务 ${data.counts.renderJobs}`);
     loadProjects();
@@ -619,6 +624,7 @@ export function SettingsPage() {
       </div>
 
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-provider-connection">{error}</ErrorBanner>}
+      {backupError && <ErrorBanner onClose={() => setBackupError(null)} helpArticleId="settings-guide">{backupError}</ErrorBanner>}
       {dataMessage && <NoticeBanner><span className="break-all">{dataMessage}</span></NoticeBanner>}
 
       {tab === "ai" && (

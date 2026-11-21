@@ -51,6 +51,7 @@ export function ClipsPage() {
       window.muxi.assets.list({ projectId }) as Promise<IpcResult>,
     ]);
     if (clipsRes.ok) setClips((clipsRes.data as Clip[]) || []);
+    else setError(clipsRes.error || "加载片段失败");
     if (assetsRes.ok) {
       const list = ((assetsRes.data as Asset[]) || []).filter((a) => a.availability_status === "available");
       setAssets(list);
@@ -130,7 +131,7 @@ export function ClipsPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="composition">{error}</ErrorBanner>}
 
       {assets.length === 0 && (
         <EmptyState

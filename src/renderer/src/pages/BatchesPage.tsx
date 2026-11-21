@@ -192,7 +192,7 @@ export function BatchesPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="batches-overview">{error}</ErrorBanner>}
       {notice && <NoticeBanner>{notice}</NoticeBanner>}
 
       {showCreate && (
