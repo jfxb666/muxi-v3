@@ -4,7 +4,7 @@ import {
   HelpCircle, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { assistantMessage, type AssistantOverview } from "../lib/next-step";
+import { assistantMessage, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
 import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
@@ -253,6 +253,26 @@ export function AppShell() {
                 {projectId ? "本机工程" : "本机模式"}
               </Chip>
             </span>
+            {/* 当前项目生产阶段导航：与项目总览的阶段条共用 productionStages 单一推导；宽屏显示。 */}
+            {overview && (
+              <nav className="mui-topbar-stages items-center gap-1 hidden xl:flex" aria-label="当前项目生产阶段">
+                {productionStages(overview).map((stage) => {
+                  const pageKey = STAGE_PAGE_ROUTES[stage.key];
+                  return (
+                    <button
+                      key={stage.key}
+                      className="mui-chip !text-[10px] !min-h-[24px] cursor-pointer"
+                      data-testid={`topbar-stage-${stage.key}`}
+                      data-state={stage.state}
+                      title={`${stage.label}阶段：${stage.state === "done" ? "已有真实产出" : stage.state === "active" ? "当前待推进" : "尚未开始"}；点击打开对应页面`}
+                      onClick={() => navigate(`/project/${projectId}/${pageKey}`)}
+                    >
+                      {stage.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
             {rightsMissing && <Chip tone="warning">历史项目未记录素材授权</Chip>}
           </div>
 

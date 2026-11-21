@@ -86,3 +86,112 @@ export function nextStepAction(overview: AssistantOverview | null): NextStepActi
   if (overview.export_count === 0) return { label: "去导出成片", route: "export" };
   return { label: "查看任务中心", route: "tasks" };
 }
+
+// ---- A-07：全局统一的阶段推导（唯一来源） ----
+// productionStages（五段阶段条）与 buildGuideSteps（七步引导）共享同一组 done 布尔，
+// 阶段 key 与页面 key 一一对应，保证项目总览、顶部导航和引导卡的说法永远一致。
+
+// 阶段 key → 业务页面 key（ProjectsPage / AppShell 阶段导航拼接 /project/<id>/<key>）。
+export const STAGE_PAGE_ROUTES: Record<StageKey, string> = {
+  assets: "assets",
+  analysis: "analysis",
+  review: "candidates",
+  render: "composition",
+  export: "export",
+};
+
+export type GuideStepState = "done" | "active" | "pending" | "optional";
+
+export interface GuideStep {
+  key: string;
+  title: string;
+  description: string;
+  state: GuideStepState;
+  route?: string;
+  routeLabel?: string;
+  optional?: boolean;
+}
+
+// 七步首次制作引导：云端分析为可选步骤（未完成不阻塞，手工片段路径可绕过）；
+// 当前活跃步骤 = 第一个未完成的必需步骤。
+export function buildGuideSteps(overview: StageOverview): GuideStep[] {
+  const done = {
+    assets: overview.asset_count > 0,
+    localAnalysis: overview.analyzed_count > 0,
+    candidates: overview.pending_candidates + overview.approved_candidates > 0,
+    review: overview.approved_candidates > 0,
+    render: overview.completed_renders > 0,
+    export: overview.export_count > 0,
+  };
+  const steps: Array<{ key: string; title: string; description: string; optional?: boolean; doneFlag?: boolean; route?: string; routeLabel?: string }> = [
+    {
+      key: "create",
+      title: "创建项目",
+      description: "选择工作目录并确认素材授权；创建后会自动扫描。",
+      doneFlag: true,
+    },
+    {
+      key: "assets",
+      title: "扫描 / 导入素材",
+      description: "素材管理页扫描项目目录，或导入单个视频。",
+      doneFlag: done.assets,
+      route: "assets",
+      routeLabel: "去素材管理",
+    },
+    {
+      key: "local-analysis",
+      title: "本地识别（场景切分 + 转写）",
+      description: "AI 识别页执行本地场景切分与对白转写；未安装 ASR 时该阶段自动跳过。",
+      doneFlag: done.localAnalysis,
+      route: "analysis",
+      routeLabel: "去 AI 识别",
+    },
+    {
+      key: "cloud-analysis",
+      title: "云端分析生成候选（可选）",
+      description: "需要已配置并测试过的 Provider；也可以改用剪辑片段页的手工片段路径。",
+      optional: true,
+      doneFlag: done.candidates,
+      route: "analysis",
+      routeLabel: "去 AI 识别",
+    },
+    {
+      key: "review",
+      title: "审核高光候选",
+      description: "逐条核对证据后保留候选；保留的候选才能进入组合。",
+      doneFlag: done.review,
+      route: "candidates",
+      routeLabel: "去高光审核",
+    },
+    {
+      key: "render",
+      title: "组合编排并渲染",
+      description: "片段加入时间线、校验通过后启动渲染；QA 在任务中心查看。",
+      doneFlag: done.render,
+      route: "composition",
+      routeLabel: "去组合编排",
+    },
+    {
+      key: "export",
+      title: "批准并导出",
+      description: "QA 与人工批准满足后，在导出成片页完成交付并核对 SHA-256 记录。",
+      doneFlag: done.export,
+      route: "export",
+      routeLabel: "去导出成片",
+    },
+  ];
+
+  let activeAssigned = false;
+  return steps.map((step) => {
+    if (step.doneFlag) return { ...step, state: "done" as const };
+    if (step.optional) {
+      // 可选步骤永远标注「可选」，不占用当前步骤位（手工片段路径可完全绕过云端分析）。
+      return { ...step, state: "optional" as const };
+    }
+    if (!activeAssigned) {
+      activeAssigned = true;
+      return { ...step, state: "active" as const };
+    }
+    return { ...step, state: "pending" as const };
+  });
+}
