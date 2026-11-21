@@ -4,6 +4,7 @@
 > **仓库：** https://github.com/jfxb666/muxi-v3
 > **开发分支：** `codex/provider-inline-verification`（主开发分支，已推送远端）
 > **已验证代码快照：** `5aabf4a` — `feat(ui): complete 12-page UI/UX upgrade (implementation plan batches A-F, v0.1.6)`。`typecheck`、36 文件 / 189 项单测、`build`、20/20 E2E 均在此树执行通过。
+> **v0.1.7 进行中（A 方向：帮助与学习体系）**：docs/product-completeness-upgrade-plan-2026-11-22.md 的 A-01 至 A-12 已全部实施（帮助中心 22 篇文章/6 分类、首次制作引导、向导优化、页面上下文帮助、助手协同、错误帮助链接、日期格式统一），执行记录见该文档第 10 节。工作分支 HEAD 已包含 v0.1.7 改动（版本 5 处已同步 0.1.7），尚未打包发布。
 > **已发布 Release：** https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.6 — tag `v0.1.6` 指向 `f55fc4e`，资产含 `MUXI-Setup-0.1.6.exe`（232,717,790 bytes）、`latest.yml`、`MUXI-Setup-0.1.6.exe.blockmap`，均已 `uploaded`。发布前已通过 `release:smoke` 与 `release:install-smoke`（schema v11 / integrity ok / 安装卸载退出码 0）。
 > **提交核对：** `git rev-parse HEAD` 必须等于 `git ls-remote origin refs/heads/codex/provider-inline-verification`。两者相等即无未推送提交；不要用本文件里的 SHA 代替这条核对。
 > **版本：** 0.1.6（5 处同步：package.json / src/shared/app-meta.ts / src/shared/constants.ts / src/preload/index.ts appVersion / AppShell.tsx 状态栏）
