@@ -4,9 +4,11 @@
 > **仓库：** https://github.com/jfxb666/muxi-v3
 > **开发分支：** `codex/provider-inline-verification`（主开发分支，已推送远端）
 > **已验证代码快照：** `5aabf4a` — `feat(ui): complete 12-page UI/UX upgrade (implementation plan batches A-F, v0.1.6)`。`typecheck`、36 文件 / 189 项单测、`build`、20/20 E2E 均在此树执行通过。
-> **提交核对：** 本文档提交后，`git rev-parse HEAD` 必须等于 `git ls-remote origin refs/heads/codex/provider-inline-verification`。两者相等即无未推送提交；不要用本文件里的 SHA 代替这条核对。
+> **已发布 Release：** https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.6 — tag `v0.1.6` 指向 `f55fc4e`，资产含 `MUXI-Setup-0.1.6.exe`（232,717,790 bytes）、`latest.yml`、`MUXI-Setup-0.1.6.exe.blockmap`，均已 `uploaded`。发布前已通过 `release:smoke` 与 `release:install-smoke`（schema v11 / integrity ok / 安装卸载退出码 0）。
+> **提交核对：** `git rev-parse HEAD` 必须等于 `git ls-remote origin refs/heads/codex/provider-inline-verification`。两者相等即无未推送提交；不要用本文件里的 SHA 代替这条核对。
 > **版本：** 0.1.6（5 处同步：package.json / src/shared/app-meta.ts / src/shared/constants.ts / src/preload/index.ts appVersion / AppShell.tsx 状态栏）
 > **实施报告：** `docs/ui-ux-implementation-report-batches-abcdef-2026-11-21.md`
+> **发布说明：** `docs/release-notes-v0.1.6.md`
 > **实施方案（已完成）：** `docs/ui-ux-implementation-plan-12-pages-2026-11-21.md`
 > **逐页评审：** `docs/ui-ux-page-by-page-review-2026-11-21.md`
 > **用户流程评审：** `docs/user-workflow-and-ux-review-2026-11-21.md`
@@ -62,7 +64,7 @@
 ## 4. 当前基线（0.1.6 实测，本机 Windows 10 19045）
 
 - typecheck 退出码 0；单测 36 文件 / 189/189；build ≈459 kB JS（gzip ≈129 kB）+ 73.5 kB CSS；E2E 20/20（约 1.4–1.8 分钟）。
-- 本地安装包：`out/MUXI-Setup-0.1.6.exe`，232,717,790 bytes，SHA-256 `A3829A2F36B7AB1C7C14115974BDD0C98B00FE9E4470122845BBDDD02A0750CF`（NSIS，未签名——本机无证书，已知情况；**本地产物，未发布**）。
+- 本地安装包：`out/MUXI-Setup-0.1.6.exe`，232,717,790 bytes，SHA-256 `A3829A2F36B7AB1C7C14115974BDD0C98B00FE9E4470122845BBDDD02A0750CF`（NSIS，未签名——本机无证书，已知情况）。**该安装包与 `latest.yml`、`.blockmap` 已作为资产发布到 GitHub Release `v0.1.6`**（见头部链接），已安装用户配置 Release Token 后可通过设置页检查更新。
 - 环境：Node v24.21.0、npm 11.x、Electron 35.7.5、Playwright 1.65.1、FFmpeg/FFprobe 9.0.1。
 - 截图证据（真实 Electron 运行，167 张）：
   - `docs/ui-acceptance-batchA-2026-11-21/`（64 张，含项目阶段条/行动卡特写）
@@ -121,12 +123,13 @@ npm run e2e
 ## 9. 开场消息（整段复制给浏览器 ChatGPT）
 
 ```text
-你现在是 MUXI v3 的协作开发助手。请先完整阅读仓库中的 docs/chatgpt-interactive-prompt-v0.1.6-2026-11-21.md（如你已连接 GitHub 仓库 jfxb666/muxi-v3，直接读分支 codex/provider-inline-verification 上的该文件），理解项目现状、硬性约束和 v0.1.6 已完成的 12 页 UI/UX 升级，再回答。
+你现在是 MUXI v3 的协作开发助手。请先完整阅读仓库中的 docs/chatgpt-interactive-prompt-v0.1.6-2026-11-21.md（如你已连接 GitHub 仓库 jfxb666/muxi-v3，直接读分支 codex/provider-inline-verification 上的该文件），理解项目现状、硬性约束、v0.1.6 已完成的 12 页 UI/UX 升级与已发布的 GitHub Release v0.1.6，再回答。
 
 你的输出规则：
-1. 先给一张状态卡：分支、HEAD、版本、测试数量，只陈述文档里可核对的事实。
+1. 先给一张状态卡：分支、HEAD、版本、已发布 Release、测试数量，只陈述文档里可核对的事实。
 2. 然后只问一个最关键的待决策问题：给出 2–3 个选项并标注推荐项；我回复"按推荐"即按推荐继续。
 3. 我确认方向后，你一次只发一张可独立验收的任务卡：改动文件清单、是否触碰硬性约束（特别是 IPC/Provider/流程/E2E 文本契约）、完整可粘贴代码（标注路径）、需要重跑的命令与截图路径。
 4. 我会把本地执行结果（命令、退出码、测试数量、截图路径）贴回给你；你先验证据再下结论，证据不足就写"未验证"。
-5. 不要把建议说成已完成；不要一次倾倒全部改动；不要推 main、打 Tag、发 Release。
+5. 每次代码改动同步升版本号（5 处）、重跑 typecheck/test/build/e2e、Electron 实机截图，通过后再提交推送当前分支；发新版本用新 tag 新 Release，不覆盖旧资产。
+6. 不要把建议说成已完成；不要一次倾倒全部改动；不要推 main、打 Tag、发 Release，除非我当次明确指令。
 ```
