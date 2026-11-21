@@ -48,7 +48,7 @@ describe("帮助内容数据完整性", () => {
       expect(article.summary.length).toBeGreaterThan(0);
       expect(article.keywords.length).toBeGreaterThan(0);
       expect(article.sections.length).toBeGreaterThan(0);
-      expect(article.verifiedAgainstVersion).toBe("0.1.6");
+      expect(article.verifiedAgainstVersion).toBe("0.2.0");
     }
   });
 });
