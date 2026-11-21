@@ -111,7 +111,7 @@ export function RendersPage() {
       )}
 
       {activeClips.length > 0 && (
-        <div className="mb-6">
+        <div className="mui-render-available mb-6">
           <h2 className="text-sm mb-2" style={{ color: "var(--color-text-muted)" }}>可渲染的片段</h2>
           <div className="flex flex-wrap gap-2">
             {activeClips.map((c) => (
@@ -129,14 +129,14 @@ export function RendersPage() {
       )}
 
       {jobs.length === 0 ? (
-        <div className="text-center py-16" style={{ color: "var(--color-text-muted)" }}>
+        <div className="mui-empty-state text-center py-16" style={{ color: "var(--color-text-muted)" }}>
           <p className="mb-2">暂无渲染任务</p>
           <p className="text-sm">先创建片段，然后从这里启动 FFmpeg 渲染。</p>
         </div>
       ) : (
         <div className="space-y-3">
           {jobs.map((job) => (
-            <div key={job.id} className="px-4 py-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+            <div key={job.id} className="mui-render-job px-4 py-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
               <div className="flex items-center justify-between mb-2">
                 <div className="font-medium text-sm">{getClipName(job.clip_id)}</div>
                 <StatusBadge status={job.status} />

@@ -121,13 +121,13 @@ export function ClipsPage() {
       )}
 
       {assets.length === 0 && (
-        <div className="text-center py-16" style={{ color: "var(--color-text-muted)" }}>
+        <div className="mui-empty-state text-center py-16" style={{ color: "var(--color-text-muted)" }}>
           <p>请先在「素材管理」导入至少一个可用视频。</p>
         </div>
       )}
 
       {(showCreate || editingClip) && (
-        <div className="mb-6 p-4 rounded-lg space-y-3" style={{ background: "var(--color-surface-raised)" }}>
+        <div className="mui-clip-editor mb-6 p-4 rounded-lg space-y-3" style={{ background: "var(--color-surface-raised)" }}>
           <div className="text-sm font-medium">{editingClip ? "编辑片段时间" : "新建片段"}</div>
           {!editingClip && (
             <>
@@ -203,7 +203,7 @@ export function ClipsPage() {
       )}
 
       {clips.length > 0 && (
-        <div className="rounded-lg overflow-hidden" style={{ border: "1px solid var(--color-border)" }}>
+        <div className="mui-clips-table rounded-lg overflow-hidden" style={{ border: "1px solid var(--color-border)" }}>
           <table className="w-full text-sm">
             <thead>
               <tr style={{ background: "var(--color-surface-raised)" }}>
