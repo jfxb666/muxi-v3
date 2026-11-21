@@ -8,7 +8,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { VideoPreviewModal } from "../components/VideoPreviewModal";
 import {
   Chip, EmptyState, ErrorBanner, InlineNote, NoticeBanner, PageHeader, Panel,
-  PanelHead, ProgressBar, Segmented, formatBytes, fileNameOf, cx, shortTimecode,
+  PanelHead, ProgressBar, Segmented, compareFileNames, formatBytes, fileNameOf, cx, shortTimecode,
 } from "../components/ui";
 
 interface Asset {
@@ -121,7 +121,7 @@ export function AssetsPage() {
       return true;
     });
     return rows.sort((left, right) => {
-      if (sortBy === "name") return fileNameOf(left.source_path).localeCompare(fileNameOf(right.source_path), "zh-CN");
+      if (sortBy === "name") return compareFileNames(fileNameOf(left.source_path), fileNameOf(right.source_path));
       if (sortBy === "duration") return (right.duration_ms || 0) - (left.duration_ms || 0);
       return String(right.created_at || "").localeCompare(String(left.created_at || ""));
     });
@@ -335,6 +335,20 @@ export function AssetsPage() {
           <option value="name">按文件名排序</option>
           <option value="duration">按时长排序</option>
         </select>
+        <button
+          data-testid="asset-select-all"
+          className="mui-btn !px-2.5 !py-1 !text-[11px]"
+          onClick={() => {
+            setSelectedIds((current) =>
+              filtered.length > 0 && current.size === filtered.length
+                ? new Set<string>()
+                : new Set(filtered.map((asset) => asset.id)),
+            );
+          }}
+          disabled={filtered.length === 0}
+        >
+          {filtered.length > 0 && selectedIds.size === filtered.length ? "清除全选" : "全选"}
+        </button>
         <div className="flex items-center gap-2 text-[10px]" style={{ color: "var(--color-text-dim)" }}>
           <span>{filtered.length} / {assets.length} 个素材</span>
           <span>·</span>

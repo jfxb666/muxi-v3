@@ -88,6 +88,23 @@ interface LogRow {
 
 const EMPTY_STAGES: AssetStages = { scene: "idle", asr: "idle", analyze: "idle" };
 
+// 识别管线运行状态保存在模块级：切换页面后返回时仍能显示真实进度（后台流程继续执行）。
+const pipelineRun: {
+  running: boolean;
+  runStartedAt: number | null;
+  runIds: string[];
+  runOptions: { scene: boolean; asr: boolean; analyze: boolean };
+  stages: Record<string, AssetStages>;
+  logs: LogRow[];
+} = {
+  running: false,
+  runStartedAt: null,
+  runIds: [],
+  runOptions: { scene: true, asr: true, analyze: false },
+  stages: {},
+  logs: [],
+};
+
 export function AnalysisPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
@@ -99,7 +116,7 @@ export function AnalysisPage() {
   const [targetCount, setTargetCount] = useState(5);
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [consent, setConsent] = useState(false);
-  const [running, setRunning] = useState(false);
+  const [running, setRunning] = useState(pipelineRun.running);
   const [detecting, setDetecting] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [sceneInfo, setSceneInfo] = useState<string | null>(null);
@@ -109,16 +126,31 @@ export function AnalysisPage() {
   const [role, setRole] = useState<RoleBinding | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [stages, setStages] = useState<Record<string, AssetStages>>({});
-  const [logs, setLogs] = useState<LogRow[]>([]);
-  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
+  const [stages, setStages] = useState<Record<string, AssetStages>>({ ...pipelineRun.stages });
+  const [logs, setLogs] = useState<LogRow[]>([...pipelineRun.logs]);
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(pipelineRun.runStartedAt);
   const [options, setOptions] = useState({ scene: true, asr: true, analyze: false });
+  const [, setTick] = useState(0);
+
+  // 从模块级 store 恢复运行中/刚结束一轮的真实状态（页面切换后返回）。
+  useEffect(() => {
+    setRunning(pipelineRun.running);
+    setRunStartedAt(pipelineRun.runStartedAt);
+    setStages({ ...pipelineRun.stages });
+    setLogs([...pipelineRun.logs]);
+  }, []);
+
+  // 运行中每秒刷新一次，让「运行 Xs」计时持续走动。
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setTick((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
 
   const addLog = useCallback((text: string, tone: LogRow["tone"] = "info") => {
-    setLogs((current) => [
-      ...current,
-      { id: Date.now() + Math.floor(Math.random() * 1000), time: new Date().toLocaleTimeString("zh-CN", { hour12: false }), text, tone },
-    ].slice(-80));
+    const row: LogRow = { id: Date.now() + Math.floor(Math.random() * 1000), time: new Date().toLocaleTimeString("zh-CN", { hour12: false }), text, tone };
+    pipelineRun.logs = [...pipelineRun.logs, row].slice(-80);
+    setLogs((current) => [...current, row].slice(-80));
   }, []);
 
   const load = useCallback(async () => {
@@ -196,19 +228,26 @@ export function AnalysisPage() {
   const primaryAsset = assets.find((asset) => asset.id === primaryAssetId) || activeAsset;
 
   const setStage = (assetId: string, stage: keyof AssetStages, status: StageState) => {
+    pipelineRun.stages = {
+      ...pipelineRun.stages,
+      [assetId]: { ...(pipelineRun.stages[assetId] || EMPTY_STAGES), [stage]: status },
+    };
     setStages((current) => ({
       ...current,
       [assetId]: { ...(current[assetId] || EMPTY_STAGES), [stage]: status },
     }));
   };
 
-  const totalSteps = [...selectedIds].length * ((options.scene ? 1 : 0) + (options.asr ? 1 : 0) + (options.analyze ? 1 : 0));
-  const completedSteps = [...selectedIds].reduce((sum, id) => {
+  // 运行中进度按本轮真正执行的范围计算（切换页面返回后依然正确）。
+  const runScopeIds = running && pipelineRun.runIds.length > 0 ? pipelineRun.runIds : [...selectedIds];
+  const runScopeOptions = running ? pipelineRun.runOptions : options;
+  const totalSteps = runScopeIds.length * ((runScopeOptions.scene ? 1 : 0) + (runScopeOptions.asr ? 1 : 0) + (runScopeOptions.analyze ? 1 : 0));
+  const completedSteps = runScopeIds.reduce((sum, id) => {
     const row = stages[id] || EMPTY_STAGES;
     return sum
-      + (options.scene && row.scene === "done" ? 1 : 0)
-      + (options.asr && (row.asr === "done" || row.asr === "skipped") ? 1 : 0)
-      + (options.analyze && (row.analyze === "done" || row.analyze === "skipped") ? 1 : 0);
+      + (runScopeOptions.scene && row.scene === "done" ? 1 : 0)
+      + (runScopeOptions.asr && (row.asr === "done" || row.asr === "skipped") ? 1 : 0)
+      + (runScopeOptions.analyze && (row.analyze === "done" || row.analyze === "skipped") ? 1 : 0);
   }, 0);
   const runProgress = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0;
 
@@ -338,10 +377,15 @@ export function AnalysisPage() {
     }
     setError(null);
     setResult(null);
+    pipelineRun.running = true;
+    pipelineRun.runStartedAt = Date.now();
+    pipelineRun.runIds = primaryAssetId ? [primaryAssetId] : [];
+    pipelineRun.runOptions = { ...options };
     setRunning(true);
     setRunStartedAt(Date.now());
     addLog("开始云端剧情分析", "info");
     await handleAnalyzeOne(primaryAssetId);
+    pipelineRun.running = false;
     setRunning(false);
   };
 
@@ -357,6 +401,10 @@ export function AnalysisPage() {
     }
     setError(null);
     setResult(null);
+    pipelineRun.running = true;
+    pipelineRun.runStartedAt = Date.now();
+    pipelineRun.runIds = ids;
+    pipelineRun.runOptions = { ...options };
     setRunning(true);
     setRunStartedAt(Date.now());
     addLog(`开始识别 ${ids.length} 个素材`, "info");
@@ -382,6 +430,7 @@ export function AnalysisPage() {
       }
     }
     addLog("本轮识别流程结束", "ok");
+    pipelineRun.running = false;
     setRunning(false);
   };
 
@@ -420,13 +469,22 @@ export function AnalysisPage() {
             icon={Film}
             meta={`${selectedIds.size}/${assets.length}`}
             actions={(
-              <button
-                className="mui-btn !px-2 !py-1 !text-[10px]"
-                onClick={() => setSelectedIds(new Set(assets.map((asset) => asset.id)))}
-                disabled={assets.length === 0}
-              >
-                全选
-              </button>
+              <div className="flex gap-1.5">
+                <button
+                  className="mui-btn !px-2 !py-1 !text-[10px]"
+                  onClick={() => setSelectedIds(new Set(assets.map((asset) => asset.id)))}
+                  disabled={assets.length === 0}
+                >
+                  全选
+                </button>
+                <button
+                  className="mui-btn !px-2 !py-1 !text-[10px]"
+                  onClick={() => setSelectedIds(new Set())}
+                  disabled={selectedIds.size === 0}
+                >
+                  清空
+                </button>
+              </div>
             )}
           />
           <div className="p-2.5">
@@ -664,13 +722,13 @@ export function AnalysisPage() {
             <div className="p-3.5">
               <ProgressBar value={runProgress} tone={running ? "primary" : runProgress === 100 ? "mint" : "primary"} />
               <div className="mt-3 space-y-1.5">
-                {[...selectedIds].length === 0 ? (
+                {runScopeIds.length === 0 ? (
                   <EmptyState title="尚未选择素材" hint="勾选左侧视频后开始识别。" />
-                ) : [...selectedIds].map((id) => {
+                ) : runScopeIds.map((id) => {
                   const asset = assets.find((row) => row.id === id);
                   const row = stages[id] || EMPTY_STAGES;
-                  const done = [options.scene && row.scene === "done", options.asr && (row.asr === "done" || row.asr === "skipped"), options.analyze && row.analyze === "done"].filter(Boolean).length;
-                  const total = (options.scene ? 1 : 0) + (options.asr ? 1 : 0) + (options.analyze ? 1 : 0);
+                  const done = [runScopeOptions.scene && row.scene === "done", runScopeOptions.asr && (row.asr === "done" || row.asr === "skipped"), runScopeOptions.analyze && row.analyze === "done"].filter(Boolean).length;
+                  const total = (runScopeOptions.scene ? 1 : 0) + (runScopeOptions.asr ? 1 : 0) + (runScopeOptions.analyze ? 1 : 0);
                   return (
                     <div key={id} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2"
                       style={{ background: "rgba(9,9,27,0.42)", border: "1px solid rgba(55,49,95,0.5)" }}>

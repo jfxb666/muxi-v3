@@ -105,6 +105,12 @@ export function fileNameOf(filePath: string | null | undefined): string {
   return filePath.split(/[\\/]/).pop() || filePath;
 }
 
+const naturalCollator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
+export function compareFileNames(left: string, right: string): number {
+  return naturalCollator.compare(left, right);
+}
+
 export function PageHeader({
   icon: Icon,
   eyebrow,
