@@ -640,6 +640,132 @@ export const helpArticles: HelpArticle[] = [
     verifiedAgainstVersion: VERIFIED,
   },
   {
+    id: "troubleshooting-scan-failed",
+    title: "故障排查：扫描失败与中断恢复",
+    summary: "扫描中断不会丢已入库素材；重新扫描即可继续，增量扫描会跳过已登记文件。",
+    categoryId: "settings-troubleshooting",
+    keywords: ["扫描失败", "中断", "恢复", "重新扫描", "增量", "全量", "失败项", "取消扫描"],
+    sections: [
+      {
+        heading: "扫描为什么显示失败",
+        paragraphs: [
+          "扫描进行中关闭或重启应用会把该轮扫描标记为失败——这是真实状态记录，不是错误恢复失败。已发现并入库的素材完好保留。",
+        ],
+      },
+      {
+        heading: "恢复步骤",
+        steps: [
+          "回到素材管理，扫描面板会显示失败状态与「重试扫描」按钮。",
+          "点击重新扫描（默认增量）：已入库文件会被跳过，只处理新增或变化的部分。",
+          "怀疑文件被改动时可用「全量重扫」重新核对全部文件。",
+        ],
+        notes: [
+          "扫描面板实时显示已发现/新增/更新/跳过/失败计数和当前处理文件；失败项会汇总在计数中，可配合「查看问题素材」筛选处理。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["assets-scan", "assets-missing-repair"],
+    relatedRoutes: [{ label: "打开素材管理", path: "/project/:projectId/assets" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "troubleshooting-render-failed",
+    title: "故障排查：渲染失败与恢复",
+    summary: "渲染失败保留真实错误码与消息；取消会清理临时文件；重试是标准恢复路径。",
+    categoryId: "settings-troubleshooting",
+    keywords: ["渲染失败", "错误码", "取消", "临时文件", "重试", "恢复", "断点", "暂停"],
+    sections: [
+      {
+        heading: "渲染失败时看什么",
+        paragraphs: [
+          "任务卡片和任务详情都会显示真实错误消息与错误码。常见原因：源素材缺失或不可读、输出位置无权限或磁盘不足、FFmpeg 参数异常。先按错误信息处理源头，再重试。",
+        ],
+      },
+      {
+        heading: "取消与暂停",
+        paragraphs: [
+          "取消渲染会停止任务并清理已生成的临时文件（取消前有确认提示）。暂停后可以继续；已暂停任务也可以直接取消。",
+        ],
+      },
+      {
+        heading: "恢复步骤",
+        steps: [
+          "在任务中心或渲染任务页找到失败任务，确认错误信息指出的原因已修复。",
+          "点击「重试」——任务重新排队执行。",
+          "渲染完成后关注 QA 结果：QA 未通过时按 QA 建议动作处理后再重试。",
+        ],
+        notes: [
+          "任务的完整事件日志（每次状态变化与消息）保留在任务详情中，可用于定位问题。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["qa-checks-detail", "render-qa-approval"],
+    relatedRoutes: [
+      { label: "打开任务中心", path: "/project/:projectId/tasks" },
+      { label: "打开渲染任务", path: "/project/:projectId/renders" },
+    ],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "troubleshooting-provider-connection",
+    title: "故障排查：Provider 连接与请求失败",
+    summary: "连接测试给出延迟与 HTTP 状态；请求失败的真实错误在识别日志中；常见原因可自查。",
+    categoryId: "settings-troubleshooting",
+    keywords: ["连接失败", "HTTP", "鉴权", "余额", "Base URL", "超时", "错误摘要", "识别日志", "失败原因"],
+    sections: [
+      {
+        heading: "连接失败常见原因",
+        steps: [
+          "Base URL 错误：确认是 OpenAI 兼容接口的根地址（通常以 /v1 结尾）。",
+          "API Key 失效或无权限：服务端返回 401/403，需要更换 Key。",
+          "账户余额或配额不足：服务端返回 402/429。",
+          "网络不可达或超时：确认本机网络与防火墙。",
+        ],
+        notes: [
+          "「测试连接」会显示模式（模型列表/聊天接口）、延迟毫秒数和 HTTP 状态；「测试历史」保留最近记录用于对比。",
+        ],
+      },
+      {
+        heading: "云端分析失败时看哪里",
+        paragraphs: [
+          "AI 识别页的「处理日志」会记录每次分析的真实结果：生成的候选数、拒绝数、Token 用量、估算成本与失败原因（errorSummary）。失败不影响已完成的本地阶段，修正 Provider 后可重新分析。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["provider-models-detail", "provider-setup"],
+    relatedRoutes: [{ label: "打开设置", path: "/settings" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "troubleshooting-asr",
+    title: "故障排查：本地 ASR（whisper.cpp）",
+    summary: "未安装 ASR 只影响对白转写；一键脚本安装后重启即可恢复，识别页会显示真实状态。",
+    categoryId: "settings-troubleshooting",
+    keywords: ["ASR", "whisper", "转写", "安装", "setup:whisper", "跳过", "语音"],
+    sections: [
+      {
+        heading: "未安装时的行为",
+        paragraphs: [
+          "AI 识别页顶部会显示「本地 ASR 不可用」警告；批量识别时转写阶段被跳过并记录在日志中（不是伪装成功）。场景切分和手工剪辑完全不受影响。",
+        ],
+      },
+      {
+        heading: "安装步骤",
+        steps: [
+          "在项目根目录运行 npm run setup:whisper（下载 whisper.cpp 可执行文件与基础模型到 resources/whisper/）。",
+          "完全重启 MUXI。",
+          "AI 识别页顶部徽标应显示「本地 ASR 就绪」，并显示模型名。",
+        ],
+        notes: [
+          "ASR 状态在设置页的系统诊断中也会显示真实可用性。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["analysis-review", "troubleshooting-ffmpeg"],
+    relatedRoutes: [{ label: "打开 AI 识别", path: "/project/:projectId/analysis" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
     id: "troubleshooting-ffmpeg",
     title: "故障排查：FFmpeg / FFprobe 未检测到",
     summary: "MUXI 通过系统 PATH 或环境变量查找媒体工具；未检测到时无法创建项目、扫描或渲染。",
