@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CheckCircle2, ChevronLeft, ChevronRight, FolderOpen, RefreshCw, Settings, ShieldCheck, Sparkles, XCircle } from "lucide-react";
+import { Button } from "./ui";
 
 interface SystemHealth {
   appVersion: string;
@@ -108,22 +109,21 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               </div>
             )}
             <div className="flex flex-wrap gap-2">
-              <button
-                className="flex items-center gap-1.5 px-3 py-2 rounded text-sm"
-                style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
+              <Button
+                icon={RefreshCw}
                 onClick={onRecheck}
-                disabled={checkingHealth}
+                loading={checkingHealth}
               >
-                <RefreshCw size={14} /> 重新检测
-              </button>
-              <button
-                className="flex items-center gap-1.5 px-4 py-2 rounded text-sm text-white disabled:opacity-50"
-                style={{ background: "var(--color-primary-strong)" }}
+                {checkingHealth ? "检测中…" : "重新检测"}
+              </Button>
+              <Button
+                variant="primary"
+                iconAfter={ChevronRight}
                 onClick={() => goTo(2)}
                 disabled={!toolsReady}
               >
-                下一步 <ChevronRight size={14} />
-              </button>
+                下一步
+              </Button>
             </div>
           </div>
         )}
@@ -139,12 +139,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                 备份与恢复在设置页操作，目录留空时使用应用数据目录下的默认备份位置。</li>
             </ul>
             <div className="flex flex-wrap gap-2">
-              <button className="flex items-center gap-1.5 px-3 py-2 rounded text-sm" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }} onClick={() => goTo(1)}>
-                <ChevronLeft size={14} /> 上一步
-              </button>
-              <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }} onClick={() => goTo(3)}>
-                下一步 <ChevronRight size={14} />
-              </button>
+              <Button icon={ChevronLeft} onClick={() => goTo(1)}>上一步</Button>
+              <Button variant="primary" iconAfter={ChevronRight} onClick={() => goTo(3)}>下一步</Button>
             </div>
           </div>
         )}
@@ -157,15 +153,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               <li>• 每次云端请求前会展示将要发送的字段，原始视频默认不上传。</li>
             </ul>
             <div className="flex flex-wrap gap-2">
-              <button className="flex items-center gap-1.5 px-3 py-2 rounded text-sm" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }} onClick={() => goTo(2)}>
-                <ChevronLeft size={14} /> 上一步
-              </button>
-              <button className="flex items-center gap-1.5 px-3 py-2 rounded text-sm" style={{ border: "1px solid var(--color-primary)", color: "var(--color-primary)" }} onClick={onOpenSettings}>
-                <Settings size={14} /> 去设置页配置
-              </button>
-              <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }} onClick={() => goTo(4)}>
-                稍后配置 <ChevronRight size={14} />
-              </button>
+              <Button icon={ChevronLeft} onClick={() => goTo(2)}>上一步</Button>
+              <Button icon={Settings} onClick={onOpenSettings}>去设置页配置</Button>
+              <Button variant="primary" iconAfter={ChevronRight} onClick={() => goTo(4)}>稍后配置</Button>
             </div>
           </div>
         )}
@@ -176,32 +166,29 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               可以先用样例项目验证完整链路，或直接创建空白项目导入自己的素材。
             </p>
             <div className="flex flex-wrap gap-2">
-              <button
-                className="flex items-center gap-1.5 px-4 py-2 rounded text-sm text-white disabled:opacity-50"
-                style={{ background: "var(--color-primary-strong)" }}
+              <Button
+                variant="primary"
+                icon={Sparkles}
+                loading={creatingSample}
                 onClick={() => onFinish("sample")}
-                disabled={creatingSample || !toolsReady}
+                disabled={!toolsReady}
               >
-                <Sparkles size={15} /> {creatingSample ? "生成样例中…" : "创建样例项目"}
-              </button>
-              <button
-                className="flex items-center gap-1.5 px-4 py-2 rounded text-sm"
-                style={{ border: "1px solid var(--color-primary)", color: "var(--color-primary)" }}
+                {creatingSample ? "生成样例中…" : "创建样例项目"}
+              </Button>
+              <Button
                 onClick={() => onFinish("project")}
               >
                 新建空白项目
-              </button>
+              </Button>
             </div>
             <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
               样例项目由本机 FFmpeg 生成 12 秒测试画面，不包含外部版权素材。
             </p>
             <div className="flex flex-wrap gap-2">
-              <button className="flex items-center gap-1.5 px-3 py-2 rounded text-sm" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }} onClick={() => goTo(3)}>
-                <ChevronLeft size={14} /> 上一步
-              </button>
-              <button className="px-3 py-2 rounded text-sm" style={{ color: "var(--color-text-muted)" }} onClick={() => onFinish("skip")}>
+              <Button icon={ChevronLeft} onClick={() => goTo(3)}>上一步</Button>
+              <Button variant="ghost" onClick={() => onFinish("skip")}>
                 跳过向导
-              </button>
+              </Button>
             </div>
           </div>
         )}

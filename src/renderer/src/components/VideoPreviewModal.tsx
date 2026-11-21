@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { X } from "lucide-react";
+import { Dialog } from "./ui";
 
 interface VideoPreviewModalProps {
   assetId: string;
@@ -25,38 +25,17 @@ export function VideoPreviewModal({ assetId, title, startMs, endMs, onClose }: V
     return () => video.removeEventListener("loadedmetadata", seek);
   }, [assetId, startMs]);
 
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
-
   return (
-    <div
-      className="fixed inset-0 flex items-center justify-center"
-      style={{ background: "rgba(0,0,0,0.7)", zIndex: 100 }}
-      onClick={onClose}
+    <Dialog
+      open
+      onClose={onClose}
+      title={title}
+      width="min(920px, calc(100vw - 32px))"
+      meta={startMs !== undefined && endMs !== undefined
+        ? `${Math.floor(startMs / 60000)}:${String(Math.floor((startMs % 60000) / 1000)).padStart(2, "0")} → ${Math.floor(endMs / 60000)}:${String(Math.floor((endMs % 60000) / 1000)).padStart(2, "0")}`
+        : undefined}
     >
-      <div
-        className="p-4 rounded-lg max-w-3xl w-full mx-4"
-        style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-3">
-          <div className="text-sm font-medium truncate" style={{ maxWidth: "80%" }}>
-            {title}
-            {startMs !== undefined && endMs !== undefined && (
-              <span className="ml-2 text-xs" style={{ color: "var(--color-text-muted)" }}>
-                {Math.floor(startMs / 60000)}:{String(Math.floor((startMs % 60000) / 1000)).padStart(2, "0")} → {Math.floor(endMs / 60000)}:{String(Math.floor((endMs % 60000) / 1000)).padStart(2, "0")}
-              </span>
-            )}
-          </div>
-          <button className="p-1.5 rounded" style={{ color: "var(--color-text-muted)" }} onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
+      <div className="p-4">
         <video
           ref={videoRef}
           className="w-full rounded"
@@ -76,6 +55,6 @@ export function VideoPreviewModal({ assetId, title, startMs, endMs, onClose }: V
           }
         />
       </div>
-    </div>
+    </Dialog>
   );
 }

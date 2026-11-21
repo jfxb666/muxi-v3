@@ -6,6 +6,10 @@
 
 六页合并对照图：`docs/p0b-screenshots/00-reference-vs-app-2026-11-21.png`
 
+窄窗助手抽屉：`docs/p0b-screenshots/07-assistant-drawer-1120.png`
+
+设计系统与阶段 2 验证：`docs/commercial-upgrade-phase2-design-system-2026-11-21.md`
+
 ## 说明
 
 - 截图运行真实 Electron 应用，数据由 `e2e/p0b-visual.spec.ts` 在独立临时 `userData` 中通过 migration + SQLite 种入；页面没有前端 Mock、静态业务数据或 IPC 拦截。

@@ -3,8 +3,8 @@ import {
   BarChart3, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
   Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { Chip } from "./ui";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
   { to: "/projects", label: "项目总览", icon: FolderOpen },
@@ -54,6 +54,8 @@ function NavItem({
       onClick={(event) => {
         if (disabled) event.preventDefault();
       }}
+      aria-label={item.label}
+      title={item.label}
       className={({ isActive }) => `mui-nav-item ${isActive && !disabled ? "is-active" : ""} ${disabled ? "is-disabled" : ""}`}
     >
       <item.icon size={16} strokeWidth={1.8} className="flex-shrink-0" />
@@ -83,7 +85,17 @@ export function AppShell() {
   const [rightsMissing, setRightsMissing] = useState(false);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
   const projectId = params.projectId;
+
+  useEffect(() => {
+    if (!assistantOpen) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAssistantOpen(false);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [assistantOpen]);
 
   useEffect(() => {
     if (!projectId) {
@@ -124,6 +136,16 @@ export function AppShell() {
 
   return (
     <div className="mui-app">
+      <a
+        className="mui-skip-link"
+        href="#mui-main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        跳到主要内容
+      </a>
       <aside className="mui-sidebar">
         <div className="px-4 pt-5 pb-4 flex items-center gap-3">
           <div className="mui-logo-mark flex-shrink-0" />
@@ -176,24 +198,26 @@ export function AppShell() {
 
       <div className="mui-main">
         <header className="mui-topbar">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="mui-topbar-context flex items-center gap-2 min-w-0">
             <FolderOpen size={14} style={{ color: "var(--color-primary)" }} />
             <span className="text-[13px] font-semibold truncate max-w-[240px]" title={projectName || undefined}>
               {projectName || "项目总览"}
             </span>
             {rootPath && (
-              <span className="text-[10px] truncate max-w-[300px] hidden 2xl:block" style={{ color: "var(--color-text-dim)" }} title={rootPath}>
+              <span className="mui-topbar-path text-[10px] truncate max-w-[300px] hidden 2xl:block" style={{ color: "var(--color-text-dim)" }} title={rootPath}>
                 {rootPath}
               </span>
             )}
-            <Chip tone="mint">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--color-mint)" }} />
-              {projectId ? "本机工程" : "本机模式"}
-            </Chip>
+            <span className="mui-topbar-mode">
+              <Chip tone="mint">
+                <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--color-mint)" }} />
+                {projectId ? "本机工程" : "本机模式"}
+              </Chip>
+            </span>
             {rightsMissing && <Chip tone="warning">历史项目未记录素材授权</Chip>}
           </div>
 
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="mui-topbar-actions ml-auto">
             {projectId && (
               <NavLink
                 to={`/project/${projectId}/tasks`}
@@ -204,24 +228,26 @@ export function AppShell() {
                 任务
               </NavLink>
             )}
-            <button
-              type="button"
-              className="mui-btn mui-btn-ghost !px-2.5 !py-1.5"
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={Sparkles}
               onClick={() => setAssistantOpen((value) => !value)}
               title="打开小幕助手"
+              aria-expanded={assistantOpen}
+              aria-controls="muxi-assistant-panel"
             >
-              <Sparkles size={13} style={{ color: "var(--color-primary-soft)" }} />
               小幕
-            </button>
+            </Button>
             {!projectId && (
-              <button type="button" className="mui-btn mui-btn-primary !px-3 !py-1.5" onClick={() => navigate("/projects")}>
+              <Button variant="primary" size="sm" onClick={() => navigate("/projects")}>
                 选择项目
-              </button>
+              </Button>
             )}
           </div>
         </header>
 
-        <main className="mui-content">
+        <main ref={mainRef} id="mui-main-content" className="mui-content" tabIndex={-1} aria-label="主要内容">
           <Outlet />
         </main>
 
@@ -231,28 +257,32 @@ export function AppShell() {
             本地存储
           </span>
           {overview && (
-            <>
+            <span className="mui-status-secondary">
               <span>素材 {overview.asset_count}</span>
               <span>已识别 {overview.analyzed_count}</span>
               <span>待审 {overview.pending_candidates}</span>
               <span>已批准 {overview.approved_candidates}</span>
               <span>导出 {overview.export_count}</span>
-            </>
+            </span>
           )}
           <span className="ml-auto">MUXI v0.1.2 · Local-first</span>
         </footer>
       </div>
 
       {assistantOpen && (
-        <aside
-          className="w-[322px] flex-shrink-0 border-l flex flex-col"
-          style={{
-            background: "linear-gradient(180deg, rgba(16,15,39,0.98), rgba(9,9,25,0.98))",
-            borderColor: "rgba(55,49,95,0.65)",
-          }}
-        >
-          <div className="h-[58px] px-4 flex items-center justify-between border-b flex-shrink-0"
-            style={{ borderColor: "rgba(55,49,95,0.65)" }}>
+        <>
+          <button
+            type="button"
+            className="mui-assistant-backdrop"
+            aria-label="关闭小幕助手"
+            onClick={() => setAssistantOpen(false)}
+          />
+          <aside
+            id="muxi-assistant-panel"
+            className="mui-assistant-panel"
+            aria-label="小幕创作助手"
+          >
+          <div className="mui-assistant-head">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="mui-avatar">幕</div>
               <div className="min-w-0">
@@ -260,11 +290,11 @@ export function AppShell() {
                 <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>读取本地真实状态</div>
               </div>
             </div>
-            <button className="mui-icon-btn" onClick={() => setAssistantOpen(false)} aria-label="关闭助手">
+            <IconButton label="关闭助手" size="sm" onClick={() => setAssistantOpen(false)}>
               <X size={15} />
-            </button>
+            </IconButton>
           </div>
-          <div className="p-4 space-y-3 text-[11.5px] leading-relaxed mui-scroll">
+          <div className="mui-assistant-content space-y-3">
             <div className="mui-bubble" style={{ background: "rgba(163,91,255,0.12)", border: "1px solid rgba(163,91,255,0.22)" }}>
               {message}
             </div>
@@ -299,24 +329,21 @@ export function AppShell() {
               小幕只读取本地数据库与任务状态，不会自动上传素材或产生云端费用。
             </p>
           </div>
-        </aside>
+          </aside>
+        </>
       )}
 
       {!assistantOpen && (
-        <button
-          type="button"
-          className="fixed bottom-9 right-5 z-30 flex items-center gap-2 pl-3 pr-4 py-2 rounded-full text-[12px]"
-          style={{
-            background: "linear-gradient(135deg,#A35BFF,#6B2FE0)",
-            boxShadow: "0 10px 28px rgba(125,63,240,0.42)",
-            color: "#fff",
-          }}
+        <Button
+          className="mui-assistant-fab"
+          icon={Sparkles}
+          iconAfter={ChevronRight}
           onClick={() => setAssistantOpen(true)}
+          aria-expanded={assistantOpen}
+          aria-controls="muxi-assistant-panel"
         >
-          <Sparkles size={14} />
           小幕
-          <ChevronRight size={13} />
-        </button>
+        </Button>
       )}
     </div>
   );

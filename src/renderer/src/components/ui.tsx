@@ -1,9 +1,79 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
+import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
-import { AlertTriangle, Inbox } from "lucide-react";
+import { AlertTriangle, Inbox, Loader2, X } from "lucide-react";
 
 export function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(" ");
+}
+
+type ButtonVariant = "default" | "primary" | "ghost" | "danger";
+type ButtonSize = "sm" | "md" | "lg";
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  loading?: boolean;
+  icon?: LucideIcon;
+  iconAfter?: LucideIcon;
+}
+
+export function Button({
+  variant = "default",
+  size = "md",
+  loading = false,
+  icon: Icon,
+  iconAfter: IconAfter,
+  children,
+  className,
+  disabled,
+  type = "button",
+  ...props
+}: ButtonProps) {
+  return (
+    <button
+      {...props}
+      type={type}
+      className={cx(
+        "mui-btn",
+        variant !== "default" && `mui-btn-${variant}`,
+        size !== "md" && `mui-btn-${size}`,
+        loading && "is-loading",
+        className,
+      )}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+    >
+      {loading ? <Loader2 size={14} className="mui-spinner" aria-hidden="true" /> : Icon ? <Icon size={14} aria-hidden="true" /> : null}
+      {children}
+      {IconAfter && !loading ? <IconAfter size={14} aria-hidden="true" /> : null}
+    </button>
+  );
+}
+
+export function IconButton({
+  label,
+  size = "md",
+  className,
+  children,
+  type = "button",
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  label: string;
+  size?: "sm" | "md";
+}) {
+  return (
+    <button
+      {...props}
+      type={type}
+      className={cx("mui-icon-btn", size === "sm" && "mui-icon-btn-sm", className)}
+      aria-label={label}
+      title={props.title ?? label}
+    >
+      {children}
+    </button>
+  );
 }
 
 export function timecode(ms: number | null | undefined, withMillis = false): string {
@@ -354,5 +424,85 @@ export function Toggle({
         {hint && <span className="mui-hint block mt-0.5">{hint}</span>}
       </span>
     </label>
+  );
+}
+
+export function Skeleton({
+  className,
+  style,
+}: {
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return <div className={cx("mui-skeleton", className)} style={style} aria-hidden="true" />;
+}
+
+export function Dialog({
+  open,
+  onClose,
+  title,
+  meta,
+  children,
+  width = 660,
+  className,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  meta?: ReactNode;
+  children: ReactNode;
+  width?: number | string;
+  className?: string;
+}) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    const frame = window.requestAnimationFrame(() => panelRef.current?.focus());
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", handleKey);
+      previous?.focus();
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div
+      className="mui-scrim"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panelRef}
+        className={cx("mui-modal", className)}
+        style={{ width }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
+        <div className="mui-modal-head">
+          <div id={titleId} className="mui-modal-title mui-truncate">{title}</div>
+          {meta && <div className="mui-hint flex-shrink-0">{meta}</div>}
+          <IconButton label="关闭对话框" size="sm" className="ml-auto" onClick={onClose}>
+            <X size={15} />
+          </IconButton>
+        </div>
+        <div className="mui-modal-body">{children}</div>
+      </div>
+    </div>,
+    document.body,
   );
 }

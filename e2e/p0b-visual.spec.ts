@@ -544,3 +544,45 @@ test("keeps all six pages free of horizontal overflow at 1120x720", async () => 
     expect(sizes.pageScrollWidth, `${route.title} page overflow`).toBeLessThanOrEqual(sizes.pageClientWidth + 1);
   }
 });
+
+test("keeps the shell accessible and turns the assistant into a narrow-window drawer", async () => {
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1120, 720);
+  });
+  await expect.poll(async () => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([1120, 720]);
+
+  await page.evaluate(() => { window.location.hash = "#/projects"; });
+  await expect(page.getByRole("heading", { name: "项目总览" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "项目总览" })).toHaveAttribute("aria-label", "项目总览");
+
+  const skipLink = page.getByRole("link", { name: "跳到主要内容" });
+  await skipLink.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => page.evaluate(() => document.activeElement?.id)).toBe("mui-main-content");
+  await expect(page).toHaveURL(/\/projects$/);
+
+  await page.getByTitle("打开小幕助手").click();
+  const drawer = page.locator("#muxi-assistant-panel");
+  await expect(drawer).toBeVisible();
+  await expect(page.locator(".mui-assistant-backdrop")).toBeVisible();
+  await capture("07-assistant-drawer-1120.png");
+
+  const geometry = await page.evaluate(() => {
+    const panel = document.querySelector("#muxi-assistant-panel") as HTMLElement;
+    const rect = panel.getBoundingClientRect();
+    return {
+      viewportWidth: window.innerWidth,
+      documentWidth: document.documentElement.scrollWidth,
+      panelLeft: rect.left,
+      panelRight: rect.right,
+      panelWidth: rect.width,
+    };
+  });
+  expect(geometry.documentWidth).toBeLessThanOrEqual(geometry.viewportWidth + 1);
+  expect(geometry.panelLeft).toBeGreaterThanOrEqual(0);
+  expect(geometry.panelRight).toBeLessThanOrEqual(geometry.viewportWidth + 1);
+  expect(geometry.panelWidth).toBeLessThanOrEqual(360);
+
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+});

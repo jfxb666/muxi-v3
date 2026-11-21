@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { OnboardingWizard } from "../components/OnboardingWizard";
 import {
-  Chip, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar,
+  Chip, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar, Skeleton,
   StatCard, formatBytes, cx, fileNameOf,
 } from "../components/ui";
 
@@ -377,8 +377,19 @@ export function ProjectsPage() {
       )}
 
       {!loaded ? (
-        <div className="flex items-center justify-center py-20 text-[12px]" style={{ color: "var(--color-text-muted)" }}>
-          <Loader2 size={15} className="animate-spin mr-2" /> 正在读取本机项目…
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3" aria-busy="true" aria-label="正在读取本机项目">
+          {[0, 1].map((index) => (
+            <Panel key={index} className="overflow-hidden">
+              <Skeleton className="h-[104px] rounded-none" />
+              <div className="p-4 space-y-3">
+                <Skeleton className="h-3 w-2/3" />
+                <Skeleton className="h-2.5 w-5/6" />
+                <div className="grid grid-cols-4 gap-2 pt-2">
+                  {[0, 1, 2, 3].map((cell) => <Skeleton key={cell} className="h-8" />)}
+                </div>
+              </div>
+            </Panel>
+          ))}
         </div>
       ) : showFirstRun ? (
         <Panel padded className="max-w-2xl mx-auto">
