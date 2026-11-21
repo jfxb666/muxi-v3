@@ -482,6 +482,164 @@ export const helpArticles: HelpArticle[] = [
     verifiedAgainstVersion: VERIFIED,
   },
   {
+    id: "provider-models-detail",
+    title: "获取模型、测试连接与推理",
+    summary: "模型列表获取失败可手动输入模型 ID；连接测试与真实推理测试是两件事，测试历史保留最近记录。",
+    categoryId: "ai-provider",
+    keywords: ["获取模型", "模型列表", "手动添加", "测试连接", "测试模型", "推理", "JSON", "测试历史", "角色分配"],
+    sections: [
+      {
+        heading: "获取模型列表",
+        paragraphs: [
+          "「获取模型」调用 Provider 的 /models 接口。部分兼容服务不支持该接口——此时会明确提示「不支持 /models，请手动输入模型 ID」，在手动输入框填写模型 ID 后点「添加」即可入库。",
+        ],
+      },
+      {
+        heading: "测试连接 vs 测试模型",
+        paragraphs: [
+          "「测试连接」验证服务可达性，优先探测模型列表接口，失败时回退探测聊天接口，并显示延迟和 HTTP 状态。",
+          "「测试模型」会用你选定的模型执行一次真实推理，返回内容、Token 用量和耗时；勾选 JSON 结构化输出测试可验证模型是否支持 JSON 模式（不支持时会明确报错，不会伪装成功）。",
+        ],
+      },
+      {
+        heading: "测试历史",
+        paragraphs: [
+          "Provider 卡片展开后的「测试历史」保留最近 5 条真实记录（最近 20 条存储）：连接/推理类型、结果、延迟、HTTP 状态和错误摘要。",
+        ],
+      },
+      {
+        heading: "模型角色分配",
+        paragraphs: [
+          "MUXI 按「角色」调用模型：剧情分析（生成高光候选）、方案规划、质量复核。每个角色独立绑定 Provider 与模型，绑定前建议先用「测试模型」做真实推理验证。未配置剧情分析角色时，AI 识别页的云端分析不可启用。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["provider-setup", "analysis-review"],
+    relatedRoutes: [{ label: "打开设置", path: "/settings" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "review-evidence-detail",
+    title: "证据类型、风险与人工核实详解",
+    summary: "候选证据有六种来源标签；模型推断不等于事实证据；人工核实是记录动作，不改变底层证据。",
+    categoryId: "review-composition",
+    keywords: ["证据", "场景证据", "对白证据", "模型推断", "人工核实", "风险", "保留", "驳回", "稍后", "详情"],
+    sections: [
+      {
+        heading: "六种证据标签",
+        paragraphs: [
+          "场景证据（候选落在真实镜头边界内）、对白证据（有转写文本支持）、视觉证据、模型推断（缺自动证据，待核实）、手工创建（无自动证据）、人工已核实。标签完全来自数据库真实来源，不推断。",
+        ],
+      },
+      {
+        heading: "审核动作与流转",
+        paragraphs: [
+          "每条候选可标记为保留（可进入组合）、驳回、稍后。列表支持按状态筛选和批量操作；单条审核在详情底部，切换候选不会误提交。",
+          "推荐理由是模型生成的文字，界面明确标注「非客观证据」；风险提示（如对白音量偏低）单独列出。",
+        ],
+      },
+      {
+        heading: "人工核实",
+        paragraphs: [
+          "对缺少自动证据的候选，可点「人工核实」并记录确认说明；确认后候选状态变为人工已核实，但仍需手动「保留」才能进入组合编排。底层证据不会被篡改。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["analysis-review", "composition"],
+    relatedRoutes: [{ label: "打开高光审核", path: "/project/:projectId/candidates" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "composition-validation",
+    title: "方案校验与版本管理详解",
+    summary: "校验检查片段数量、时长范围与证据状态；未保存修改会阻断渲染；版本恢复会生成新记录。",
+    categoryId: "review-composition",
+    keywords: ["校验", "错误", "警告", "时长", "片段数量", "未保存", "版本", "恢复", "渲染门禁"],
+    sections: [
+      {
+        heading: "校验检查什么",
+        paragraphs: [
+          "方案分段数量上限 8 段；总时长需要落在批次的时长目标区间内（错误）；候选必须已审核保留且证据达标。校验结果分为阻断错误（红）、警告（琥珀）与通过（绿），每条都带真实原因。",
+        ],
+      },
+      {
+        heading: "未保存修改",
+        paragraphs: [
+          "入出点、角色或顺序变化后会出现「有未保存修改」标记；渲染按钮在校验通过且无未保存修改时才可用。保存会生成新版本并自动重新校验。",
+        ],
+      },
+      {
+        heading: "版本管理",
+        paragraphs: [
+          "版本列表显示版本号、标签和时间；「恢复」会生成一条新版本记录（不覆盖历史），恢复前需要确认——当前未保存的修改会丢失。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["composition", "render-qa-approval"],
+    relatedRoutes: [{ label: "打开组合编排", path: "/project/:projectId/composition" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "qa-checks-detail",
+    title: "QA 检查项与失败处理",
+    summary: "QA 报告逐项给出观测值、预期范围与建议动作；QA 未通过会阻断批准，重试渲染是标准恢复路径。",
+    categoryId: "render-qa-export",
+    keywords: ["QA", "检查项", "黑帧", "静音", "时长", "音轨", "解码", "建议动作", "重试", "未通过"],
+    sections: [
+      {
+        heading: "QA 报告结构",
+        paragraphs: [
+          "每个检查项包含：检查 ID、类别、严重度、观测值、预期范围、说明和建议动作。整体状态为通过 / 警告 / 未通过。所有观测值来自对真实渲染输出的检测。",
+        ],
+      },
+      {
+        heading: "QA 未通过怎么办",
+        paragraphs: [
+          "QA 存在阻断项时任务不能批准交付（界面明确说明）。标准恢复路径：阅读检查项的建议动作 → 修正片段内容或方案 → 在任务中心「重试」渲染 → 重新检查。QA 有警告时可以人工批准，但必须填写接受理由。",
+        ],
+      },
+      {
+        heading: "渲染失败与取消",
+        paragraphs: [
+          "渲染失败显示真实错误信息与错误码；取消的任务可重试；暂停任务可继续。失败重试不会重复输出已完成部分（从断点恢复的场景依实现而定，任务事件日志会记录真实执行过程）。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["render-qa-approval", "composition-validation"],
+    relatedRoutes: [{ label: "打开任务中心", path: "/project/:projectId/tasks" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "export-history-overwrite",
+    title: "导出记录、覆盖规则与文件位置",
+    summary: "同名文件默认拒绝覆盖；导出历史保留路径、大小、格式与状态，可直接打开文件位置。",
+    categoryId: "render-qa-export",
+    keywords: ["导出记录", "覆盖", "同名", "文件位置", "历史", "失败", "目录", "文件名"],
+    sections: [
+      {
+        heading: "覆盖规则",
+        paragraphs: [
+          "目标目录已存在同名文件时，导出默认拒绝并报错；勾选「允许覆盖同名文件」后才会替换。文件名支持自定义，非法字符会被替换为下划线。",
+        ],
+      },
+      {
+        heading: "导出失败排查",
+        paragraphs: [
+          "导出失败的常见原因：目标目录无写入权限、目录不存在、磁盘空间不足。错误信息会显示真实原因；修正后重新导出即可。导出在处理中会显示进度状态。",
+        ],
+      },
+      {
+        heading: "导出历史",
+        paragraphs: [
+          "「导出历史」表格保留每次记录：文件名、目标路径、大小、格式、状态（已导出/失败）与时间；失败的记录会保留错误信息。已导出的记录行有「打开所在位置」按钮，直接在资源管理器中定位文件。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["export-delivery", "qa-checks-detail"],
+    relatedRoutes: [{ label: "打开导出成片", path: "/project/:projectId/export" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
     id: "troubleshooting-ffmpeg",
     title: "故障排查：FFmpeg / FFprobe 未检测到",
     summary: "MUXI 通过系统 PATH 或环境变量查找媒体工具；未检测到时无法创建项目、扫描或渲染。",
