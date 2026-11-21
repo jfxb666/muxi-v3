@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import {
   Archive, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Cpu, Download, FlaskConical, FolderOpen,
-  Plus, RefreshCw, ShieldCheck, Trash2, Wifi, XCircle,
+  Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wifi, XCircle,
 } from "lucide-react";
-import { ErrorBanner, NoticeBanner } from "../components/ui";
+import { ErrorBanner, NoticeBanner, PageHeader } from "../components/ui";
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
@@ -596,8 +596,13 @@ export function SettingsPage() {
 
   return (
     <div className="mui-page max-w-4xl mx-auto">
-      <div className="mui-eyebrow mb-1.5">应用配置</div>
-      <h1 className="text-[22px] font-bold mb-4">设置</h1>
+      <PageHeader
+        eyebrow="应用配置"
+        icon={Settings}
+        title="设置"
+        subtitle="系统与存储、AI 模型接入、备份与诊断。所有配置都保存在本机。"
+        helpArticleId="settings-guide"
+      />
       <div className="flex gap-2 mb-6">
         <button className="px-3 py-1.5 rounded text-sm" onClick={() => setTab("system")}
           style={{ background: tab === "system" ? "var(--color-primary-strong)" : "var(--color-surface-raised)", color: tab === "system" ? "white" : "var(--color-text-muted)" }}>

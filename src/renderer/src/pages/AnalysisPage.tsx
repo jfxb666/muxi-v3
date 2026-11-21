@@ -441,6 +441,7 @@ export function AnalysisPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="analysis-review"
         eyebrow="识别工作台"
         icon={Sparkles}
         title="AI 识别"

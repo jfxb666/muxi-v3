@@ -103,6 +103,7 @@ export function RendersPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="render-qa-approval"
         eyebrow="渲染产物"
         icon={Film}
         title="渲染任务"

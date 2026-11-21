@@ -111,6 +111,7 @@ export function ClipsPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="composition"
         eyebrow="片段工具"
         icon={Film}
         title="剪辑片段"

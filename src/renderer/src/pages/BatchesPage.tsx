@@ -175,6 +175,7 @@ export function BatchesPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="batches-overview"
         eyebrow="批量流水线"
         icon={Boxes}
         title="批量生产"

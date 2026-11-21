@@ -440,6 +440,7 @@ export function CompositionPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="composition-validation"
         eyebrow="方案工作台"
         icon={Layers}
         title="组合编排"

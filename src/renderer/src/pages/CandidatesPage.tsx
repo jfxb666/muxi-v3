@@ -279,6 +279,7 @@ export function CandidatesPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="review-evidence-detail"
         eyebrow="人工审核"
         icon={Star}
         title="高光审核"

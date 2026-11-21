@@ -134,6 +134,7 @@ export function ExportPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="export-delivery"
         eyebrow="交付中心"
         icon={Download}
         title="导出成片"

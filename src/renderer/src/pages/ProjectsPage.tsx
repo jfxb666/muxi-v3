@@ -319,6 +319,7 @@ export function ProjectsPage() {
   return (
     <div className="mui-page">
       <PageHeader
+        helpArticleId="muxi-overview"
         eyebrow="MUXI 创作工作台"
         icon={FolderOpen}
         title="项目总览"

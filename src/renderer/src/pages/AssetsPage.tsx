@@ -247,6 +247,7 @@ export function AssetsPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="assets-scan"
         eyebrow="素材库"
         icon={Film}
         title="素材管理"

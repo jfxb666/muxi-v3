@@ -640,6 +640,62 @@ export const helpArticles: HelpArticle[] = [
     verifiedAgainstVersion: VERIFIED,
   },
   {
+    id: "batches-overview",
+    title: "批量生产：批次、方案与预算",
+    summary: "批次定义生产目标（数量/时长/平台/预算）；方案由候选自动生成；预算口径是项目累计 AI 成本。",
+    categoryId: "review-composition",
+    keywords: ["批量", "批次", "方案", "预算", "产能估算", "目标数量", "平台", "画幅", "差异化"],
+    sections: [
+      {
+        heading: "批次与方案",
+        paragraphs: [
+          "批次是一组生产目标：目标数量、时长范围、目标平台、画幅与可选 API 预算。点击「生成方案」后，系统基于该项目已审核保留且证据达标的候选自动生成多条差异化方案（按相似度去重，跳过的会说明数量）。",
+          "目标数量不是承诺：先点「估算产能」查看基于可用候选与时长目标的估算区间——估算不是保证。",
+        ],
+      },
+      {
+        heading: "预算口径",
+        paragraphs: [
+          "API 预算按项目累计 AI 分析成本核对（不是本批次单独消耗）；金额未知（未设置单价）时不会显示为「预算通过」，超预算时渲染按钮会被业务规则阻断并说明原因。",
+        ],
+      },
+      {
+        heading: "渲染方案",
+        paragraphs: [
+          "方案列表中「渲染」按钮只在方案校验通过且预算允许时可用；渲染任务进入任务中心，进度与 QA 在任务中心查看。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["composition-validation", "qa-checks-detail"],
+    relatedRoutes: [{ label: "打开批量生产", path: "/project/:projectId/batches" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "batch-reports",
+    title: "批次报告：漏斗与口径",
+    summary: "从目标到批准的本地漏斗；每个数字来自真实记录，口径标注在页面底部。",
+    categoryId: "render-qa-export",
+    keywords: ["批次报告", "漏斗", "转化率", "口径", "成本", "失败", "统计", "报告"],
+    sections: [
+      {
+        heading: "漏斗怎么读",
+        paragraphs: [
+          "漏斗八步：目标条数 → 已通过候选 → 有证据候选 → 生成方案 → 校验通过方案 → 渲染完成 → QA 通过 → 人工批准。每步显示数量与相对上一步的转化率（分母为 0 时不显示百分比）。",
+        ],
+      },
+      {
+        heading: "口径说明",
+        paragraphs: [
+          "漏斗为该批次全量累计统计；「目标条数」来自批次设置；平均渲染耗时按已完成的渲染任务平均；API 成本是项目累计口径（非单批次），未设置单价时不显示金额。",
+          "「策略对比」表展示不同策略下方案、校验通过、渲染与批准的对比；「失败与阻断」聚合失败任务的真实错误码。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["qa-checks-detail", "batches-overview"],
+    relatedRoutes: [{ label: "打开批次报告", path: "/project/:projectId/reports" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
     id: "troubleshooting-scan-failed",
     title: "故障排查：扫描失败与中断恢复",
     summary: "扫描中断不会丢已入库素材；重新扫描即可继续，增量扫描会跳过已登记文件。",
@@ -766,6 +822,36 @@ export const helpArticles: HelpArticle[] = [
     verifiedAgainstVersion: VERIFIED,
   },
   {
+    id: "settings-guide",
+    title: "设置页指南：系统、AI 与数据",
+    summary: "设置页三个标签的职责：系统与存储、AI 模型接入、备份与诊断。",
+    categoryId: "settings-troubleshooting",
+    keywords: ["设置", "系统", "备份", "恢复", "诊断", "数据库路径", "媒体工具", "更新", "隐私"],
+    sections: [
+      {
+        heading: "系统与存储",
+        paragraphs: [
+          "应用更新（开发模式下不连接更新源）、数据库路径、媒体工具实际路径（FFmpeg/FFprobe）与隐私说明。媒体工具可通过环境变量 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 指定。",
+        ],
+      },
+      {
+        heading: "AI 模型接入",
+        paragraphs: [
+          "Provider 管理、模型发现与连接/推理测试、三个模型角色绑定。配置流程见「配置 AI Provider（可选）」帮助文章；API Key 只存系统加密存储。",
+        ],
+      },
+      {
+        heading: "备份与诊断",
+        paragraphs: [
+          "项目备份包含数据库记录、审核与任务历史（可选打包原始素材）；恢复会创建新项目、不覆盖现有工程。诊断包导出日志与真实环境信息（不含 API Key 明文）。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["provider-setup", "troubleshooting-ffmpeg"],
+    relatedRoutes: [{ label: "打开设置", path: "/settings" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
     id: "troubleshooting-ffmpeg",
     title: "故障排查：FFmpeg / FFprobe 未检测到",
     summary: "MUXI 通过系统 PATH 或环境变量查找媒体工具；未检测到时无法创建项目、扫描或渲染。",
@@ -812,3 +898,20 @@ export const knownHelpRoutes: ReadonlySet<string> = new Set([
   "/project/:projectId/renders",
   "/project/:projectId/export",
 ]);
+
+// A-08：业务页面 → 上下文帮助文章映射（PageHeader helpArticleId 使用）。
+// 每个页面只有一篇主文章；文章内容与页面实际功能经代码核对。
+export const pageHelpMap: Record<string, string> = {
+  projects: "muxi-overview",
+  assets: "assets-scan",
+  analysis: "analysis-review",
+  candidates: "review-evidence-detail",
+  composition: "composition-validation",
+  batches: "batches-overview",
+  tasks: "render-qa-approval",
+  reports: "batch-reports",
+  clips: "composition",
+  renders: "render-qa-approval",
+  export: "export-delivery",
+  settings: "settings-guide",
+};

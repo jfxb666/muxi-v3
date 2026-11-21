@@ -1,8 +1,9 @@
 import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
-import { AlertTriangle, Inbox, Loader2, X } from "lucide-react";
+import { AlertTriangle, HelpCircle, Inbox, Loader2, X } from "lucide-react";
+import { getArticleById } from "../lib/help-search";
 
 export function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(" ");
@@ -117,13 +118,17 @@ export function PageHeader({
   title,
   subtitle,
   actions,
+  helpArticleId,
 }: {
   icon: LucideIcon;
   eyebrow?: string;
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  helpArticleId?: string;
 }) {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpArticle = helpArticleId ? getArticleById(helpArticleId) : null;
   return (
     <header className="mui-page-head">
       <div className="min-w-0">
@@ -131,10 +136,72 @@ export function PageHeader({
         <div className="mui-page-title">
           <Icon size={22} strokeWidth={1.8} />
           <h1>{title}</h1>
+          {helpArticle && (
+            <button
+              className="mui-icon-btn !w-7 !h-7"
+              data-testid="page-help-button"
+              aria-label={`打开「${helpArticle.title}」帮助`}
+              title="页面帮助"
+              onClick={() => setHelpOpen(true)}
+            >
+              <HelpCircle size={17} />
+            </button>
+          )}
         </div>
         {subtitle && <div className="mui-page-subtitle">{subtitle}</div>}
       </div>
       {actions && <div className="mui-page-actions">{actions}</div>}
+      {helpOpen && helpArticle && createPortal(
+        <div
+          className="mui-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setHelpOpen(false);
+          }}
+        >
+          <div className="mui-modal" role="dialog" aria-modal="true" data-testid="page-help-modal">
+            <div className="mui-modal-head">
+              <div className="mui-modal-title mui-truncate">{helpArticle.title}</div>
+              <IconButton label="关闭页面帮助" size="sm" className="ml-auto" onClick={() => setHelpOpen(false)}>
+                <X size={15} />
+              </IconButton>
+            </div>
+            <div className="mui-modal-body p-4 space-y-4">
+              <p className="text-[12px] leading-relaxed" style={{ color: "var(--color-text)" }}>{helpArticle.summary}</p>
+              {helpArticle.sections.map((section) => (
+                <section key={section.heading} className="space-y-1.5">
+                  <h2 className="mui-section-title">{section.heading}</h2>
+                  {section.paragraphs?.map((text, index) => (
+                    <p key={index} className="text-[12px] leading-relaxed" style={{ color: "var(--color-text)" }}>{text}</p>
+                  ))}
+                  {section.steps && (
+                    <ol className="space-y-1 pl-1 list-none">
+                      {section.steps.map((step, index) => (
+                        <li key={index} className="flex items-start gap-2 text-[12px] leading-relaxed">
+                          <span className="flex-shrink-0 min-w-[18px] h-[18px] mt-0.5 rounded-full grid place-items-center text-[10px] font-semibold"
+                            style={{ background: "rgba(163,91,255,0.16)", color: "var(--color-primary-soft)", border: "1px solid rgba(163,91,255,0.35)" }}>
+                            {index + 1}
+                          </span>
+                          <span style={{ color: "var(--color-text)" }}>{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  {section.notes?.map((note, index) => (
+                    <div key={index} className="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
+                      style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
+                      {note}
+                    </div>
+                  ))}
+                </section>
+              ))}
+              <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+                内容核对版本：v{helpArticle.verifiedAgainstVersion} · 完整搜索与相关文章请打开侧栏「帮助中心」。
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
     </header>
   );
 }

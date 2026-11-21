@@ -197,6 +197,7 @@ export function TasksPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="render-qa-approval"
         eyebrow="执行控制台"
         icon={ListChecks}
         title="任务中心"

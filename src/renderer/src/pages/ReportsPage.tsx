@@ -66,6 +66,7 @@ export function ReportsPage() {
   return (
     <div className="mui-page mui-page-tight">
       <PageHeader
+        helpArticleId="batch-reports"
         eyebrow="数据洞察"
         icon={BarChart3}
         title="批次报告"
