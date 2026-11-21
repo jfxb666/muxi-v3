@@ -90,7 +90,7 @@ export function RendersPage() {
   };
 
   const activeClips = clips.filter((c) => {
-    const hasActiveJob = jobs.some((j) => j.clip_id === c.id && ["queued", "running", "qa_checking"].includes(j.status));
+    const hasActiveJob = jobs.some((j) => j.clip_id === c.id && ["queued", "running", "qa_checking", "paused"].includes(j.status));
     return !hasActiveJob;
   });
 
@@ -163,14 +163,14 @@ export function RendersPage() {
                 </div>
               )}
               <div className="flex gap-2">
-                {["queued", "running", "qa_checking"].includes(job.status) && (
+                {["queued", "running"].includes(job.status) && (
                   <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
                     style={{ color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}
                     onClick={() => handlePause(job.id)}>
                     <Pause size={12} /> 暂停
                   </button>
                 )}
-                {["queued", "running", "qa_checking"].includes(job.status) && (
+                {["queued", "running"].includes(job.status) && (
                   <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
                     style={{ color: "var(--color-error)", border: "1px solid var(--color-error)" }}
                     onClick={() => handleCancel(job.id)}>

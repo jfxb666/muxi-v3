@@ -492,49 +492,74 @@ async function executeRender(
     try { if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath); } catch { /* ignore */ }
 
     const message = err instanceof Error ? err.message : String(err);
+    let clipStatus = "render_failed";
     if (message === "FFMPEG_CANCELLED") {
       const row = db.prepare("SELECT pause_requested FROM render_jobs WHERE id = ?").get(jobId) as { pause_requested: number } | undefined;
       if (row?.pause_requested) {
         updateJob({ status: "paused", progress_stage: "paused", error_code: null, error_message: null });
         appendTaskEvent({ taskId: jobId, eventType: "paused", stage: "paused", message: "渲染已暂停，继续时将重新执行当前片段" });
+        clipStatus = "paused";
       } else {
         updateJob({ status: "cancelled", progress_stage: "cancelled", error_code: "CANCELLED", error_message: "用户取消" });
         appendTaskEvent({ taskId: jobId, eventType: "cancelled", stage: "cancelled", message: "渲染被取消" });
+        clipStatus = "cancelled";
       }
     } else {
       updateJob({ status: "failed", progress_stage: "failed", error_code: "RENDER_ERROR", error_message: message.slice(0, 500) });
       appendTaskEvent({ taskId: jobId, eventType: "failed", stage: "failed", message: message.slice(0, 200) });
     }
-    db.prepare("UPDATE clips SET status = 'render_failed', updated_at = datetime('now') WHERE id = ?").run(clipId);
+    db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ?").run(clipStatus, clipId);
   } finally {
     activeRenders.delete(jobId);
   }
 }
 
 export function cancelRender(jobId: string): boolean {
+  const db = getDatabase();
+  const job = getRenderJobById(jobId);
+  if (!job) return false;
+  if (job.status === "qa_checking") {
+    throw new Error("QA 校验阶段不可取消，请等待校验完成。");
+  }
+
+  const setClipStatus = (status: string) => {
+    if (!job.variant_id) {
+      db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, job.clip_id);
+    }
+  };
+
   const queuedIndex = pendingQueue.findIndex((item) => item.jobId === jobId);
   if (queuedIndex >= 0) {
     pendingQueue.splice(queuedIndex, 1);
-    const db = getDatabase();
     db.prepare(
       "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', error_code = 'CANCELLED', error_message = '用户取消', updated_at = datetime('now') WHERE id = ?"
     ).run(jobId);
+    setClipStatus("cancelled");
+    appendTaskEvent({ taskId: jobId, eventType: "cancelled", stage: "cancelled", message: "排队任务已取消" });
+    return true;
+  }
+
+  if (job.status === "queued") {
+    db.prepare(
+      "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', error_code = 'CANCELLED', error_message = '用户取消', updated_at = datetime('now') WHERE id = ?"
+    ).run(jobId);
+    setClipStatus("cancelled");
     appendTaskEvent({ taskId: jobId, eventType: "cancelled", stage: "cancelled", message: "排队任务已取消" });
     return true;
   }
 
   const controller = activeRenders.get(jobId);
   if (controller) {
+    db.prepare("UPDATE render_jobs SET pause_requested = 0, updated_at = datetime('now') WHERE id = ?").run(jobId);
     controller.abort();
     return true;
   }
 
-  const job = getRenderJobById(jobId);
-  if (job?.status === "paused") {
-    const db = getDatabase();
+  if (job.status === "paused") {
     db.prepare(
       "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', pause_requested = 0, error_code = 'CANCELLED', error_message = '用户取消', checkpoint_ref = NULL, updated_at = datetime('now') WHERE id = ?"
     ).run(jobId);
+    setClipStatus("cancelled");
     appendTaskEvent({ taskId: jobId, eventType: "cancelled", stage: "cancelled", message: "已取消暂停的任务" });
     try { fs.rmSync(job.output_path + ".segments", { recursive: true, force: true }); } catch { /* ignore */ }
     return true;
@@ -547,9 +572,18 @@ export function pauseRender(jobId: string): boolean {
   const job = getRenderJobById(jobId);
   if (!job) throw new Error(`渲染任务不存在: ${jobId}`);
   if (job.status === "paused") return true;
-  if (!["queued", "running", "qa_checking"].includes(job.status)) {
+  if (job.status === "qa_checking") {
+    throw new Error("QA 校验阶段不可暂停，请等待校验完成。");
+  }
+  if (!["queued", "running"].includes(job.status)) {
     throw new Error(`当前状态不可暂停: ${job.status}`);
   }
+
+  const setClipStatus = (status: string) => {
+    if (!job.variant_id) {
+      db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, job.clip_id);
+    }
+  };
 
   const queuedIndex = pendingQueue.findIndex((item) => item.jobId === jobId);
   if (queuedIndex >= 0) {
@@ -557,6 +591,16 @@ export function pauseRender(jobId: string): boolean {
     db.prepare(
       "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ?"
     ).run(jobId);
+    setClipStatus("paused");
+    appendTaskEvent({ taskId: jobId, eventType: "paused", stage: "paused", message: "排队任务已暂停" });
+    return true;
+  }
+
+  if (job.status === "queued") {
+    db.prepare(
+      "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ?"
+    ).run(jobId);
+    setClipStatus("paused");
     appendTaskEvent({ taskId: jobId, eventType: "paused", stage: "paused", message: "排队任务已暂停" });
     return true;
   }
@@ -566,6 +610,7 @@ export function pauseRender(jobId: string): boolean {
     db.prepare(
       "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ?"
     ).run(jobId);
+    setClipStatus("paused");
     appendTaskEvent({ taskId: jobId, eventType: "paused", stage: "paused", message: "任务已标记暂停" });
     return true;
   }
@@ -573,7 +618,7 @@ export function pauseRender(jobId: string): boolean {
   db.prepare(
     "UPDATE render_jobs SET pause_requested = 1, progress_stage = 'pause_requested', updated_at = datetime('now') WHERE id = ?"
   ).run(jobId);
-  appendTaskEvent({ taskId: jobId, eventType: "pause_requested", stage: "pause_requested", message: "将在当前片段结束后暂停" });
+  appendTaskEvent({ taskId: jobId, eventType: "pause_requested", stage: "pause_requested", message: "正在暂停：已完成片段会保留，继续时重做当前片段" });
   controller.abort();
   return true;
 }
@@ -583,6 +628,33 @@ export function resumeRender(jobId: string): RenderJobRow {
   const job = getRenderJobById(jobId);
   if (!job) throw new Error(`渲染任务不存在: ${jobId}`);
   if (job.status !== "paused") throw new Error(`当前状态不可继续: ${job.status}`);
+
+  let variantItem: QueueItem | null = null;
+  let clip: ReturnType<typeof getClipById> | undefined;
+  let asset: ReturnType<typeof getAssetById> | undefined;
+
+  if (job.variant_id && job.batch_id) {
+    const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(job.batch_id) as
+      | { aspect_ratio: string; render_preset: string }
+      | undefined;
+    if (!batch) throw new Error("方案或批次已不存在");
+    const segments = resolveSegments(job.variant_id);
+    if (segments.length === 0) throw new Error("方案或批次已不存在");
+    assertVariantEvidenceReady(segments.map((segment) => segment.evidenceStatus));
+    variantItem = buildQueueItem(job.id, job.clip_id, job.output_path, segments, resolvePreset(batch, segments[0]));
+    try {
+      const checkpoint = JSON.parse(job.checkpoint_ref || "{}") as { completedSegments?: number };
+      variantItem.resumeCompleted = Math.min(segments.length, Math.max(0, checkpoint.completedSegments ?? 0));
+    } catch {
+      variantItem.resumeCompleted = 0;
+    }
+  } else {
+    clip = getClipById(job.clip_id);
+    if (!clip) throw new Error(`关联片段不存在: ${job.clip_id}`);
+    asset = getAssetById(clip.asset_id);
+    if (!asset) throw new Error(`素材不存在: ${clip.asset_id}`);
+    if (asset.availability_status !== "available") throw new Error(`素材不可用: ${asset.availability_status}`);
+  }
 
   const previousOutput = quarantineRenderArtifacts(job.output_path);
   db.prepare(
@@ -596,28 +668,12 @@ export function resumeRender(jobId: string): RenderJobRow {
     payloadSafe: previousOutput ? { previousOutput: path.basename(previousOutput) } : undefined,
   });
 
-  if (job.variant_id && job.batch_id) {
-    const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(job.batch_id) as
-      | { aspect_ratio: string; render_preset: string }
-      | undefined;
-    const segments = resolveSegments(job.variant_id);
-    if (!batch || segments.length === 0) throw new Error("方案或批次已不存在");
-    assertVariantEvidenceReady(segments.map((segment) => segment.evidenceStatus));
-    const item = buildQueueItem(job.id, job.clip_id, job.output_path, segments, resolvePreset(batch, segments[0]));
-    try {
-      const checkpoint = JSON.parse(job.checkpoint_ref || "{}") as { completedSegments?: number };
-      item.resumeCompleted = Math.min(segments.length, Math.max(0, checkpoint.completedSegments ?? 0));
-    } catch {
-      item.resumeCompleted = 0;
-    }
-    enqueueRender(item);
+  if (variantItem) {
+    enqueueRender(variantItem);
     return getRenderJobById(jobId)!;
   }
 
-  const clip = getClipById(job.clip_id);
-  if (!clip) throw new Error(`关联片段不存在: ${job.clip_id}`);
-  const asset = getAssetById(clip.asset_id);
-  if (!asset) throw new Error(`素材不存在: ${clip.asset_id}`);
+  if (!clip || !asset) throw new Error("恢复任务状态异常，请重试");
   db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ?").run(clip.id);
   const controller = new AbortController();
   activeRenders.set(jobId, controller);
