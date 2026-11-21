@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, Ban, FolderOpen, ListChecks, Pause, PlayCircle, RefreshCw, RotateCcw, XCircle,
@@ -93,6 +93,17 @@ function formatTime(value: string): string {
   return value.slice(0, 19).replace("T", " ");
 }
 
+// 自动刷新只在真实数据变化时才更新状态（JSON 比较足够覆盖行内字段的增改）。
+function sameRows(previous: TaskRow[], next: TaskRow[]): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  return previous.every((row, index) => JSON.stringify(row) === JSON.stringify(next[index]));
+}
+
+function sameDetail(previous: TaskDetail, next: TaskDetail): boolean {
+  return JSON.stringify(previous) === JSON.stringify(next);
+}
+
 function taskTitle(task: TaskRow): string {
   if (task.variant_title) return `${task.variant_title}${task.batch_name ? ` · ${task.batch_name}` : ""}`;
   return task.clip_name || `片段 ${task.clip_id.slice(0, 8)}`;
@@ -111,43 +122,68 @@ export function TasksPage() {
   const [reviewerLabel, setReviewerLabel] = useState("本地用户");
   const [reviewReason, setReviewReason] = useState("");
 
+  // B-04：请求序号 + 卸载保护。
+  // - 只应用最新一次请求的结果，避免快速切换筛选/选中时旧响应覆盖新响应；
+  // - 数据未变化时跳过 setState，减少自动刷新造成的无效重渲染；
+  // - 组件卸载后不再写状态。
+  const listSeqRef = useRef(0);
   const loadList = useCallback(async () => {
     if (!projectId) return;
+    const seq = ++listSeqRef.current;
     const res = (await window.muxi.tasks.list({ projectId, filter, limit: 200 })) as IpcResult;
+    if (seq !== listSeqRef.current) return;
     if (!res.ok) {
       setError(res.error || "加载任务失败");
       return;
     }
     setError(null);
     const list = (res.data as TaskRow[]) || [];
-    setTasks(list);
+    setTasks((previous) => {
+      if (sameRows(previous, list)) return previous;
+      return list;
+    });
     setSelectedId((current) => (current && list.some((task) => task.id === current) ? current : (list[0]?.id ?? null)));
   }, [projectId, filter]);
 
+  const detailSeqRef = useRef(0);
   const loadDetail = useCallback(async (taskId: string) => {
+    const seq = ++detailSeqRef.current;
     const res = (await window.muxi.tasks.detail({ taskId })) as IpcResult;
+    if (seq !== detailSeqRef.current) return;
     if (!res.ok) {
       setError(res.error || "加载任务详情失败");
       setDetail(null);
       return;
     }
-    setDetail(res.data as TaskDetail);
+    const next = res.data as TaskDetail;
+    setDetail((previous) => (previous && sameDetail(previous, next) ? previous : next));
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     loadList();
-    const timer = setInterval(loadList, 2500);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => { if (!cancelled) void loadList(); }, 2500);
+    return () => {
+      cancelled = true;
+      listSeqRef.current += 1; // 使仍在途的旧筛选请求作废。
+      clearInterval(timer);
+    };
   }, [loadList]);
 
   useEffect(() => {
     if (!selectedId) {
+      detailSeqRef.current += 1; // 使仍在途的旧详情请求作废。
       setDetail(null);
       return;
     }
-    loadDetail(selectedId);
-    const timer = setInterval(() => loadDetail(selectedId), 2500);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    void loadDetail(selectedId);
+    const timer = setInterval(() => { if (!cancelled) void loadDetail(selectedId); }, 2500);
+    return () => {
+      cancelled = true;
+      detailSeqRef.current += 1;
+      clearInterval(timer);
+    };
   }, [selectedId, loadDetail]);
 
   const hasActive = useMemo(() => tasks.some((task) => activeStatuses.includes(task.status)), [tasks]);
