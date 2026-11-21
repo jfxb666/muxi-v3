@@ -308,7 +308,7 @@ export function AppShell() {
               <span className="mui-status-secondary-optional">导出 {overview.export_count}</span>
             </span>
           )}
-          <span className="ml-auto">MUXI v0.1.4 · Local-first</span>
+          <span className="ml-auto">MUXI v0.1.5 · Local-first</span>
         </footer>
       </div>
 
