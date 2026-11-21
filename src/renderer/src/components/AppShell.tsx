@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { assistantMessage, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
 import { getArticleById } from "../lib/help-search";
 import { pageHelpMap } from "../lib/help-content";
+import { countRunningTasks } from "../lib/task-status";
 import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
@@ -166,6 +167,58 @@ export function AppShell() {
 
   const message = useMemo(() => assistantMessage(location.pathname, overview), [location.pathname, overview]);
 
+  // B-03：顶栏「任务」入口显示真实进行中任务数（复用 muxi:tasks:list，不新增 IPC）。
+  // 口径：queued/running/qa_checking/paused（与主进程 task-service ACTIVE_STATUSES 一致）。
+  // 节流 12s；窗口隐藏时暂停；请求防重入；任务中心页面自身 2.5s 刷新时此处停轮询；
+  // 失败保留上次真实值并以非侵入方式提示；首次加载未知时不显示 0 冒充真实值。
+  const [runningTasks, setRunningTasks] = useState<{ count: number | null; stale: boolean }>({ count: null, stale: false });
+  useEffect(() => {
+    if (!projectId) {
+      setRunningTasks({ count: null, stale: false });
+      return;
+    }
+    let cancelled = false;
+    let inFlight = false;
+    const fetchCount = async (): Promise<void> => {
+      if (inFlight || cancelled) return;
+      if (document.visibilityState === "hidden") return;
+      if (location.pathname.endsWith("/tasks")) return;
+      inFlight = true;
+      try {
+        const result = (await window.muxi.tasks.list({ projectId, filter: "active", limit: 500 })) as {
+          ok: boolean;
+          data?: Array<{ status: string }>;
+        };
+        if (cancelled) return;
+        if (result.ok) {
+          setRunningTasks({ count: countRunningTasks(result.data), stale: false });
+        } else {
+          setRunningTasks((current) => ({ count: current.count, stale: true }));
+        }
+      } catch {
+        if (!cancelled) setRunningTasks((current) => ({ count: current.count, stale: true }));
+      } finally {
+        inFlight = false;
+      }
+    };
+    void fetchCount();
+    const timer = window.setInterval(() => { void fetchCount(); }, 12000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [projectId, location.pathname]);
+  const runningLabel = runningTasks.count !== null && runningTasks.count > 0
+    ? `任务 · ${runningTasks.count > 499 ? "500+" : runningTasks.count}`
+    : "任务";
+  const runningTitle = runningTasks.stale
+    ? "最近一次任务状态刷新失败，显示的是上次结果；点击打开任务中心"
+    : runningTasks.count === null
+      ? "打开任务中心"
+      : runningTasks.count > 0
+        ? `${runningTasks.count} 个任务进行中（排队 / 渲染 / QA 检查 / 暂停），点击打开任务中心`
+        : "当前没有进行中的任务，点击打开任务中心";
+
   // A-09：小幕助手引用当前页面的上下文帮助文章（单一来源 pageHelpMap，不复制说明内容）。
   const pageHelpArticleId = useMemo(() => {
     const path = location.pathname;
@@ -294,10 +347,13 @@ export function AppShell() {
               <NavLink
                 to={`/project/${projectId}/tasks`}
                 className={({ isActive }) => `mui-chip ${isActive ? "mui-chip-primary" : ""}`}
-                title="打开任务中心"
+                title={runningTitle}
+                data-testid="topbar-running-tasks"
+                data-stale={runningTasks.stale ? "true" : undefined}
+                style={runningTasks.stale ? { opacity: 0.72 } : undefined}
               >
                 <ListChecks size={11} />
-                任务
+                {runningLabel}
               </NavLink>
             )}
             <Button
