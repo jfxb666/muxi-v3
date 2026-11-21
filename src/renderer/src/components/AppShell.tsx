@@ -85,17 +85,60 @@ export function AppShell() {
   const [rightsMissing, setRightsMissing] = useState(false);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(() => window.innerWidth <= 1200);
   const mainRef = useRef<HTMLElement>(null);
+  const assistantPanelRef = useRef<HTMLElement>(null);
   const projectId = params.projectId;
 
   useEffect(() => {
+    const updateViewport = () => setIsNarrow(window.innerWidth <= 1200);
+    window.addEventListener("resize", updateViewport);
+    return () => window.removeEventListener("resize", updateViewport);
+  }, []);
+
+  useEffect(() => {
     if (!assistantOpen) return;
+    const panel = assistantPanelRef.current;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const getFocusable = () => Array.from(panel?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
+      .filter((element) => element.getClientRects().length > 0);
+    const frame = isNarrow ? window.requestAnimationFrame(() => panel?.focus()) : 0;
+
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setAssistantOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setAssistantOpen(false);
+        return;
+      }
+      if (!isNarrow || event.key !== "Tab" || !panel) return;
+
+      const focusable = getFocusable();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === panel || !panel.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !panel.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
     };
+
     window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [assistantOpen]);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", handleKey);
+      if (isNarrow && previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [assistantOpen, isNarrow]);
 
   useEffect(() => {
     if (!projectId) {
@@ -278,15 +321,19 @@ export function AppShell() {
             onClick={() => setAssistantOpen(false)}
           />
           <aside
+            ref={assistantPanelRef}
             id="muxi-assistant-panel"
             className="mui-assistant-panel"
-            aria-label="小幕创作助手"
+            role={isNarrow ? "dialog" : "complementary"}
+            aria-modal={isNarrow ? true : undefined}
+            aria-labelledby="muxi-assistant-title"
+            tabIndex={isNarrow ? -1 : undefined}
           >
           <div className="mui-assistant-head">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="mui-avatar">幕</div>
               <div className="min-w-0">
-                <div className="text-[12.5px] font-semibold">小幕 · 创作助手</div>
+                <div id="muxi-assistant-title" className="text-[12.5px] font-semibold">小幕 · 创作助手</div>
                 <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>读取本地真实状态</div>
               </div>
             </div>
