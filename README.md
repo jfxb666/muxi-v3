@@ -10,6 +10,8 @@ MUXI 是 Local-first AI 短剧视频生产桌面软件。本仓库是从零重�
 
 逐页 UI / UX 体验审查见 [12 页面审查与更新优先级](docs/ui-ux-page-by-page-review-2026-11-21.md)，包含各页面初评分、体验问题、P0/P1/P2 建议和验收约束。
 
+可直接交给本地代码 Agent 的 [12 页面 UI/UX 改造实施清单与开发提示词](docs/ui-ux-implementation-plan-12-pages-2026-11-21.md)，包含每页具体改造项、验收标准、分批顺序和完整 Agent Prompt。
+
 P0-A 已打通的真实能力：
 
 - 创建项目后自动扫描工作目录（增量、可取消、重启可恢复），素材入库并生成缩略图。
