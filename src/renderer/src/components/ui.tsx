@@ -101,6 +101,11 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  return value.slice(0, 19).replace("T", " ");
+}
+
 export function fileNameOf(filePath: string | null | undefined): string {
   if (!filePath) return "—";
   return filePath.split(/[\\/]/).pop() || filePath;

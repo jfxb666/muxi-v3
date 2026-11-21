@@ -5,7 +5,7 @@ import {
   Loader2, Play, Rocket, ShieldCheck, XCircle,
 } from "lucide-react";
 import {
-  Chip, EmptyState, ErrorBanner, Field, InlineNote, NoticeBanner, PageHeader,
+  Chip, EmptyState, ErrorBanner, Field, formatDateTime, InlineNote, NoticeBanner, PageHeader,
   Panel, PanelHead, ProgressBar, StatCard, formatBytes, fileNameOf, cx,
 } from "../components/ui";
 
@@ -193,7 +193,7 @@ export function ExportPage() {
                       <span style={{ color: candidate.approval_decision === "approved" ? "var(--color-mint)" : "var(--color-warning)" }}>
                         {candidate.approval_decision === "approved" ? "已批准" : candidate.approval_decision === "rejected" ? "已驳回" : "待批准"}
                       </span>
-                      {exported && <span style={{ color: "var(--color-primary-soft)" }}>已导出过 · {candidate.exported_at?.slice(0, 16)}</span>}
+                      {exported && <span style={{ color: "var(--color-primary-soft)" }}>已导出过 · {formatDateTime(candidate.exported_at)}</span>}
                     </div>
                   </button>
                 );
@@ -270,7 +270,7 @@ export function ExportPage() {
             <PanelHead
               title={selected ? fileNameOf(selected.output_path) : "成片预览"}
               icon={Play}
-              meta={selected ? `渲染于 ${selected.created_at.slice(0, 16)}` : undefined}
+              meta={selected ? `渲染于 ${formatDateTime(selected.created_at)}` : undefined}
               actions={selected && (
                 <div className="flex items-center gap-1">
                   <Chip tone={approvalTone as "mint" | "danger" | "warning"}>
@@ -313,7 +313,7 @@ export function ExportPage() {
                   </div>
                 ) : (
                   <>
-                    <SummaryRow ok label="渲染已完成" value={`渲染于 ${selected.created_at.slice(0, 16)}`} />
+                    <SummaryRow ok label="渲染已完成" value={`渲染于 ${formatDateTime(selected.created_at)}`} />
                     <SummaryRow
                       ok={selected.qa_status !== "failed"}
                       label="QA 非失败"
@@ -398,7 +398,7 @@ export function ExportPage() {
                       </span>
                       {record.error_message && <div className="text-[9px] mt-0.5" style={{ color: "var(--color-error)" }}>{record.error_message.slice(0, 90)}</div>}
                     </td>
-                    <td>{(record.completed_at || record.created_at).slice(0, 16)}</td>
+                    <td>{formatDateTime(record.completed_at || record.created_at)}</td>
                     <td>
                       {record.status === "exported" && (
                         <button className="mui-icon-btn !w-7 !h-7" title="打开所在位置" onClick={() => window.muxi.shell.showItemInFolder(record.target_path)}>

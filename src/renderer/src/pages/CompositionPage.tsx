@@ -6,7 +6,7 @@ import {
   RotateCcw, Save, ShieldCheck, Sparkles, Trash2, X,
 } from "lucide-react";
 import {
-  Chip, EmptyState, ErrorBanner, Field, NoticeBanner, PageHeader, Panel,
+  Chip, EmptyState, ErrorBanner, Field, formatDateTime, NoticeBanner, PageHeader, Panel,
   PanelHead, ProgressBar, Segmented, StatCard, timecode, fileNameOf, cx,
 } from "../components/ui";
 
@@ -744,7 +744,7 @@ export function CompositionPage() {
               ) : versions.map((version) => (
                 <div key={version.id} className="flex items-center justify-between text-[9.5px] px-2 py-1.5 rounded-md"
                   style={{ background: "rgba(8,8,25,0.4)" }}>
-                  <span className="truncate">v{version.version} · {version.label} · {version.created_at.slice(5, 16)}</span>
+                  <span className="truncate">v{version.version} · {version.label} · {formatDateTime(version.created_at)}</span>
                   <button className="text-[9px] ml-2 flex-shrink-0" style={{ color: "var(--color-primary-soft)" }} onClick={() => handleRestore(version.id)}>
                     恢复
                   </button>

@@ -3,7 +3,7 @@ import {
   Archive, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Cpu, Download, FlaskConical, FolderOpen,
   Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wifi, XCircle,
 } from "lucide-react";
-import { ErrorBanner, NoticeBanner, PageHeader } from "../components/ui";
+import { ErrorBanner, formatDateTime, NoticeBanner, PageHeader } from "../components/ui"; 
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
@@ -829,7 +829,7 @@ export function SettingsPage() {
                                   </span>
                                 )}
                                 <span className="ml-auto flex-shrink-0" style={{ color: "var(--color-text-dim)" }}>
-                                  {row.created_at.slice(0, 19).replace("T", " ")}
+                                  {formatDateTime(row.created_at)}
                                 </span>
                               </div>
                             ))}
