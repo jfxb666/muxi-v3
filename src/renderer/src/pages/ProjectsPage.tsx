@@ -5,6 +5,7 @@ import {
   Plus, RefreshCw, Settings, Sparkles, Star, Trash2, Upload, XCircle,
 } from "lucide-react";
 import { OnboardingWizard } from "../components/OnboardingWizard";
+import { FirstRunGuide } from "../components/FirstRunGuide";
 import { assistantMessage, nextStepAction, productionStages } from "../lib/next-step";
 import {
   Chip, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar, Skeleton,
@@ -378,7 +379,16 @@ export function ProjectsPage() {
       </div>
 
       {loaded && projects.length > 0 && focusOverview && (
-        <div className="mui-card-flat mb-4 px-4 py-3 flex flex-wrap items-center gap-3" data-testid="next-step-card" title={`建议下一步 · ${focusOverview.name}`}>
+        <>
+          {/* 首次制作引导：只在项目状态正常时显示；异常场景由下方行动卡的修复动作优先。 */}
+          {!focusRootBroken && !focusRootEmpty && !focusScanFailed && (
+            <FirstRunGuide
+              key={focusOverview.id}
+              projectId={focusOverview.id}
+              overview={focusOverview}
+            />
+          )}
+          <div className="mui-card-flat mb-4 px-4 py-3 flex flex-wrap items-center gap-3" data-testid="next-step-card" title={`建议下一步 · ${focusOverview.name}`}>
           <div className="min-w-0 flex-1">
             <div className="mui-eyebrow mb-1">建议下一步 · 最近更新的项目</div>
             {focusRootBroken ? (
@@ -429,7 +439,8 @@ export function ProjectsPage() {
               {focusNextStep.label} <ArrowUpRight size={13} />
             </button>
           ) : null}
-        </div>
+          </div>
+        </>
       )}
 
       {showOnboarding && (
