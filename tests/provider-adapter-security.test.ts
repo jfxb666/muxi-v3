@@ -71,6 +71,7 @@ afterAll(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   dnsLookup.mockReset();
 });
 
