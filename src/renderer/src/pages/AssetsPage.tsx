@@ -269,7 +269,7 @@ export function AssetsPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-scan-failed">{error}</ErrorBanner>}
       {notice && <NoticeBanner tone="warning">{notice}</NoticeBanner>}
 
       {scan && (

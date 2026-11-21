@@ -460,7 +460,7 @@ export function AnalysisPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-provider-connection">{error}</ErrorBanner>}
       {asrStatus && !asrStatus.ready && (
         <InlineNote tone="warning" icon={AlertTriangle}>{asrStatus.error || "本地 ASR 未就绪，仍可运行场景切分；转写阶段会被跳过。"}</InlineNote>
       )}

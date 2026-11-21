@@ -403,14 +403,28 @@ export function InlineNote({
   );
 }
 
-export function ErrorBanner({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
+export function ErrorBanner({ children, onClose, helpArticleId }: { children: ReactNode; onClose?: () => void; helpArticleId?: string }) {
+  const helpArticle = helpArticleId ? getArticleById(helpArticleId) : null;
   return (
     <div
       className="flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4"
       style={{ background: "rgba(241,106,134,0.12)", border: "1px solid rgba(241,106,134,0.36)", color: "#ffd6df" }}
     >
       <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
-      <div className="flex-1 min-w-0">{children}</div>
+      <div className="flex-1 min-w-0">
+        {children}
+        {helpArticle && (
+          <div className="mt-1.5" data-testid="error-help-link">
+            <button
+              className="text-[11px] underline underline-offset-2"
+              style={{ color: "#ffd6df" }}
+              onClick={() => { window.location.hash = `/help/${helpArticle.id}`; }}
+            >
+              可能的原因与处理：{helpArticle.title} →
+            </button>
+          </div>
+        )}
+      </div>
       {onClose && <button onClick={onClose} className="mui-icon-btn !w-5 !h-5 text-[10px]">✕</button>}
     </div>
   );

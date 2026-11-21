@@ -120,7 +120,7 @@ export function RendersPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-render-failed">{error}</ErrorBanner>}
 
       {activeClips.length > 0 && (
         <Panel className="mb-4">

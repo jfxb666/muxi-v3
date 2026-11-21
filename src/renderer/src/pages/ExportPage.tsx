@@ -149,7 +149,7 @@ export function ExportPage() {
         )}
       />
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="export-history-overwrite">{error}</ErrorBanner>}
       {notice && (
         <div data-testid="export-notice" className="mb-3">
           <NoticeBanner>{notice}</NoticeBanner>

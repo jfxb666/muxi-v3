@@ -618,7 +618,7 @@ export function SettingsPage() {
         </button>
       </div>
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-provider-connection">{error}</ErrorBanner>}
       {dataMessage && <NoticeBanner><span className="break-all">{dataMessage}</span></NoticeBanner>}
 
       {tab === "ai" && (

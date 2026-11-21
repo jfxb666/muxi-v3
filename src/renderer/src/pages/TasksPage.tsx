@@ -224,7 +224,7 @@ export function TasksPage() {
         ))}
       </div>
 
-      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-render-failed">{error}</ErrorBanner>}
 
       {tasks.length === 0 ? (
         <Panel padded>
