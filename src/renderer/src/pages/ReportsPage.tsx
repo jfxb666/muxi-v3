@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { BarChart3, RefreshCw, AlertTriangle } from "lucide-react";
+import { PageHeader, Panel, PanelHead, ErrorBanner } from "../components/ui";
 
 interface BatchReport {
   batch: {
@@ -63,21 +64,20 @@ export function ReportsPage() {
   const maxFunnel = Math.max(1, ...(report ? funnelLabels.map(([key]) => report.funnel[key]) : [1]));
 
   return (
-    <div className="mui-standalone-page">
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2">
-          <BarChart3 size={20} style={{ color: "var(--color-primary)" }} />
-          <h1 className="text-xl font-bold">批次报告</h1>
-        </div>
-        <button className="flex items-center gap-1 px-3 py-1.5 rounded text-sm" style={{ border: "1px solid var(--color-border)" }} onClick={load}>
-          <RefreshCw size={13} /> 刷新
-        </button>
-      </div>
-      <p className="text-xs mb-6" style={{ color: "var(--color-text-muted)" }}>
-        从目标到批准的本地漏斗。每个数字都来自批次、候选、方案、渲染任务和审批记录。
-      </p>
+    <div className="mui-page mui-page-tight">
+      <PageHeader
+        eyebrow="数据洞察"
+        icon={BarChart3}
+        title="批次报告"
+        subtitle="从目标到批准的本地漏斗。每个数字都来自批次、候选、方案、渲染任务和审批记录，实时读取本机数据库。"
+        actions={(
+          <button className="mui-btn" onClick={load}>
+            <RefreshCw size={13} /> 刷新
+          </button>
+        )}
+      />
 
-      {error && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>{error}</div>}
+      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
 
       {reports.length === 0 ? (
         <div className="text-center py-16" style={{ color: "var(--color-text-muted)" }}>
@@ -93,14 +93,19 @@ export function ReportsPage() {
 
           {report && (
             <>
-              <div className="grid grid-cols-4 gap-3">
-                {funnelLabels.map(([key, label]) => {
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {funnelLabels.map(([key, label], index) => {
                   const value = report.funnel[key];
+                  const prevKey = index > 0 ? funnelLabels[index - 1][0] : null;
+                  const prev = prevKey !== null ? report.funnel[prevKey] : null;
+                  // 转化率只在有可靠分母（上一步数量 > 0）时展示，分母为 0 不显示虚假百分比。
+                  const rate = prev !== null && prev > 0 ? Math.round((value / prev) * 100) : null;
                   const width = Math.max(4, (value / maxFunnel) * 100);
                   return (
-                    <div key={key} className="p-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
-                      <div className="text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>{label}</div>
-                      <div className="text-xl font-bold">{value}</div>
+                    <div key={key} className="mui-stat" title={`口径：该批次累计统计，来自本机数据库`}>
+                      <div className="mui-stat-label">{label}</div>
+                      <div className="mui-stat-value">{value}</div>
+                      {rate !== null && <div className="mui-stat-note">较上一步转化 {rate}%</div>}
                       <div className="mt-2 h-1 rounded-full overflow-hidden" style={{ background: "var(--color-border)" }}>
                         <div className="h-full rounded-full" style={{ width: `${width}%`, background: "var(--color-primary)" }} />
                       </div>
@@ -108,8 +113,11 @@ export function ReportsPage() {
                   );
                 })}
               </div>
+              <div className="text-[10px] leading-relaxed" style={{ color: "var(--color-text-dim)" }}>
+                口径说明：漏斗为该批次全量累计统计；「目标条数」来自批次设置，其余来自候选/方案/渲染/审批记录。平均渲染耗时按已完成的渲染任务平均。API 成本为项目累计口径（非单批次），未设置单价时不显示金额。
+              </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                 <div className="p-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
                   <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>平台 / 画幅</div>
                   <div className="text-sm font-medium mt-1">{report.batch.platform} · {report.batch.aspectRatio}</div>

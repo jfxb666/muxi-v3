@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
-import { Plus, Play, RefreshCw, AlertTriangle, Wallet } from "lucide-react";
+import { Boxes, ChevronDown, ChevronUp, Plus, Play, RefreshCw, AlertTriangle, Wallet } from "lucide-react";
+import { PageHeader, ErrorBanner, NoticeBanner } from "../components/ui";
 
 interface BudgetStatus {
   scope: "project_ai_spend";
@@ -70,6 +71,8 @@ export function BatchesPage() {
   const [estimate, setEstimate] = useState<{ minCapacity: number; maxCapacity: number; usableCount: number; assumptions: string[] } | null>(null);
   const [editingBudget, setEditingBudget] = useState<string | null>(null);
   const [budgetDraft, setBudgetDraft] = useState("");
+  // 高级输出设置（分辨率/帧率/质量）默认折叠；展开与收起不会清空任何已填字段。
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [form, setForm] = useState({
     name: "", targetCount: 10, minCount: 1, maxCount: 20,
@@ -170,26 +173,26 @@ export function BatchesPage() {
   };
 
   return (
-    <div className="mui-standalone-page">
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-bold">批量生产</h1>
-        <div className="flex gap-2">
-          <button className="flex items-center gap-1 px-3 py-1.5 rounded text-sm" style={{ border: "1px solid var(--color-border)" }} onClick={load}>
-            <RefreshCw size={13} /> 刷新
-          </button>
-          <button className="flex items-center gap-1.5 px-4 py-2 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }}
-            onClick={() => setShowCreate(true)}>
-            <Plus size={15} /> 新建批次
-          </button>
-        </div>
-      </div>
+    <div className="mui-page mui-page-tight">
+      <PageHeader
+        eyebrow="批量流水线"
+        icon={Boxes}
+        title="批量生产"
+        subtitle="目标数量不是承诺：先估算可产能，再启动生产。质量优先，不凑数。核心目标设置完成后，可在高级输出设置中调整分辨率、帧率与质量。"
+        actions={(
+          <>
+            <button className="mui-btn" onClick={load}>
+              <RefreshCw size={13} /> 刷新
+            </button>
+            <button className="mui-btn mui-btn-primary" onClick={() => setShowCreate(true)}>
+              <Plus size={14} /> 新建批次
+            </button>
+          </>
+        )}
+      />
 
-      <p className="text-xs mb-6" style={{ color: "var(--color-text-muted)" }}>
-        目标数量不是承诺：先估算可产能，再启动生产。质量优先，不凑数。
-      </p>
-
-      {error && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>{error}</div>}
-      {notice && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-surface-raised)", color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}>{notice}</div>}
+      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {notice && <NoticeBanner>{notice}</NoticeBanner>}
 
       {showCreate && (
         <div className="mb-6 p-4 rounded-lg space-y-3" style={{ background: "var(--color-surface-raised)" }}>
@@ -247,31 +250,50 @@ export function BatchesPage() {
                 <option value="4:5">4:5 竖版</option>
               </select>
             </div>
-            <div>
-              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>输出分辨率</label>
-              <select className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                value={form.resolution} onChange={(e) => setForm({ ...form, resolution: e.target.value })} disabled={form.aspectRatio === "original"}>
-                <option value="720p">720p</option>
-                <option value="1080p">1080p</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>帧率 / 质量</label>
-              <div className="flex gap-2">
-                <select className="flex-1 px-2 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                  value={form.fps} onChange={(e) => setForm({ ...form, fps: Number(e.target.value) })}>
-                  <option value={30}>30 fps</option>
-                  <option value={25}>25 fps</option>
-                  <option value={60}>60 fps</option>
-                </select>
-                <select className="flex-1 px-2 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                  value={form.crf} onChange={(e) => setForm({ ...form, crf: Number(e.target.value) })}>
-                  <option value={20}>高质量</option>
-                  <option value={23}>标准</option>
-                  <option value={26}>小体积</option>
-                </select>
+          </div>
+
+          <div className="rounded-lg" style={{ border: "1px solid var(--color-border)" }}>
+            <button
+              type="button"
+              className="flex items-center justify-between w-full px-3 py-2 text-xs"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((value) => !value)}
+            >
+              <span style={{ color: "var(--color-text-muted)" }}>高级输出设置（分辨率 / 帧率 / 质量）</span>
+              {advancedOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+            {advancedOpen && (
+              <div className="grid grid-cols-2 gap-3 px-3 pb-3">
+                <div>
+                  <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>输出分辨率</label>
+                  <select className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                    value={form.resolution} onChange={(e) => setForm({ ...form, resolution: e.target.value })} disabled={form.aspectRatio === "original"}>
+                    <option value="720p">720p</option>
+                    <option value="1080p">1080p</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>帧率 / 质量</label>
+                  <div className="flex gap-2">
+                    <select className="flex-1 px-2 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                      value={form.fps} onChange={(e) => setForm({ ...form, fps: Number(e.target.value) })}>
+                      <option value={30}>30 fps</option>
+                      <option value={25}>25 fps</option>
+                      <option value={60}>60 fps</option>
+                    </select>
+                    <select className="flex-1 px-2 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                      value={form.crf} onChange={(e) => setForm({ ...form, crf: Number(e.target.value) })}>
+                      <option value={20}>高质量</option>
+                      <option value={23}>标准</option>
+                      <option value={26}>小体积</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="col-span-2 text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+                  保持原始画幅时无法选择分辨率；输出预设会随批次一起保存。
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {estimate && (

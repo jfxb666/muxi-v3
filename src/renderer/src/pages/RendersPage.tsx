@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useParams } from "react-router-dom";
-import { Play, XCircle, RotateCcw, FolderOpen, RefreshCw, Pause, PlayCircle } from "lucide-react";
+import { useNavigate, useParams } from "react-router-dom";
+import { Film, ListChecks, Pause, Play, PlayCircle, RefreshCw, RotateCcw, FolderOpen, XCircle } from "lucide-react";
 import { StatusBadge } from "../components/StatusBadge";
+import { EmptyState, ErrorBanner, PageHeader, Panel, PanelHead, fileNameOf } from "../components/ui";
 
 interface RenderJob {
   id: string;
@@ -23,8 +24,13 @@ interface Clip {
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
+function formatTime(value: string): string {
+  return value.slice(0, 19).replace("T", " ");
+}
+
 export function RendersPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const navigate = useNavigate();
   const [jobs, setJobs] = useState<RenderJob[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -95,54 +101,61 @@ export function RendersPage() {
   });
 
   return (
-    <div className="mui-page mui-utility-page mui-renders-page">
-      <div className="mui-utility-head flex items-center justify-between mb-6">
-        <h1 className="text-xl font-bold">渲染任务</h1>
-        <button className="flex items-center gap-1.5 px-3 py-1.5 rounded text-sm" style={{ color: "var(--color-text-muted)" }}
-          onClick={load}>
-          <RefreshCw size={14} /> 刷新
-        </button>
-      </div>
+    <div className="mui-page mui-page-tight">
+      <PageHeader
+        eyebrow="渲染产物"
+        icon={Film}
+        title="渲染任务"
+        subtitle="这里查看单片段渲染的记录、进度与产物文件；批量成片任务与暂停/继续/取消/重试等执行控制请到「任务中心」。"
+        actions={(
+          <>
+            <button className="mui-btn" onClick={load}>
+              <RefreshCw size={13} /> 刷新
+            </button>
+            <button className="mui-btn" onClick={() => navigate(`/project/${projectId}/tasks`)}>
+              <ListChecks size={13} /> 前往任务中心
+            </button>
+          </>
+        )}
+      />
 
-      {error && (
-        <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>
-          {error}
-        </div>
-      )}
+      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
 
       {activeClips.length > 0 && (
-        <div className="mui-render-available mb-6">
-          <h2 className="text-sm mb-2" style={{ color: "var(--color-text-muted)" }}>可渲染的片段</h2>
-          <div className="flex flex-wrap gap-2">
+        <Panel className="mb-4">
+          <PanelHead title="可渲染的片段" icon={Play} meta={`${activeClips.length} 个`} />
+          <div className="p-3 flex flex-wrap gap-2">
             {activeClips.map((c) => (
               <button
                 key={c.id}
-                className="flex items-center gap-1.5 px-3 py-2 rounded text-sm"
-                style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}
+                className="mui-btn"
                 onClick={() => handleStartRender(c.id)}
+                title={`启动 FFmpeg 渲染「${c.name || "未命名"}」`}
               >
-                <Play size={13} /> {c.name || "（未命名）"}
+                <Play size={12} /> {c.name || "（未命名）"}
               </button>
             ))}
           </div>
-        </div>
+        </Panel>
       )}
 
       {jobs.length === 0 ? (
-        <div className="mui-empty-state text-center py-16" style={{ color: "var(--color-text-muted)" }}>
-          <p className="mb-2">暂无渲染任务</p>
-          <p className="text-sm">先创建片段，然后从这里启动 FFmpeg 渲染。</p>
-        </div>
+        <EmptyState
+          icon={Film}
+          title="暂无渲染任务"
+          hint="先在「剪辑片段」创建片段，然后从上方「可渲染的片段」启动 FFmpeg 渲染；渲染进度会实时更新。"
+        />
       ) : (
         <div className="space-y-3">
           {jobs.map((job) => (
-            <div key={job.id} className="mui-render-job px-4 py-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+            <div key={job.id} className="mui-render-job">
               <div className="mui-render-job-head flex items-center justify-between mb-2">
-                <div className="font-medium text-sm">{getClipName(job.clip_id)}</div>
+                <div className="font-medium text-sm min-w-0 truncate">{getClipName(job.clip_id)}</div>
                 <StatusBadge status={job.status} />
               </div>
-              <div className="text-xs mb-2" style={{ color: "var(--color-text-muted)" }}>
-                {job.output_path.split(/[\\/]/).pop()}
+              <div className="text-xs mb-2 flex flex-wrap items-center gap-x-3 gap-y-0.5" style={{ color: "var(--color-text-muted)" }}>
+                <span className="truncate min-w-0" title={job.output_path}>{fileNameOf(job.output_path)}</span>
+                <span className="text-[10px] flex-shrink-0">更新于 {formatTime(job.updated_at)}</span>
               </div>
               {["running", "qa_checking", "paused"].includes(job.status) && (
                 <div className="mb-2">
@@ -159,48 +172,49 @@ export function RendersPage() {
               )}
               {job.error_message && (
                 <div className="text-xs mb-2 px-2 py-1.5 rounded" style={{ background: "var(--color-surface-raised)", color: "var(--color-error)" }}>
-                  {job.error_code}: {job.error_message}
+                  <div className="break-words">{job.error_message}</div>
+                  {job.error_code && <div className="text-[10px] mt-0.5 opacity-75">错误码：{job.error_code}</div>}
                 </div>
               )}
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {["queued", "running"].includes(job.status) && (
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                    style={{ color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}
+                  <button className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-warning)" }}
                     onClick={() => handlePause(job.id)}>
                     <Pause size={12} /> 暂停
                   </button>
                 )}
                 {["queued", "running"].includes(job.status) && (
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                    style={{ color: "var(--color-error)", border: "1px solid var(--color-error)" }}
+                  <button className="mui-btn mui-btn-danger !py-1 !text-[11px]"
                     onClick={() => handleCancel(job.id)}>
                     <XCircle size={12} /> 取消
                   </button>
                 )}
                 {job.status === "paused" && (
                   <>
-                    <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                      style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                    <button className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-mint)" }}
                       onClick={() => handleResume(job.id)}>
                       <PlayCircle size={12} /> 继续
                     </button>
-                    <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                      style={{ color: "var(--color-error)", border: "1px solid var(--color-error)" }}
+                    <button className="mui-btn mui-btn-danger !py-1 !text-[11px]"
                       onClick={() => handleCancel(job.id)}>
                       <XCircle size={12} /> 取消
                     </button>
                   </>
                 )}
                 {["failed", "cancelled", "qa_failed"].includes(job.status) && (
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                    style={{ color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}
-                    onClick={() => handleRetry(job.id)}>
-                    <RotateCcw size={12} /> 重试
-                  </button>
+                  <>
+                    <button className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-warning)" }}
+                      onClick={() => handleRetry(job.id)}>
+                      <RotateCcw size={12} /> 重试
+                    </button>
+                    <button className="mui-btn !py-1 !text-[11px]" title="在任务中心查看该任务的 QA 结果与事件日志"
+                      onClick={() => navigate(`/project/${projectId}/tasks?task=${job.id}`)}>
+                      <ListChecks size={12} /> 查看任务详情
+                    </button>
+                  </>
                 )}
                 {["completed"].includes(job.status) && (
-                  <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                    style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                  <button className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-mint)" }}
                     onClick={() => handleOpenFolder(job.output_path)}>
                     <FolderOpen size={12} /> 打开文件位置
                   </button>
@@ -213,4 +227,3 @@ export function RendersPage() {
     </div>
   );
 }
-

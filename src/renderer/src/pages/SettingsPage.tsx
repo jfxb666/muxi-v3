@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  Archive, CheckCircle2, ChevronDown, ChevronUp, Cpu, Download, FlaskConical, FolderOpen,
+  Archive, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Cpu, Download, FlaskConical, FolderOpen,
   Plus, RefreshCw, ShieldCheck, Trash2, Wifi, XCircle,
 } from "lucide-react";
+import { ErrorBanner, NoticeBanner } from "../components/ui";
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
@@ -41,6 +42,19 @@ interface ModelTestOutcome {
   usage?: { promptTokens?: number; completionTokens?: number };
   jsonMode: boolean;
   errorSummary?: string;
+}
+
+interface ProviderTestRow {
+  id: string;
+  provider_id: string;
+  model_id: string | null;
+  kind: string;
+  ok: number;
+  latency_ms: number | null;
+  http_status: number | null;
+  error_code: string | null;
+  error_summary: string | null;
+  created_at: string;
 }
 
 type ModelRole = "story_analysis" | "variant_planning" | "quality_review";
@@ -144,6 +158,8 @@ export function SettingsPage() {
   const [modelTests, setModelTests] = useState<Record<string, ModelTestOutcome | { error: string }>>({});
   const [testingModel, setTestingModel] = useState<string | null>(null);
   const [jsonMode, setJsonMode] = useState(false);
+  const [testHistory, setTestHistory] = useState<Record<string, ProviderTestRow[]>>({});
+  const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [backupDir, setBackupDir] = useState("");
@@ -281,6 +297,11 @@ export function SettingsPage() {
       setTestResult(res.error || "测试失败");
     }
     loadProviders();
+  };
+
+  const loadTestHistory = async (providerId: string) => {
+    const res = (await window.muxi.providers.tests({ providerId })) as IpcResult;
+    if (res.ok) setTestHistory((current) => ({ ...current, [providerId]: (res.data as ProviderTestRow[]) || [] }));
   };
 
   const loadModels = async (providerId: string, refresh: boolean) => {
@@ -592,11 +613,32 @@ export function SettingsPage() {
         </button>
       </div>
 
-      {error && <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>{error}</div>}
-      {dataMessage && <div className="mb-4 px-4 py-3 rounded text-sm break-all" style={{ background: "var(--color-mint)", color: "#062a20" }}>{dataMessage}</div>}
+      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
+      {dataMessage && <NoticeBanner><span className="break-all">{dataMessage}</span></NoticeBanner>}
 
       {tab === "ai" && (
         <div>
+          <div className="mb-4 p-3 rounded-lg" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
+            <div className="text-xs font-medium mb-2" style={{ color: "var(--color-text)" }}>配置步骤</div>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-[11px]">
+              {["添加 Provider", "获取模型", "测试连接", "测试推理", "分配模型角色"].map((step, index) => (
+                <span key={step} className="inline-flex items-center gap-1.5">
+                  {index > 0 && <ChevronRight size={11} style={{ color: "var(--color-text-dim)" }} aria-hidden="true" />}
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-4 h-4 rounded-full grid place-items-center text-[9px] font-semibold flex-shrink-0"
+                      style={{ background: "rgba(163,91,255,0.16)", color: "var(--color-primary-soft)", border: "1px solid rgba(163,91,255,0.35)" }}>
+                      {index + 1}
+                    </span>
+                    <span style={{ color: "var(--color-text-muted)" }}>{step}</span>
+                  </span>
+                </span>
+              ))}
+            </div>
+            <p className="text-[10px] mt-2" style={{ color: "var(--color-text-dim)" }}>
+              未配置剧情分析角色时不能启动 AI 识别；手工剪辑与本地渲染不依赖云端模型。
+            </p>
+          </div>
+
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-medium">Provider 管理</h2>
             <button className="flex items-center gap-1 px-3 py-1.5 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }} onClick={() => setShowAdd(true)}>
@@ -742,7 +784,55 @@ export function SettingsPage() {
                       </div>
                     </div>
                   )}
-                  {expandedProvider === p.id && renderProviderVerification(p.id)}
+                  {expandedProvider === p.id && (
+                    <>
+                      {renderProviderVerification(p.id)}
+                      <div className="mt-2">
+                        <button
+                          className="text-xs px-2 py-1 rounded flex items-center gap-1"
+                          data-testid={`provider-history-${p.id}`}
+                          aria-expanded={historyOpenId === p.id}
+                          style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
+                          onClick={() => {
+                            const next = historyOpenId === p.id ? null : p.id;
+                            setHistoryOpenId(next);
+                            if (next) void loadTestHistory(p.id);
+                          }}
+                        >
+                          测试历史 {historyOpenId === p.id ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                        </button>
+                        {historyOpenId === p.id && (
+                          <div className="mt-2 p-3 rounded-lg space-y-1.5" style={{ background: "var(--color-surface-raised)" }}>
+                            {(testHistory[p.id] || []).length === 0 ? (
+                              <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                                暂无测试记录。执行「测试连接」或「测试模型」后会保留真实结果（最近 20 条）。
+                              </div>
+                            ) : testHistory[p.id].slice(0, 5).map((row) => (
+                              <div key={row.id} className="flex items-center gap-2 text-[11px]">
+                                <span className="flex-shrink-0" style={{ color: row.ok ? "var(--color-mint)" : "var(--color-error)" }}>
+                                  {row.ok ? "✓" : "✗"}
+                                </span>
+                                <span className="flex-shrink-0" style={{ color: "var(--color-text-muted)" }}>
+                                  {row.kind === "connection" ? "连接测试" : "模型推理"}{row.model_id ? ` · ${row.model_id}` : ""}
+                                </span>
+                                <span className="flex-shrink-0" style={{ color: "var(--color-text-dim)" }}>
+                                  {row.latency_ms !== null ? `${row.latency_ms}ms` : ""}{row.http_status !== null ? ` · HTTP ${row.http_status}` : ""}
+                                </span>
+                                {row.error_summary && (
+                                  <span className="truncate min-w-0 flex-1" style={{ color: "var(--color-error)" }} title={row.error_summary}>
+                                    {row.error_summary}
+                                  </span>
+                                )}
+                                <span className="ml-auto flex-shrink-0" style={{ color: "var(--color-text-dim)" }}>
+                                  {row.created_at.slice(0, 19).replace("T", " ")}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               ))}
             </div>

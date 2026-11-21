@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  AlertTriangle, Check, ChevronRight, Clock, Film, Loader2, Pencil, Play,
+  AlertTriangle, Check, ChevronLeft, ChevronRight, Clock, Film, Loader2, Pencil, Play,
   RefreshCw, ShieldCheck, Star, ThumbsDown, ThumbsUp, Trash2, X,
 } from "lucide-react";
 import {
-  Chip, EmptyState, ErrorBanner, NoticeBanner, PageHeader, Panel, PanelHead,
+  Chip, EmptyState, ErrorBanner, InlineNote, NoticeBanner, PageHeader, Panel, PanelHead,
   ProgressBar, StatCard, timecode, fileNameOf, cx,
 } from "../components/ui";
 
@@ -163,6 +163,10 @@ export function CandidatesPage() {
   const selected = candidates.find((candidate) => candidate.id === selectedId) || null;
   const selectedAsset = selected ? assets[selected.asset_id] : null;
   const filtered = filter === "all" ? candidates : candidates.filter((candidate) => candidate.review_status === filter);
+  // 上一条/下一条按当前筛选列表导航；切换只改选中项，不触发审核提交。
+  const filteredIndex = filtered.findIndex((candidate) => candidate.id === selectedId);
+  const prevCandidate = filteredIndex > 0 ? filtered[filteredIndex - 1] : null;
+  const nextCandidate = filteredIndex >= 0 && filteredIndex < filtered.length - 1 ? filtered[filteredIndex + 1] : null;
   const activeAssetCandidates = selected
     ? candidates.filter((candidate) => candidate.asset_id === selected.asset_id)
     : [];
@@ -315,6 +319,21 @@ export function CandidatesPage() {
               meta={selected ? `${confidenceLabel(selected.confidence)}置信度` : undefined}
               actions={selected && (
                 <div className="flex items-center gap-1">
+                  <button className="mui-icon-btn !w-6 !h-6" title="上一条候选" aria-label="上一条候选"
+                    disabled={!prevCandidate}
+                    style={{ color: prevCandidate ? "var(--color-text)" : "var(--color-text-dim)", opacity: prevCandidate ? 1 : 0.4 }}
+                    onClick={() => prevCandidate && setSelectedId(prevCandidate.id)}>
+                    <ChevronLeft size={13} />
+                  </button>
+                  <span className="text-[9.5px] tabular-nums" style={{ color: "var(--color-text-dim)" }}>
+                    {filtered.length > 0 ? filteredIndex + 1 : 0}/{filtered.length}
+                  </span>
+                  <button className="mui-icon-btn !w-6 !h-6" title="下一条候选" aria-label="下一条候选"
+                    disabled={!nextCandidate}
+                    style={{ color: nextCandidate ? "var(--color-text)" : "var(--color-text-dim)", opacity: nextCandidate ? 1 : 0.4 }}
+                    onClick={() => nextCandidate && setSelectedId(nextCandidate.id)}>
+                    <ChevronRight size={13} />
+                  </button>
                   <Chip tone={reviewConfig[selected.review_status]?.tone || "warning"}>
                     {reviewConfig[selected.review_status]?.label || selected.review_status}
                   </Chip>
@@ -541,22 +560,6 @@ export function CandidatesPage() {
               </div>
 
               <div>
-                <div className="mui-eyebrow mb-1">推荐理由</div>
-                <div className="text-[10.5px] leading-relaxed rounded-lg px-2.5 py-2"
-                  style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.55)", color: "var(--color-text-muted)" }}>
-                  {selected.reason || "没有记录推荐理由。"}
-                </div>
-              </div>
-
-              {safeJson<string[]>(selected.risk_flags, []).length > 0 && (
-                <div className="rounded-lg px-2.5 py-2 text-[10px]"
-                  style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
-                  <div className="flex items-center gap-1 font-medium mb-1"><AlertTriangle size={11} /> 风险提示</div>
-                  {safeJson<string[]>(selected.risk_flags, []).map((risk) => <div key={risk}>· {risk}</div>)}
-                </div>
-              )}
-
-              <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="mui-eyebrow">证据</div>
                   {selected.evidence_status === "inferred" && (
@@ -599,6 +602,22 @@ export function CandidatesPage() {
                 )}
               </div>
 
+              <div>
+                <div className="mui-eyebrow mb-1">推荐理由（模型生成，非客观证据）</div>
+                <div className="text-[10.5px] leading-relaxed rounded-lg px-2.5 py-2"
+                  style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.55)", color: "var(--color-text-muted)" }}>
+                  {selected.reason || "没有记录推荐理由。"}
+                </div>
+              </div>
+
+              {safeJson<string[]>(selected.risk_flags, []).length > 0 && (
+                <div className="rounded-lg px-2.5 py-2 text-[10px]"
+                  style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
+                  <div className="flex items-center gap-1 font-medium mb-1"><AlertTriangle size={11} /> 风险提示</div>
+                  {safeJson<string[]>(selected.risk_flags, []).map((risk) => <div key={risk}>· {risk}</div>)}
+                </div>
+              )}
+
               {!editing ? (
                 <button className="mui-btn w-full !py-1.5 !text-[10.5px]" onClick={() => {
                   setEditing(true);
@@ -625,6 +644,12 @@ export function CandidatesPage() {
                     <button className="mui-btn mui-btn-primary !px-2.5 !py-1 !text-[10px]" onClick={handleSaveRange}>保存区间</button>
                   </div>
                 </div>
+              )}
+
+              {selected.evidence_status === "inferred" && (
+                <InlineNote tone="warning" icon={AlertTriangle}>
+                  该候选缺少自动证据（模型推断）。组合编排只接受有证据或人工已核实的候选——请先人工核实，或重新分析生成证据。
+                </InlineNote>
               )}
 
               <div className="grid grid-cols-3 gap-1.5">

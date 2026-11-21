@@ -368,6 +368,7 @@ export function CompositionPage() {
 
   const handleRestore = async (versionId: string) => {
     if (!variantId) return;
+    if (!window.confirm("恢复该历史版本会生成一条新版本记录；当前未保存的修改将丢失。继续吗？")) return;
     setError(null);
     setMessage(null);
     const result = (await window.muxi.batches.restoreVersion({ variantId, versionId })) as IpcResult;
@@ -451,6 +452,7 @@ export function CompositionPage() {
             <button className="mui-btn" onClick={handleValidate} disabled={!variantId}>
               <RotateCcw size={13} /> 重新校验
             </button>
+            {dirty && <Chip tone="warning">有未保存修改</Chip>}
             <button className="mui-btn" onClick={handleSave} disabled={!variantId || segments.length === 0 || saving}>
               {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
               {saving ? "保存中…" : "保存编排"}

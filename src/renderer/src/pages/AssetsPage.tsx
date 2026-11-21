@@ -109,6 +109,15 @@ export function AssetsPage() {
     }
   }, [assets, selectedId]);
 
+  // 素材刷新（扫描/移除）后，同步清理批量选择中已不存在的素材，避免选择与真实数据错位。
+  useEffect(() => {
+    setSelectedIds((current) => {
+      if (current.size === 0) return current;
+      const next = new Set([...current].filter((id) => assets.some((asset) => asset.id === id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [assets]);
+
   const filtered = useMemo(() => {
     const rows = assets.filter((asset) => {
       const name = fileNameOf(asset.source_path).toLowerCase();
@@ -128,6 +137,9 @@ export function AssetsPage() {
   }, [assets, query, statusFilter, sortBy]);
 
   const selected = assets.find((asset) => asset.id === selectedId) || null;
+  // 存在缺失/探测失败素材时，提供直达问题素材的快捷筛选（按钮随素材真实状态出现/消失）。
+  const problemAssets = assets.filter((asset) => asset.availability_status !== "available");
+  const problemFilter = problemAssets.some((asset) => asset.availability_status === "probe_failed") ? "failed" : "missing";
   const progress = scan && scan.discovered_count > 0
     ? Math.min(100, Math.round((scan.processed_count / scan.discovered_count) * 100))
     : scan?.status === "completed" || scan?.status === "completed_with_errors" ? 100 : 0;
@@ -349,6 +361,12 @@ export function AssetsPage() {
         >
           {filtered.length > 0 && selectedIds.size === filtered.length ? "清除全选" : "全选"}
         </button>
+        {/* 存在问题素材时，提供直达问题素材的快捷筛选。 */}
+        {!scanActive && problemAssets.length > 0 && statusFilter !== problemFilter && (
+          <button className="mui-btn mui-btn-danger !px-2.5 !py-1 !text-[11px]" onClick={() => setStatusFilter(problemFilter)}>
+            <AlertTriangle size={11} /> 查看问题素材（{problemAssets.length}）
+          </button>
+        )}
         <div className="flex items-center gap-2 text-[10px]" style={{ color: "var(--color-text-dim)" }}>
           <span>{filtered.length} / {assets.length} 个素材</span>
           <span>·</span>
@@ -613,7 +631,7 @@ export function AssetsPage() {
       {selectedIds.size > 0 && (
         <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl"
           style={{ background: "rgba(22,20,53,0.96)", border: "1px solid rgba(163,91,255,0.4)", boxShadow: "0 18px 40px rgba(0,0,0,0.42)" }}>
-          <span className="text-[11px]">已选择 {selectedIds.size} 个素材</span>
+          <span className="text-[11px]">已选择 {selectedIds.size} 个素材 · 操作仅作用于选中素材</span>
           <button className="mui-btn !px-2.5 !py-1 !text-[10.5px]" onClick={() => setSelectedIds(new Set())}>清除</button>
           <button className="mui-btn mui-btn-danger !px-2.5 !py-1 !text-[10.5px]" onClick={handleRemoveSelected}>
             <Trash2 size={12} /> 移除引用

@@ -4,6 +4,7 @@ import {
   Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { assistantMessage, type AssistantOverview } from "../lib/next-step";
 import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
@@ -23,19 +24,11 @@ const secondaryNav = [
   { to: "/project/:projectId/renders", label: "渲染任务", icon: MonitorPlay },
 ];
 
-interface Overview {
+interface Overview extends AssistantOverview {
   id: string;
   name: string;
   root_path: string;
   rights_confirmed_at: string | null;
-  asset_count: number;
-  assets_ready: number;
-  analyzed_count: number;
-  pending_candidates: number;
-  approved_candidates: number;
-  completed_renders: number;
-  export_count: number;
-  last_export_at: string | null;
 }
 
 function NavItem({
@@ -62,18 +55,6 @@ function NavItem({
       <span className="nav-text truncate">{item.label}</span>
     </NavLink>
   );
-}
-
-function assistantMessage(route: string, overview: Overview | null): string {
-  if (!overview) return "先选择一个项目，我会根据本机数据库告诉你下一步。";
-  if (overview.asset_count === 0) return "素材库还是空的。到素材管理扫描项目目录，我会把视频逐个登记好。";
-  if (overview.analyzed_count === 0) return "素材已就位，下一步去 AI 识别。先跑场景切分和本地 ASR，再决定是否调用云端模型。";
-  if (overview.pending_candidates > 0) return `有 ${overview.pending_candidates} 个候选待审核，建议逐条核对时间码和证据。`;
-  if (overview.approved_candidates === 0) return "还没有通过的候选。完成审核后才能进入组合编排。";
-  if (overview.completed_renders === 0) return "审核已通过。到组合编排保存并校验方案，然后渲染成片。";
-  if (overview.export_count === 0) return "渲染完成，还差 QA 与人工批准。确认后到导出成片完成交付。";
-  if (route.includes("/export")) return `已完成 ${overview.export_count} 次导出，最近一次在 ${overview.last_export_at?.slice(0, 16) || "本机记录中"}。`;
-  return "这条生产链已经跑通。可以继续生产下一批，或回到总览检查任务状态。";
 }
 
 export function AppShell() {
@@ -308,7 +289,7 @@ export function AppShell() {
               <span className="mui-status-secondary-optional">导出 {overview.export_count}</span>
             </span>
           )}
-          <span className="ml-auto">MUXI v0.1.5 · Local-first</span>
+          <span className="ml-auto">MUXI v0.1.6 · Local-first</span>
         </footer>
       </div>
 

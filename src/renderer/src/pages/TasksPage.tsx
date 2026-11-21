@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, Ban, FolderOpen, ListChecks, Pause, PlayCircle, RefreshCw, RotateCcw, XCircle,
 } from "lucide-react";
 import { StatusBadge } from "../components/StatusBadge";
+import { ErrorBanner, PageHeader, Panel, PanelHead, cx } from "../components/ui";
 
 interface TaskRow {
   id: string;
@@ -99,9 +100,11 @@ function taskTitle(task: TaskRow): string {
 
 export function TasksPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const [searchParams] = useSearchParams();
+  // 支持从渲染任务页「查看任务详情」跳转定位：?task=<renderJobId>（任务 id 与渲染任务 id 一致）。
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get("task"));
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -151,6 +154,7 @@ export function TasksPage() {
 
   const runAction = async (action: "pause" | "resume" | "cancel" | "retry") => {
     if (!selectedId) return;
+    if (action === "cancel" && !window.confirm("确定取消该任务吗？未完成的渲染会停止，已生成的临时文件将被清理。")) return;
     setLoading(true);
     setError(null);
     const api = window.muxi.render;
@@ -191,33 +195,27 @@ export function TasksPage() {
   const current = detail?.task ?? tasks.find((task) => task.id === selectedId) ?? null;
 
   return (
-    <div className="mui-standalone-page">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h1 className="text-xl font-bold flex items-center gap-2"><ListChecks size={20} /> 任务中心</h1>
-          <p className="text-xs mt-1" style={{ color: "var(--color-text-muted)" }}>
-            单片段与批量成片共用同一队列；任务详情包含 QA 结果与完整事件日志。
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {hasActive && <span className="text-xs" style={{ color: "var(--color-warning)" }}>有任务进行中</span>}
-          <button className="flex items-center gap-1.5 px-3 py-1.5 rounded text-sm" style={{ color: "var(--color-text-muted)" }}
-            onClick={() => { loadList(); if (selectedId) loadDetail(selectedId); }}>
-            <RefreshCw size={14} /> 刷新
-          </button>
-        </div>
-      </div>
+    <div className="mui-page mui-page-tight">
+      <PageHeader
+        eyebrow="执行控制台"
+        icon={ListChecks}
+        title="任务中心"
+        subtitle="单片段与批量成片共用同一队列；任务执行、QA 与人工批准是三条独立状态。自动刷新不会清除你的选择与未提交输入。"
+        actions={(
+          <>
+            {hasActive && <span className="text-xs" style={{ color: "var(--color-warning)" }}>有任务进行中</span>}
+            <button className="mui-btn" onClick={() => { loadList(); if (selectedId) loadDetail(selectedId); }}>
+              <RefreshCw size={13} /> 刷新
+            </button>
+          </>
+        )}
+      />
 
-      <div className="flex gap-2 mb-4">
+      <div className="flex gap-1.5 mb-4">
         {filters.map((item) => (
           <button
             key={item.key}
-            className="px-3 py-1.5 rounded text-xs"
-            style={{
-              background: filter === item.key ? "var(--color-primary-strong)" : "var(--color-surface)",
-              color: filter === item.key ? "white" : "var(--color-text-muted)",
-              border: "1px solid var(--color-border)",
-            }}
+            className={cx("mui-tab", filter === item.key && "is-active")}
             onClick={() => setFilter(item.key)}
           >
             {item.label}
@@ -225,26 +223,25 @@ export function TasksPage() {
         ))}
       </div>
 
-      {error && (
-        <div className="mb-4 px-4 py-3 rounded text-sm" style={{ background: "var(--color-error)", color: "white" }}>
-          {error}
-        </div>
-      )}
+      {error && <ErrorBanner onClose={() => setError(null)}>{error}</ErrorBanner>}
 
       {tasks.length === 0 ? (
-        <div className="text-center py-16" style={{ color: "var(--color-text-muted)" }}>
-          <p className="mb-2">当前筛选下暂无任务</p>
-          <p className="text-sm">从“剪辑片段”或“组合编排”启动渲染后，任务会出现在这里。</p>
-        </div>
+        <Panel padded>
+          <div className="mui-empty">
+            <ListChecks size={24} strokeWidth={1.5} style={{ opacity: 0.55 }} />
+            <div className="text-[12px] font-medium">当前筛选下暂无任务</div>
+            <div className="text-[11px] max-w-[320px]">从「剪辑片段」或「组合编排」启动渲染后，任务会出现在这里。</div>
+          </div>
+        </Panel>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_440px]">
-          <div className="space-y-2" data-testid="task-list">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,440px)]">
+          <div className="space-y-2 min-w-0" data-testid="task-list">
             {tasks.map((task) => {
               const selected = selectedId === task.id;
               return (
                 <button
                   key={task.id}
-                  className="mui-task-row w-full text-left px-4 py-3 rounded-lg"
+                  className="mui-task-row w-full text-left px-4 py-3"
                   style={{
                     background: selected ? "var(--color-surface-raised)" : "var(--color-surface)",
                     border: `1px solid ${selected ? "var(--color-primary)" : "var(--color-border)"}`,
@@ -282,7 +279,7 @@ export function TasksPage() {
             })}
           </div>
 
-          <div className="mui-task-detail rounded-lg p-4 h-fit" data-testid="task-detail" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+          <div className="mui-task-detail p-4 min-w-0" data-testid="task-detail" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
             {!current ? (
               <p className="text-sm" style={{ color: "var(--color-text-muted)" }}>选择左侧任务查看详情。</p>
             ) : (
@@ -329,32 +326,26 @@ export function TasksPage() {
                 <div className="flex flex-wrap gap-2 mb-4">
                   {["queued", "running", "qa_checking"].includes(current.status) && (
                     <>
-                      <button disabled={loading} className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                        style={{ color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}
+                      <button disabled={loading} className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-warning)" }}
                         onClick={() => runAction("pause")}><Pause size={12} /> 暂停</button>
-                      <button disabled={loading} className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                        style={{ color: "var(--color-error)", border: "1px solid var(--color-error)" }}
+                      <button disabled={loading} className="mui-btn mui-btn-danger !py-1 !text-[11px]"
                         onClick={() => runAction("cancel")}><Ban size={12} /> 取消</button>
                     </>
                   )}
                   {current.status === "paused" && (
                     <>
-                      <button disabled={loading} className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                        style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                      <button disabled={loading} className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-mint)" }}
                         onClick={() => runAction("resume")}><PlayCircle size={12} /> 继续</button>
-                      <button disabled={loading} className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                        style={{ color: "var(--color-error)", border: "1px solid var(--color-error)" }}
+                      <button disabled={loading} className="mui-btn mui-btn-danger !py-1 !text-[11px]"
                         onClick={() => runAction("cancel")}><XCircle size={12} /> 取消</button>
                     </>
                   )}
                   {retryStatuses.includes(current.status) && (
-                    <button disabled={loading} className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                      style={{ color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}
+                    <button disabled={loading} className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-warning)" }}
                       onClick={() => runAction("retry")}><RotateCcw size={12} /> 重试</button>
                   )}
                   {current.status === "completed" && (
-                    <button className="flex items-center gap-1 text-xs px-2 py-1 rounded"
-                      style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                    <button className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-mint)" }}
                       onClick={() => window.muxi.shell.showItemInFolder(current.output_path)}>
                       <FolderOpen size={12} /> 打开文件位置
                     </button>
@@ -423,8 +414,7 @@ export function TasksPage() {
                         <label htmlFor="reviewer-label" className="block text-[11px] mb-1" style={{ color: "var(--color-text-muted)" }}>审核人</label>
                         <input
                           id="reviewer-label"
-                          className="w-full px-2.5 py-1.5 rounded text-xs outline-none"
-                          style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                          className="mui-input !py-1.5 !text-xs"
                           value={reviewerLabel}
                           maxLength={80}
                           onChange={(event) => setReviewerLabel(event.target.value)}
@@ -436,8 +426,7 @@ export function TasksPage() {
                         </label>
                         <input
                           id="review-reason"
-                          className="w-full px-2.5 py-1.5 rounded text-xs outline-none"
-                          style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                          className="mui-input !py-1.5 !text-xs"
                           value={reviewReason}
                           maxLength={500}
                           placeholder="例如：字幕贴边已人工确认可接受"
@@ -445,11 +434,9 @@ export function TasksPage() {
                         />
                       </div>
                       <div className="flex gap-2">
-                        <button disabled={loading} className="text-xs px-2 py-1 rounded"
-                          style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                        <button disabled={loading} className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-mint)" }}
                           onClick={() => submitApproval("approved")}>批准交付</button>
-                        <button disabled={loading} className="text-xs px-2 py-1 rounded"
-                          style={{ color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}
+                        <button disabled={loading} className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-warning)" }}
                           onClick={() => submitApproval("rejected")}>退回修改</button>
                       </div>
                     </div>

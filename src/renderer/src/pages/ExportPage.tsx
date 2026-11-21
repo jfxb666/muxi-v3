@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle, CheckCircle2, Clock, Download, Film, FolderOpen, History,
   Loader2, Play, Rocket, ShieldCheck, XCircle,
@@ -45,6 +45,7 @@ function defaultFileName(candidate: ExportCandidate | null): string {
 
 export function ExportPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const navigate = useNavigate();
   const [candidates, setCandidates] = useState<ExportCandidate[]>([]);
   const [records, setRecords] = useState<ExportRecord[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -303,14 +304,33 @@ export function ExportPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <Panel>
-              <PanelHead title="导出摘要" icon={ShieldCheck} />
+              <PanelHead title="导出门禁" icon={ShieldCheck} meta="三项业务条件全部满足才能导出" />
               <div className="p-3 space-y-2">
                 {!selected ? (
-                  <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>选择成片后显示检查结果。</div>
+                  <div className="text-[10px] leading-relaxed" style={{ color: "var(--color-text-dim)" }}>
+                    选择成片后显示逐项门禁结果。还没有成片时，先在组合编排保存并校验方案，再启动渲染。
+                  </div>
                 ) : (
                   <>
-                    <SummaryRow ok={selected.qa_status === "passed"} label="QA 通过" value={selected.qa_status || "缺少"} />
-                    <SummaryRow ok={selected.approval_decision === "approved"} label="人工批准" value={selected.approval_decision === "approved" ? "已批准" : selected.approval_decision === "rejected" ? "已驳回" : "待批准"} />
+                    <SummaryRow ok label="渲染已完成" value={`渲染于 ${selected.created_at.slice(0, 16)}`} />
+                    <SummaryRow
+                      ok={selected.qa_status !== "failed"}
+                      label="QA 非失败"
+                      value={selected.qa_status || "缺少 QA 报告"}
+                      action={selected.qa_status === "failed"
+                        ? <button className="mui-btn !px-2 !py-1 !text-[9.5px] flex-shrink-0" title="在任务中心查看 QA 检查项与失败原因"
+                            onClick={() => navigate(`/project/${projectId}/tasks`)}>前往任务中心</button>
+                        : undefined}
+                    />
+                    <SummaryRow
+                      ok={selected.approval_decision === "approved"}
+                      label="人工批准"
+                      value={selected.approval_decision === "approved" ? "已批准" : selected.approval_decision === "rejected" ? "已驳回" : "待批准"}
+                      action={selected.approval_decision !== "approved"
+                        ? <button className="mui-btn !px-2 !py-1 !text-[9.5px] flex-shrink-0" title="在任务中心完成人工交付审核"
+                            onClick={() => navigate(`/project/${projectId}/tasks`)}>前往任务中心</button>
+                        : undefined}
+                    />
                     <SummaryRow ok={!!targetDir} label="输出目录" value={targetDir ? "已选择" : "未选择"} />
                     <SummaryRow ok={!!fileName.trim()} label="文件名" value={fileName || "未填写"} />
                     <SummaryRow ok={!!selected.output_path} label="渲染源文件" value={fileNameOf(selected.output_path)} />
@@ -396,14 +416,15 @@ export function ExportPage() {
   );
 }
 
-function SummaryRow({ ok, label, value }: { ok: boolean; label: string; value: string }) {
+function SummaryRow({ ok, label, value, action }: { ok: boolean; label: string; value: string; action?: ReactNode }) {
   return (
     <div className="flex items-center gap-2 text-[10.5px]">
       {ok
         ? <CheckCircle2 size={12} style={{ color: "var(--color-mint)" }} />
         : <XCircle size={12} style={{ color: "var(--color-warning)" }} />}
       <span style={{ color: "var(--color-text-muted)" }}>{label}</span>
-      <span className="ml-auto text-right truncate max-w-[58%]" style={{ color: ok ? "var(--color-text)" : "var(--color-warning)" }}>{value}</span>
+      <span className="ml-auto text-right truncate max-w-[46%]" style={{ color: ok ? "var(--color-text)" : "var(--color-warning)" }}>{value}</span>
+      {action}
     </div>
   );
 }

@@ -149,7 +149,7 @@ const api = {
   shell: {
     showItemInFolder: (path: string) => invoke("muxi:shell:showItemInFolder", path),
   },
-  appVersion: "0.1.5",
+  appVersion: "0.1.6",
 };
 
 contextBridge.exposeInMainWorld("muxi", api);

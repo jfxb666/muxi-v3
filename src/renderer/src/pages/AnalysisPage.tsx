@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  AlertTriangle, Check, CheckCircle2, Cloud, Eye, Film, Loader2, Lock, RefreshCw,
+  AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Cloud, Eye, Film, Info, Loader2, Lock, RefreshCw,
   Mic, Play, Scissors, ShieldCheck, Sparkles, Square, Subtitles, XCircle,
 } from "lucide-react";
 import {
@@ -130,6 +130,8 @@ export function AnalysisPage() {
   const [logs, setLogs] = useState<LogRow[]>([...pipelineRun.logs]);
   const [runStartedAt, setRunStartedAt] = useState<number | null>(pipelineRun.runStartedAt);
   const [options, setOptions] = useState({ scene: true, asr: true, analyze: false });
+  const [inactiveOpen, setInactiveOpen] = useState(false);
+  const [logsExpanded, setLogsExpanded] = useState(false);
   const [, setTick] = useState(0);
 
   // 从模块级 store 恢复运行中/刚结束一轮的真实状态（页面切换后返回）。
@@ -576,6 +578,29 @@ export function AnalysisPage() {
               )}
             />
             <div className="p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+                <span className="mui-eyebrow">执行顺序</span>
+                {[
+                  { label: "场景切分", hint: "本地 FFmpeg" },
+                  { label: "本地转写", hint: "whisper.cpp" },
+                  { label: "云端分析（可选）", hint: "需确认发送范围" },
+                ].map((step, index) => (
+                  <span key={step.label} className="inline-flex items-center gap-1.5">
+                    {index > 0 && <span aria-hidden="true">→</span>}
+                    <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5"
+                      style={{
+                        border: index === 2 ? "1px dashed rgba(163,91,255,0.4)" : "1px solid rgba(55,49,95,0.7)",
+                        background: "rgba(8,8,25,0.4)",
+                        color: "var(--color-text-muted)",
+                      }}
+                      title={step.hint}>
+                      <span className="w-3.5 h-3.5 rounded-full grid place-items-center text-[8.5px] font-semibold flex-shrink-0"
+                        style={{ background: "rgba(163,91,255,0.16)", color: "var(--color-primary-soft)" }}>{index + 1}</span>
+                      {step.label}
+                    </span>
+                  </span>
+                ))}
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
                   <Toggle
@@ -596,29 +621,49 @@ export function AnalysisPage() {
                     ariaLabel="本地语音转写"
                   />
                 </div>
-                <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                <div className="rounded-xl p-3 md:col-span-2" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(163,91,255,0.35)" }}>
                   <Toggle
                     checked={options.analyze}
                     onChange={(value) => {
                       setOptions((current) => ({ ...current, analyze: value }));
                       if (value) void loadPreview(primaryAssetId);
                     }}
-                    label={<span className="flex items-center gap-1.5"><Cloud size={11} /> 剧情与高光分析</span>}
+                    label={<span className="flex items-center gap-1.5"><Cloud size={11} /> 剧情与高光分析（可选 · 云端）</span>}
                     hint={role?.ready
-                      ? `云端 ${role.model} · 仅发送文本与时间码`
+                      ? `云端 ${role.model} · 仅发送文本与时间码，发送前会展示请求预览与成本估算`
                       : role?.reason || "未配置剧情分析角色，无法启用"}
                     disabled={!role?.ready}
                     ariaLabel="剧情与高光分析"
                   />
                 </div>
-                <div className="rounded-xl p-3 opacity-55" style={{ background: "rgba(10,10,30,0.46)", border: "1px dashed rgba(85,77,132,0.6)" }}>
-                  <div className="flex items-center gap-1.5 text-[11.5px]"><Subtitles size={11} /> OCR 字幕识别 <Chip>未启用</Chip></div>
-                  <div className="mui-hint mt-1">未安装 OCR 引擎；不会把 ASR 对白冒充画面文字。</div>
-                </div>
-                <div className="rounded-xl p-3 opacity-55" style={{ background: "rgba(10,10,30,0.46)", border: "1px dashed rgba(85,77,132,0.6)" }}>
-                  <div className="flex items-center gap-1.5 text-[11.5px]"><Eye size={11} /> 视觉画面理解 <Chip>未配置</Chip></div>
-                  <div className="mui-hint mt-1">当前模型只接收文本与场景元数据，不能生成画面内容结论。</div>
-                </div>
+              </div>
+
+              <div className="rounded-xl" style={{ border: "1px dashed rgba(85,77,132,0.6)" }}>
+                <button
+                  type="button"
+                  className="flex items-center justify-between w-full px-3 py-2 text-[11px]"
+                  aria-expanded={inactiveOpen}
+                  onClick={() => setInactiveOpen((value) => !value)}
+                >
+                  <span className="flex items-center gap-1.5" style={{ color: "var(--color-text-muted)" }}>
+                    <Info size={11} /> 当前不可用能力（2）
+                  </span>
+                  {inactiveOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                </button>
+                {inactiveOpen && (
+                  <div className="px-3 pb-3 space-y-2">
+                    <div className="text-[11px] flex items-start gap-1.5" style={{ color: "var(--color-text-muted)" }}>
+                      <Subtitles size={11} className="mt-0.5 flex-shrink-0" />
+                      <span><span className="font-medium">OCR 字幕识别</span> <Chip>未启用</Chip><br />
+                        <span className="mui-hint">未安装 OCR 引擎；不会把 ASR 对白冒充画面文字。</span></span>
+                    </div>
+                    <div className="text-[11px] flex items-start gap-1.5" style={{ color: "var(--color-text-muted)" }}>
+                      <Eye size={11} className="mt-0.5 flex-shrink-0" />
+                      <span><span className="font-medium">视觉画面理解</span> <Chip>未配置</Chip><br />
+                        <span className="mui-hint">当前模型只接收文本与场景元数据，不能生成画面内容结论。</span></span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-[1fr_180px] gap-3">
@@ -795,11 +840,24 @@ export function AnalysisPage() {
           </Panel>
 
           <Panel>
-            <PanelHead title="处理日志" icon={Square} meta={`${logs.length} 条`} />
+            <PanelHead
+              title="处理日志"
+              icon={Square}
+              meta={logsExpanded ? `${logs.length} 条` : logs.length > 3 ? `最近 ${Math.min(3, logs.length)} 条 · 共 ${logs.length} 条` : `${logs.length} 条`}
+              actions={logs.length > 3 && (
+                <button
+                  className="mui-btn !px-2 !py-1 !text-[10px]"
+                  aria-expanded={logsExpanded}
+                  onClick={() => setLogsExpanded((value) => !value)}
+                >
+                  {logsExpanded ? "收起日志" : "展开完整日志"}
+                </button>
+              )}
+            />
             <div className="p-2.5 max-h-[300px] overflow-auto mui-scroll space-y-1">
               {logs.length === 0 ? (
                 <div className="text-[10px] py-2" style={{ color: "var(--color-text-dim)" }}>尚未开始。日志只记录真实阶段结果。</div>
-              ) : logs.slice().reverse().map((row) => (
+              ) : (logsExpanded ? logs.slice().reverse() : logs.slice().reverse().slice(0, 3)).map((row) => (
                 <div key={row.id} className="flex gap-2 text-[9.5px] leading-relaxed">
                   <span className="flex-shrink-0" style={{ color: "var(--color-text-dim)" }}>{row.time}</span>
                   <span style={{

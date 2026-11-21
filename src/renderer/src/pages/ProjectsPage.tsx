@@ -5,6 +5,7 @@ import {
   Plus, RefreshCw, Settings, Sparkles, Star, Trash2, Upload, XCircle,
 } from "lucide-react";
 import { OnboardingWizard } from "../components/OnboardingWizard";
+import { assistantMessage, nextStepAction, productionStages } from "../lib/next-step";
 import {
   Chip, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar, Skeleton,
   StatCard, formatBytes, cx, fileNameOf,
@@ -170,6 +171,20 @@ export function ProjectsPage() {
     pending: overviews.reduce((sum, project) => sum + project.pending_candidates, 0),
     exports: overviews.reduce((sum, project) => sum + project.export_count, 0),
   }), [overviews]);
+
+  // 下一步行动卡聚焦最近更新的项目（真实 updated_at），异常状态优先于普通下一步。
+  const focusOverview = useMemo(() => {
+    if (overviews.length === 0) return null;
+    return [...overviews].sort((left, right) =>
+      String(right.updated_at || "").localeCompare(String(left.updated_at || ""))
+    )[0];
+  }, [overviews]);
+  const focusProject = focusOverview ? projects.find((project) => project.id === focusOverview.id) || null : null;
+  const focusScan = focusOverview ? scans[focusOverview.id] ?? null : null;
+  const focusRootBroken = !!focusOverview && ["missing", "not_directory", "unreadable"].includes(focusOverview.root_status);
+  const focusRootEmpty = focusOverview?.root_status === "empty";
+  const focusScanFailed = focusScan?.status === "failed";
+  const focusNextStep = nextStepAction(focusOverview);
 
   const handleCreate = async () => {
     setError(null);
@@ -362,6 +377,61 @@ export function ProjectsPage() {
         <StatCard label="导出记录" value={totals.exports} note="已完成并通过校验" icon={Star} tone="mint" />
       </div>
 
+      {loaded && projects.length > 0 && focusOverview && (
+        <div className="mui-card-flat mb-4 px-4 py-3 flex flex-wrap items-center gap-3" data-testid="next-step-card" title={`建议下一步 · ${focusOverview.name}`}>
+          <div className="min-w-0 flex-1">
+            <div className="mui-eyebrow mb-1">建议下一步 · 最近更新的项目</div>
+            {focusRootBroken ? (
+              <div className="text-[12.5px] leading-relaxed" style={{ color: "var(--color-error)" }}>
+                该项目的工作目录当前无法访问。请重新选择目录，原有素材记录会保留。
+              </div>
+            ) : focusRootEmpty ? (
+              <div className="text-[12.5px] leading-relaxed" style={{ color: "var(--color-warning)" }}>
+                该项目的工作目录为空。把视频放入目录后重新扫描，或重新选择目录。
+              </div>
+            ) : focusScanFailed ? (
+              <div className="text-[12.5px] leading-relaxed" style={{ color: "var(--color-warning)" }}>
+                该项目上次扫描失败{focusScan?.error_message ? `：${focusScan.error_message}` : ""}。可重新扫描；已入库素材不受影响。
+              </div>
+            ) : (
+              <div className="text-[12.5px] leading-relaxed">{assistantMessage("/projects", focusOverview)}</div>
+            )}
+            {!focusOverview.rights_confirmed_at && (
+              <div className="text-[10px] mt-1" style={{ color: "var(--color-warning)" }}>
+                该项目未记录素材授权声明；删除前请自行确认素材权利。
+              </div>
+            )}
+          </div>
+          {focusRootBroken ? (
+            <button
+              className="mui-btn mui-btn-primary flex-shrink-0"
+              data-testid="next-step-fix-root"
+              disabled={relinkingId === focusOverview.id}
+              onClick={() => focusProject && void handleRelinkRoot(focusProject)}
+            >
+              {relinkingId === focusOverview.id ? <><Loader2 size={13} className="animate-spin" /> 选择中…</> : <><FolderOpen size={13} /> 重新选择目录</>}
+            </button>
+          ) : (focusRootEmpty || focusScanFailed) ? (
+            <button
+              className="mui-btn mui-btn-primary flex-shrink-0"
+              data-testid="next-step-rescan"
+              disabled={rescanningId === focusOverview.id}
+              onClick={() => void handleRescan(focusOverview.id)}
+            >
+              {rescanningId === focusOverview.id ? <><Loader2 size={13} className="animate-spin" /> 启动中…</> : <><RefreshCw size={13} /> 重新扫描</>}
+            </button>
+          ) : focusNextStep ? (
+            <button
+              className="mui-btn mui-btn-primary flex-shrink-0"
+              data-testid="next-step-jump"
+              onClick={() => navigate(`/project/${focusOverview.id}/${focusNextStep.route}`)}
+            >
+              {focusNextStep.label} <ArrowUpRight size={13} />
+            </button>
+          ) : null}
+        </div>
+      )}
+
       {showOnboarding && (
         <div className="mb-4">
           <OnboardingWizard
@@ -527,6 +597,37 @@ export function ProjectsPage() {
                           <Trash2 size={13} style={{ color: "var(--color-error)" }} />
                         </button>
                       </div>
+
+                      {overview && (
+                        <div className="mt-2.5" data-testid="project-stage-bar">
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {productionStages(overview).map((stage) => (
+                              <span key={stage.key} className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] flex-shrink-0"
+                                style={{
+                                  color: stage.state === "done" ? "var(--color-mint)"
+                                    : stage.state === "active" ? "var(--color-primary-soft)"
+                                    : "var(--color-text-dim)",
+                                  border: `1px solid ${stage.state === "done" ? "rgba(39,215,170,0.3)"
+                                    : stage.state === "active" ? "rgba(163,91,255,0.4)"
+                                    : "rgba(55,49,95,0.5)"}`,
+                                  background: stage.state === "active" ? "rgba(163,91,255,0.08)" : "rgba(8,8,25,0.35)",
+                                }}
+                                title={stage.state === "done" ? `${stage.label}阶段已有真实产出`
+                                  : stage.state === "active" ? `${stage.label}阶段待推进`
+                                  : `${stage.label}阶段尚未开始`}
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{
+                                  background: stage.state === "done" ? "var(--color-mint)"
+                                    : stage.state === "active" ? "var(--color-primary)"
+                                    : "rgba(85,77,132,0.8)",
+                                  boxShadow: stage.state === "active" ? "0 0 8px rgba(163,91,255,0.55)" : undefined,
+                                }} />
+                                {stage.label}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-4 gap-1.5 mt-3">
                         {[
