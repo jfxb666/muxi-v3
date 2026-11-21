@@ -561,11 +561,26 @@ test("keeps the shell accessible and turns the assistant into a narrow-window dr
   await expect.poll(async () => page.evaluate(() => document.activeElement?.id)).toBe("mui-main-content");
   await expect(page).toHaveURL(/\/projects$/);
 
-  await page.getByTitle("打开小幕助手").click();
+  const assistantTrigger = page.getByTitle("打开小幕助手");
+  await assistantTrigger.focus();
+  await assistantTrigger.click();
   const drawer = page.locator("#muxi-assistant-panel");
   await expect(drawer).toBeVisible();
+  await expect(drawer).toHaveAttribute("role", "dialog");
+  await expect(drawer).toHaveAttribute("aria-modal", "true");
+  await expect(drawer).toHaveAttribute("aria-labelledby", "muxi-assistant-title");
   await expect(page.locator(".mui-assistant-backdrop")).toBeVisible();
+  await expect.poll(async () => page.evaluate(() => document.activeElement?.id)).toBe("muxi-assistant-panel");
   await capture("07-assistant-drawer-1120.png");
+
+  const drawerButtons = drawer.getByRole("button");
+  const firstDrawerButton = drawerButtons.first();
+  const lastDrawerButton = drawerButtons.last();
+  await lastDrawerButton.focus();
+  await page.keyboard.press("Tab");
+  await expect(firstDrawerButton).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(lastDrawerButton).toBeFocused();
 
   const geometry = await page.evaluate(() => {
     const panel = document.querySelector("#muxi-assistant-panel") as HTMLElement;
@@ -585,4 +600,5 @@ test("keeps the shell accessible and turns the assistant into a narrow-window dr
 
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
+  await expect(assistantTrigger).toBeFocused();
 });
