@@ -744,8 +744,8 @@ export function SettingsPage() {
                   const outcome = modelTests[meta.key];
                   return (
                     <div key={meta.key} className="rounded-lg p-2.5" style={{ background: "var(--color-surface-raised)" }}>
-                      <div className="grid grid-cols-[160px_180px_1fr_auto_auto] gap-2 items-end">
-                        <div>
+                      <div className="mui-settings-budget-row grid grid-cols-[160px_180px_1fr_auto_auto] gap-2 items-end">
+                        <div className="mui-settings-budget-label">
                           <div className="text-sm">{meta.label}</div>
                           <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>{meta.description}</div>
                         </div>

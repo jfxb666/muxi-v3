@@ -96,7 +96,7 @@ export function RendersPage() {
 
   return (
     <div className="mui-page mui-utility-page mui-renders-page">
-      <div className="flex items-center justify-between mb-6">
+      <div className="mui-utility-head flex items-center justify-between mb-6">
         <h1 className="text-xl font-bold">渲染任务</h1>
         <button className="flex items-center gap-1.5 px-3 py-1.5 rounded text-sm" style={{ color: "var(--color-text-muted)" }}
           onClick={load}>
@@ -137,7 +137,7 @@ export function RendersPage() {
         <div className="space-y-3">
           {jobs.map((job) => (
             <div key={job.id} className="mui-render-job px-4 py-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
-              <div className="flex items-center justify-between mb-2">
+              <div className="mui-render-job-head flex items-center justify-between mb-2">
                 <div className="font-medium text-sm">{getClipName(job.clip_id)}</div>
                 <StatusBadge status={job.status} />
               </div>
@@ -146,9 +146,9 @@ export function RendersPage() {
               </div>
               {["running", "qa_checking", "paused"].includes(job.status) && (
                 <div className="mb-2">
-                  <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--color-border)" }}>
+                  <div className="mui-render-progress h-1.5 rounded-full overflow-hidden" style={{ background: "var(--color-border)" }}>
                     <div
-                      className="h-full rounded-full transition-all"
+                      className="mui-render-progress-fill h-full rounded-full transition-all"
                       style={{ width: `${job.progress_percent}%`, background: "var(--color-primary)" }}
                     />
                   </div>

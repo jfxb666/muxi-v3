@@ -170,7 +170,7 @@ export function BatchesPage() {
   };
 
   return (
-    <div>
+    <div className="mui-standalone-page">
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-xl font-bold">批量生产</h1>
         <div className="flex gap-2">

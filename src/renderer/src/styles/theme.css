@@ -23,7 +23,7 @@
   --color-error: #F16A86;
   --color-text: #F4F1FF;
   --color-text-muted: #A7A1C5;
-  --color-text-dim: #736d9e;
+  --color-text-dim: #948ec0;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -323,7 +323,6 @@ body {
   padding: 0 22px;
   border-bottom: 1px solid rgba(55, 49, 95, 0.62);
   background: rgba(11, 11, 30, 0.72);
-  backdrop-filter: blur(14px);
 }
 
 .mui-content {
@@ -331,7 +330,7 @@ body {
   min-height: 0;
   overflow: auto;
 }
-.mui-content > div:not(.mui-page) {
+.mui-standalone-page {
   padding: 22px 24px 28px;
 }
 
@@ -932,7 +931,6 @@ body {
 .mui-chip {
   border-color: rgba(183, 163, 255, 0.14);
   background: rgba(25, 23, 57, 0.56);
-  backdrop-filter: blur(8px);
 }
 
 .mui-project-card {
@@ -959,30 +957,6 @@ body {
 :focus-visible {
   outline-color: #c7a5ff;
   outline-offset: 3px;
-}
-
-@supports (backdrop-filter: blur(1px)) {
-  .mui-sidebar {
-    background: rgba(13, 12, 33, 0.72);
-    backdrop-filter: blur(24px) saturate(145%);
-  }
-
-  .mui-topbar {
-    backdrop-filter: blur(22px) saturate(155%);
-  }
-
-  .mui-card,
-  .mui-card-flat {
-    backdrop-filter: blur(var(--glass-blur)) saturate(132%);
-  }
-
-  .mui-stat {
-    backdrop-filter: blur(14px) saturate(128%);
-  }
-
-  .mui-modal {
-    backdrop-filter: blur(22px) saturate(140%);
-  }
 }
 
 @media (max-width: 900px) {
@@ -1042,7 +1016,7 @@ body {
   --motion-base: 180ms;
   --color-text-soft: #c7c2dd;
   --color-text-muted: #aaa4c8;
-  --color-text-dim: #8b85b2;
+  --color-text-dim: #948ec0;
   --color-success-bg: rgba(39, 215, 170, 0.1);
   --color-warning-bg: rgba(243, 183, 94, 0.1);
   --color-error-bg: rgba(241, 106, 134, 0.1);
@@ -1394,7 +1368,7 @@ textarea,
 }
 
 @media (max-width: 1360px) {
-  .mui-status-secondary > span:nth-last-child(-n+2) {
+  .mui-status-secondary-optional {
     display: none;
   }
 }
@@ -1602,9 +1576,8 @@ textarea,
 }
 
 .mui-statusbar {
-  background: rgba(12, 11, 30, 0.56);
+  background: rgba(10, 10, 27, 0.92);
   border-top-color: rgba(198, 181, 255, 0.13);
-  backdrop-filter: blur(18px) saturate(140%);
 }
 
 .mui-btn {
@@ -1671,26 +1644,14 @@ textarea,
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .mui-sidebar,
   .mui-topbar,
-  .mui-card,
-  .mui-card-flat,
-  .mui-panel,
-  .mui-panel-flat,
-  .mui-stat,
-  .mui-project-card,
-  .mui-assistant,
   .mui-assistant-panel,
-  .mui-hero,
-  .mui-modal,
-  .mui-statusbar,
-  .mui-chip,
-  .mui-badge {
+  .mui-modal {
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
     backdrop-filter: blur(var(--glass-blur)) saturate(145%);
   }
 
   .mui-sidebar { -webkit-backdrop-filter: blur(26px) saturate(150%); backdrop-filter: blur(26px) saturate(150%); }
   .mui-topbar { -webkit-backdrop-filter: blur(24px) saturate(155%); backdrop-filter: blur(24px) saturate(155%); }
-  .mui-card, .mui-panel { -webkit-backdrop-filter: blur(24px) saturate(142%); backdrop-filter: blur(24px) saturate(142%); }
   .mui-assistant-panel { -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%); }
 }
 
@@ -1704,7 +1665,7 @@ textarea,
 
 @media (max-width: 720px) {
   .mui-page-title { font-size: 19px; }
-  .mui-content > div:not(.mui-page) { padding: 16px 14px 22px; }
+  .mui-standalone-page { padding: 16px 14px 22px; }
   .mui-page { padding: 16px 14px 22px; }
   .mui-topbar { height: 54px; flex-basis: 54px; gap: 8px; }
   .mui-statusbar { padding-inline: 10px; gap: 8px; font-size: 9px; }
@@ -1723,7 +1684,10 @@ textarea,
   .mui-assistant-panel,
   .mui-hero,
   .mui-modal,
-  .mui-statusbar {
+  .mui-statusbar,
+  .mui-scrim,
+  .mui-chip,
+  .mui-badge {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -1731,6 +1695,8 @@ textarea,
   .mui-card { background: rgba(22, 20, 52, 0.96); }
   .mui-card-flat, .mui-panel-flat { background: rgba(17, 16, 42, 0.96); }
   .mui-sidebar, .mui-assistant-panel { background: rgba(12, 11, 31, 0.98); }
+  .mui-chip, .mui-badge { background: rgba(24, 22, 52, 0.96); }
+  .mui-scrim { background: rgba(4, 4, 14, 0.9); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1765,9 +1731,7 @@ body {
   flex-shrink: 0;
 }
 
-.mui-sidebar > .px-3.pb-1,
-.mui-sidebar > .px-3.py-2,
-.mui-sidebar > .px-3.pb-3 {
+.mui-sidebar-section {
   position: relative;
   z-index: 1;
 }
@@ -1844,7 +1808,7 @@ body {
 }
 
 .mui-page,
-.mui-content > div:not(.mui-page) {
+.mui-standalone-page {
   padding-inline: clamp(16px, 2.2vw, 30px);
 }
 
@@ -2189,9 +2153,7 @@ button:disabled,
     display: none;
   }
 
-  .mui-sidebar > .px-3.pb-1,
-  .mui-sidebar > .px-3.py-2,
-  .mui-sidebar > .px-3.pb-3 {
+  .mui-sidebar .mui-sidebar-section {
     padding-inline: 8px;
   }
 
@@ -2244,7 +2206,7 @@ button:disabled,
     linear-gradient(132deg, rgba(38, 32, 83, 0.84), rgba(12, 12, 34, 0.78));
 }
 
-.mui-hero > div:first-child {
+.mui-hero-copy {
   max-width: min(760px, 76%) !important;
 }
 
@@ -2396,7 +2358,7 @@ button:disabled,
 
 /* Keep media workspaces usable when the app window is narrow. */
 @media (max-width: 1100px) {
-  .mui-hero > div:first-child {
+  .mui-hero-copy {
     max-width: 82% !important;
   }
 
@@ -2412,7 +2374,7 @@ button:disabled,
     padding: 21px;
   }
 
-  .mui-hero > div:first-child {
+  .mui-hero-copy {
     max-width: 100% !important;
   }
 
@@ -2532,42 +2494,42 @@ button:disabled,
   min-height: 34px;
 }
 
-.mui-page.max-w-4xl section .grid-cols-\[160px_180px_1fr_auto_auto\] {
+.mui-page.max-w-4xl section .mui-settings-budget-row {
   align-items: center;
 }
 
 /* Task center: clear selected row and make long paths wrap without breaking layout. */
-[data-testid="task-list"] > button {
+.mui-task-row {
   border-radius: 12px !important;
   border-color: rgba(193, 177, 245, 0.13) !important;
   background: linear-gradient(145deg, rgba(31, 28, 67, 0.58), rgba(12, 12, 33, 0.62)) !important;
   transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
 }
 
-[data-testid="task-list"] > button:hover {
+.mui-task-row:hover {
   border-color: rgba(193, 177, 245, 0.32) !important;
   transform: translateY(-1px);
 }
 
-[data-testid="task-detail"] {
+.mui-task-detail {
   border-radius: 14px !important;
   border-color: rgba(193, 177, 245, 0.15) !important;
   background: linear-gradient(145deg, rgba(28, 25, 62, 0.68), rgba(11, 11, 31, 0.76)) !important;
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.18);
 }
 
-[data-testid="task-detail"] [data-testid="task-resources"] {
+.mui-task-resources {
   border: 1px solid rgba(193, 177, 245, 0.1);
   border-radius: 10px;
 }
 
-[data-testid="task-detail"] button {
+.mui-task-detail button {
   min-height: 31px;
   border-radius: 8px;
 }
 
-[data-testid="task-detail"] button:focus-visible,
-[data-testid="task-list"] button:focus-visible {
+.mui-task-detail button:focus-visible,
+.mui-task-row:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -2591,16 +2553,16 @@ button:disabled,
 }
 
 @media (max-width: 1000px) {
-  .mui-page.max-w-4xl section .grid-cols-\[160px_180px_1fr_auto_auto\] {
+  .mui-page.max-w-4xl section .mui-settings-budget-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: stretch;
   }
 
-  .mui-page.max-w-4xl section .grid-cols-\[160px_180px_1fr_auto_auto\] > :first-child {
+  .mui-page.max-w-4xl section .mui-settings-budget-label {
     grid-column: 1 / -1;
   }
 
-  [data-testid="task-list"] > button {
+  .mui-task-row {
     padding: 11px 12px;
   }
 }
@@ -2614,22 +2576,22 @@ button:disabled,
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .mui-page.max-w-4xl section .grid-cols-\[160px_180px_1fr_auto_auto\] {
+  .mui-page.max-w-4xl section .mui-settings-budget-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .mui-page.max-w-4xl section .grid-cols-\[160px_180px_1fr_auto_auto\] > :first-child {
+  .mui-page.max-w-4xl section .mui-settings-budget-label {
     grid-column: auto;
   }
 
-  [data-testid="task-detail"] {
+  .mui-task-detail {
     padding: 13px !important;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-testid="task-list"] > button,
-  [data-testid="task-detail"] button,
+  .mui-task-row,
+  .mui-task-detail button,
   .mui-page.max-w-4xl section button {
     transition-duration: 0.01ms;
   }
@@ -2646,7 +2608,7 @@ button:disabled,
   color: var(--text-reading, rgba(239, 236, 251, 0.94));
 }
 
-.mui-utility-page > div:first-child {
+.mui-utility-head {
   min-height: 42px;
   align-items: center;
   gap: 12px;
@@ -2768,16 +2730,12 @@ button:disabled,
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 30px rgba(0, 0, 0, 0.1);
 }
 
-.mui-renders-page .mui-render-job > div:first-child {
+.mui-render-job-head {
   gap: 12px;
 }
 
-.mui-renders-page [style*="height: 1.5px"],
-.mui-renders-page .h-1\.5 {
-  border-radius: 999px;
-}
-
-.mui-renders-page [style*="width:"] {
+.mui-render-progress,
+.mui-render-progress-fill {
   border-radius: 999px;
 }
 
@@ -2787,10 +2745,11 @@ button:disabled,
 
 .mui-onboarding {
   width: min(100% - 32px, 760px);
+  min-width: 0;
   padding-block: clamp(24px, 6vh, 64px);
 }
 
-.mui-onboarding > div {
+.mui-onboarding-panel {
   position: relative;
   overflow: hidden;
   padding: clamp(20px, 3vw, 32px);
@@ -2814,11 +2773,7 @@ button:disabled,
   letter-spacing: -0.015em;
 }
 
-.mui-onboarding [data-testid="onboarding-wizard"] {
-  min-width: 0;
-}
-
-.mui-onboarding span[class*="rounded"] {
+.mui-onboarding-step {
   padding: 5px 10px;
   border-radius: 999px;
   background: rgba(15, 13, 39, 0.46);
@@ -2839,7 +2794,7 @@ button:disabled,
     padding: 16px 14px 22px;
   }
 
-  .mui-utility-page > div:first-child {
+  .mui-utility-head {
     align-items: flex-start;
     flex-wrap: wrap;
   }
@@ -2848,11 +2803,11 @@ button:disabled,
     padding: 13px;
   }
 
-  .mui-clip-editor > .flex {
+  .mui-clip-editor-fields {
     flex-direction: column;
   }
 
-  .mui-clip-editor > .flex > div {
+  .mui-clip-editor-field {
     width: 100%;
   }
 
@@ -2868,7 +2823,7 @@ button:disabled,
     width: min(100% - 24px, 760px);
   }
 
-  .mui-onboarding > div {
+  .mui-onboarding-panel {
     padding: 18px;
     border-radius: 16px !important;
   }

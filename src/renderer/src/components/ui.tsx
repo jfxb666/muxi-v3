@@ -390,18 +390,21 @@ export function Toggle({
   label,
   hint,
   disabled,
+  ariaLabel,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label: ReactNode;
   hint?: ReactNode;
   disabled?: boolean;
+  ariaLabel?: string;
 }) {
   return (
     <label className={cx("flex items-start gap-2.5 cursor-pointer", disabled && "opacity-45 cursor-not-allowed")}>
       <button
         type="button"
         role="switch"
+        aria-label={ariaLabel}
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}

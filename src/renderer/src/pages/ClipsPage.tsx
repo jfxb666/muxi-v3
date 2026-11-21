@@ -101,7 +101,7 @@ export function ClipsPage() {
 
   return (
     <div className="mui-page mui-utility-page mui-clips-page">
-      <div className="flex items-center justify-between mb-6">
+      <div className="mui-utility-head flex items-center justify-between mb-6">
         <h1 className="text-xl font-bold">剪辑片段</h1>
         {assets.length > 0 && (
           <button
@@ -158,8 +158,8 @@ export function ClipsPage() {
               </div>
             </>
           )}
-          <div className="flex gap-3">
-            <div className="flex-1">
+          <div className="mui-clip-editor-fields flex gap-3">
+            <div className="mui-clip-editor-field flex-1">
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>起始（秒）</label>
               <input
                 className="w-full px-3 py-2 rounded text-sm"
@@ -170,7 +170,7 @@ export function ClipsPage() {
                 placeholder="0.0"
               />
             </div>
-            <div className="flex-1">
+            <div className="mui-clip-editor-field flex-1">
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>结束（秒）</label>
               <input
                 className="w-full px-3 py-2 rounded text-sm"

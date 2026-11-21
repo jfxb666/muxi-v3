@@ -198,14 +198,14 @@ export function AppShell() {
           </div>
         </div>
 
-        <div className="px-3 pb-1">
+        <div className="mui-sidebar-section px-3 pb-1">
           <div className="nav-section mui-eyebrow px-2 mb-1.5">制作流程</div>
           <nav className="space-y-0.5">
             {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
           </nav>
         </div>
 
-        <div className="px-3 py-2">
+        <div className="mui-sidebar-section px-3 py-2">
           <div className="nav-section mui-eyebrow px-2 mb-1.5">生产工具</div>
           <nav className="space-y-0.5">
             {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
@@ -223,7 +223,7 @@ export function AppShell() {
           </div>
         </div>
 
-        <div className="px-3 pb-3 space-y-1 relative z-10">
+        <div className="mui-sidebar-section px-3 pb-3 space-y-1 relative z-10">
           <div className="sidebar-footnote rounded-lg px-2.5 py-2 text-[10px] flex items-center gap-1.5"
             style={{ background: "rgba(23,23,53,0.65)", border: "1px solid rgba(55,49,95,0.6)", color: "var(--color-text-dim)" }}>
             <HardDrive size={11} style={{ color: "var(--color-mint)" }} />
@@ -304,8 +304,8 @@ export function AppShell() {
               <span>素材 {overview.asset_count}</span>
               <span>已识别 {overview.analyzed_count}</span>
               <span>待审 {overview.pending_candidates}</span>
-              <span>已批准 {overview.approved_candidates}</span>
-              <span>导出 {overview.export_count}</span>
+              <span className="mui-status-secondary-optional">已批准 {overview.approved_candidates}</span>
+              <span className="mui-status-secondary-optional">导出 {overview.export_count}</span>
             </span>
           )}
           <span className="ml-auto">MUXI v0.1.3 · Local-first</span>

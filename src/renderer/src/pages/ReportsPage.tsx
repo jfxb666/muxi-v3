@@ -63,7 +63,7 @@ export function ReportsPage() {
   const maxFunnel = Math.max(1, ...(report ? funnelLabels.map(([key]) => report.funnel[key]) : [1]));
 
   return (
-    <div>
+    <div className="mui-standalone-page">
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <BarChart3 size={20} style={{ color: "var(--color-primary)" }} />

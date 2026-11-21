@@ -724,7 +724,8 @@ export function CompositionPage() {
                   <button className="mui-btn flex-1 !py-1.5 !text-[10.5px]" onClick={() => moveSegment(selectedIndex, selectedIndex + 1)} disabled={selectedIndex >= segments.length - 1}>
                     <ArrowDown size={11} /> 下移
                   </button>
-                  <button className="mui-btn mui-btn-danger !px-2.5 !py-1.5" onClick={() => removeSegment(selectedIndex)}>
+                  <button className="mui-btn mui-btn-danger !px-2.5 !py-1.5" title="移除片段" aria-label="移除片段"
+                    onClick={() => removeSegment(selectedIndex)}>
                     <Trash2 size={12} />
                   </button>
                 </div>

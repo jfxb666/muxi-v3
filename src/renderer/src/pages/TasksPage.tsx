@@ -191,7 +191,7 @@ export function TasksPage() {
   const current = detail?.task ?? tasks.find((task) => task.id === selectedId) ?? null;
 
   return (
-    <div>
+    <div className="mui-standalone-page">
       <div className="flex items-center justify-between mb-4">
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2"><ListChecks size={20} /> 任务中心</h1>
@@ -244,7 +244,7 @@ export function TasksPage() {
               return (
                 <button
                   key={task.id}
-                  className="w-full text-left px-4 py-3 rounded-lg"
+                  className="mui-task-row w-full text-left px-4 py-3 rounded-lg"
                   style={{
                     background: selected ? "var(--color-surface-raised)" : "var(--color-surface)",
                     border: `1px solid ${selected ? "var(--color-primary)" : "var(--color-border)"}`,
@@ -282,7 +282,7 @@ export function TasksPage() {
             })}
           </div>
 
-          <div className="rounded-lg p-4 h-fit" data-testid="task-detail" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+          <div className="mui-task-detail rounded-lg p-4 h-fit" data-testid="task-detail" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
             {!current ? (
               <p className="text-sm" style={{ color: "var(--color-text-muted)" }}>选择左侧任务查看详情。</p>
             ) : (
@@ -305,7 +305,7 @@ export function TasksPage() {
                 </div>
 
                 {detail?.resources && (
-                  <div className="mb-3 px-3 py-2 rounded text-[11px]" data-testid="task-resources"
+                  <div className="mui-task-resources mb-3 px-3 py-2 rounded text-[11px]" data-testid="task-resources"
                     style={{ background: "var(--color-surface-raised)" }}>
                     <div className="font-medium mb-1" style={{ color: "var(--color-text)" }}>资源估算</div>
                     <div style={{ color: "var(--color-text-muted)" }}>

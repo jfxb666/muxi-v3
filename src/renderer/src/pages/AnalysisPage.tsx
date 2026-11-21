@@ -525,6 +525,7 @@ export function AnalysisPage() {
                     onChange={(value) => setOptions((current) => ({ ...current, scene: value }))}
                     label={<span className="flex items-center gap-1.5"><Scissors size={11} /> 场景切分</span>}
                     hint="FFmpeg 镜头边界 + 关键帧，本地执行"
+                    ariaLabel="场景切分"
                   />
                 </div>
                 <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
@@ -534,6 +535,7 @@ export function AnalysisPage() {
                     label={<span className="flex items-center gap-1.5"><Mic size={11} /> 本地语音转写</span>}
                     hint={asrStatus?.ready ? `whisper.cpp · ${asrStatus.modelName}` : "未安装，运行时会跳过"}
                     disabled={!asrStatus?.ready}
+                    ariaLabel="本地语音转写"
                   />
                 </div>
                 <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
@@ -548,6 +550,7 @@ export function AnalysisPage() {
                       ? `云端 ${role.model} · 仅发送文本与时间码`
                       : role?.reason || "未配置剧情分析角色，无法启用"}
                     disabled={!role?.ready}
+                    ariaLabel="剧情与高光分析"
                   />
                 </div>
                 <div className="rounded-xl p-3 opacity-55" style={{ background: "rgba(10,10,30,0.46)", border: "1px dashed rgba(85,77,132,0.6)" }}>

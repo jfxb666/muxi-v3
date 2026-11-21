@@ -10,6 +10,7 @@ import path from "node:path";
 const root = path.resolve(__dirname, "..");
 const require = createRequire(__filename);
 const screenshotDir = path.join(root, "docs", "p0b-screenshots");
+const acceptanceDir = path.join(root, "docs", "ui-acceptance-2026-11-21");
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const SECOND_PROJECT_ID = "11111111-2222-4222-8222-222222222222";
@@ -397,6 +398,7 @@ test.beforeAll(async () => {
     fs.mkdirSync(directory, { recursive: true });
   }
   fs.mkdirSync(screenshotDir, { recursive: true });
+  fs.mkdirSync(acceptanceDir, { recursive: true });
 
   const mediaPaths = ASSETS.map((asset) => path.join(mediaDir, asset.fileName));
   ASSETS.forEach((asset, index) => generateClip(mediaPaths[index], asset));
@@ -601,4 +603,223 @@ test("keeps the shell accessible and turns the assistant into a narrow-window dr
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
   await expect(assistantTrigger).toBeFocused();
+});
+
+test("audits all twelve workspaces across five desktop sizes", async () => {
+  const routes = [
+    { slug: "projects", hash: "#/projects", title: "项目总览" },
+    { slug: "assets", hash: `#/project/${PROJECT_ID}/assets`, title: "素材管理" },
+    { slug: "analysis", hash: `#/project/${PROJECT_ID}/analysis`, title: "AI 识别" },
+    { slug: "candidates", hash: `#/project/${PROJECT_ID}/candidates`, title: "高光审核" },
+    { slug: "composition", hash: `#/project/${PROJECT_ID}/composition`, title: "组合编排" },
+    { slug: "batches", hash: `#/project/${PROJECT_ID}/batches`, title: "批量生产" },
+    { slug: "tasks", hash: `#/project/${PROJECT_ID}/tasks`, title: "任务中心" },
+    { slug: "reports", hash: `#/project/${PROJECT_ID}/reports`, title: "批次报告" },
+    { slug: "clips", hash: `#/project/${PROJECT_ID}/clips`, title: "剪辑片段" },
+    { slug: "renders", hash: `#/project/${PROJECT_ID}/renders`, title: "渲染任务" },
+    { slug: "export", hash: `#/project/${PROJECT_ID}/export`, title: "导出成片" },
+    { slug: "settings", hash: "#/settings", title: "设置" },
+  ];
+  const sizes: Array<[number, number]> = [
+    [1440, 900],
+    [1280, 800],
+    [1024, 768],
+    [768, 900],
+    [640, 800],
+  ];
+
+  const dimContrast = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    const parse = (value: string) => {
+      const match = /^#([0-9a-f]{6})$/i.exec(value.trim());
+      if (!match) return null;
+      const raw = match[1];
+      return [0, 2, 4].map((offset) => Number.parseInt(raw.slice(offset, offset + 2), 16) / 255);
+    };
+    const luminance = (rgb: number[]) => {
+      const linear = rgb.map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    };
+    const foreground = parse(style.getPropertyValue("--color-text-dim"));
+    const background = parse(style.getPropertyValue("--panel-bg"));
+    if (!foreground || !background) return 0;
+    const light = Math.max(luminance(foreground), luminance(background));
+    const dark = Math.min(luminance(foreground), luminance(background));
+    return (light + 0.05) / (dark + 0.05);
+  });
+  console.log(`UI_CONTRAST ${JSON.stringify({ textDimOnPanel: Number(dimContrast.toFixed(2)) })}`);
+  expect(dimContrast, "dim text contrast on panel background").toBeGreaterThanOrEqual(4.5);
+
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setMinimumSize(0, 0);
+  });
+
+  const auditIssues: Array<{ severity: string; kind: string; where: string; detail: string }> = [];
+
+  for (const [width, height] of sizes) {
+    await app.evaluate(({ BrowserWindow }, size) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
+    }, { width, height });
+    await expect.poll(async () => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([width, height]);
+
+    for (const route of routes) {
+      await page.evaluate((hash) => { window.location.hash = hash; }, route.hash);
+      await expect(page.getByRole("heading", { name: route.title })).toBeVisible();
+      await page.waitForTimeout(250);
+
+      const metrics = await page.evaluate(({ label }) => {
+        const content = document.querySelector(".mui-content") as HTMLElement | null;
+        const pageElement = document.querySelector(".mui-page") as HTMLElement | null;
+        const issues: Array<{ severity: string; kind: string; where: string; detail: string }> = [];
+        const visible = (element: Element) => {
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0;
+        };
+        const accessibleName = (element: Element) =>
+          `${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""} ${element.textContent ?? ""}`.trim();
+        const insideHorizontalScroller = (element: Element) => {
+          let parent = element.parentElement;
+          while (parent) {
+            const overflowX = getComputedStyle(parent).overflowX;
+            if (overflowX === "auto" || overflowX === "scroll") return true;
+            parent = parent.parentElement;
+          }
+          return false;
+        };
+
+        const ids = new Map<string, number>();
+        for (const element of Array.from(document.querySelectorAll("[id]"))) {
+          const id = element.id;
+          if (!id) continue;
+          ids.set(id, (ids.get(id) ?? 0) + 1);
+        }
+        for (const [id, count] of ids) {
+          if (count > 1) issues.push({ severity: "P1", kind: "duplicate-id", where: label, detail: `${id} x${count}` });
+        }
+
+        for (const element of Array.from(document.querySelectorAll("button, a[href]"))) {
+          if (!visible(element)) continue;
+          const rect = element.getBoundingClientRect();
+          if (!insideHorizontalScroller(element) && (rect.right > window.innerWidth + 1 || rect.left < -1)) {
+            issues.push({
+              severity: "P0",
+              kind: "control-outside-viewport",
+              where: label,
+              detail: `${element.tagName.toLowerCase()} "${accessibleName(element).slice(0, 40)}" x=${Math.round(rect.left)}..${Math.round(rect.right)}`,
+            });
+          }
+          if (!accessibleName(element)) {
+            issues.push({
+              severity: "P1",
+              kind: "missing-accessible-name",
+              where: label,
+              detail: element.outerHTML.slice(0, 220),
+            });
+          }
+        }
+
+        for (const image of Array.from(document.querySelectorAll("img"))) {
+          if (visible(image) && !image.hasAttribute("alt")) {
+            issues.push({ severity: "P2", kind: "image-without-alt", where: label, detail: image.getAttribute("src")?.slice(-60) ?? "" });
+          }
+        }
+
+        for (const element of Array.from(document.querySelectorAll("body *"))) {
+          if (element.childElementCount > 0 || !(element.textContent ?? "").trim()) continue;
+          const style = getComputedStyle(element);
+          if (style.textOverflow === "ellipsis") continue;
+          if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+          if (element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1) {
+            issues.push({
+              severity: "P1",
+              kind: "clipped-text",
+              where: label,
+              detail: `${element.tagName.toLowerCase()} "${(element.textContent ?? "").trim().slice(0, 40)}" ${element.scrollWidth}>${element.clientWidth}`,
+            });
+          }
+        }
+
+        return {
+          innerWidth: window.innerWidth,
+          documentWidth: document.documentElement.scrollWidth,
+          contentClientWidth: content?.clientWidth ?? 0,
+          contentScrollWidth: content?.scrollWidth ?? 0,
+          pageClientWidth: pageElement?.clientWidth ?? 0,
+          pageScrollWidth: pageElement?.scrollWidth ?? 0,
+          blurredElements: Array.from(document.querySelectorAll("body *")).filter((element) => {
+            const style = getComputedStyle(element);
+            return style.backdropFilter !== "none" && style.backdropFilter !== "";
+          }).length,
+          maxBlurPx: Math.max(0, ...Array.from(document.querySelectorAll("body *")).map((element) => {
+            const match = /blur\(([\d.]+)px\)/.exec(getComputedStyle(element).backdropFilter);
+            return match ? Number(match[1]) : 0;
+          })),
+          issues,
+        };
+      }, { label: `${route.title} ${width}x${height}` });
+
+      const label = `${route.title} ${width}x${height}`;
+      expect(metrics.documentWidth, `${label} document overflow`).toBeLessThanOrEqual(metrics.innerWidth + 1);
+      expect(metrics.contentScrollWidth, `${label} content overflow`).toBeLessThanOrEqual(metrics.contentClientWidth + 1);
+      expect(metrics.pageScrollWidth, `${label} page overflow`).toBeLessThanOrEqual(metrics.pageClientWidth + 1);
+      expect(metrics.blurredElements, `${label} backdrop-filter overuse`).toBeLessThanOrEqual(3);
+      expect(metrics.maxBlurPx, `${label} backdrop-filter blur radius`).toBeLessThanOrEqual(28);
+      auditIssues.push(...metrics.issues);
+      if (metrics.blurredElements > 0) {
+        auditIssues.push({
+          severity: "INFO",
+          kind: "backdrop-filter",
+          where: `${route.title} ${width}x${height}`,
+          detail: `count=${metrics.blurredElements} maxBlur=${metrics.maxBlurPx}px`,
+        });
+      }
+
+      if ([1440, 1024, 640].includes(width)) {
+        await page.screenshot({
+          path: path.join(acceptanceDir, `${route.slug}-${width}x${height}.jpg`),
+          type: "jpeg",
+          quality: 68,
+          animations: "disabled",
+        });
+      }
+    }
+  }
+
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win?.setMinimumSize(1120, 720);
+    win?.setContentSize(1440, 900);
+  });
+
+  const uniqueIssues = Array.from(
+    new Map(auditIssues.map((issue) => [`${issue.severity}|${issue.kind}|${issue.where}|${issue.detail}`, issue])).values(),
+  );
+  const actionableIssues = uniqueIssues.filter((issue) => issue.severity !== "INFO");
+  const missingNames = actionableIssues.filter((issue) => issue.kind === "missing-accessible-name");
+  const blurSummary = uniqueIssues
+    .filter((issue) => issue.kind === "backdrop-filter")
+    .reduce<Record<string, { max: number; pages: number }>>((summary, issue) => {
+      const match = /count=(\d+) maxBlur=([\d.]+)px/.exec(issue.detail);
+      if (!match) return summary;
+      const size = issue.where.split(" ").slice(-1)[0];
+      summary[size] ??= { max: 0, pages: 0 };
+      summary[size].max = Math.max(summary[size].max, Number(match[1]));
+      summary[size].pages += 1;
+      return summary;
+    }, {});
+  console.log(`UI_AUDIT_SUMMARY ${JSON.stringify({
+    total: actionableIssues.length,
+    info: uniqueIssues.length - actionableIssues.length,
+    byKind: Object.fromEntries(
+      Object.entries(actionableIssues.reduce<Record<string, number>>((summary, issue) => {
+        summary[issue.kind] = (summary[issue.kind] ?? 0) + 1;
+        return summary;
+      }, {})),
+    ),
+    missingNames: Array.from(new Map(missingNames.map((issue) => [issue.detail, issue])).values()),
+    backdropFilters: blurSummary,
+  }, null, 2)}`);
+  expect(actionableIssues.filter((issue) => issue.severity === "P0"), "P0 UI audit issues").toEqual([]);
+  expect(actionableIssues.filter((issue) => issue.severity === "P1"), "P1 UI audit issues").toEqual([]);
 });

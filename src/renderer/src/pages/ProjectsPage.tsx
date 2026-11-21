@@ -323,7 +323,7 @@ export function ProjectsPage() {
       )}
 
       <section className="mui-hero mb-4">
-        <div className="relative z-10 max-w-[62%]">
+        <div className="mui-hero-copy relative z-10 max-w-[62%]">
           <div className="mui-eyebrow mb-2">你好，我是小幕</div>
           <h2 className="text-[24px] font-bold leading-tight">今天也要一起创作精彩的短剧吗？</h2>
           <p className="mt-2 max-w-[520px]">

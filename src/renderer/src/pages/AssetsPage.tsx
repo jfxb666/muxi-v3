@@ -580,7 +580,8 @@ export function AssetsPage() {
                 <button className="mui-btn flex-1 !py-1.5 !text-[11px]" onClick={() => handleRecheck(selected.id)}>
                   <RefreshCw size={12} /> 重检
                 </button>
-                <button className="mui-btn mui-btn-danger !px-2.5 !py-1.5" onClick={() => handleRemove(selected.id, fileNameOf(selected.source_path))}>
+                <button className="mui-btn mui-btn-danger !px-2.5 !py-1.5" title="移除引用" aria-label="移除引用"
+                  onClick={() => handleRemove(selected.id, fileNameOf(selected.source_path))}>
                   <Trash2 size={12} />
                 </button>
               </div>

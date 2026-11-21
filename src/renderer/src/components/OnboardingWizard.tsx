@@ -60,7 +60,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   return (
     <div className="mui-onboarding max-w-2xl mx-auto py-10" data-testid="onboarding-wizard">
-      <div className="p-6 rounded-xl" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+      <div className="mui-onboarding-panel p-6 rounded-xl" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
         <div className="flex items-center gap-2 mb-1">
           <Sparkles size={18} style={{ color: "var(--color-primary)" }} />
           <h2 className="text-lg font-semibold">首次启动</h2>
@@ -73,7 +73,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
             return (
               <span
                 key={item.label}
-                className="text-[11px] px-2 py-0.5 rounded"
+                className="mui-onboarding-step text-[11px] px-2 py-0.5 rounded"
                 style={{
                   color: active ? "var(--color-primary)" : done ? "var(--color-mint)" : "var(--color-text-muted)",
                   border: `1px solid ${active ? "var(--color-primary)" : "var(--color-border)"}`,
