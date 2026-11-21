@@ -108,8 +108,9 @@ describe("provider URL validation", () => {
   it("rejects private and special IPv6 ranges, including mapped IPv4", () => {
     for (const host of [
       "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "ff02::1",
-      "2001:db8::1", "2001::1", "2002:0808:0808::1", "100::1",
-      "::ffff:10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::10.0.0.1",
+      "2001:db8::1", "2001::1", "2001:1::1", "2001:2::1", "2001:10::1",
+      "2001:20::1", "2002:0808:0808::1", "100::1",
+      "::ffff:10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::10.0.0.1", "64:ff9b:1::1",
     ]) {
       expect(isBlockedAddress(host)).toBe(true);
     }
@@ -128,6 +129,18 @@ describe("DNS resolution and connection pinning", () => {
   it("rejects a non-local hostname that resolves to loopback", async () => {
     dnsLookup.mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
     await expect(resolveAllowedAddresses("provider.example.com")).rejects.toThrow(/私有/);
+  });
+
+  it("bounds DNS resolution within the configured request timeout", async () => {
+    vi.useFakeTimers();
+    dnsLookup.mockImplementation(() => new Promise(() => undefined));
+    const pending = chatCompletion(
+      { ...config(), timeoutMs: 5_000 },
+      [{ role: "user", content: "hello" }]
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toMatchObject({ ok: false, errorCode: "timeout" });
+    vi.useRealTimers();
   });
 
   it("allows localhost only when it resolves to loopback", async () => {
