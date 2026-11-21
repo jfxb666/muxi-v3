@@ -10,6 +10,8 @@
 > **阶段 2 报告：** `docs/commercial-upgrade-phase2-design-system-2026-11-21.md`
 > **v0.1.2 验证与发布报告：** `docs/release-v0.1.2-verification-2026-11-21.md`
 > **v0.1.3 验证与发布报告：** `docs/release-v0.1.3-verification-2026-11-21.md`
+> **ChatGPT 交接说明：** `docs/chatgpt-handoff-2026-11-21.md`
+> **ChatGPT 审查提示词：** `docs/chatgpt-review-prompt-2026-11-21.md`
 
 **这是交互式提示词，不是一次性报告。** 浏览器 ChatGPT 读完本文件后，应先给状态卡，再只问一个最关键的待决策问题；得到回答后，一次只发一张可独立验收的任务卡。不要一次倾倒全部阶段，不要把计划说成已完成。
 
