@@ -33,12 +33,22 @@ function readInitialStep(): number {
   return Number.isInteger(raw) && raw >= 1 && raw <= STEPS.length ? raw : 1;
 }
 
-function ToolRow({ label, tool, checking }: { label: string; tool: { available: boolean; version: string | null }; checking: boolean }) {
+function ToolRow({ label, tool, checking, required }: { label: string; tool: { available: boolean; version: string | null }; checking: boolean; required?: boolean }) {
   return (
     <div className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
       <span className="text-sm flex items-center gap-2">
         {tool.available ? <CheckCircle2 size={15} style={{ color: "var(--color-mint)" }} /> : <XCircle size={15} style={{ color: "var(--color-error)" }} />}
         {label}
+        <span
+          className="text-[10px] px-1.5 py-0.5 rounded flex-shrink-0"
+          style={{
+            color: required ? "var(--color-warning)" : "var(--color-text-dim)",
+            border: `1px solid ${required ? "rgba(243,183,94,0.4)" : "rgba(85,77,132,0.6)"}`,
+            background: "rgba(8,8,25,0.4)",
+          }}
+        >
+          {required ? "必需" : "可选"}
+        </span>
       </span>
       <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
         {checking ? "检测中…" : tool.available ? (tool.version || "可用") : "未找到"}
@@ -91,10 +101,11 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           <div className="space-y-4">
             <p className="text-sm" style={{ color: "var(--color-text-muted)" }}>
               MUXI 使用本机 FFmpeg / FFprobe 完成媒体探测与渲染，本地 ASR 完成对白转写；原始音视频不会上传。
+              FFmpeg 与 FFprobe 是创建项目、扫描和渲染的<b style={{ color: "var(--color-text)" }}>必需工具</b>；ASR 是可选增强。
             </p>
             <div className="space-y-2">
-              <ToolRow label="FFmpeg" tool={health?.ffmpeg ?? { available: false, version: null }} checking={checkingHealth} />
-              <ToolRow label="FFprobe" tool={health?.ffprobe ?? { available: false, version: null }} checking={checkingHealth} />
+              <ToolRow label="FFmpeg" tool={health?.ffmpeg ?? { available: false, version: null }} checking={checkingHealth} required />
+              <ToolRow label="FFprobe" tool={health?.ffprobe ?? { available: false, version: null }} checking={checkingHealth} required />
               <ToolRow label="本地 ASR（Whisper）" tool={health?.whisper ?? { available: false, version: null }} checking={checkingHealth} />
             </div>
             {health && !health.whisper.available && !checkingHealth && (
@@ -165,24 +176,43 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
             <p className="text-sm" style={{ color: "var(--color-text-muted)" }}>
               可以先用样例项目验证完整链路，或直接创建空白项目导入自己的素材。
             </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="primary"
-                icon={Sparkles}
-                loading={creatingSample}
-                onClick={() => onFinish("sample")}
-                disabled={!toolsReady}
-              >
-                {creatingSample ? "生成样例中…" : "创建样例项目"}
-              </Button>
-              <Button
-                onClick={() => onFinish("project")}
-              >
-                新建空白项目
-              </Button>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-lg p-3" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
+                <div className="flex items-center gap-1.5 text-sm font-medium" style={{ color: "var(--color-text)" }}>
+                  <Sparkles size={14} style={{ color: "var(--color-primary)" }} /> 样例项目
+                </div>
+                <ul className="text-xs mt-2 space-y-1" style={{ color: "var(--color-text-muted)" }}>
+                  <li>· 本机 FFmpeg 生成 12 秒真实测试画面（无外部版权素材）</li>
+                  <li>· 自动扫描入库，并带 3 个预置片段</li>
+                  <li>· 适合先走完审核→编排→渲染→导出全流程</li>
+                </ul>
+                <Button
+                  variant="primary"
+                  icon={Sparkles}
+                  loading={creatingSample}
+                  className="mt-3 w-full"
+                  onClick={() => onFinish("sample")}
+                  disabled={!toolsReady}
+                >
+                  {creatingSample ? "生成样例中…" : "创建样例项目"}
+                </Button>
+              </div>
+              <div className="rounded-lg p-3" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
+                <div className="flex items-center gap-1.5 text-sm font-medium" style={{ color: "var(--color-text)" }}>
+                  <FolderOpen size={14} style={{ color: "var(--color-mint)" }} /> 空白项目
+                </div>
+                <ul className="text-xs mt-2 space-y-1" style={{ color: "var(--color-text-muted)" }}>
+                  <li>· 引导你选择自己的素材目录并确认授权</li>
+                  <li>· 创建后自动递归扫描该目录中的视频</li>
+                  <li>· 适合已经准备好真实素材的情况</li>
+                </ul>
+                <Button className="mt-3 w-full" onClick={() => onFinish("project")}>
+                  新建空白项目
+                </Button>
+              </div>
             </div>
             <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-              样例项目由本机 FFmpeg 生成 12 秒测试画面，不包含外部版权素材。
+              两条路径都不会上传素材；也可以直接跳过向导，稍后在项目总览开始。
             </p>
             <div className="flex flex-wrap gap-2">
               <Button icon={ChevronLeft} onClick={() => goTo(3)}>上一步</Button>
