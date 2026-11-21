@@ -100,7 +100,7 @@ export function ClipsPage() {
   };
 
   return (
-    <div>
+    <div className="mui-page mui-utility-page mui-clips-page">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-xl font-bold">剪辑片段</h1>
         {assets.length > 0 && (

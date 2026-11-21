@@ -2634,3 +2634,233 @@ button:disabled,
     transition-duration: 0.01ms;
   }
 }
+
+
+/* ---- MUXI UI · stage 5/6 combined finishing pass ---- */
+/* Bring the remaining utility workflows into the same visual language. */
+.mui-utility-page {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding: clamp(16px, 2.2vw, 30px);
+  color: var(--text-reading, rgba(239, 236, 251, 0.94));
+}
+
+.mui-utility-page > div:first-child {
+  min-height: 42px;
+  align-items: center;
+  gap: 12px;
+}
+
+.mui-utility-page h1 {
+  color: #f5f1ff;
+  font-size: clamp(19px, 1.45vw, 23px);
+  line-height: 1.24;
+  letter-spacing: -0.025em;
+}
+
+.mui-utility-page h2 {
+  color: rgba(222, 216, 242, 0.92);
+  font-weight: 650;
+}
+
+.mui-utility-page button {
+  min-height: 32px;
+  border-radius: 9px;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.mui-utility-page button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.mui-utility-page input,
+.mui-utility-page select,
+.mui-utility-page textarea {
+  min-width: 0;
+  border-radius: 9px !important;
+}
+
+.mui-utility-page :where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--focus-ring, rgba(177, 132, 255, 0.82));
+  outline-offset: 2px;
+}
+
+.mui-clips-page > div:nth-child(2),
+.mui-renders-page > div:nth-child(2) {
+  border: 1px solid rgba(193, 177, 245, 0.2);
+  border-radius: 12px;
+}
+
+.mui-clips-page > div:nth-child(3),
+.mui-clips-page > div:nth-child(4) {
+  border: 1px solid rgba(193, 177, 245, 0.14);
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(30, 27, 65, 0.56), rgba(12, 12, 33, 0.66));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 12px 30px rgba(0, 0, 0, 0.1);
+}
+
+.mui-clips-page > div:nth-child(3) select,
+.mui-clips-page > div:nth-child(3) input {
+  min-height: 37px;
+  background: rgba(7, 7, 23, 0.58) !important;
+  border-color: rgba(193, 177, 245, 0.2) !important;
+}
+
+.mui-clips-page > div:last-child {
+  max-width: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(151, 119, 218, 0.42) transparent;
+}
+
+.mui-clips-page table {
+  min-width: 720px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.mui-clips-page thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.mui-clips-page th {
+  padding: 11px 14px;
+  color: rgba(213, 206, 237, 0.94);
+  background: rgba(40, 36, 79, 0.82);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  white-space: nowrap;
+}
+
+.mui-clips-page td {
+  padding: 11px 14px;
+  color: rgba(222, 217, 240, 0.9);
+  border-top: 1px solid rgba(193, 177, 245, 0.075);
+  line-height: 1.5;
+}
+
+.mui-clips-page tbody tr:hover td {
+  background: rgba(163, 91, 255, 0.05);
+}
+
+.mui-renders-page > .space-y-3 > div {
+  padding: 15px 16px;
+  border: 1px solid rgba(193, 177, 245, 0.15) !important;
+  border-radius: 14px !important;
+  background: linear-gradient(145deg, rgba(30, 27, 65, 0.62), rgba(12, 12, 33, 0.72)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 30px rgba(0, 0, 0, 0.1);
+}
+
+.mui-renders-page > .space-y-3 > div > div:first-child {
+  gap: 12px;
+}
+
+.mui-renders-page [style*="height: 1.5px"],
+.mui-renders-page .h-1\.5 {
+  border-radius: 999px;
+}
+
+.mui-renders-page [style*="width:"] {
+  border-radius: 999px;
+}
+
+.mui-renders-page .text-xs {
+  overflow-wrap: anywhere;
+}
+
+.mui-onboarding {
+  width: min(100% - 32px, 760px);
+  padding-block: clamp(24px, 6vh, 64px);
+}
+
+.mui-onboarding > div {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(20px, 3vw, 32px);
+  border: 1px solid rgba(193, 177, 245, 0.2) !important;
+  border-radius: 20px !important;
+  background:
+    radial-gradient(440px 180px at 100% 0%, rgba(163, 91, 255, 0.14), transparent 72%),
+    linear-gradient(145deg, rgba(30, 27, 65, 0.78), rgba(10, 10, 29, 0.88)) !important;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.mui-onboarding h2 {
+  color: #f7f3ff;
+  font-size: 19px;
+  letter-spacing: -0.025em;
+}
+
+.mui-onboarding h3 {
+  color: rgba(245, 241, 255, 0.97);
+  font-size: 16px;
+  letter-spacing: -0.015em;
+}
+
+.mui-onboarding [data-testid="onboarding-wizard"] {
+  min-width: 0;
+}
+
+.mui-onboarding span[class*="rounded"] {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(15, 13, 39, 0.46);
+  font-weight: 600;
+}
+
+.mui-onboarding li {
+  line-height: 1.75;
+}
+
+.mui-onboarding button {
+  min-height: 36px;
+  border-radius: 10px;
+}
+
+@media (max-width: 720px) {
+  .mui-utility-page {
+    padding: 16px 14px 22px;
+  }
+
+  .mui-utility-page > div:first-child {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .mui-clips-page > div:nth-child(3) {
+    padding: 13px;
+  }
+
+  .mui-clips-page > div:nth-child(3) > .flex {
+    flex-direction: column;
+  }
+
+  .mui-clips-page > div:nth-child(3) > .flex > div {
+    width: 100%;
+  }
+
+  .mui-renders-page > .space-y-3 > div {
+    padding: 13px;
+  }
+
+  .mui-onboarding {
+    width: min(100% - 24px, 760px);
+  }
+
+  .mui-onboarding > div {
+    padding: 18px;
+    border-radius: 16px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mui-utility-page button,
+  .mui-onboarding button {
+    transition-duration: 0.01ms;
+  }
+}

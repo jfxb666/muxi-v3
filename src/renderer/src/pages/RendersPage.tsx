@@ -95,7 +95,7 @@ export function RendersPage() {
   });
 
   return (
-    <div>
+    <div className="mui-page mui-utility-page mui-renders-page">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-xl font-bold">渲染任务</h1>
         <button className="flex items-center gap-1.5 px-3 py-1.5 rounded text-sm" style={{ color: "var(--color-text-muted)" }}

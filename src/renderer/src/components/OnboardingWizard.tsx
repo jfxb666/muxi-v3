@@ -59,7 +59,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const current = STEPS[step - 1];
 
   return (
-    <div className="max-w-2xl mx-auto py-10" data-testid="onboarding-wizard">
+    <div className="mui-onboarding max-w-2xl mx-auto py-10" data-testid="onboarding-wizard">
       <div className="p-6 rounded-xl" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
         <div className="flex items-center gap-2 mb-1">
           <Sparkles size={18} style={{ color: "var(--color-primary)" }} />
