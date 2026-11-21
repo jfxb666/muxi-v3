@@ -603,19 +603,19 @@ git diff --check：
 
 | 任务 | 预计工时 | 状态 | Commit / 证据 | 备注 |
 |---|---:|---|---|---|
-| B-00 安全与基线核查 | 0.25h | 待执行 | — | 仅检查，不改代码 |
-| B-01 项目重命名 UI | 0.75–1h | 待执行 | — | 复用 rename IPC |
-| B-02 审核快捷键 | 1–1.25h | 待执行 | — | 页面局部快捷键 |
-| B-03 运行任务数 | 1–1.5h | 待执行 | — | 复用查询，节流轮询 |
-| B-04 任务刷新稳定性 | 1–1.25h | 待执行 | — | 保留输入/滚动/选中 |
-| B-05 危险确认组件 | 1.25–1.5h | 待执行 | — | 先迁移高风险操作 |
-| B-06 错误解释第二批 | 1–1.25h | 待执行 | — | 错误原文不变 |
-| B-07 素材筛选增强 | 0.75–1h | 待执行 | — | 不增加新数据维度 |
-| B-08 帮助内容同步 | 0.75–1h | 待执行 | — | 只写已验收能力 |
-| B-09 theme.css 有限收敛 | 1.5–2h | 待执行 | — | 视觉零变化原则 |
-| B-10 小屏与可访问性 | 1–1.25h | 待执行 | — | 640px 重叠重点 |
-| B-11 自动更新验收手册 | 0.75–1h | 待执行 | — | 无环境则未验证 |
-| B-12 全量回归 | 1.5–2h | 待执行 | — | 归档最终证据 |
+| B-00 安全与基线核查 | 0.25h | 通过 | ca61188 基线：typecheck 0 / Vitest 38 文件 217 用例 / build / E2E 23；五处版本 0.1.7 记录 | 仅检查，未改代码；工作区 46 个历史截图改动原样保留 |
+| B-01 项目重命名 UI | 0.9h | 通过 | 662e7d8；E2E project-rename 5/5；docs/b01-screenshots | 复用 muxi:projects:rename；同卡内五处版本统一切换 0.2.0 |
+| B-02 审核快捷键 | 1.2h | 通过 | 31f978f；单测 9 + E2E candidates-shortcuts 6/6；docs/b02-screenshots | 纯逻辑抽至 lib/candidate-shortcuts.ts；不改审核行为 |
+| B-03 运行任务数 | 1.4h | 通过 | 9ccd84c；单测 4 + E2E appshell-running-tasks 7/7；docs/b03-screenshots | 复用 tasks:list；12s 节流；Phase 1 全量回归通过 |
+| B-04 任务刷新稳定性 | 1.1h | 通过 | 41a5f50；E2E task-center-refresh 5/5；docs/b04-screenshots | 序号防竞态 + 卸载保护 + 无变化跳过重渲染 |
+| B-05 危险确认组件 | 1.4h | 通过 | f7fe38d；E2E danger-confirm 5/5；docs/b05-screenshots + docs/danger-action-inventory-v0.2.0.md | 迁移删除项目与素材移除 3 入口；其余保留并记录 |
+| B-06 错误解释第二批 | 1.1h | 通过 | b475768；守卫单测 + E2E error-help-links 4/4；docs/b06-screenshots | 错误原文不变；新增防死链守卫测试 |
+| B-07 素材筛选增强 | 0.8h | 通过 | 28fdb68；E2E asset-filter-scope 4/4；docs/b07-screenshots | 全选范围显式化 + 筛选摘要 + 清空筛选；Phase 2 全量回归通过 |
+| B-08 帮助内容同步 | 0.8h | 通过 | 8046170；内容单测 6 + E2E help-v02-content 2/2；docs/b08-screenshots | VERIFIED → 0.2.0；只写已验收能力 |
+| B-09 theme.css 有限收敛 | 1.6h | 通过（零代码改动） | 26d61ec；审计脚本 + docs/theme-css-audit-v0.2.0.md | 0 个等价重复块；按任务书允许交付清单并延期 |
+| B-10 小屏与可访问性 | 1.0h | 通过 | 9a38764；E2E narrow-float-overlap 3/3；docs/b10-screenshots | 修复批量审核提示与 FAB 完全重叠；几何断言 |
+| B-11 自动更新验收手册 | 0.7h | 通过（协议交付） | 564f4a5；docs/auto-update-acceptance-v0.2.0.md | 未验证：无隔离环境与测试 Release |
+| B-12 全量回归 | 1.8h | 通过 | 73310a5 + 后续本卡提交；typecheck 0 / Vitest 42 文件 239 用例 / E2E 64/64；docs/ui-acceptance-v0.2.0-final（62 张） | 12 页×5 尺寸 + 发行说明 + 打包发布 |
 
 **预计代码实施与验收总投入：约 13–16 小时。** B-12 集中完成全量 12 页×5 尺寸最终截图；逐卡保留本卡关键态证据。若某卡明显超出估算，记录原因和剩余工作，不以删测试、删功能或跳过最终验收压缩时间。
 
@@ -637,3 +637,53 @@ v0.2.0 的成功不是任务卡全部打勾，而是用户在真实制作过程�
 - 原有 12 页能力、真实数据、Provider 行为、IPC、数据库 schema、E2E 契约和生产门禁完整保留。
 
 **最终判断标准：用户是否更容易、更可靠地完成真实工作。** 如果某项技术重构无法证明改善了可靠性、效率或可维护性，宁可延期，不为完成计划而冒险。
+
+---
+
+## 9. v0.2.0 执行记录（本轮追加，2026-11-22）
+
+### 9.1 执行概况
+
+- 目标分支：`codex/provider-inline-verification`；基线 ca61188（本轮起点）→ 远端 a22529c（任务书快进对齐）→ 逐卡提交。
+- B-00 至 B-12 全部执行完毕：12 张任务卡通过（其中 B-09 为"审计完成、零代码改动"，B-11 为"协议交付、真实验证未执行"），无阻塞卡。
+- 五处版本：B-01 首次代码变更时经 `scripts/bump-version.mjs` 统一切换 0.2.0，此后未重复递增；B-12 复核 package.json / package-lock.json / preload appVersion / app-meta / AppShell 状态栏五处一致。
+
+### 9.2 质量门禁记录（真实执行结果）
+
+| 门禁 | 命令 | 结果 |
+|---|---|---|
+| B-00 基线 | typecheck / vitest / build / e2e | 0 / 38 文件 217 用例 / 通过 / 23 用例通过 |
+| Phase 1（B-01~B-03） | 全量四命令 | 0 / 40 文件 230 用例 / 通过 / 41 用例通过 |
+| Phase 2（B-04~B-06） | 全量四命令 | 0 / 41 文件 233 用例 / 通过 / 55 用例通过 |
+| Phase 3+4（B-07~B-11） | 全量四命令 | 0 / 42 文件 239 用例 / 通过 / 62→64 用例通过 |
+| B-12 最终 | 全量四命令（B-09 后重跑） | 0 / 42 文件 239 用例 / 通过 / **64 用例全通过**（含一次 fill→Enter 竞态抖动的加固修复后复跑） |
+
+- 每卡定向测试与截图见 §7.4 表与 docs/b01~b10-screenshots。
+- 最终 12 页 × 5 尺寸 Electron 实机截图：`docs/ui-acceptance-v0.2.0-final/`（62 张，含引导页与助手面板；12 页均覆盖 1440×900 / 1280×800 / 1024×768 / 768×900 / 640×800）。
+
+### 9.3 真实生产链路验收映射（E2E 以真实 FFmpeg / 真实数据执行，非 Mock）
+
+| 链路阶段 | 证据 |
+|---|---|
+| 创建项目（授权声明门禁） | e2e/p0-business.spec.ts「creates a project, auto-scans...」 |
+| 扫描（FFprobe 真实探测） | 同上 + asset-import.spec.ts 真实媒体导入 |
+| AI 识别（Provider 发现 / 连接测试 / 真实推理） | e2e/p0-business.spec.ts「discovers models... real inference」 |
+| 高光审核（证据 / 人工核实） | e2e/candidates-shortcuts.spec.ts + p0b-visual 种子链路 |
+| 组合编排 / 校验 / 版本 | e2e/p0b-visual.spec.ts + composition 校验页截图 |
+| 渲染 + QA（黑帧等检查） | e2e/task-center.spec.ts「renders a real clip and reports QA」 |
+| 预算门禁（超预算阻断） | e2e/budget.spec.ts「blocks over-budget production...」 |
+| 人工批准 / 导出（SHA-256） | e2e/p0-business.spec.ts「exports an approved render with a real export record」 |
+
+### 9.4 契约不变核查
+
+- `git diff ca61188..HEAD -- src/main/ src/preload/ src/shared/`：仅 3 个文件的版本常量行（preload appVersion、app-meta、constants）；**主进程零改动** → IPC channel、数据库 schema（v11）、Provider 行为、生产门禁全部未变。
+- E2E 依赖文本（`QA_FAILED: 黑帧阻断`、`步骤 1 / 4`、`超预算/预算内`、`审核人：`等）与全部既有 data-testid 保留；新增 testid 均为增量。
+- 工作区原有 46 个历史截图改动（docs/ui-acceptance-2026-11-21 等）自始至终未纳入本轮提交、未覆盖；过程中脚本误写 `docs/ui-acceptance-final-2026-11-21/` 的 62 个文件已立即用 `git restore` 恢复为提交态（该目录本就无未提交改动，恢复即回到基线）。
+
+### 9.5 状态汇总
+
+- 已实现且已验证：B-01 ~ B-08、B-10（功能 + 定向测试 + 截图 + 阶段/最终全量回归）。
+- 已实现、真实验证未执行（已留可复现协议）：B-11 自动更新真实安装链路（需隔离环境 + 测试 Release + 用户授权）。
+- 部分实现：无。
+- 未实施 / 延期：B-05 其余 11 处原生确认迁移（清单见 docs/danger-action-inventory-v0.2.0.md）；B-09 theme.css 深层收敛（见审计报告第四节）。
+- 因约束阻塞：无。
