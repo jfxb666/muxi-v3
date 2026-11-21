@@ -349,6 +349,139 @@ export const helpArticles: HelpArticle[] = [
     verifiedAgainstVersion: VERIFIED,
   },
   {
+    id: "workflow-first-run",
+    title: "从零到第一次成片：完整演练",
+    summary: "按九个真实阶段走一遍完整制作；每一步都有明确的完成标志和建议入口。",
+    categoryId: "getting-started",
+    keywords: ["完整演练", "第一次成片", "新手", "演练", "九个阶段", "完成标志", "从零开始"],
+    sections: [
+      {
+        heading: "演练路线（每步的完成标志都是真实数据）",
+        steps: [
+          "创建项目（完成标志：项目出现在项目总览）——建议先用样例项目练手。",
+          "扫描素材（完成标志：素材管理显示「扫描完成」，素材带缩略图）。",
+          "本地场景切分（完成标志：AI 识别页提示场景与关键帧数量）。",
+          "本地对白转写（完成标志：「本地对白」面板出现带时间码的文本；未装 ASR 会跳过）。",
+          "云端分析（可选；完成标志：提示生成候选数量与证据统计）。",
+          "审核候选（完成标志：至少一条候选标记为「已保留」）。",
+          "组合编排（完成标志：方案保存并通过校验）。",
+          "渲染与 QA（完成标志：任务中心任务「已完成」且 QA 通过或仅警告）。",
+          "人工批准 + 导出（完成标志：导出页提示导出完成与 SHA-256 记录）。",
+        ],
+        notes: [
+          "没有配置 Provider 时，跳过第 5 步直接用手工片段（剪辑片段页）也能完成第 6 步之后的全部流程。",
+          "任何一步失败：错误提示会给出真实原因，本帮助的「设置与故障排查」分类有对应处理文章。",
+        ],
+      },
+      {
+        heading: "进度在哪里看",
+        paragraphs: [
+          "项目总览的项目卡片上有生产阶段条（素材→识别→审核→渲染→导出），「建议下一步」行动卡会根据真实项目数据告诉你当前最优先的动作和入口。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["first-project", "muxi-overview", "export-delivery"],
+    relatedRoutes: [{ label: "前往项目总览", path: "/projects" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "projects-manage",
+    title: "管理已有项目",
+    summary: "删除项目、重新选择工作目录、重新扫描和授权记录的处理方式。",
+    categoryId: "projects-assets",
+    keywords: ["删除项目", "重新选择目录", "重扫描", "授权", "目录失效", "管理", "项目卡"],
+    sections: [
+      {
+        heading: "删除项目",
+        paragraphs: [
+          "项目卡右上角的删除按钮会弹出确认：删除会移除项目下的素材引用、片段等记录（源视频文件不会被删除）。删除前请确认不再需要该工程的任何记录。",
+        ],
+      },
+      {
+        heading: "工作目录失效了怎么办",
+        paragraphs: [
+          "项目目录被移动、重命名或磁盘不可用时，项目卡会显示目录状态提示，并提供「重新选择目录」按钮：选择新的位置后，原有素材记录会保留，可以重新扫描核对文件。",
+          "目录为空（还没放入视频）时也会提示：把视频放入目录后点「重新扫描」即可。",
+        ],
+      },
+      {
+        heading: "授权记录",
+        paragraphs: [
+          "创建项目时的授权声明会记录确认时间；未记录授权的历史项目在顶部会显示警示条。删除项目等操作前请自行确认素材权利。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["first-project", "assets-missing-repair"],
+    relatedRoutes: [{ label: "前往项目总览", path: "/projects" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "assets-media-info",
+    title: "查看素材媒体信息与预览",
+    summary: "网格/列表两种浏览方式；右侧详情面板展示真实探测参数，双击或按钮可弹出大屏预览。",
+    categoryId: "projects-assets",
+    keywords: ["媒体信息", "分辨率", "帧率", "编码", "预览", "网格", "列表", "时长", "音轨"],
+    sections: [
+      {
+        heading: "两种浏览方式",
+        paragraphs: [
+          "网格视图以缩略图卡片为主，适合快速浏览；列表视图以表格展示文件名、时长、分辨率、帧率、编码、大小、识别状态等完整参数。右上角按钮切换。",
+        ],
+      },
+      {
+        heading: "详情面板",
+        paragraphs: [
+          "点击任一素材，右侧「预览与文件信息」面板显示：内嵌视频播放器、分辨率/帧率/大小、时长、视频编码、音频编码或无音轨、识别状态、待审与已批准候选数量，以及源文件所在目录。",
+        ],
+        notes: [
+          "预览基于真实源文件；文件缺失时面板会显示「文件当前不可预览」。",
+        ],
+      },
+      {
+        heading: "大屏预览",
+        paragraphs: [
+          "网格卡片双击或悬停播放按钮、列表中的预览按钮、详情面板的「预览」按钮，都会打开全屏预览弹窗，并显示真实时长。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["assets-scan", "assets-missing-repair"],
+    relatedRoutes: [{ label: "打开素材管理", path: "/project/:projectId/assets" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "assets-missing-repair",
+    title: "修复缺失与探测失败的素材",
+    summary: "文件缺失用重检或重新选择目录恢复；探测失败查看真实错误信息，不支持格式的文件无法入库。",
+    categoryId: "projects-assets",
+    keywords: ["缺失", "重检", "探测失败", "权限", "格式", "修复", "恢复", "读取失败"],
+    sections: [
+      {
+        heading: "文件缺失（missing）",
+        paragraphs: [
+          "源文件被移动、重命名或删除后素材会标记为「文件缺失」。恢复方式按顺序尝试：把文件放回原路径后点「重检」按钮；如果整个目录被移动，回到项目总览「重新选择目录」再重新扫描；确认不再需要时用「移除引用」清理（源文件不受影响）。",
+        ],
+      },
+      {
+        heading: "探测失败（probe_failed）",
+        paragraphs: [
+          "FFprobe 无法读取的文件（损坏、加密或格式不支持）会标记为「探测失败」，列表会显示真实错误信息前 80 字符。这类素材无法预览、识别或渲染；确认文件本身有问题后移除引用即可。",
+        ],
+        notes: [
+          "存在缺失或探测失败素材时，工具栏会出现「查看问题素材（N）」快捷筛选，一键过滤出全部问题素材。",
+        ],
+      },
+      {
+        heading: "权限与读取失败",
+        paragraphs: [
+          "文件在移动硬盘或网络位置时，断开连接也会表现为缺失。重新接好后「重检」即可恢复；批量选择后可逐个重检。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["assets-scan", "projects-manage"],
+    relatedRoutes: [{ label: "打开素材管理", path: "/project/:projectId/assets" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
     id: "troubleshooting-ffmpeg",
     title: "故障排查：FFmpeg / FFprobe 未检测到",
     summary: "MUXI 通过系统 PATH 或环境变量查找媒体工具；未检测到时无法创建项目、扫描或渲染。",
