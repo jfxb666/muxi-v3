@@ -3,12 +3,13 @@
 > **用途：** 把本文件全文交给**浏览器版 ChatGPT**（已连接 GitHub 仓库）。它负责判断方向、提问和写任务卡；本地 Codex 负责改代码、跑测试和打包。
 > **仓库：** https://github.com/jfxb666/muxi-v3
 > **开发分支：** `feature/muxi-commercial-upgrade-2026-11-21`
-> **已验证代码快照：** `20120c99ace729f6cbb645015a5e8ec5192b209c`（2026-11-21，阶段 2 应用代码提交）。`typecheck`、36 文件 / 188 项测试、`build`、19/19 E2E 均在此树执行。`v0.1.2` 已发布；阶段 2 尚未发布为新版本。
+> **已验证代码快照：** `20120c99ace729f6cbb645015a5e8ec5192b209c`（2026-11-21，阶段 2 应用代码提交）。`typecheck`、36 文件 / 188 项测试、`build`、19/19 E2E 均在此树执行。版本提交 `cc572fd913e9b4e30b0c48262e3f108e6891dbd9`；`v0.1.3` 已发布。
 > **提交核对：** 本文档提交后，`git rev-parse HEAD` 必须等于 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21`。两者相等即无未推送提交；不要用本文件里的 SHA 代替这条核对。
 > **主计划：** `docs/commercial-upgrade-plan-2026-11-21.md`
 > **阶段 1 报告：** `docs/commercial-upgrade-phase1-integrity-2026-11-21.md`
 > **阶段 2 报告：** `docs/commercial-upgrade-phase2-design-system-2026-11-21.md`
 > **v0.1.2 验证与发布报告：** `docs/release-v0.1.2-verification-2026-11-21.md`
+> **v0.1.3 验证与发布报告：** `docs/release-v0.1.3-verification-2026-11-21.md`
 
 **这是交互式提示词，不是一次性报告。** 浏览器 ChatGPT 读完本文件后，应先给状态卡，再只问一个最关键的待决策问题；得到回答后，一次只发一张可独立验收的任务卡。不要一次倾倒全部阶段，不要把计划说成已完成。
 
@@ -63,7 +64,7 @@ git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
 # 期望：与上一行 git rev-parse HEAD 输出完全一致
 ```
 
-**当前状态：** 阶段 1 已提交六批代码修复：`bc559ba`（QA/批准/导出/备份）、`ef66a73`（扫描/素材/恢复/识别失败）、`a55e2c3`（组合审核门禁、目录状态、扫描取消/重试、模型就绪、证据口径、真实导出进度）、`834a005`（项目目录修复入口、重新扫描、素材保留）、`cc509f8`（备份/诊断异常提示与清理）、`6053a1c`（渲染暂停/恢复状态机）。阶段 2 已在 `20120c9` 提交：设计 Token、`Button`/`IconButton`/`Dialog`/`Skeleton`、可访问 AppShell、窄窗助手抽屉、项目骨架屏，并重新生成六页截图。当前代码验证：`typecheck` 通过、`36` 个测试文件 / `188` 个测试通过、`build` 通过、`19/19` E2E 通过，约 5.3 分钟。`v0.1.2` 已发布，但干净 Windows 安装、代码签名与完整自动升级仍未验收。
+**当前状态：** 阶段 1 已提交六批代码修复：`bc559ba`（QA/批准/导出/备份）、`ef66a73`（扫描/素材/恢复/识别失败）、`a55e2c3`（组合审核门禁、目录状态、扫描取消/重试、模型就绪、证据口径、真实导出进度）、`834a005`（项目目录修复入口、重新扫描、素材保留）、`cc509f8`（备份/诊断异常提示与清理）、`6053a1c`（渲染暂停/恢复状态机）。阶段 2 已在 `20120c9` 提交：设计 Token、`Button`/`IconButton`/`Dialog`/`Skeleton`、可访问 AppShell、窄窗助手抽屉、项目骨架屏，并重新生成六页截图。`cc572fd` 升级并发布 `v0.1.3`。当前代码验证：`typecheck` 通过、`36` 个测试文件 / `188` 个测试通过、`build` 通过、`19/19` E2E 通过，约 5.3 分钟；`dist`、发布冒烟与安装/卸载冒烟通过。干净 Windows 安装、代码签名与完整自动升级仍未验收。
 
 **父目录不是本项目。** `E:\chatgpt workspace\MUXI` 是另一个空 Git 仓库（`No commits yet on master`），里面有参考包、旧审查材料和多个独立 checkout。它显示 `?? docs/`、`?? muxi-v3/` 等内容，不代表 `muxi-v3` 有未提交源码。不要把父目录内容提交进 `muxi-v3`。
 
@@ -104,7 +105,7 @@ git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
 | 工作区 | 干净：无已修改、已暂存或未跟踪源码 |
 | 与远程 | 提交本文档后，`git rev-parse HEAD` 应等于 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21` |
 | 基线 | `b5f3280`（WIP + 安全整改集成） |
-| 当前版本 | `0.1.2`（阶段 2 未发布；下次发布升 `0.1.3`） |
+| 当前版本 | `0.1.3`（已发布：<https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.3>） |
 
 升级分支已有提交（必须保留，不得撤销）：
 
@@ -131,8 +132,9 @@ git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
 | `ad7b058` / `ff9dd3a` | 修复 Windows 发布脚本启动 npm 失败；`v0.1.2` tag 指向 `ff9dd3a` |
 | `bb4a8a8` / `905ff6c` | 改为通过当前 Node 运行 `npm_execpath`，修复 Node 26 下 `.cmd` 的 `EINVAL`；不进入安装包 |
 | `20120c9` | 阶段 2 设计系统与可访问外壳：Token、Button/IconButton/Dialog/Skeleton、跳转主内容、窄窗助手抽屉、项目骨架屏；六页截图重生成，E2E 增至 19/19 |
+| `cc572fd` | 升级到 `0.1.3` 并提交发行说明；标签 `v0.1.3` 与 Release 均指向该提交 |
 
-### 真实测试结果（应用代码在树 `20120c9` 上执行；发布冒烟在 `v0.1.2` 产物上执行）
+### 真实测试结果（应用代码在树 `20120c9` 上执行；发布冒烟在 `v0.1.3` 产物上执行）
 
 | 命令 | 结果 |
 | --- | --- |
@@ -140,25 +142,25 @@ git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
 | `npm test` | 通过，**36 个测试文件 / 188 个测试** |
 | `npm run build` | 通过，退出码 0（Vite 2162 modules） |
 | `npm run e2e` | 通过，**19/19**，约 5.3 分钟，含打包态 IPC、导航拦截、六页截图、真实导出与目录修复流程，以及窄窗助手抽屉/跳转主内容/折叠导航可访问名称 |
-| `npm run dist` | 通过，生成 `out/MUXI-Setup-0.1.2.exe`、`latest.yml` 与 `.blockmap`（未签名） |
+| `npm run dist` | 通过，生成 `out/MUXI-Setup-0.1.3.exe`、`latest.yml` 与 `.blockmap`（未签名） |
 | `npm run release:smoke` | 通过，schema v11，11 条迁移，`integrity = ok`，ASR 资源齐全 |
 | `npm run release:install-smoke` | 通过，安装/卸载退出码 0，schema v11，数据库 `ok` |
-| `npm run release:new -- --skip-dist` | 通过，Release `v0.1.2` 创建并上传 3 个资产 |
+| `npm run release:new -- --skip-dist` | 首次上传安装包时 GitHub 返回 HTTP 408；草稿保留另外两个资产，重传安装包并手动发布后，Release `v0.1.3` 三个资产均为 `uploaded` |
 | `npm run media:regression` | 阶段 0 为 13/13；阶段 1 **尚未重跑** |
 
-`v0.1.2` 安装包事实（阶段 2 尚未重新打包）：
+`v0.1.3` 安装包事实：
 
 ```text
-文件: out/MUXI-Setup-0.1.2.exe
-大小: 232,707,912 bytes
-SHA-256: 61D63E373D2154E58166D3C4FE73248A872B2D6BF7112AF26234F6D488CC4812
+文件: out/MUXI-Setup-0.1.3.exe
+大小: 232,709,713 bytes
+SHA-256: 97DE9AF5EDDD6A5650B7332DCEB891274511DBE8D90726FDE23C74223C3E40B2
 签名: 未签名
-Release: https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.2
+Release: https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.3
 ```
 
-**未执行，不得写成通过：** 阶段 2 的 `dist` / 安装包 / `release:ui-smoke` / `release:asr-smoke`、`media:regression` 阶段 1 重跑、干净 Windows 10/11 安装/卸载验收、完整 `v0.1.1 → v0.1.2` 自动更新验收、代码签名。
+**未执行，不得写成通过：** `release:ui-smoke`、`release:asr-smoke`、`media:regression` 阶段 1 重跑、干净 Windows 10/11 安装/卸载验收、完整 `v0.1.2 → v0.1.3` 自动更新验收、代码签名。
 
-**测试证据归属：** `typecheck` 与 `test` 在 `20120c9` 对应的工作树上重新执行并以退出码 0 通过；`build` 与 19/19 E2E 在同一工作树提交前执行，提交后代码树未变。本文档提交只改文档，不重跑构建；`v0.1.2` 的发布冒烟、安装冒烟与 Release 上传是更早的独立证据。
+**测试证据归属：** `typecheck` 与 `test` 在 `20120c9` 对应的工作树上重新执行并以退出码 0 通过；`build` 与 19/19 E2E 在同一工作树提交前执行，提交后代码树未变。`v0.1.3` 的 `dist`、发布冒烟、安装/卸载冒烟在 `cc572fd` 产物上执行；Release 资产由 GitHub API 确认 `uploaded`，安装包 `sha256` 摘要与本地一致。
 
 ### 阶段 2 主要改动（`20120c9`）
 
@@ -182,13 +184,14 @@ Release: https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.2
 
 ### 版本与自动更新现状
 
-- 当前版本号：`0.1.2`。
+- 当前版本号：`0.1.3`。
 - 升版本使用真实脚本：`npm run release:version -- --patch`、`--minor`、`--major`，或 `npm run release:version -- 0.2.0`；脚本会同步 `package.json`、`package-lock.json`、preload、共享版本常量与 AppShell。
 - 发布脚本：`npm run release:new`。它会构建安装包、校验 `latest.yml` / `.blockmap`、默认跑发布冒烟与安装冒烟、要求发行说明，并拒绝覆盖已存在 tag。
-- `v0.1.2` 已发布：<https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.2>；安装包、`latest.yml` 与 `.blockmap` 均由 GitHub API 确认为 `uploaded`。
+- `v0.1.3` 已发布：<https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.3>；安装包、`latest.yml` 与 `.blockmap` 均由 GitHub API 确认为 `uploaded`，Release `draft = false`。
+- `v0.1.2` 保留：<https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.2>；不得覆盖。
 - 设置页已有“应用更新”：检查、下载、安装、进度、错误、发行说明、GitHub Token（加密保存）。
 - 自动检查：`scheduleAutoUpdateCheck` 仅在**已打包且已配置 Token** 时，启动约 8 秒后检查一次。
-- 尚未完成：代码签名、干净机器 `v0.1.1 → v0.1.2` 自动更新验收、CI 自动发布。未签名安装包可能触发 SmartScreen；更新清单与资产已上传，但不能据此宣称完整升级链路已验收。
+- 尚未完成：代码签名、干净机器 `v0.1.2 → v0.1.3` 自动更新验收、CI 自动发布。未签名安装包可能触发 SmartScreen；更新清单与资产已上传，但不能据此宣称完整升级链路已验收。
 - 仓库当前**没有** `.github/workflows`，Windows CI 仍需补。
 
 ### 安全分支状态
@@ -389,7 +392,7 @@ npm run build
 | --- | --- | --- |
 | 0 | 项目接管与代码基线 | **已完成**；报告见 `docs/commercial-upgrade-baseline-2026-11-21.md` |
 | 1 | 业务闭环与数据可靠性 | **代码级完成**；QA/批准/导出/备份、扫描/恢复、审核门禁、模型就绪、目录修复、备份/诊断异常提示、渲染暂停/恢复均已有测试与 E2E 证据；安装包/干净 Windows 验收归阶段 6 |
-| 2 | 全局 UI 与毛玻璃设计系统 | **代码级完成**；报告见 `docs/commercial-upgrade-phase2-design-system-2026-11-21.md`；19/19 E2E，窄窗抽屉截图已入库 |
+| 2 | 全局 UI 与毛玻璃设计系统 | **代码级完成并发布 `v0.1.3`**；报告见 `docs/commercial-upgrade-phase2-design-system-2026-11-21.md` 与 `docs/release-v0.1.3-verification-2026-11-21.md`；19/19 E2E |
 | 3 | 六个核心工作区体验 | **下一步**；逐页审计加载/错误/空状态/禁用条件/操作反馈 |
 | 4 | AI 与媒体能力增强 | 未开始，需先评估 |
 | 5 | 安全、稳定性、数据一致性 | 未开始 |
@@ -456,7 +459,7 @@ npm run build
 分支：feature/muxi-commercial-upgrade-2026-11-21
 已验证应用代码树：20120c99ace729f6cbb645015a5e8ec5192b209c（阶段 2）
 分支 HEAD：提交本文档后为一个纯文档提交；应与 git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21 完全一致
-已确认证据：typecheck 通过；36 个测试文件 / 188 个测试通过；build 通过；E2E 19/19 通过，约 5.3 分钟；release/install smoke 通过；v0.1.2 已发布；阶段 2 尚未发布。
+已确认证据：typecheck 通过；36 个测试文件 / 188 个测试通过；build 通过；E2E 19/19 通过，约 5.3 分钟；dist、release/install smoke 通过；v0.1.3 已发布（tag/Release 指向 cc572fd）；v0.1.2 保留。
 
 先核对：
 - 当前分支 HEAD 不应早于 20120c99ace729f6cbb645015a5e8ec5192b209c；如果你看到的是旧快照，先刷新 GitHub 页面。
@@ -514,5 +517,6 @@ B. 一个问题（只问一个）：给出 2-3 个选项，标出推荐项，并
 | 2026-11-21 | 更新到远端代码快照 `ee9332f`：提交备份/诊断异常提示与渲染暂停/恢复一致性；测试更新为 36 文件 / 188 项，E2E 18/18（约 4.5 分钟）；阶段 1 标记为代码级完成，下一任务卡切换为阶段 2 全局 UI 与毛玻璃设计系统 |
 | 2026-11-21 | 发布 `v0.1.2`：应用代码树 `dc9e257` 完成 typecheck、36 文件 / 188 项测试、build、18/18 E2E；发布冒烟与安装冒烟通过；安装包与自动更新资产已上传；当前远端 `905ff6c` 另含发布脚本修复；新增 `docs/release-v0.1.2-verification-2026-11-21.md` |
 | 2026-11-21 | 阶段 2 完成并提交 `20120c9`：设计 Token 与基础组件、AppShell 跳转主内容、窄窗助手抽屉、项目骨架屏；六页截图重生成；36 文件 / 188 项测试、19/19 E2E（约 5.3 分钟）；新增阶段 2 报告与抽屉截图；下一任务卡切换为阶段 3 页面状态审计 |
+| 2026-11-21 | 发布 `v0.1.3`：版本提交 `cc572fd`；`dist` 生成 232,709,713 bytes 安装包，SHA-256 `97DE9AF5...E40B2`；发布/安装冒烟通过；Release 三资产 `uploaded`；上传首次 HTTP 408 后重传并发布成功；新增 `docs/release-v0.1.3-verification-2026-11-21.md`；下一任务卡保持阶段 3 |
 
 **最终原则：真实功能优先、用户数据安全优先、最小 Diff、证据优先、可验证交付。**
