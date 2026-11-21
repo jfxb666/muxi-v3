@@ -1,0 +1,397 @@
+// 应用内帮助中心内容数据（A-01）。
+// 内容为结构化 TypeScript 数据：不引入 Markdown 渲染依赖，不用 dangerouslySetInnerHTML。
+// 每篇文章的内容都经过与当前分支实际代码核对，verifiedAgainstVersion 记录核对版本；
+// relatedRoute 只允许引用真实存在的应用路由（见 knownHelpRoutes），禁止指向不存在的页面。
+
+export type HelpCategoryId =
+  | "getting-started"
+  | "projects-assets"
+  | "ai-provider"
+  | "review-composition"
+  | "render-qa-export"
+  | "settings-troubleshooting";
+
+export interface HelpCategory {
+  id: HelpCategoryId;
+  name: string;
+  description: string;
+}
+
+export interface HelpArticleSection {
+  heading: string;
+  paragraphs?: string[];
+  steps?: string[];
+  notes?: string[];
+}
+
+export type HelpRoutePath =
+  | "/projects"
+  | "/settings"
+  | "/project/:projectId/assets"
+  | "/project/:projectId/analysis"
+  | "/project/:projectId/candidates"
+  | "/project/:projectId/composition"
+  | "/project/:projectId/batches"
+  | "/project/:projectId/tasks"
+  | "/project/:projectId/reports"
+  | "/project/:projectId/clips"
+  | "/project/:projectId/renders"
+  | "/project/:projectId/export";
+
+export interface HelpArticle {
+  id: string;
+  title: string;
+  summary: string;
+  categoryId: HelpCategoryId;
+  keywords: string[];
+  sections: HelpArticleSection[];
+  relatedArticleIds: string[];
+  relatedRoutes?: Array<{ label: string; path: HelpRoutePath }>;
+  verifiedAgainstVersion: string;
+}
+
+export const helpCategories: HelpCategory[] = [
+  { id: "getting-started", name: "新手入门", description: "MUXI 是什么、第一次如何开始" },
+  { id: "projects-assets", name: "项目与素材", description: "创建项目、扫描目录、管理素材引用" },
+  { id: "ai-provider", name: "AI 分析与 Provider", description: "配置 OpenAI 兼容模型，理解本地与云端边界" },
+  { id: "review-composition", name: "候选审核与组合", description: "审核高光候选、编排成片方案" },
+  { id: "render-qa-export", name: "渲染、QA 与导出", description: "渲染任务、QA 检查、人工批准与交付" },
+  { id: "settings-troubleshooting", name: "设置与故障排查", description: "媒体工具、备份恢复与常见问题" },
+];
+
+const VERIFIED = "0.1.6";
+
+export const helpArticles: HelpArticle[] = [
+  {
+    id: "muxi-overview",
+    title: "MUXI 是什么：完整工作流总览",
+    summary: "MUXI 是本地优先的短剧生产工具：素材不出本机，从扫描到导出共九个真实阶段。",
+    categoryId: "getting-started",
+    keywords: ["定位", "工作流", "九个阶段", "本地优先", "隐私", "云端", "流程"],
+    sections: [
+      {
+        heading: "MUXI 做什么",
+        paragraphs: [
+          "MUXI 帮你把一整个项目目录里的短剧视频，变成经过人工审核的可交付成片。所有素材都保存在你自己的电脑上，MUXI 只记录引用路径，不复制、不移动、不上传原始文件。",
+          "唯一的联网环节是可选的云端剧情分析：只有在你配置了 AI Provider 并逐次确认发送范围后，必要的文本和场景元数据才会发给你指定的模型服务。",
+        ],
+      },
+      {
+        heading: "完整生产链路（九个阶段）",
+        steps: [
+          "创建项目并确认素材授权",
+          "扫描项目目录，素材经 FFprobe 探测入库",
+          "本地场景切分与关键帧提取",
+          "本地 ASR 转写对白（可选安装 whisper.cpp）",
+          "云端剧情分析生成高光候选（可选，需 Provider）",
+          "人工审核候选：保留 / 驳回 / 稍后",
+          "组合编排方案并通过校验",
+          "FFmpeg 渲染与自动 QA",
+          "人工批准后导出成片（含 SHA-256 校验）",
+        ],
+        notes: [
+          "手工剪辑不需要云端模型：创建片段、渲染和导出在未配置 Provider 时也能完成。",
+          "审核、QA、批准是三个独立门禁，任何一个不满足都不会进入导出。",
+        ],
+      },
+      {
+        heading: "从哪里开始",
+        paragraphs: [
+          "第一次使用推荐先看「第一次创建项目」，或直接在项目总览创建样例项目，用 12 秒真实测试素材走完整链路。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["first-project", "provider-setup"],
+    relatedRoutes: [{ label: "前往项目总览", path: "/projects" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "first-project",
+    title: "第一次创建项目",
+    summary: "三步创建项目：填写名称、选择工作目录、确认素材授权；保存后自动开始扫描。",
+    categoryId: "getting-started",
+    keywords: ["创建项目", "授权", "工作目录", "自动扫描", "新建", "样例项目", "授权声明"],
+    sections: [
+      {
+        heading: "创建步骤",
+        steps: [
+          "在项目总览点击「新建项目」。",
+          "填写项目名称，例如：夜色短剧。",
+          "点击「浏览」选择一个本地目录作为工作目录；该目录不会被复制或移动。",
+          "勾选素材授权声明（我确认拥有素材的版权或已获得必要的剪辑、改编和发布授权）。",
+          "点击「创建并扫描」——项目创建后会自动递归扫描该目录中的视频。",
+        ],
+        notes: [
+          "授权声明会记录确认时间，但不替代正式法律授权文件。",
+          "FFmpeg / FFprobe 未就绪时无法创建项目；先在设置页确认媒体工具状态。",
+          "工作目录之后可以重新选择（项目卡上的「重新选择目录」），原有素材记录会保留。",
+        ],
+      },
+      {
+        heading: "没有素材？先用样例项目练手",
+        paragraphs: [
+          "项目总览提供「创建样例项目」：它会用本机 FFmpeg 生成 12 秒真实测试画面并自动扫描入库，不包含任何外部版权素材。你可以用它安全地走完分析、审核、渲染、导出的全流程。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["assets-scan", "muxi-overview"],
+    relatedRoutes: [
+      { label: "前往项目总览", path: "/projects" },
+      { label: "打开素材管理", path: "/project/:projectId/assets" },
+    ],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "assets-scan",
+    title: "扫描与导入素材",
+    summary: "扫描会递归发现项目目录中的视频并探测真实媒体参数；也可以手动导入单个视频。",
+    categoryId: "projects-assets",
+    keywords: ["扫描", "导入", "素材", "文件缺失", "探测失败", "增量", "全量", "重检", "缩略图"],
+    sections: [
+      {
+        heading: "扫描项目目录（推荐）",
+        steps: [
+          "进入素材管理，点击「扫描项目目录」。",
+          "扫描会递归发现目录中的视频文件（mp4 / mkv / avi / mov / webm 等），逐个用 FFprobe 探测时长、分辨率、编码等真实参数并生成缩略图。",
+          "扫描进行中可以看到当前处理的文件和已发现/新增/更新/跳过/失败计数，可随时取消。",
+        ],
+        notes: [
+          "增量扫描只处理变化；「全量重扫」会重新核对本目录所有文件。",
+          "扫描被应用重启中断时，状态会显示为扫描失败，可重新扫描；增量扫描会跳过已入库文件。",
+        ],
+      },
+      {
+        heading: "导入单个视频",
+        paragraphs: [
+          "如果素材不在项目目录里，点击「导入视频」选择单个文件；MUXI 同样只记录引用路径。导入时如果检测到内容相同的素材，会提示重复引用，但不会自动删除任何文件。",
+        ],
+      },
+      {
+        heading: "素材状态与批量操作",
+        paragraphs: [
+          "每个素材有三种状态：可用（可预览、可识别、可渲染）、文件缺失（源文件被移动或删除）、探测失败（FFprobe 无法读取）。顶部筛选器可按状态、识别情况过滤；存在缺失或探测失败素材时，列表上方会出现「查看问题素材（N）」快捷筛选。",
+          "勾选多个素材后，底部浮动条支持批量移除引用和批量发起识别。移除引用不会删除源文件。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["first-project", "analysis-review"],
+    relatedRoutes: [{ label: "打开素材管理", path: "/project/:projectId/assets" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "provider-setup",
+    title: "配置 AI Provider（可选）",
+    summary: "云端剧情分析是可选能力；手工剪辑、渲染和导出不依赖任何云端模型。",
+    categoryId: "ai-provider",
+    keywords: ["Provider", "API Key", "可选", "云端", "模型", "测试连接", "测试历史", "角色", "OpenAI", "兼容"],
+    sections: [
+      {
+        heading: "什么时候需要配置",
+        paragraphs: [
+          "只有「剧情与高光分析」需要云端模型：它把场景元数据和对白文本发给 OpenAI 兼容接口，生成高光候选。场景切分、关键帧、本地 ASR、手工片段、渲染、QA 和导出全部在本机完成，不需要任何 API。",
+        ],
+      },
+      {
+        heading: "配置步骤",
+        steps: [
+          "设置 → AI 模型接入 → 点击「添加」，填写名称、Base URL、API Key、默认模型 ID（可留空单价，未知时不会显示金额）。",
+          "保存后立即「获取模型」拉取模型列表；列表为空的 Provider 可手动输入模型 ID。",
+          "「测试连接」验证接口可达；「测试模型」用真实推理验证所选模型（可选 JSON 结构化输出测试）。",
+          "在「模型角色分配」把验证过的模型绑定为剧情分析角色——未配置该角色时 AI 识别页不能启用云端分析。",
+        ],
+        notes: [
+          "API Key 通过系统加密存储（Windows DPAPI / safeStorage），不写入日志、数据库明文或诊断包。",
+          "Provider 卡片展开后可查看「测试历史」：最近 5 条真实连接/推理记录。",
+          "每次云端分析前，AI 识别页会展示请求预览：发送哪些字段、预估 Token 与成本，需要你逐次确认后才会发送。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["analysis-review", "troubleshooting-ffmpeg"],
+    relatedRoutes: [{ label: "打开设置", path: "/settings" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "analysis-review",
+    title: "AI 识别与高光审核",
+    summary: "先本地处理（场景切分、ASR），可选云端分析；候选必须经过人工审核并具备证据才能进入组合。",
+    categoryId: "review-composition",
+    keywords: ["识别", "审核", "候选", "证据", "场景切分", "ASR", "转写", "模型推断", "人工核实", "驳回", "保留"],
+    sections: [
+      {
+        heading: "AI 识别：按顺序的三个阶段",
+        steps: [
+          "场景切分：FFmpeg 镜头边界 + 关键帧，本地执行。",
+          "本地语音转写：whisper.cpp 在本机把对白转成带时间码的文本；未安装时会自动跳过该阶段。",
+          "剧情与高光分析（可选）：需要已配置并确认的 Provider；发送前必须确认请求预览。",
+        ],
+        notes: [
+          "可以一次勾选多个素材批量执行；运行中切换页面不会丢失进度，返回 AI 识别页会恢复真实阶段与日志。",
+        ],
+      },
+      {
+        heading: "高光审核：先看证据，再看模型结论",
+        paragraphs: [
+          "每条候选会显示视频预览、时间范围、证据、推荐理由和风险。证据有明确来源标签：场景证据、对白证据、人工核实；「模型推断」表示该候选缺少自动证据。",
+          "审核动作三选一：保留 / 驳回 / 稍后。顶部筛选器与批量保留/驳回可处理大量候选；上一条/下一条按钮可快速切换。",
+        ],
+      },
+      {
+        heading: "无证据候选怎么办",
+        paragraphs: [
+          "缺少自动证据的候选（模型推断或手工创建）不会进入自动组合。可以在详情页点击「人工核实」记录你已核对时间码与内容；核实后仍需手动保留，才能被组合编排使用。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["provider-setup", "composition"],
+    relatedRoutes: [
+      { label: "打开 AI 识别", path: "/project/:projectId/analysis" },
+      { label: "打开高光审核", path: "/project/:projectId/candidates" },
+    ],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "composition",
+    title: "组合编排成片方案",
+    summary: "从已审核且有证据的候选片段组装方案：时间线排序、微调入出点、校验通过后才能渲染。",
+    categoryId: "review-composition",
+    keywords: ["组合", "编排", "时间线", "校验", "版本", "片段池", "角色", "排序", "渲染方案"],
+    sections: [
+      {
+        heading: "基本流程",
+        steps: [
+          "顶部选择批次与方案（方案由批次自动生成，或从候选手工组装）。",
+          "从左侧片段池把候选加入时间线；拖拽或上移/下移调整顺序。",
+          "选中片段后可在右侧修改入点/出点（秒）与角色（开场/中段/收尾）。",
+          "点击「保存编排」生成一条新版本记录；校验随保存自动执行。",
+        ],
+        notes: [
+          "只有已审核保留且证据达标的候选才会出现在片段池；模型推断候选不会出现。",
+          "方案必须校验通过才能渲染；时长不满足批次目标范围时校验会给出明确错误。",
+          "「按时间码排序」是确定性排序，不是 AI 评分。",
+        ],
+      },
+      {
+        heading: "版本与恢复",
+        paragraphs: [
+          "每次保存都会生成版本记录（v1、v2……）。恢复历史版本会生成一条新版本记录，当前未保存的修改会丢失，所以恢复前需要确认。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["analysis-review", "render-qa-approval"],
+    relatedRoutes: [{ label: "打开组合编排", path: "/project/:projectId/composition" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "render-qa-approval",
+    title: "渲染、QA 与人工批准",
+    summary: "渲染在本地用 FFmpeg 执行；QA 自动检查成片；QA 与人工批准都满足后才能导出。",
+    categoryId: "render-qa-export",
+    keywords: ["渲染", "QA", "批准", "暂停", "恢复", "取消", "重试", "任务中心", "黑帧", "音轨"],
+    sections: [
+      {
+        heading: "渲染任务",
+        paragraphs: [
+          "方案通过校验后可启动渲染；单片段可在「剪辑片段」或「渲染任务」页发起，批量方案在「组合编排」或「批量生产」发起。所有任务汇聚在任务中心。",
+          "渲染进行中可暂停、继续、取消；失败或 QA 未通过的任务可重试。自动刷新不会清除你选中的任务和未提交的审批输入。",
+        ],
+      },
+      {
+        heading: "QA 自动检查",
+        paragraphs: [
+          "渲染完成后自动生成 QA 报告：解码校验、时长、音轨、黑帧、静音等检查项逐条给出观测值、预期范围和建议动作。QA 结果分为通过 / 警告 / 未通过。",
+        ],
+        notes: [
+          "QA 未通过的任务不能批准交付；QA 有警告时批准必须填写接受理由。",
+        ],
+      },
+      {
+        heading: "人工批准",
+        paragraphs: [
+          "QA 满足要求后，在任务中心的「人工交付审核」填写审核人并批准。批准记录会保留审核人、理由和时间；渲染或 QA 变化后旧批准会自动失效，需要重新审批。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["composition", "export-delivery"],
+    relatedRoutes: [
+      { label: "打开任务中心", path: "/project/:projectId/tasks" },
+      { label: "打开渲染任务", path: "/project/:projectId/renders" },
+    ],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "export-delivery",
+    title: "导出成片",
+    summary: "导出前有三项门禁：渲染已完成、QA 非失败、人工批准已通过；导出是流复制直出并带完整校验记录。",
+    categoryId: "render-qa-export",
+    keywords: ["导出", "交付", "门禁", "SHA-256", "流复制", "覆盖", "MP4", "校验", "批准"],
+    sections: [
+      {
+        heading: "三项门禁",
+        steps: [
+          "渲染已完成：只有已完成渲染的成片才出现在候选列表。",
+          "QA 非失败：QA 失败的成片不能导出。",
+          "人工批准已通过：批准动作在任务中心完成。",
+        ],
+        notes: [
+          "导出页的「导出门禁」面板会逐项显示状态；未满足项旁边就是前往任务中心的入口。即使界面状态过期，导出处理仍会再次校验，不会绕过门禁。",
+        ],
+      },
+      {
+        heading: "导出行为",
+        paragraphs: [
+          "导出把已批准成片按你选择的目录和文件名复制到目标位置（MP4 流复制，不转码，画质与渲染结果一致），随后校验目标文件可解码并计算 SHA-256。同名文件默认拒绝覆盖，勾选「允许覆盖同名文件」后才会替换。",
+          "导出完成后会显示目标路径、文件大小和校验结果；「导出历史」保留每次记录，可从历史直接打开文件位置。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["render-qa-approval"],
+    relatedRoutes: [{ label: "打开导出成片", path: "/project/:projectId/export" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+  {
+    id: "troubleshooting-ffmpeg",
+    title: "故障排查：FFmpeg / FFprobe 未检测到",
+    summary: "MUXI 通过系统 PATH 或环境变量查找媒体工具；未检测到时无法创建项目、扫描或渲染。",
+    categoryId: "settings-troubleshooting",
+    keywords: ["FFmpeg", "FFprobe", "环境变量", "PATH", "检测", "故障", "媒体工具", "未找到"],
+    sections: [
+      {
+        heading: "现象",
+        paragraphs: [
+          "项目总览的首次启动面板或向导显示 FFmpeg / FFprobe「未找到」；创建项目按钮不可用；扫描或渲染报媒体工具相关错误。",
+        ],
+      },
+      {
+        heading: "处理步骤",
+        steps: [
+          "确认 FFmpeg（含 ffprobe）已安装，且 ffmpeg / ffprobe 命令在系统 PATH 中可直接运行。",
+          "如果安装在非标准位置，设置环境变量 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 指向可执行文件，然后完全重启 MUXI。",
+          "回到项目总览点击「重新检测」，或在设置 → 系统与存储查看媒体工具的实际路径。",
+        ],
+        notes: [
+          "本地 ASR（whisper.cpp）是可选能力：未安装只影响对白转写，场景切分、手工剪辑和渲染不受影响。",
+        ],
+      },
+    ],
+    relatedArticleIds: ["first-project", "provider-setup"],
+    relatedRoutes: [{ label: "打开设置", path: "/settings" }],
+    verifiedAgainstVersion: VERIFIED,
+  },
+];
+
+// 帮助文章允许引用的真实路由白名单。单测会校验每条 relatedRoutes 都在此清单内，
+// 防止帮助内容指向不存在的页面（E2E 审计同样按真实路由检查）。
+export const knownHelpRoutes: ReadonlySet<string> = new Set([
+  "/projects",
+  "/settings",
+  "/project/:projectId/assets",
+  "/project/:projectId/analysis",
+  "/project/:projectId/candidates",
+  "/project/:projectId/composition",
+  "/project/:projectId/batches",
+  "/project/:projectId/tasks",
+  "/project/:projectId/reports",
+  "/project/:projectId/clips",
+  "/project/:projectId/renders",
+  "/project/:projectId/export",
+]);

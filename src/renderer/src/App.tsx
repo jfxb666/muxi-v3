@@ -12,6 +12,7 @@ import { CompositionPage } from "./pages/CompositionPage";
 import { ExportPage } from "./pages/ExportPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { TasksPage } from "./pages/TasksPage";
+import { HelpCenterPage } from "./pages/HelpCenterPage";
 
 export function App() {
   return (
@@ -29,6 +30,8 @@ export function App() {
         <Route path="/project/:projectId/export" element={<ExportPage />} />
         <Route path="/project/:projectId/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/help" element={<HelpCenterPage />} />
+        <Route path="/help/:articleId" element={<HelpCenterPage />} />
         <Route path="/" element={<Navigate to="/projects" replace />} />
         <Route path="*" element={<Navigate to="/projects" replace />} />
       </Route>

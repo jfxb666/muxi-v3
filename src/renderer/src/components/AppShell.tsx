@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   BarChart3, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
-  Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, X,
+  HelpCircle, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { assistantMessage, type AssistantOverview } from "../lib/next-step";
@@ -67,9 +67,15 @@ export function AppShell() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [isNarrow, setIsNarrow] = useState(() => window.innerWidth <= 1200);
+  // 最近一次所在项目：帮助中心在全局路由（/help）下仍能提供项目页面直达入口。
+  const [lastProjectId, setLastProjectId] = useState<string | undefined>(undefined);
   const mainRef = useRef<HTMLElement>(null);
   const assistantPanelRef = useRef<HTMLElement>(null);
   const projectId = params.projectId;
+
+  useEffect(() => {
+    if (projectId) setLastProjectId(projectId);
+  }, [projectId]);
 
   useEffect(() => {
     const updateViewport = () => setIsNarrow(window.innerWidth <= 1200);
@@ -211,6 +217,15 @@ export function AppShell() {
             本机运行 · 素材不出本机
           </div>
           <NavLink
+            to="/help"
+            className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`}
+            aria-label="帮助中心"
+            title="帮助中心"
+          >
+            <HelpCircle size={16} strokeWidth={1.8} className="flex-shrink-0" />
+            <span className="nav-text">帮助中心</span>
+          </NavLink>
+          <NavLink
             to="/settings"
             className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`}
           >
@@ -272,7 +287,7 @@ export function AppShell() {
         </header>
 
         <main ref={mainRef} id="mui-main-content" className="mui-content" tabIndex={-1} aria-label="主要内容">
-          <Outlet />
+          <Outlet context={{ projectId: lastProjectId }} />
         </main>
 
         <footer className="mui-statusbar">
@@ -289,7 +304,7 @@ export function AppShell() {
               <span className="mui-status-secondary-optional">导出 {overview.export_count}</span>
             </span>
           )}
-          <span className="ml-auto">MUXI v0.1.6 · Local-first</span>
+          <span className="ml-auto">MUXI v0.1.7 · Local-first</span>
         </footer>
       </div>
 
