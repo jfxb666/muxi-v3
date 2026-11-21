@@ -53,6 +53,7 @@ const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const MIN_TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_RETRIES = 5;
+const MAX_TOTAL_REQUEST_MS = 300_000;
 
 function providerError(code: string, message: string): ProviderError {
   const error = new Error(message) as ProviderError;
@@ -146,7 +147,8 @@ function isBlockedIpv6(host: string): boolean {
   if ((g0 & 0xff00) === 0xff00) return true;
   if (g0 === 0x2001 && g1 === 0x0db8) return true;
   if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
-  if (g0 === 0x2001 && g1 === 0) return true;
+  if (g0 === 0x2001 && g1 <= 0x01ff) return true;
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true;
   if (g0 === 0x2002) return true;
 
   const mappedV4 = (high: number, low: number): string => `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
@@ -269,14 +271,29 @@ async function requestText(input: {
   body?: string;
   timeoutMs: number;
 }): Promise<RawResponse> {
+  const startedAt = Date.now();
+  const deadline = startedAt + input.timeoutMs;
   const host = normalizeHostname(input.url.hostname);
-  const addresses = await resolveAllowedAddresses(host);
+  let dnsTimer: ReturnType<typeof setTimeout> | undefined;
+  let addresses: ResolvedAddress[];
+  try {
+    addresses = await Promise.race([
+      resolveAllowedAddresses(host),
+      new Promise<ResolvedAddress[]>((_, reject) => {
+        dnsTimer = setTimeout(() => reject(providerError("timeout", `请求超时（${input.timeoutMs}ms）`)), input.timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (dnsTimer) clearTimeout(dnsTimer);
+  }
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) throw providerError("timeout", `请求超时（${input.timeoutMs}ms）`);
   const transport = input.url.protocol === "https:" ? https : http;
 
   return new Promise<RawResponse>((resolve, reject) => {
     let settled = false;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), input.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), remainingMs);
     const finish = (action: "resolve" | "reject", value: RawResponse | unknown): void => {
       if (settled) return;
       settled = true;
@@ -324,7 +341,7 @@ async function requestText(input: {
     });
 
     request.on("error", (error) => finish("reject", error));
-    request.setTimeout(input.timeoutMs, () => {
+    request.setTimeout(remainingMs, () => {
       request.destroy(providerError("timeout", `请求超时（${input.timeoutMs}ms）`));
     });
     if (input.body) request.write(input.body);
@@ -373,15 +390,21 @@ export async function listModels(provider: ProviderConfig): Promise<ListModelsRe
   const requestUrl = new URL(urlCheck.url.origin + endpoint);
   const timeoutMs = normalizeTimeout(provider.timeoutMs);
   const maxRetries = normalizeRetries(provider.maxRetries);
+  const deadline = started + Math.min(timeoutMs * (maxRetries + 1), MAX_TOTAL_REQUEST_MS);
   let lastFailure = { code: "network_error", summary: "Provider 网络请求失败" };
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      lastFailure = { code: "timeout", summary: `Provider 请求总耗时超过上限（${MAX_TOTAL_REQUEST_MS}ms）` };
+      break;
+    }
     try {
       const response = await requestText({
         url: requestUrl,
         method: "GET",
         headers: authHeaders(apiKey),
-        timeoutMs,
+        timeoutMs: Math.min(timeoutMs, remainingMs),
       });
       const latencyMs = Date.now() - started;
       if (response.status < 200 || response.status >= 300) {
@@ -424,7 +447,8 @@ export async function listModels(provider: ProviderConfig): Promise<ListModelsRe
     } catch (error) {
       lastFailure = failureMessage(error, timeoutMs);
       if (lastFailure.code === "blocked_address" || lastFailure.code === "redirect_blocked" ||
-        lastFailure.code === "invalid_url" || lastFailure.code === "dns_failed") {
+        lastFailure.code === "invalid_url" || lastFailure.code === "dns_failed" ||
+        lastFailure.code === "response_too_large") {
         break;
       }
     }
@@ -458,16 +482,23 @@ export async function chatCompletion(
 
   const timeoutMs = normalizeTimeout(provider.timeoutMs);
   const maxRetries = normalizeRetries(provider.maxRetries);
+  const started = Date.now();
+  const deadline = started + Math.min(timeoutMs * (maxRetries + 1), MAX_TOTAL_REQUEST_MS);
   let lastFailure = { code: "network_error", summary: "Provider 网络请求失败" };
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      lastFailure = { code: "timeout", summary: `Provider 请求总耗时超过上限（${MAX_TOTAL_REQUEST_MS}ms）` };
+      break;
+    }
     try {
       const response = await requestText({
         url: requestUrl,
         method: "POST",
         headers: authHeaders(apiKey),
         body: JSON.stringify(body),
-        timeoutMs,
+        timeoutMs: Math.min(timeoutMs, remainingMs),
       });
       if (response.status < 200 || response.status >= 300) {
         const classified = classifyHttpError(response.status);
@@ -496,7 +527,8 @@ export async function chatCompletion(
     } catch (error) {
       lastFailure = failureMessage(error, timeoutMs);
       if (lastFailure.code === "blocked_address" || lastFailure.code === "redirect_blocked" ||
-        lastFailure.code === "invalid_url" || lastFailure.code === "dns_failed") {
+        lastFailure.code === "invalid_url" || lastFailure.code === "dns_failed" ||
+        lastFailure.code === "response_too_large") {
         break;
       }
     }
