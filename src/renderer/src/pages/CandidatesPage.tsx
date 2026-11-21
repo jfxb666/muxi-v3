@@ -8,6 +8,7 @@ import {
   Chip, EmptyState, ErrorBanner, InlineNote, NoticeBanner, PageHeader, Panel, PanelHead,
   ProgressBar, StatCard, timecode, fileNameOf, cx,
 } from "../components/ui";
+import { resolveCandidateShortcut } from "../lib/candidate-shortcuts";
 
 interface EvidenceItem {
   id: string;
@@ -77,14 +78,20 @@ function ClipPlayer({
   endMs,
   poster,
   onTime,
+  externalVideoRef,
 }: {
   assetId: string;
   startMs: number;
   endMs: number;
   poster?: string;
   onTime: (ms: number) => void;
+  externalVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const attachVideo = useCallback((node: HTMLVideoElement | null) => {
+    videoRef.current = node;
+    if (externalVideoRef) externalVideoRef.current = node;
+  }, [externalVideoRef]);
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -103,7 +110,7 @@ function ClipPlayer({
     <div className="mui-player" style={{ aspectRatio: "16 / 9", maxHeight: 430 }}>
       <video
         key={assetId}
-        ref={videoRef}
+        ref={attachVideo}
         src={`muxi-media://${assetId}`}
         poster={poster}
         controls
@@ -186,6 +193,32 @@ export function CandidatesPage() {
       setEditing(false);
     }
   }, [selectedId]);
+
+  // 高光审核页快捷键：← / → 切换上一条/下一条候选，Space 播放/暂停。
+  // 拦截策略见 lib/candidate-shortcuts.ts：输入控件、原生播放器、按钮激活与弹层场景不拦截。
+  const pageVideoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      const action = resolveCandidateShortcut(event.key, document.activeElement, {
+        dialogOpen: !!document.querySelector('[role="dialog"]'),
+      });
+      if (!action) return;
+      if (action === "toggle-play") {
+        const video = pageVideoRef.current;
+        if (!video || event.repeat) return;
+        event.preventDefault();
+        if (video.paused) void video.play().catch(() => undefined);
+        else video.pause();
+        return;
+      }
+      const target = action === "prev" ? prevCandidate : nextCandidate;
+      if (!target) return;
+      event.preventDefault();
+      setSelectedId(target.id);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [prevCandidate, nextCandidate]);
 
   const handleReview = async (candidateId: string, decision: string, silent = false) => {
     if (!silent) setError(null);
@@ -352,9 +385,22 @@ export function CandidatesPage() {
                   endMs={selected.end_ms}
                   poster={selectedAsset.thumbnail_path ? `muxi-media://thumbnail/${selected.asset_id}` : undefined}
                   onTime={setCurrentMs}
+                  externalVideoRef={pageVideoRef}
                 />
               ) : (
                 <EmptyState icon={Play} title="选择一个候选片段" hint="点击下方候选列表，预览会定位到真实起止时间。" />
+              )}
+
+              {selected && selectedAsset && (
+                <div className="mt-1.5 text-[9.5px] flex items-center gap-2 flex-wrap" data-testid="candidate-shortcut-hint"
+                  style={{ color: "var(--color-text-dim)" }}>
+                  <span style={{ color: "var(--color-text-muted)" }}>快捷键</span>
+                  <span>← / → 上一条 / 下一条</span>
+                  <span>·</span>
+                  <span>Space 播放 / 暂停</span>
+                  <span>·</span>
+                  <span>输入框与播放器内不生效</span>
+                </div>
               )}
 
               {selected && selectedAsset && (
