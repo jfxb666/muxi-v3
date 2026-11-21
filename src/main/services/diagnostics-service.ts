@@ -8,6 +8,7 @@ import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import { sanitizeLogMessage } from "./logger";
 import { APP_VERSION } from "../../shared/app-meta";
+import { actionableFsError, fsFailureReason } from "./fs-error";
 
 const MAX_LOG_BYTES = 1024 * 1024;
 const TOOL_PROBE_TIMEOUT_MS = 12_000;
@@ -29,6 +30,7 @@ export interface DiagnosticsInfo {
   failedJobs: number;
   tools: { ffmpeg: ToolDiagnostic; ffprobe: ToolDiagnostic; whisper: ToolDiagnostic };
   logFiles: Array<{ name: string; bytes: number }>;
+  warnings: string[];
   included: string[];
   excluded: string[];
 }
@@ -50,16 +52,40 @@ function logDirectory(): string {
   return path.join(app.getPath("userData"), "logs");
 }
 
-function listLogFiles(): Array<{ name: string; filePath: string; bytes: number }> {
+function scanLogFiles(): { files: Array<{ name: string; filePath: string; bytes: number }>; warnings: string[] } {
   const directory = logDirectory();
-  if (!fs.existsSync(directory)) return [];
-  return fs.readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".log"))
-    .map((entry) => {
+  if (!fs.existsSync(directory)) return { files: [], warnings: [] };
+
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(directory);
+  } catch (err) {
+    return { files: [], warnings: [`日志目录不可用：${fsFailureReason(err)}。诊断包将不包含日志。`] };
+  }
+  if (!stat.isDirectory()) {
+    return { files: [], warnings: ["日志目录不可用：路径不是文件夹。诊断包将不包含日志。"] };
+  }
+
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(directory, { withFileTypes: true });
+  } catch (err) {
+    return { files: [], warnings: [`无法读取日志目录：${fsFailureReason(err)}。诊断包将不包含日志。`] };
+  }
+
+  const files: Array<{ name: string; filePath: string; bytes: number }> = [];
+  const warnings: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".log")) continue;
+    try {
       const filePath = path.join(directory, entry.name);
-      return { name: entry.name, filePath, bytes: fs.statSync(filePath).size };
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
+      files.push({ name: entry.name, filePath, bytes: fs.statSync(filePath).size });
+    } catch (err) {
+      warnings.push(`日志 ${entry.name} 无法读取：${fsFailureReason(err)}。`);
+    }
+  }
+  files.sort((a, b) => a.name.localeCompare(b.name));
+  return { files, warnings };
 }
 
 export function sanitizeDiagnosticText(input: string): string {
@@ -72,7 +98,12 @@ export function sanitizeDiagnosticText(input: string): string {
 }
 
 function readLogExcerpt(filePath: string): string {
-  const buffer = fs.readFileSync(filePath);
+  let buffer: Buffer;
+  try {
+    buffer = fs.readFileSync(filePath);
+  } catch (err) {
+    throw actionableFsError(err, `无法读取日志 ${path.basename(filePath)}`);
+  }
   const excerpt = buffer.subarray(Math.max(0, buffer.length - MAX_LOG_BYTES)).toString("utf8");
   return sanitizeDiagnosticText(excerpt);
 }
@@ -118,6 +149,7 @@ export async function getDiagnosticsInfo(): Promise<DiagnosticsInfo> {
     "SELECT count(*) AS c FROM render_jobs WHERE status IN ('failed', 'cancelled', 'qa_failed')"
   ).get() as { c: number };
   const health = await getSystemHealth();
+  const logs = scanLogFiles();
 
   return {
     generatedAt: new Date().toISOString(),
@@ -146,52 +178,89 @@ export async function getDiagnosticsInfo(): Promise<DiagnosticsInfo> {
       ffprobe: health.ffprobe,
       whisper: health.whisper,
     },
-    logFiles: listLogFiles().map(({ name, bytes }) => ({ name, bytes })),
+    logFiles: logs.files.map(({ name, bytes }) => ({ name, bytes })),
+    warnings: logs.warnings,
     included: ["应用与运行时版本", "数据库 schema 版本与记录数", "失败任务数量", "媒体工具与本地 ASR 可用性", "脱敏后的应用日志"],
     excluded: ["API Key 与 Provider 密钥", "原始视频、音频与成片", "项目文件绝对路径", "数据库文件本身"],
   };
 }
 
 export async function exportDiagnostics(targetDir: string): Promise<DiagnosticsExportResult> {
-  if (!fs.existsSync(targetDir)) throw new Error(`诊断目录不存在: ${targetDir}`);
-  if (!fs.statSync(targetDir).isDirectory()) throw new Error(`诊断路径不是目录: ${targetDir}`);
+  const outputDir = targetDir.trim();
+  if (!outputDir) throw new Error("请选择诊断包输出目录。");
+  if (!fs.existsSync(outputDir)) throw new Error("诊断输出目录不存在，请重新选择文件夹。");
+  let outputStat: fs.Stats;
+  try {
+    outputStat = fs.statSync(outputDir);
+  } catch (err) {
+    throw actionableFsError(err, "无法检查诊断输出目录");
+  }
+  if (!outputStat.isDirectory()) throw new Error("诊断输出路径不是文件夹，请重新选择。");
 
+  const logs = scanLogFiles();
   const info = await getDiagnosticsInfo();
+  info.warnings = [...new Set([...info.warnings, ...logs.warnings])];
   const folderName = `MUXI-diagnostics-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "-")}`;
-  const folderPath = path.join(targetDir, folderName);
-  fs.mkdirSync(folderPath, { recursive: false });
+  const folderPath = path.join(outputDir, folderName);
 
   const files: string[] = [];
+  let folderCreated = false;
   try {
+    try {
+      fs.mkdirSync(folderPath, { recursive: false });
+      folderCreated = true;
+    } catch (err) {
+      throw actionableFsError(err, "无法创建诊断包目录");
+    }
+
     const logsPath = path.join(folderPath, "logs");
-    fs.mkdirSync(logsPath, { recursive: true });
-    for (const logFile of listLogFiles()) {
+    try {
+      fs.mkdirSync(logsPath, { recursive: true });
+    } catch (err) {
+      throw actionableFsError(err, "无法创建诊断日志目录");
+    }
+    for (const logFile of logs.files) {
       const destination = path.join(logsPath, logFile.name);
-      fs.writeFileSync(destination, readLogExcerpt(logFile.filePath), "utf8");
-      files.push(path.relative(folderPath, destination).replace(/\\/g, "/"));
+      try {
+        fs.writeFileSync(destination, readLogExcerpt(logFile.filePath), "utf8");
+        files.push(path.relative(folderPath, destination).replace(/\\/g, "/"));
+      } catch {
+        info.warnings.push(`日志 ${logFile.name} 无法读取或写入，已跳过。`);
+      }
     }
 
     const reportPath = path.join(folderPath, "diagnostics.json");
-    fs.writeFileSync(reportPath, JSON.stringify(info, null, 2), "utf8");
+    try {
+      fs.writeFileSync(reportPath, JSON.stringify(info, null, 2), "utf8");
+    } catch (err) {
+      throw actionableFsError(err, "写入诊断报告失败");
+    }
     files.unshift("diagnostics.json");
 
     const readmePath = path.join(folderPath, "README.txt");
-    fs.writeFileSync(
-      readmePath,
-      [
-        "MUXI 诊断包",
-        "",
-        "包含：应用与运行时版本、数据库计数、失败任务数量、媒体工具状态、脱敏日志。",
-        "不包含：API Key、原始媒体、成片、项目绝对路径、数据库文件。",
-        "日志中的本地路径与密钥模式已替换为占位符。",
-      ].join("\r\n"),
-      "utf8"
-    );
+    try {
+      fs.writeFileSync(
+        readmePath,
+        [
+          "MUXI 诊断包",
+          "",
+          "包含：应用与运行时版本、数据库计数、失败任务数量、媒体工具状态、脱敏日志。",
+          "不包含：API Key、原始媒体、成片、项目绝对路径、数据库文件。",
+          "日志中的本地路径与密钥模式已替换为占位符。",
+          "若 diagnostics.json 的 warnings 非空，表示部分日志或目录不可读，诊断包可能不完整。",
+        ].join("\r\n"),
+        "utf8"
+      );
+    } catch (err) {
+      throw actionableFsError(err, "写入诊断说明失败");
+    }
     files.unshift("README.txt");
 
     return { folderPath, info, files };
   } catch (err) {
-    try { fs.rmSync(folderPath, { recursive: true, force: true }); } catch { /* keep original error */ }
+    if (folderCreated) {
+      try { fs.rmSync(folderPath, { recursive: true, force: true }); } catch { /* keep original error */ }
+    }
     throw err;
   }
 }

@@ -84,6 +84,7 @@ interface DiagnosticsInfoData {
     whisper: { available: boolean; version: string | null };
   };
   logFiles: Array<{ name: string; bytes: number }>;
+  warnings: string[];
   included: string[];
   excluded: string[];
 }
@@ -937,6 +938,14 @@ export function SettingsPage() {
                   <div className="mt-2 mb-1" style={{ color: "var(--color-text)" }}>默认排除</div>
                   <div>{diagnostics.excluded.join(" · ")}</div>
                 </div>
+                {(diagnostics.warnings ?? []).length > 0 && (
+                  <div className="p-2 rounded space-y-1" style={{ background: "var(--color-surface-raised)", color: "var(--color-error)" }}>
+                    <div className="font-medium">注意</div>
+                    {(diagnostics.warnings ?? []).map((warning, index) => (
+                      <div key={index}>{warning}</div>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>加载中…</div>}
             <div className="flex gap-1 mt-3">

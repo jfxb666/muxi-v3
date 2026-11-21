@@ -185,4 +185,107 @@ describe("project backup and restore", () => {
     expect(preview.warning).toContain("哈希不匹配");
     expect(() => restoreProjectBackup({ backupPath: backup.backupPath, targetDir: restoreDir })).toThrow("快照哈希不匹配");
   });
+
+  it("rejects a backup target that is a file without leaking its absolute path", () => {
+    seedProject(db, tempRoot);
+    const blocked = path.join(tempRoot, "blocked-target");
+    fs.writeFileSync(blocked, "not a directory", "utf8");
+
+    let message = "";
+    try {
+      createProjectBackup({ projectId: "p1", targetDir: blocked, includeMedia: false });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+
+    expect(message).toContain("备份目录不可用");
+    expect(message).toContain("文件");
+    expect(message).not.toContain(blocked);
+  });
+
+  it("rejects a backup path that is a file before reading manifest files", () => {
+    const blocked = path.join(tempRoot, "backup-file");
+    fs.writeFileSync(blocked, "not a directory", "utf8");
+
+    let message = "";
+    try {
+      previewProjectBackup(blocked);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+
+    expect(message).toContain("备份路径不是文件夹");
+    expect(message).not.toContain(blocked);
+  });
+
+  it("reports a malformed manifest with an actionable message", () => {
+    seedProject(db, tempRoot);
+    const backup = createProjectBackup({ projectId: "p1", targetDir: backupDir, includeMedia: false });
+    fs.writeFileSync(path.join(backup.backupPath, "manifest.json"), "{}", "utf8");
+
+    let message = "";
+    try {
+      previewProjectBackup(backup.backupPath);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+
+    expect(message).toContain("备份清单格式无效");
+    expect(message).not.toContain("invalid_type");
+    expect(message).not.toContain("expected");
+    expect(message).not.toContain(backup.backupPath);
+  });
+
+  it("reports a corrupt project snapshot without exposing parser internals", () => {
+    seedProject(db, tempRoot);
+    const backup = createProjectBackup({ projectId: "p1", targetDir: backupDir, includeMedia: false });
+    fs.writeFileSync(path.join(backup.backupPath, "project.json"), "{not-json", "utf8");
+
+    let message = "";
+    try {
+      previewProjectBackup(backup.backupPath);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+
+    expect(message).toContain("project.json 不是有效 JSON");
+    expect(message).not.toContain("Unexpected token");
+  });
+
+  it("rolls back a partially created restore directory when media is missing", () => {
+    seedProject(db, tempRoot);
+    const backup = createProjectBackup({ projectId: "p1", targetDir: backupDir, includeMedia: true });
+    const backedUpMedia = path.join(backup.backupPath, "media", "a1.mp4");
+    expect(fs.existsSync(backedUpMedia)).toBe(true);
+    fs.rmSync(backedUpMedia);
+
+    let message = "";
+    try {
+      restoreProjectBackup({ backupPath: backup.backupPath, targetDir: restoreDir });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+
+    expect(message).toContain("备份不完整");
+    expect(message).toContain("媒体文件缺失");
+    expect(message).not.toContain(backup.backupPath);
+    expect(fs.readdirSync(restoreDir)).toEqual([]);
+  });
+
+  it("rejects a restore target that is a file without leaking its absolute path", () => {
+    seedProject(db, tempRoot);
+    const backup = createProjectBackup({ projectId: "p1", targetDir: backupDir, includeMedia: false });
+    const blocked = path.join(tempRoot, "restore-file");
+    fs.writeFileSync(blocked, "not a directory", "utf8");
+
+    let message = "";
+    try {
+      restoreProjectBackup({ backupPath: backup.backupPath, targetDir: blocked });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+
+    expect(message).toContain("恢复目标不可用");
+    expect(message).not.toContain(blocked);
+  });
 });

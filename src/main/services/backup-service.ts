@@ -5,6 +5,7 @@ import { z } from "zod";
 import { getDatabase } from "../database/connection";
 import { getProjectById } from "./project-service";
 import { APP_VERSION } from "../../shared/app-meta";
+import { actionableFsError } from "./fs-error";
 
 const FORMAT_VERSION = 1;
 
@@ -138,12 +139,34 @@ function sha256File(filePath: string): string {
   return hash.digest("hex");
 }
 
+function hashSnapshot(filePath: string): string {
+  try {
+    return sha256File(filePath);
+  } catch (err) {
+    throw actionableFsError(err, "读取备份快照失败");
+  }
+}
+
 function directoryBytes(directory: string): number {
   if (!fs.existsSync(directory)) return 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(directory, { withFileTypes: true });
+  } catch (err) {
+    throw actionableFsError(err, "无法读取备份媒体目录");
+  }
   let total = 0;
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+  for (const entry of entries) {
     const fullPath = path.join(directory, entry.name);
-    total += entry.isDirectory() ? directoryBytes(fullPath) : fs.statSync(fullPath).size;
+    if (entry.isDirectory()) {
+      total += directoryBytes(fullPath);
+      continue;
+    }
+    try {
+      total += fs.statSync(fullPath).size;
+    } catch (err) {
+      throw actionableFsError(err, "无法读取备份媒体文件大小");
+    }
   }
   return total;
 }
@@ -158,7 +181,18 @@ function resolveInside(root: string, relativePath: string): string {
 }
 
 function parseSnapshot(snapshotPath: string): Snapshot {
-  const parsed = JSON.parse(fs.readFileSync(snapshotPath, "utf8")) as Partial<Snapshot>;
+  let raw: string;
+  try {
+    raw = fs.readFileSync(snapshotPath, "utf8");
+  } catch (err) {
+    throw actionableFsError(err, "无法读取 project.json");
+  }
+  let parsed: Partial<Snapshot>;
+  try {
+    parsed = JSON.parse(raw) as Partial<Snapshot>;
+  } catch {
+    throw new Error("project.json 不是有效 JSON，备份可能已损坏。");
+  }
   if (!parsed || typeof parsed !== "object") throw new Error("project.json 格式无效");
   if (!parsed.project || typeof parsed.project !== "object" || Array.isArray(parsed.project)) {
     throw new Error("project.json 缺少项目信息");
@@ -254,29 +288,59 @@ export function createProjectBackup(input: {
 }): { backupPath: string; manifest: BackupManifest } {
   const project = getProjectById(input.projectId);
   if (!project) throw new Error("项目不存在");
-  if (fs.existsSync(input.targetDir) && !fs.statSync(input.targetDir).isDirectory()) {
-    throw new Error(`备份路径不是目录: ${input.targetDir}`);
+  const targetDir = input.targetDir.trim();
+  if (!targetDir) throw new Error("请选择备份输出目录。");
+  const targetExisted = fs.existsSync(targetDir);
+  if (targetExisted) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(targetDir);
+    } catch (err) {
+      throw actionableFsError(err, "无法检查备份目录");
+    }
+    if (!stat.isDirectory()) {
+      throw new Error("备份目录不可用：目标路径是一个文件，请选择一个文件夹。");
+    }
   }
-  fs.mkdirSync(input.targetDir, { recursive: true });
+  try {
+    fs.mkdirSync(targetDir, { recursive: true });
+  } catch (err) {
+    throw actionableFsError(err, "无法创建备份目录");
+  }
 
   const backupName = `MUXI-backup-${safeName(project.name)}-${timestamp()}-${uniqueSuffix()}`;
-  const backupPath = path.join(input.targetDir, backupName);
+  const backupPath = path.join(targetDir, backupName);
   const includeMedia = !!input.includeMedia;
   const snapshot = collectSnapshot(input.projectId);
 
-  fs.mkdirSync(backupPath, { recursive: false });
+  let backupCreated = false;
   try {
+    try {
+      fs.mkdirSync(backupPath, { recursive: false });
+      backupCreated = true;
+    } catch (err) {
+      throw actionableFsError(err, "无法创建备份文件夹");
+    }
+
     if (includeMedia) {
       const mediaDir = path.join(backupPath, "media");
       const evidenceDir = path.join(mediaDir, "evidence");
-      fs.mkdirSync(evidenceDir, { recursive: true });
+      try {
+        fs.mkdirSync(evidenceDir, { recursive: true });
+      } catch (err) {
+        throw actionableFsError(err, "无法创建备份媒体目录");
+      }
 
       for (const asset of snapshot.assets) {
         asset.backup_media = null;
         const sourcePath = String(asset.source_path);
         if (!fs.existsSync(sourcePath) || !fs.statSync(sourcePath).isFile()) continue;
         const relative = path.join("media", `${String(asset.id)}${mediaExtension(sourcePath)}`);
-        fs.copyFileSync(sourcePath, path.join(backupPath, relative));
+        try {
+          fs.copyFileSync(sourcePath, path.join(backupPath, relative));
+        } catch (err) {
+          throw actionableFsError(err, "复制素材到备份失败");
+        }
         asset.backup_media = relative.replace(/\\/g, "/");
       }
 
@@ -285,7 +349,11 @@ export function createProjectBackup(input: {
         const framePath = item.frame_path ? String(item.frame_path) : "";
         if (!framePath || !fs.existsSync(framePath) || !fs.statSync(framePath).isFile()) continue;
         const relative = path.join("media", "evidence", `${String(item.id)}${mediaExtension(framePath)}`);
-        fs.copyFileSync(framePath, path.join(backupPath, relative));
+        try {
+          fs.copyFileSync(framePath, path.join(backupPath, relative));
+        } catch (err) {
+          throw actionableFsError(err, "复制证据关键帧到备份失败");
+        }
         item.backup_frame = relative.replace(/\\/g, "/");
       }
     } else {
@@ -294,7 +362,11 @@ export function createProjectBackup(input: {
     }
 
     const snapshotPath = path.join(backupPath, "project.json");
-    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2), "utf8");
+    try {
+      fs.writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2), "utf8");
+    } catch (err) {
+      throw actionableFsError(err, "写入备份快照失败");
+    }
 
     const manifest: BackupManifest = {
       formatVersion: FORMAT_VERSION,
@@ -304,30 +376,67 @@ export function createProjectBackup(input: {
       projectName: project.name,
       includeMedia,
       counts: snapshotCounts(snapshot),
-      snapshotSha256: sha256File(snapshotPath),
+      snapshotSha256: hashSnapshot(snapshotPath),
     };
-    fs.writeFileSync(path.join(backupPath, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+    try {
+      fs.writeFileSync(path.join(backupPath, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+    } catch (err) {
+      throw actionableFsError(err, "写入备份清单失败");
+    }
     return { backupPath, manifest };
   } catch (err) {
-    try { fs.rmSync(backupPath, { recursive: true, force: true }); } catch { /* keep original error */ }
+    if (backupCreated) {
+      try { fs.rmSync(backupPath, { recursive: true, force: true }); } catch { /* keep original error */ }
+    }
+    if (!targetExisted && fs.existsSync(targetDir)) {
+      try { fs.rmdirSync(targetDir); } catch { /* keep original error */ }
+    }
     throw err;
   }
 }
 
 export function previewProjectBackup(backupPath: string): BackupPreview {
+  if (!fs.existsSync(backupPath)) {
+    throw new Error("备份目录不存在，请重新选择包含 manifest.json 的备份文件夹。");
+  }
+  let backupStat: fs.Stats;
+  try {
+    backupStat = fs.statSync(backupPath);
+  } catch (err) {
+    throw actionableFsError(err, "无法检查备份目录");
+  }
+  if (!backupStat.isDirectory()) {
+    throw new Error("备份路径不是文件夹，请选择备份文件夹。");
+  }
+
   const manifestPath = path.join(backupPath, "manifest.json");
   const snapshotPath = path.join(backupPath, "project.json");
   if (!fs.existsSync(manifestPath) || !fs.existsSync(snapshotPath)) {
     throw new Error("备份目录缺少 manifest.json 或 project.json");
   }
 
+  let manifestRaw: string;
+  try {
+    manifestRaw = fs.readFileSync(manifestPath, "utf8");
+  } catch (err) {
+    throw actionableFsError(err, "无法读取 manifest.json");
+  }
   let parsedManifest: unknown;
   try {
-    parsedManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    parsedManifest = JSON.parse(manifestRaw);
   } catch {
-    throw new Error("manifest.json 不是有效 JSON");
+    throw new Error("manifest.json 不是有效 JSON，备份可能已损坏。");
   }
-  const manifest = manifestSchema.parse(parsedManifest);
+  let manifest: BackupManifest;
+  try {
+    manifest = manifestSchema.parse(parsedManifest);
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      const field = err.issues[0]?.path.join(".");
+      throw new Error(field ? `备份清单格式无效：${field} 不正确。` : "备份清单格式无效，备份可能已损坏。");
+    }
+    throw err;
+  }
   if (manifest.formatVersion !== FORMAT_VERSION) {
     throw new Error(`不支持的备份格式版本: ${manifest.formatVersion}`);
   }
@@ -344,7 +453,7 @@ export function previewProjectBackup(backupPath: string): BackupPreview {
       warnings.push(`manifest 计数与快照不一致: ${key}`);
     }
   }
-  if (manifest.snapshotSha256 !== sha256File(snapshotPath)) {
+  if (manifest.snapshotSha256 !== hashSnapshot(snapshotPath)) {
     warnings.push("快照哈希不匹配，备份可能已损坏");
   }
 
@@ -354,7 +463,13 @@ export function previewProjectBackup(backupPath: string): BackupPreview {
     warnings.push("manifest 声明包含媒体，但 media 目录不存在");
   }
 
-  const totalBytes = directoryBytes(mediaDir) + fs.statSync(snapshotPath).size;
+  let snapshotBytes: number;
+  try {
+    snapshotBytes = fs.statSync(snapshotPath).size;
+  } catch (err) {
+    throw actionableFsError(err, "无法读取备份快照大小");
+  }
+  const totalBytes = directoryBytes(mediaDir) + snapshotBytes;
   return {
     valid: warnings.length === 0,
     manifest,
@@ -373,15 +488,37 @@ export function restoreProjectBackup(input: {
   const db = getDatabase();
   const preview = previewProjectBackup(input.backupPath);
   if (!preview.valid) throw new Error(preview.warning || "备份校验失败");
-  if (fs.existsSync(input.targetDir) && !fs.statSync(input.targetDir).isDirectory()) {
-    throw new Error(`恢复目标不是目录: ${input.targetDir}`);
+  const targetDir = input.targetDir.trim();
+  if (!targetDir) throw new Error("请选择恢复目标目录。");
+  const targetExisted = fs.existsSync(targetDir);
+  if (targetExisted) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(targetDir);
+    } catch (err) {
+      throw actionableFsError(err, "无法检查恢复目标目录");
+    }
+    if (!stat.isDirectory()) {
+      throw new Error("恢复目标不可用：目标路径是一个文件，请选择一个文件夹。");
+    }
   }
-  fs.mkdirSync(input.targetDir, { recursive: true });
+  try {
+    fs.mkdirSync(targetDir, { recursive: true });
+  } catch (err) {
+    throw actionableFsError(err, "无法创建恢复目标目录");
+  }
 
   const snapshot = parseSnapshot(path.join(input.backupPath, "project.json"));
   const projectName = String(snapshot.project.name || preview.projectName);
-  const rootPath = path.join(input.targetDir, `${safeName(projectName)}-restored-${timestamp()}-${uniqueSuffix()}`);
-  fs.mkdirSync(rootPath, { recursive: false });
+  const rootPath = path.join(targetDir, `${safeName(projectName)}-restored-${timestamp()}-${uniqueSuffix()}`);
+  try {
+    fs.mkdirSync(rootPath, { recursive: false });
+  } catch (err) {
+    if (!targetExisted && fs.existsSync(targetDir)) {
+      try { fs.rmdirSync(targetDir); } catch { /* keep original error */ }
+    }
+    throw actionableFsError(err, "无法创建恢复项目目录");
+  }
 
   const newId = () => randomUUID();
   const projectId = newId();
@@ -405,7 +542,17 @@ export function restoreProjectBackup(input: {
 
   const restoreMediaDir = path.join(rootPath, "media");
   const restoreEvidenceDir = path.join(rootPath, "evidence");
-  if (preview.hasMedia) fs.mkdirSync(restoreMediaDir, { recursive: true });
+  if (preview.hasMedia) {
+    try {
+      fs.mkdirSync(restoreMediaDir, { recursive: true });
+    } catch (err) {
+      try { fs.rmSync(rootPath, { recursive: true, force: true }); } catch { /* keep original error */ }
+      if (!targetExisted && fs.existsSync(targetDir)) {
+        try { fs.rmdirSync(targetDir); } catch { /* keep original error */ }
+      }
+      throw actionableFsError(err, "无法创建恢复媒体目录");
+    }
+  }
 
   function insertRow(table: string, row: Record<string, unknown>, overrides: Record<string, unknown> = {}): void {
     const allowedColumns = TABLE_COLUMNS[table];
@@ -438,13 +585,23 @@ export function restoreProjectBackup(input: {
       const backupMedia = asset.backup_media ? String(asset.backup_media) : "";
       if (backupMedia) {
         const source = resolveInside(input.backupPath, backupMedia);
-        if (!fs.existsSync(source)) throw new Error(`备份媒体文件缺失: ${backupMedia}`);
+        if (!fs.existsSync(source)) {
+          throw new Error(`备份不完整：媒体文件缺失（${backupMedia}），请重新创建包含媒体的备份。`);
+        }
         const extension = mediaExtension(source);
         const destination = path.join(restoreMediaDir, `${newAssetId}${extension}`);
-        fs.copyFileSync(source, destination);
+        try {
+          fs.copyFileSync(source, destination);
+        } catch (err) {
+          throw actionableFsError(err, `复制备份媒体失败（${backupMedia}）`);
+        }
         sourcePath = destination;
         availability = "available";
-        size = fs.statSync(destination).size;
+        try {
+          size = fs.statSync(destination).size;
+        } catch (err) {
+          throw actionableFsError(err, `读取恢复媒体大小失败（${backupMedia}）`);
+        }
       } else if (!fs.existsSync(sourcePath)) {
         availability = "missing";
       }
@@ -471,10 +628,22 @@ export function restoreProjectBackup(input: {
       let framePath: string | null = null;
       if (backupFrame) {
         const source = resolveInside(input.backupPath, backupFrame);
-        if (!fs.existsSync(source)) throw new Error(`备份证据帧缺失: ${backupFrame}`);
-        if (!fs.existsSync(restoreEvidenceDir)) fs.mkdirSync(restoreEvidenceDir, { recursive: true });
+        if (!fs.existsSync(source)) {
+          throw new Error(`备份不完整：证据帧缺失（${backupFrame}），请重新创建包含媒体的备份。`);
+        }
+        if (!fs.existsSync(restoreEvidenceDir)) {
+          try {
+            fs.mkdirSync(restoreEvidenceDir, { recursive: true });
+          } catch (err) {
+            throw actionableFsError(err, "无法创建恢复证据目录");
+          }
+        }
         framePath = path.join(restoreEvidenceDir, `${newEvidenceId}${mediaExtension(source)}`);
-        fs.copyFileSync(source, framePath);
+        try {
+          fs.copyFileSync(source, framePath);
+        } catch (err) {
+          throw actionableFsError(err, `复制备份证据帧失败（${backupFrame}）`);
+        }
       }
       insertRow("evidence", item, {
         id: newEvidenceId,
@@ -587,6 +756,9 @@ export function restoreProjectBackup(input: {
   } catch (err) {
     db.exec("ROLLBACK");
     try { fs.rmSync(rootPath, { recursive: true, force: true }); } catch { /* keep original error */ }
+    if (!targetExisted && fs.existsSync(targetDir)) {
+      try { fs.rmdirSync(targetDir); } catch { /* keep original error */ }
+    }
     throw err;
   }
 
