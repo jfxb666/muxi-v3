@@ -239,7 +239,7 @@ export function AppShell() {
               <span>导出 {overview.export_count}</span>
             </>
           )}
-          <span className="ml-auto">MUXI v0.1.1 · Local-first</span>
+          <span className="ml-auto">MUXI v0.1.2 · Local-first</span>
         </footer>
       </div>
 
