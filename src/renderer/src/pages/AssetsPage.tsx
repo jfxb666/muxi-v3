@@ -702,7 +702,7 @@ export function AssetsPage() {
       </div>
 
       {selectedIds.size > 0 && (
-        <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl"
+        <div data-testid="asset-bulk-bar" className="fixed bottom-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl"
           style={{ background: "rgba(22,20,53,0.96)", border: "1px solid rgba(163,91,255,0.4)", boxShadow: "0 18px 40px rgba(0,0,0,0.42)" }}>
           <span className="text-[11px]">已选择 {selectedIds.size} 个素材 · 操作仅作用于选中素材</span>
           <button className="mui-btn !px-2.5 !py-1 !text-[10.5px]" onClick={() => setSelectedIds(new Set())}>清除</button>

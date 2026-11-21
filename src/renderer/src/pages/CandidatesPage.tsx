@@ -722,7 +722,8 @@ export function CandidatesPage() {
       </div>
 
       {busy && (
-        <div className="fixed bottom-10 right-5 z-30 flex items-center gap-2 px-3 py-2 rounded-lg"
+        // B-10：批量审核进行中的浮动提示固定在左下角，避免与小幕 FAB（右下角）重叠遮挡。
+        <div className="fixed bottom-10 left-5 z-30 flex items-center gap-2 px-3 py-2 rounded-lg"
           style={{ background: "rgba(22,20,53,0.96)", border: "1px solid rgba(163,91,255,0.4)" }}>
           <Loader2 size={13} className="animate-spin" style={{ color: "var(--color-primary)" }} />
           <span className="text-[10.5px]">正在处理批量审核…</span>
