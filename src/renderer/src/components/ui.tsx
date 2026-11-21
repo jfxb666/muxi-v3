@@ -601,3 +601,65 @@ export function Dialog({
     document.body,
   );
 }
+
+// B-05：危险操作确认对话框（与 Dialog 相同的焦点管理：ESC 取消、焦点返回）。
+// - 默认焦点在「取消」，破坏性按钮使用明确动词，不用模糊的「确定」；
+// - busy 期间禁用两个按钮，防止异步操作被重复触发；
+// - 文案必须说明影响对象与是否可恢复，由调用方提供。
+export function ConfirmDialog({
+  open,
+  onCancel,
+  onConfirm,
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = "取消",
+  busy = false,
+  busyLabel = "处理中…",
+  width = 480,
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+  title: string;
+  description: ReactNode;
+  confirmLabel: string;
+  cancelLabel?: string;
+  busy?: boolean;
+  busyLabel?: string;
+  width?: number | string;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    // 晚于 Dialog 的面板聚焦执行，保证默认焦点落在「取消」上。
+    const timer = window.setTimeout(() => cancelRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  return (
+    <Dialog open={open} onClose={onCancel} title={title} width={width}>
+      <div className="space-y-4">
+        <div className="text-[12px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>{description}</div>
+        <div className="flex justify-end gap-2">
+          <button
+            ref={cancelRef}
+            data-testid="confirm-cancel"
+            className="mui-btn mui-btn-ghost"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            {cancelLabel}
+          </button>
+          <button
+            data-testid="confirm-accept"
+            className="mui-btn mui-btn-danger"
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy ? busyLabel : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

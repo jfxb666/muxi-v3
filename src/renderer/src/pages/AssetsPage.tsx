@@ -7,7 +7,7 @@ import {
 import { StatusBadge } from "../components/StatusBadge";
 import { VideoPreviewModal } from "../components/VideoPreviewModal";
 import {
-  Chip, EmptyState, ErrorBanner, InlineNote, NoticeBanner, PageHeader, Panel,
+  Chip, ConfirmDialog, EmptyState, ErrorBanner, InlineNote, NoticeBanner, PageHeader, Panel,
   PanelHead, ProgressBar, Segmented, compareFileNames, formatBytes, fileNameOf, cx, shortTimecode,
 } from "../components/ui";
 
@@ -192,10 +192,41 @@ export function AssetsPage() {
     void load();
   };
 
-  const handleRemove = async (assetId: string, name: string) => {
-    if (!window.confirm(`确定从项目中移除素材 "${name}" 吗？源文件不会被删除。`)) return;
+  // B-05：移除素材（单个/批量）改为共享 ConfirmDialog 确认（原 window.confirm）。取消无副作用。
+  const [confirm, setConfirm] = useState<
+    { kind: "remove-asset"; assetId: string; name: string }
+    | { kind: "remove-selected" }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const closeConfirm = () => {
+    if (confirmBusy) return;
+    setConfirm(null);
+  };
+
+  const handleRemove = (assetId: string, name: string) => {
+    setError(null);
+    setConfirm({ kind: "remove-asset", assetId, name });
+    setConfirmBusy(false);
+  };
+
+  const handleRemoveSelected = () => {
+    if (selectedIds.size === 0) return;
+    setError(null);
+    setConfirm({ kind: "remove-selected" });
+    setConfirmBusy(false);
+  };
+
+  const confirmRemoveAsset = async (assetId: string) => {
+    if (confirmBusy) return;
+    setConfirmBusy(true);
     const result = (await window.muxi.assets.remove({ assetId })) as IpcResult;
-    if (!result.ok) setError(result.error || "移除失败");
+    setConfirmBusy(false);
+    setConfirm(null);
+    if (!result.ok) {
+      setError(result.error || "移除失败");
+    }
     setSelectedIds((current) => {
       const next = new Set(current);
       next.delete(assetId);
@@ -204,10 +235,14 @@ export function AssetsPage() {
     void load();
   };
 
-  const handleRemoveSelected = async () => {
+  const confirmRemoveSelected = async () => {
+    if (!confirm || confirm.kind !== "remove-selected" || confirmBusy) return;
     const ids = [...selectedIds];
-    if (ids.length === 0) return;
-    if (!window.confirm(`确定移除选中的 ${ids.length} 个素材引用吗？源文件不会被删除。`)) return;
+    if (ids.length === 0) {
+      setConfirm(null);
+      return;
+    }
+    setConfirmBusy(true);
     for (const id of ids) {
       const result = (await window.muxi.assets.remove({ assetId: id })) as IpcResult;
       if (!result.ok) {
@@ -215,6 +250,8 @@ export function AssetsPage() {
         break;
       }
     }
+    setConfirmBusy(false);
+    setConfirm(null);
     setSelectedIds(new Set());
     void load();
   };
@@ -540,7 +577,7 @@ export function AssetsPage() {
                               <RefreshCw size={13} />
                             </button>
                             <button className="mui-icon-btn !w-7 !h-7" style={{ color: "var(--color-error)" }}
-                              onClick={(event) => { event.stopPropagation(); void handleRemove(asset.id, fileNameOf(asset.source_path)); }} title="移除引用">
+                              onClick={(event) => { event.stopPropagation(); handleRemove(asset.id, fileNameOf(asset.source_path)); }} title="移除引用" data-testid="asset-remove">
                               <Trash2 size={13} />
                             </button>
                           </div>
@@ -614,7 +651,7 @@ export function AssetsPage() {
                   <RefreshCw size={12} /> 重检
                 </button>
                 <button className="mui-btn mui-btn-danger !px-2.5 !py-1.5" title="移除引用" aria-label="移除引用"
-                  onClick={() => handleRemove(selected.id, fileNameOf(selected.source_path))}>
+                  onClick={() => handleRemove(selected.id, fileNameOf(selected.source_path))} data-testid="asset-remove">
                   <Trash2 size={12} />
                 </button>
               </div>
@@ -634,13 +671,49 @@ export function AssetsPage() {
           style={{ background: "rgba(22,20,53,0.96)", border: "1px solid rgba(163,91,255,0.4)", boxShadow: "0 18px 40px rgba(0,0,0,0.42)" }}>
           <span className="text-[11px]">已选择 {selectedIds.size} 个素材 · 操作仅作用于选中素材</span>
           <button className="mui-btn !px-2.5 !py-1 !text-[10.5px]" onClick={() => setSelectedIds(new Set())}>清除</button>
-          <button className="mui-btn mui-btn-danger !px-2.5 !py-1 !text-[10.5px]" onClick={handleRemoveSelected}>
+          <button className="mui-btn mui-btn-danger !px-2.5 !py-1 !text-[10.5px]" onClick={handleRemoveSelected} data-testid="asset-remove-selected">
             <Trash2 size={12} /> 移除引用
           </button>
           <button className="mui-btn mui-btn-primary !px-3 !py-1 !text-[10.5px]" onClick={sendSelectionToAnalysis}>
             <Sparkles size={12} /> 开始识别
           </button>
         </div>
+      )}
+
+      {confirm?.kind === "remove-asset" && (
+        <ConfirmDialog
+          open
+          onCancel={closeConfirm}
+          onConfirm={() => void confirmRemoveAsset(confirm.assetId)}
+          busy={confirmBusy}
+          title="移除素材引用"
+          confirmLabel="移除素材"
+          busyLabel="移除中…"
+          description={(
+            <>
+              确定从项目中移除素材「{confirm.name}」吗？素材引用及其识别记录将被删除，源文件不会被删除。
+              该操作无法撤销。
+            </>
+          )}
+        />
+      )}
+
+      {confirm?.kind === "remove-selected" && (
+        <ConfirmDialog
+          open
+          onCancel={closeConfirm}
+          onConfirm={() => void confirmRemoveSelected()}
+          busy={confirmBusy}
+          title="批量移除素材引用"
+          confirmLabel="移除选中的素材"
+          busyLabel="移除中…"
+          description={(
+            <>
+              确定移除选中的 {selectedIds.size} 个素材引用吗？这些素材的识别记录将被一并删除，源文件不会被删除。
+              操作仅作用于当前选中的素材。该操作无法撤销。
+            </>
+          )}
+        />
       )}
 
       {previewAsset && (

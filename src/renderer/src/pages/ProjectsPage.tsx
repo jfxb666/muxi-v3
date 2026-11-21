@@ -8,7 +8,7 @@ import { OnboardingWizard } from "../components/OnboardingWizard";
 import { FirstRunGuide } from "../components/FirstRunGuide";
 import { assistantMessage, nextStepAction, productionStages } from "../lib/next-step";
 import {
-  Chip, Dialog, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar, Skeleton,
+  Chip, ConfirmDialog, Dialog, EmptyState, ErrorBanner, Field, PageHeader, Panel, ProgressBar, Skeleton,
   StatCard, formatBytes, cx, fileNameOf,
 } from "../components/ui";
 
@@ -216,11 +216,34 @@ export function ProjectsPage() {
     if (created?.id) navigate(`/project/${created.id}/assets`);
   };
 
-  const handleDelete = async (projectId: string, projectName: string) => {
-    if (!window.confirm(`确定删除项目 "${projectName}" 吗？项目下的素材引用和片段将一并删除（不会删除源文件）。`)) return;
-    const result = (await window.muxi.projects.delete({ projectId })) as IpcResult;
+  // B-05：删除项目改为共享 ConfirmDialog 确认（原 window.confirm）。取消无副作用。
+  const [confirm, setConfirm] = useState<{ kind: "delete-project"; id: string; name: string } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const requestDeleteProject = (projectId: string, projectName: string) => {
+    setError(null);
+    setNotice(null);
+    setConfirm({ kind: "delete-project", id: projectId, name: projectName });
+    setConfirmBusy(false);
+  };
+
+  const closeConfirm = () => {
+    if (confirmBusy) return;
+    setConfirm(null);
+  };
+
+  const confirmDeleteProject = async () => {
+    if (!confirm || confirm.kind !== "delete-project" || confirmBusy) return;
+    setConfirmBusy(true);
+    const result = (await window.muxi.projects.delete({ projectId: confirm.id })) as IpcResult;
+    setConfirmBusy(false);
+    setConfirm(null);
     if (result.ok) void load();
     else setError(result.error || "删除失败");
+  };
+
+  const handleDelete = (projectId: string, projectName: string) => {
+    requestDeleteProject(projectId, projectName);
   };
 
   const openRename = (project: Project) => {
@@ -668,10 +691,11 @@ export function ProjectsPage() {
                           </button>
                           <button
                             className="mui-icon-btn !w-7 !h-7 flex-shrink-0"
+                            data-testid="project-delete"
                             title="删除项目"
                             onClick={(event) => {
                               event.stopPropagation();
-                              void handleDelete(project.id, project.name);
+                              handleDelete(project.id, project.name);
                             }}
                           >
                             <Trash2 size={13} style={{ color: "var(--color-error)" }} />
@@ -863,6 +887,24 @@ export function ProjectsPage() {
           </div>
         </div>
       )}
+      {confirm?.kind === "delete-project" && (
+        <ConfirmDialog
+          open
+          onCancel={closeConfirm}
+          onConfirm={() => void confirmDeleteProject()}
+          busy={confirmBusy}
+          title="删除项目"
+          confirmLabel="删除项目"
+          busyLabel="删除中…"
+          description={(
+            <>
+              确定删除项目「{confirm.name}」吗？项目下的素材引用和片段将一并删除（不会删除源文件）。
+              该操作无法撤销。
+            </>
+          )}
+        />
+      )}
+
       {renaming && (
         <Dialog
           open
