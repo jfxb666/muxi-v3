@@ -24,6 +24,7 @@ const installerName = `MUXI-Setup-${version}.exe`;
 const installerPath = path.join(outputDir, installerName);
 const blockmapPath = `${installerPath}.blockmap`;
 const latestPath = path.join(outputDir, "latest.yml");
+const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const notesPath = notesArg
   ? path.resolve(root, notesArg)
   : path.join(root, "docs", `release-notes-${tag}.md`);
@@ -55,13 +56,13 @@ function assertArtifacts() {
 }
 
 if (!skipDist) {
-  run("npm", ["run", "dist"]);
+  run(npmCommand, ["run", "dist"]);
 }
 assertArtifacts();
 
 if (!skipSmoke) {
-  run("npm", ["run", "release:smoke"]);
-  run("npm", ["run", "release:install-smoke", "--", installerPath]);
+  run(npmCommand, ["run", "release:smoke"]);
+  run(npmCommand, ["run", "release:install-smoke", "--", installerPath]);
 }
 
 const digest = sha256(installerPath);

@@ -18,6 +18,7 @@ const defaultInstaller = (() => {
 })();
 if (!installerArgument && !defaultInstaller) throw new Error("out 目录中没有找到 MUXI-Setup-*.exe，请先运行 npm run dist");
 const installerPath = path.resolve(installerArgument || defaultInstaller);
+const expectedSchemaVersion = 11;
 const tempBase = path.resolve(os.tmpdir());
 const tempRoot = fs.mkdtempSync(path.join(tempBase, "muxi-install-smoke-"));
 const installDir = path.join(tempRoot, "app");
@@ -93,7 +94,7 @@ try {
     if (fs.existsSync(dbPath)) {
       try {
         const current = readSchema(dbPath);
-        if (current.schemaVersion >= 10) {
+        if (current.schemaVersion >= expectedSchemaVersion) {
           schema = current;
           break;
         }

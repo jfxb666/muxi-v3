@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const requireSignature = process.argv.includes("--require-signature");
+const expectedSchemaVersion = 11;
 const exeArgument = process.argv.slice(2).find((arg) => arg.toLowerCase().endsWith(".exe"));
 const exePath = path.resolve(exeArgument || path.join(root, "out", "win-unpacked", "MUXI.exe"));
 
@@ -95,7 +96,7 @@ try {
     if (fs.existsSync(dbPath)) {
       try {
         const current = readSchema();
-        if (current.schemaVersion >= 10) {
+        if (current.schemaVersion >= expectedSchemaVersion) {
           schema = current;
           break;
         }
@@ -111,7 +112,7 @@ try {
 
   const signature = signatureStatus(exePath);
   result = {
-    ok: integrity === "ok" && migrationCount === 10 && schemaVersion === 10 && whisperBundled && child.exitCode === null,
+    ok: integrity === "ok" && migrationCount === expectedSchemaVersion && schemaVersion === expectedSchemaVersion && whisperBundled && child.exitCode === null,
     exePath,
     userData,
     dbPath,
