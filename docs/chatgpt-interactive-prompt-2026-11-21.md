@@ -3,11 +3,24 @@
 > **用途：** 把本文件全文交给**浏览器版 ChatGPT**（已连接 GitHub 仓库）。它负责判断方向、提问和写任务卡；本地 Codex 负责改代码、跑测试和打包。
 > **仓库：** https://github.com/jfxb666/muxi-v3
 > **开发分支：** `feature/muxi-commercial-upgrade-2026-11-21`
-> **代码快照：** `834a005de61fdd0ba7bb0ea3f10877550913ff3a`（2026-11-21）。项目目录修复入口、重新扫描与素材保留批次已提交；本文件为对应交互式提示词。
+> **已验证代码快照：** `fea33c7129b10069bcc0aedc47cf2e1c67319473`（2026-11-21，最近一次真实跑过测试的代码提交）。项目目录修复、重新扫描、素材保留均已提交并推送。
+> **提交核对：** 本文档提交后，`git rev-parse HEAD` 必须等于 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21`。两者相等即无未推送提交；不要用本文件里的 SHA 代替这条核对。
 > **主计划：** `docs/commercial-upgrade-plan-2026-11-21.md`
 > **阶段 1 报告：** `docs/commercial-upgrade-phase1-integrity-2026-11-21.md`
 
 **这是交互式提示词，不是一次性报告。** 浏览器 ChatGPT 读完本文件后，应先给状态卡，再只问一个最关键的待决策问题；得到回答后，一次只发一张可独立验收的任务卡。不要一次倾倒全部阶段，不要把计划说成已完成。
+
+## 交互方式（打开本文件后先做这一步）
+
+把第 10 节的开场消息整段复制给浏览器 ChatGPT，然后按下面的循环推进：
+
+1. **ChatGPT 先给状态卡**：只陈述本文件里可核对的事实，不凭印象猜代码。
+2. **ChatGPT 只问一个问题**：给出 2–3 个选项并标注推荐项；用户回复“按推荐”即可继续。
+3. **ChatGPT 只发一张任务卡**：本地 Codex 执行后，把命令、退出码、测试数量和截图路径贴回去。
+4. **ChatGPT 先验证据再下结论**：证据不足就写“未验证”，不得口头通过。
+5. 每完成 3–5 张任务卡，做一次阶段复盘，更新本文件并提交。
+
+> 判断标准只有一条：本文件写的“通过”必须能在仓库里找到对应提交、命令输出或截图；否则就是计划，不是完成。
 
 ---
 
@@ -29,14 +42,26 @@ git rev-parse origin/feature/muxi-commercial-upgrade-2026-11-21
 git status --ignored --short
 ```
 
-截至代码提交 `834a005de61fdd0ba7bb0ea3f10877550913ff3a` 的真实结果：
+截至代码提交 `fea33c7129b10069bcc0aedc47cf2e1c67319473` 的真实结果（2026-11-21 复核）：
 
-- 本轮代码、测试与截图已提交为 `834a005de61fdd0ba7bb0ea3f10877550913ff3a`；本文档更新随后单独提交并推送。
-- 如果你看到 `M src/...` 或 `M tests/...`，先核对 HEAD 是否早于 `834a005de61fdd0ba7bb0ea3f10877550913ff3a`；不要用旧页面判断当前工作区。
-- `git status --ignored --short` 只列出 `dist/`、`node_modules/`、`out/`、`test-results/`、`resources/whisper/bin/` 等构建产物或本地资源。
+- `git status --porcelain=v1 --untracked-files=all` 输出为空：没有已修改、已暂存或未跟踪的源码文件。
+- 复核时 `git rev-parse HEAD` = `fea33c7129b10069bcc0aedc47cf2e1c67319473`；提交本文档后 HEAD 会前进一个纯文档提交，`git status` 仍应为空。
+- 复核时 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21` 返回同一个 SHA；提交本文档后，本地与远程仍应相等。
+- 如果你看到 `M src/...` 或 `M tests/...`，先核对 HEAD 是否早于 `fea33c7`；不要用旧页面判断当前工作区。
+- `git status --ignored --short` 只列出 `dist/`、`out/`、`node_modules/`、`test-results/`、`resources/whisper/bin/` 等构建产物或本地资源。
 - 没有 stash、没有 assume-unchanged / skip-worktree 隐藏改动。
 
-**当前状态：** 阶段 1 已提交四批修复：`bc559ba`（QA/批准/导出/备份）、`ef66a73`（扫描/素材/恢复/识别失败）、`a55e2c3`（组合审核门禁、目录状态、扫描取消/重试、模型就绪、证据口径、真实导出进度）、`834a005`（项目目录修复入口、重新扫描、素材保留）。`834a005` 的最终验证为 `typecheck` 通过、`34` 个测试文件 / `172` 个测试通过、`build` 通过、`18/18` E2E 通过。仍不能据此宣称阶段 1 完成或安装包已验证。
+可直接复制的核对命令与期望输出：
+
+```powershell
+cd "E:\chatgpt workspace\MUXI\muxi-v3"
+git status --porcelain=v1 --untracked-files=all   # 期望：无输出
+git rev-parse HEAD                                # 记录当前 SHA；它可能因文档提交而前进
+git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
+# 期望：与上一行 git rev-parse HEAD 输出完全一致
+```
+
+**当前状态：** 阶段 1 已提交四批修复：`bc559ba`（QA/批准/导出/备份）、`ef66a73`（扫描/素材/恢复/识别失败）、`a55e2c3`（组合审核门禁、目录状态、扫描取消/重试、模型就绪、证据口径、真实导出进度）、`834a005`（项目目录修复入口、重新扫描、素材保留）；另有两批文档提交 `b5fc355`、`fea33c7`。当前工作区干净；提交本文档后，本地与远程应保持同一 SHA。代码验证在 `834a005` 上执行：`typecheck` 通过、`34` 个测试文件 / `172` 个测试通过、`build` 通过、`18/18` E2E 通过。仍不能据此宣称阶段 1 完成或安装包已验证。
 
 **父目录不是本项目。** `E:\chatgpt workspace\MUXI` 是另一个空 Git 仓库（`No commits yet on master`），里面有参考包、旧审查材料和多个独立 checkout。它显示 `?? docs/`、`?? muxi-v3/` 等内容，不代表 `muxi-v3` 有未提交源码。不要把父目录内容提交进 `muxi-v3`。
 
@@ -46,7 +71,7 @@ git status --ignored --short
 | --- | --- | --- |
 | `?? muxi-v3/`、`?? docs/`，且分支是 `master` 且无提交 | 看的是父目录空仓库 | 切换到 `muxi-v3` 仓库与功能分支 |
 | `?? dist/`、`?? out/`、`?? node_modules/` | 构建产物，已被 `.gitignore` 忽略 | 不需要提交 |
-| `M src/...`、`M tests/...` 且位于 `muxi-v3` | 可能是真实未提交改动，也可能看的是旧快照 | 先跑 `git rev-parse HEAD`，确认不早于 `834a005de61fdd0ba7bb0ea3f10877550913ff3a`，再审查 diff |
+| `M src/...`、`M tests/...` 且位于 `muxi-v3` | 可能是真实未提交改动，也可能看的是旧快照 | 先跑 `git rev-parse HEAD`，确认不早于 `fea33c7`，再审查 diff |
 
 ---
 
@@ -72,9 +97,9 @@ git status --ignored --short
 | 项目 | 当前值 |
 | --- | --- |
 | 分支 | `feature/muxi-commercial-upgrade-2026-11-21` |
-| 代码快照 | `834a005de61fdd0ba7bb0ea3f10877550913ff3a`（`feat: add project root repair and rescan flow`） |
-| 工作区 | 代码批次已提交；仅本文档更新待提交 |
-| 与远程 | 代码提交已推送；文档提交随后推送至 `origin/feature/muxi-commercial-upgrade-2026-11-21` |
+| 已验证代码快照 | `fea33c7129b10069bcc0aedc47cf2e1c67319473`（最近一次真实跑过测试的代码提交；本文档提交在其后） |
+| 工作区 | 干净：无已修改、已暂存或未跟踪源码 |
+| 与远程 | 提交本文档后，`git rev-parse HEAD` 应等于 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21` |
 | 基线 | `b5f3280`（WIP + 安全整改集成） |
 | 当前版本 | `0.1.1` |
 
@@ -94,8 +119,10 @@ git status --ignored --short
 | `ef66a73` | 扫描/素材重检/重启恢复、QA 驳回、识别失败持久化 |
 | `a55e2c352079818d31df7a74a4dac3731ea4ce88` | 组合审核门禁、项目目录状态、扫描取消/重试、Provider 角色就绪、证据口径、真实导出进度 |
 | `834a005de61fdd0ba7bb0ea3f10877550913ff3a` | 项目目录重新选择、失效目录修复、保留历史素材并要求重新扫描 |
+| `b5fc355` | 阶段 1 交接文档改为当前轮次可执行的交互式提示词 |
+| `fea33c7129b10069bcc0aedc47cf2e1c67319473` | 更新交互式提示词的项目目录修复说明；工作区复核为干净 |
 
-### 真实测试结果（在 `834a005de61fdd0ba7bb0ea3f10877550913ff3a` 上执行）
+### 真实测试结果（在 `834a005` 上执行；其后 `b5fc355`、`fea33c7` 仅改文档，代码树未变）
 
 | 命令 | 结果 |
 | --- | --- |
@@ -117,7 +144,7 @@ SHA-256: FE49392AC3FCC4CFF5061FB647BC44A013F0F5DE2DAF32D46BA03B03B9755A6F
 
 **未执行，不得写成通过：** `release:smoke`、`release:ui-smoke`、`release:asr-smoke`、`release:install-smoke`、干净 Windows 10/11 安装/卸载验收、代码签名。
 
-**测试证据归属：** 上表是代码提交 `834a005de61fdd0ba7bb0ea3f10877550913ff3a` 上的真实结果，不是在旧快照或文档提交上推断出来的。
+**测试证据归属：** 上表是代码提交 `834a005` 上的真实结果。其后 `b5fc355`、`fea33c7` 只修改 `docs/`，没有改动 `src/`、`tests/`、`e2e/` 或构建配置，因此测试结论仍然适用于当前代码树 `fea33c7`；不得把它说成是在文档提交上重新跑过。
 
 ### 最近两批已修复内容
 
@@ -402,12 +429,12 @@ npm run build
 
 仓库：https://github.com/jfxb666/muxi-v3
 分支：feature/muxi-commercial-upgrade-2026-11-21
-代码快照：834a005de61fdd0ba7bb0ea3f10877550913ff3a
+已验证代码快照：fea33c7129b10069bcc0aedc47cf2e1c67319473（最近一次真实跑过测试的代码提交）
 已确认证据：typecheck 通过；34 个测试文件 / 172 个测试通过；build 通过；E2E 18/18 通过，约 4.2 分钟。
 
 先核对：
-- 当前分支 HEAD 不应早于 834a005de61fdd0ba7bb0ea3f10877550913ff3a；如果你看到的是旧快照，先刷新 GitHub 页面。
-- 工作区应为干净；如果 GitHub 页面显示旧文件，先刷新或确认分支是否为 feature/muxi-commercial-upgrade-2026-11-21。
+- 当前分支 HEAD 不应早于 fea33c7129b10069bcc0aedc47cf2e1c67319473；如果你看到的是旧快照，先刷新 GitHub 页面。
+- 工作区应无未提交改动；`git rev-parse HEAD` 与 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21` 应完全一致（本文档会带来一个额外的纯文档提交）。如果 GitHub 页面显示旧文件，先刷新或确认分支。
 - 如果你看到 “No commits yet on master” 或大量 ?? muxi-v3/、?? docs/，说明你读的是父目录 E:\chatgpt workspace\MUXI，不是项目仓库。
 - 不要因为父目录状态判断“还有未提交改动”，也不要要求用户提交父目录。
 
@@ -457,5 +484,6 @@ B. 一个问题（只问一个）：给出 2-3 个选项，标出推荐项，并
 | 2026-11-21 | 更新到代码快照 `ef66a73`：确认工作区已提交、补齐扫描/素材/恢复与识别失败持久化、测试更新为 31 文件 / 157 项、把开场消息收紧为“先状态卡 + 单问 + 后任务卡” |
 | 2026-11-21 | 更新到代码快照 `a55e2c352079818d31df7a74a4dac3731ea4ce88`：提交审核门禁、目录状态、扫描取消/重试、Provider 角色就绪、证据口径与真实导出进度；测试更新为 34 文件 / 168 项，E2E 17/17；明确“旧快照看到未提交改动”的核对方法 |
 | 2026-11-21 | 更新到代码快照 `834a005`：提交项目目录重新选择/修复、重新扫描与素材保留；测试更新为 34 文件 / 172 项，E2E 18/18；下一任务卡切换为备份/诊断异常提示复核 |
+| 2026-11-21 | 更新到代码快照 `fea33c7`：确认工作区无未提交改动、本地与远程 SHA 一致；补充可复制的核对命令、交互循环和“文档提交不重跑测试”的证据归属说明 |
 
 **最终原则：真实功能优先、用户数据安全优先、最小 Diff、证据优先、可验证交付。**
