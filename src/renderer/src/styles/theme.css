@@ -2686,10 +2686,11 @@ button:disabled,
   outline-offset: 2px;
 }
 
-.mui-clips-page > div:nth-child(2),
-.mui-renders-page > div:nth-child(2) {
-  border: 1px solid rgba(193, 177, 245, 0.2);
-  border-radius: 12px;
+.mui-render-available {
+  padding: 14px 15px;
+  border: 1px solid rgba(193, 177, 245, 0.13);
+  border-radius: 13px;
+  background: rgba(18, 16, 43, 0.42);
 }
 
 .mui-clip-editor {
@@ -2855,8 +2856,12 @@ button:disabled,
     width: 100%;
   }
 
-  .mui-renders-page > .space-y-3 > div {
+  .mui-renders-page .mui-render-job {
     padding: 13px;
+  }
+
+  .mui-render-available {
+    padding: 12px;
   }
 
   .mui-onboarding {
