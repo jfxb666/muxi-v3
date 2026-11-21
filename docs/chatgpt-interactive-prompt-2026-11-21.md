@@ -3,10 +3,11 @@
 > **用途：** 把本文件全文交给**浏览器版 ChatGPT**（已连接 GitHub 仓库）。它负责判断方向、提问和写任务卡；本地 Codex 负责改代码、跑测试和打包。
 > **仓库：** https://github.com/jfxb666/muxi-v3
 > **开发分支：** `feature/muxi-commercial-upgrade-2026-11-21`
-> **已验证代码快照：** `ee9332f422ae1ab7bffcb0c8dadd8747a7bfcd46`（2026-11-21，远端分支当前代码提交；其树 `9d5efc73199312859ec2f9df1f77e56f17322c61` 与本地测试提交 `6053a1c` 完全一致）。备份/诊断异常提示、渲染暂停/恢复一致性均已提交并推送。
+> **已验证代码快照：** `905ff6ce75b52b04609e4db3ac193b91d04ccec6`（2026-11-21，远端分支当前代码提交，树 `1052af1`）。应用代码测试在树 `dc9e257` 上执行（本地 `64ac99f` / 远端 `63dde64`）；其后提交只改发布脚本。`v0.1.2` 已发布。
 > **提交核对：** 本文档提交后，`git rev-parse HEAD` 必须等于 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21`。两者相等即无未推送提交；不要用本文件里的 SHA 代替这条核对。
 > **主计划：** `docs/commercial-upgrade-plan-2026-11-21.md`
 > **阶段 1 报告：** `docs/commercial-upgrade-phase1-integrity-2026-11-21.md`
+> **v0.1.2 验证与发布报告：** `docs/release-v0.1.2-verification-2026-11-21.md`
 
 **这是交互式提示词，不是一次性报告。** 浏览器 ChatGPT 读完本文件后，应先给状态卡，再只问一个最关键的待决策问题；得到回答后，一次只发一张可独立验收的任务卡。不要一次倾倒全部阶段，不要把计划说成已完成。
 
@@ -42,12 +43,12 @@ git rev-parse origin/feature/muxi-commercial-upgrade-2026-11-21
 git status --ignored --short
 ```
 
-截至代码提交 `ee9332f422ae1ab7bffcb0c8dadd8747a7bfcd46` 的真实结果（2026-11-21 复核）：
+截至代码提交 `905ff6ce75b52b04609e4db3ac193b91d04ccec6` 的真实结果（2026-11-21 复核）：
 
 - `git status --porcelain=v1 --untracked-files=all` 输出为空：没有已修改、已暂存或未跟踪的源码文件。
-- 复核时 `git rev-parse HEAD` = `ee9332f422ae1ab7bffcb0c8dadd8747a7bfcd46`；提交本文档后 HEAD 会前进一个纯文档提交，`git status` 仍应为空。
+- 复核时 `git rev-parse HEAD` = `905ff6ce75b52b04609e4db3ac193b91d04ccec6`；提交本文档后 HEAD 会前进一个纯文档提交，`git status` 仍应为空。
 - 复核时 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21` 返回同一个 SHA；提交本文档后，本地与远程仍应相等。
-- 如果你看到 `M src/...` 或 `M tests/...`，先核对 HEAD 是否早于 `ee9332f`；不要用旧页面判断当前工作区。
+- 如果你看到 `M src/...` 或 `M tests/...`，先核对 HEAD 是否早于 `905ff6c`；不要用旧页面判断当前工作区。
 - `git status --ignored --short` 只列出 `dist/`、`out/`、`node_modules/`、`test-results/`、`resources/whisper/bin/` 等构建产物或本地资源。
 - 没有 stash、没有 assume-unchanged / skip-worktree 隐藏改动。
 
@@ -61,7 +62,7 @@ git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
 # 期望：与上一行 git rev-parse HEAD 输出完全一致
 ```
 
-**当前状态：** 阶段 1 已提交六批代码修复：`bc559ba`（QA/批准/导出/备份）、`ef66a73`（扫描/素材/恢复/识别失败）、`a55e2c3`（组合审核门禁、目录状态、扫描取消/重试、模型就绪、证据口径、真实导出进度）、`834a005`（项目目录修复入口、重新扫描、素材保留）、`cc509f8`（备份/诊断异常提示与清理）、`6053a1c`（渲染暂停/恢复状态机）；对应远端提交为 `ee9332f`。当前工作区干净；提交本文档后，本地与远程应保持同一 SHA。代码验证在树 `9d5efc7` 上执行：`typecheck` 通过、`36` 个测试文件 / `188` 个测试通过、`build` 通过、`18/18` E2E 通过，约 4.5 分钟。阶段 1 的代码级验收已完成；安装包、干净 Windows 安装与发布验收仍未完成。
+**当前状态：** 阶段 1 已提交六批代码修复：`bc559ba`（QA/批准/导出/备份）、`ef66a73`（扫描/素材/恢复/识别失败）、`a55e2c3`（组合审核门禁、目录状态、扫描取消/重试、模型就绪、证据口径、真实导出进度）、`834a005`（项目目录修复入口、重新扫描、素材保留）、`cc509f8`（备份/诊断异常提示与清理）、`6053a1c`（渲染暂停/恢复状态机）。应用代码验证在树 `dc9e257` 上执行：`typecheck` 通过、`36` 个测试文件 / `188` 个测试通过、`build` 通过、`18/18` E2E 通过，约 4.3 分钟；发布冒烟与安装/卸载冒烟通过。`v0.1.2` 已发布，但干净 Windows 安装、代码签名与完整自动升级仍未验收。
 
 **父目录不是本项目。** `E:\chatgpt workspace\MUXI` 是另一个空 Git 仓库（`No commits yet on master`），里面有参考包、旧审查材料和多个独立 checkout。它显示 `?? docs/`、`?? muxi-v3/` 等内容，不代表 `muxi-v3` 有未提交源码。不要把父目录内容提交进 `muxi-v3`。
 
@@ -71,7 +72,7 @@ git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
 | --- | --- | --- |
 | `?? muxi-v3/`、`?? docs/`，且分支是 `master` 且无提交 | 看的是父目录空仓库 | 切换到 `muxi-v3` 仓库与功能分支 |
 | `?? dist/`、`?? out/`、`?? node_modules/` | 构建产物，已被 `.gitignore` 忽略 | 不需要提交 |
-| `M src/...`、`M tests/...` 且位于 `muxi-v3` | 可能是真实未提交改动，也可能看的是旧快照 | 先跑 `git rev-parse HEAD`，确认不早于 `ee9332f`，再审查 diff |
+| `M src/...`、`M tests/...` 且位于 `muxi-v3` | 可能是真实未提交改动，也可能看的是旧快照 | 先跑 `git rev-parse HEAD`，确认不早于 `905ff6c`，再审查 diff |
 
 ---
 
@@ -97,11 +98,12 @@ git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
 | 项目 | 当前值 |
 | --- | --- |
 | 分支 | `feature/muxi-commercial-upgrade-2026-11-21` |
-| 已验证代码快照 | `ee9332f422ae1ab7bffcb0c8dadd8747a7bfcd46`（远端当前代码提交；树与本地测试提交 `6053a1c` 一致；本文档提交在其后） |
+| 已验证应用代码树 | `dc9e25791a08246cd301919bef0622985fe98b2c`（typecheck/test/build/e2e 在此树执行；本地 `64ac99f`，远端 `63dde64`） |
+| 当前远端代码提交 | `905ff6ce75b52b04609e4db3ac193b91d04ccec6`（仅比应用代码树多发布脚本修复） |
 | 工作区 | 干净：无已修改、已暂存或未跟踪源码 |
 | 与远程 | 提交本文档后，`git rev-parse HEAD` 应等于 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21` |
 | 基线 | `b5f3280`（WIP + 安全整改集成） |
-| 当前版本 | `0.1.1` |
+| 当前版本 | `0.1.2` |
 
 升级分支已有提交（必须保留，不得撤销）：
 
@@ -124,30 +126,37 @@ git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21
 | `cc509f8` | 备份/诊断失败原因可操作化，清理半成品，补充 4 项诊断测试并扩展备份测试 |
 | `6053a1c` | 渲染暂停/恢复/取消状态机一致化，新增 6 项暂停恢复测试，隐藏 QA 阶段不可用操作 |
 | `ee9332f` | 上述代码提交的远端 SHA（树与 `6053a1c` 相同） |
+| `64ac99f` / `63dde64` | 升级到 `0.1.2`、刷新六页截图并加入发行说明；本地/远端同树 `dc9e257` |
+| `ad7b058` / `ff9dd3a` | 修复 Windows 发布脚本启动 npm 失败；`v0.1.2` tag 指向 `ff9dd3a` |
+| `bb4a8a8` / `905ff6c` | 改为通过当前 Node 运行 `npm_execpath`，修复 Node 26 下 `.cmd` 的 `EINVAL`；不进入安装包 |
 
-### 真实测试结果（在树 `9d5efc7` 上执行；本地提交 `6053a1c`，远端提交 `ee9332f`）
+### 真实测试结果（应用代码在树 `dc9e257` 上执行；发布冒烟在 `v0.1.2` 产物上执行）
 
 | 命令 | 结果 |
 | --- | --- |
 | `npm run typecheck` | 通过，退出码 0 |
 | `npm test` | 通过，**36 个测试文件 / 188 个测试** |
 | `npm run build` | 通过，退出码 0（Vite 2162 modules） |
-| `npm run e2e` | 通过，**18/18**，约 4.5 分钟，含打包态 IPC、导航拦截、六页截图、真实导出与目录修复流程 |
-| `npm run dist` | 通过，生成 `out/MUXI-Setup-0.1.1.exe`（未签名） |
+| `npm run e2e` | 通过，**18/18**，约 4.3 分钟，含打包态 IPC、导航拦截、六页截图、真实导出与目录修复流程 |
+| `npm run dist` | 通过，生成 `out/MUXI-Setup-0.1.2.exe`、`latest.yml` 与 `.blockmap`（未签名） |
+| `npm run release:smoke` | 通过，schema v11，11 条迁移，`integrity = ok`，ASR 资源齐全 |
+| `npm run release:install-smoke` | 通过，安装/卸载退出码 0，schema v11，数据库 `ok` |
+| `npm run release:new -- --skip-dist` | 通过，Release `v0.1.2` 创建并上传 3 个资产 |
 | `npm run media:regression` | 阶段 0 为 13/13；阶段 1 **尚未重跑** |
 
-安装包事实（仍是上一批 `dist` 产物，尚未用当前代码重新打包，不得宣称已验证）：
+安装包事实（已用当前代码重新打包）：
 
 ```text
-文件: out/MUXI-Setup-0.1.1.exe
-大小: 232,703,400 bytes
-SHA-256: FE49392AC3FCC4CFF5061FB647BC44A013F0F5DE2DAF32D46BA03B03B9755A6F
+文件: out/MUXI-Setup-0.1.2.exe
+大小: 232,707,912 bytes
+SHA-256: 61D63E373D2154E58166D3C4FE73248A872B2D6BF7112AF26234F6D488CC4812
 签名: 未签名
+Release: https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.2
 ```
 
-**未执行，不得写成通过：** `release:smoke`、`release:ui-smoke`、`release:asr-smoke`、`release:install-smoke`、干净 Windows 10/11 安装/卸载验收、代码签名。
+**未执行，不得写成通过：** `release:ui-smoke`、`release:asr-smoke`、`media:regression` 阶段 1 重跑、干净 Windows 10/11 安装/卸载验收、完整 `v0.1.1 → v0.1.2` 自动更新验收、代码签名。
 
-**测试证据归属：** 上表是树 `9d5efc7` 上的真实结果（本地 `6053a1c`，远端等价提交 `ee9332f`）。随后修改的本文件只动 `docs/`，没有改动 `src/`、`tests/`、`e2e/` 或构建配置；因此测试结论适用于当前代码树，但不得说成是在文档提交上重新跑过。
+**测试证据归属：** typecheck/test/build/e2e 是树 `dc9e257` 上的真实结果（本地 `64ac99f`，远端 `63dde64`）。后续提交只改发布脚本与文档，没有改应用源码、测试或构建配置；发布脚本另有 `release:smoke`、`release:install-smoke`、`release:new` 的成功输出。
 
 ### 最近两批已修复内容
 
@@ -163,12 +172,13 @@ SHA-256: FE49392AC3FCC4CFF5061FB647BC44A013F0F5DE2DAF32D46BA03B03B9755A6F
 
 ### 版本与自动更新现状
 
-- 当前版本号：`0.1.1`。
+- 当前版本号：`0.1.2`。
 - 升版本使用真实脚本：`npm run release:version -- --patch`、`--minor`、`--major`，或 `npm run release:version -- 0.2.0`；脚本会同步 `package.json`、`package-lock.json`、preload、共享版本常量与 AppShell。
 - 发布脚本：`npm run release:new`。它会构建安装包、校验 `latest.yml` / `.blockmap`、默认跑发布冒烟与安装冒烟、要求发行说明，并拒绝覆盖已存在 tag。
+- `v0.1.2` 已发布：<https://github.com/jfxb666/muxi-v3/releases/tag/v0.1.2>；安装包、`latest.yml` 与 `.blockmap` 均由 GitHub API 确认为 `uploaded`。
 - 设置页已有“应用更新”：检查、下载、安装、进度、错误、发行说明、GitHub Token（加密保存）。
 - 自动检查：`scheduleAutoUpdateCheck` 仅在**已打包且已配置 Token** 时，启动约 8 秒后检查一次。
-- 尚未完成：代码签名、干净机器自动更新验收、CI 自动发布。未签名安装包可能触发 SmartScreen，自动更新不应宣称“已验证可用”。
+- 尚未完成：代码签名、干净机器 `v0.1.1 → v0.1.2` 自动更新验收、CI 自动发布。未签名安装包可能触发 SmartScreen；更新清单与资产已上传，但不能据此宣称完整升级链路已验收。
 - 仓库当前**没有** `.github/workflows`，Windows CI 仍需补。
 
 ### 安全分支状态
@@ -434,11 +444,12 @@ npm run build
 
 仓库：https://github.com/jfxb666/muxi-v3
 分支：feature/muxi-commercial-upgrade-2026-11-21
-已验证代码快照：ee9332f422ae1ab7bffcb0c8dadd8747a7bfcd46（远端当前代码提交；树与本地测试提交 6053a1c 一致）
-已确认证据：typecheck 通过；36 个测试文件 / 188 个测试通过；build 通过；E2E 18/18 通过，约 4.5 分钟。
+已验证应用代码树：dc9e25791a08246cd301919bef0622985fe98b2c（本地 64ac99f / 远端 63dde64）
+当前远端代码提交：905ff6ce75b52b04609e4db3ac193b91d04ccec6（仅多发布脚本修复）
+已确认证据：typecheck 通过；36 个测试文件 / 188 个测试通过；build 通过；E2E 18/18 通过，约 4.3 分钟；release/install smoke 通过；v0.1.2 已发布。
 
 先核对：
-- 当前分支 HEAD 不应早于 ee9332f422ae1ab7bffcb0c8dadd8747a7bfcd46；如果你看到的是旧快照，先刷新 GitHub 页面。
+- 当前分支 HEAD 不应早于 905ff6ce75b52b04609e4db3ac193b91d04ccec6；如果你看到的是旧快照，先刷新 GitHub 页面。
 - 工作区应无未提交改动；`git rev-parse HEAD` 与 `git ls-remote origin refs/heads/feature/muxi-commercial-upgrade-2026-11-21` 应完全一致（本文档会带来一个额外的纯文档提交）。如果 GitHub 页面显示旧文件，先刷新或确认分支。
 - 如果你看到 “No commits yet on master” 或大量 ?? muxi-v3/、?? docs/，说明你读的是父目录 E:\chatgpt workspace\MUXI，不是项目仓库。
 - 不要因为父目录状态判断“还有未提交改动”，也不要要求用户提交父目录。
@@ -491,5 +502,6 @@ B. 一个问题（只问一个）：给出 2-3 个选项，标出推荐项，并
 | 2026-11-21 | 更新到代码快照 `834a005`：提交项目目录重新选择/修复、重新扫描与素材保留；测试更新为 34 文件 / 172 项，E2E 18/18；下一任务卡切换为备份/诊断异常提示复核 |
 | 2026-11-21 | 更新到代码快照 `fea33c7`：确认工作区无未提交改动、本地与远程 SHA 一致；补充可复制的核对命令、交互循环和“文档提交不重跑测试”的证据归属说明 |
 | 2026-11-21 | 更新到远端代码快照 `ee9332f`：提交备份/诊断异常提示与渲染暂停/恢复一致性；测试更新为 36 文件 / 188 项，E2E 18/18（约 4.5 分钟）；阶段 1 标记为代码级完成，下一任务卡切换为阶段 2 全局 UI 与毛玻璃设计系统 |
+| 2026-11-21 | 发布 `v0.1.2`：应用代码树 `dc9e257` 完成 typecheck、36 文件 / 188 项测试、build、18/18 E2E；发布冒烟与安装冒烟通过；安装包与自动更新资产已上传；当前远端 `905ff6c` 另含发布脚本修复；新增 `docs/release-v0.1.2-verification-2026-11-21.md` |
 
 **最终原则：真实功能优先、用户数据安全优先、最小 Diff、证据优先、可验证交付。**
