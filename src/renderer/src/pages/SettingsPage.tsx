@@ -137,6 +137,7 @@ export function SettingsPage() {
   const [modelsLoading, setModelsLoading] = useState<string | null>(null);
   const [modelsMessage, setModelsMessage] = useState<Record<string, string>>({});
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null);
+  const [justAddedId, setJustAddedId] = useState<string | null>(null);
   const [manualModels, setManualModels] = useState<Record<string, string>>({});
   const [roleTestModel, setRoleTestModel] = useState<Partial<Record<ModelRole, string>>>({});
   const [providerModelChoice, setProviderModelChoice] = useState<Record<string, string>>({});
@@ -235,8 +236,13 @@ export function SettingsPage() {
       outputPricePerMillion: outputPrice,
     })) as IpcResult;
     if (res.ok) {
-      setShowAdd(false);
+      const created = res.data as { id?: string } | undefined;
       setForm({ displayName: "", baseUrl: "", apiKey: "", defaultModel: "", inputPrice: "", outputPrice: "" });
+      if (created?.id) {
+        setJustAddedId(created.id);
+      } else {
+        setShowAdd(false);
+      }
       loadProviders();
     }
     else setError(res.error || "创建失败");
@@ -479,6 +485,94 @@ export function SettingsPage() {
     setUpdateMessage("安装程序正在启动，应用即将退出。");
   };
 
+  const renderProviderVerification = (providerId: string, testidSuffix = "") => (
+    <div className="mt-2 p-3 rounded-lg space-y-3" style={{ background: "var(--color-surface-raised)" }}>
+      <div className="flex items-center gap-2 text-xs">
+        <Wifi size={13} style={{ color: "var(--color-mint)" }} />
+        <span style={{ color: "var(--color-text-muted)" }}>连接测试</span>
+        {connectionResults[providerId] && "error" in connectionResults[providerId] ? (
+          <span style={{ color: "var(--color-error)" }}>{(connectionResults[providerId] as { error: string }).error}</span>
+        ) : connectionResults[providerId] ? (
+          <span data-testid={`provider-connection-result-${providerId}${testidSuffix}`} style={{ color: (connectionResults[providerId] as ConnectionResult).ok ? "var(--color-mint)" : "var(--color-error)" }}>
+            {(connectionResults[providerId] as ConnectionResult).ok
+              ? `通过 · ${(connectionResults[providerId] as ConnectionResult).mode === "models" ? "模型列表" : "聊天接口"} · ${(connectionResults[providerId] as ConnectionResult).latencyMs}ms`
+              : (connectionResults[providerId] as ConnectionResult).errorSummary || "失败"}
+          </span>
+        ) : <span style={{ color: "var(--color-text-muted)" }}>尚未执行</span>}
+      </div>
+
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 items-end">
+        <div>
+          <label className="block text-[11px] mb-1" style={{ color: "var(--color-text-muted)" }}>模型列表</label>
+          <select
+            data-testid={`provider-model-select-${providerId}${testidSuffix}`}
+            className="w-full px-2.5 py-1.5 rounded text-xs"
+            style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+            value={providerModelChoice[providerId] || ""}
+            onChange={(event) => setProviderModelChoice((current) => ({ ...current, [providerId]: event.target.value }))}
+          >
+            <option value="">选择模型进行推理测试</option>
+            {(modelsByProvider[providerId] || []).map((model) => (
+              <option key={model.model_id} value={model.model_id}>
+                {model.model_id}{model.source === "manual" ? "（手动）" : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button data-testid={`provider-test-model-${providerId}${testidSuffix}`} className="flex items-center gap-1 px-3 py-1.5 rounded text-xs text-white" style={{ background: "var(--color-primary-strong)" }}
+          onClick={() => handleTestModel(`provider:${providerId}`, providerId, providerModelChoice[providerId] || "")}
+          disabled={testingModel === `provider:${providerId}`}>
+          <FlaskConical size={12} /> {testingModel === `provider:${providerId}` ? "推理中…" : "测试模型"}
+        </button>
+        <button className="px-2.5 py-1.5 rounded text-xs" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
+          onClick={() => void loadModels(providerId, true)} disabled={modelsLoading === providerId}>
+          <RefreshCw size={12} />
+        </button>
+      </div>
+      <label className="flex items-center gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
+        <input type="checkbox" checked={jsonMode} onChange={(event) => setJsonMode(event.target.checked)} />
+        使用 JSON 结构化输出测试（模型不支持时会明确报错）
+      </label>
+      {modelsMessage[providerId] && (
+        <div className="text-[11px]" style={{ color: modelsMessage[providerId].startsWith("已获取") ? "var(--color-mint)" : "var(--color-warning)" }}>
+          {modelsMessage[providerId]}
+        </div>
+      )}
+      <div className="flex gap-2">
+        <input
+          className="flex-1 px-2.5 py-1.5 rounded text-xs"
+          style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+          placeholder="模型不在列表中？手动输入模型 ID"
+          value={manualModels[providerId] || ""}
+          onChange={(event) => setManualModels((current) => ({ ...current, [providerId]: event.target.value }))}
+        />
+        <button className="px-3 py-1.5 rounded text-xs" style={{ border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+          onClick={() => handleAddManualModel(providerId)}>添加</button>
+      </div>
+      {modelTests[`provider:${providerId}`] && ("error" in modelTests[`provider:${providerId}`]! ? (
+        <div data-testid={`provider-model-result-${providerId}${testidSuffix}`} className="px-3 py-2 rounded text-xs" style={{ background: "var(--color-surface)", color: "var(--color-error)" }}>
+          {(modelTests[`provider:${providerId}`] as { error: string }).error}
+        </div>
+      ) : (
+        <div data-testid={`provider-model-result-${providerId}${testidSuffix}`} className="px-3 py-2 rounded text-xs space-y-1" style={{ background: "var(--color-surface)" }}>
+          {(() => {
+            const outcome = modelTests[`provider:${providerId}`] as ModelTestOutcome;
+            return (
+              <>
+                <div style={{ color: outcome.ok ? "var(--color-mint)" : "var(--color-error)" }}>
+                  {outcome.ok ? "推理成功" : "推理失败"} · {outcome.model} · {outcome.latencyMs}ms · HTTP {outcome.httpStatus}
+                  {outcome.usage?.promptTokens !== undefined ? ` · ${outcome.usage.promptTokens}/${outcome.usage.completionTokens ?? 0} tokens` : ""}
+                </div>
+                {outcome.content && <div className="break-all" style={{ color: "var(--color-text-muted)" }}>返回：{outcome.content}</div>}
+                {outcome.errorSummary && <div style={{ color: "var(--color-error)" }}>{outcome.errorSummary}</div>}
+              </>
+            );
+          })()}
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="mui-page max-w-4xl mx-auto">
       <div className="mui-eyebrow mb-1.5">应用配置</div>
@@ -545,9 +639,21 @@ export function SettingsPage() {
                 </div>
               </div>
               <div className="flex gap-2 justify-end">
-                <button className="px-4 py-2 rounded text-sm" onClick={() => setShowAdd(false)} style={{ color: "var(--color-text-muted)" }}>取消</button>
+                <button className="px-4 py-2 rounded text-sm" onClick={() => { setShowAdd(false); setJustAddedId(null); }} style={{ color: "var(--color-text-muted)" }}>取消</button>
                 <button data-testid="provider-save" className="px-4 py-2 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }} onClick={handleCreate}>保存</button>
               </div>
+              {justAddedId && (
+                <div className="pt-1 space-y-2">
+                  <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                    已保存。可以立即获取模型列表、测试连接，并对单个模型做真实推理验证。
+                  </div>
+                  {renderProviderVerification(justAddedId, "-new")}
+                  <div className="flex gap-2 justify-end">
+                    <button className="px-4 py-2 rounded text-sm text-white" style={{ background: "var(--color-primary-strong)" }}
+                      onClick={() => { setShowAdd(false); setJustAddedId(null); }}>完成</button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -579,7 +685,7 @@ export function SettingsPage() {
                     </div>
                     <div className="flex gap-2">
                       <button className="text-xs px-2 py-1 rounded flex items-center gap-1" style={{ border: "1px solid var(--color-primary)", color: "var(--color-primary)" }}
-                        onClick={() => { void loadModels(p.id, true); setExpandedProvider(p.id); }}
+                        onClick={() => { void loadModels(p.id, true); setExpandedProvider(p.id); setJustAddedId(null); }}
                         disabled={modelsLoading === p.id}>
                         <Cpu size={12} /> {modelsLoading === p.id ? "获取中…" : "获取模型"}
                       </button>
@@ -601,6 +707,7 @@ export function SettingsPage() {
                         onClick={() => {
                           const next = expandedProvider === p.id ? null : p.id;
                           setExpandedProvider(next);
+                          setJustAddedId(null);
                           if (next) void loadModels(p.id, false);
                         }} title="模型与推理测试">
                         {expandedProvider === p.id ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -635,93 +742,7 @@ export function SettingsPage() {
                       </div>
                     </div>
                   )}
-                  {expandedProvider === p.id && (
-                    <div className="mt-2 p-3 rounded-lg space-y-3" style={{ background: "var(--color-surface-raised)" }}>
-                      <div className="flex items-center gap-2 text-xs">
-                        <Wifi size={13} style={{ color: "var(--color-mint)" }} />
-                        <span style={{ color: "var(--color-text-muted)" }}>连接测试</span>
-                        {connectionResults[p.id] && "error" in connectionResults[p.id] ? (
-                          <span style={{ color: "var(--color-error)" }}>{(connectionResults[p.id] as { error: string }).error}</span>
-                        ) : connectionResults[p.id] ? (
-                          <span data-testid={`provider-connection-result-${p.id}`} style={{ color: (connectionResults[p.id] as ConnectionResult).ok ? "var(--color-mint)" : "var(--color-error)" }}>
-                            {(connectionResults[p.id] as ConnectionResult).ok
-                              ? `通过 · ${(connectionResults[p.id] as ConnectionResult).mode === "models" ? "模型列表" : "聊天接口"} · ${(connectionResults[p.id] as ConnectionResult).latencyMs}ms`
-                              : (connectionResults[p.id] as ConnectionResult).errorSummary || "失败"}
-                          </span>
-                        ) : <span style={{ color: "var(--color-text-muted)" }}>尚未执行</span>}
-                      </div>
-
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 items-end">
-                        <div>
-                          <label className="block text-[11px] mb-1" style={{ color: "var(--color-text-muted)" }}>模型列表</label>
-                        <select
-                            data-testid={`provider-model-select-${p.id}`}
-                            className="w-full px-2.5 py-1.5 rounded text-xs"
-                            style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                            value={providerModelChoice[p.id] || ""}
-                            onChange={(event) => setProviderModelChoice((current) => ({ ...current, [p.id]: event.target.value }))}
-                          >
-                            <option value="">选择模型进行推理测试</option>
-                            {(modelsByProvider[p.id] || []).map((model) => (
-                              <option key={model.model_id} value={model.model_id}>
-                                {model.model_id}{model.source === "manual" ? "（手动）" : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <button data-testid={`provider-test-model-${p.id}`} className="flex items-center gap-1 px-3 py-1.5 rounded text-xs text-white" style={{ background: "var(--color-primary-strong)" }}
-                          onClick={() => handleTestModel(`provider:${p.id}`, p.id, providerModelChoice[p.id] || "")}
-                          disabled={testingModel === `provider:${p.id}`}>
-                          <FlaskConical size={12} /> {testingModel === `provider:${p.id}` ? "推理中…" : "测试模型"}
-                        </button>
-                        <button className="px-2.5 py-1.5 rounded text-xs" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
-                          onClick={() => void loadModels(p.id, true)} disabled={modelsLoading === p.id}>
-                          <RefreshCw size={12} />
-                        </button>
-                      </div>
-                      <label className="flex items-center gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
-                        <input type="checkbox" checked={jsonMode} onChange={(event) => setJsonMode(event.target.checked)} />
-                        使用 JSON 结构化输出测试（模型不支持时会明确报错）
-                      </label>
-                      {modelsMessage[p.id] && (
-                        <div className="text-[11px]" style={{ color: modelsMessage[p.id].startsWith("已获取") ? "var(--color-mint)" : "var(--color-warning)" }}>
-                          {modelsMessage[p.id]}
-                        </div>
-                      )}
-                      <div className="flex gap-2">
-                        <input
-                          className="flex-1 px-2.5 py-1.5 rounded text-xs"
-                          style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                          placeholder="模型不在列表中？手动输入模型 ID"
-                          value={manualModels[p.id] || ""}
-                          onChange={(event) => setManualModels((current) => ({ ...current, [p.id]: event.target.value }))}
-                        />
-                        <button className="px-3 py-1.5 rounded text-xs" style={{ border: "1px solid var(--color-border)", color: "var(--color-text)" }}
-                          onClick={() => handleAddManualModel(p.id)}>添加</button>
-                      </div>
-                      {modelTests[`provider:${p.id}`] && ("error" in modelTests[`provider:${p.id}`]! ? (
-                        <div data-testid={`provider-model-result-${p.id}`} className="px-3 py-2 rounded text-xs" style={{ background: "var(--color-surface)", color: "var(--color-error)" }}>
-                          {(modelTests[`provider:${p.id}`] as { error: string }).error}
-                        </div>
-                      ) : (
-                        <div data-testid={`provider-model-result-${p.id}`} className="px-3 py-2 rounded text-xs space-y-1" style={{ background: "var(--color-surface)" }}>
-                          {(() => {
-                            const outcome = modelTests[`provider:${p.id}`] as ModelTestOutcome;
-                            return (
-                              <>
-                                <div style={{ color: outcome.ok ? "var(--color-mint)" : "var(--color-error)" }}>
-                                  {outcome.ok ? "推理成功" : "推理失败"} · {outcome.model} · {outcome.latencyMs}ms · HTTP {outcome.httpStatus}
-                                  {outcome.usage?.promptTokens !== undefined ? ` · ${outcome.usage.promptTokens}/${outcome.usage.completionTokens ?? 0} tokens` : ""}
-                                </div>
-                                {outcome.content && <div className="break-all" style={{ color: "var(--color-text-muted)" }}>返回：{outcome.content}</div>}
-                                {outcome.errorSummary && <div style={{ color: "var(--color-error)" }}>{outcome.errorSummary}</div>}
-                              </>
-                            );
-                          })()}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  {expandedProvider === p.id && renderProviderVerification(p.id)}
                 </div>
               ))}
             </div>
