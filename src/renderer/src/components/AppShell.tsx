@@ -5,6 +5,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { assistantMessage, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
+import { getArticleById } from "../lib/help-search";
+import { pageHelpMap } from "../lib/help-content";
 import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
@@ -163,6 +165,17 @@ export function AppShell() {
   }, [projectId, location.pathname]);
 
   const message = useMemo(() => assistantMessage(location.pathname, overview), [location.pathname, overview]);
+
+  // A-09：小幕助手引用当前页面的上下文帮助文章（单一来源 pageHelpMap，不复制说明内容）。
+  const pageHelpArticleId = useMemo(() => {
+    const path = location.pathname;
+    const projectMatch = path.match(/^\/project\/[^/]+\/([^/]+)/);
+    if (projectMatch && pageHelpMap[projectMatch[1]]) return pageHelpMap[projectMatch[1]];
+    if (path.startsWith("/settings")) return pageHelpMap.settings;
+    if (path.startsWith("/projects") || path === "/") return pageHelpMap.projects;
+    return null;
+  }, [location.pathname]);
+  const pageHelpArticle = pageHelpArticleId ? getArticleById(pageHelpArticleId) : null;
 
   return (
     <div className="mui-app">
@@ -388,6 +401,21 @@ export function AppShell() {
                 </button>
               )}
             </div>
+            {pageHelpArticle && (
+              <div className="mui-card-flat p-3 space-y-1.5" data-testid="assistant-related-help">
+                <div className="mui-eyebrow">当前页面相关帮助</div>
+                <button
+                  className="flex items-center justify-between w-full text-left text-[11px]"
+                  data-testid="assistant-open-help"
+                  onClick={() => { navigate(`/help/${pageHelpArticle.id}`); setAssistantOpen(false); }}
+                >
+                  <span className="min-w-0 truncate">{pageHelpArticle.title}</span><ChevronRight size={12} className="flex-shrink-0" />
+                </button>
+                <button className="flex items-center justify-between w-full text-left text-[11px]" onClick={() => { navigate("/help"); setAssistantOpen(false); }}>
+                  <span>打开帮助中心</span><ChevronRight size={12} />
+                </button>
+              </div>
+            )}
             <p className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
               小幕只读取本地数据库与任务状态，不会自动上传素材或产生云端费用。
             </p>
