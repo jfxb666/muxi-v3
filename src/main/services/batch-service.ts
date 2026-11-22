@@ -277,87 +277,97 @@ export function generateBatchPlan(batchId: string): GeneratePlanResult {
     return { ok: false, errorSummary: `候选片段过短或超出可用范围（批次 ${batch.duration_min_sec}-${batch.duration_max_sec}s）` };
   }
 
-  db.prepare("DELETE FROM variants WHERE batch_id = ?").run(batchId);
+  // C-05：删除旧方案、写入新方案/片段、校验与批次状态更新在同一个 SQLite 事务中；
+  // 任一失败（含校验异常）整体回滚，保证旧的已验证方案不会被半成品覆盖。
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("DELETE FROM variants WHERE batch_id = ?").run(batchId);
 
-  const targetCount = Math.min(batch.target_count, batch.max_count);
-  const accepted: VariantComposition[] = [];
-  let variantCount = 0;
-  let dedupeMerged = 0;
+    const targetCount = Math.min(batch.target_count, batch.max_count);
+    const accepted: VariantComposition[] = [];
+    let variantCount = 0;
+    let dedupeMerged = 0;
 
-  for (let i = 0; i < targetCount; i++) {
-    let created = false;
-    const attempts = Math.max(6, usable.length * 4);
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      const seed = i + attempt * Math.max(1, usable.length);
-      const plan = buildComposition(seed, usable, batch);
-      if (!plan) continue;
+    for (let i = 0; i < targetCount; i++) {
+      let created = false;
+      const attempts = Math.max(6, usable.length * 4);
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        const seed = i + attempt * Math.max(1, usable.length);
+        const plan = buildComposition(seed, usable, batch);
+        if (!plan) continue;
 
-      const composition: VariantComposition = {
-        id: "",
-        segments: plan.segments.map((segment, index) => ({
-          candidateId: segment.candidate.id,
-          assetId: segment.candidate.asset_id,
-          startMs: segment.startMs,
-          endMs: segment.endMs,
-          orderIndex: index,
-        })),
-      };
+        const composition: VariantComposition = {
+          id: "",
+          segments: plan.segments.map((segment, index) => ({
+            candidateId: segment.candidate.id,
+            assetId: segment.candidate.asset_id,
+            startMs: segment.startMs,
+            endMs: segment.endMs,
+            orderIndex: index,
+          })),
+        };
 
-      const duplicate = accepted.some(
-        (item) => computeVariantSimilarity(item, composition, batch.dedupe_threshold).duplicate
-      );
-      if (duplicate) continue;
+        const duplicate = accepted.some(
+          (item) => computeVariantSimilarity(item, composition, batch.dedupe_threshold).duplicate
+        );
+        if (duplicate) continue;
 
-      const variantId = randomUUID();
-      db.prepare(
-        "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')"
-      ).run(
-        variantId,
-        batchId,
-        plan.strategyName,
-        `${batch.name || "批次"}#${variantCount + 1}`,
-        plan.hook,
-        plan.synopsis
-      );
-      const insertSegment = db.prepare(
-        "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
-      );
-      plan.segments.forEach((segment, index) => {
-        insertSegment.run(randomUUID(), variantId, segment.candidate.id, index, segment.role, segment.startMs, segment.endMs);
-      });
-      composition.id = variantId;
-      accepted.push(composition);
-      variantCount++;
-      created = true;
-      break;
+        const variantId = randomUUID();
+        db.prepare(
+          "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')"
+        ).run(
+          variantId,
+          batchId,
+          plan.strategyName,
+          `${batch.name || "批次"}#${variantCount + 1}`,
+          plan.hook,
+          plan.synopsis
+        );
+        const insertSegment = db.prepare(
+          "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        );
+        plan.segments.forEach((segment, index) => {
+          insertSegment.run(randomUUID(), variantId, segment.candidate.id, index, segment.role, segment.startMs, segment.endMs);
+        });
+        composition.id = variantId;
+        accepted.push(composition);
+        variantCount++;
+        created = true;
+        break;
+      }
+
+      if (!created) dedupeMerged++;
     }
 
-    if (!created) dedupeMerged++;
+    const variantIds = accepted.map((item) => item.id);
+    for (const variantId of variantIds) validateVariant(variantId);
+
+    db.prepare(
+      "UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?"
+    ).run(
+      Math.max(0, Math.floor(variantCount * 0.8)),
+      variantCount,
+      `可用候选 ${usable.length} 条；生成 ${variantCount} 条差异方案；因相似度过高跳过 ${dedupeMerged} 条；排除无证据候选 ${excludedNoEvidence} 条`,
+      batchId
+    );
+
+    if (variantCount === 0) {
+      // C-05：零结果时回滚整个事务——旧方案与批次状态保持事务前原样，不清空历史方案。
+      db.exec("ROLLBACK");
+      return {
+        ok: false,
+        errorSummary: `可用候选不足或组合相似度过高（${batch.dedupe_threshold}），未生成可渲染方案；请补充候选或放宽时长条件`,
+        variantCount: 0,
+        dedupeMerged,
+        excludedNoEvidence,
+      };
+    }
+    db.exec("COMMIT");
+    return { ok: true, variantCount, dedupeMerged, excludedNoEvidence };
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
   }
-
-  const variantIds = accepted.map((item) => item.id);
-  for (const variantId of variantIds) validateVariant(variantId);
-
-  db.prepare(
-    "UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?"
-  ).run(
-    Math.max(0, Math.floor(variantCount * 0.8)),
-    variantCount,
-    `可用候选 ${usable.length} 条；生成 ${variantCount} 条差异方案；因相似度过高跳过 ${dedupeMerged} 条；排除无证据候选 ${excludedNoEvidence} 条`,
-    batchId
-  );
-
-  if (variantCount === 0) {
-    return {
-      ok: false,
-      errorSummary: `可用候选不足或组合相似度过高（${batch.dedupe_threshold}），未生成可渲染方案；请补充候选或放宽时长条件`,
-      variantCount: 0,
-      dedupeMerged,
-      excludedNoEvidence,
-    };
-  }
-
-  return { ok: true, variantCount, dedupeMerged, excludedNoEvidence };
 }
 
 export function listVariants(batchId: string) {
