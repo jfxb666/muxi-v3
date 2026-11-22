@@ -34,3 +34,23 @@
 ## 三、延期项补验条件
 
 未迁移项（5–10、13）保留原 `window.confirm`，不改变行为；下轮迁移时需按本清单逐项核对文案与测试契约，特别是 SettingsPage 备份恢复（E2E 依赖原生 dialog 事件）与 CompositionPage 驳回原因（prompt 需等价输入控件）。
+
+---
+
+## 四、C-01 迁移后状态更新（2026-11-22，C 方向 v0.2.1）
+
+> 本节为事实追加，不覆盖第一节的历史盘点。
+
+- 当前字面调用点：全仓 renderer 中 `window.confirm` 剩 **2** 处（SettingsPage 备份恢复、SettingsPage 安装更新），`window.prompt` 剩 **1** 处（CompositionPage 驳回原因）。迁移前的字面调用点为 **10** 处（7 confirm + 1 prompt + 2 confirm 保留场景），与历史"14 行逻辑入口项"口径不同（历史条目含入口计数与子场景）。
+- 本轮迁移（对应第一节表格条目）：
+  1. ProjectsPage 删除项目（条目 1）
+  2. AssetsPage 行/侧栏/批量移除（条目 2/3/4）——注：该三项在 v0.2.0 B-05 已迁移，本轮仅复核
+  3. CandidatesPage 删除候选（原延期 P1）
+  4. CandidatesPage 确认人工核实（原延期低风险；ConfirmDialog 新增 `tone="primary"` 非破坏性主色确认）
+  5. CompositionPage 恢复历史版本（原延期 P1）
+  6. ClipsPage 删除片段（原延期 P1）
+  7. RendersPage 取消渲染（原延期 P1）
+  8. TasksPage 取消任务（原延期 P1）
+  9. SettingsPage 删除 Provider（原延期 P1）
+- 保留并维持原判定的 3 处：备份恢复（E2E `page.on("dialog")` 契约）、安装更新（真实更新链路）、驳回原因 prompt（需等价输入控件，单独方案）。
+- 回归证据：`e2e/native-confirm-migration.spec.ts` 8 用例（取消/确认/ESC/主色语义/640px）+ `e2e/danger-confirm.spec.ts` 5 用例全通过。

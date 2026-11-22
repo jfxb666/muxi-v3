@@ -54,3 +54,10 @@
 - 本卡无代码改动：`git diff` 仅包含本审计文档与审计脚本。
 - 基准截图：B-12 的 12 页 × 5 尺寸最终截图即本轮基线（零改动，无需前后对照）。
 - 复现命令：`node scripts/theme-css-audit.mjs src/renderer/src/styles/theme.css`
+
+---
+
+## 更正（2026-11-22，C-08 校准）
+
+- 第一节摘要"`prefers-reduced-motion: reduce` ×7"是正确的；第四节第 1 条把同组块误写为"5 个"（随后列出的行号 974 / 1417 / 1702 / 2188 / 2431 / 2592 / 2832 共 **7** 个是正确的）。以 7 为准，两条现已一致。
+- 其余计数（2838 行、382 规则、72 重复选择器、0 等价重复组、25 个 @media）经 `node scripts/theme-css-audit.mjs` 复核保持不变。
