@@ -1,3 +1,5 @@
+import { sanitizeLogMessage } from "./logger";
+
 export type UpdatePhase =
   | "disabled"
   | "idle"
@@ -83,7 +85,9 @@ export interface UpdateCore {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  // C-04：更新状态 error 经 IPC 返回 UI 并写入数据库，来源异常时必须先脱敏。
+  const text = error instanceof Error ? error.message : String(error);
+  return sanitizeLogMessage(text);
 }
 
 function normalizeReleaseNotes(notes: UpdateInfoLike["releaseNotes"]): string | null {

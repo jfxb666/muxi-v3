@@ -184,6 +184,22 @@ describe("update core", () => {
     expect(logger.error).toHaveBeenCalled();
   });
 
+  it("redacts sensitive fragments in update status errors (C-04)", async () => {
+    const updater = new FakeUpdater();
+    const logger = createLogger();
+    const core = createUpdateCore({
+      isPackaged: true, currentVersion: "0.1.0", owner: "jfxb666", repo: "muxi-v3", updater, logger,
+    });
+
+    await core.check("synthetic-readonly-token");
+    updater.emit("error", new Error("download failed with sk-synthetic-abcdef1234567890"));
+    const failed = core.getStatus(true);
+    expect(failed.phase).toBe("error");
+    expect(failed.error).not.toContain("sk-synthetic-abcdef1234567890");
+    expect(failed.error).toContain("sk-***REDACTED***");
+    expect(logger.error).toHaveBeenCalled();
+  });
+
   it("allows retrying a download after a transient error", async () => {
     const updater = new FakeUpdater();
     const core = createUpdateCore({
