@@ -218,3 +218,13 @@
 3. 自动更新真实上一版本→v0.2.2 端到端验证仍未执行（继续标记"未验证"）
 4. 直写 `mui-btn` 按钮与共享 Button 组件并存（收敛属后续重构卡范围）
 5. `steps/tmp` 辅助脚本已随用随删；`e2e/ux00-inventory.spec.ts` 文件名含 ux00 但在 UX-09 复用于采集 after 截图（命名保留以保持基线可比性）
+
+## REL-00｜发布 — 已发布（用户于本轮明确回复“帮我打包上传”授权）
+
+- 发布 commit：`e137f30`（Tag v0.2.2 annotated，解引用核验一致）
+- Tag：本地创建并推送，远端 `refs/tags/v0.2.2` = `b83f96c`（tag object → e137f30）
+- Release：GitHub Release id 454580791，target_commitish = e137f30
+- 资产：MUXI-Setup-0.2.2.exe / .blockmap / latest.yml 全部 state=uploaded
+- 回读校验：三个资产从远端 API 下载，size 与 SHA-256 全部一致（REMOTE_VERIFY_PASS）
+- 签名状态：NotSigned（已在 release notes 与摘要中披露）
+- 自动更新：仍标记“未验证”（无上一版本端到端证据）
