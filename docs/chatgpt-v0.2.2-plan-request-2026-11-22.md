@@ -54,6 +54,31 @@
 
 ---
 
+## 3.5 v0.2.0 → v0.2.1 本地 Agent 已完成的工作（C 方向，ChatGPT 必读——勿当作待办、勿重复建设）
+
+> 详细逐卡记录（工时/Commit/证据）：`docs/muxi-v0.2.1-execution-log-2026-11-22.md`；此处为面向方案编制的摘要。10 个提交：`557f3be`（C-01）→ `97cafa7`（C-02）→ `51974c5`（C-03）→ `710b634`（C-04）→ `7aca375`（C-05）→ `5ae6d1c`（C-06）→ `1810aab`（C-07）→ `abada27`（C-08）→ `e16459d`（C-09）→ `9c2b8b3`（C-10）。
+
+| 卡 | 本地 Agent 做了什么 | 落点（可复用资产） |
+|---|---|---|
+| C-01 | 把剩余 7 个 `window.confirm`（候选删除/人工核实、恢复版本、删片段、取消渲染、取消任务、删 Provider）迁移到共享 ConfirmDialog；取消/ESC/遮罩无副作用、busy 防重复；ConfirmDialog 新增 `tone="primary"`（人工核实为非破坏性主色确认）；版本一次性切 0.2.1 | `src/renderer/src/components/ui.tsx`（tone prop）、6 个页面、`e2e/native-confirm-migration.spec.ts`（8 用例） |
+| C-02 | 共享 Dialog 键盘焦点圈闭：Tab/Shift+Tab 双向循环、面板态 Tab 处理、禁用/隐藏元素排除、打开顺序栈（多弹窗仅最上层响应）、关闭焦点返回、StrictMode 安全清理 | `ui.tsx` Dialog effect、`e2e/dialog-focus-trap.spec.ts`（6 用例） |
+| C-03 | ErrorBanner 关闭按钮 aria-label；ProgressBar `role=progressbar` + clamp 的 valuenow（indeterminate 无假值）+ `ariaLabel` prop 接入 5 个调用点；Field 单输入自动 htmlFor 绑定；PageHeader 帮助弹层改用共享 Dialog（获得焦点圈闭/ESC/焦点返回），保留 testid | `ui.tsx`、5 个页面调用点、`e2e/a11y-semantics.spec.ts`（4 用例） |
+| C-04 | 主进程日志统一脱敏：electron-log v5 hooks 全局出口（幂等安装），10 类敏感模式（sk-/github_pat_/gh[pousr]_/Bearer/api_key/access_token/refresh_token/authorization/client_secret/password），Error 保形脱敏、JSON replacer 保结构、BigInt 降级；update-core 的 errorMessage 入库/回 UI 前脱敏；Bearer 头语义保留（diagnostics 兼容） | `src/main/services/logger.ts`（sanitizeLogMessage/Value/Args + hook）、`update-core.ts`、`tests/logger.test.ts`（14 用例） |
+| C-05 | generateBatchPlan 全部写操作（删旧方案/插新方案/segments/校验/批次状态）包进 BEGIN IMMEDIATE 事务；中途失败整体回滚；零结果路径先回滚再返回失败——修复了"先删旧方案再失败=丢失历史方案"的数据完整性缺陷 | `src/main/services/batch-service.ts`、`tests/batch-service-plan.test.ts`（3 用例含触发器注入失败） |
+| C-06 | runMigrations 每个 migration 用 BEGIN IMMEDIATE：SQL 与 schema_migrations 登记同事务原子提交；事务内重读版本防 stale 重复应用；失败回滚无半应用状态（schema v11 与历史 SQL 未变，仅执行层） | `src/main/database/migrations.ts`、`tests/migrations.test.ts`（+2 用例） |
+| C-07 | 备份恢复路径防护：resolveInside 逐级 lstat 拒绝 symlink + realpath containment（备份根自身的 symlink 合法）；directoryBytes 不跟随 symlink；缺失文件交还调用方"备份不完整"语义 | `src/main/services/backup-service.ts`、`tests/backup.test.ts`（+3 用例，含重算哈希的恶意备份模拟） |
+| C-08 | 文档事实校准（追加式，不覆盖历史）：危险操作清单加 C-01 后状态（字面调用剩 3 处）、theme-audit 更正（reduced-motion 7 块）、release-notes v0.2.0 Errata（E2E 62→64）；25 篇帮助文章经代码核对无需修正，`verifiedAgainstVersion` 保持 0.2.0 | 3 份 docs 追加 + `docs/muxi-v0.2.1-execution-log-2026-11-22.md` |
+| C-09 | 自动更新条件核对：旧安装包与 v0.2.0 资产齐备，缺隔离验收机与只读 Token → 状态保持"未验证"，审计记录入协议 §9；零代码/零发布 | `docs/auto-update-acceptance-v0.2.0.md` §9 |
+| C-10 | 最终门禁：typecheck 0 / Vitest 44 文件 265 用例 / build 0 / E2E 82/82；专用脚本 `scripts/ui-acceptance-final-v0.2.1.mjs` → `docs/ui-acceptance-v0.2.1-final/` 62 张（12 页×5 尺寸逐页 5/5 + 引导页 + 助手面板），v0.2.0 目录零变更 | 本卡提交 `9c2b8b3` |
+
+**对方案编制的直接含义：**
+1. ConfirmDialog（含 tone）、焦点圈闭 Dialog、logger 脱敏出口已是基础设施——新方案直接复用，不要重复造。
+2. C-01 后危险确认文章的"保留场景示例"仍准确，但**确认交互语义的描述（默认焦点/ESC/防重复）可以核对后补充**——这是文档一致性维度的现成素材。
+3. plan-service 的 saveVariantPlan/restorePlanVersion 尚未做事务保护（C-05 只覆盖自动生成路径）——数据层维度的现成审核点。
+4. E2E 从 64 → 82（+18：native-confirm 8、focus-trap 6、a11y 4），单测从 239 → 265（+26）——新方案的基线必须用这套数字。
+
+---
+
 ## 4. 硬性约束（审核与方案都必须原样遵守）
 
 1. 不删除现有功能、字段、按钮、页面能力或既有 `data-testid`；新增只增不改名。
