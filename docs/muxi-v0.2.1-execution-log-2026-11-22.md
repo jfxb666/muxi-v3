@@ -17,8 +17,8 @@
 | C-06 | migration 原子性 | 通过 | 1.1h | 5ae6d1c | tests/migrations.test.ts 新增 2 用例（v10→v11、失败原子回滚+重试） | 单 migration 单事务；schema v11 与历史 SQL 未变 |
 | C-07 | 备份 symlink 防护 | 通过 | 0.9h | 1810aab | tests/backup.test.ts 新增 3 用例（外部 symlink 拒绝/symlink 根可用/../+重算哈希逃逸拒绝） | 逐级 lstat + realpath containment；目录统计不跟随 symlink |
 | C-08 | 文档事实校准 | 通过 | 0.7h | 本卡 | docs/danger-action-inventory-v0.2.0.md §四、theme-css-audit 更正节、release-notes Errata | Provider 角色声明经代码核对无需修正 |
-| C-09 | 自动更新条件式验收 | 待执行 | — | — | — | 条件核对中 |
-| C-10 | 最终全量回归 | 待执行 | — | — | — | 12 页×5 尺寸截图（专用 v0.2.1 脚本/目录） |
+| C-09 | 自动更新条件式验收 | 未验证（条件缺失） | 0.3h | e16459d | docs/auto-update-acceptance-v0.2.0.md §9 | 旧安装包与 v0.2.0 资产齐备；缺隔离验收机与只读 Token；零代码/零发布 |
+| C-10 | 最终全量回归 | 通过 | 1.4h | 本卡 | 四命令 + docs/ui-acceptance-v0.2.1-final/（62 张） | 见下方最终验收表 |
 
 ## 阶段回归记录
 
@@ -65,3 +65,27 @@
 - 自动更新真实安装链路：未验证（需隔离 Windows 环境 + 旧版安装包 + 只读 Token；本轮无 v0.2.1 发布授权，不得声称 v0.2.1 更新已验证）。
 - 真实付费 Provider 链路：不在本轮范围。
 - C-02 双弹窗"仅最上层响应"：由打开顺序栈结构保证 + 代码审查确认；真实 UI 无双弹窗并发路径，无法以 E2E 构造，未做自动化双弹窗用例。
+
+## C-10 最终验收表（2026-11-22）
+
+| 门禁 | 结果 |
+|---|---|
+| `npm run typecheck` | 退出码 0 |
+| `npm test`（Vitest） | 44 文件 / **265 用例全通过**（基线 42/239 → 新增 logger 14、batch-plan 3、migrations 2、backup 3、update-core 1） |
+| `npm run build` | 退出码 0 |
+| `npm run e2e` | **82/82 全通过**（3.3 分钟；基线 64 + C-01 native-confirm 8 + C-02 focus-trap 6 + C-03 a11y 4） |
+| Electron 12 页×5 尺寸 | `docs/ui-acceptance-v0.2.1-final/` **62 张**（12 页逐页 5/5 + 引导页 + 助手面板；专用脚本 `scripts/ui-acceptance-final-v0.2.1.mjs`，v0.2.0 目录零变更） |
+| 视觉对比 | 项目总览抽查与 v0.2.0 基线一致，无布局/颜色漂移；本轮仅弹窗类交互变化（ConfirmDialog/焦点圈闭/帮助弹层复用 Dialog） |
+| 契约核查 | `git diff 16e6c0d..HEAD -- src/main/ipc/ src/preload/ src/main/database/migrations.ts`：IPC/preload 仅版本常量；migration SQL 内容与编号未变（仅执行层加事务）；schema v11 不变 |
+| 版本 | 五处 0.2.1（C-01 经 `npm run release:version -- 0.2.1` 一次性切换，此后未递增） |
+| Git | 本轮 10 个提交全部推送（557f3be → 本卡）；用户既有 46 个截图改动全程原样保留、未混入提交；无 Tag/Release/main 推送 |
+
+### 生产链路门禁复核（E2E 真实执行，非 Mock）
+
+创建项目（授权门禁）→ 真实扫描（FFprobe）→ Provider 发现/真实推理 → 高光审核（证据/人工核实）→ 组合编排（校验/版本恢复）→ **真实渲染 + QA（黑帧阻断）** → 预算门禁（超预算阻断）→ 人工批准 → **真实导出（SHA-256）**，全部通过（p0-business / task-center / budget / backup / packaged-ipc / asset-import 用例）。
+
+### C 方向最终结论
+
+- **通过**：C-00、C-01、C-02、C-03、C-04、C-05、C-06、C-07、C-08、C-10。
+- **未验证（条件缺失）**：C-09 自动更新真实安装（协议就绪，缺隔离环境与 Token；本轮无发布授权）。
+- **本轮未发布 v0.2.1**：无 Tag、无 Release、未推 main、未合并 PR（任务书 §8 交付定义第 7 条）。
