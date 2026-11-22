@@ -882,7 +882,15 @@ export function SettingsPage() {
                     <div key={meta.key} className="rounded-lg p-2.5" style={{ background: "var(--color-surface-raised)" }}>
                       <div className="mui-settings-budget-row grid grid-cols-[160px_180px_1fr_auto_auto] gap-2 items-end">
                         <div className="mui-settings-budget-label">
-                          <div className="text-sm">{meta.label}</div>
+                          <div className="text-sm">{meta.label}
+                            {/* 方案规划/质量复核当前没有生产消费链路（只有 story_analysis 被 AI 调用消费），如实标注为预留。 */}
+                            {meta.key !== "story_analysis" && (
+                              <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded-full align-middle"
+                                style={{ border: "1px solid var(--color-border-strong)", color: "var(--color-text-dim)" }}>
+                                预留
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>{meta.description}</div>
                         </div>
                         <select data-testid={`role-provider-${meta.key}`} className="px-2 py-1.5 rounded text-xs" value={binding?.providerId || ""}
