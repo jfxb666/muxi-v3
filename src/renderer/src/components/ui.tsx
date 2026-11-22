@@ -605,7 +605,8 @@ export function Dialog({
 // B-05：危险操作确认对话框（与 Dialog 相同的焦点管理：ESC 取消、焦点返回）。
 // - 默认焦点在「取消」，破坏性按钮使用明确动词，不用模糊的「确定」；
 // - busy 期间禁用两个按钮，防止异步操作被重复触发；
-// - 文案必须说明影响对象与是否可恢复，由调用方提供。
+// - 文案必须说明影响对象与是否可恢复，由调用方提供；
+// - tone="danger"（默认）用于不可逆操作；tone="primary" 用于非破坏性的状态确认（按钮主色而非危险色）。
 export function ConfirmDialog({
   open,
   onCancel,
@@ -616,6 +617,7 @@ export function ConfirmDialog({
   cancelLabel = "取消",
   busy = false,
   busyLabel = "处理中…",
+  tone = "danger",
   width = 480,
 }: {
   open: boolean;
@@ -627,6 +629,7 @@ export function ConfirmDialog({
   cancelLabel?: string;
   busy?: boolean;
   busyLabel?: string;
+  tone?: "danger" | "primary";
   width?: number | string;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -652,7 +655,7 @@ export function ConfirmDialog({
           </button>
           <button
             data-testid="confirm-accept"
-            className="mui-btn mui-btn-danger"
+            className={tone === "primary" ? "mui-btn mui-btn-primary" : "mui-btn mui-btn-danger"}
             onClick={onConfirm}
             disabled={busy}
           >

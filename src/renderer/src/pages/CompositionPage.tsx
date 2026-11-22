@@ -6,7 +6,7 @@ import {
   RotateCcw, Save, ShieldCheck, Sparkles, Trash2, X,
 } from "lucide-react";
 import {
-  Chip, EmptyState, ErrorBanner, Field, formatDateTime, NoticeBanner, PageHeader, Panel,
+  Chip, ConfirmDialog, EmptyState, ErrorBanner, Field, formatDateTime, NoticeBanner, PageHeader, Panel,
   PanelHead, ProgressBar, Segmented, StatCard, timecode, fileNameOf, cx,
 } from "../components/ui";
 
@@ -366,9 +366,21 @@ export function CompositionPage() {
     }
   };
 
-  const handleRestore = async (versionId: string) => {
+  // C-01：恢复历史版本改用共享 ConfirmDialog（原 window.confirm）。取消无副作用。
+  const [restoreConfirm, setRestoreConfirm] = useState<{ versionId: string } | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+
+  const requestRestore = (versionId: string) => {
     if (!variantId) return;
-    if (!window.confirm("恢复该历史版本会生成一条新版本记录；当前未保存的修改将丢失。继续吗？")) return;
+    setError(null);
+    setMessage(null);
+    setRestoreConfirm({ versionId });
+    setRestoreBusy(false);
+  };
+
+  const handleRestore = async (versionId: string) => {
+    if (restoreBusy) return;
+    setRestoreBusy(true);
     setError(null);
     setMessage(null);
     const result = (await window.muxi.batches.restoreVersion({ variantId, versionId })) as IpcResult;
@@ -376,7 +388,11 @@ export function CompositionPage() {
       setMessage("已恢复历史版本并生成新版本。");
       await loadVariantDetail(variantId);
       void loadVariants(batchId);
+      setRestoreBusy(false);
+      setRestoreConfirm(null);
     } else {
+      setRestoreBusy(false);
+      setRestoreConfirm(null);
       setError(result.error || "恢复版本失败");
     }
   };
@@ -745,7 +761,7 @@ export function CompositionPage() {
                 <div key={version.id} className="flex items-center justify-between text-[9.5px] px-2 py-1.5 rounded-md"
                   style={{ background: "rgba(8,8,25,0.4)" }}>
                   <span className="truncate">v{version.version} · {version.label} · {formatDateTime(version.created_at)}</span>
-                  <button className="text-[9px] ml-2 flex-shrink-0" style={{ color: "var(--color-primary-soft)" }} onClick={() => handleRestore(version.id)}>
+                  <button className="text-[9px] ml-2 flex-shrink-0" style={{ color: "var(--color-primary-soft)" }} onClick={() => requestRestore(version.id)}>
                     恢复
                   </button>
                 </div>
@@ -802,6 +818,19 @@ export function CompositionPage() {
           </div>
         )}
       </Panel>
+
+      {restoreConfirm && (
+        <ConfirmDialog
+          open
+          onCancel={() => { if (!restoreBusy) setRestoreConfirm(null); }}
+          onConfirm={() => void handleRestore(restoreConfirm.versionId)}
+          busy={restoreBusy}
+          title="恢复历史版本"
+          confirmLabel="恢复该版本"
+          busyLabel="恢复中…"
+          description="恢复该历史版本会生成一条新版本记录；当前未保存的修改将丢失。历史版本不会被删除，该操作可再次恢复到其他版本。"
+        />
+      )}
     </div>
   );
 }

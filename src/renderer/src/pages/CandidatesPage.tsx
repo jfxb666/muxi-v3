@@ -5,7 +5,7 @@ import {
   RefreshCw, ShieldCheck, Star, ThumbsDown, ThumbsUp, Trash2, X,
 } from "lucide-react";
 import {
-  Chip, EmptyState, ErrorBanner, InlineNote, NoticeBanner, PageHeader, Panel, PanelHead,
+  Chip, ConfirmDialog, EmptyState, ErrorBanner, InlineNote, NoticeBanner, PageHeader, Panel, PanelHead,
   ProgressBar, StatCard, timecode, fileNameOf, cx,
 } from "../components/ui";
 import { resolveCandidateShortcut } from "../lib/candidate-shortcuts";
@@ -256,10 +256,52 @@ export function CandidatesPage() {
     await load();
   };
 
-  const handleDelete = async (candidateId: string) => {
-    if (!window.confirm("确定删除该候选吗？")) return;
+  // C-01：删除候选改用共享 ConfirmDialog（原 window.confirm）。取消无副作用。
+  const [confirm, setConfirm] = useState<
+    { kind: "delete-candidate"; candidateId: string }
+    | { kind: "verify-candidate"; candidateId: string }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const closeConfirm = () => {
+    if (confirmBusy) return;
+    setConfirm(null);
+  };
+
+  const requestDeleteCandidate = (candidateId: string) => {
+    setError(null);
+    setConfirm({ kind: "delete-candidate", candidateId });
+    setConfirmBusy(false);
+  };
+
+  const confirmDeleteCandidate = async (candidateId: string) => {
+    if (confirmBusy) return;
+    setConfirmBusy(true);
     const result = (await window.muxi.candidates.delete({ clipId: candidateId })) as IpcResult;
+    setConfirmBusy(false);
+    setConfirm(null);
     if (!result.ok) setError(result.error || "删除失败");
+    await load();
+  };
+
+  const requestConfirmEvidence = (candidateId: string) => {
+    setError(null);
+    setConfirm({ kind: "verify-candidate", candidateId });
+    setConfirmBusy(false);
+  };
+
+  const confirmEvidenceAction = async (candidateId: string) => {
+    if (confirmBusy) return;
+    setConfirmBusy(true);
+    const result = (await window.muxi.candidates.confirmEvidence({
+      candidateId,
+      note: "人工核实：已确认时间码与内容",
+    })) as IpcResult;
+    setConfirmBusy(false);
+    setConfirm(null);
+    if (!result.ok) setError(result.error || "操作失败");
+    else setNotice("已记录人工核实。底层证据仍保持原样。");
     await load();
   };
 
@@ -281,16 +323,7 @@ export function CandidatesPage() {
     }
   };
 
-  const handleConfirmEvidence = async (candidateId: string) => {
-    if (!window.confirm("确认已人工核对该候选的时间码与内容？确认后仍需在高光审核中保留，才能进入组合。")) return;
-    const result = (await window.muxi.candidates.confirmEvidence({
-      candidateId,
-      note: "人工核实：已确认时间码与内容",
-    })) as IpcResult;
-    if (!result.ok) setError(result.error || "操作失败");
-    else setNotice("已记录人工核实。底层证据仍保持原样。");
-    await load();
-  };
+
 
   const toggleBulk = (id: string) => {
     setBulkIds((current) => {
@@ -611,7 +644,7 @@ export function CandidatesPage() {
                   <div className="mui-eyebrow">证据</div>
                   {selected.evidence_status === "inferred" && (
                     <button className="text-[9.5px]" style={{ color: "var(--color-mint)" }}
-                      onClick={() => handleConfirmEvidence(selected.id)}>
+                      onClick={() => requestConfirmEvidence(selected.id)}>
                       <ShieldCheck size={10} className="inline mr-0.5" /> 人工核实
                     </button>
                   )}
@@ -713,7 +746,7 @@ export function CandidatesPage() {
                   <Clock size={12} /> 稍后
                 </button>
               </div>
-              <button className="mui-btn mui-btn-danger w-full !py-1.5 !text-[10.5px]" onClick={() => handleDelete(selected.id)}>
+              <button className="mui-btn mui-btn-danger w-full !py-1.5 !text-[10.5px]" onClick={() => requestDeleteCandidate(selected.id)}>
                 <Trash2 size={12} /> 删除候选
               </button>
             </div>
@@ -728,6 +761,33 @@ export function CandidatesPage() {
           <Loader2 size={13} className="animate-spin" style={{ color: "var(--color-primary)" }} />
           <span className="text-[10.5px]">正在处理批量审核…</span>
         </div>
+      )}
+
+      {confirm?.kind === "delete-candidate" && (
+        <ConfirmDialog
+          open
+          onCancel={closeConfirm}
+          onConfirm={() => void confirmDeleteCandidate(confirm.candidateId)}
+          busy={confirmBusy}
+          title="删除候选"
+          confirmLabel="删除候选"
+          busyLabel="删除中…"
+          description="确定删除该候选吗？候选及其证据关联将被移除，原始素材不受影响。该操作无法撤销。"
+        />
+      )}
+
+      {confirm?.kind === "verify-candidate" && (
+        <ConfirmDialog
+          open
+          onCancel={closeConfirm}
+          onConfirm={() => void confirmEvidenceAction(confirm.candidateId)}
+          busy={confirmBusy}
+          tone="primary"
+          title="记录人工核实"
+          confirmLabel="记录人工核实"
+          busyLabel="记录中…"
+          description="确认已人工核对该候选的时间码与内容？该操作仅记录核实状态，可重复执行；候选仍需在高光审核中保留，才能进入组合编排。"
+        />
       )}
     </div>
   );

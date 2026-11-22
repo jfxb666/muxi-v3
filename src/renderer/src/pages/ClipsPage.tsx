@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Film, Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import { StatusBadge } from "../components/StatusBadge";
 import {
-  EmptyState, ErrorBanner, Field, PageHeader, Panel, PanelHead, shortTimecode,
+  ConfirmDialog, EmptyState, ErrorBanner, Field, PageHeader, Panel, PanelHead, shortTimecode,
 } from "../components/ui";
 
 interface Asset {
@@ -97,9 +97,23 @@ export function ClipsPage() {
     }
   };
 
+  // C-01：删除片段改用共享 ConfirmDialog（原 window.confirm）。取消无副作用。
+  const [deleteConfirm, setDeleteConfirm] = useState<{ clipId: string; name: string } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const requestDelete = (clipId: string) => {
+    const clip = clips.find((c) => c.id === clipId);
+    setError(null);
+    setDeleteConfirm({ clipId, name: clip?.name || clipId.slice(0, 8) });
+    setDeleteBusy(false);
+  };
+
   const handleDelete = async (clipId: string) => {
-    if (!window.confirm("确定删除该片段吗？已渲染的输出文件不会被删除。")) return;
+    if (deleteBusy) return;
+    setDeleteBusy(true);
     const res = (await window.muxi.clips.delete({ clipId })) as IpcResult;
+    setDeleteBusy(false);
+    setDeleteConfirm(null);
     if (!res.ok) setError(res.error || "删除失败");
     load();
   };
@@ -266,7 +280,7 @@ export function ClipsPage() {
                         <button
                           className="mui-icon-btn !w-7 !h-7"
                           style={{ color: "var(--color-error)" }}
-                          onClick={() => handleDelete(c.id)}
+                          onClick={() => requestDelete(c.id)} data-testid="clip-delete"
                           title="删除片段"
                           aria-label={`删除片段 ${c.name || "未命名"}`}
                         >
@@ -280,6 +294,18 @@ export function ClipsPage() {
             </table>
           </div>
         </Panel>
+      )}
+      {deleteConfirm && (
+        <ConfirmDialog
+          open
+          onCancel={() => { if (!deleteBusy) setDeleteConfirm(null); }}
+          onConfirm={() => void handleDelete(deleteConfirm.clipId)}
+          busy={deleteBusy}
+          title="删除片段"
+          confirmLabel="删除片段"
+          busyLabel="删除中…"
+          description={<>确定删除片段「{deleteConfirm.name}」吗？片段记录将被移除，已渲染的输出文件不会被删除。该操作无法撤销。</>}
+        />
       )}
     </div>
   );

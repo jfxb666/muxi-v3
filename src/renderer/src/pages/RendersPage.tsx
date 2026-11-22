@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Film, ListChecks, Pause, Play, PlayCircle, RefreshCw, RotateCcw, FolderOpen, XCircle } from "lucide-react";
 import { StatusBadge } from "../components/StatusBadge";
-import { EmptyState, ErrorBanner, PageHeader, Panel, PanelHead, fileNameOf } from "../components/ui";
+import { ConfirmDialog, EmptyState, ErrorBanner, PageHeader, Panel, PanelHead, fileNameOf } from "../components/ui";
 
 interface RenderJob {
   id: string;
@@ -59,9 +59,22 @@ export function RendersPage() {
     load();
   };
 
+  // C-01：取消渲染改用共享 ConfirmDialog（原 window.confirm）。取消无副作用。
+  const [cancelConfirm, setCancelConfirm] = useState<{ jobId: string } | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
+
+  const requestCancel = (jobId: string) => {
+    setError(null);
+    setCancelConfirm({ jobId });
+    setCancelBusy(false);
+  };
+
   const handleCancel = async (jobId: string) => {
-    if (!window.confirm("确定取消该渲染任务吗？已生成的临时文件将被清理。")) return;
+    if (cancelBusy) return;
+    setCancelBusy(true);
     await window.muxi.render.cancel({ jobId });
+    setCancelBusy(false);
+    setCancelConfirm(null);
     load();
   };
 
@@ -186,7 +199,7 @@ export function RendersPage() {
                 )}
                 {["queued", "running"].includes(job.status) && (
                   <button className="mui-btn mui-btn-danger !py-1 !text-[11px]"
-                    onClick={() => handleCancel(job.id)}>
+                    onClick={() => requestCancel(job.id)}>
                     <XCircle size={12} /> 取消
                   </button>
                 )}
@@ -197,7 +210,7 @@ export function RendersPage() {
                       <PlayCircle size={12} /> 继续
                     </button>
                     <button className="mui-btn mui-btn-danger !py-1 !text-[11px]"
-                      onClick={() => handleCancel(job.id)}>
+                      onClick={() => requestCancel(job.id)}>
                       <XCircle size={12} /> 取消
                     </button>
                   </>
@@ -224,6 +237,18 @@ export function RendersPage() {
             </div>
           ))}
         </div>
+      )}
+      {cancelConfirm && (
+        <ConfirmDialog
+          open
+          onCancel={() => { if (!cancelBusy) setCancelConfirm(null); }}
+          onConfirm={() => void handleCancel(cancelConfirm.jobId)}
+          busy={cancelBusy}
+          title="取消渲染任务"
+          confirmLabel="取消任务"
+          busyLabel="取消中…"
+          description="确定取消该渲染任务吗？渲染会停止，已生成的临时文件将被清理；任务可重新发起。已完成的渲染不受影响。"
+        />
       )}
     </div>
   );

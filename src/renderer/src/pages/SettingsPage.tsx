@@ -3,7 +3,7 @@ import {
   Archive, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Cpu, Download, FlaskConical, FolderOpen,
   Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wifi, XCircle,
 } from "lucide-react";
-import { ErrorBanner, formatDateTime, NoticeBanner, PageHeader } from "../components/ui"; 
+import { ConfirmDialog, ErrorBanner, formatDateTime, NoticeBanner, PageHeader } from "../components/ui";
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
@@ -356,9 +356,23 @@ export function SettingsPage() {
     loadProviders();
   };
 
+  // C-01：删除 Provider 改用共享 ConfirmDialog（原 window.confirm）。取消无副作用。
+  const [providerDeleteConfirm, setProviderDeleteConfirm] = useState<{ providerId: string; name: string } | null>(null);
+  const [providerDeleteBusy, setProviderDeleteBusy] = useState(false);
+
+  const requestDeleteProvider = (providerId: string) => {
+    const provider = providers.find((item) => item.id === providerId);
+    setError(null);
+    setProviderDeleteConfirm({ providerId, name: provider?.display_name || providerId.slice(0, 8) });
+    setProviderDeleteBusy(false);
+  };
+
   const handleDelete = async (providerId: string) => {
-    if (!window.confirm("确定删除该 Provider 吗？")) return;
+    if (providerDeleteBusy) return;
+    setProviderDeleteBusy(true);
     const res = (await window.muxi.providers.delete({ providerId })) as IpcResult;
+    setProviderDeleteBusy(false);
+    setProviderDeleteConfirm(null);
     if (!res.ok) setError(res.error || "删除失败");
     loadProviders();
   };
@@ -765,7 +779,7 @@ export function SettingsPage() {
                         }} title="模型与推理测试">
                         {expandedProvider === p.id ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                       </button>
-                      <button className="p-1.5 rounded" style={{ color: "var(--color-error)" }} onClick={() => handleDelete(p.id)}>
+                      <button className="p-1.5 rounded" style={{ color: "var(--color-error)" }} onClick={() => requestDeleteProvider(p.id)} data-testid="provider-delete">
                         <Trash2 size={13} />
                       </button>
                     </div>
@@ -1240,6 +1254,18 @@ export function SettingsPage() {
             </div>
           </section>
         </div>
+      )}
+      {providerDeleteConfirm && (
+        <ConfirmDialog
+          open
+          onCancel={() => { if (!providerDeleteBusy) setProviderDeleteConfirm(null); }}
+          onConfirm={() => void handleDelete(providerDeleteConfirm.providerId)}
+          busy={providerDeleteBusy}
+          title="删除 Provider"
+          confirmLabel="删除 Provider"
+          busyLabel="删除中…"
+          description={<>确定删除 Provider「{providerDeleteConfirm.name}」吗？该 Provider 的配置、模型测试历史将被移除，可重新添加；已配置的角色绑定需要重新设置。该操作无法撤销。</>}
+        />
       )}
     </div>
   );

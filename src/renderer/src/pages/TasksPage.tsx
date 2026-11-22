@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, Ban, FolderOpen, ListChecks, Pause, PlayCircle, RefreshCw, RotateCcw, XCircle,
 } from "lucide-react";
+import { ConfirmDialog } from "../components/ui";
 import { StatusBadge } from "../components/StatusBadge";
 import { ErrorBanner, PageHeader, Panel, PanelHead, cx } from "../components/ui";
 
@@ -188,9 +189,29 @@ export function TasksPage() {
 
   const hasActive = useMemo(() => tasks.some((task) => activeStatuses.includes(task.status)), [tasks]);
 
+  // C-01：取消任务改用共享 ConfirmDialog（原 window.confirm）。取消无副作用。
+  const [cancelConfirm, setCancelConfirm] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
+
+  const requestAction = (action: "pause" | "resume" | "cancel" | "retry") => {
+    if (action === "cancel") {
+      setCancelBusy(false);
+      setCancelConfirm(true);
+      return;
+    }
+    void runAction(action);
+  };
+
+  const confirmCancelAction = async () => {
+    if (cancelBusy || !selectedId) return;
+    setCancelBusy(true);
+    await runAction("cancel");
+    setCancelBusy(false);
+    setCancelConfirm(false);
+  };
   const runAction = async (action: "pause" | "resume" | "cancel" | "retry") => {
     if (!selectedId) return;
-    if (action === "cancel" && !window.confirm("确定取消该任务吗？未完成的渲染会停止，已生成的临时文件将被清理。")) return;
+
     setLoading(true);
     setError(null);
     const api = window.muxi.render;
@@ -366,7 +387,7 @@ export function TasksPage() {
                       <button disabled={loading} className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-warning)" }}
                         onClick={() => runAction("pause")}><Pause size={12} /> 暂停</button>
                       <button disabled={loading} className="mui-btn mui-btn-danger !py-1 !text-[11px]"
-                        onClick={() => runAction("cancel")}><Ban size={12} /> 取消</button>
+                        onClick={() => requestAction("cancel")}><Ban size={12} /> 取消</button>
                     </>
                   )}
                   {current.status === "paused" && (
@@ -374,7 +395,7 @@ export function TasksPage() {
                       <button disabled={loading} className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-mint)" }}
                         onClick={() => runAction("resume")}><PlayCircle size={12} /> 继续</button>
                       <button disabled={loading} className="mui-btn mui-btn-danger !py-1 !text-[11px]"
-                        onClick={() => runAction("cancel")}><XCircle size={12} /> 取消</button>
+                        onClick={() => requestAction("cancel")}><XCircle size={12} /> 取消</button>
                     </>
                   )}
                   {retryStatuses.includes(current.status) && (
@@ -505,6 +526,18 @@ export function TasksPage() {
             )}
           </div>
         </div>
+      )}
+      {cancelConfirm && (
+        <ConfirmDialog
+          open
+          onCancel={() => { if (!cancelBusy) setCancelConfirm(false); }}
+          onConfirm={() => void confirmCancelAction()}
+          busy={cancelBusy}
+          title="取消任务"
+          confirmLabel="取消任务"
+          busyLabel="取消中…"
+          description="确定取消该任务吗？未完成的渲染会停止，已生成的临时文件将被清理；任务可重试重新发起。已完成的任务不受影响。"
+        />
       )}
     </div>
   );
