@@ -637,7 +637,16 @@ export function ProjectsPage() {
                     key={project.id}
                     data-testid="project-card"
                     className="mui-project-card"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`打开项目 ${project.name}`}
                     onClick={() => navigate(`/project/${project.id}/assets`)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        navigate(`/project/${project.id}/assets`);
+                      }
+                    }}
                   >
                     <div className="mui-project-cover">
                       {visual?.thumbnailAssetId ? (
@@ -693,6 +702,7 @@ export function ProjectsPage() {
                             className="mui-icon-btn !w-7 !h-7 flex-shrink-0"
                             data-testid="project-delete"
                             title="删除项目"
+                            aria-label="删除项目"
                             onClick={(event) => {
                               event.stopPropagation();
                               handleDelete(project.id, project.name);
@@ -813,67 +823,63 @@ export function ProjectsPage() {
       )}
 
       {showCreate && (
-        <div className="mui-scrim" onClick={() => setShowCreate(false)}>
-          <div className="mui-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="px-5 py-4 border-b flex items-center justify-between"
-              style={{ borderColor: "rgba(55,49,95,0.65)" }}>
-              <div>
-                <div className="mui-eyebrow">创建工程</div>
-                <h2 className="text-[16px] font-semibold mt-0.5">新建项目</h2>
+        <Dialog
+          open
+          onClose={() => setShowCreate(false)}
+          title="新建项目"
+          meta="创建工程"
+          width={660}
+        >
+          <div className="p-1 space-y-3.5">
+            {health && (!health.ffmpeg.available || !health.ffprobe.available) && (
+              <div className="rounded-lg px-3 py-2 text-[11px]"
+                style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
+                媒体工具未就绪。请安装 FFmpeg / FFprobe，或通过 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 指定路径。
               </div>
-              <button className="mui-icon-btn" onClick={() => setShowCreate(false)}>✕</button>
-            </div>
-            <div className="p-5 space-y-3.5">
-              {health && (!health.ffmpeg.available || !health.ffprobe.available) && (
-                <div className="rounded-lg px-3 py-2 text-[11px]"
-                  style={{ background: "rgba(243,183,94,0.1)", border: "1px solid rgba(243,183,94,0.3)", color: "#f3cf9b" }}>
-                  媒体工具未就绪。请安装 FFmpeg / FFprobe，或通过 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 指定路径。
-                </div>
-              )}
-              <Field label="项目名称">
+            )}
+            <Field label="项目名称">
+              <input
+                data-testid="project-name"
+                className="mui-input"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="例如：夜色短剧"
+              />
+            </Field>
+            <Field label="工作目录" hint="创建后会自动递归扫描该目录中的视频，源文件不会被复制或移动。">
+              <div className="flex gap-2">
                 <input
-                  data-testid="project-name"
-                  className="mui-input"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="例如：夜色短剧"
+                  data-testid="project-root"
+                  className="mui-input flex-1"
+                  value={rootPath}
+                  readOnly
+                  placeholder="选择本地目录"
                 />
-              </Field>
-              <Field label="工作目录" hint="创建后会自动递归扫描该目录中的视频，源文件不会被复制或移动。">
-                <div className="flex gap-2">
-                  <input
-                    data-testid="project-root"
-                    className="mui-input flex-1"
-                    value={rootPath}
-                    readOnly
-                    placeholder="选择本地目录"
-                  />
-                  <button data-testid="project-browse" className="mui-btn flex-shrink-0" onClick={selectDirectory}>
-                    <FolderOpen size={14} /> 浏览
-                  </button>
-                </div>
-              </Field>
-              <div className="rounded-xl p-3 space-y-2.5"
-                style={{ background: "rgba(8,8,25,0.42)", border: "1px solid rgba(55,49,95,0.7)" }}>
-                <label className="flex items-start gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
-                  <input
-                    data-testid="project-rights"
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={rightsConfirmed}
-                    onChange={(event) => setRightsConfirmed(event.target.checked)}
-                  />
-                  <span>我确认拥有该项目素材的版权，或已获得必要的剪辑、改编和发布授权。该声明会记录确认时间，但不替代正式法律授权文件。</span>
-                </label>
-                <input
-                  className="mui-input"
-                  value={rightsScope}
-                  onChange={(event) => setRightsScope(event.target.value)}
-                  placeholder="授权范围 / 来源备注（可选）"
-                />
+                <button data-testid="project-browse" className="mui-btn flex-shrink-0" onClick={selectDirectory}>
+                  <FolderOpen size={14} /> 浏览
+                </button>
               </div>
+            </Field>
+            <div className="rounded-xl p-3 space-y-2.5"
+              style={{ background: "rgba(8,8,25,0.42)", border: "1px solid rgba(55,49,95,0.7)" }}>
+              <label className="flex items-start gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
+                <input
+                  data-testid="project-rights"
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={rightsConfirmed}
+                  onChange={(event) => setRightsConfirmed(event.target.checked)}
+                />
+                <span>我确认拥有该项目素材的版权，或已获得必要的剪辑、改编和发布授权。该声明会记录确认时间，但不替代正式法律授权文件。</span>
+              </label>
+              <input
+                className="mui-input"
+                value={rightsScope}
+                onChange={(event) => setRightsScope(event.target.value)}
+                placeholder="授权范围 / 来源备注（可选）"
+              />
             </div>
-            <div className="px-5 py-3.5 border-t flex justify-end gap-2" style={{ borderColor: "rgba(55,49,95,0.65)" }}>
+            <div className="flex justify-end gap-2 pt-1">
               <button className="mui-btn mui-btn-ghost" onClick={() => setShowCreate(false)}>取消</button>
               <button
                 data-testid="project-create-submit"
@@ -885,7 +891,7 @@ export function ProjectsPage() {
               </button>
             </div>
           </div>
-        </div>
+        </Dialog>
       )}
       {confirm?.kind === "delete-project" && (
         <ConfirmDialog
