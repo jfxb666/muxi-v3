@@ -598,7 +598,11 @@ export function Dialog({
       }
       if (event.key !== "Tab") return;
       const panel = panelRef.current;
-      if (!panel || !panel.contains(event.target as Node)) return;
+      if (!panel) return;
+      // UX v0.2.2 (UX-04)：以 document.activeElement 判定归属，而不是 event.target。
+      // 焦点可能被程序化移到弹窗外（此时 keydown 的 target 在 body/外部元素上），
+      // 旧实现在这里提前 return，导致圈闭回收分支永远不触发。现在统一交给
+      // 下方回收分支：焦点不在面板内时拉回面板。
       const focusable = getFocusable();
       const active = document.activeElement;
       const activeInPanel = active instanceof HTMLElement && panel.contains(active);

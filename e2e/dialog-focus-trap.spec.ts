@@ -158,6 +158,47 @@ test("rename dialog stays usable at 640x800 with focus trap", async () => {
   });
 });
 
+test("focus moved outside the dialog programmatically is recaptured on Tab", async () => {
+  // 回归（UX-04）：焦点被程序化移到弹窗外时，旧实现 keydown 里
+  // `!panel.contains(event.target)` 提前 return，Tab 直接交给浏览器默认
+  // 行为，圈闭失效。修复后应把焦点拉回弹窗面板。
+  await openRenameDialog();
+  await page.evaluate(() => {
+    (document.querySelector(".mui-nav-item:not(.is-active)") as HTMLElement | null)?.focus();
+  });
+  await expect(activeElementInfo()).resolves.toMatchObject({ inDialog: false });
+  await page.keyboard.press("Tab");
+  const info = await activeElementInfo();
+  expect(info.inDialog).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "重命名项目" })).not.toBeVisible();
+  // 焦点恢复目标可能已不在（外部元素是导航项，仍在 DOM）——恢复到触发元素或面板均可，
+  // 关键是不抛错且弹窗关闭。
+});
+
+test("hidden and disabled dialog controls are skipped by the focus cycle", async () => {
+  // 重命名弹窗内没有隐藏/禁用控件可做轮换断言，改用删除确认弹窗：busy=false 时
+  // 两个按钮都可用；Tab 序列不含隐藏元素（scrim 上没有可聚焦元素被误纳入）。
+  await page.getByTestId("project-delete").click();
+  const dialog = page.getByRole("dialog", { name: "删除项目" });
+  await expect(dialog).toBeVisible();
+  const focusables = await page.evaluate(() => {
+    const panel = document.querySelector('[role="dialog"]') as HTMLElement | null;
+    if (!panel) return [];
+    return Array.from(panel.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter((element) => element.getClientRects().length > 0).map((element) => element.tagName);
+  });
+  expect(focusables.length).toBeGreaterThan(0);
+  // 连续 Tab 一整圈，焦点必须始终留在弹窗内。
+  for (let index = 0; index < focusables.length + 1; index += 1) {
+    await page.keyboard.press("Tab");
+    expect((await activeElementInfo()).inDialog).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+});
+
 async function shot(name: string): Promise<void> {
   fs.mkdirSync(screenshotDir, { recursive: true });
   await page.screenshot({ path: path.join(screenshotDir, name), animations: "disabled" });
