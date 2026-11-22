@@ -575,6 +575,7 @@ export function CandidatesPage() {
                         <button
                           className="mui-icon-btn !w-7 !h-7"
                           title="保留片段"
+                          aria-label="保留片段"
                           style={{ color: "var(--color-mint)" }}
                           onClick={(event) => { event.stopPropagation(); void reviewOne(candidate.id, "approved"); }}
                         >
@@ -583,6 +584,7 @@ export function CandidatesPage() {
                         <button
                           className="mui-icon-btn !w-7 !h-7"
                           title="驳回片段"
+                          aria-label="驳回片段"
                           style={{ color: "var(--color-error)" }}
                           onClick={(event) => { event.stopPropagation(); void reviewOne(candidate.id, "rejected"); }}
                         >

@@ -513,6 +513,9 @@ export function AnalysisPage() {
                 >
                   <span
                     className="w-5 h-5 rounded-md flex-shrink-0 flex items-center justify-center"
+                    role="checkbox"
+                    aria-checked={checked}
+                    aria-label={`${checked ? "取消选择" : "选择"} ${fileNameOf(asset.source_path)}`}
                     style={{
                       background: checked ? "var(--color-primary-strong)" : "rgba(8,8,24,0.6)",
                       border: `1px solid ${checked ? "var(--color-primary)" : "rgba(255,255,255,0.18)"}`,
