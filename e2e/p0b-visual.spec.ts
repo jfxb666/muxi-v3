@@ -6,11 +6,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveScreenshotDir } from "./e2e-artifacts-dir";
 
 const root = path.resolve(__dirname, "..");
 const require = createRequire(__filename);
-const screenshotDir = path.join(root, "docs", "p0b-screenshots");
-const acceptanceDir = path.join(root, "docs", "ui-acceptance-2026-11-21");
+const screenshotDir = resolveScreenshotDir("p0b-visual", path.join(root, "docs", "p0b-screenshots"));
+const acceptanceDir = resolveScreenshotDir("p0b-visual-acceptance", path.join(root, "docs", "ui-acceptance-2026-11-21"));
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const SECOND_PROJECT_ID = "11111111-2222-4222-8222-222222222222";

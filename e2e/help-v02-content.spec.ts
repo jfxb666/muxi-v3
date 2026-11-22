@@ -2,9 +2,10 @@ import { test, expect, _electron as electron, type ElectronApplication, type Pag
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveScreenshotDir } from "./e2e-artifacts-dir";
 
 const root = path.resolve(__dirname, "..");
-const screenshotDir = path.join(root, "docs", "b08-screenshots");
+const screenshotDir = resolveScreenshotDir("help-v02-content", path.join(root, "docs", "b08-screenshots"));
 
 let app: ElectronApplication;
 let page: Page;

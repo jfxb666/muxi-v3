@@ -4,10 +4,11 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveScreenshotDir } from "./e2e-artifacts-dir";
 
 const root = path.resolve(__dirname, "..");
 const require = createRequire(__filename);
-const screenshotDir = path.join(root, "docs", "b05-screenshots");
+const screenshotDir = resolveScreenshotDir("danger-confirm", path.join(root, "docs", "b05-screenshots"));
 
 const PROJECT_ID = "33555555-1111-4111-8111-111111111111";
 const ASSET_A = "33555555-2222-4222-8222-222222222221";

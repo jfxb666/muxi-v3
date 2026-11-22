@@ -4,10 +4,11 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveScreenshotDir } from "./e2e-artifacts-dir";
 
 const root = path.resolve(__dirname, "..");
 const require = createRequire(__filename);
-const screenshotDir = path.join(root, "docs", "b04-screenshots");
+const screenshotDir = resolveScreenshotDir("task-center-refresh", path.join(root, "docs", "b04-screenshots"));
 
 const PROJECT_ID = "22333333-1111-4111-8111-111111111111";
 const ASSET_ID = "22333333-2222-4222-8222-222222222222";

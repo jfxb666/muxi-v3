@@ -4,10 +4,11 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveScreenshotDir } from "./e2e-artifacts-dir";
 
 const root = path.resolve(__dirname, "..");
 const require = createRequire(__filename);
-const screenshotDir = path.join(root, "docs", "b01-screenshots");
+const screenshotDir = resolveScreenshotDir("project-rename", path.join(root, "docs", "b01-screenshots"));
 const PROJECT_ID = "cccccccc-3333-4333-8333-333333333333";
 const INITIAL_NAME = "重命名验收项目";
 const RENAMED_NAME = "深夜食堂剪辑计划";
@@ -42,7 +43,7 @@ async function setContentSize(width: number, height: number): Promise<void> {
 async function shot(name: string): Promise<void> {
   fs.mkdirSync(screenshotDir, { recursive: true });
   await page.screenshot({ path: path.join(screenshotDir, name), animations: "disabled" });
-  console.log("saved", path.join("docs", "b01-screenshots", name));
+  console.log("saved", path.join(screenshotDir, name));
 }
 
 function queryDb<T>(sql: string, ...params: unknown[]): T[] {

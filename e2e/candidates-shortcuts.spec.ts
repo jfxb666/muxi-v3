@@ -5,10 +5,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveScreenshotDir } from "./e2e-artifacts-dir";
 
 const root = path.resolve(__dirname, "..");
 const require = createRequire(__filename);
-const screenshotDir = path.join(root, "docs", "b02-screenshots");
+const screenshotDir = resolveScreenshotDir("candidates-shortcuts", path.join(root, "docs", "b02-screenshots"));
 
 const PROJECT_ID = "dddddddd-4444-4444-8444-444444444444";
 const ASSET_A = "eeeeeeee-1111-4111-8111-111111111111";
