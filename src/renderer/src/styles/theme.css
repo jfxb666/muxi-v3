@@ -793,9 +793,6 @@ body {
 
 /* ---- MUXI commercial glass system · foundation pass ---- */
 :root {
-  --glass-panel: rgba(18, 17, 43, 0.68);
-  --glass-panel-strong: rgba(15, 14, 36, 0.84);
-  --glass-panel-soft: rgba(29, 27, 64, 0.48);
   --glass-border: rgba(183, 163, 255, 0.16);
   --glass-highlight: rgba(255, 255, 255, 0.055);
   --glass-blur: 18px;
@@ -1017,10 +1014,22 @@ body {
   --color-text-soft: #c7c2dd;
   --color-text-muted: #aaa4c8;
   --color-text-dim: #948ec0;
-  --color-success-bg: rgba(39, 215, 170, 0.1);
-  --color-warning-bg: rgba(243, 183, 94, 0.1);
-  --color-error-bg: rgba(241, 106, 134, 0.1);
   --focus-ring: 0 0 0 3px rgba(163, 91, 255, 0.2);
+
+  /* UX v0.2.2 notice tokens: inline banners share one semantic surface scale.
+     Values are carried over verbatim from the previous inline literals in
+     components/ui.tsx (InlineNote / NoticeBanner / ErrorBanner). */
+  --notice-bg-mint: rgba(39, 215, 170, 0.09);
+  --notice-bg-warning: rgba(243, 183, 94, 0.10);
+  --notice-bg-danger: rgba(241, 106, 134, 0.12);
+  --notice-border-mint: rgba(39, 215, 170, 0.26);
+  --notice-border-mint-strong: rgba(39, 215, 170, 0.3);
+  --notice-border-warning: rgba(243, 183, 94, 0.26);
+  --notice-border-warning-strong: rgba(243, 183, 94, 0.3);
+  --notice-border-danger: rgba(241, 106, 134, 0.26);
+  --notice-border-danger-strong: rgba(241, 106, 134, 0.36);
+  --notice-border-primary: rgba(163, 91, 255, 0.28);
+  --notice-border-neutral: rgba(55, 49, 95, 0.7);
 }
 
 html,
@@ -1425,9 +1434,6 @@ textarea,
 
 /* ---- MUXI glass UI · stage 3 visual refinement ---- */
 :root {
-  --glass-panel: rgba(20, 19, 46, 0.54);
-  --glass-panel-strong: rgba(15, 14, 36, 0.76);
-  --glass-panel-soft: rgba(34, 31, 72, 0.38);
   --glass-border: rgba(198, 181, 255, 0.19);
   --glass-highlight: rgba(255, 255, 255, 0.085);
   --glass-blur: 22px;

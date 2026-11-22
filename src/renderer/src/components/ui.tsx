@@ -409,11 +409,11 @@ export function InlineNote({
     tone === "primary" ? "var(--color-primary-soft)" :
     "var(--color-text-muted)";
   const border =
-    tone === "mint" ? "rgba(39,215,170,0.26)" :
-    tone === "warning" ? "rgba(243,183,94,0.26)" :
-    tone === "danger" ? "rgba(241,106,134,0.26)" :
-    tone === "primary" ? "rgba(163,91,255,0.28)" :
-    "rgba(55,49,95,0.7)";
+    tone === "mint" ? "var(--notice-border-mint)" :
+    tone === "warning" ? "var(--notice-border-warning)" :
+    tone === "danger" ? "var(--notice-border-danger)" :
+    tone === "primary" ? "var(--notice-border-primary)" :
+    "var(--notice-border-neutral)";
   return (
     <div
       className="flex items-start gap-2 rounded-lg px-3 py-2.5 text-[11px] leading-relaxed"
@@ -430,7 +430,7 @@ export function ErrorBanner({ children, onClose, helpArticleId }: { children: Re
   return (
     <div
       className="flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4"
-      style={{ background: "rgba(241,106,134,0.12)", border: "1px solid rgba(241,106,134,0.36)", color: "#ffd6df" }}
+      style={{ background: "var(--notice-bg-danger)", border: "1px solid var(--notice-border-danger-strong)", color: "#ffd6df" }}
     >
       <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
       <div className="flex-1 min-w-0">
@@ -457,8 +457,8 @@ export function NoticeBanner({ children, tone = "mint" }: { children: ReactNode;
     <div
       className="rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4 break-words"
       style={{
-        background: tone === "warning" ? "rgba(243,183,94,0.10)" : "rgba(39,215,170,0.09)",
-        border: `1px solid ${tone === "warning" ? "rgba(243,183,94,0.3)" : "rgba(39,215,170,0.3)"}`,
+        background: tone === "warning" ? "var(--notice-bg-warning)" : "var(--notice-bg-mint)",
+        border: `1px solid ${tone === "warning" ? "var(--notice-border-warning-strong)" : "var(--notice-border-mint-strong)"}`,
         color: tone === "warning" ? "#f7cf96" : "#8ff0d6",
       }}
     >
