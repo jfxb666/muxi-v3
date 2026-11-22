@@ -51,6 +51,7 @@ function NavItem({
         if (disabled) event.preventDefault();
       }}
       aria-label={item.label}
+      aria-disabled={disabled || undefined}
       title={item.label}
       className={({ isActive }) => `mui-nav-item ${isActive && !disabled ? "is-active" : ""} ${disabled ? "is-disabled" : ""}`}
     >

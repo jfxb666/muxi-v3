@@ -1808,6 +1808,19 @@ body {
   font-size: 10.5px;
 }
 
+/* UX v0.2.2 (UX-02): topbar stage chips keep one row without squeezing the
+   project title or the right-side actions; overflow is hidden, never wrapped. */
+.mui-topbar-stages {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.mui-topbar-stages .mui-chip {
+  flex: 0 0 auto;
+}
+
 .mui-content {
   overscroll-behavior: contain;
   scroll-padding-block: 20px;
