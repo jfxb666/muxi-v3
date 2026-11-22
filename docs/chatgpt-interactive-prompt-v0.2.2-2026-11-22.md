@@ -25,9 +25,28 @@
 - 版本 0.2.1（五处：package.json / package-lock / preload appVersion / app-meta / constants / AppShell 状态栏）；无 v0.2.1 Tag、无 Release
 - 最新 Release v0.2.0（exe + blockmap + latest.yml）
 - 质量基线：typecheck 0；Vitest **44 文件/265 用例**；E2E **82/82**；截图 `docs/ui-acceptance-v0.2.1-final/` 62 张
-- C 方向完成：C-01 七个 confirm 迁移（ConfirmDialog 新增 tone="primary"）、C-02 Dialog 焦点圈闭（顶层栈 + 面板态 Tab）、C-03 ARIA/Field/帮助弹层、C-04 electron-log 全局脱敏 hook + update 状态脱敏、C-05 批次方案事务、C-06 migration 原子事务、C-07 备份 symlink/realpath 防护、C-08 文档校准（Errata 惯例）、C-09 自动更新审计（未验证，缺环境）、C-10 全量回归
 - 遗留：3 处原生对话框保留、theme.css 收敛、自动更新真实验证（协议就绪）、plan-service saveVariantPlan 事务边界待审核
 - 工作区：~78 个未提交 docs/ 截图改动（历史验收产物），不得混入提交
+
+## 本地 Agent 已完成的工作（C 方向 v0.2.1，逐卡摘要——完整版见规划请求 §3.5 与执行记录）
+
+> 提交链：`557f3be`(C-01) → `97cafa7`(C-02) → `51974c5`(C-03) → `710b634`(C-04) → `7aca375`(C-05) → `5ae6d1c`(C-06) → `1810aab`(C-07) → `abada27`(C-08) → `e16459d`(C-09) → `9c2b8b3`(C-10)。ChatGPT 审核与编制方案时**以这些为已成立的事实，勿当作待办、勿重复建设**。
+
+| 卡 | 做了什么 | 落点 |
+|---|---|---|
+| C-01 | 7 个 `window.confirm` 迁移到共享 ConfirmDialog（候选删除/人工核实、恢复版本、删片段、取消渲染、取消任务、删 Provider）；ConfirmDialog 新增 `tone="primary"` 非破坏性确认；版本切 0.2.1 | `ui.tsx` tone prop + 6 页面 + `e2e/native-confirm-migration.spec.ts` |
+| C-02 | Dialog 键盘焦点圈闭：Tab/Shift+Tab 双向循环、面板态处理、禁用/隐藏元素排除、打开顺序栈（多弹窗仅最上层响应）、焦点返回、StrictMode 清理 | `ui.tsx` Dialog effect + `e2e/dialog-focus-trap.spec.ts` |
+| C-03 | ErrorBanner 关闭按钮 aria-label；progressbar ARIA（clamp、indeterminate 无假值）+ `ariaLabel` 接 5 个调用点；Field 自动 htmlFor；帮助弹层复用共享 Dialog | `ui.tsx` + 5 页面 + `e2e/a11y-semantics.spec.ts` |
+| C-04 | 主进程日志统一脱敏：electron-log v5 全局 hook（幂等）、10 类敏感模式、Error 保形/JSON 保结构/BigInt 降级；update-core errorMessage 入库前脱敏；Bearer 头语义保留 | `services/logger.ts` + `update-core.ts` + `tests/logger.test.ts` |
+| C-05 | generateBatchPlan 全部写操作包进 BEGIN IMMEDIATE；失败/零结果整体回滚——修复"先删旧方案再失败丢数据"缺陷 | `services/batch-service.ts` + `tests/batch-service-plan.test.ts` |
+| C-06 | 每个 migration 单事务原子提交（SQL+版本登记同事务）；事务内重读版本防 stale；schema v11 与历史 SQL 未变 | `database/migrations.ts` + `tests/migrations.test.ts` |
+| C-07 | 备份恢复路径：逐级 lstat 拒 symlink + realpath containment（根自身 symlink 合法）；directoryBytes 不跟随；缺失交还"备份不完整"语义 | `services/backup-service.ts` + `tests/backup.test.ts` |
+| C-08 | 文档校准（追加式）：危险清单加 C-01 后状态（字面剩 3 处）、theme-audit 更正（7 块）、release-notes v0.2.0 Errata（E2E 62→64）；帮助文章核对后无需修正 | 3 份 docs + `docs/muxi-v0.2.1-execution-log-2026-11-22.md` |
+| C-09 | 自动更新条件核对：缺隔离环境与 Token → 保持"未验证"；零代码/零发布 | `docs/auto-update-acceptance-v0.2.0.md` §9 |
+| C-10 | 最终门禁：typecheck 0 / Vitest 44/265 / build 0 / E2E 82/82；专用脚本 → `docs/ui-acceptance-v0.2.1-final/` 62 张（v0.2.0 目录零变更） | 本卡 + `scripts/ui-acceptance-final-v0.2.1.mjs` |
+
+**可直接复用的基建**：ConfirmDialog（含 tone）、焦点圈闭 Dialog、logger 脱敏出口、vi.mock connection 测试模式、node:sqlite 种子 + `_electron.launch` E2E 模式、`scripts/ui-acceptance-final-*.mjs` 截图脚本模板。
+**现成审核点**：plan-service saveVariantPlan/restorePlanVersion 事务缺口（C-05 只覆盖自动生成路径）；帮助文章"危险操作确认"语义描述可在核对后补充。
 
 ## 硬性约束（每张卡自检）
 
@@ -74,6 +93,19 @@ node -e "..."                                       # SHA-256 计算并写入发
 ```text
 你是 MUXI（Electron 35.7.5 + React 18 + TypeScript 5.6 的本地优先短剧生产桌面应用）的资深代码评审架构师与发布负责人。仓库 jfxb666/muxi-v3，开发分支 codex/provider-inline-verification，当前版本 0.2.1（代码就绪但未打包未发布），最新已发布 Release 为 v0.2.0。用户已预先授权：本轮方案完成后，本地 Agent 将执行一次打包与 GitHub Release 发布。
 
+背景——本地 Agent 刚完成 C 方向（v0.2.1）全部 11 张卡，这些是既成事实，审核与方案编制必须以其为基础，勿当作待办、勿重复建设：
+- C-01：剩余 7 个 window.confirm（候选删除/人工核实、恢复版本、删片段、取消渲染、取消任务、删 Provider）迁移到共享 ConfirmDialog；ConfirmDialog 新增 tone="primary" 非破坏性确认；版本切 0.2.1。
+- C-02：共享 Dialog 键盘焦点圈闭（Tab/Shift+Tab 双向循环、面板态处理、禁用/隐藏元素排除、打开顺序栈、焦点返回、StrictMode 清理）。
+- C-03：ErrorBanner 关闭按钮 aria-label；progressbar ARIA（clamp、indeterminate 无假值）+ ariaLabel 接 5 个调用点；Field 自动 htmlFor；PageHeader 帮助弹层改用共享 Dialog。
+- C-04：主进程日志统一脱敏——electron-log v5 全局 hook（幂等安装）+ 10 类敏感模式；Error 保形/JSON 保结构/BigInt 降级；update-core errorMessage 入库前脱敏；Bearer 头语义保留（diagnostics 兼容）。
+- C-05：generateBatchPlan 全部写操作包进 BEGIN IMMEDIATE 事务，失败/零结果整体回滚（修复先删旧方案再失败丢数据的缺陷）。
+- C-06：每个 migration 单事务原子提交（SQL+版本登记同事务），事务内重读版本；schema v11 与历史 SQL 未变。
+- C-07：备份恢复路径逐级 lstat 拒 symlink + realpath containment；directoryBytes 不跟随 symlink。
+- C-08：文档校准（追加式 Errata）：危险清单 C-01 后状态、theme-audit 更正（7 块）、release-notes v0.2.0 Errata（E2E 62→64）。
+- C-09：自动更新条件核对——缺隔离环境与 Token，保持"未验证"；本轮无发布授权未验证。
+- C-10：最终门禁 typecheck 0 / Vitest 44 文件 265 用例 / build 0 / E2E 82/82；12 页×5 尺寸 62 张截图（docs/ui-acceptance-v0.2.1-final/）。
+提交链：557f3be → 97cafa7 → 51974c5 → 710b634 → 7aca375 → 5ae6d1c → 1810aab → abada27 → e16459d → 9c2b8b3；详细逐卡证据见 docs/muxi-v0.2.1-execution-log-2026-11-22.md。
+
 请先完整阅读该分支上的 docs/chatgpt-interactive-prompt-v0.2.2-2026-11-22.md 和 docs/chatgpt-v0.2.2-plan-request-2026-11-22.md（含全部引用文档），然后严格按三阶段工作。你没有终端权限：审核只读仓库真实代码，所有本地执行由我完成并把证据贴回；任何结论必须对应仓库里的真实文件（给出 file:line）或提交，没有证据就写"未验证"。
 
 【第一阶段：代码审核（只读，不改任何文件）】
@@ -87,7 +119,7 @@ node -e "..."                                       # SHA-256 计算并写入发
 7. 测试缺口：44 文件/265 单测 + 82 E2E 未覆盖的核心路径（并发迁移、恢复中断、错误分支）与脆弱测试。
 8. 文档一致性：25 篇帮助文章（verifiedAgainstVersion 0.2.0）逐条与当前代码核对——特别检查 C-01 迁移后"危险操作确认"文章的保留场景示例与确认语义描述是否需要更新。
 9. 发布与运维：electron-builder 配置、双冒烟脚本覆盖度、latest.yml/签名状态、自动更新链路（v0.2.0 协议未验证）的风险点。
-审核完成后输出【审核报告】：① 发现汇总表（编号/维度/级别/证据/修复建议）；② P0→P3 Top 问题清单；③ 总体健康度结论（哪些可直接叠加功能，哪些先还债）。只报告事实，不开方案。
+审核完成后输出【审核报告】：① 发现汇总表（编号/维度/级别/证据/修复建议）；② P0→P3 Top 问题清单；③ 总体健康度结论（哪些可直接叠加功能，哪些先还债）。只报告事实，不开方案。审核时牢记：ConfirmDialog（含 tone）、焦点圈闭 Dialog、logger 脱敏出口、vi.mock connection 测试模式、截图脚本模板都是现成基建，方案应复用而非重建；plan-service 的 saveVariantPlan/restorePlanVersion 事务缺口是现成的数据层审核点。
 
 【第二阶段：方向确定（交互，等我确认）】
 基于审核发现 + 已知遗留（3 处原生对话框保留、theme.css 收敛、自动更新真实验证补验、plan-service 事务边界、更大范围项：批量审核 IPC/ZIP 导出/OCR——纳入需我批准范围变更），给我 3 个候选开发方向。每个方向必须包含：一句话定位、工作块列表、预估工时（真实估算，8–14 小时 + 发布约 1 小时）、价值、风险、推荐理由。明确标注推荐项，然后停下等我确认（我回复"按推荐"或选编号）。我不确认前不得进入第三阶段。
