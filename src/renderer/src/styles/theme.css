@@ -1030,6 +1030,11 @@ body {
   --notice-border-danger-strong: rgba(241, 106, 134, 0.36);
   --notice-border-primary: rgba(163, 91, 255, 0.28);
   --notice-border-neutral: rgba(55, 49, 95, 0.7);
+
+  /* UX v0.2.2 (UX-03): numbered step dot shared by help/settings/analysis/ui.
+     Values carried over verbatim from the previous inline literals. */
+  --step-dot-bg: rgba(163, 91, 255, 0.16);
+  --step-dot-border: rgba(163, 91, 255, 0.35);
 }
 
 html,

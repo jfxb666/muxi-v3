@@ -177,7 +177,7 @@ export function PageHeader({
                     {section.steps.map((step, index) => (
                       <li key={index} className="flex items-start gap-2 text-[12px] leading-relaxed">
                         <span className="flex-shrink-0 min-w-[18px] h-[18px] mt-0.5 rounded-full grid place-items-center text-[10px] font-semibold"
-                          style={{ background: "rgba(163,91,255,0.16)", color: "var(--color-primary-soft)", border: "1px solid rgba(163,91,255,0.35)" }}>
+                          style={{ background: "var(--step-dot-bg)", color: "var(--color-primary-soft)", border: "1px solid var(--step-dot-border)" }}>
                           {index + 1}
                         </span>
                         <span style={{ color: "var(--color-text)" }}>{step}</span>
@@ -187,7 +187,7 @@ export function PageHeader({
                 )}
                 {section.notes?.map((note, index) => (
                   <div key={index} className="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
-                    style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
+                    style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
                     {note}
                   </div>
                 ))}

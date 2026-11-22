@@ -651,7 +651,7 @@ export function SettingsPage() {
                   {index > 0 && <ChevronRight size={11} style={{ color: "var(--color-text-dim)" }} aria-hidden="true" />}
                   <span className="inline-flex items-center gap-1">
                     <span className="w-4 h-4 rounded-full grid place-items-center text-[9px] font-semibold flex-shrink-0"
-                      style={{ background: "rgba(163,91,255,0.16)", color: "var(--color-primary-soft)", border: "1px solid rgba(163,91,255,0.35)" }}>
+                      style={{ background: "var(--step-dot-bg)", color: "var(--color-primary-soft)", border: "1px solid var(--step-dot-border)" }}>
                       {index + 1}
                     </span>
                     <span style={{ color: "var(--color-text-muted)" }}>{step}</span>

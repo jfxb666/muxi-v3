@@ -692,7 +692,7 @@ export function CandidatesPage() {
 
               {safeJson<string[]>(selected.risk_flags, []).length > 0 && (
                 <div className="rounded-lg px-2.5 py-2 text-[10px]"
-                  style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
+                  style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
                   <div className="flex items-center gap-1 font-medium mb-1"><AlertTriangle size={11} /> 风险提示</div>
                   {safeJson<string[]>(selected.risk_flags, []).map((risk) => <div key={risk}>· {risk}</div>)}
                 </div>

@@ -412,7 +412,7 @@ export function ProjectsPage() {
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-ffmpeg">{error}</ErrorBanner>}
       {notice && (
         <div className="mb-4 rounded-lg px-3.5 py-2.5 text-[11.5px]"
-          style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
+          style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
           {notice}
         </div>
       )}

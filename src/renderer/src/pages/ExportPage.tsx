@@ -245,7 +245,7 @@ export function ExportPage() {
               </label>
               {blockedReason && (
                 <div className="text-[10px] rounded-lg px-2.5 py-2"
-                  style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.26)", color: "#f0cb92" }}>
+                  style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
                   {blockedReason}
                 </div>
               )}

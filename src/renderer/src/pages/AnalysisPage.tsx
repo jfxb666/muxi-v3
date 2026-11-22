@@ -596,7 +596,7 @@ export function AnalysisPage() {
                       }}
                       title={step.hint}>
                       <span className="w-3.5 h-3.5 rounded-full grid place-items-center text-[8.5px] font-semibold flex-shrink-0"
-                        style={{ background: "rgba(163,91,255,0.16)", color: "var(--color-primary-soft)" }}>{index + 1}</span>
+                        style={{ background: "var(--step-dot-bg)", color: "var(--color-primary-soft)" }}>{index + 1}</span>
                       {step.label}
                     </span>
                   </span>
