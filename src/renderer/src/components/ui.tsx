@@ -532,6 +532,10 @@ export function Skeleton({
   return <div className={cx("mui-skeleton", className)} style={style} aria-hidden="true" />;
 }
 
+// C-02：Dialog 打开顺序栈。多弹窗同时 open（正常交互不应出现）时，
+// 只有最后打开（最上层）的 Dialog 响应 Escape / Tab，避免双重关闭或焦点争抢。
+const dialogOpenStack: symbol[] = [];
+
 export function Dialog({
   open,
   onClose,
@@ -555,15 +559,51 @@ export function Dialog({
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const token = Symbol("mui-dialog");
+    dialogOpenStack.push(token);
+    const isTopmost = () => dialogOpenStack[dialogOpenStack.length - 1] === token;
+    // 仅纳入可见、可用、可 Tab 的元素（禁用按钮、隐藏元素、tabIndex=-1 排除）。
+    const getFocusable = () => {
+      const panel = panelRef.current;
+      if (!panel) return [];
+      return Array.from(panel.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter((element) => element.getClientRects().length > 0);
+    };
     const handleKey = (event: KeyboardEvent) => {
+      if (!isTopmost()) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const panel = panelRef.current;
+      if (!panel || !panel.contains(event.target as Node)) return;
+      const focusable = getFocusable();
+      const active = document.activeElement;
+      const activeInPanel = active instanceof HTMLElement && panel.contains(active);
+      if (focusable.length === 0 || !activeInPanel) {
+        // 弹窗内没有可聚焦元素或焦点意外落在弹窗外：把焦点拉回弹窗面板。
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener("keydown", handleKey);
     const frame = window.requestAnimationFrame(() => panelRef.current?.focus());
     return () => {
+      const index = dialogOpenStack.indexOf(token);
+      if (index >= 0) dialogOpenStack.splice(index, 1);
       window.cancelAnimationFrame(frame);
       window.removeEventListener("keydown", handleKey);
       previous?.focus();
