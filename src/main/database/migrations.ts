@@ -436,14 +436,33 @@ export function runMigrations(db: DatabaseSync): void {
 
   for (const migration of MIGRATIONS) {
     if (applied.has(migration.version)) continue;
-    const apply = () => {
+    // C-06：单个 migration 的 SQL 执行与 schema_migrations 版本登记在同一事务中
+    // 原子完成——失败时 DDL 与版本记录一起回滚，不会出现"半应用"状态。
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      // 事务内重读版本登记，避免 stale 集合在并发场景下重复应用。
+      const alreadyApplied = db.prepare(
+        "SELECT count(*) AS c FROM schema_migrations WHERE version = ?"
+      ).get(migration.version) as { c: number };
+      if (alreadyApplied.c > 0) {
+        db.exec("ROLLBACK");
+        continue;
+      }
       db.exec(migration.sql);
       db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)").run(
         migration.version,
         migration.name
       );
-    };
-    apply();
+      db.exec("COMMIT");
+      applied.add(migration.version);
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // 事务已不存在（例如 SQL 内部发生隐式提交），忽略回滚失败。
+      }
+      throw err;
+    }
   }
 }
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { runMigrations } from "../src/main/database/migrations";
+import { MIGRATIONS, runMigrations } from "../src/main/database/migrations";
 
 describe("migrations", () => {
   let db: InstanceType<typeof DatabaseSync>;
@@ -80,6 +80,50 @@ describe("migrations", () => {
     expect(() =>
       db.prepare("INSERT INTO clips (id, asset_id, project_id, start_ms, end_ms) VALUES ('c2', 'a1', 'p1', -1, 3000)").run()
     ).toThrow();
+  });
+
+  it("applies only v11 when upgrading from a v10 database (C-06)", () => {
+    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 只应用 v11。
+    for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
+      db.exec(migration.sql);
+      db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)").run(migration.version, migration.name);
+    }
+    runMigrations(db);
+    const versions = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
+      .map((v) => v.version);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    const columns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
+    expect(columns.some((c) => c.name === "qa_report_id")).toBe(true);
+    expect(columns.some((c) => c.name === "invalidated_at")).toBe(true);
+  });
+
+  it("rolls back a failing migration atomically and can retry (C-06)", () => {
+    // 预置 v1..v10，再对版本 11 的登记注入失败。
+    for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
+      db.exec(migration.sql);
+      db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)").run(migration.version, migration.name);
+    }
+    db.prepare(
+      "CREATE TRIGGER c06_fail_v11 BEFORE INSERT ON schema_migrations WHEN NEW.version = 11 BEGIN SELECT RAISE(ABORT, 'C-06 injected failure'); END;"
+    ).run();
+    expect(() => runMigrations(db)).toThrow(/C-06 injected failure/);
+
+    // 失败回滚后：v11 的 DDL 与版本登记都不存在（无半应用状态）。
+    const columns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
+    expect(columns.some((c) => c.name === "qa_report_id")).toBe(false);
+    const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all() as { name: string }[];
+    expect(indexes.some((i) => i.name === "idx_approvals_valid")).toBe(false);
+    const versions = db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[];
+    expect(versions.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    // 解除注入后重试：DDL 与版本登记一起落库。
+    db.prepare("DROP TRIGGER c06_fail_v11").run();
+    expect(() => runMigrations(db)).not.toThrow();
+    const columnsAfter = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
+    expect(columnsAfter.some((c) => c.name === "qa_report_id")).toBe(true);
+    const versionsAfter = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
+      .map((v) => v.version);
+    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 });
 
