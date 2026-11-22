@@ -158,6 +158,8 @@ function directoryBytes(directory: string): number {
   let total = 0;
   for (const entry of entries) {
     const fullPath = path.join(directory, entry.name);
+    // C-07：不跟随符号链接统计或读取——目录级 symlink 跳过，文件级 symlink 大小不计。
+    if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) {
       total += directoryBytes(fullPath);
       continue;
@@ -176,6 +178,44 @@ function resolveInside(root: string, relativePath: string): string {
   const resolved = path.resolve(rootPath, relativePath);
   if (resolved !== rootPath && !resolved.startsWith(rootPath + path.sep)) {
     throw new Error("备份中包含非法文件路径");
+  }
+  // C-07：字符串 containment 之外，还要逐级 lstat 拒绝路径链上已存在的符号链接，
+  // 并用 realpath 验证真实路径没有逃逸备份根目录（防恶意备份包越界读取）。
+  // Node 没有暴露 O_NOFOLLOW 式的安全打开；残留的检查-使用竞态在离线恢复场景
+  // （备份目录来自已解压的包，无并发写者）下风险极低。
+  // 文件缺失时交还给调用方的既有"备份不完整"处理，不在本函数内报错。
+  let current = rootPath;
+  const relative = path.relative(rootPath, resolved);
+  let targetExists = true;
+  try {
+    for (const part of relative.split(path.sep)) {
+      if (!part) continue;
+      current = path.join(current, part);
+      let stats: fs.Stats;
+      try {
+        stats = fs.lstatSync(current);
+      } catch {
+        // 链上有尚未存在的组件：不做符号链接判定，交由调用方按缺失处理。
+        targetExists = false;
+        break;
+      }
+      if (stats.isSymbolicLink()) {
+        throw new Error("备份媒体路径包含符号链接，已拒绝恢复该文件");
+      }
+    }
+    if (targetExists) {
+      const realRoot = fs.realpathSync(rootPath);
+      const realTarget = fs.realpathSync(resolved);
+      if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) {
+        throw new Error("备份媒体真实路径位于备份目录之外，已拒绝恢复");
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && (err.message.includes("符号链接") || err.message.includes("备份目录之外"))) {
+      throw err;
+    }
+    // 权限等失败不泄露绝对路径，给出可理解的拒绝信息。
+    throw new Error(`备份媒体路径无效（${relativePath.replace(/\\/g, "/")}），已拒绝恢复`);
   }
   return resolved;
 }

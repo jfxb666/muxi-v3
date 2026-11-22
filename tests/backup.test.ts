@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import os from "node:os";
@@ -216,6 +217,77 @@ describe("project backup and restore", () => {
 
     expect(message).toContain("备份路径不是文件夹");
     expect(message).not.toContain(blocked);
+  });
+
+  it("rejects a media file replaced by an escaping symlink and reads nothing outside (C-07)", () => {
+    seedProject(db, tempRoot);
+    const backup = createProjectBackup({ projectId: "p1", targetDir: backupDir, includeMedia: true });
+
+    // 从 project.json（快照）找到备份内的资产媒体相对路径，替换为指向备份目录之外的符号链接。
+    const snapshotPath = path.join(backup.backupPath, "project.json");
+    const snapshot = JSON.parse(fs.readFileSync(snapshotPath, "utf8")) as {
+      assets?: Array<{ backup_media?: string | null }>;
+    };
+    const backupMedia = snapshot.assets?.find((asset) => asset.backup_media)?.backup_media;
+    expect(backupMedia).toBeTruthy();
+    const mediaFile = path.join(backup.backupPath, ...backupMedia!.split("/"));
+    fs.rmSync(mediaFile);
+    const secretPath = path.join(tempRoot, "outside-secret.txt");
+    fs.writeFileSync(secretPath, "TOP-SECRET-OUTSIDE-CONTENT");
+    fs.symlinkSync(secretPath, mediaFile, "file");
+
+    let errorMessage = "";
+    try {
+      restoreProjectBackup({ backupPath: backup.backupPath, targetDir: restoreDir });
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    expect(errorMessage).toContain("符号链接");
+
+    // 恢复目录（及临时媒体目录）中不得出现外部文件内容。
+    const restoredTree = fs.existsSync(restoreDir) ? fs.readdirSync(restoreDir, { recursive: true }) : [];
+    for (const entry of restoredTree) {
+      const full = path.join(restoreDir, String(entry));
+      if (fs.statSync(full).isFile()) {
+        expect(fs.readFileSync(full, "utf8")).not.toContain("TOP-SECRET-OUTSIDE-CONTENT");
+      }
+    }
+  });
+
+  it("still restores through a symlinked backup root (realpath containment allows the root itself) (C-07)", () => {
+    seedProject(db, tempRoot);
+    const backup = createProjectBackup({ projectId: "p1", targetDir: backupDir, includeMedia: true });
+    // 备份根目录本身的符号链接是合法使用方式（root 的 realpath 即自身基准）。
+    const linkedRoot = path.join(tempRoot, "linked-backup");
+    fs.symlinkSync(backup.backupPath, linkedRoot, "dir");
+    const restored = restoreProjectBackup({ backupPath: linkedRoot, targetDir: restoreDir });
+    expect(restored.counts.assets).toBe(1);
+    expect(fs.existsSync(restored.rootPath)).toBe(true);
+  });
+
+  it("rejects a manifest-relative ../ escape path (defense in depth) (C-07)", () => {
+    seedProject(db, tempRoot);
+    const backup = createProjectBackup({ projectId: "p1", targetDir: backupDir, includeMedia: true });
+    const snapshotPath = path.join(backup.backupPath, "project.json");
+    const snapshot = JSON.parse(fs.readFileSync(snapshotPath, "utf8")) as {
+      assets?: Array<{ backup_media?: string | null }>;
+    };
+    const asset = snapshot.assets?.find((item) => item.backup_media);
+    expect(asset?.backup_media).toBeTruthy();
+    asset!.backup_media = "../outside-secret.txt";
+    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+    fs.writeFileSync(path.join(tempRoot, "outside-secret.txt"), "TOP-SECRET-OUTSIDE-CONTENT");
+
+    // 模拟恶意备份作者：篡改快照后同步重算哈希，绕过 manifest 完整性校验，
+    // 让恢复流程走到路径解析层（defense in depth 的本层防护必须独立生效）。
+    const manifestPath2 = path.join(backup.backupPath, "manifest.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath2, "utf8")) as { snapshotSha256: string };
+    const hash = createHash("sha256").update(fs.readFileSync(snapshotPath)).digest("hex");
+    manifest.snapshotSha256 = hash;
+    fs.writeFileSync(manifestPath2, JSON.stringify(manifest));
+
+    expect(() => restoreProjectBackup({ backupPath: backup.backupPath, targetDir: restoreDir }))
+      .toThrow(/非法文件路径|符号链接|备份目录之外/);
   });
 
   it("reports a malformed manifest with an actionable message", () => {
