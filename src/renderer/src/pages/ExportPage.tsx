@@ -348,6 +348,7 @@ export function ExportPage() {
                   value={notice ? 100 : 0}
                   tone={notice ? "mint" : "primary"}
                   indeterminate={exporting}
+                  ariaLabel="导出进度"
                 />
                 <div className="mt-2 text-[10px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
                   {exporting

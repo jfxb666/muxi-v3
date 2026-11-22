@@ -359,7 +359,7 @@ export function AssetsPage() {
                 )}
               </div>
             </div>
-            <div className="mt-2"><ProgressBar value={progress} tone={scan.failed_count > 0 ? "warning" : "primary"} /></div>
+            <div className="mt-2"><ProgressBar value={progress} tone={scan.failed_count > 0 ? "warning" : "primary"} ariaLabel="素材扫描进度" /></div>
             {scan.status === "running" && scan.current_path && (
               <div className="text-[10px] mt-1.5 truncate" style={{ color: "var(--color-text-dim)" }} title={scan.current_path}>
                 正在处理：{scan.current_path}

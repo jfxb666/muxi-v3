@@ -558,7 +558,7 @@ export function CompositionPage() {
             <div className="flex items-center justify-between text-[9.5px] mb-1" style={{ color: "var(--color-text-dim)" }}>
               <span>方案时长</span><span>{(totalDuration / 1000).toFixed(1)}s</span>
             </div>
-            <ProgressBar value={currentBatch ? Math.min(100, (totalDuration / 1000 / Math.max(1, currentBatch.duration_max_sec)) * 100) : 0} />
+            <ProgressBar value={currentBatch ? Math.min(100, (totalDuration / 1000 / Math.max(1, currentBatch.duration_max_sec)) * 100) : 0} ariaLabel="批次时长占用" />
           </div>
         </Panel>
 

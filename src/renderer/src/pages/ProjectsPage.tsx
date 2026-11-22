@@ -755,7 +755,7 @@ export function ProjectsPage() {
                             <span>扫描 {scan.processed_count}/{scan.discovered_count}</span>
                             <span>{progress}%</span>
                           </div>
-                          <ProgressBar value={progress} />
+                          <ProgressBar value={progress} ariaLabel="项目扫描进度" />
                         </div>
                       )}
 

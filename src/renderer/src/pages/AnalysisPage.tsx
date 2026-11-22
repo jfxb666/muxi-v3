@@ -766,7 +766,7 @@ export function AnalysisPage() {
               actions={<span className="text-[10px] font-normal" style={{ color: "var(--color-text-dim)" }}>{runProgress}%</span>}
             />
             <div className="p-3.5">
-              <ProgressBar value={runProgress} tone={running ? "primary" : runProgress === 100 ? "mint" : "primary"} />
+              <ProgressBar value={runProgress} tone={running ? "primary" : runProgress === 100 ? "mint" : "primary"} ariaLabel="素材识别进度" />
               <div className="mt-3 space-y-1.5">
                 {runScopeIds.length === 0 ? (
                   <EmptyState title="尚未选择素材" hint="勾选左侧视频后开始识别。" />

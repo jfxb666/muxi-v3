@@ -1,4 +1,5 @@
-import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
+import { cloneElement, isValidElement } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, ReactElement, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
@@ -156,56 +157,48 @@ export function PageHeader({
         {subtitle && <div className="mui-page-subtitle">{subtitle}</div>}
       </div>
       {actions && <div className="mui-page-actions">{actions}</div>}
-      {helpOpen && helpArticle && createPortal(
-        <div
-          className="mui-scrim"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setHelpOpen(false);
-          }}
+      {helpOpen && helpArticle && (
+        <Dialog
+          open
+          onClose={() => setHelpOpen(false)}
+          title={helpArticle.title}
+          testId="page-help-modal"
         >
-          <div className="mui-modal" role="dialog" aria-modal="true" data-testid="page-help-modal">
-            <div className="mui-modal-head">
-              <div className="mui-modal-title mui-truncate">{helpArticle.title}</div>
-              <IconButton label="关闭页面帮助" size="sm" className="ml-auto" onClick={() => setHelpOpen(false)}>
-                <X size={15} />
-              </IconButton>
-            </div>
-            <div className="mui-modal-body p-4 space-y-4">
-              <p className="text-[12px] leading-relaxed" style={{ color: "var(--color-text)" }}>{helpArticle.summary}</p>
-              {helpArticle.sections.map((section) => (
-                <section key={section.heading} className="space-y-1.5">
-                  <h2 className="mui-section-title">{section.heading}</h2>
-                  {section.paragraphs?.map((text, index) => (
-                    <p key={index} className="text-[12px] leading-relaxed" style={{ color: "var(--color-text)" }}>{text}</p>
-                  ))}
-                  {section.steps && (
-                    <ol className="space-y-1 pl-1 list-none">
-                      {section.steps.map((step, index) => (
-                        <li key={index} className="flex items-start gap-2 text-[12px] leading-relaxed">
-                          <span className="flex-shrink-0 min-w-[18px] h-[18px] mt-0.5 rounded-full grid place-items-center text-[10px] font-semibold"
-                            style={{ background: "rgba(163,91,255,0.16)", color: "var(--color-primary-soft)", border: "1px solid rgba(163,91,255,0.35)" }}>
-                            {index + 1}
-                          </span>
-                          <span style={{ color: "var(--color-text)" }}>{step}</span>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                  {section.notes?.map((note, index) => (
-                    <div key={index} className="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
-                      style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
-                      {note}
-                    </div>
-                  ))}
-                </section>
-              ))}
-              <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
-                内容核对版本：v{helpArticle.verifiedAgainstVersion} · 完整搜索与相关文章请打开侧栏「帮助中心」。
-              </div>
+          <div className="p-4 space-y-4">
+            <p className="text-[12px] leading-relaxed" style={{ color: "var(--color-text)" }}>{helpArticle.summary}</p>
+            {helpArticle.sections.map((section) => (
+              <section key={section.heading} className="space-y-1.5">
+                <h2 className="mui-section-title">{section.heading}</h2>
+                {section.paragraphs?.map((text, index) => (
+                  <p key={index} className="text-[12px] leading-relaxed" style={{ color: "var(--color-text)" }}>{text}</p>
+                ))}
+                {section.steps && (
+                  <ol className="space-y-1 pl-1 list-none">
+                    {section.steps.map((step, index) => (
+                      <li key={index} className="flex items-start gap-2 text-[12px] leading-relaxed">
+                        <span className="flex-shrink-0 min-w-[18px] h-[18px] mt-0.5 rounded-full grid place-items-center text-[10px] font-semibold"
+                          style={{ background: "rgba(163,91,255,0.16)", color: "var(--color-primary-soft)", border: "1px solid rgba(163,91,255,0.35)" }}>
+                          {index + 1}
+                        </span>
+                        <span style={{ color: "var(--color-text)" }}>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {section.notes?.map((note, index) => (
+                  <div key={index} className="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
+                    style={{ background: "rgba(243,183,94,0.08)", border: "1px solid rgba(243,183,94,0.28)", color: "#f3cf9b" }}>
+                    {note}
+                  </div>
+                ))}
+              </section>
+            ))}
+            <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+              内容核对版本：v{helpArticle.verifiedAgainstVersion} · 完整搜索与相关文章请打开侧栏「帮助中心」。
             </div>
           </div>
-        </div>,
-        document.body,
+
+        </Dialog>
       )}
     </header>
   );
@@ -309,20 +302,30 @@ export function ProgressBar({
   tone = "primary",
   className,
   indeterminate = false,
+  ariaLabel,
 }: {
   value: number;
   tone?: "primary" | "mint" | "warning" | "danger";
   className?: string;
   indeterminate?: boolean;
+  ariaLabel?: string;
 }) {
   const background =
     tone === "mint" ? "linear-gradient(90deg,#149e7b,#27d7aa)" :
     tone === "warning" ? "linear-gradient(90deg,#b77627,#f3b75e)" :
     tone === "danger" ? "linear-gradient(90deg,#b33250,#f16a86)" :
     undefined;
+  // C-03：progressbar 语义。确定态提供 clamp 后的 aria-valuenow；
+  // indeterminate 不提供任何数值，避免屏幕阅读器播报假进度。
+  const clamped = Math.max(0, Math.min(100, Math.round(value)));
   return (
     <div
       className={cx("mui-progress", className)}
+      role="progressbar"
+      aria-label={ariaLabel}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={indeterminate ? undefined : clamped}
       data-indeterminate={indeterminate ? "true" : undefined}
       aria-busy={indeterminate || undefined}
     >
@@ -367,10 +370,24 @@ export function Field({
   children: ReactNode;
   className?: string;
 }) {
+  // C-03：children 为单个原生输入控件且未显式指定 id 时，自动生成 id 并用
+  // htmlFor 关联 label；多控件/包装容器场景不绑定，避免 label 误指。
+  const autoId = useId();
+  let content = children;
+  let labelFor: string | undefined;
+  if (isValidElement(children)) {
+    const elementType = (children as ReactElement).type;
+    const tagName = typeof elementType === "string" ? elementType : "";
+    const props = (children as ReactElement).props as { id?: string };
+    if (["input", "select", "textarea"].includes(tagName) && !props.id) {
+      content = cloneElement(children as ReactElement, { id: autoId });
+      labelFor = autoId;
+    }
+  }
   return (
     <div className={className}>
-      <label className="mui-label-strong">{label}</label>
-      {children}
+      <label htmlFor={labelFor} className="mui-label-strong">{label}</label>
+      {content}
       {hint && <div className="mui-hint mt-1">{hint}</div>}
     </div>
   );
@@ -430,7 +447,7 @@ export function ErrorBanner({ children, onClose, helpArticleId }: { children: Re
           </div>
         )}
       </div>
-      {onClose && <button onClick={onClose} className="mui-icon-btn !w-5 !h-5 text-[10px]">✕</button>}
+      {onClose && <button type="button" aria-label="关闭错误提示" onClick={onClose} className="mui-icon-btn !w-5 !h-5 text-[10px]">✕</button>}
     </div>
   );
 }
@@ -544,6 +561,7 @@ export function Dialog({
   children,
   width = 660,
   className,
+  testId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -552,6 +570,7 @@ export function Dialog({
   children: ReactNode;
   width?: number | string;
   className?: string;
+  testId?: string;
 }) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -591,6 +610,13 @@ export function Dialog({
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
+      if (active === panel) {
+        // 焦点在面板本身（如打开后尚未进入任何控件）：Tab 进入第一个可聚焦元素，
+        // Shift+Tab 进入最后一个；不交给浏览器默认行为，避免焦点逃出弹窗。
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
       if (event.shiftKey && active === first) {
         event.preventDefault();
         last.focus();
@@ -627,6 +653,7 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
+        data-testid={testId}
       >
         <div className="mui-modal-head">
           <div id={titleId} className="mui-modal-title mui-truncate">{title}</div>
