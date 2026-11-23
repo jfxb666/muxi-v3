@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Bot, FolderOpen, Plus, Sparkles, Workflow,
+  Bot, FolderOpen, Layers3, Plus, Sparkles, Workflow,
   Clock3, HardDrive,
 } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorBanner, Skeleton } from "../components/ui";
