@@ -74,7 +74,7 @@ export function completeWorkflowStage(input:{runId:string;stageId:string;artifac
  const definition=json<WorkflowStageDefinition>(row.definition_json,{} as WorkflowStageDefinition), artifacts=input.artifacts??[], keys=new Set(artifacts.map(a=>a.key));
  for(const output of definition.outputs)if(output.required&&!keys.has(output.key))throw new Error(`阶段缺少必需产物：${output.key}`);
  for(const a of artifacts)if(a.producerStageId!==input.stageId||!a.uri||a.uri.length>2000)throw new Error("产物引用无效");
- if(definition.requiresValidation&&(!input.validation||input.validation.status!=="PASS"))throw new Error("该阶段必须先通过独立验证器，才能标记完成");
+ if(definition.requiresValidation&&(!input.validation||input.validation.status!=="PASS"||input.validation.checks.length===0||input.validation.checks.some(check=>!check.passed)))throw new Error("该阶段必须先通过独立验证器的全部检查，才能标记完成");
  const now=new Date().toISOString(); db.exec("BEGIN IMMEDIATE");
  try {
   const insert=db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type,sha256,source_fingerprint,metadata_json) VALUES (?,?,?,?,?,?,?,?,?)");
