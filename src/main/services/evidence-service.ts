@@ -27,6 +27,8 @@ export interface EnsureEvidenceResult {
   sceneCount: number;
   frameCount: number;
   warning?: string;
+  fallback?: boolean;
+  frameWarnings?: number;
 }
 
 const MAX_KEYFRAMES = 30;
@@ -110,12 +112,15 @@ export async function ensureSceneEvidence(
 
   let boundaries: number[] = [];
   let warning: string | undefined;
+  let fallback = false;
+  let frameWarnings = 0;
   try {
     const detected = await detectScenes(asset.source_path, { signal: options.signal });
     boundaries = detected.map((item) => item.timeMs);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (message === "SCENE_DETECT_CANCELLED") throw err;
+    fallback = true;
     warning = `场景检测失败，已回退为单一场景: ${sanitizeLogMessage(message)}`;
     log.warn(`场景检测失败 ${assetId}: ${sanitizeLogMessage(message)}`);
   }
@@ -160,6 +165,7 @@ export async function ensureSceneEvidence(
     } catch (err) {
       if (options.signal?.aborted) throw new Error("SCENE_DETECT_CANCELLED");
       row.frame_path = null;
+      frameWarnings += 1;
       log.warn(`关键帧提取失败 ${assetId} 场景 ${row.sceneIndex}: ${sanitizeLogMessage(err instanceof Error ? err.message : String(err))}`);
     }
   }
@@ -182,7 +188,10 @@ export async function ensureSceneEvidence(
     throw err;
   }
 
-  return { created: rows.length, sceneCount: rows.length, frameCount, warning };
+  if (frameWarnings > 0) {
+    warning = [warning, `关键帧提取失败 ${frameWarnings} 张`].filter(Boolean).join("；");
+  }
+  return { created: rows.length, sceneCount: rows.length, frameCount, warning, fallback, frameWarnings };
 }
 
 function countFrames(assetId: string): number {
