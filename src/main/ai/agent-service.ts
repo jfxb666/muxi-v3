@@ -211,6 +211,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
   // Bounded native tool-calling loop. The only model-callable tool is read-only;
   // mutating local tasks still require the deterministic explicit-intent path above.
   const MAX_TOOL_ROUNDS = 3;
+  const seenToolCallIds = new Set<string>();
   let finalContent = "";
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
     const result = await chatCompletion(provider, messages, {
@@ -256,7 +257,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
         providerReady: true,
       };
     }
-    if (new Set(callIds).size !== callIds.length) {
+    if (new Set(callIds).size !== callIds.length || callIds.some((id) => seenToolCallIds.has(id))) {
       return {
         reply: "模型返回了重复的工具调用标识，已拒绝执行并保护当前项目状态。请重试。",
         nextRoute: fallbackRoute,
@@ -265,6 +266,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
         providerReady: true,
       };
     }
+    callIds.forEach((id) => seenToolCallIds.add(id));
     if (calls.length > MAX_AGENT_TOOL_CALLS_PER_ROUND) {
       return {
         reply: "模型一次请求了过多工具，已被安全限制拦截。没有执行这些请求，请简化问题后重试。",
