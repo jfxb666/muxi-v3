@@ -38,6 +38,7 @@ export function WorkflowPage() {
   const navigate = useNavigate();
   const [overview, setOverview] = useState<ProjectOverview | null>(null);
   const [maintenance, setMaintenance] = useState<WorkflowMaintenanceData | null>(null);
+  const [activeTaskCount, setActiveTaskCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,13 +47,17 @@ export function WorkflowPage() {
     void (async () => {
       setLoading(true);
       setMaintenance(null);
-      const [result, maintenanceRaw] = await Promise.all([
+      setActiveTaskCount(null);
+      const [result, maintenanceRaw, tasksRaw] = await Promise.all([
         window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
         window.muxi.workflows.maintenanceSummary({ projectId }).catch(() => null),
+        window.muxi.tasks.list({ projectId, filter: "active", limit: 500 }).catch(() => null),
       ]);
       if (cancelled) return;
       const maintenanceResult = maintenanceRaw as IpcResult<WorkflowMaintenanceData> | null;
+      const tasksResult = tasksRaw as IpcResult<Array<{ status: string }>> | null;
       setMaintenance(maintenanceResult?.ok ? maintenanceResult.data || null : null);
+      setActiveTaskCount(tasksResult?.ok ? tasksResult.data?.length ?? 0 : null);
       if (!result.ok) setError(result.error || "无法读取项目生产状态");
       else {
         const match = result.data?.find((item) => item.id === projectId) || null;
@@ -100,12 +105,13 @@ export function WorkflowPage() {
           <div><h2 className="text-sm font-semibold text-slate-100">共享任务与产物记录</h2><p className="mt-1 text-xs text-slate-400">与 Agent 工作区读取同一份持久化工作流数据</p></div>
           <Button size="sm" variant="ghost" onClick={()=>navigate(`/project/${projectId}/tasks`)}>查看任务详情</Button>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
           {[
             ["阶段记录",maintenance.stages.length],
             ["持久化产物",maintenance.artifactCount],
             ["产物引用空间",formatBytes(maintenance.referencedBytes)],
             ["复用产物",maintenance.reusedArtifactCount],
+            ["进行中任务",activeTaskCount === null ? "暂不可用" : activeTaskCount],
           ].map(([label,value])=><div key={String(label)} className="rounded-lg border border-slate-700/70 bg-slate-950/35 px-3 py-2"><div className="text-[10px] text-slate-400">{label}</div><div className="mt-1 text-base font-semibold tabular-nums text-slate-100">{value}</div></div>)}
         </div>
         {maintenance.stages.length>0 && <div className="mt-3 flex flex-wrap gap-2">
