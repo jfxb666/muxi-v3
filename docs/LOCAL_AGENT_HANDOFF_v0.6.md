@@ -75,3 +75,19 @@ E. Keep measured thresholds in versioned device/media profiles. Do not turn one 
 - Model output cannot authorize tools, supply trusted timestamps, self-certify validation, or mark stages complete.
 - Jianying draft generation does not mean rendering/exporting a finished video.
 - Keep PR #3 Draft until Windows typecheck, all tests, build, app restart recovery, and provider compatibility checks are actually run and reviewed.
+
+
+## Verify v0.6.3/v0.6.4 maintenance center
+
+1. Run `npm run typecheck` and the complete test suite; include `workflow-maintenance.test.ts` and `workflow-artifact-lock.test.ts`.
+2. Confirm two concurrent artifact commits, cache reuse and GC operations serialize in the main process. A failed operation must release the mutex.
+3. Create an artifact referenced by two workflow runs. Invalidate one run and confirm the shared object remains because the second run still references it.
+4. Create an unreferenced object older than 24 hours in the disposable user-data store. Confirm dry-run reports its count/bytes and does not delete it; confirmed GC deletes it.
+5. Create an unreferenced object younger than 24 hours. Confirm it is excluded from the reclaimable count and is not deleted.
+6. Start a stage in a workflow and attempt invalidation. Confirm invalidation is refused while any stage in that run is running.
+7. In a dependency graph with two independent branches, invalidate one branch and confirm only that stage and its transitive descendants become pending; the other branch remains completed and its artifact rows remain attached.
+8. Open Agent > 工作流维护中心. Confirm stage status, elapsed time, attempt count, dependencies, errors, validation checks, artifact source/config fingerprints and SHA-256 render without exposing local filesystem paths.
+9. Confirm GC preview explicitly states that cleanup is global across projects; cancel confirmation and verify no files are removed. Confirm only after reviewing estimated bytes and count.
+10. Confirm the stage button resets/queues the selected stage and descendants but does not claim the executor already ran. Verify the actual runner behavior separately when the workflow execution runner is integrated.
+
+The artifact mutex is process-local and assumes a single Electron main process. Do not run multiple app instances against the same user-data directory during acceptance.
