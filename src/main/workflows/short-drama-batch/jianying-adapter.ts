@@ -430,7 +430,8 @@ export async function createNativeJianyingDrafts(input: {
       const first = variant.segments[0];
       if (!first) throw new Error(`方案没有时间线片段：${variant.id}`);
       const draftName = `MUXI-${input.projectId.slice(0, 8)}-${input.workflowRunId.slice(0, 8)}-${variant.id.slice(0, 8)}`;
-      const displayName = `MUXI ${input.projectName} ${index + 1}`;
+      const safeProjectName = input.projectName.replace(/[<>:"/\\|?*\\u0000-\\u001f]/g, " ").replace(/\\s+/g, " ").trim().slice(0, 70) || "项目";
+      const displayName = `MUXI ${safeProjectName} ${index + 1}`;
       const spec = buildCapcutTimelineSpec({
         draftName,
         displayName,
