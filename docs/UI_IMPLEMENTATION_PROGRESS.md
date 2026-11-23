@@ -187,3 +187,5 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 
 - GitHub source read-back confirms the shared readiness model and the corresponding Workflow, Agent, Task Center, stage-frame, and theme changes are present on the development branch.
 - No local TypeScript check, unit test, production build, Electron launch, browser/Playwright run, screenshot, console audit, or Huashu script execution was performed. The new UI must still be runtime-validated in the local Windows environment.
+
+- Follow-up: Workflow overview now surfaces up to three persisted failed-stage records with their attempt number and error summary, plus a direct entry into the Agent workflow maintenance center for inspection/reset/requeue. This remains an explicit operator action.
