@@ -83,7 +83,7 @@ PR：#3（Draft）
 
 第三步：执行并记录真实命令结果：
 npm run typecheck
-npm test -- tests/agent-intent.test.ts tests/agent-tools.test.ts
+npm test -- tests/agent-intent.test.ts tests/agent-tools.test.ts tests/provider-adapter.test.ts
 npm test
 npm run build
 如环境允许，再运行 npm run electron:dev 和 npm run e2e。
