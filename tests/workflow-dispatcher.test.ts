@@ -16,7 +16,7 @@ vi.mock("electron", () => ({
 import { closeDatabase } from "../src/main/database/connection";
 import { dispatchWorkflowRun } from "../src/main/workflows/executor-registry";
 import { registerWorkflowExecutor } from "../src/main/workflows/executor-registry-core";
-import { getWorkflowEvents, getWorkflowRun } from "../src/main/workflows/workflow-service";
+import { getWorkflowEvents } from "../src/main/workflows/workflow-service";
 import { seedProject, seedRun } from "./helpers/workflow-fixture";
 import type { WorkflowExecutorRegistration } from "../src/main/workflows/executor-registry-core";
 
