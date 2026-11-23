@@ -60,3 +60,6 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - Added direct Task Center navigation from Workflow so task details remain accessible without duplicating the task-management implementation.
 - Empty but accessible project directories are now treated consistently as usable across Home, Workflow, and Agent; missing/unreadable directories still surface a warning.
 - Improved the five-stage summary grid breakpoint behavior for narrow and medium windows.
+
+
+- Both Agent and Workflow now read the same project's active task list via the existing `window.muxi.tasks.list({ projectId, filter: "active", limit: 500 })` API and display the active-task count. A failed read remains “unavailable” rather than being shown as a false zero.
