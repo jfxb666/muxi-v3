@@ -33,14 +33,18 @@ npm run electron:dev
 9. Simulate interruption: idempotent running stages return to pending; non-idempotent running stages become blocked for manual inspection.
 10. Confirm a project with unconfirmed rights cannot create the short-drama workflow.
 
+## Verify v0.6.1 Agent history and executor registry
+1. Start either existing Agent local task and confirm its run row and event sequence are written to SQLite while progress updates.
+2. Close and reopen the app with a disposable database; prior Agent runs and their last 200 events must still be visible through existing get/list IPC.
+3. Simulate a queued/running Agent record at startup; it must be marked failed with an interruption event, not falsely resumed. Check the linked scan ID and scan service's independent recovery status.
+4. Confirm the active AbortController/scan handle is not serialized to SQLite and cancel still stops the active process.
+5. Run workflow executor registry tests: unknown handler, duplicate registration, permission/risk mismatch and forbidden shell permission.
+6. Confirm no executor is registered for short-drama stages yet and the workflow cannot accidentally process media.
+
 ## Next implementation increments
-A. Move existing Agent run/event persistence out of the in-memory Map and onto the generic workflow store without changing current user-visible task semantics. Preserve cancellation and progress reporting. Add migration/compatibility tests.
+A. Add a durable artifact store: stage writes to a temporary file, closes and atomically promotes it, computes SHA-256 and source fingerprint, then records the artifact reference. Reuse only when source fingerprint, stage config, tool/model version and output hash match. A changed source invalidates downstream artifacts.
 
-B. Add a main-process workflow executor registry. Each executor must be registered by workflow module and stage ID; reject unknown handlers. Permission checks must be enforced at dispatch time, not merely displayed as labels. Never expose arbitrary shell or unrestricted filesystem tools.
-
-C. Add a durable artifact store: stage writes to a temporary file, closes and atomically promotes it, computes SHA-256 and source fingerprint, then records the artifact reference. Reuse only when source fingerprint, stage config, tool/model version and output hash match. A changed source invalidates downstream artifacts.
-
-D. Implement short-drama executors only in src/main/workflows/short-drama-batch:
+B. Implement short-drama executors only in src/main/workflows/short-drama-batch:
 - inventory/timeline (ffprobe)
 - OCR subtitles (ffmpeg + RapidOCR, configurable crop and language filtering)
 - audio index/pause detection (calibrated relative noise floor; serial processing)
