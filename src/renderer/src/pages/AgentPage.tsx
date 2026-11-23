@@ -84,6 +84,9 @@ const RUN_RESULT_LABELS: Record<string, string> = {
   sceneFrameWarnings: "关键帧失败",
   transcriptDone: "新转写",
   transcriptCached: "缓存转写",
+  transcriptNoSegments: "无有效对白",
+  skippedNoAudio: "无音轨",
+  skippedAsrUnavailable: "ASR 未就绪",
   total: "素材总数",
 };
 
