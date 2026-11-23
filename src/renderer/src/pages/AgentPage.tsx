@@ -529,7 +529,7 @@ export function AgentPage() {
                 <div className="space-y-2">
                   {workflowMaintenance.stages.filter(stage=>stage.runId===selectedWorkflowRun).map(stage=><div key={stage.runId+":"+stage.stageId} className="mui-card-flat p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="text-xs font-semibold break-all">{stage.stageId}</div><div className="text-[10px] mt-1" style={{color:"var(--color-text-dim)"}}>{WORKFLOW_STAGE_LABELS[stage.status]||stage.status} · 第 {stage.attempt} 次尝试 · 耗时 {workflowStageDuration(stage)}</div></div>
-                    <Button size="sm" variant="ghost" disabled={maintenanceBusy||stage.status==="running"} onClick={()=>void invalidateWorkflowStage(stage.runId,stage.stageId)}>重新执行</Button></div>
+                    <Button size="sm" variant="ghost" disabled={maintenanceBusy||stage.status==="running"} onClick={()=>void invalidateWorkflowStage(stage.runId,stage.stageId)}>重置并排队</Button></div>
                     <div className="text-[10px]" style={{color:"var(--color-text-muted)"}}>依赖：{stage.dependencies.length?stage.dependencies.join("、"):"无"}</div>
                     {stage.error&&<div className="text-[10px]" style={{color:"var(--color-danger)"}}>错误：{stage.error}</div>}
                     {stage.validation&&<div className="text-[10px]" style={{color:stage.validation.status==="PASS"?"var(--color-mint)":"var(--color-danger)"}}>验证：{stage.validation.status} · {stage.validation.summary||"验证报告"}{stage.validation.checks?.map(check=><div key={check.id}>• {check.passed?"通过":"失败"}：{check.message}</div>)}</div>}
