@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Bot, FolderOpen, Layers3, Plus, Sparkles, Workflow,
-  Clock3, HardDrive,
+  Clock3, HardDrive, RefreshCw,
 } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorBanner, Skeleton } from "../components/ui";
 
@@ -32,12 +32,15 @@ export function HomePage() {
   const [overviews, setOverviews] = useState<ProjectOverview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [overviewUnavailable, setOverviewUnavailable] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       setLoading(true);
       setError(null);
+      setOverviewUnavailable(false);
       try {
         const [projectResult, overviewResult] = await Promise.all([
           window.muxi.projects.list() as Promise<IpcResult<Project[]>>,
@@ -47,6 +50,7 @@ export function HomePage() {
         if (!projectResult.ok) throw new Error(projectResult.error || "读取项目列表失败");
         setProjects(projectResult.data || []);
         setOverviews(overviewResult.ok ? overviewResult.data || [] : []);
+        setOverviewUnavailable(!overviewResult.ok);
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : "首页数据加载失败");
       } finally {
@@ -54,7 +58,7 @@ export function HomePage() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [refreshKey]);
 
   const recentProjects = useMemo(() => {
     const overviewById = new Map<string, ProjectOverview>(overviews.map((item) => [item.id, item] as const));
@@ -114,6 +118,7 @@ export function HomePage() {
       </section>
 
       {error && <ErrorBanner>{error}</ErrorBanner>}
+      {overviewUnavailable && !loading && <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">项目列表已加载，但项目统计暂时不可用。请刷新重试；当前不会将未知统计显示为 0。</div>}
 
       <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,0.7fr)]">
         <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
@@ -133,7 +138,7 @@ export function HomePage() {
                   <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400"><HardDrive size={12} />本机项目 · 数据来自本地项目记录</div>
                 </div>
                 <Chip tone={focusOverview && ["available", "empty"].includes(focusOverview.root_status) ? "mint" : "warning"}>
-                  {!focusOverview ? "统计暂不可用" : focusOverview.root_status === "available" ? "目录可用" : "需要检查目录"}
+                  {!focusOverview ? "统计暂不可用" : ["available", "empty"].includes(focusOverview.root_status) ? "目录可用" : "需要检查目录"}
                 </Chip>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
