@@ -41,8 +41,19 @@ npm run electron:dev
 5. Run workflow executor registry tests: unknown handler, duplicate registration, permission/risk mismatch and forbidden shell permission.
 6. Confirm no executor is registered for short-drama stages yet and the workflow cannot accidentally process media.
 
+## Verify v0.6.2 artifact store
+1. Run the artifact provenance tests and migration tests.
+2. Write a disposable artifact and confirm the temporary file is atomically promoted to a content-addressed file under userData/artifacts/workflows.
+3. Confirm the SQLite row contains URI, media type, SHA-256, source fingerprint, stage-config hash, producer version, byte size and verified timestamp.
+4. Reuse with the exact cache identity and confirm the stored file is re-hashed and size-checked before a cache hit.
+5. Change the source fingerprint, stage config, upstream artifact hash, producer version or media type one at a time; each must produce a cache miss.
+6. Corrupt or remove the stored file; cache lookup must return a miss and stage completion must reject it.
+7. Confirm stage completion rejects arbitrary file:// paths, missing Artifact Store rows, mismatched hashes, mismatched output keys/media types and missing required artifacts.
+8. Simulate an interrupted write; on app restart, orphan .tmp-* files are removed while committed artifacts remain intact.
+9. Confirm original project media files are never moved, renamed, modified or deleted by artifact storage.
+
 ## Next implementation increments
-A. Add a durable artifact store: stage writes to a temporary file, closes and atomically promotes it, computes SHA-256 and source fingerprint, then records the artifact reference. Reuse only when source fingerprint, stage config, tool/model version and output hash match. A changed source invalidates downstream artifacts.
+A. Add downstream invalidation and artifact garbage collection. When a source or upstream artifact changes, mark dependent stage artifacts stale, reset dependent completed stages only when safe, and remove orphaned content-addressed files after reference checks.
 
 B. Implement short-drama executors only in src/main/workflows/short-drama-batch:
 - inventory/timeline (ffprobe)
