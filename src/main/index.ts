@@ -47,8 +47,10 @@ function focusMainWindow(): void {
       return;
     }
   }
-  if (mainWindow?.isMinimized()) mainWindow.restore();
-  mainWindow?.focus();
+  const window = mainWindow;
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.focus();
   pendingSecondInstanceFocus = false;
 }
 
