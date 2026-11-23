@@ -22,7 +22,7 @@ import { registerWorkflowExecutor, type WorkflowExecutorContext, type WorkflowEx
 
 const PRODUCER_VERSION = "muxi-short-drama-executors/0.2.0";
 type AssetRow = ReturnType<typeof assetService.listAssets>[number];
-type SourceInfo = { asset: AssetRow; relativePath: string; sizeBytes: number; mtimeMs: number };
+type SourceInfo = { asset: AssetRow; relativePath: string; sizeBytes: number; mtimeMs: number; sourceFingerprint: string };
 
 function assertNotAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new Error("工作流阶段已取消");
@@ -42,7 +42,16 @@ async function collectSources(projectId: string, signal: AbortSignal): Promise<{
     const relativePath = relative && !relative.startsWith("../") && relative !== ".." && !path.isAbsolute(relative)
       ? relative
       : `external/${asset.id}/${path.basename(asset.source_path)}`;
-    sources.push({ asset, relativePath, sizeBytes: stat.size, mtimeMs: stat.mtimeMs });
+    const sourceFingerprint = computeWorkflowSourceFingerprint({
+      sources: [{
+        relativePath,
+        sizeBytes: stat.size,
+        mtimeMs: stat.mtimeMs,
+        ...(asset.content_hash ? { sha256: asset.content_hash } : {}),
+      }],
+      profileVersion: "short-drama-asset-source-v2",
+    });
+    sources.push({ asset, relativePath, sizeBytes: stat.size, mtimeMs: stat.mtimeMs, sourceFingerprint });
   }
   if (sources.length === 0) throw new Error("项目没有可读取的本地视频素材；请先导入素材并检查目录权限");
   const fingerprint = computeWorkflowSourceFingerprint({
@@ -255,7 +264,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
   const targetCount = typeof context.stage.config.targetCount === "number" ? Math.max(1, Math.min(20, Math.floor(context.stage.config.targetCount))) : 5;
   const analysisConfigHash = computeWorkflowStageConfigHash({
     config: context.stage.config,
-    inputs: inputs.filter((item) => !!item.sha256).map((item) => ({ key: item.key, sha256: item.sha256! })),
+    inputs: [],
     parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" },
   });
   const analysisRunIds: string[] = [];
@@ -268,7 +277,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
       provider,
       targetCount,
       workflowRunId: context.run.id,
-      workflowSourceFingerprint: fingerprint,
+      workflowSourceFingerprint: source.sourceFingerprint,
       workflowConfigHash: analysisConfigHash,
     });
     if (!result.ok) throw new Error(result.errorSummary || `素材剧情分析失败：${source.relativePath}`);
