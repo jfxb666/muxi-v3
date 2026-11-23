@@ -229,7 +229,7 @@ async function executeAudioIndex(context: WorkflowExecutorContext): Promise<Work
     await persistJson(context, "pauses", { schemaVersion: 1, ...config, pauses }, "application/json", fingerprint, [], config),
   ];
   return { artifacts, validation: validation("short-drama.audio-index", "本地音轨停顿索引完成", [
-    { id: "audio-scanned", passed: scanned.length > 0, message: `扫描 ${scanned.filter((item) => item.hasAudio).length} 个含音轨素材；无音轨素材允许生成空停顿索引` },
+    { id: "audio-scanned", passed: scanned.length > 0, message: `扫描 ${scanned.filter((item) => item.hasAudio).length} 个含音轨素材、${scanned.filter((item) => !item.hasAudio).length} 个无音轨素材` },
     { id: "pause-index", passed: pauses.every((item) => item.endMs >= item.startMs), message: `记录 ${pauses.length} 个静音区间；检测阈值 ${noiseDb} dB / ${minDuration}s` },
   ]) };
 }
@@ -310,8 +310,8 @@ async function executeAudioSnap(context: WorkflowExecutorContext): Promise<Workf
     const columns = line.split("\t");
     if (columns.length !== 8) throw new Error("组合计划包含格式错误的时间线行");
     const endMs = Number(columns[6]), assetId = columns[4], startMs = Number(columns[5]);
-    const nearest = pausesData.pauses.filter((pause) => pause.assetId === assetId).map((pause) => pause.endMs)
-      .filter((candidate) => candidate > startMs + 1000)
+    const nearest = pausesData.pauses.filter((pause) => pause.assetId === assetId).map((pause) => pause.startMs)
+      .filter((candidate) => candidate > startMs + 1000 && candidate <= endMs)
       .sort((a,b) => Math.abs(a-endMs)-Math.abs(b-endMs))[0];
     const delta = nearest === undefined ? 0 : nearest-endMs;
     const apply = nearest !== undefined && Math.abs(delta) <= 1200;
