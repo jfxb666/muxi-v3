@@ -30,7 +30,7 @@ function readRun(id:string):PersistedAgentRun|null {
  const events=db.prepare("SELECT id,event_type,message,progress,created_at FROM agent_run_events WHERE run_id=? ORDER BY sequence DESC LIMIT 200").all(id) as EventRow[];
  let result:Record<string,number>|undefined;
  try { result=row.result_json?JSON.parse(row.result_json) as Record<string,number>:undefined; } catch { result=undefined; }
- return {id:row.id,projectId:row.project_id,tool:row.tool,status:row.status,progress:row.progress,currentStep:row.current_step,createdAt:row.created_at,updatedAt:row.updated_at,...(result?{result}:{}),...(row.error?{error:row.error}:{}),events:events.reverse().map(e=>({id:e.id,at:e.created_at,type:e.event_type,message:e.message,...(e.progress===null?{}:{progress:e.progress})}))};
+ return {id:row.id,projectId:row.project_id,tool:row.tool,status:row.status,progress:row.progress,currentStep:row.current_step,createdAt:row.created_at,updatedAt:row.updated_at,...(result?{result}:{}),...(row.error?{error:row.error}:{}),...(row.linked_scan_id?{linkedScanId:row.linked_scan_id}:{}),events:events.reverse().map(e=>({id:e.id,at:e.created_at,type:e.event_type,message:e.message,...(e.progress===null?{}:{progress:e.progress})}))};
 }
 export function getPersistedAgentRun(id:string):PersistedAgentRun|null { return readRun(id); }
 export function listPersistedAgentRuns(projectId:string,limit=30):PersistedAgentRun[] {
