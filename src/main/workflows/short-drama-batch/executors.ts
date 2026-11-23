@@ -176,7 +176,7 @@ async function runFfmpegSilenceDetection(
     child.stderr.on("data", (chunk: Buffer) => {
       const text = chunk.toString();
       stderrTail = (stderrTail + text).slice(-4000);
-      const lines = (pendingLine + text).split(/\\r?\\n/);
+      const lines = (pendingLine + text).split(/\r?\n/);
       pendingLine = lines.pop() || "";
       for (const line of lines) parseLine(line);
     });
@@ -607,12 +607,12 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
   assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const subtitleText = await readArtifactText(context, "ocr", "subtitles_absolute");
   const subtitleLines = subtitleText.trim().split(/\\r?\\n/);
-  if (subtitleLines.shift() !== "asset_id\\trelative_path\\tstart_ms\\tend_ms\\ttext") {
+  if (subtitleLines.shift() !== "asset_id\trelative_path\tstart_ms\tend_ms\ttext") {
     throw new Error("本地对白时间轴格式不匹配，已阻止剪映字幕生成");
   }
   const subtitlesByAsset = new Map<string, Array<{ startMs: number; endMs: number; text: string }>>();
   for (const line of subtitleLines) {
-    const columns = line.split("\\t");
+    const columns = line.split("\t");
     if (columns.length !== 5) throw new Error("本地对白时间轴包含无效字段");
     const [assetId, , startText, endText, text] = columns;
     const startMs = Number(startText), endMs = Number(endText);
