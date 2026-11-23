@@ -64,6 +64,20 @@ const systemPrompt = [
   '严格只返回 JSON：{"reply":"...","nextRoute":"projects|assets|analysis|candidates|composition|tasks|export|settings|none","suggestedAction":"scan_assets|prepare_local_evidence|none","actionReason":"..."}。',
 ].join("\n");
 
+function classifyExplicitLocalAction(message: string): AgentAction {
+  const text = message.toLowerCase().replace(/[\\s，。！？、；：,.!?;:]/g, "");
+  // Conservative by design: any explicit opt-out suppresses automatic execution.
+  if (/(不要|别|不需要|无需|不用|先不|暂不|暂时不|停止|取消)/.test(text)) return "none";
+
+  const scanIntent = /(重新扫描|增量扫描|扫描并整理|扫描(项目|素材|目录|文件夹|视频)?|更新素材库|刷新素材库)/.test(text);
+  const localEvidenceIntent = /(本地场景切分|场景切分|切分场景|本地转写|语音转写|转写对白|提取关键帧|生成场景证据|准备本地分析|本地分析素材)/.test(text);
+
+  // A single tool runs at a time. Prefer scanning first when the user asks for both.
+  if (scanIntent) return "scan_assets";
+  if (localEvidenceIntent) return "prepare_local_evidence";
+  return "none";
+}
+
 function recommendedRoute(overview: {
   asset_count: number;
   analyzed_count: number;
@@ -153,28 +167,33 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     throw new Error("小幕建议未通过安全格式校验，请重试。");
   }
 
-  let action = validated.data.suggestedAction;
-  // The model may propose only these two deterministic actions; eligibility is enforced from local state.
+  // Tool authorization is derived from the latest user message, never from model output or chat history.
+  // The model may explain the action, but it cannot create execution intent.
+  let action = classifyExplicitLocalAction(input.message);
   if (
     action === "scan_assets" &&
-    (overview.asset_count > 0 || !overview.rights_confirmed_at ||
-      !["available", "empty"].includes(overview.root_status))
+    (!overview.rights_confirmed_at || !["available", "empty"].includes(overview.root_status))
   ) {
     action = "none";
   }
   if (
     action === "prepare_local_evidence" &&
-    (overview.asset_count === 0 || overview.assets_ready === 0 ||
-      !overview.rights_confirmed_at)
+    (overview.asset_count === 0 || overview.assets_ready === 0 || !overview.rights_confirmed_at)
   ) {
     action = "none";
   }
+
+  const actionReason = action === "scan_assets"
+    ? "你明确要求扫描或更新素材库；将启动项目目录的本地增量扫描。"
+    : action === "prepare_local_evidence"
+      ? "你明确要求本地场景切分或语音转写；只处理当前项目中可用的素材。"
+      : "";
 
   return {
     reply: validated.data.reply,
     nextRoute: validated.data.nextRoute === "none" ? fallbackRoute : validated.data.nextRoute,
     suggestedAction: action,
-    actionReason: validated.data.actionReason,
+    actionReason,
     providerReady: true,
   };
 }
