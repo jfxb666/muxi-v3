@@ -13,9 +13,18 @@ export interface ProviderConfig {
   maxRetries: number;
 }
 
+export interface ChatToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
 export interface ChatMessage {
-  role: "system" | "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
+  name?: string;
+  tool_call_id?: string;
+  tool_calls?: ChatToolCall[];
 }
 
 export interface ChatResult {
@@ -25,6 +34,7 @@ export interface ChatResult {
   errorCode?: string;
   errorSummary?: string;
   usage?: { promptTokens?: number; completionTokens?: number };
+  toolCalls?: ChatToolCall[];
 }
 
 export interface ProviderModelInfo {
@@ -462,7 +472,15 @@ export async function listModels(provider: ProviderConfig): Promise<ListModelsRe
 export async function chatCompletion(
   provider: ProviderConfig,
   messages: ChatMessage[],
-  options: { temperature?: number; maxTokens?: number; jsonMode?: boolean } = {}
+  options: {
+    temperature?: number;
+    maxTokens?: number;
+    jsonMode?: boolean;
+    tools?: Array<{
+      type: "function";
+      function: { name: string; description: string; parameters: Record<string, unknown> };
+    }>;
+  } = {}
 ): Promise<ChatResult> {
   const urlCheck = validateBaseUrl(provider.baseUrl);
   if (!urlCheck.ok) return { ok: false, content: "", httpStatus: 0, errorCode: "invalid_url", errorSummary: urlCheck.error };
@@ -478,7 +496,12 @@ export async function chatCompletion(
     temperature: options.temperature ?? 0.7,
   };
   if (options.maxTokens) body.max_tokens = options.maxTokens;
-  if (options.jsonMode) body.response_format = { type: "json_object" };
+  if (options.tools?.length) {
+    body.tools = options.tools;
+    body.tool_choice = "auto";
+  } else if (options.jsonMode) {
+    body.response_format = { type: "json_object" };
+  }
 
   const timeoutMs = normalizeTimeout(provider.timeoutMs);
   const maxRetries = normalizeRetries(provider.maxRetries);
@@ -510,7 +533,7 @@ export async function chatCompletion(
       }
 
       let data: {
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{ message?: { content?: string; tool_calls?: ChatToolCall[] } }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       try {
@@ -521,6 +544,11 @@ export async function chatCompletion(
       return {
         ok: true,
         content: data.choices?.[0]?.message?.content ?? "",
+        toolCalls: Array.isArray(data.choices?.[0]?.message?.tool_calls)
+          ? data.choices[0].message!.tool_calls!.filter((call) =>
+              typeof call.id === "string" && call.type === "function" &&
+              typeof call.function?.name === "string" && typeof call.function?.arguments === "string")
+          : [],
         httpStatus: response.status,
         usage: { promptTokens: data.usage?.prompt_tokens, completionTokens: data.usage?.completion_tokens },
       };
