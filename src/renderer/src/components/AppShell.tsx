@@ -11,13 +11,17 @@ import { countRunningTasks } from "../lib/task-status";
 import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
-  { to: "/projects", label: "项目总览", icon: FolderOpen },
-  { to: "/project/:projectId/agent", label: "小幕智能体", icon: Sparkles },
-  { to: "/project/:projectId/assets", label: "素材管理", icon: Film },
-  { to: "/project/:projectId/analysis", label: "AI 识别", icon: Sparkles },
+  { to: "/", label: "首页", icon: FolderOpen },
+  { to: "/project/:projectId/workflow", label: "生产工作流", icon: Layers },
+  { to: "/project/:projectId/agent", label: "AI 智能体", icon: Sparkles },
+];
+
+const stageNav = [
+  { to: "/project/:projectId/assets", label: "素材准备", icon: Film },
+  { to: "/project/:projectId/analysis", label: "内容理解", icon: Sparkles },
   { to: "/project/:projectId/candidates", label: "高光审核", icon: Star },
   { to: "/project/:projectId/composition", label: "组合编排", icon: Layers },
-  { to: "/project/:projectId/export", label: "导出成片", icon: Download },
+  { to: "/project/:projectId/export", label: "交付导出", icon: Download },
 ];
 
 const secondaryNav = [
@@ -254,14 +258,23 @@ export function AppShell() {
         </div>
 
         <div className="mui-sidebar-section px-3 pb-1">
-          <div className="nav-section mui-eyebrow px-2 mb-1.5">制作流程</div>
+          <div className="nav-section mui-eyebrow px-2 mb-1.5">工作空间</div>
           <nav className="space-y-0.5">
             {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
           </nav>
         </div>
 
+        {projectId && (
+          <div className="mui-sidebar-section px-3 py-2">
+            <div className="nav-section mui-eyebrow px-2 mb-1.5">五阶段生产链</div>
+            <nav className="space-y-0.5">
+              {stageNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+            </nav>
+          </div>
+        )}
+
         <div className="mui-sidebar-section px-3 py-2">
-          <div className="nav-section mui-eyebrow px-2 mb-1.5">生产工具</div>
+          <div className="nav-section mui-eyebrow px-2 mb-1.5">辅助工具</div>
           <nav className="space-y-0.5">
             {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
           </nav>
