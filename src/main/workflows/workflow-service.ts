@@ -46,13 +46,15 @@ export function getWorkflowStageDefinition(runId:string,stageId:string):Workflow
 export function waitForWorkflowStageExecutor(input:{runId:string;stageId:string;reason:string}):WorkflowRunSnapshot {
  const db=getDatabase();
  return inImmediateTransaction(db,()=>{
-  const row=db.prepare("SELECT status FROM workflow_stages WHERE run_id=? AND stage_id=?").get(input.runId,input.stageId) as {status:WorkflowStageStatus}|undefined;
+  const row=db.prepare("SELECT status,error FROM workflow_stages WHERE run_id=? AND stage_id=?").get(input.runId,input.stageId) as {status:WorkflowStageStatus;error:string|null}|undefined;
   if(!row)throw new Error("工作流阶段不存在");
   if(row.status==="running")throw new Error("执行中的阶段不能等待执行器注册");
   if(row.status!=="completed"&&row.status!=="failed"&&row.status!=="skipped"){
-   db.prepare("UPDATE workflow_stages SET status='pending',error=? WHERE run_id=? AND stage_id=?").run(input.reason.slice(0,1000),input.runId,input.stageId);
+   const reason=input.reason.slice(0,1000);
+   const changed=row.status!=="pending"||row.error!==reason;
+   db.prepare("UPDATE workflow_stages SET status='pending',error=? WHERE run_id=? AND stage_id=?").run(reason,input.runId,input.stageId);
    db.prepare("UPDATE workflow_runs SET status='paused',current_stage_id=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),input.runId);
-   appendEvent(input.runId,"stage.executor_missing",input.stageId,"阶段等待执行器注册，未启动执行", {reason:input.reason.slice(0,500)});
+   if(changed)appendEvent(input.runId,"stage.executor_missing",input.stageId,"阶段等待执行器注册，未启动执行",{reason:reason.slice(0,500)});
   }
   const run=getWorkflowRun(input.runId);
   if(!run)throw new Error("工作流不存在");
@@ -132,33 +134,55 @@ export async function completeWorkflowStage(input:{runId:string;stageId:string;a
  return getWorkflowRun(input.runId)!;
 }
 export function failWorkflowStage(input:{runId:string;stageId:string;error:string}):WorkflowRunSnapshot {
- const db=getDatabase(), row=db.prepare("SELECT status,attempt FROM workflow_stages WHERE run_id=? AND stage_id=?").get(input.runId,input.stageId) as {status:WorkflowStageStatus;attempt:number}|undefined;
- if(!row||row.status!=="running")throw new Error("阶段不处于执行中状态");
- const now=new Date().toISOString();
- db.prepare("UPDATE workflow_stages SET status='failed',finished_at=?,error=? WHERE run_id=? AND stage_id=?").run(now,input.error.slice(0,1000),input.runId,input.stageId);
- db.prepare("UPDATE workflow_runs SET status='paused',updated_at=? WHERE id=?").run(now,input.runId);
- appendEvent(input.runId,"stage.failed",input.stageId,input.error,{attempt:row.attempt});
- return getWorkflowRun(input.runId)!;
+ const db=getDatabase();
+ return inImmediateTransaction(db,()=>{
+  const row=db.prepare("SELECT status,attempt FROM workflow_stages WHERE run_id=? AND stage_id=?").get(input.runId,input.stageId) as {status:WorkflowStageStatus;attempt:number}|undefined;
+  if(!row||row.status!=="running")throw new Error("阶段不处于执行中状态");
+  const now=new Date().toISOString(), message=input.error.slice(0,1000);
+  const changed=db.prepare("UPDATE workflow_stages SET status='failed',finished_at=?,error=? WHERE run_id=? AND stage_id=? AND status='running'").run(now,message,input.runId,input.stageId);
+  if(Number(changed.changes)!==1)throw new Error("阶段状态已变化，无法记录失败");
+  db.prepare("UPDATE workflow_runs SET status='paused',updated_at=? WHERE id=?").run(now,input.runId);
+  appendEvent(input.runId,"stage.failed",input.stageId,message,{attempt:row.attempt});
+  const run=getWorkflowRun(input.runId);
+  if(!run)throw new Error("工作流不存在");
+  return run;
+ });
 }
 export function retryFailedWorkflowStage(runId:string,stageId:string):WorkflowRunSnapshot {
- const db=getDatabase(),row=db.prepare("SELECT * FROM workflow_stages WHERE run_id=? AND stage_id=?").get(runId,stageId) as StageRow|undefined;
- if(!row||row.status!=="failed")throw new Error("只有失败阶段可以重试");
- const def=json<WorkflowStageDefinition>(row.definition_json,{} as WorkflowStageDefinition);
- if(!def.idempotent)throw new Error("该阶段不是幂等操作，必须人工检查后重新创建工作流");
- if(row.attempt>def.retryLimit)throw new Error("该阶段已达到自动重试上限");
- db.prepare("UPDATE workflow_stages SET status='pending',error=NULL,started_at=NULL,finished_at=NULL,validation_json=NULL WHERE run_id=? AND stage_id=?").run(runId,stageId);
- db.prepare("UPDATE workflow_runs SET status='queued',current_stage_id=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),runId);
- appendEvent(runId,"stage.retry_queued",stageId,"失败阶段已排队等待重试",{nextAttempt:row.attempt+1});
- return getWorkflowRun(runId)!;
+ const db=getDatabase();
+ return inImmediateTransaction(db,()=>{
+  const row=db.prepare("SELECT * FROM workflow_stages WHERE run_id=? AND stage_id=?").get(runId,stageId) as StageRow|undefined;
+  if(!row||row.status!=="failed")throw new Error("只有失败阶段可以重试");
+  const def=json<WorkflowStageDefinition>(row.definition_json,{} as WorkflowStageDefinition);
+  if(!def.idempotent)throw new Error("该阶段不是幂等操作，必须人工检查后重新创建工作流");
+  if(row.attempt>def.retryLimit)throw new Error("该阶段已达到自动重试上限");
+  const updated=db.prepare("UPDATE workflow_stages SET status='pending',error=NULL,started_at=NULL,finished_at=NULL,validation_json=NULL WHERE run_id=? AND stage_id=? AND status='failed'").run(runId,stageId);
+  if(Number(updated.changes)!==1)throw new Error("阶段状态已变化，无法重新排队");
+  db.prepare("UPDATE workflow_runs SET status='queued',current_stage_id=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),runId);
+  appendEvent(runId,"stage.retry_queued",stageId,"失败阶段已排队等待重试",{nextAttempt:row.attempt+1});
+  const run=getWorkflowRun(runId);
+  if(!run)throw new Error("工作流不存在");
+  return run;
+ });
 }
 export function recoverInterruptedWorkflowRuns():number {
- const db=getDatabase(),rows=db.prepare("SELECT id FROM workflow_runs WHERE status='running'").all() as {id:string}[]; let count=0;
+ const db=getDatabase(),rows=db.prepare("SELECT id FROM workflow_runs WHERE status='running'").all() as {id:string}[];
+ let count=0;
  for(const {id} of rows){
-  const stages=db.prepare("SELECT * FROM workflow_stages WHERE run_id=? AND status='running'").all(id) as StageRow[];
-  for(const s of stages){const def=json<WorkflowStageDefinition>(s.definition_json,{} as WorkflowStageDefinition),status:WorkflowStageStatus=def.idempotent?"pending":"blocked";
-   db.prepare("UPDATE workflow_stages SET status=?,error=? WHERE run_id=? AND stage_id=?").run(status,def.idempotent?"应用重启中断；可安全重试":"应用重启中断；非幂等阶段需要人工检查",id,s.stage_id);}
-  db.prepare("UPDATE workflow_runs SET status='paused',updated_at=? WHERE id=?").run(new Date().toISOString(),id);
-  appendEvent(id,"run.recovered",null,"检测到应用重启中断，工作流已暂停并保留阶段产物",{interruptedStages:stages.map(s=>s.stage_id)}); count++;
+  const recovered=inImmediateTransaction(db,()=>{
+   const stages=db.prepare("SELECT * FROM workflow_stages WHERE run_id=? AND status='running'").all(id) as StageRow[];
+   for(const stage of stages){
+    const def=json<WorkflowStageDefinition>(stage.definition_json,{} as WorkflowStageDefinition);
+    const status:WorkflowStageStatus=def.idempotent?"pending":"blocked";
+    const message=def.idempotent?"应用重启中断；可安全重试":"应用重启中断；非幂等阶段需要人工检查";
+    db.prepare("UPDATE workflow_stages SET status=?,error=? WHERE run_id=? AND stage_id=? AND status='running'").run(status,message,id,stage.stage_id);
+   }
+   if(stages.length===0)return false;
+   db.prepare("UPDATE workflow_runs SET status='paused',updated_at=? WHERE id=?").run(new Date().toISOString(),id);
+   appendEvent(id,"run.recovered",null,"检测到应用重启中断，工作流已暂停并保留阶段产物",{interruptedStages:stages.map(stage=>stage.stage_id)});
+   return true;
+  });
+  if(recovered)count++;
  }
  return count;
 }
