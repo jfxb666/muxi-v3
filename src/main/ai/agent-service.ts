@@ -35,19 +35,6 @@ export interface AgentChatOutput {
 
 const responseSchema = z.object({
   reply: z.string().trim().min(1).max(3500),
-  nextRoute: z.enum([
-    "projects",
-    "assets",
-    "analysis",
-    "candidates",
-    "composition",
-    "tasks",
-    "export",
-    "settings",
-    "none",
-  ]),
-  suggestedAction: z.enum(["scan_assets", "prepare_local_evidence", "none"]),
-  actionReason: z.string().max(500).optional().default(""),
 });
 
 const systemPrompt = [
@@ -57,7 +44,7 @@ const systemPrompt = [
   "项目状态是本次请求附带的事实，包括扫描统计、本地场景证据/转写数量和 ASR 就绪状态。不得臆造素材数量、任务完成、画面内容、QA 结果或导出结果。若没有具体素材内容，不得编造文件名、对白或镜头描述。",
   "当前没有 OCR 或画面语义理解。场景切分只提供镜头边界，关键帧尚未经过视觉模型理解，ASR 可能识别错误；不得声称已经看过未提供的视频画面。",
   "你不能执行 shell、任意代码、任意文件读写或删除，也不能直接触发云端分析、候选审核、渲染、批准或导出。",
-  "你只能建议 nextRoute 枚举中的一个页面，以及 suggestedAction 的 scan_assets、prepare_local_evidence 或 none。",
+  "你只负责根据项目事实回答和解释下一步；不能声称已经执行任何任务。页面跳转和本地工具授权由主进程根据用户明确指令及项目状态确定。",
   "当用户明确要求扫描素材或进行本地场景切分/转写时，选择对应 suggestedAction；主进程会把这条明确用户请求视为本地低风险任务的授权并自动执行。若用户只是询问、比较或讨论，不要启动任务，suggestedAction 必须为 none。不得因模糊目标自行启动批量本地处理。",
   "scan_assets 只允许启动项目目录的本地增量扫描；prepare_local_evidence 只允许对现有可用素材执行本地场景切分与本地语音转写。",
   "不要把云端剧情分析说成本地操作。云端分析必须去 AI 识别页面查看请求预览、发送字段和预计费用并明确确认。",
@@ -270,8 +257,8 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
   return {
     reply: validated.data.reply,
     nextRoute: resolveSuggestedRoute(input.message, overview, evidenceCounts.sceneAssetCount),
-    suggestedAction: explicitAction,
-    actionReason,
+    suggestedAction: "none",
+    actionReason: "",
     providerReady: true,
   };
 }
