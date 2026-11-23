@@ -18,6 +18,18 @@ export function saveAgentRun(run:PersistedAgentRun):void {
  getDatabase().prepare("UPDATE agent_runs SET status=?,progress=?,current_step=?,result_json=?,error=?,updated_at=? WHERE id=?")
  .run(run.status,run.progress,run.currentStep,run.result?JSON.stringify(run.result):null,run.error??null,run.updatedAt,run.id);
 }
+export function persistAgentRunEvent(run:PersistedAgentRun,event:PersistedAgentRunEvent):void {
+ const db=getDatabase();
+ db.exec("BEGIN IMMEDIATE");
+ try {
+  saveAgentRun(run);
+  appendAgentRunEvent(run.id,event);
+  db.exec("COMMIT");
+ } catch(error) {
+  try { db.exec("ROLLBACK"); } catch { /* preserve original error */ }
+  throw error;
+ }
+}
 export function appendAgentRunEvent(runId:string,event:PersistedAgentRunEvent):void {
  const db=getDatabase();
  const row=db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM agent_run_events WHERE run_id=?").get(runId) as {n:number};
