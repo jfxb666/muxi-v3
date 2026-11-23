@@ -114,7 +114,7 @@ app.whenReady().then(async () => {
   const interruptedWorkflows = recoverInterruptedWorkflowRuns();
   for (const project of projectService.listProjects()) {
     for (const run of listWorkflowRuns(project.id)) {
-      if (run.status === "queued") void dispatchWorkflowRun({ runId: run.id }).catch(() => undefined);
+      if (run.status === "queued" || run.status === "paused") void dispatchWorkflowRun({ runId: run.id }).catch(() => undefined);
     }
   }
   const interruptedAgentRuns = recoverInterruptedAgentRuns();
