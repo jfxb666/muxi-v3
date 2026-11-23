@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, ArrowDown, ArrowUp, Check, ChevronRight, Clock, Film,
   FolderOpen, GripVertical, History, Layers, Loader2, Play, Plus, RefreshCw,
@@ -172,6 +172,8 @@ function SegPlayer({
 export function CompositionPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const handoffCandidateId = searchParams.get("candidateId") || "";
   const [batches, setBatches] = useState<Batch[]>([]);
   const [batchId, setBatchId] = useState("");
   const [variants, setVariants] = useState<Variant[]>([]);
@@ -291,10 +293,12 @@ export function CompositionPage() {
   useEffect(() => { if (variantId) void loadVariantDetail(variantId); }, [variantId, loadVariantDetail]);
 
   const poolMap = useMemo(() => new Map(pool.map((candidate) => [candidate.id, candidate])), [pool]);
+  const handoffCandidate = handoffCandidateId ? poolMap.get(handoffCandidateId) || null : null;
   const filteredPool = useMemo(() => pool.filter((candidate) => {
+    if (candidate.id === handoffCandidateId) return true;
     if (!poolQuery.trim()) return true;
     return candidate.reason.toLowerCase().includes(poolQuery.trim().toLowerCase());
-  }), [pool, poolQuery]);
+  }), [pool, poolQuery, handoffCandidateId]);
 
   const dirty = JSON.stringify(segments) !== JSON.stringify(savedSegments);
   const currentSegment = segments[selectedIndex] || null;
@@ -520,6 +524,18 @@ export function CompositionPage() {
       <div className="grid grid-cols-1 xl:grid-cols-[252px_minmax(0,1fr)_300px] gap-3 items-start">
         <Panel className="xl:sticky xl:top-3">
           <PanelHead title="可用片段池" icon={Sparkles} meta={`${filteredPool.length}`} />
+          {handoffCandidate && (
+            <div className="mx-2 mt-2 rounded-lg border border-sky-400/40 bg-sky-400/10 px-2.5 py-2 text-[10px] text-sky-100">
+              <div className="font-semibold">来自高光审核的已批准候选</div>
+              <div className="mt-1 text-sky-100/75">{timecode(handoffCandidate.start_ms)} → {timecode(handoffCandidate.end_ms)} · {handoffCandidate.reason || evidenceLabel[handoffCandidate.evidence_status]}</div>
+              <div className="mt-1 text-sky-100/70">候选已定位，但不会自动加入时间线；请核对后手动加入。</div>
+            </div>
+          )}
+          {handoffCandidateId && !handoffCandidate && (
+            <div className="mx-2 mt-2 rounded-lg border border-amber-400/30 bg-amber-400/5 px-2.5 py-2 text-[10px] text-amber-200">
+              传入的候选不在当前项目的已批准片段池中，可能已被撤回或不具备证据；请在审核页重新确认。
+            </div>
+          )}
           <div className="p-2.5">
             <input className="mui-input !py-1.5 !text-[11px]" placeholder="搜索片段理由" value={poolQuery} onChange={(event) => setPoolQuery(event.target.value)} />
           </div>
@@ -530,7 +546,7 @@ export function CompositionPage() {
               const asset = assets[candidate.asset_id];
               return (
                 <div key={candidate.id} className="rounded-lg p-1.5"
-                  style={{ background: "rgba(8,8,25,0.4)", border: "1px solid rgba(55,49,95,0.5)" }}>
+                  style={{ background: candidate.id === handoffCandidateId ? "rgba(56,139,253,0.14)" : "rgba(8,8,25,0.4)", border: candidate.id === handoffCandidateId ? "1px solid rgba(96,165,250,0.65)" : "1px solid rgba(55,49,95,0.5)" }}>
                   <div className="flex gap-2">
                     <span className="w-[58px] h-[34px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
                       {asset?.thumbnail_path
