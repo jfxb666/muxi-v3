@@ -411,7 +411,7 @@ export function AgentPage() {
 
   const retryWorkflowStage = async (runId:string,stageId:string) => {
     if (maintenanceBusy) return;
-    if (!window.confirm("将失败阶段重新排队。当前版本不会自动启动尚未接入的业务执行器。继续？")) return;
+    if (!window.confirm("将失败阶段重新排队。调度器会自动推进无需额外审批的阶段，并在下一个高风险阶段停下等待你确认。继续？")) return;
     setMaintenanceBusy(true);
     try {
       const raw = await window.muxi.workflows.retryStage({ runId, stageId });
@@ -420,7 +420,7 @@ export function AgentPage() {
       if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
       if (result.data.projectId !== projectId) throw new Error("工作流与当前项目不一致");
       await loadWorkflowMaintenance();
-      setMaintenanceNotice("阶段已重新排队。业务执行器接入前，需要在维护记录中确认后续执行状态。");
+      setMaintenanceNotice("阶段已重新排队。依赖调度器会推进安全阶段；高风险阶段需要在工作流详情中逐阶段批准。");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "阶段重新排队失败");
     } finally {
@@ -774,7 +774,7 @@ export function AgentPage() {
             </p>
             <div className="rounded-lg border p-3 space-y-2" style={{borderColor:"rgba(77,157,223,0.24)",background:"rgba(77,157,223,0.07)"}}>
               <div className="text-xs font-semibold">从 Agent 交接到生产工作流</div>
-              <p className="text-[10px] leading-relaxed" style={{color:"var(--color-text-muted)"}}>创建一条绑定当前项目的持久化工作流运行记录，并带着运行 ID 打开工作流详情。当前内核可创建、追踪、重试排队和失效阶段；业务阶段自动执行器尚未接入，因此创建/排队不代表已经开始生产。</p>
+              <p className="text-[10px] leading-relaxed" style={{color:"var(--color-text-muted)"}}>创建绑定当前项目的持久化运行记录，并自动调度无需额外审批的阶段。当前已接入本地素材盘点、场景/对白时间轴、音频停顿索引、剧情分析、组合求解、音频落点建议和方案校验；每个高风险阶段仍需单独批准。剪映草稿生成执行器尚未接入。</p>
               <Button size="sm" variant="primary" icon={Workflow} loading={workflowCreateBusy} disabled={workflowCreateBusy||!overview?.rights_confirmed_at} onClick={()=>void createProductionWorkflow()}>创建工作流任务</Button>
               {!overview?.rights_confirmed_at && <p className="text-[10px]" style={{color:"var(--color-warning)"}}>先确认当前项目的素材授权，才能创建工作流。</p>}
             </div>
