@@ -97,6 +97,17 @@ export function WorkflowPage() {
 
   const selectedRun = workflowRuns.find((run) => run.id === selectedRunId) || null;
   useEffect(() => {
+    if (!workflowRuns.some((run) => ["queued","running","paused"].includes(run.status))) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void window.muxi.workflows.list({projectId}).then((raw) => {
+        const result = raw as IpcResult<WorkflowRun[]>;
+        if (!cancelled && result.ok) setWorkflowRuns((result.data || []).filter((run) => run.projectId === projectId));
+      }).catch(() => undefined);
+    }, 3000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [workflowRuns.some((run) => ["queued","running","paused"].includes(run.status)), projectId]);
+  useEffect(() => {
     let cancelled = false;
     setWorkflowEvents([]);
     if (!selectedRunId || !workflowRuns.some((run) => run.id === selectedRunId && run.projectId === projectId)) return;
