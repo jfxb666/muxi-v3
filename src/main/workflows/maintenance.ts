@@ -1,0 +1,105 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { app } from "electron";
+import { getDatabase } from "../database/connection";
+import type { WorkflowStageStatus } from "./contracts";
+
+type StageRow = { stage_id: string; status: WorkflowStageStatus; definition_json: string };
+type DefinitionStage = { id: string; dependsOn?: string[]; idempotent?: boolean };
+
+function appendMaintenanceEvent(runId: string, type: string, stageId: string | null, message: string, payload: unknown): void {
+  const db = getDatabase();
+  const row = db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM workflow_events WHERE run_id=?").get(runId) as { n: number };
+  db.prepare("INSERT INTO workflow_events (id,run_id,sequence,event_type,stage_id,message,payload_json) VALUES (?,?,?,?,?,?,?)")
+    .run(randomUUID(), runId, row.n + 1, type, stageId, message.slice(0, 1000), JSON.stringify(payload));
+}
+
+/**
+ * Invalidates a stage and all transitive dependants. Artifact rows are detached
+ * transactionally; content-addressed files are left for the conservative GC.
+ */
+export function invalidateWorkflowStageAndDependents(input: { runId: string; stageId: string; reason: string }): string[] {
+  const db = getDatabase();
+  const run = db.prepare("SELECT status FROM workflow_runs WHERE id=?").get(input.runId) as { status: string } | undefined;
+  if (!run) throw new Error("工作流不存在");
+  if (!input.reason.trim() || input.reason.length > 1000) throw new Error("失效原因必须为 1-1000 个字符");
+
+  const rows = db.prepare("SELECT stage_id, status, definition_json FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(input.runId) as StageRow[];
+  const stages = rows.map(row => ({ row, definition: JSON.parse(row.definition_json) as DefinitionStage }));
+  if (!stages.some(item => item.row.stage_id === input.stageId)) throw new Error("阶段不存在");
+  const invalid = new Set<string>([input.stageId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const item of stages) {
+      if (!invalid.has(item.row.stage_id) && (item.definition.dependsOn ?? []).some(dep => invalid.has(dep))) {
+        invalid.add(item.row.stage_id);
+        changed = true;
+      }
+    }
+  }
+  const affected = stages.filter(item => invalid.has(item.row.stage_id));
+  if (affected.some(item => item.row.status === "running")) throw new Error("受影响阶段仍在执行，必须先停止执行器再失效");
+  const now = new Date().toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const item of affected) {
+      db.prepare("DELETE FROM workflow_artifacts WHERE run_id=? AND stage_id=?").run(input.runId, item.row.stage_id);
+      db.prepare("UPDATE workflow_stages SET status='pending',started_at=NULL,finished_at=NULL,error=NULL,validation_json=NULL WHERE run_id=? AND stage_id=?")
+        .run(input.runId, item.row.stage_id);
+    }
+    db.prepare("UPDATE workflow_runs SET status='queued',current_stage_id=NULL,updated_at=? WHERE id=?").run(now, input.runId);
+    appendMaintenanceEvent(input.runId, "run.stages_invalidated", input.stageId, "阶段及其下游阶段已失效，等待重新执行", {
+      reason: input.reason, invalidatedStageIds: affected.map(item => item.row.stage_id)
+    });
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return affected.map(item => item.row.stage_id);
+}
+
+const SHA256 = /^[a-f0-9]{64}$/;
+function artifactRoot(): string {
+  return path.join(app.getPath("userData"), "artifacts", "workflows");
+}
+
+/**
+ * Removes only valid SHA-256 object files with no database references.
+ * Dry-run is the default; callers must explicitly opt into deletion.
+ */
+export async function collectUnreferencedWorkflowArtifacts(input: { dryRun?: boolean } = {}): Promise<{ scanned: number; orphaned: number; removed: number; bytes: number }> {
+  const dryRun = input.dryRun !== false;
+  const root = artifactRoot();
+  const objectsRoot = path.join(root, "objects");
+  const db = getDatabase();
+  const referenced = new Set((db.prepare("SELECT DISTINCT sha256 FROM workflow_artifacts WHERE sha256 IS NOT NULL").all() as Array<{ sha256: string }>).map(row => row.sha256));
+  let scanned = 0, orphaned = 0, removed = 0, bytes = 0;
+  let prefixes;
+  try { prefixes = await fs.readdir(objectsRoot, { withFileTypes: true }); } catch { return { scanned, orphaned, removed, bytes }; }
+  for (const prefix of prefixes) {
+    if (!prefix.isDirectory() || !/^[a-f0-9]{2}$/.test(prefix.name)) continue;
+    const dir = path.join(objectsRoot, prefix.name);
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".artifact")) continue;
+      const sha256 = entry.name.slice(0, -".artifact".length);
+      if (!SHA256.test(sha256) || sha256.slice(0, 2) !== prefix.name) continue;
+      scanned++;
+      if (referenced.has(sha256)) continue;
+      orphaned++;
+      const filePath = path.join(dir, entry.name);
+      const stat = await fs.stat(filePath).catch(() => null);
+      if (!stat?.isFile()) continue;
+      bytes += stat.size;
+      if (!dryRun) {
+        await fs.unlink(filePath);
+        removed++;
+      }
+    }
+    if (!dryRun) await fs.rmdir(dir).catch(() => undefined);
+  }
+  return { scanned, orphaned, removed, bytes };
+}
