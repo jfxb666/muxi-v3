@@ -81,7 +81,7 @@ export function WorkflowPage() {
       <section className="space-y-3">
         <div><h2 className="text-lg font-semibold text-slate-100">阶段交接与操作入口</h2></div>
         {loading ? <div className="space-y-3">{[0,1,2,3,4].map((item) => <Skeleton key={item} className="h-32 rounded-xl" />)}</div>
-          : routes.map((stage, index) => <article key={stage.key} className="grid gap-4 rounded-xl border border-slate-700/70 bg-slate-900/65 p-4 md:grid-cols-[52px_minmax(0,1fr)_auto] md:items-center md:p-5">
+          : routes.map((stage) => <article key={stage.key} className="grid gap-4 rounded-xl border border-slate-700/70 bg-slate-900/65 p-4 md:grid-cols-[52px_minmax(0,1fr)_auto] md:items-center md:p-5">
             <div className="grid h-12 w-12 place-items-center rounded-xl bg-sky-400/10 text-sky-300"><stage.icon size={21} /></div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold text-slate-100">{stage.title}</h3><Chip tone={stage.state === "done" ? "mint" : stage.state === "active" ? "primary" : "neutral"}>{stage.state === "done" ? "已有产出" : stage.state === "active" ? "建议下一步" : "待开始"}</Chip></div>
