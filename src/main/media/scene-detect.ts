@@ -107,6 +107,7 @@ export async function detectScenes(
 
     const onAbort = () => {
       proc.kill();
+      try { fs.rmSync(outputPath, { force: true }); } catch { /* best-effort cleanup */ }
       finish(new Error("SCENE_DETECT_CANCELLED"));
     };
 
