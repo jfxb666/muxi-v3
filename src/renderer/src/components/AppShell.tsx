@@ -42,9 +42,11 @@ interface Overview extends AssistantOverview {
 function NavItem({
   item,
   projectId,
+  activeOverride = false,
 }: {
   item: { to: string; label: string; icon: typeof FolderOpen };
   projectId?: string;
+  activeOverride?: boolean;
 }) {
   const to = item.to.replace(":projectId", projectId || "_");
   const needsProject = item.to.includes(":projectId");
@@ -58,7 +60,7 @@ function NavItem({
       aria-label={item.label}
       aria-disabled={disabled || undefined}
       title={item.label}
-      className={({ isActive }) => `mui-nav-item ${isActive && !disabled ? "is-active" : ""} ${disabled ? "is-disabled" : ""}`}
+      className={({ isActive }) => `mui-nav-item ${(isActive || activeOverride) && !disabled ? "is-active" : ""} ${disabled ? "is-disabled" : ""}`}
     >
       <item.icon size={16} strokeWidth={1.8} className="flex-shrink-0" />
       <span className="nav-text truncate">{item.label}</span>
@@ -81,6 +83,10 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   const assistantPanelRef = useRef<HTMLElement>(null);
   const projectId = params.projectId;
+  const isWorkflowActive = !!projectId && (
+    location.pathname === `/project/${projectId}/workflow`
+    || stageNav.some((item) => location.pathname === item.to.replace(":projectId", projectId))
+  );
 
   useEffect(() => {
     if (projectId) setLastProjectId(projectId);
@@ -260,7 +266,7 @@ export function AppShell() {
         <div className="mui-sidebar-section px-3 pb-1">
           <div className="nav-section mui-eyebrow px-2 mb-1.5">工作空间</div>
           <nav className="space-y-0.5">
-            {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+            {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
           </nav>
         </div>
 
@@ -411,6 +417,17 @@ export function AppShell() {
           <span className="ml-auto">MUXI v0.2.2 · Local-first</span>
         </footer>
       </div>
+
+      <nav className="mui-mobile-nav" aria-label="主要工作空间">
+        {primaryNav.map((item) => (
+          <NavItem
+            key={`mobile-${item.to}`}
+            item={item}
+            projectId={projectId}
+            activeOverride={item.to.includes("/workflow") && isWorkflowActive}
+          />
+        ))}
+      </nav>
 
       {assistantOpen && (
         <>
