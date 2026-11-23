@@ -247,6 +247,15 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
       break;
     }
     const callIds = calls.map((call) => call.id);
+    if (callIds.some((id) => !id || id.length > 128)) {
+      return {
+        reply: "模型返回了无效的工具调用标识，已拒绝执行并保护当前项目状态。请重试。",
+        nextRoute: fallbackRoute,
+        suggestedAction: "none",
+        actionReason: "",
+        providerReady: true,
+      };
+    }
     if (new Set(callIds).size !== callIds.length) {
       return {
         reply: "模型返回了重复的工具调用标识，已拒绝执行并保护当前项目状态。请重试。",
