@@ -27,7 +27,7 @@
 - `src/renderer/src/types/global.d.ts`
 - `src/renderer/src/pages/AgentPage.tsx`
 
-新增 `previewWorkflowStageInvalidation({ runId, stageId })` 和 `muxi:workflows:previewInvalidateStage` IPC。主进程从数据库中读取 stage definition，在即时事务内校验 run/stage 的 running 状态并计算传递下游。Renderer 不再自行复制依赖闭包算法，只展示后端返回的阶段 ID。最终执行仍会重新执行事务守卫和闭包计算。
+新增 `previewWorkflowStageInvalidation({ runId, stageId })` 和 `muxi:workflows:previewInvalidateStage` IPC。主进程从数据库中读取 stage definition，在即时事务内校验 run/stage 的 running 状态并计算传递下游。Renderer 不再自行复制依赖闭包算法，只展示后端返回的阶段 ID。预览会签发 2 分钟有效的一次性令牌，令牌绑定 run、stage 和持久化阶段定义摘要；执行时在同一即时事务内重新核对摘要与影响范围。依赖定义在确认前发生变化、令牌过期或令牌重放，均拒绝写入并要求重新预览。
 
 ### 3. 隔离项目切换时的维护数据和异步响应
 
@@ -54,6 +54,10 @@
 - 任一 stage running 时拒绝失效预览。
 - 令牌过期时不删除文件。
 - unlink 返回 EACCES 时返回 partial，保留未能删除的对象。
+- 混合删除成功/失败时精确报告 removed、failed 和 reclaimedBytes。
+- 缓存复用与 GC 并发时，已被 Artifact Store 引用的缓存对象保持可读。
+- 阶段失效预览后依赖定义改变时拒绝执行，且不改变阶段/产物；重新预览返回新的影响范围。
+- 阶段失效预览令牌一次性消费，重放被拒绝。
 
 测试均使用项目既有临时 userData / 临时 SQLite fixture。
 
@@ -70,4 +74,4 @@
 5. 维护中心项目快速切换与旧请求延迟返回场景。
 6. destructive GC 的 partial 失败 UI 和真实确认路径（使用 disposable userData）。
 
-仍未实现的功能包括 workflow 自动 dispatcher / 执行器、缓存 hit/miss 遥测、可配置 GC 保留期和持久化 GC token registry。此次修复不将这些未实现功能标为已完成。
+仍未实现的功能包括 workflow 自动 dispatcher / 执行器及可恢复的执行入口、缓存 hit/miss 遥测、可配置 GC 保留期和持久化 GC token registry。现有 workflow service 提供阶段 claim/complete/fail/retry/recovery 内核，但尚未提供将具体阶段映射到受控 executor 的 dispatcher；不能把它标为完整 Workflow Runner。此次修复不将这些未实现功能标为已完成。
