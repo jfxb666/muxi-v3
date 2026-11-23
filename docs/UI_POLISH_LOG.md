@@ -166,3 +166,14 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Source review only. No local typecheck, tests, build, Electron/browser runtime, screenshots, console, or Huashu validation is claimed.
 
 - Follow-up recovery affordance: failed persisted workflow stages are now visible directly from Workflow overview, with error summaries and a link to the Agent maintenance center; no automatic reset/retry occurs.
+
+
+## Workflow operations and cross-workspace polish · increment 14 · 2026-11-23
+
+- Workflow now has a first-class persisted run detail surface with event history, stage dependency status, validation, artifact references, and explicit retry queueing for failed stages.
+- Stage/downstream invalidation can be initiated from Workflow itself, with a required reason, server-side preview token, impact confirmation, and a guard against invalidating while a stage is running.
+- Agent can create a real project-scoped workflow run through the existing IPC and pass its exact run ID into Workflow detail. This is a persisted run handoff, not automatic execution.
+- Agent maintenance distinguishes failed-stage requeue from downstream invalidation.
+- Task detail now exposes source identifiers and artifact location alongside the existing task event timeline, QA report, approval history, pause/resume/cancel/retry controls.
+- Home, Workflow, Agent and Task Center received a shared responsive spacing/touch/focus pass. These are source-level changes only; no actual screenshot or visual acceptance is claimed.
+- The workflow executor gap remains explicit: the current workflow API can persist and queue stages but does not yet dispatch all production business executors.
