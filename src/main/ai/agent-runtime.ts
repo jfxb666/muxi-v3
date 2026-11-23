@@ -122,7 +122,7 @@ export function cancelAgentRun(runId: string): AgentRunSnapshot {
   if (run.scanId) {
     try { cancelProjectScan(run.scanId); } catch { /* scan may already have finished */ }
   }
-  addEvent(run, "warning", "已请求停止；当前不可中断的单个本地处理步骤结束后会停止");
+  addEvent(run, "warning", "已请求停止：正在取消当前本地进程；扫描任务会在当前文件处理完成后停止");
   return snapshot(run);
 }
 
@@ -228,8 +228,9 @@ async function executeRun(run: ActiveRun): Promise<void> {
   }
 
   run.result = { sceneDone, sceneFallback, transcriptDone, transcriptCached, failed, skipped, total: assets.length };
-  run.status = run.cancelRequested ? "cancelled" : failed > 0 ? "completed_with_errors" : "completed";
-  addEvent(run, run.cancelRequested ? "warning" : failed > 0 ? "warning" : "success",
+  const hasWarnings = failed > 0 || sceneFallback > 0;
+  run.status = run.cancelRequested ? "cancelled" : hasWarnings ? "completed_with_errors" : "completed";
+  addEvent(run, run.cancelRequested ? "warning" : hasWarnings ? "warning" : "success",
     run.cancelRequested
       ? `任务已停止：场景证据就绪 ${sceneDone} 个（回退结果 ${sceneFallback} 个），新转写 ${transcriptDone} 个，缓存转写 ${transcriptCached} 个，跳过 ${skipped} 个，失败 ${failed} 个`
       : `本地处理结束：场景证据就绪 ${sceneDone} 个（回退结果 ${sceneFallback} 个），新转写 ${transcriptDone} 个，缓存转写 ${transcriptCached} 个，跳过 ${skipped} 个，失败 ${failed} 个。素材内容未上传云端`, 100);
