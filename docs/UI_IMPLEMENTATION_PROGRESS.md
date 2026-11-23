@@ -51,3 +51,12 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - No screenshot-based layout/contrast/mobile/keyboard acceptance is claimed.
 - The project overview still provides aggregate counters rather than a canonical per-stage execution/QA/approval model. The Workflow page therefore explains gates and recovery paths, but does not infer that QA passed or that a task is running from aggregate counts.
 - Agent run polling, cancellation, maintenance summary, stage invalidation, and artifact GC continue to use the existing IPC contracts; no new backend executor or task dispatcher is claimed.
+
+
+### Shared task / artifact context extension
+
+- The Workflow overview now reads the existing `window.muxi.workflows.maintenanceSummary({ projectId })` IPC alongside project overview data.
+- It surfaces persisted workflow-stage counts, artifact count, referenced bytes, reused artifact count, and running/failed/completed stage totals. These are the same persisted records already shown in Agent's maintenance center, not a parallel mock data source.
+- Added direct Task Center navigation from Workflow so task details remain accessible without duplicating the task-management implementation.
+- Empty but accessible project directories are now treated consistently as usable across Home, Workflow, and Agent; missing/unreadable directories still surface a warning.
+- Improved the five-stage summary grid breakpoint behavior for narrow and medium windows.
