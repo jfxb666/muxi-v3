@@ -6,9 +6,9 @@ export type PersistedAgentRunTool = "scan_project" | "prepare_local_evidence";
 export interface PersistedAgentRunEvent { id:string; at:string; type:"info"|"progress"|"warning"|"success"|"error"; message:string; progress?:number; }
 export interface PersistedAgentRun {
  id:string; projectId:string; tool:PersistedAgentRunTool; status:PersistedAgentRunStatus; progress:number; currentStep:string;
- createdAt:string; updatedAt:string; result?:Record<string,number>; error?:string; events:PersistedAgentRunEvent[];
+ createdAt:string; updatedAt:string; linkedScanId?:string; result?:Record<string,number>; error?:string; events:PersistedAgentRunEvent[];
 }
-type RunRow={id:string;project_id:string;tool:PersistedAgentRunTool;status:PersistedAgentRunStatus;progress:number;current_step:string;result_json:string|null;error:string|null;created_at:string;updated_at:string};
+type RunRow={id:string;project_id:string;tool:PersistedAgentRunTool;status:PersistedAgentRunStatus;progress:number;current_step:string;result_json:string|null;error:string|null;created_at:string;updated_at:string;linked_scan_id:string|null};
 type EventRow={id:string;event_type:PersistedAgentRunEvent["type"];message:string;progress:number|null;created_at:string};
 export function insertAgentRun(run:PersistedAgentRun):void {
  getDatabase().prepare("INSERT INTO agent_runs (id,project_id,tool,status,progress,current_step,result_json,error,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
