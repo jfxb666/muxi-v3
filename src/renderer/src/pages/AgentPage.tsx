@@ -398,9 +398,11 @@ export function AgentPage() {
       const raw = await window.muxi.workflows.create({ projectId, workflowId: "short-drama.batch-edit" });
       const result = raw as IpcResult<{ id:string; projectId:string; status:string }>;
       if (!result.ok || !result.data) throw new Error(result.error || "创建工作流失败");
+      if (activeProjectIdRef.current !== projectId) return;
       if (result.data.projectId !== projectId) throw new Error("工作流返回的项目与当前项目不一致，已拒绝跳转。");
       navigate("/project/" + projectId + "/workflow?workflowRunId=" + encodeURIComponent(result.data.id));
     } catch (cause) {
+      if (activeProjectIdRef.current !== projectId) return;
       setError(cause instanceof Error ? cause.message : "创建工作流失败");
     } finally {
       setWorkflowCreateBusy(false);
@@ -414,7 +416,9 @@ export function AgentPage() {
     try {
       const raw = await window.muxi.workflows.retryStage({ runId, stageId });
       const result = raw as IpcResult<{projectId:string}>;
+      if (activeProjectIdRef.current !== projectId) return;
       if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
+      if (result.data.projectId !== projectId) throw new Error("工作流与当前项目不一致");
       await loadWorkflowMaintenance();
       setMaintenanceNotice("阶段已重新排队。业务执行器接入前，需要在维护记录中确认后续执行状态。");
     } catch (cause) {
