@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Bot, FolderOpen, Layers3, Plus, Sparkles, Workflow,
+  Bot, FolderOpen, Plus, Sparkles, Workflow,
   Clock3, HardDrive,
 } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorBanner, Skeleton } from "../components/ui";
@@ -81,7 +81,7 @@ export function HomePage() {
         <div className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full bg-sky-400/10 blur-3xl" />
         <div className="relative grid gap-8 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)] lg:items-end">
           <div className="max-w-3xl space-y-4">
-            <div className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] text-sky-300">
+            <div className="flex items-center gap-2 text-sm font-medium text-sky-200">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
               本机创作工作台
             </div>
@@ -133,7 +133,7 @@ export function HomePage() {
                   <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400"><HardDrive size={12} />本机项目 · 数据来自本地项目记录</div>
                 </div>
                 <Chip tone={focusOverview?.root_status === "available" ? "mint" : "warning"}>
-                  {focusOverview?.root_status === "available" ? "目录可用" : "需要检查目录"}
+                  {!focusOverview ? "统计暂不可用" : focusOverview.root_status === "available" ? "目录可用" : "需要检查目录"}
                 </Chip>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -163,7 +163,7 @@ export function HomePage() {
             </button>
             <button className="group flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-950/40 p-3 text-left hover:border-cyan-500/60" onClick={() => navigate(focus ? `/project/${focus.project.id}/agent` : "/projects")}>
               <Sparkles size={18} className="mt-0.5 text-cyan-300" />
-              <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-100">智能协作</span><span className="mt-1 block text-xs leading-5 text-slate-400">让小幕理解目标、展示计划，并在授权边界内执行。</span></span><ArrowRight size={14} className="mt-1 text-slate-500 group-hover:text-cyan-300" />
+              <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-100">智能协作</span><span className="mt-1 block text-xs leading-5 text-slate-400">让小幕理解目标、展示计划，并在授权边界内执行。</span></span>
             </button>
           </div>
         </div>
