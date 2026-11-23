@@ -132,7 +132,7 @@ export function HomePage() {
                   <div className="truncate text-base font-semibold text-white">{focus.project.name}</div>
                   <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400"><HardDrive size={12} />本机项目 · 数据来自本地项目记录</div>
                 </div>
-                <Chip tone={focusOverview?.root_status === "available" ? "mint" : "warning"}>
+                <Chip tone={focusOverview && ["available", "empty"].includes(focusOverview.root_status) ? "mint" : "warning"}>
                   {!focusOverview ? "统计暂不可用" : focusOverview.root_status === "available" ? "目录可用" : "需要检查目录"}
                 </Chip>
               </div>
