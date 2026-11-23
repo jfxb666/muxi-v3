@@ -142,3 +142,13 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Task Center validates list rows and task detail against the active project, resets selection/detail when the project route changes, and ignores action results that return after navigation.
 - The handoff remains ID-based and uses existing project-scoped records. No URL parameter grants approval, starts downstream work, or bypasses QA/human gates.
 - Source-level review only. No typecheck, tests, build, Electron runtime, Playwright, screenshots, console checks, or Huashu lint/polish results are claimed.
+
+
+## Home / workflow / shell reliability · increment 12 · 2026-11-23
+
+- Home has a manual refresh action and separate messaging for project-list errors versus unavailable aggregate statistics; unknown statistics remain unknown instead of being silently rendered as zero.
+- Empty-but-accessible directories are shown as usable on the Home launchpad.
+- Workflow overview now handles thrown IPC errors and protects its loading lifecycle; task counts are filtered to the active project.
+- The shared five-stage context frame uses the same project-scoped task metric.
+- AppShell clears old project metadata, overview and task count while a different project loads. It no longer reloads project metadata on every in-project route navigation.
+- Source read-back only. No local typecheck, tests, build, Electron/browser execution, screenshot, console, or Huashu validation is claimed.
