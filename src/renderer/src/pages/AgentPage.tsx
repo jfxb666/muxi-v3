@@ -379,6 +379,7 @@ export function AgentPage() {
         ? "已按安全自主模式启动本地增量扫描。我会持续跟踪进度；你可以随时停止。"
         : "已按安全自主模式启动本地场景切分与可用的语音转写。处理在本机完成，你可以随时停止。");
     } catch (cause) {
+      if (activeProjectIdRef.current !== projectId) return;
       const detail = cause instanceof Error ? cause.message : "Agent 任务启动失败";
       setError(detail);
       addAssistantMessage(detail);
