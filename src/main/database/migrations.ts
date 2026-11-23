@@ -515,6 +515,16 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE workflow_artifacts ADD COLUMN producer_version TEXT;
       ALTER TABLE workflow_artifacts ADD COLUMN size_bytes INTEGER;
       ALTER TABLE workflow_artifacts ADD COLUMN verified_at TEXT;
+      DELETE FROM workflow_artifacts
+       WHERE id IN (
+         SELECT older.id
+           FROM workflow_artifacts older
+           JOIN workflow_artifacts newer
+             ON newer.run_id = older.run_id
+            AND newer.stage_id = older.stage_id
+            AND newer.artifact_key = older.artifact_key
+            AND (newer.created_at > older.created_at OR (newer.created_at = older.created_at AND newer.id > older.id))
+       );
       CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_artifacts_unique_key
         ON workflow_artifacts(run_id, stage_id, artifact_key);
       CREATE INDEX IF NOT EXISTS idx_workflow_artifacts_cache
