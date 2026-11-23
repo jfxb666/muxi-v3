@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   BarChart3, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
-  HelpCircle, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, X,
+  HelpCircle, Home, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, Workflow, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { assistantMessage, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
@@ -11,8 +11,8 @@ import { countRunningTasks } from "../lib/task-status";
 import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
-  { to: "/", label: "首页", icon: FolderOpen },
-  { to: "/project/:projectId/workflow", label: "生产工作流", icon: Layers },
+  { to: "/", label: "首页", icon: Home },
+  { to: "/project/:projectId/workflow", label: "生产工作流", icon: Workflow },
   { to: "/project/:projectId/agent", label: "AI 智能体", icon: Sparkles },
 ];
 
