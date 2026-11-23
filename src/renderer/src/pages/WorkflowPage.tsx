@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowRight, CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ScanSearch, Workflow } from "lucide-react";
+import { ArrowRight, CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ScanSearch } from "lucide-react";
 import { Button, Chip, ErrorBanner, Skeleton } from "../components/ui";
 import { productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey } from "../lib/next-step";
 
@@ -33,7 +33,11 @@ export function WorkflowPage() {
       const result = await window.muxi.projects.overviews() as IpcResult<ProjectOverview[]>;
       if (cancelled) return;
       if (!result.ok) setError(result.error || "无法读取项目生产状态");
-      else setOverview(result.data?.find((item) => item.id === projectId) || null);
+      else {
+        const match = result.data?.find((item) => item.id === projectId) || null;
+        setOverview(match);
+        if (!match) setError("项目不存在或无法读取，请返回首页重新选择项目。");
+      }
       setLoading(false);
     })();
     return () => { cancelled = true; };
