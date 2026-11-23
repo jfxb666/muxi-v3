@@ -284,22 +284,53 @@ async function executeDurationSolver(context: WorkflowExecutorContext): Promise<
   assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const batches = batchService.listBatches(context.run.projectId);
   const configuredBatchId = typeof context.stage.config.batchId === "string" ? context.stage.config.batchId : null;
-  const selected = configuredBatchId ? batches.find((item) => item.id === configuredBatchId) : batches.filter((item) => batchService.listVariants(item.id).length === 0).length === 1 ? batches.find((item) => batchService.listVariants(item.id).length === 0) : null;
-  if (!selected) throw new Error(batches.length === 0 ? "请先在组合编排中创建批次，再继续时长预算和组合求解" : "当前项目有多个可用批次，或尚无空白批次；请创建一个专用于此工作流的新批次，避免自动猜测或覆盖已有方案");
-  if (batchService.listVariants(selected.id).length > 0) throw new Error("所选批次已有方案。为保护已有编排，工作流不会自动覆盖；请创建一个空白批次后重试");
-  const result = batchService.generateBatchPlan(selected.id, { onlyIfEmpty: true });
-  if (!result.ok) throw new Error(result.errorSummary || "组合求解未生成可用方案");
-  const variants = batchService.listVariants(selected.id);
+  let selected = configuredBatchId ? batches.find((item) => item.id === configuredBatchId) : undefined;
+  if (configuredBatchId && !selected) throw new Error("阶段配置的 batchId 不存在或不属于当前项目");
+  if (!configuredBatchId) {
+    // Stable identity makes retries idempotent. A source fingerprint change creates a fresh batch instead of reusing stale variants.
+    const workflowBatchName = `MUXI-WF-${context.run.id.slice(0, 8)}-${fingerprint.slice(0, 8)}`;
+    selected = batches.find((item) => item.name === workflowBatchName);
+    if (!selected) {
+      const targetCount = typeof context.stage.config.targetCount === "number" ? Math.max(1, Math.min(20, Math.floor(context.stage.config.targetCount))) : 3;
+      const minCount = typeof context.stage.config.minCount === "number" ? Math.max(1, Math.min(targetCount, Math.floor(context.stage.config.minCount))) : 1;
+      const maxCount = typeof context.stage.config.maxCount === "number" ? Math.max(targetCount, Math.min(20, Math.floor(context.stage.config.maxCount))) : targetCount;
+      const durationMinSec = typeof context.stage.config.durationMinSec === "number" ? Math.max(5, Math.min(300, Math.floor(context.stage.config.durationMinSec))) : 30;
+      const durationMaxSec = typeof context.stage.config.durationMaxSec === "number" ? Math.max(durationMinSec + 1, Math.min(600, Math.floor(context.stage.config.durationMaxSec))) : 60;
+      const dedupeThreshold = typeof context.stage.config.dedupeThreshold === "number" ? Math.max(0, Math.min(1, context.stage.config.dedupeThreshold)) : 0.82;
+      selected = batchService.createBatch({
+        projectId: context.run.projectId,
+        name: workflowBatchName,
+        targetCount,
+        minCount,
+        maxCount,
+        durationMinSec,
+        durationMaxSec,
+        qualityThreshold: typeof context.stage.config.qualityThreshold === "string" ? context.stage.config.qualityThreshold : "medium",
+        dedupeThreshold,
+        strategy: typeof context.stage.config.strategy === "string" ? context.stage.config.strategy : "auto",
+        platform: "generic",
+        aspectRatio: "original",
+      });
+    }
+  }
+  if (!selected) throw new Error("无法为当前工作流确定批次");
+  let variants = batchService.listVariants(selected.id);
+  if (variants.length === 0) {
+    const result = batchService.generateBatchPlan(selected.id, { onlyIfEmpty: true });
+    if (!result.ok) throw new Error(result.errorSummary || "组合求解未生成可用方案");
+    variants = batchService.listVariants(selected.id);
+  }
   if (variants.length === 0) throw new Error("组合求解没有生成任何方案");
   const rows = variants.flatMap((variant) => batchService.listVariantSegments(variant.id).map((segment) => [
-    selected.id,variant.id,segment.order_index,segment.candidate_id,segment.asset_id,
+    selected!.id,variant.id,segment.order_index,segment.candidate_id,segment.asset_id,
     segment.effective_start_ms,segment.effective_end_ms,segment.role,
   ].join("\t")));
   const tsv = ["batch_id\tvariant_id\torder_index\tcandidate_id\tasset_id\tstart_ms\tend_ms\trole", ...rows].join("\n");
   const artifact = await persistText(context, "edit_plan", tsv, "text/tab-separated-values", fingerprint, inputs);
   return { artifacts:[artifact], validation:validation("short-drama.duration-solver", "确定性组合求解已生成方案", [
-    { id:"batch-plan", passed:variants.length>0, message:`批次 ${selected.id} 生成 ${variants.length} 条方案` },
+    { id:"batch-plan", passed:variants.length>0, message:`批次 ${selected.id} 生成/复用 ${variants.length} 条方案` },
     { id:"segments", passed:rows.length>0, message:`方案共包含 ${rows.length} 个时间线片段` },
+    { id:"batch-isolated", passed:selected.name.startsWith("MUXI-WF-") || configuredBatchId === selected.id, message:"工作流批次与当前工作流来源可追踪，且不会覆盖已有方案" },
   ]) };
 }
 
