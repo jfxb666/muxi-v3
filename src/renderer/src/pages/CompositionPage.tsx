@@ -10,6 +10,7 @@ import {
   PanelHead, ProgressBar, Segmented, StatCard, timecode, fileNameOf, cx,
 } from "../components/ui";
 
+import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
 interface Batch {
   id: string;
   name: string;
@@ -454,6 +455,7 @@ export function CompositionPage() {
   const approvalMap = new Map(approvals.map((approval) => [approval.render_job_id, approval]));
 
   return (
+    <WorkflowStageFrame stageKey="render">
     <div className="mui-page mui-page-tight">
       <PageHeader
         helpArticleId="composition-validation"
@@ -832,5 +834,6 @@ export function CompositionPage() {
         />
       )}
     </div>
+    </WorkflowStageFrame>
   );
 }
