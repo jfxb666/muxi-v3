@@ -86,6 +86,11 @@ const api = {
       message: string;
       history?: Array<{ role: "user" | "assistant"; content: string }>;
     }) => invoke("muxi:ai:agentChat", input),
+    startRun: (input: { projectId: string; tool: "scan_project" | "prepare_local_evidence"; approved: true }) =>
+      invoke("muxi:ai:agentRunStart", input),
+    getRun: (input: { runId: string }) => invoke("muxi:ai:agentRunGet", input),
+    listRuns: (input: { projectId: string }) => invoke("muxi:ai:agentRunList", input),
+    cancelRun: (input: { runId: string }) => invoke("muxi:ai:agentRunCancel", input),
   },
   candidates: {
     list: (input: { projectId: string }) => invoke("muxi:candidates:list", input),
