@@ -32,6 +32,7 @@
 ## 新增测试
 
 - `tests/agent-tools.test.ts` 覆盖唯一工具白名单、空参数契约、未知工具、非法 JSON、超长参数和无效调用 ID。
+- `tests/provider-adapter.test.ts` 增加真实本地 HTTP mock，覆盖 tools 请求、assistant tool_calls 响应解析、畸形响应过滤与 null 响应。
 - 测试已写入仓库，尚未在 Windows 本机执行；不能据此声称通过。
 
 ## 下一阶段
@@ -46,7 +47,7 @@
 
 ```bash
 npm run typecheck
-npm test -- tests/agent-intent.test.ts tests/agent-tools.test.ts
+npm test -- tests/agent-intent.test.ts tests/agent-tools.test.ts tests/provider-adapter.test.ts
 npm test
 npm run build
 npm run electron:dev
