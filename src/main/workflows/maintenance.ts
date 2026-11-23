@@ -95,8 +95,12 @@ export async function collectUnreferencedWorkflowArtifacts(input: { dryRun?: boo
       if (!stat?.isFile()) continue;
       bytes += stat.size;
       if (!dryRun) {
-        await fs.unlink(filePath);
-        removed++;
+        // Re-check immediately before unlink so a newly-created cross-run reference is not deleted.
+        const stillReferenced = db.prepare("SELECT 1 FROM workflow_artifacts WHERE sha256=? LIMIT 1").get(sha256);
+        if (!stillReferenced) {
+          await fs.unlink(filePath);
+          removed++;
+        }
       }
     }
     if (!dryRun) await fs.rmdir(dir).catch(() => undefined);
