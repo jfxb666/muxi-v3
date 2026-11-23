@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { verifyWorkflowArtifactReference } from "./artifact-store";
 import { getDatabase } from "../database/connection";
 import { validateWorkflowDefinition, type WorkflowArtifactInput, type WorkflowDefinition, type WorkflowRunSnapshot, type WorkflowRunStatus, type WorkflowStageDefinition, type WorkflowStageSnapshot, type WorkflowStageStatus, type WorkflowValidationReport } from "./contracts";
 
@@ -68,17 +69,23 @@ export function claimNextWorkflowStage(input:{runId:string;approved?:boolean}):W
  appendEvent(input.runId,"stage.started",row.stage_id,"阶段开始执行",{attempt:row.attempt+1,permission:stage.permission,risk:stage.risk});
  return stage;
 }
-export function completeWorkflowStage(input:{runId:string;stageId:string;artifacts?:WorkflowArtifactInput[];validation?:WorkflowValidationReport}):WorkflowRunSnapshot {
+export async function completeWorkflowStage(input:{runId:string;stageId:string;artifacts?:WorkflowArtifactInput[];validation?:WorkflowValidationReport}):Promise<WorkflowRunSnapshot> {
  const db=getDatabase(), row=db.prepare("SELECT * FROM workflow_stages WHERE run_id=? AND stage_id=?").get(input.runId,input.stageId) as StageRow|undefined;
  if(!row||row.status!=="running")throw new Error("阶段不处于执行中状态");
  const definition=json<WorkflowStageDefinition>(row.definition_json,{} as WorkflowStageDefinition), artifacts=input.artifacts??[], keys=new Set(artifacts.map(a=>a.key));
+ if(keys.size!==artifacts.length)throw new Error("阶段产物 key 重复");
  for(const output of definition.outputs)if(output.required&&!keys.has(output.key))throw new Error(`阶段缺少必需产物：${output.key}`);
- for(const a of artifacts)if(a.producerStageId!==input.stageId||!a.uri||a.uri.length>2000)throw new Error("产物引用无效");
+ for(const a of artifacts){
+  if(a.producerStageId!==input.stageId||!a.uri||a.uri.length>2000||!a.sha256||!a.sourceFingerprint||!a.stageConfigHash||!a.producerVersion||!Number.isSafeInteger(a.sizeBytes)||a.sizeBytes!<0)throw new Error("产物引用缺少完整完整性/来源信息");
+  const output=definition.outputs.find(candidate=>candidate.key===a.key);
+  if(!output||output.mediaType!==a.mediaType)throw new Error(`阶段产物声明不匹配：${a.key}`);
+  const stored=db.prepare("SELECT uri,media_type,sha256,source_fingerprint,stage_config_hash,producer_version,size_bytes FROM workflow_artifacts WHERE run_id=? AND stage_id=? AND artifact_key=?").get(input.runId,input.stageId,a.key) as {uri:string;media_type:string;sha256:string|null;source_fingerprint:string|null;stage_config_hash:string|null;producer_version:string|null;size_bytes:number|null}|undefined;
+  if(!stored||stored.uri!==a.uri||stored.media_type!==a.mediaType||stored.sha256!==a.sha256||stored.source_fingerprint!==a.sourceFingerprint||stored.stage_config_hash!==a.stageConfigHash||stored.producer_version!==a.producerVersion||stored.size_bytes!==a.sizeBytes)throw new Error(`产物尚未由本地 Artifact Store 持久化：${a.key}`);
+  if(!await verifyWorkflowArtifactReference({runId:input.runId,stageId:input.stageId,key:a.key,uri:a.uri,sha256:a.sha256}))throw new Error(`产物文件缺失或 SHA-256 校验失败：${a.key}`);
+ }
  if(definition.requiresValidation&&(!input.validation||input.validation.status!=="PASS"||input.validation.checks.length===0||input.validation.checks.some(check=>!check.passed)))throw new Error("该阶段必须先通过独立验证器的全部检查，才能标记完成");
  const now=new Date().toISOString(); db.exec("BEGIN IMMEDIATE");
  try {
-  const insert=db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type,sha256,source_fingerprint,metadata_json) VALUES (?,?,?,?,?,?,?,?,?)");
-  for(const a of artifacts)insert.run(randomUUID(),input.runId,input.stageId,a.key,a.uri,a.mediaType,a.sha256??null,a.sourceFingerprint??null,JSON.stringify(a.metadata??{}));
   db.prepare("UPDATE workflow_stages SET status='completed',finished_at=?,error=NULL,validation_json=? WHERE run_id=? AND stage_id=?").run(now,input.validation?JSON.stringify(input.validation):null,input.runId,input.stageId);
   const counts=db.prepare("SELECT SUM(CASE WHEN status NOT IN ('completed','skipped') THEN 1 ELSE 0 END) AS remaining,SUM(CASE WHEN status IN ('failed','blocked') THEN 1 ELSE 0 END) AS failed FROM workflow_stages WHERE run_id=?").get(input.runId) as {remaining:number;failed:number};
   const status:WorkflowRunStatus=counts.remaining===0?(counts.failed>0?"completed_with_errors":"completed"):"running";
