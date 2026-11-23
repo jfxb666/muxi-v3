@@ -37,14 +37,18 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null;
 let pendingSecondInstanceFocus = false;
+let startupComplete = false;
 
 function focusMainWindow(): void {
   if (!mainWindow) {
-    pendingSecondInstanceFocus = true;
-    return;
+    if (startupComplete) createMainWindow();
+    else {
+      pendingSecondInstanceFocus = true;
+      return;
+    }
   }
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.focus();
+  if (mainWindow?.isMinimized()) mainWindow.restore();
+  mainWindow?.focus();
   pendingSecondInstanceFocus = false;
 }
 
@@ -118,6 +122,7 @@ app.whenReady().then(async () => {
     log.info(`识别任务重启恢复: ${interruptedAnalyses} 个中断识别标记为可重试`);
   }
   createMainWindow();
+  startupComplete = true;
   if (pendingSecondInstanceFocus) focusMainWindow();
   scheduleAutoUpdateCheck();
 

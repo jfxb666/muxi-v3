@@ -618,7 +618,7 @@ export function AgentPage() {
               <div className="border-t pt-3 space-y-2" style={{borderColor:"var(--color-border)"}}>
                 <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">缓存回收预览（全局缓存）</span><span className="text-[10px]" style={{color:"var(--color-text-dim)"}}>{activeGcPreview?.orphaned||0} 个可回收</span></div>
                 <div className="text-[10px]" style={{color:"var(--color-text-muted)"}}>扫描 {activeGcPreview?.scanned||0} 个对象 · 预计释放 {formatBytes(activeGcPreview?.bytes||0)} · 24 小时保留期</div>
-                <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>预览令牌 {activeGcPreview?.token?("有效至 "+new Date(gcPreview.expiresAt).toLocaleTimeString()):"尚未生成"} · 确认前会重新校验候选集合</div>
+                <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>预览令牌 {activeGcPreview?.token?("有效至 "+new Date(activeGcPreview.expiresAt).toLocaleTimeString()):"尚未生成"} · 确认前会重新校验候选集合</div>
                 <Button size="sm" variant="danger" disabled={maintenanceBusy||!activeGcPreview?.orphaned||!activeGcPreview?.token} onClick={()=>void runArtifactGc()}>确认清理无引用缓存</Button>
                 <p className="text-[10px]" style={{color:"var(--color-text-dim)"}}>清理范围为本机所有项目；只删除超过保留期且没有数据库引用的对象文件。</p>
                 {maintenanceNotice&&<p className="text-[10px]" style={{color:"var(--color-mint)"}}>{maintenanceNotice}</p>}
