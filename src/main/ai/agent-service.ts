@@ -135,8 +135,8 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     return {
       reply: "剧情分析模型当前不可用。请检查 Provider 是否启用、API Key 是否保存，再执行连接测试。",
       nextRoute: "settings",
-      suggestedAction: "none",
-      actionReason: "",
+      suggestedAction: explicitAction,
+      actionReason,
       providerReady: false,
     };
   }
