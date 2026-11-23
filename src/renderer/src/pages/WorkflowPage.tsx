@@ -107,6 +107,36 @@ export function WorkflowPage() {
     return () => { cancelled = true; };
   }, [selectedRunId, projectId, workflowRuns]);
 
+  const invalidateWorkflowStage = async (runId: string, stageId: string) => {
+    const reason = window.prompt("请输入阶段失效原因", "阶段输入或配置需要重新检查");
+    if (!reason?.trim() || workflowActionBusy) return;
+    setWorkflowActionBusy(true);
+    try {
+      const previewRaw = await window.muxi.workflows.previewInvalidateStage({ runId, stageId });
+      const preview = previewRaw as IpcResult<{affectedStageIds:string[];token:string;expiresAt:string}>;
+      if (!preview.ok || !preview.data) throw new Error(preview.error || "无法预览阶段失效范围");
+      if (!window.confirm("将使以下阶段及其下游失效并等待重新处理：\\n" + preview.data.affectedStageIds.join(" → ") + "\\n\\n现有产物保留在缓存回收期内。继续？")) return;
+      const raw = await window.muxi.workflows.invalidateStage({runId,stageId,reason:reason.trim(),previewToken:preview.data.token});
+      const result = raw as IpcResult<string[]>;
+      if (!result.ok) throw new Error(result.error || "阶段失效操作失败");
+      const [runRaw, eventsRaw, listRaw] = await Promise.all([
+        window.muxi.workflows.get({runId}),
+        window.muxi.workflows.events({runId}),
+        window.muxi.workflows.list({projectId}),
+      ]);
+      const runResult = runRaw as IpcResult<WorkflowRun>;
+      const eventsResult = eventsRaw as IpcResult<WorkflowEvent[]>;
+      const listResult = listRaw as IpcResult<WorkflowRun[]>;
+      if (runResult.ok && runResult.data?.projectId === projectId) setWorkflowRuns((current) => current.map((run) => run.id === runId ? runResult.data! : run));
+      if (eventsResult.ok) setWorkflowEvents(eventsResult.data || []);
+      if (listResult.ok) setWorkflowRuns((current) => (listResult.data || []).filter((run) => run.projectId === projectId));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "阶段失效操作失败");
+    } finally {
+      setWorkflowActionBusy(false);
+    }
+  };
+
   const retryWorkflowStage = async (runId: string, stageId: string) => {
     if (workflowActionBusy) return;
     if (!window.confirm("将失败阶段重新排队。当前版本只写入待执行状态，不会自动启动尚未接入的业务执行器。继续？")) return;
@@ -218,7 +248,7 @@ export function WorkflowPage() {
           {selectedRun && <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-medium text-slate-200">{selectedRun.title}</span><span className="text-slate-400">{selectedRun.status} · {new Date(selectedRun.createdAt).toLocaleString()}</span></div>
             {selectedRun.stages.map((stage) => <div key={stage.id} className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}</div></div>
+              <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex flex-wrap items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" || stage.status === "blocked" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}{["completed","failed","blocked","skipped"].includes(stage.status) && <Button size="sm" variant="ghost" disabled={workflowActionBusy || selectedRun.stages.some((item) => item.status === "running")} onClick={() => void invalidateWorkflowStage(selectedRun.id,stage.id)}>失效此阶段及下游</Button>}</div></div>
               <div className="mt-1 text-[10px] text-slate-400">第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}</div>
               {stage.dependsOn.some((dependency) => selectedRun.stages.find((item) => item.id === dependency)?.status !== "completed" && selectedRun.stages.find((item) => item.id === dependency)?.status !== "skipped") && <div className="mt-1 text-[10px] text-amber-300">依赖尚未全部完成；当前阶段不能视为就绪。</div>}
               {stage.error && <div className="mt-1 text-[11px] text-rose-300">{stage.error}</div>}
