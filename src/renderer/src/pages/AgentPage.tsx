@@ -453,7 +453,7 @@ export function AgentPage() {
   ] as Array<[string, number]> : [];
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto p-5 lg:p-7 space-y-5">
+    <div className="mui-agent-page h-full min-h-0 overflow-y-auto p-5 lg:p-7 space-y-5">
       <PageHeader
         icon={Sparkles}
         eyebrow="AI 创作工作区"
@@ -488,7 +488,7 @@ export function AgentPage() {
         </section>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.55fr)_minmax(270px,0.85fr)] gap-4">
+      <div className="mui-agent-layout grid grid-cols-1 xl:grid-cols-[minmax(0,1.55fr)_minmax(270px,0.85fr)] gap-4">
         <section className="mui-panel p-4 lg:p-5 space-y-4 min-w-0">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
