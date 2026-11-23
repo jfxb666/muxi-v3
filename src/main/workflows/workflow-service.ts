@@ -48,7 +48,7 @@ export function listWorkflowRuns(projectId:string,limit=30):WorkflowRunSnapshot[
  const rows=getDatabase().prepare("SELECT id FROM workflow_runs WHERE project_id=? ORDER BY created_at DESC LIMIT ?").all(projectId,Math.max(1,Math.min(100,Math.floor(limit)))) as {id:string}[];
  return rows.map(r=>getWorkflowRun(r.id)).filter((r):r is WorkflowRunSnapshot=>r!==null);
 }
-export function claimNextWorkflowStage(input:{runId:string;approved?:boolean}):WorkflowStageDefinition|null {
+export function claimNextWorkflowStage(input:{runId:string;approved?:boolean;expectedStageId?:string}):WorkflowStageDefinition|null {
  const db=getDatabase();
  const outcome=inImmediateTransaction(db,():{claimed:WorkflowStageDefinition|null;blocked:string|null}=>{
   const run=db.prepare("SELECT * FROM workflow_runs WHERE id=?").get(input.runId) as RunRow|undefined;
@@ -57,7 +57,7 @@ export function claimNextWorkflowStage(input:{runId:string;approved?:boolean}):W
   const rows=db.prepare("SELECT * FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(input.runId) as StageRow[];
   const done=new Set(rows.filter(s=>s.status==="completed"||s.status==="skipped").map(s=>s.stage_id));
   const row=rows.find(s=>s.status==="pending"||s.status==="ready"||(s.status==="blocked"&&input.approved===true&&s.error==="该阶段需要用户明确批准后才能执行"));
-  if(!row)return {claimed:null,blocked:null};
+  if(!row || (input.expectedStageId && row.stage_id!==input.expectedStageId))return {claimed:null,blocked:null};
   const stage=definition.stages.find(s=>s.id===row.stage_id)!;
   if(!stage.dependsOn.every(dep=>done.has(dep)))return {claimed:null,blocked:null};
   if(stage.risk!=="read_only"&&(!stage.requiresApproval||input.approved!==true)){
