@@ -16,7 +16,7 @@ function appendEvent(runId:string, type:string, stageId:string|null, message:str
   .run(randomUUID(),runId,row.n+1,type,stageId,message.slice(0,1000),JSON.stringify(payload));
 }
 function toStage(row:StageRow, artifacts:ArtifactRow[]):WorkflowStageSnapshot {
- return { id:row.stage_id,title:row.title,status:row.status,attempt:row.attempt,startedAt:row.started_at,finishedAt:row.finished_at,error:row.error,
+ return { id:row.stage_id,title:row.title,dependsOn:json<WorkflowStageDefinition>(row.definition_json,{} as WorkflowStageDefinition).dependsOn??[],status:row.status,attempt:row.attempt,startedAt:row.started_at,finishedAt:row.finished_at,error:row.error,
   validation:json<WorkflowValidationReport|null>(row.validation_json,null),
   artifacts:artifacts.map(a=>({key:a.artifact_key,uri:a.uri,mediaType:a.media_type,...(a.sha256?{sha256:a.sha256}:{}),...(a.source_fingerprint?{sourceFingerprint:a.source_fingerprint}:{}),...(a.stage_config_hash?{stageConfigHash:a.stage_config_hash}:{}),...(a.producer_version?{producerVersion:a.producer_version}:{}),...(a.size_bytes===null?{}:{sizeBytes:a.size_bytes}),producerStageId:row.stage_id,metadata:json<Record<string,unknown>>(a.metadata_json,{})})) };
 }
