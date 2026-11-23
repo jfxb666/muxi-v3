@@ -1,0 +1,197 @@
+import { randomUUID } from "node:crypto";
+import { getProjectById } from "../services/project-service";
+import { listAssets } from "../services/asset-service";
+import { startProjectScan, getScanRun, cancelProjectScan } from "../services/scan-service";
+import { ensureSceneEvidence } from "../services/evidence-service";
+import { ensureTranscriptEvidence } from "../services/transcription-service";
+import { getWhisperStatus } from "../media/whisper";
+
+export type AgentRunTool = "scan_project" | "prepare_local_evidence";
+export type AgentRunStatus = "queued" | "running" | "completed" | "completed_with_errors" | "cancelled" | "failed";
+export interface AgentRunEvent {
+  id: string;
+  at: string;
+  type: "info" | "progress" | "warning" | "success" | "error";
+  message: string;
+  progress?: number;
+}
+export interface AgentRunSnapshot {
+  id: string;
+  projectId: string;
+  tool: AgentRunTool;
+  status: AgentRunStatus;
+  progress: number;
+  currentStep: string;
+  createdAt: string;
+  updatedAt: string;
+  result?: Record<string, number>;
+  error?: string;
+  events: AgentRunEvent[];
+}
+interface ActiveRun extends AgentRunSnapshot {
+  cancelRequested: boolean;
+  scanId?: string;
+}
+
+const runs = new Map<string, ActiveRun>();
+const MAX_RUNS = 30;
+const MAX_EVIDENCE_ASSETS = 500;
+
+function addEvent(run: ActiveRun, type: AgentRunEvent["type"], message: string, progress?: number): void {
+  run.events.push({ id: randomUUID(), at: new Date().toISOString(), type, message, progress });
+  if (run.events.length > 200) run.events.splice(0, run.events.length - 200);
+  run.updatedAt = new Date().toISOString();
+  if (progress !== undefined) run.progress = Math.max(0, Math.min(100, progress));
+  run.currentStep = message;
+}
+
+function snapshot(run: ActiveRun): AgentRunSnapshot {
+  const { cancelRequested: _cancelRequested, scanId: _scanId, ...safe } = run;
+  return { ...safe, events: [...safe.events] };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function getAgentRun(runId: string): AgentRunSnapshot | null {
+  const run = runs.get(runId);
+  return run ? snapshot(run) : null;
+}
+
+export function listAgentRuns(projectId: string): AgentRunSnapshot[] {
+  return [...runs.values()]
+    .filter((run) => run.projectId === projectId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, MAX_RUNS)
+    .map(snapshot);
+}
+
+export function startAgentRun(input: { projectId: string; tool: AgentRunTool; approved: true }): AgentRunSnapshot {
+  const project = getProjectById(input.projectId);
+  if (!project) throw new Error("项目不存在");
+  if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动本地处理");
+  const active = [...runs.values()].find((run) => run.projectId === input.projectId && ["queued", "running"].includes(run.status));
+  if (active) throw new Error("当前项目已有 Agent 任务正在执行，请先等待或取消");
+
+  const run: ActiveRun = {
+    id: randomUUID(),
+    projectId: input.projectId,
+    tool: input.tool,
+    status: "queued",
+    progress: 0,
+    currentStep: "任务已排队",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    events: [],
+    cancelRequested: false,
+  };
+  runs.set(run.id, run);
+  addEvent(run, "info", "任务已通过用户确认，准备执行");
+  setImmediate(() => {
+    void executeRun(run).catch((error) => {
+      run.status = "failed";
+      run.error = error instanceof Error ? error.message.slice(0, 500) : "Agent 任务执行失败";
+      addEvent(run, "error", run.error);
+    });
+  });
+  return snapshot(run);
+}
+
+export function cancelAgentRun(runId: string): AgentRunSnapshot {
+  const run = runs.get(runId);
+  if (!run) throw new Error("Agent 任务不存在或已过期");
+  if (["completed", "completed_with_errors", "cancelled", "failed"].includes(run.status)) return snapshot(run);
+  run.cancelRequested = true;
+  if (run.scanId) {
+    try { cancelProjectScan(run.scanId); } catch { /* scan may already have finished */ }
+  }
+  addEvent(run, "warning", "已请求停止；当前不可中断的单个本地处理步骤结束后会停止");
+  return snapshot(run);
+}
+
+async function executeRun(run: ActiveRun): Promise<void> {
+  run.status = "running";
+  addEvent(run, "info", "Agent 开始执行任务", 1);
+
+  if (run.tool === "scan_project") {
+    addEvent(run, "progress", "正在启动项目增量扫描", 5);
+    const scan = startProjectScan({ projectId: run.projectId, mode: "incremental" });
+    run.scanId = scan.id;
+    while (true) {
+      const latest = getScanRun(scan.id);
+      if (!latest) throw new Error("扫描任务状态丢失");
+      const ratio = latest.discovered_count > 0
+        ? Math.round((latest.processed_count / latest.discovered_count) * 90)
+        : latest.status === "queued" ? 5 : 15;
+      addEvent(run, "progress", `本地扫描处理中：已处理 ${latest.processed_count} / ${latest.discovered_count} 个视频`, Math.min(95, 5 + ratio));
+      if (["completed", "completed_with_errors", "cancelled", "failed"].includes(latest.status)) {
+        run.result = {
+          discovered: latest.discovered_count,
+          imported: latest.imported_count,
+          updated: latest.updated_count,
+          skipped: latest.skipped_count,
+          failed: latest.failed_count,
+        };
+        run.status = latest.status === "completed" ? "completed"
+          : latest.status === "completed_with_errors" ? "completed_with_errors"
+          : latest.status === "cancelled" ? "cancelled" : "failed";
+        addEvent(run, run.status === "completed" ? "success" : run.status === "cancelled" ? "warning" : "error",
+          `扫描结束：发现 ${latest.discovered_count}，新增 ${latest.imported_count}，更新 ${latest.updated_count}，跳过 ${latest.skipped_count}，失败 ${latest.failed_count}`, 100);
+        return;
+      }
+      if (run.cancelRequested) {
+        try { cancelProjectScan(scan.id); } catch { /* task may have ended */ }
+      }
+      await delay(500);
+    }
+  }
+
+  const assets = listAssets(run.projectId).filter((asset) => asset.availability_status === "available");
+  if (assets.length === 0) throw new Error("当前没有可用素材，请先扫描或导入视频");
+  if (assets.length > MAX_EVIDENCE_ASSETS) {
+    throw new Error(`当前有 ${assets.length} 个可用视频，单次 Agent 本地分析上限为 ${MAX_EVIDENCE_ASSETS} 个；请先分批处理`);
+  }
+  const asrReady = getWhisperStatus().ready;
+  let sceneDone = 0;
+  let transcriptDone = 0;
+  let failed = 0;
+  let skipped = 0;
+  addEvent(run, "info", `已读取 ${assets.length} 个可用视频；所有处理均在本机完成`, 2);
+
+  for (let index = 0; index < assets.length; index += 1) {
+    if (run.cancelRequested) {
+      run.status = "cancelled";
+      run.result = { sceneDone, transcriptDone, failed, skipped, total: assets.length };
+      addEvent(run, "warning", `任务已停止：完成 ${index} / ${assets.length} 个视频`, Math.round(index / assets.length * 100));
+      return;
+    }
+    const asset = assets[index];
+    const progress = Math.round(index / assets.length * 95);
+    addEvent(run, "progress", `正在本地处理第 ${index + 1} / ${assets.length} 个视频`, progress);
+    try {
+      const scene = await ensureSceneEvidence(asset.id);
+      if (scene.warning) failed += 1;
+      else sceneDone += 1;
+    } catch {
+      failed += 1;
+    }
+    if (run.cancelRequested) continue;
+    if (asrReady && asset.has_audio) {
+      try {
+        const transcript = await ensureTranscriptEvidence(asset.id);
+        if (transcript.warning) skipped += 1;
+        else transcriptDone += 1;
+      } catch {
+        failed += 1;
+      }
+    } else if (!asrReady) {
+      skipped += 1;
+    }
+  }
+
+  run.result = { sceneDone, transcriptDone, failed, skipped, total: assets.length };
+  run.status = failed > 0 ? "completed_with_errors" : "completed";
+  addEvent(run, failed > 0 ? "warning" : "success",
+    `本地处理结束：场景切分 ${sceneDone} 个，语音转写 ${transcriptDone} 个，跳过 ${skipped} 个，失败 ${failed} 个。素材内容未上传云端`, 100);
+}
