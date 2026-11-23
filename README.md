@@ -175,3 +175,5 @@ AI 分析前会先在本地执行 FFmpeg 场景切分，把场景时间码与关
 - 备份/恢复目录可留空：默认分别使用用户数据目录下的 `backups/` 与 `restores/`，目录不存在会自动创建。
 - 诊断包只包含版本、数据库计数、失败任务数量、媒体工具状态和脱敏日志，默认排除 API Key、原始媒体、成片、绝对路径与数据库文件。
 v0.6.4 维护中心的静态复核结论、待修风险、Windows 验收清单和可直接交给本地代码 Agent 的详细提示词见 [v0.6.4 复核与本地 Agent 验收任务书](docs/LOCAL_AGENT_REVIEW_AND_V0.6.4_VALIDATION.md)。
+
+v0.6.4 独立复核后的修复记录见 [CHATGPT_REVIEW_REMEDIATIONS_2026-11-23.md](docs/CHATGPT_REVIEW_REMEDIATIONS_2026-11-23.md)。
