@@ -62,9 +62,17 @@ export function WorkflowPage() {
         <Button variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>切换到 AI 智能体</Button>
       </header>
       {error && <ErrorBanner>{error}</ErrorBanner>}
+      {!loading && !overview ? (
+        <div className="rounded-xl border border-slate-700 bg-slate-900/60 p-6">
+          <h2 className="text-base font-semibold text-slate-100">暂时无法打开这个项目</h2>
+          <p className="mt-2 text-sm text-slate-400">项目可能已被删除，或本机项目数据暂时不可用。返回首页后重新选择项目。</p>
+          <Button className="mt-4" variant="default" onClick={() => navigate("/")}>返回首页</Button>
+        </div>
+      ) : (
+      <>
       <section className="grid gap-3 md:grid-cols-5">
         {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
-          : routes.map((stage, index) => <div key={stage.key} className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
+          : routes.map((stage) => <div key={stage.key} className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
             <div className="flex items-center justify-between"><span className="text-xs font-medium text-slate-400">{stage.title}</span>{stage.state === "done" ? <CheckCircle2 size={16} className="text-emerald-400" /> : stage.state === "active" ? <span className="h-2 w-2 rounded-full bg-sky-400" /> : <Circle size={15} className="text-slate-600" />}</div>
             
             <div className="mt-1 text-xs text-slate-400">{stage.state === "done" ? "已有真实产出" : stage.state === "active" ? "当前建议推进" : "等待前序阶段"}</div>
@@ -84,6 +92,8 @@ export function WorkflowPage() {
           </article>)}
       </section>
       <div className="rounded-xl border border-sky-900/70 bg-sky-950/30 p-4 text-xs leading-6 text-sky-100/80">阶段完成状态来自项目统计字段（素材数、识别数、已批准候选、渲染数、导出数）。具体任务状态、QA 结论和审批记录仍以各业务页面与任务中心的详细记录为准。</div>
+      </>
+      )}
     </div>
   );
 }
