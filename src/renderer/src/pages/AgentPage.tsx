@@ -359,6 +359,8 @@ export function AgentPage() {
   };
 
   const agentRunActive = Boolean(agentRun && ["queued", "running"].includes(agentRun.status));
+  const projectDirectoryUsable = Boolean(overview && ["available", "empty"].includes(overview.root_status));
+  const localToolsReady = Boolean(overview?.rights_confirmed_at && projectDirectoryUsable);
   const projectStats = overview ? [
     ["素材", overview.asset_count],
     ["已识别", overview.analyzed_count],
@@ -452,6 +454,7 @@ export function AgentPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
                             {message.suggestion.actionReason || "你确认后，将在本机对项目目录执行增量扫描。"}
+                            <span className="mt-1 block text-[10px]" style={{color:"var(--color-text-dim)"}}>执行范围：读取项目目录并更新本地素材索引；不会上传媒体文件。</span>
                           </span>
                           <Button size="sm" icon={ScanSearch} loading={scanBusy} disabled={agentRunActive} onClick={() => void startLocalScan()}>
                             确认启动扫描
@@ -462,6 +465,7 @@ export function AgentPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
                             {message.suggestion.actionReason || "你确认后，在本机执行场景切分和可用的语音转写，不上传素材。"}
+                            <span className="mt-1 block text-[10px]" style={{color:"var(--color-text-dim)"}}>执行范围：处理已登记且可用的素材，单次最多 500 个；不会发送到云端。</span>
                           </span>
                           <Button size="sm" icon={Film} loading={localBusy} disabled={agentRunActive} onClick={() => void prepareLocalEvidence()}>
                             确认本地分析
@@ -661,12 +665,13 @@ export function AgentPage() {
             <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
               这两个操作只使用本机文件与已有服务。它们不会调用云端模型，也不会产生 API 费用。
             </p>
-            <Button variant="default" icon={ScanSearch} disabled={scanBusy || agentRunActive || !overview?.rights_confirmed_at} loading={scanBusy} onClick={() => void startLocalScan()}>
+            <Button variant="default" icon={ScanSearch} disabled={scanBusy || agentRunActive || !localToolsReady} loading={scanBusy} onClick={() => void startLocalScan()}>
               扫描 / 更新素材库
             </Button>
-            <Button variant="default" icon={Film} disabled={localBusy || agentRunActive || !overview?.assets_ready || overview.assets_ready > 500 || !overview?.rights_confirmed_at} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
+            <Button variant="default" icon={Film} disabled={localBusy || agentRunActive || !overview?.assets_ready || overview.assets_ready > 500 || !localToolsReady} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
               本地分析全部可用素材
             </Button>
+            {!localToolsReady && <div className="rounded-lg border px-3 py-2 text-[10px] leading-relaxed" style={{borderColor:"rgba(243,183,94,0.3)",background:"rgba(243,183,94,0.07)",color:"var(--color-warning)"}}>{!overview?.rights_confirmed_at?"请先在项目设置中确认素材授权。":"项目目录当前不可用，请检查目录位置和读取权限。"}</div>}
             <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
               单次 Agent 本地证据准备最多处理 500 个可用素材；云端分析仍需单独预览并确认。
             </div>
