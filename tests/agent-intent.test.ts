@@ -27,6 +27,8 @@ describe("classifyExplicitLocalAction", () => {
 
   it("honors explicit opt-outs and stop requests", () => {
     expect(classifyExplicitLocalAction("先不要扫描素材")).toBe("none");
+    expect(classifyExplicitLocalAction("我不扫描素材")).toBe("none");
+    expect(classifyExplicitLocalAction("我不想本地转写")).toBe("none");
     expect(classifyExplicitLocalAction("不用本地转写，只解释流程")).toBe("none");
     expect(classifyExplicitLocalAction("停止当前任务")).toBe("none");
   });
