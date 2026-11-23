@@ -8,6 +8,8 @@ The main process registers the short-drama executor set during startup. Workflow
 - The dispatcher selects only stages whose declared dependencies are completed or skipped. Independent branches remain eligible when a different branch is blocked.
 - Read-only stages may run without approval. Every stage with a non-read-only risk must declare explicit approval and must receive consent for that exact stage ID. Approval is not carried forward.
 - The executor is resolved before a stage is claimed. If a handler is not registered or its permission/risk declaration does not match, the stage remains pending, the run is paused, and a stage.executor_missing event is recorded. The attempt counter is not incremented and the condition is not misreported as a business execution failure.
+- A runtime stage failure does not prevent independent dependency-ready branches from continuing. Failed stages and stages whose prerequisites failed remain paused for a deliberate retry/invalidation decision.
+- Stage failure, retry queueing, executor-missing wait, dependency pause, and interrupted-run recovery persist state changes and audit events transactionally. The configured attempt budget is enforced again at claim time, including after process restarts.
 - If no dependency-ready stage remains because a predecessor failed or is blocked, the run is paused with a run.awaiting_dependencies event.
 - On startup, interrupted runs are recovered first. Queued and paused runs are then offered to the dispatcher. A recovered non-idempotent stage remains blocked for manual invalidation/review.
 
@@ -23,13 +25,19 @@ The main process registers the short-drama executor set during startup. Workflow
 | audio-snap | Moves a proposed cut to the nearest silence onset within 1.2 seconds and within the original candidate bounds; does not overwrite the original variant | snapped_plan | Media processing / explicit approval |
 | validate-iterate | Rechecks candidate approval/evidence, asset availability, time bounds, source-plan consistency, duration, duplicate candidates and overlaps | validation_report | Local write / explicit approval |
 | draft-build | Builds a versioned MUXI portable multi-timeline manifest from the passing plan and rechecks persisted variant contents | draft_manifest | Draft/artifact write / explicit approval |
-| human-review | Builds a five-point manual acceptance checklist and leaves it in awaiting_human_review | delivery_report | Read-only checklist generation |
+| human-review | After a separate explicit approval, writes a five-point manual acceptance checklist and leaves it in awaiting_human_review | delivery_report | Local artifact write / explicit approval |
 
 ## Batch isolation
 
 When duration-solver has no configured batchId, it creates or reuses a batch named with the workflow run ID and source fingerprint. Defaults are 3 target variants, 1–3 minimum/maximum variants, 30–60 seconds, automatic strategy, and a 0.82 dedupe threshold. A stage config can override these defaults or pin an existing project batch.
 
 The batch identity is stable across retries for the same workflow run and source fingerprint. A changed source fingerprint yields a separate batch identity. Variant generation uses an additional transactional onlyIfEmpty guard so this workflow cannot delete or replace a batch's existing variants. If a plan already exists for the same workflow batch after an interrupted attempt, the executor reuses the variants instead of regenerating them.
+
+## Analysis idempotency and provider-cost control
+
+Each workflow story-analysis record is bound to the workflow run ID, one asset individual source fingerprint, an analysis configuration hash, provider ID, base URL, model, and prompt version. A retry with the same identity reuses the completed analysis record and its candidate rows. A changed asset, endpoint, model, target count, stage configuration, or prompt version produces a new analysis identity. Candidate insertion and the completed analysis status are committed in the same SQLite transaction, so an interrupted model call cannot leave a half-completed candidate set that appears reusable.
+
+The project-wide source fingerprint is still used for stage dependency integrity and downstream artifacts. Per-asset fingerprints are used only for reusing unchanged asset analyses when a different episode in the same project changes.
 
 ## Artifact and source integrity
 
