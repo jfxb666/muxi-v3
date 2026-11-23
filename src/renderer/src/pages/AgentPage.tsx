@@ -318,7 +318,7 @@ export function AgentPage() {
   };
 
   const startAgentTool = async (tool: AgentRunSnapshot["tool"]) => {
-    if (!projectId || scanBusy || localBusy ||
+    if (!projectId || !overview?.rights_confirmed_at || !["available", "empty"].includes(overview.root_status) || scanBusy || localBusy ||
       (agentRun && ["queued", "running"].includes(agentRun.status))) return;
     setScanBusy(tool === "scan_project");
     setLocalBusy(tool === "prepare_local_evidence");
@@ -456,7 +456,7 @@ export function AgentPage() {
                             {message.suggestion.actionReason || "你确认后，将在本机对项目目录执行增量扫描。"}
                             <span className="mt-1 block text-[10px]" style={{color:"var(--color-text-dim)"}}>执行范围：读取项目目录并更新本地素材索引；不会上传媒体文件。</span>
                           </span>
-                          <Button size="sm" icon={ScanSearch} loading={scanBusy} disabled={agentRunActive} onClick={() => void startLocalScan()}>
+                          <Button size="sm" icon={ScanSearch} loading={scanBusy} disabled={agentRunActive || !localToolsReady} onClick={() => void startLocalScan()}>
                             确认启动扫描
                           </Button>
                         </div>
@@ -467,7 +467,7 @@ export function AgentPage() {
                             {message.suggestion.actionReason || "你确认后，在本机执行场景切分和可用的语音转写，不上传素材。"}
                             <span className="mt-1 block text-[10px]" style={{color:"var(--color-text-dim)"}}>执行范围：处理已登记且可用的素材，单次最多 500 个；不会发送到云端。</span>
                           </span>
-                          <Button size="sm" icon={Film} loading={localBusy} disabled={agentRunActive} onClick={() => void prepareLocalEvidence()}>
+                          <Button size="sm" icon={Film} loading={localBusy} disabled={agentRunActive || !localToolsReady} onClick={() => void prepareLocalEvidence()}>
                             确认本地分析
                           </Button>
                         </div>
