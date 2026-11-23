@@ -603,8 +603,26 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
     throw new Error("MUXI 多时间线包无效，已阻止生成剪映原生草稿");
   }
   const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
-  const inputs = inputArtifacts(context, ["draft-build"]);
+  const inputs = inputArtifacts(context, ["draft-build", "ocr"]);
   assertSourceFingerprint(inputs, fingerprint, context.stage.id);
+  const subtitleText = await readArtifactText(context, "ocr", "subtitles_absolute");
+  const subtitleLines = subtitleText.trim().split(/\\r?\\n/);
+  if (subtitleLines.shift() !== "asset_id\\trelative_path\\tstart_ms\\tend_ms\\ttext") {
+    throw new Error("本地对白时间轴格式不匹配，已阻止剪映字幕生成");
+  }
+  const subtitlesByAsset = new Map<string, Array<{ startMs: number; endMs: number; text: string }>>();
+  for (const line of subtitleLines) {
+    const columns = line.split("\\t");
+    if (columns.length !== 5) throw new Error("本地对白时间轴包含无效字段");
+    const [assetId, , startText, endText, text] = columns;
+    const startMs = Number(startText), endMs = Number(endText);
+    if (!assetId || !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < 0 || endMs <= startMs) {
+      throw new Error("本地对白时间轴包含无效时间码");
+    }
+    const rows = subtitlesByAsset.get(assetId) || [];
+    rows.push({ startMs, endMs, text });
+    subtitlesByAsset.set(assetId, rows);
+  }
   const assets = new Map(sources.map((source) => [source.asset.id, source]));
   const variants = manifest.variants.map((variant) => ({
     id: variant.id,
@@ -614,11 +632,19 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
       if (!source || source.asset.source_path !== segment.sourcePath) {
         throw new Error("多时间线包引用的素材路径已变化，拒绝导出剪映工程：" + segment.assetId);
       }
+      const captions = (subtitlesByAsset.get(segment.assetId) || [])
+        .filter((caption) => caption.endMs > segment.startMs && caption.startMs < segment.endMs)
+        .map((caption) => ({
+          startMs: Math.max(caption.startMs, segment.startMs),
+          endMs: Math.min(caption.endMs, segment.endMs),
+          text: caption.text,
+        }));
       return {
         sourcePath: source.asset.source_path,
         startMs: segment.startMs,
         endMs: segment.endMs,
         durationMs: segment.durationMs,
+        captions,
         width: source.asset.width,
         height: source.asset.height,
         fps: source.asset.fps,
