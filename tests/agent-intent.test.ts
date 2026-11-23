@@ -17,6 +17,8 @@ describe("classifyExplicitLocalAction", () => {
   it("does not start tools for questions or informational requests", () => {
     expect(classifyExplicitLocalAction("扫描素材完成了吗？")).toBe("none");
     expect(classifyExplicitLocalAction("我想知道怎么扫描素材")).toBe("none");
+    expect(classifyExplicitLocalAction("请问扫描素材怎么样")).toBe("none");
+    expect(classifyExplicitLocalAction("扫描素材要多久")).toBe("none");
     expect(classifyExplicitLocalAction("告诉我本地转写的结果")).toBe("none");
     expect(classifyExplicitLocalAction("分析素材，帮我寻找高光片段")).toBe("none");
     expect(classifyExplicitLocalAction("场景切分准确吗？")).toBe("none");
