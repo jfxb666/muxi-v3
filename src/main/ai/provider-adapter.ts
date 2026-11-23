@@ -479,15 +479,26 @@ export function parseChatCompletionPayload(body: string, httpStatus: number): Ch
   } catch {
     return { ok: false, content: "", httpStatus, errorCode: "invalid_response", errorSummary: "Provider 响应不是有效 JSON" };
   }
+  if (!data || typeof data !== "object") {
+    return { ok: false, content: "", httpStatus, errorCode: "invalid_response", errorSummary: "Provider 响应结构无效" };
+  }
   const message = data.choices?.[0]?.message;
+  const rawToolCalls: unknown = message?.tool_calls;
+  const toolCalls: ChatToolCall[] = Array.isArray(rawToolCalls)
+    ? rawToolCalls.filter((item): item is ChatToolCall => {
+        if (!item || typeof item !== "object") return false;
+        const call = item as Record<string, unknown>;
+        const fn = call.function;
+        return typeof call.id === "string" && call.type === "function" &&
+          Boolean(fn) && typeof fn === "object" &&
+          typeof (fn as Record<string, unknown>).name === "string" &&
+          typeof (fn as Record<string, unknown>).arguments === "string";
+      })
+    : [];
   return {
     ok: true,
-    content: message?.content ?? "",
-    toolCalls: Array.isArray(message?.tool_calls)
-      ? message.tool_calls.filter((call) =>
-          typeof call.id === "string" && call.type === "function" &&
-          typeof call.function?.name === "string" && typeof call.function?.arguments === "string")
-      : [],
+    content: typeof message?.content === "string" ? message.content : "",
+    toolCalls,
     httpStatus,
     usage: { promptTokens: data.usage?.prompt_tokens, completionTokens: data.usage?.completion_tokens },
   };
