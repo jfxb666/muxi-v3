@@ -37,6 +37,11 @@ async function hashFile(filePath:string):Promise<{sha256:string;sizeBytes:number
  for await(const chunk of createReadStream(filePath)){const bytes=chunk as Buffer;hash.update(bytes);sizeBytes+=bytes.length;}
  return {sha256:hash.digest("hex"),sizeBytes};
 }
+export async function hashWorkflowArtifactFile(filePath:string):Promise<{sha256:string;sizeBytes:number}> { return hashFile(filePath); }
+export async function verifyWorkflowArtifactFileAtPath(filePath:string,expectedSha256:string,expectedSizeBytes?:number):Promise<boolean> {
+ if(!SHA256.test(expectedSha256))return false;
+ try {const result=await hashFile(filePath);return result.sha256===expectedSha256&&(expectedSizeBytes===undefined||result.sizeBytes===expectedSizeBytes);}catch{return false;}
+}
 function canonicalize(value:unknown,seen=new WeakSet<object>()):unknown {
  if(value===null||typeof value==="string"||typeof value==="boolean")return value;
  if(typeof value==="number"){if(!Number.isFinite(value))throw new Error("指纹数据不能包含非有限数字");return value;}
