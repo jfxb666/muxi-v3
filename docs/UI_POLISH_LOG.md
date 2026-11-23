@@ -89,3 +89,10 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - The export workspace validates that ID against the current project's eligible candidate list before selecting it; stale or unrelated IDs cannot select another project's output.
 - Existing QA-failure and human-approval gates remain unchanged.
 - This is source-level integration only; no runtime, build, or browser test was run here.
+
+## Review → composition candidate handoff · increment 5
+
+- The review page passes an approved candidate ID into the composition route.
+- Composition checks that ID against its own project-scoped, approved and evidence-backed pool, highlights a valid match, and keeps it visible through text filtering.
+- The handoff is intentionally non-destructive: it does not auto-add the candidate to the timeline. The user explicitly inspects and adds it; the existing approval guard remains authoritative.
+- Invalid or stale IDs show a warning. This is source-level review only; no browser or runtime QA is claimed.
