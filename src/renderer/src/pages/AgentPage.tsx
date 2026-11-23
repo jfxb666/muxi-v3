@@ -855,7 +855,7 @@ export function AgentPage() {
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="text-xs font-semibold">{stage.title}</div>
-                              <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>{WORKFLOW_STAGE_LABELS[stage.status]||stage.status} · 尝试 {stage.attempt} · {stage.artifacts.length} 个产物</div>
+                              <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>阶段任务：{run.id.slice(0,8)}/{stage.id} · {WORKFLOW_STAGE_LABELS[stage.status]||stage.status} · 尝试 {stage.attempt} · {stage.artifacts.length} 个产物</div>
                             </div>
                             <div className="flex flex-wrap gap-1.5">
                               {stage.status==="failed" && <Button size="sm" variant="ghost" disabled={maintenanceBusy} onClick={()=>void retryWorkflowStage(run.id,stage.id)}>重新排队</Button>}
