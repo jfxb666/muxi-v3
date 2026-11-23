@@ -219,6 +219,19 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
       tools: AGENT_TOOL_DEFINITIONS,
     });
     if (!result.ok) {
+      // Some OpenAI-compatible endpoints do not implement function calling.
+      // Fall back to plain JSON chat only for request-shape errors; never execute a tool.
+      if ([400, 404, 422].includes(result.httpStatus)) {
+        const fallback = await chatCompletion(provider, messages, {
+          temperature: 0.2,
+          maxTokens: 1100,
+          jsonMode: true,
+        });
+        if (fallback.ok && !(fallback.toolCalls?.length)) {
+          finalContent = fallback.content;
+          break;
+        }
+      }
       return {
         reply: "我已读取项目统计，但智能对话模型暂时不可用。没有根据模型猜测执行任何操作；你可以检查 Provider 后重试。",
         nextRoute: fallbackRoute,
