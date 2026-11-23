@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Workflow } from "lucide-react";
 import { Button, Chip } from "./ui";
-import { productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey } from "../lib/next-step";
+import { productionStages, stageReadiness, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey } from "../lib/next-step";
 
 interface ProjectContext extends AssistantOverview {
   id: string;
@@ -54,6 +54,7 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
   const currentIndex = ORDER.indexOf(stageKey);
   const stages = project ? productionStages(project) : [];
   const current = stages.find((item) => item.key === stageKey);
+  const readiness = project ? stageReadiness(project, stageKey) : null;
   const previous = currentIndex > 0 ? ORDER[currentIndex - 1] : null;
   const next = currentIndex < ORDER.length - 1 ? ORDER[currentIndex + 1] : null;
   const go = (key: StageKey) => navigate(`/project/${projectId}/${STAGE_PAGE_ROUTES[key]}`);
@@ -107,6 +108,10 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
         <div className="mt-3 rounded-lg border px-3 py-2 text-[11px] leading-relaxed" style={{ borderColor: "rgba(77,157,223,0.22)", background: "rgba(13,35,58,0.38)", color: "var(--color-text-muted)" }}>
           <span className="mr-2 font-semibold" style={{ color: "var(--color-cyan)" }}>本阶段交接</span>{guidance}
         </div>
+        {readiness && <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+          <Chip tone={readiness.level === "blocked" ? "danger" : readiness.level === "attention" ? "warning" : "mint"}>{readiness.level === "blocked" ? "存在前置条件" : readiness.level === "attention" ? "需要检查" : "阶段就绪"}</Chip>
+          <span className="min-w-0" style={{color:"var(--color-text-dim)"}}>{readiness.message}</span>
+        </div>}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3" style={{ borderColor: "var(--color-border)" }}>
           <div className="text-[10px] text-slate-400">{current?.state === "done" ? "此阶段已有产出；请以业务页中的明细、审核与 QA 记录为准。" : "阶段指引来自项目真实统计，不会自动启动任务或替代人工审批。"}</div>
           <div className="flex gap-2">
