@@ -108,7 +108,6 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
 
   // Never send a machine-local path, media filename, thumbnail, transcript or media bytes to the chat model.
   const safeContext = {
-    projectName: overview.name,
     rootStatus: overview.root_status,
     rightsConfirmed: Boolean(overview.rights_confirmed_at),
     assetCount: overview.asset_count,
