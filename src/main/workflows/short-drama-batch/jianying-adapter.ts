@@ -354,6 +354,7 @@ export async function createNativeJianyingDrafts(input: {
       height: number | null;
       fps: number | null;
       fileSizeBytes: number | null;
+      captions?: NativeTimelineCaption[];
     }>;
   }>;
   signal: AbortSignal;
