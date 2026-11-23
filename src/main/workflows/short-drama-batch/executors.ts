@@ -684,7 +684,7 @@ async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promi
   const native = JSON.parse(nativeText) as {
     format: string;
     adapterVersion: string;
-    drafts: Array<{ variantId: string; draftPath: string; timelineFile: string; appVersion: string | null; supportStatus: string; lintExitCode: number; warnings: string[] }>;
+    drafts: Array<{ variantId: string; draftPath: string; timelineFile: string; appVersion: string | null; supportStatus: string; lintExitCode: number; estimatedMediaCopyBytes: number; warnings: string[] }>;
   };
   if (manifest.format !== "muxi.timeline-manifest" || !Array.isArray(manifest.variants) || manifest.variants.length === 0 ||
       native.format !== "muxi.jianying-native-projects" || !Array.isArray(native.drafts) ||
@@ -693,7 +693,7 @@ async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promi
   }
   for (const draft of native.drafts) {
     if (draft.lintExitCode >= 2) throw new Error("剪映草稿存在 lint 错误，不能进入人工验收清单");
-    const stat = await fs.stat(draft.timelineFile).catch(() => null);
+    const stat = await fs.promises.stat(draft.timelineFile).catch(() => null);
     if (!stat?.isFile()) throw new Error("剪映原生时间线文件缺失：" + draft.timelineFile);
   }
   const { fingerprint } = await collectSources(context.run.projectId, context.signal);
@@ -710,7 +710,7 @@ async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promi
       totalTimelineDurationMs: manifest.variants.reduce((sum, variant) => sum + variant.totalDurationMs, 0),
       nativeJianyingDraftCount: native.drafts.length,
       adapterVersion: native.adapterVersion,
-      estimatedMediaCopyBytes: native.drafts.reduce((sum, draft) => sum + (draft as { estimatedMediaCopyBytes?: number }).estimatedMediaCopyBytes || sum, 0),
+      estimatedMediaCopyBytes: native.drafts.reduce((sum, draft) => sum + draft.estimatedMediaCopyBytes, 0),
     },
     variants: manifest.variants.map((variant) => {
       const nativeDraft = native.drafts.find((draft) => draft.variantId === variant.id);
