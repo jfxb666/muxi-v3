@@ -2,6 +2,12 @@ import { contextBridge, ipcRenderer } from "electron";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
+export interface WorkflowRenderContextInput {
+  runId: string;
+  stageId: string;
+  idempotencyKey?: string;
+}
+
 function invoke<T>(channel: string, payload?: unknown): Promise<IpcResult<T>> {
   return ipcRenderer.invoke(channel, payload);
 }
@@ -38,7 +44,7 @@ const api = {
     delete: (input: { clipId: string }) => invoke("muxi:clips:delete", input),
   },
   render: {
-    start: (input: { clipId: string; outputDir?: string }) => invoke("muxi:render:start", input),
+    start: (input: { clipId: string; outputDir?: string; workflow?: WorkflowRenderContextInput }) => invoke("muxi:render:start", input),
     list: (input: { projectId: string }) => invoke("muxi:render:list", input),
     get: (input: { jobId: string }) => invoke("muxi:render:get", input),
     cancel: (input: { jobId: string }) => invoke("muxi:render:cancel", input),
@@ -97,6 +103,7 @@ const api = {
     list: (input: { projectId: string }) => invoke("muxi:workflows:list", input),
     get: (input: { runId: string }) => invoke("muxi:workflows:get", input),
     events: (input: { runId: string; afterSequence?: number }) => invoke("muxi:workflows:events", input),
+    stageRenderJobs: (input: { projectId: string; runId: string; stageId?: string }) => invoke("muxi:workflows:stageRenderJobs", input),
     dispatch: (input: { projectId: string; runId: string; approvedStageId?: string }) => invoke("muxi:workflows:dispatch", input),
     retryStage: (input: { runId: string; stageId: string }) => invoke("muxi:workflows:retryStage", input),
     previewInvalidateStage: (input: { runId: string; stageId: string }) => invoke("muxi:workflows:previewInvalidateStage", input),
@@ -132,7 +139,7 @@ const api = {
     savePlan: (input: { variantId: string; segments: Array<{ candidateId: string; startMs: number; endMs: number; role?: string }>; label?: string }) => invoke("muxi:batches:savePlan", input),
     versions: (input: { variantId: string }) => invoke("muxi:batches:versions", input),
     restoreVersion: (input: { variantId: string; versionId: string }) => invoke("muxi:batches:restoreVersion", input),
-    startRender: (input: { projectId: string; batchId: string; variantId: string; outputDir?: string }) => invoke("muxi:batches:startRender", input),
+    startRender: (input: { projectId: string; batchId: string; variantId: string; outputDir?: string; workflow?: WorkflowRenderContextInput }) => invoke("muxi:batches:startRender", input),
   },
   approvals: {
     create: (input: { renderJobId: string; decision: string; reason?: string; reviewerLabel?: string }) => invoke("muxi:approvals:create", input),

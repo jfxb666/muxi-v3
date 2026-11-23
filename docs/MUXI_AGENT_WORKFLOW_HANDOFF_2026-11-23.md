@@ -153,3 +153,48 @@
 ## 8. 本轮验证声明
 
 本轮 ChatGPT 通过 GitHub 提交了上述代码，但没有在 Windows 本地环境运行 TypeScript、Vitest、Production build 或 Electron 实测。GitHub commit status 为空也不等于测试通过。请以本地 Agent 的真实执行结果作为验收依据。
+
+## 9. 本地 Agent 实施记录（2026-11-23，feat/agent-workbench-v0.3）
+
+### 9.1 已完成：Workflow Stage ↔ Render Job 显式关联（P1 核心）
+
+- **存储模型**：新增 migration 16 `workflow-render-job-links`，创建 `workflow_render_jobs` 表：
+  - `id` PK；`project_id` FK→projects(CASCADE)；`workflow_run_id` FK→workflow_runs(CASCADE)；`workflow_stage_id` FK→workflow_stages(id)(CASCADE)；`stage_key`（逻辑阶段 ID）；`render_job_id` UNIQUE FK→render_jobs(CASCADE)；`idempotency_key`（可空）；`created_at`/`updated_at`。
+  - 索引：`(workflow_run_id, workflow_stage_id)`、`(project_id, created_at DESC)`、`(render_job_id)`、partial UNIQUE `(workflow_run_id, stage_key, idempotency_key) WHERE idempotency_key IS NOT NULL`。
+  - 一个 render job 至多一条关联；删除 run/stage/job 级联清理；重试/取消/暂停复用同一 render_jobs 行，关联天然保留。
+- **写入时机**：`render-service.ts` 的 `startVariantRender` 与 `startRender` 均接受可选 `workflow: { runId, stageId, idempotencyKey? }` 上下文；在真正创建 render job 的同一 `BEGIN IMMEDIATE` 事务内写入关联（job、clip 派生、关联、首个事件原子落库）。幂等键命中时直接返回既有任务，不重复创建。
+- **查询 API**：`src/main/services/workflow-render-link.ts` 提供 `listWorkflowRenderJobs`（run→jobs，正向）与 `getWorkflowLinkForRenderJob`（job→run/stage provenance，反向）；所有查询严格按 `project_id` 过滤，跨项目一律不可见；历史任务返回 `null`。
+- **IPC/preload**：新增 `muxi:workflows:stageRenderJobs`；`muxi:batches:startRender` 与 `muxi:render:start` 的入参 schema 增加可选 `workflow` 字段；preload 暴露 `workflows.stageRenderJobs`。
+- **UI**：
+  - WorkflowPage 阶段卡片新增"关联渲染任务"小节（任务短 ID、状态、进度、幂等键、关联时间、错误信息），点击"查看任务"跳转任务中心详情（`/tasks?task=<jobId>`）。
+  - TasksPage 任务详情新增"来源工作流：〈run 标题〉/ 阶段〈stageKey〉"入口，点击跳回工作流页（`/workflow?workflowRunId=<runId>`）；无关联任务显示"历史任务（无工作流阶段关联）"。
+
+### 9.2 顺带修复的分支预存问题
+
+- `ExportPage.tsx`：`<WorkflowStageFrame>` 开/闭标签跨函数错配导致的 TS1381 语法错误（cdb35df 引入），已把闭标签移回 ExportPage 的 return 内；补 `useRef` 导入。
+- `AppShell.tsx`：tasks.list 结果 cast 类型不兼容的 TS2769，已修正 cast 类型。
+- `global.d.ts`：workflows 接口补 `dispatch` 方法声明。
+- `WorkflowPage.tsx`：阶段产物接口补 `sha256?` 字段。
+- `tests/workflow-contracts.test.ts`：期望阶段列表补入 `jianying-export`（b7815b4 加阶段时漏更新测试）。
+- `tests/migrations.test.ts`：migration 计数 15→16。
+- `render-service.ts`：`startRender` 的 workflow 上下文校验提前到片段状态检查之前（先拒绝无效关联请求，再做业务校验）。
+
+### 9.3 验证证据（本地真实执行）
+
+| 验证 | 命令 | 结果 |
+| --- | --- | --- |
+| 类型检查 | `npm run typecheck` | 通过（exit 0） |
+| 单元/集成测试 | `npm run test`（vitest run） | 60 文件 / 362 用例全部通过（exit 0） |
+| 生产构建 | `npm run build` | 通过（exit 0；chunk >500kB 警告为分支预存） |
+| 新增关联测试 | `npx vitest run tests/workflow-render-link.test.ts` | 11 用例通过（migration 结构、双向查询、项目隔离、幂等、历史任务、重试保留、级联删除、事务写入） |
+| Electron 实机冒烟 | CDP 连接真实 Electron（`node cdp-smoke.cjs`） | 16/16 通过 |
+
+Electron 冒烟覆盖：带工作流上下文创建任务、同幂等键去重、异幂等键新建、`stageRenderJobs` 双向查询与 stageId 过滤、Task Center 反查 provenance、跨项目上下文拒绝（"工作流不属于当前项目"）、不存在 run/stage 拒绝、B 项目查 A run 返回空、历史任务 `workflowLink=null`、DB 关联行三方项目一致，以及 UI 层：首页项目卡片→工作流页阶段卡片显示关联渲染任务→点击"查看任务"深链到任务中心并显示"来源工作流：运行A / 阶段 draft-build"。
+
+说明：`npx playwright test`（`_electron.launch`）在当前 Agent 会话环境无法启动 Electron（进程被强制结束，属环境限制）；已改用 CDP 直连真实 Electron 完成同等验证。仓库内保留 `e2e/workflow-render-link.spec.ts` 供可启动 GUI 的环境/CI 使用。
+
+### 9.4 遗留风险与人工验收建议
+
+- 当前工作流（short-drama.batch-edit）本身仍不创建 render job；关联机制已就绪，待后续把"组合编排/导出"阶段真正接入渲染时，在创建入口传入 `workflow` 上下文即可自动建立关联。
+- 冒烟中渲染任务因种子素材文件不存在而进入 failed 状态，属预期（冒烟只验证关联与 UI，不验证 FFmpeg 本身）。
+- 人工验收：启动应用后，从首页"最近项目"进入工作流页，查看阶段卡片的"关联渲染任务"小节；点击"查看任务"应落到任务中心详情并显示"来源工作流"入口；对无关联的历史任务应显示"历史任务（无工作流阶段关联）"。

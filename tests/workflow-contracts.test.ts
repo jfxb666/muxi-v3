@@ -4,7 +4,7 @@ import { SHORT_DRAMA_BATCH_WORKFLOW } from "../src/main/workflows/short-drama-ba
 describe("workflow contracts", () => {
  it("keeps short-drama stages in a domain module", () => {
   expect(SHORT_DRAMA_BATCH_WORKFLOW.domain).toBe("short-drama");
-  expect(SHORT_DRAMA_BATCH_WORKFLOW.stages.map((s) => s.id)).toEqual(["inventory","ocr","audio-index","story-understanding","duration-solver","audio-snap","validate-iterate","draft-build","human-review"]);
+  expect(SHORT_DRAMA_BATCH_WORKFLOW.stages.map((s) => s.id)).toEqual(["inventory","ocr","audio-index","story-understanding","duration-solver","audio-snap","validate-iterate","draft-build","jianying-export","human-review"]);
   expect(SHORT_DRAMA_BATCH_WORKFLOW.stages.find((s) => s.id === "story-understanding")?.risk).toBe("external");
  });
  it("rejects duplicate IDs and dependency cycles", () => {

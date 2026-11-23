@@ -10,9 +10,12 @@ interface ProjectOverview extends AssistantOverview {
   root_status: string;
   rights_confirmed_at: string | null;
 }
-interface WorkflowRunStage { id: string; title: string; status: string; attempt: number; error: string | null; dependsOn: string[]; artifacts: Array<{key:string;uri:string;mediaType:string;sizeBytes?:number}>; validation?: {status:string;summary?:string}|null; }
+interface WorkflowRunStage { id: string; title: string; status: string; attempt: number; error: string | null; dependsOn: string[]; artifacts: Array<{key:string;uri:string;mediaType:string;sha256?:string;sizeBytes?:number}>; validation?: {status:string;summary?:string}|null; }
 interface WorkflowRun { id:string; projectId:string; title:string; status:string; createdAt:string; currentStageId:string|null; stages:WorkflowRunStage[]; }
 interface WorkflowEvent { sequence:number; type:string; stageId:string|null; message:string; createdAt:string; payload?:unknown; }
+interface StageRenderJobLink { id:string; projectId:string; stageKey:string; renderJobId:string; idempotencyKey:string|null; linkedAt:string; }
+interface StageRenderJobRow { id:string; project_id:string; clip_id:string; output_path:string; preset:string; status:string; progress_stage:string; progress_percent:number|null; error_message:string|null; variant_id:string|null; batch_id:string|null; created_at:string; updated_at:string; }
+interface StageRenderJobView { link: StageRenderJobLink; job: StageRenderJobRow; }
 interface WorkflowMaintenanceData {
   artifactCount: number;
   referencedBytes: number;
@@ -46,6 +49,7 @@ export function WorkflowPage() {
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
   const [selectedRunId, setSelectedRunId] = useState("");
   const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([]);
+  const [stageRenderJobs, setStageRenderJobs] = useState<StageRenderJobView[]>([]);
   const [workflowActionBusy, setWorkflowActionBusy] = useState(false);
   const [searchParams] = useSearchParams();
   const [activeTaskCount, setActiveTaskCount] = useState<number | null>(null);
@@ -60,6 +64,7 @@ export function WorkflowPage() {
       setWorkflowRuns([]);
       setSelectedRunId("");
       setWorkflowEvents([]);
+      setStageRenderJobs([]);
       setMaintenance(null);
       setActiveTaskCount(null);
       setError(null);
@@ -137,10 +142,18 @@ export function WorkflowPage() {
   useEffect(() => {
     let cancelled = false;
     setWorkflowEvents([]);
+    setStageRenderJobs([]);
     if (!selectedRunId || !workflowRuns.some((run) => run.id === selectedRunId && run.projectId === projectId)) return;
-    void window.muxi.workflows.events({ runId: selectedRunId }).then((raw) => {
-      const result = raw as IpcResult<WorkflowEvent[]>;
-      if (!cancelled && result.ok) setWorkflowEvents(result.data || []);
+    void Promise.all([
+      window.muxi.workflows.events({ runId: selectedRunId }),
+      window.muxi.workflows.stageRenderJobs({ projectId, runId: selectedRunId }),
+    ]).then(([eventsRaw, jobsRaw]) => {
+      if (cancelled) return;
+      const eventsResult = eventsRaw as IpcResult<WorkflowEvent[]>;
+      if (eventsResult.ok) setWorkflowEvents(eventsResult.data || []);
+      const jobsResult = jobsRaw as IpcResult<StageRenderJobView[]>;
+      // 仅接受属于当前项目的工作流关联任务，防止迟到响应串项目。
+      if (jobsResult.ok) setStageRenderJobs((jobsResult.data || []).filter((view) => view.job.project_id === projectId));
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [selectedRunId, projectId, workflowRuns]);
@@ -292,6 +305,7 @@ export function WorkflowPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-medium text-slate-200">{selectedRun.title}</span><div className="flex flex-wrap items-center gap-2"><span className="text-slate-400">{selectedRun.status} · {new Date(selectedRun.createdAt).toLocaleString()}</span>{["queued","paused"].includes(selectedRun.status) && selectedRun.stages.some((stage) => stage.status === "pending" || stage.status === "ready") && !selectedRun.stages.some((stage) => stage.status === "blocked" || stage.status === "failed") && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id)}>继续调度</Button>}</div></div>
             {selectedRun.stages.map((stage) => {
               const stageEvents = workflowEvents.filter((event) => event.stageId === stage.id);
+              const linkedJobs = stageRenderJobs.filter((view) => view.link.stageKey === stage.id);
               return <div key={stage.id} className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex flex-wrap items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" || stage.status === "blocked" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "blocked" && stage.error === "该阶段需要用户明确批准后才能执行" && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id,stage.id)}>批准并执行</Button>}{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}{["completed","failed","blocked","skipped"].includes(stage.status) && <Button size="sm" variant="ghost" disabled={workflowActionBusy || selectedRun.stages.some((item) => item.status === "running")} onClick={() => void invalidateWorkflowStage(selectedRun.id,stage.id)}>失效此阶段及下游</Button>}</div></div>
               <div className="mt-1 text-[10px] text-slate-400">阶段任务 ID：{selectedRun.id.slice(0,8)}/{stage.id} · 第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}</div>
@@ -304,6 +318,18 @@ export function WorkflowPage() {
                   <div className="font-medium">{artifact.key} · {artifact.mediaType}</div>
                   <div className="mt-0.5 break-all text-slate-500">{artifact.uri}</div>
                   {artifact.sha256 && <div className="mt-0.5 break-all text-slate-500">SHA-256：{artifact.sha256}</div>}
+                </div>)}
+              </div>}
+              {linkedJobs.length > 0 && <div className="mt-2 space-y-1.5">
+                <div className="text-[10px] font-medium text-slate-400">关联渲染任务（{linkedJobs.length}）</div>
+                {linkedJobs.map((view) => <div key={view.link.id} className="rounded bg-slate-800/80 px-2.5 py-2 text-[10px] text-slate-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">渲染任务 {view.job.id.slice(0, 8)} · {view.job.status}</span>
+                    <Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/tasks?task=${view.job.id}`)}>查看任务</Button>
+                  </div>
+                  <div className="mt-0.5 text-slate-500">阶段 {view.link.stageKey}{view.link.idempotencyKey ? ` · 幂等键 ${view.link.idempotencyKey}` : ""} · 关联于 {new Date(view.link.linkedAt).toLocaleString()}</div>
+                  <div className="mt-0.5 text-slate-500">{view.job.progress_stage}{view.job.progress_percent !== null ? ` · ${view.job.progress_percent}%` : ""} · 更新于 {new Date(view.job.updated_at).toLocaleString()}</div>
+                  {view.job.error_message && <div className="mt-0.5 break-all text-rose-300">{view.job.error_message}</div>}
                 </div>)}
               </div>}
               <div className="mt-2 rounded-md border border-slate-700/70 bg-slate-900/50 p-2">

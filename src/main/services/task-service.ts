@@ -1,6 +1,7 @@
 import { getDatabase } from "../database/connection";
 import { randomUUID } from "node:crypto";
 import { estimateRenderResources, type RenderResourceEstimate } from "./resource-estimate";
+import { getWorkflowLinkForRenderJob, type WorkflowProvenance } from "./workflow-render-link";
 
 export interface TaskEventInput {
   taskId: string;
@@ -138,6 +139,8 @@ export interface TaskDetail {
     created_at: string;
   }>;
   events: ReturnType<typeof getTaskEvents>;
+  /** 来源工作流运行/阶段（无关联的历史任务为 null）。 */
+  workflowLink: WorkflowProvenance | null;
 }
 
 function estimateTaskResources(task: TaskListRow): RenderResourceEstimate | null {
@@ -267,6 +270,7 @@ export function getTaskDetail(taskId: string): TaskDetail | null {
     resources: estimateTaskResources(task),
     approvals,
     events: getTaskEvents(taskId),
+    workflowLink: getWorkflowLinkForRenderJob(task.project_id, taskId),
   };
 }
 

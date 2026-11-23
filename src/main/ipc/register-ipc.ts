@@ -27,6 +27,7 @@ import { replyToAgent } from "../ai/agent-service";
 import * as workflowService from "../workflows/workflow-service";
 import { dispatchWorkflowRun } from "../workflows/executor-registry";
 import * as workflowMaintenance from "../workflows/maintenance";
+import { listWorkflowRenderJobs } from "../services/workflow-render-link";
 import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
 import * as agentRuntime from "../ai/agent-runtime";
 import type { ProviderConfig } from "../ai/provider-adapter";
@@ -36,7 +37,7 @@ import { getWhisperStatus } from "../media/whisper";
 import {
   createProjectSchema, renameProjectSchema, relinkProjectRootSchema, projectIdSchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
-  taskListSchema, taskDetailSchema,
+  taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema,
 } from "../../shared/schemas/ipc";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -664,6 +665,15 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:workflows:stageRenderJobs", (_event, raw: unknown) => {
+    try {
+      const input = validate(workflowStageRenderJobsSchema, raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
+      return ok(listWorkflowRenderJobs(input));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:workflows:retryStage", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64) }), raw);
@@ -932,6 +942,11 @@ function registerIpcHandlersGuarded(): void {
         batchId: z.string().uuid(),
         variantId: z.string().uuid(),
         outputDir: z.string().max(1000).optional(),
+        workflow: z.object({
+          runId: z.string().uuid(),
+          stageId: z.string().min(1).max(64),
+          idempotencyKey: z.string().min(1).max(128).optional(),
+        }).optional(),
       }), raw);
       return ok(renderService.startVariantRender(input));
     } catch (err) { return fail(err); }

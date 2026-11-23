@@ -75,6 +75,16 @@ interface TaskDetail {
     created_at: string;
   }>;
   events: TaskEvent[];
+  workflowLink: {
+    linkId: string;
+    workflowRunId: string;
+    workflowStageId: string;
+    stageKey: string;
+    idempotencyKey: string | null;
+    linkedAt: string;
+    run: { id: string; projectId: string; title: string; status: string; workflowId: string; workflowVersion: string };
+    stage: { rowId: string; stageKey: string; title: string; status: string; attempt: number };
+  } | null;
 }
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
@@ -409,6 +419,7 @@ export function TasksPage() {
                     {current.variant_id && <div><span style={{color:"var(--color-text-dim)"}}>方案 ID</span><div className="mt-0.5 break-all">{current.variant_id}</div></div>}
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {detail?.workflowLink ? <button className="mui-btn !py-1 !text-[11px]" onClick={() => navigate(`/project/${projectId}/workflow?workflowRunId=${detail.workflowLink!.workflowRunId}`)}><FolderOpen size={12}/>来源工作流：{detail.workflowLink.run.title || detail.workflowLink.workflowRunId.slice(0,8)} / 阶段 {detail.workflowLink.stageKey}</button> : <span className="text-[10px]" style={{color:"var(--color-text-dim)"}}>历史任务（无工作流阶段关联）</span>}
                     {(current.variant_id || current.batch_id) && <button className="mui-btn !py-1 !text-[11px]" onClick={() => navigate(`/project/${projectId}/composition`)}><FolderOpen size={12}/>查看组合编排来源</button>}
                     {current.status === "completed" && current.output_path && <button className="mui-btn !py-1 !text-[11px]" onClick={() => window.muxi.shell.showItemInFolder(current.output_path)}><FolderOpen size={12}/>定位产物文件</button>}
                   </div>

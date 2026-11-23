@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, CheckCircle2, Clock, Download, Film, FolderOpen, History,
@@ -428,6 +428,7 @@ export function ExportPage() {
         )}
       </Panel>
     </div>
+    </WorkflowStageFrame>
   );
 }
 
@@ -441,6 +442,5 @@ function SummaryRow({ ok, label, value, action }: { ok: boolean; label: string; 
       <span className="ml-auto text-right truncate max-w-[46%]" style={{ color: ok ? "var(--color-text)" : "var(--color-warning)" }}>{value}</span>
       {action}
     </div>
-    </WorkflowStageFrame>
   );
 }

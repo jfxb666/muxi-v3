@@ -201,11 +201,11 @@ export function AppShell() {
       try {
         const result = (await window.muxi.tasks.list({ projectId, filter: "active", limit: 500 })) as {
           ok: boolean;
-          data?: Array<{ status: string }>;
+          data?: Array<{ status: string; project_id?: string }>;
         };
         if (cancelled) return;
         if (result.ok) {
-          const scopedTasks = (result.data || []).filter((task: { project_id?: string }) => !task.project_id || task.project_id === projectId);
+          const scopedTasks = (result.data || []).filter((task) => !task.project_id || task.project_id === projectId);
           setRunningTasks({ count: countRunningTasks(scopedTasks), stale: false });
         } else {
           setRunningTasks((current) => ({ count: current.count, stale: true }));

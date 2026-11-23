@@ -543,6 +543,33 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         ON analysis_runs(workflow_run_id, asset_id, workflow_source_fingerprint, workflow_config_hash, status);
     `,
   },
+
+  {
+    version: 16,
+    name: "workflow-render-job-links",
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_render_jobs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        workflow_run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        workflow_stage_id TEXT NOT NULL REFERENCES workflow_stages(id) ON DELETE CASCADE,
+        stage_key TEXT NOT NULL,
+        render_job_id TEXT NOT NULL UNIQUE REFERENCES render_jobs(id) ON DELETE CASCADE,
+        idempotency_key TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_render_jobs_stage
+        ON workflow_render_jobs(workflow_run_id, workflow_stage_id);
+      CREATE INDEX IF NOT EXISTS idx_workflow_render_jobs_project
+        ON workflow_render_jobs(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_workflow_render_jobs_job
+        ON workflow_render_jobs(render_job_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_render_jobs_idempotency
+        ON workflow_render_jobs(workflow_run_id, workflow_stage_id, idempotency_key)
+        WHERE idempotency_key IS NOT NULL;
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
