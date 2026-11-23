@@ -171,12 +171,10 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
           inferredCount: candidates.filter((candidate) => candidate.evidence_status !== "verified").length,
           sceneCount: scenes.length,
           transcriptCount: transcripts.length,
-          rejectedCount: 0,
           warning: sceneWarning,
           inputTokens: cached.input_tokens ?? undefined,
           outputTokens: cached.output_tokens ?? undefined,
           estimatedCostUsd: cached.estimated_cost_usd ?? undefined,
-          usageEstimated: false,
         };
       }
     }
