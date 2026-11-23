@@ -13,6 +13,7 @@ import { ExportPage } from "./pages/ExportPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { TasksPage } from "./pages/TasksPage";
 import { HelpCenterPage } from "./pages/HelpCenterPage";
+import { AgentPage } from "./pages/AgentPage";
 
 export function App() {
   return (
@@ -20,6 +21,7 @@ export function App() {
       <Route element={<AppShell />}>
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/project/:projectId/assets" element={<AssetsPage />} />
+        <Route path="/project/:projectId/agent" element={<AgentPage />} />
         <Route path="/project/:projectId/clips" element={<ClipsPage />} />
         <Route path="/project/:projectId/renders" element={<RendersPage />} />
         <Route path="/project/:projectId/tasks" element={<TasksPage />} />
