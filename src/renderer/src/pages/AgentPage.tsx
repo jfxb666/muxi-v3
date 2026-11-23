@@ -289,7 +289,7 @@ export function AgentPage() {
             style={{ borderColor: "rgba(105,217,255,0.22)", background: "rgba(105,217,255,0.06)" }}>
             <ShieldCheck size={15} className="mt-0.5 flex-shrink-0" style={{ color: "var(--color-cyan)" }} />
             <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
-              智能对话会调用已配置的模型服务，可能产生 API 费用；发送内容仅包括你输入的文字、最近几轮对话和项目汇总统计，不包含本机目录路径、视频、音频或缩略图。素材云端分析仍需先预览发送范围和预计费用，再由你明确确认。
+              普通问答会调用已配置的模型服务，可能产生 API 费用；明确的本地扫描、场景切分或转写指令由主进程本地判断，不发送到聊天模型。普通问答只发送当前用户文字、最近几轮用户文字和项目安全统计，不包含本机路径、素材文件名、视频、音频、缩略图或对白。素材云端分析仍需先预览发送范围和预计费用，再由你明确确认。
             </p>
           </div>
 
