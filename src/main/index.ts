@@ -8,6 +8,7 @@ import { recoverInterruptedJobs } from "./services/recovery-service";
 import { recoverInterruptedScans } from "./services/scan-service";
 import { recoverInterruptedAnalysisRuns } from "./ai/analysis-service";
 import { recoverInterruptedWorkflowRuns } from "./workflows/workflow-service";
+import { recoverInterruptedAgentRuns } from "./ai/agent-run-store";
 import { log } from "./services/logger";
 import { scheduleAutoUpdateCheck } from "./services/update-service";
 
@@ -76,11 +77,15 @@ app.whenReady().then(() => {
   const interruptedScans = recoverInterruptedScans();
   const interruptedAnalyses = recoverInterruptedAnalysisRuns();
   const interruptedWorkflows = recoverInterruptedWorkflowRuns();
+  const interruptedAgentRuns = recoverInterruptedAgentRuns();
   if (recovery.markedFailed > 0 || recovery.orphanPartials > 0 || recovery.preservedOutputs > 0) {
     log.info(`重启恢复完成: failed=${recovery.markedFailed} orphans=${recovery.orphanPartials} preserved=${recovery.preservedOutputs}`);
   }
   if (interruptedScans > 0) {
     log.info(`扫描任务重启恢复: ${interruptedScans} 个中断扫描标记为可重试`);
+  }
+  if (interruptedAgentRuns > 0) {
+    log.info(`Agent 任务重启恢复: ${interruptedAgentRuns} 个中断任务已保留历史并标记失败`);
   }
   if (interruptedWorkflows > 0) {
     log.info(`工作流重启恢复: ${interruptedWorkflows} 个中断工作流已暂停并保留阶段产物`);
