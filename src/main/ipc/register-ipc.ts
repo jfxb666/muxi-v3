@@ -654,6 +654,13 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:workflows:previewInvalidateStage", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64) }), raw);
+      return ok(workflowMaintenance.previewWorkflowStageInvalidation(input));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:workflows:invalidateStage", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64), reason: z.string().trim().min(1).max(1000) }), raw);

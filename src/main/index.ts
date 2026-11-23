@@ -24,6 +24,10 @@ if (userDataOverride) {
   app.setPath("userData", path.resolve(userDataOverride));
 }
 
+// Artifact locking is process-local, so one main process must own this userData.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+
+if (hasSingleInstanceLock) {
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "muxi-media",
@@ -31,8 +35,21 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+let mainWindow: BrowserWindow | null = null;
+let pendingSecondInstanceFocus = false;
+
+function focusMainWindow(): void {
+  if (!mainWindow) {
+    pendingSecondInstanceFocus = true;
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+  pendingSecondInstanceFocus = false;
+}
+
 function createMainWindow(): void {
-  const mainWindow = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1120,
@@ -47,20 +64,24 @@ function createMainWindow(): void {
     },
   });
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow = window;
+  window.on("closed", () => { mainWindow = null; });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const guardNavigation = (event: Electron.Event, url: string): void => {
     if (!isTrustedRendererUrl(url)) event.preventDefault();
   };
-  mainWindow.webContents.on("will-navigate", guardNavigation);
-  mainWindow.webContents.on("will-redirect", guardNavigation);
+  window.webContents.on("will-navigate", guardNavigation);
+  window.webContents.on("will-redirect", guardNavigation);
 
   if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-    mainWindow.webContents.openDevTools({ mode: "detach" });
+    window.loadURL(process.env.VITE_DEV_SERVER_URL);
+    window.webContents.openDevTools({ mode: "detach" });
   } else {
-    mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+    window.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
 }
+
+app.on("second-instance", focusMainWindow);
 
 process.on("uncaughtException", (err) => {
   log.error(`未捕获异常: ${err.message}`);
@@ -97,6 +118,7 @@ app.whenReady().then(async () => {
     log.info(`识别任务重启恢复: ${interruptedAnalyses} 个中断识别标记为可重试`);
   }
   createMainWindow();
+  if (pendingSecondInstanceFocus) focusMainWindow();
   scheduleAutoUpdateCheck();
 
   app.on("activate", () => {
@@ -116,4 +138,4 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   closeDatabase();
 });
-
+}

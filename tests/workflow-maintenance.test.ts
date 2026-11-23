@@ -21,7 +21,8 @@ import {
   executeWorkflowArtifactGc,
   getWorkflowMaintenanceSummary,
   invalidateWorkflowStageAndDependents,
-  previewWorkflowArtifactGc
+  previewWorkflowArtifactGc,
+  previewWorkflowStageInvalidation
 } from "../src/main/workflows/maintenance";
 import { artifactCacheKey, artifactObjectsRoot, seedArtifact, seedProject, seedRun } from "./helpers/workflow-fixture";
 
@@ -99,6 +100,17 @@ function setStageStatus(runId: string, stageId: string, status: string) {
 }
 
 describe("workflow stage invalidation (real sqlite)", () => {
+  it("returns the authoritative downstream closure from persisted definitions", () => {
+    const { runId } = seedCompletedRun();
+    expect(previewWorkflowStageInvalidation({ runId, stageId: "story" })).toEqual(["story", "draft"]);
+  });
+
+  it("refuses to preview a run while any stage is running", () => {
+    const { runId } = seedCompletedRun({ status: "paused" });
+    setStageStatus(runId, "draft", "running");
+    expect(() => previewWorkflowStageInvalidation({ runId, stageId: "story" })).toThrow(/仍有阶段在执行/);
+  });
+
   it("resets the stage and its transitive dependants, keeps attempts and clears artifacts and validation", () => {
     const { runId } = seedCompletedRun({ attempt: 3 });
 
@@ -226,6 +238,36 @@ describe("workflow artifact garbage collection (real fs + sqlite)", () => {
     expect(replay.status).toBe("expired-preview");
     expect(replay.removed).toBe(0);
     await expect(fs.stat(second)).resolves.toBeTruthy();
+  });
+
+  it("rejects an expired preview token without deleting any object", async () => {
+    const file = await writeObject(orphanA, "expired-object");
+    const preview = await previewWorkflowArtifactGc();
+    const baseNow = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(baseNow + 120_001);
+    try {
+      const result = await executeWorkflowArtifactGc({ token: preview.token });
+      expect(result.status).toBe("expired-preview");
+      expect(result.removed).toBe(0);
+      await expect(fs.stat(file)).resolves.toBeTruthy();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("reports non-ENOENT unlink failures as a partial cleanup", async () => {
+    const file = await writeObject(orphanA, "cannot-delete");
+    const preview = await previewWorkflowArtifactGc();
+    const unlink = vi.spyOn(fs, "unlink").mockRejectedValueOnce(Object.assign(new Error("access denied"), { code: "EACCES" }));
+    try {
+      const result = await executeWorkflowArtifactGc({ token: preview.token });
+      expect(result.status).toBe("partial");
+      expect(result.removed).toBe(0);
+      expect(result.failed).toBe(1);
+      await expect(fs.stat(file)).resolves.toBeTruthy();
+    } finally {
+      unlink.mockRestore();
+    }
   });
 
   it("aborts with a fresh preview when the candidate set changed after the preview", async () => {

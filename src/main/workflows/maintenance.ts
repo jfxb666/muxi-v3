@@ -26,10 +26,11 @@ export interface WorkflowArtifactGcPreview {
 }
 
 export interface WorkflowArtifactGcResult {
-  status: "deleted" | "stale-preview" | "expired-preview";
+  status: "deleted" | "partial" | "stale-preview" | "expired-preview";
   scanned: number;
   orphaned: number;
   removed: number;
+  failed: number;
   bytes: number;
   reclaimedBytes: number;
   preview: WorkflowArtifactGcPreview | null;
@@ -56,6 +57,20 @@ export function collectInvalidatedStageIds(stages: Array<{ id: string; dependsOn
     }
   }
   return stages.filter(stage => invalid.has(stage.id)).map(stage => stage.id);
+}
+
+/** Returns the authoritative downstream invalidation set from persisted stage definitions. */
+export function previewWorkflowStageInvalidation(input: { runId: string; stageId: string }): string[] {
+  const db = getDatabase();
+  return inImmediateTransaction(db, () => {
+    const run = db.prepare("SELECT status FROM workflow_runs WHERE id=?").get(input.runId) as { status: string } | undefined;
+    if (!run) throw new Error("工作流不存在");
+    if (run.status === "running") throw new Error("当前工作流仍在执行，必须先停止执行器再预览失效范围");
+    const rows = db.prepare("SELECT stage_id, status, definition_json FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(input.runId) as StageRow[];
+    if (rows.some(row => row.status === "running")) throw new Error("当前工作流仍有阶段在执行，不能预览失效范围");
+    const stages = rows.map(row => ({ id: row.stage_id, dependsOn: (JSON.parse(row.definition_json) as DefinitionStage).dependsOn }));
+    return collectInvalidatedStageIds(stages, input.stageId);
+  });
 }
 
 function appendMaintenanceEvent(runId: string, type: string, stageId: string | null, message: string, payload: unknown): void {
@@ -179,14 +194,14 @@ export async function executeWorkflowArtifactGc(input: { token: string }): Promi
     const grant = previewGrants.get(input.token);
     previewGrants.delete(input.token);
     const scan = await scanUnreferencedWorkflowArtifacts();
-    const base = { scanned: scan.scanned, orphaned: scan.candidates.length, bytes: scan.bytes, removed: 0, reclaimedBytes: 0 };
+    const base = { scanned: scan.scanned, orphaned: scan.candidates.length, bytes: scan.bytes, removed: 0, failed: 0, reclaimedBytes: 0 };
     if (!grant || Date.now() > grant.expiresAt) return { ...base, status: "expired-preview" as const, preview: mintGcPreview(scan) };
     if (digestCandidates(scan.candidates) !== grant.digest || scan.candidates.length !== grant.orphaned || scan.bytes !== grant.bytes) {
       return { ...base, status: "stale-preview" as const, preview: mintGcPreview(scan) };
     }
     const db = getDatabase();
     const objectsRoot = path.join(artifactRoot(), "objects");
-    let removed = 0, reclaimedBytes = 0;
+    let removed = 0, failed = 0, reclaimedBytes = 0;
     const touchedPrefixes = new Set<string>();
     for (const candidate of scan.candidates) {
       // Re-check immediately before unlink so a newly-created reference is never destroyed.
@@ -197,11 +212,14 @@ export async function executeWorkflowArtifactGc(input: { token: string }): Promi
         removed++;
         reclaimedBytes += candidate.sizeBytes;
         touchedPrefixes.add(candidate.sha256.slice(0, 2));
-      } catch {
-        /* the object vanished between scan and unlink; nothing to reclaim */
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // A concurrently absent file is harmless; permission and I/O failures
+        // must be visible instead of being reported as a fully successful GC.
+        if (code !== "ENOENT") failed++;
       }
     }
     for (const prefix of touchedPrefixes) await fs.rmdir(path.join(objectsRoot, prefix)).catch(() => undefined);
-    return { ...base, removed, reclaimedBytes, status: "deleted" as const, preview: mintGcPreview(await scanUnreferencedWorkflowArtifacts()) };
+    return { ...base, removed, failed, reclaimedBytes, status: failed > 0 ? "partial" as const : "deleted" as const, preview: mintGcPreview(await scanUnreferencedWorkflowArtifacts()) };
   });
 }

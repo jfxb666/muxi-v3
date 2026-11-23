@@ -98,6 +98,7 @@ const api = {
     get: (input: { runId: string }) => invoke("muxi:workflows:get", input),
     events: (input: { runId: string; afterSequence?: number }) => invoke("muxi:workflows:events", input),
     retryStage: (input: { runId: string; stageId: string }) => invoke("muxi:workflows:retryStage", input),
+    previewInvalidateStage: (input: { runId: string; stageId: string }) => invoke("muxi:workflows:previewInvalidateStage", input),
     invalidateStage: (input: { runId: string; stageId: string; reason: string }) => invoke("muxi:workflows:invalidateStage", input),
     maintenanceSummary: (input: { projectId: string }) => invoke("muxi:workflows:maintenanceSummary", input),
     artifactGcPreview: () => invoke("muxi:workflows:artifactGcPreview"),
