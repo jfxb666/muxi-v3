@@ -553,7 +553,19 @@ function registerIpcHandlersGuarded(): void {
           content: z.string().max(1200),
         })).max(8).optional(),
       }), raw);
-      return ok(await replyToAgent(input));
+      const reply = await replyToAgent(input);
+      let run: agentRuntime.AgentRunSnapshot | null = null;
+      let runStartError: string | undefined;
+      try {
+        if (reply.suggestedAction === "scan_assets") {
+          run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "scan_project", approved: true });
+        } else if (reply.suggestedAction === "prepare_local_evidence") {
+          run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "prepare_local_evidence", approved: true });
+        }
+      } catch (error) {
+        runStartError = error instanceof Error ? error.message : "Agent 本地任务启动失败";
+      }
+      return ok({ ...reply, run, runStartError });
     } catch (err) { return fail(err); }
   });
 
