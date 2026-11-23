@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getProjectById } from "../services/project-service";
 import { listAssets } from "../services/asset-service";
-import { startProjectScan, getScanRun, cancelProjectScan } from "../services/scan-service";
+import { startProjectScan, getScanRun, latestScanRun, cancelProjectScan } from "../services/scan-service";
 import { ensureSceneEvidence } from "../services/evidence-service";
 import { ensureTranscriptEvidence } from "../services/transcription-service";
 import { getWhisperStatus } from "../media/whisper";
@@ -31,6 +31,7 @@ export interface AgentRunSnapshot {
 interface ActiveRun extends AgentRunSnapshot {
   cancelRequested: boolean;
   scanId?: string;
+  abortController: AbortController;
 }
 
 const runs = new Map<string, ActiveRun>();
@@ -38,6 +39,8 @@ const MAX_RUNS = 30;
 const MAX_EVIDENCE_ASSETS = 500;
 
 function addEvent(run: ActiveRun, type: AgentRunEvent["type"], message: string, progress?: number): void {
+  const lastEvent = run.events[run.events.length - 1];
+  if (lastEvent && lastEvent.type === type && lastEvent.message === message && lastEvent.progress === progress) return;
   run.events.push({ id: randomUUID(), at: new Date().toISOString(), type, message, progress });
   if (run.events.length > 200) run.events.splice(0, run.events.length - 200);
   run.updatedAt = new Date().toISOString();
@@ -46,7 +49,7 @@ function addEvent(run: ActiveRun, type: AgentRunEvent["type"], message: string, 
 }
 
 function snapshot(run: ActiveRun): AgentRunSnapshot {
-  const { cancelRequested: _cancelRequested, scanId: _scanId, ...safe } = run;
+  const { cancelRequested: _cancelRequested, scanId: _scanId, abortController: _abortController, ...safe } = run;
   return { ...safe, events: [...safe.events] };
 }
 
@@ -96,6 +99,7 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
     updatedAt: new Date().toISOString(),
     events: [],
     cancelRequested: false,
+    abortController: new AbortController(),
   };
   runs.set(run.id, run);
   addEvent(run, "info", "任务已通过用户确认，准备执行");
@@ -114,6 +118,7 @@ export function cancelAgentRun(runId: string): AgentRunSnapshot {
   if (!run) throw new Error("Agent 任务不存在或已过期");
   if (["completed", "completed_with_errors", "cancelled", "failed"].includes(run.status)) return snapshot(run);
   run.cancelRequested = true;
+  run.abortController.abort();
   if (run.scanId) {
     try { cancelProjectScan(run.scanId); } catch { /* scan may already have finished */ }
   }
@@ -132,6 +137,10 @@ async function executeRun(run: ActiveRun): Promise<void> {
 
   if (run.tool === "scan_project") {
     addEvent(run, "progress", "正在启动项目增量扫描", 5);
+    const existingScan = latestScanRun(run.projectId);
+    if (existingScan && ["queued", "running"].includes(existingScan.status)) {
+      throw new Error("当前项目已有其他扫描任务正在执行；为避免接管或误取消该任务，请先在任务中心处理它");
+    }
     const scan = startProjectScan({ projectId: run.projectId, mode: "incremental" });
     run.scanId = scan.id;
     if (run.cancelRequested) {
@@ -190,22 +199,27 @@ async function executeRun(run: ActiveRun): Promise<void> {
     const progress = Math.round(index / assets.length * 95);
     addEvent(run, "progress", `正在本地处理第 ${index + 1} / ${assets.length} 个视频`, progress);
     try {
-      const scene = await ensureSceneEvidence(asset.id);
-      if (scene.warning) failed += 1;
-      else sceneDone += 1;
+      const scene = await ensureSceneEvidence(asset.id, { signal: run.abortController.signal });
+      if (scene.sceneCount > 0) sceneDone += 1;
+      else failed += 1;
+      if (scene.warning) skipped += 1;
     } catch {
+      if (run.cancelRequested) break;
       failed += 1;
     }
     if (run.cancelRequested) continue;
     if (asrReady && asset.has_audio) {
       try {
-        const transcript = await ensureTranscriptEvidence(asset.id);
+        const transcript = await ensureTranscriptEvidence(asset.id, { signal: run.abortController.signal });
         if (transcript.warning) skipped += 1;
         else transcriptDone += 1;
       } catch {
+        if (run.cancelRequested) break;
         failed += 1;
       }
-    } else if (!asrReady) {
+    } else if (!asrReady && asset.has_audio) {
+      skipped += 1;
+    } else if (!asset.has_audio) {
       skipped += 1;
     }
   }
