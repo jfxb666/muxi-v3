@@ -25,6 +25,7 @@ export interface AgentRunSnapshot {
   currentStep: string;
   createdAt: string;
   updatedAt: string;
+  linkedScanId?: string;
   result?: Record<string, number>;
   error?: string;
   events: AgentRunEvent[];
@@ -152,6 +153,7 @@ async function executeRun(run: ActiveRun): Promise<void> {
     }
     const scan = startProjectScan({ projectId: run.projectId, mode: "incremental" });
     run.scanId = scan.id;
+    run.linkedScanId = scan.id;
     setAgentRunScanId(run.id, scan.id);
     if (run.cancelRequested) {
       try { cancelProjectScan(scan.id); } catch { /* scan may have finished */ }
