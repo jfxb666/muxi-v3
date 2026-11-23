@@ -14,6 +14,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const GC_RETENTION_MS = 24 * 60 * 60 * 1000;
 const GC_PREVIEW_TTL_MS = 2 * 60 * 1000;
 const GC_PREVIEW_TOKEN_LIMIT = 32;
+const INVALIDATION_PREVIEW_TTL_MS = 2 * 60 * 1000;
 
 export interface WorkflowArtifactGcPreview {
   scanned: number;
@@ -39,9 +40,12 @@ export interface WorkflowArtifactGcResult {
 type GcCandidate = { sha256: string; sizeBytes: number };
 type GcScan = { scanned: number; candidates: GcCandidate[]; bytes: number };
 type PreviewGrant = { digest: string; orphaned: number; bytes: number; expiresAt: number };
+type InvalidationGrant = { runId: string; stageId: string; definitionDigest: string; affectedStageIds: string[]; expiresAt: number };
+export interface WorkflowStageInvalidationPreview { affectedStageIds: string[]; token: string; expiresAt: string; }
 
 /** Short-lived, single-use grants issued by the main process only. */
 const previewGrants = new Map<string, PreviewGrant>();
+const invalidationPreviewGrants = new Map<string, InvalidationGrant>();
 
 export function collectInvalidatedStageIds(stages: Array<{ id: string; dependsOn?: string[] }>, stageId: string): string[] {
   if (!stages.some(stage => stage.id === stageId)) throw new Error("阶段不存在");
@@ -59,8 +63,8 @@ export function collectInvalidatedStageIds(stages: Array<{ id: string; dependsOn
   return stages.filter(stage => invalid.has(stage.id)).map(stage => stage.id);
 }
 
-/** Returns the authoritative downstream invalidation set from persisted stage definitions. */
-export function previewWorkflowStageInvalidation(input: { runId: string; stageId: string }): string[] {
+/** Issues a short-lived, single-use preview grant bound to persisted stage definitions. */
+export function previewWorkflowStageInvalidation(input: { runId: string; stageId: string }): WorkflowStageInvalidationPreview {
   const db = getDatabase();
   return inImmediateTransaction(db, () => {
     const run = db.prepare("SELECT status FROM workflow_runs WHERE id=?").get(input.runId) as { status: string } | undefined;
@@ -68,8 +72,17 @@ export function previewWorkflowStageInvalidation(input: { runId: string; stageId
     if (run.status === "running") throw new Error("当前工作流仍在执行，必须先停止执行器再预览失效范围");
     const rows = db.prepare("SELECT stage_id, status, definition_json FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(input.runId) as StageRow[];
     if (rows.some(row => row.status === "running")) throw new Error("当前工作流仍有阶段在执行，不能预览失效范围");
-    const stages = rows.map(row => ({ id: row.stage_id, dependsOn: (JSON.parse(row.definition_json) as DefinitionStage).dependsOn }));
-    return collectInvalidatedStageIds(stages, input.stageId);
+    const affectedStageIds = collectInvalidatedStageIds(rows.map(row => ({ id: row.stage_id, dependsOn: (JSON.parse(row.definition_json) as DefinitionStage).dependsOn })), input.stageId);
+    const token = randomUUID();
+    const expiresAt = Date.now() + INVALIDATION_PREVIEW_TTL_MS;
+    const definitionDigest = createHash("sha256").update(rows.map(row => `${row.stage_id}:${row.definition_json}`).join("\n")).digest("hex");
+    invalidationPreviewGrants.set(token, { runId: input.runId, stageId: input.stageId, definitionDigest, affectedStageIds, expiresAt });
+    while (invalidationPreviewGrants.size > GC_PREVIEW_TOKEN_LIMIT) {
+      const oldest = invalidationPreviewGrants.keys().next();
+      if (oldest.done) break;
+      invalidationPreviewGrants.delete(oldest.value);
+    }
+    return { affectedStageIds, token, expiresAt: new Date(expiresAt).toISOString() };
   });
 }
 
@@ -86,8 +99,12 @@ function appendMaintenanceEvent(runId: string, type: string, stageId: string | n
  * BEGIN IMMEDIATE transaction, so a failure leaves the run untouched.
  * Artifact rows are detached; content-addressed files are left for the GC.
  */
-export function invalidateWorkflowStageAndDependents(input: { runId: string; stageId: string; reason: string }): string[] {
+export function invalidateWorkflowStageAndDependents(input: { runId: string; stageId: string; reason: string; previewToken: string }): string[] {
   if (!input.reason.trim() || input.reason.length > 1000) throw new Error("失效原因必须为 1-1000 个字符");
+  if (typeof input.previewToken !== "string" || !input.previewToken.trim()) throw new Error("阶段失效预览令牌无效，请重新预览");
+  const grant = invalidationPreviewGrants.get(input.previewToken);
+  invalidationPreviewGrants.delete(input.previewToken);
+  if (!grant || Date.now() > grant.expiresAt || grant.runId !== input.runId || grant.stageId !== input.stageId) throw new Error("阶段失效预览已过期或无效，请重新确认");
   const db = getDatabase();
   return inImmediateTransaction(db, () => {
     const run = db.prepare("SELECT status FROM workflow_runs WHERE id=?").get(input.runId) as { status: string } | undefined;
@@ -95,8 +112,11 @@ export function invalidateWorkflowStageAndDependents(input: { runId: string; sta
     if (run.status === "running") throw new Error("当前工作流仍在执行，必须先停止执行器再失效");
     const rows = db.prepare("SELECT stage_id, status, definition_json FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(input.runId) as StageRow[];
     const stages = rows.map(row => ({ row, definition: JSON.parse(row.definition_json) as DefinitionStage }));
+    const definitionDigest = createHash("sha256").update(rows.map(row => `${row.stage_id}:${row.definition_json}`).join("\n")).digest("hex");
+    if (definitionDigest !== grant.definitionDigest) throw new Error("阶段依赖定义已变化，失效范围已过期，请重新预览并确认");
     if (!stages.some(item => item.row.stage_id === input.stageId)) throw new Error("阶段不存在");
     const invalidatedIds = new Set(collectInvalidatedStageIds(stages.map(item => ({ id: item.row.stage_id, dependsOn: item.definition.dependsOn })), input.stageId));
+    if (JSON.stringify([...invalidatedIds]) !== JSON.stringify(grant.affectedStageIds)) throw new Error("阶段失效范围已变化，请重新预览并确认");
     const affected = stages.filter(item => invalidatedIds.has(item.row.stage_id));
     if (stages.some(item => item.row.status === "running")) throw new Error("当前工作流仍有阶段在执行，必须先停止执行器再失效");
     const now = new Date().toISOString();
