@@ -19,7 +19,7 @@ function assertIdentity(input:ArtifactIdentity):void {
 }
 function assertCacheKey(input:ArtifactCacheKey):void {
  assertIdentity(input);
- if(!input.sourceFingerprint||input.sourceFingerprint.length>256)throw new Error("产物 sourceFingerprint 缺失或过长");
+ if(!SHA256.test(input.sourceFingerprint))throw new Error("sourceFingerprint 必须为 SHA-256");
  if(!SHA256.test(input.stageConfigHash))throw new Error("stageConfigHash 必须为 SHA-256");
  if(!input.producerVersion||input.producerVersion.length>120)throw new Error("producerVersion 缺失或过长");
 }
@@ -36,6 +36,34 @@ async function hashFile(filePath:string):Promise<{sha256:string;sizeBytes:number
  const hash=createHash("sha256");let sizeBytes=0;
  for await(const chunk of createReadStream(filePath)){const bytes=chunk as Buffer;hash.update(bytes);sizeBytes+=bytes.length;}
  return {sha256:hash.digest("hex"),sizeBytes};
+}
+function canonicalize(value:unknown,seen=new WeakSet<object>()):unknown {
+ if(value===null||typeof value==="string"||typeof value==="boolean")return value;
+ if(typeof value==="number"){if(!Number.isFinite(value))throw new Error("指纹数据不能包含非有限数字");return value;}
+ if(Array.isArray(value)){if(seen.has(value))throw new Error("指纹数据不能包含循环引用");seen.add(value);const result=value.map(item=>canonicalize(item,seen));seen.delete(value);return result;}
+ if(typeof value==="object"){const object=value as Record<string,unknown>;if(seen.has(object))throw new Error("指纹数据不能包含循环引用");seen.add(object);const result:Record<string,unknown>={};for(const key of Object.keys(object).sort()){if(object[key]===undefined)throw new Error("指纹数据不能包含 undefined");result[key]=canonicalize(object[key],seen);}seen.delete(object);return result;}
+ throw new Error("指纹数据只允许 JSON 类型");
+}
+export function computeWorkflowFingerprint(value:unknown):string {
+ return createHash("sha256").update(JSON.stringify(canonicalize(value))).digest("hex");
+}
+export function computeWorkflowStageConfigHash(input:{config:Record<string,unknown>;inputs:Array<{key:string;sha256:string}>;parameters?:Record<string,unknown>}):string {
+ const inputs=[...input.inputs].sort((a,b)=>a.key.localeCompare(b.key));
+ for(const item of inputs)if(!item.key||!SHA256.test(item.sha256))throw new Error("阶段输入产物指纹无效");
+ return computeWorkflowFingerprint({config:input.config,inputs,parameters:input.parameters??{}});
+}
+export function computeWorkflowSourceFingerprint(input:{sources:Array<{relativePath:string;sizeBytes:number;mtimeMs:number;sha256?:string}>;profileVersion?:string}):string {
+ const sources=[...input.sources].map(source=>({...source,relativePath:source.relativePath.replace(/\\/g,"/")})).sort((a,b)=>a.relativePath.localeCompare(b.relativePath));
+ for(const source of sources){if(!source.relativePath||path.isAbsolute(source.relativePath)||source.relativePath.split("/").includes("..")||!Number.isSafeInteger(source.sizeBytes)||source.sizeBytes<0||!Number.isFinite(source.mtimeMs)||(source.sha256&&!SHA256.test(source.sha256)))throw new Error("素材来源指纹数据无效");}
+ return computeWorkflowFingerprint({sources,profileVersion:input.profileVersion??"1"});
+}
+export async function cleanupWorkflowArtifactTemps():Promise<number>{
+ const root=artifactRoot();let removed=0;
+ async function visit(dir:string):Promise<void>{
+  let entries;try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{return;}
+  for(const entry of entries){const full=path.join(dir,entry.name);if(entry.isDirectory()){await visit(full);continue;}if(entry.isFile()&&entry.name.startsWith(".tmp-")){await fs.unlink(full).then(()=>{removed++;}).catch(()=>undefined);}}
+ }
+ await visit(root);return removed;
 }
 async function commitTempFile(input:ArtifactCacheKey & {mediaType:string;tempPath:string;root:string;metadata?:Record<string,unknown>}):Promise<WorkflowArtifactInput>{
  const {sha256,sizeBytes}=await hashFile(input.tempPath);
@@ -85,13 +113,13 @@ export async function importWorkflowArtifact(input:ArtifactCacheKey & {mediaType
   return await commitTempFile({...input,root,tempPath});
  }catch(error){await fs.unlink(tempPath).catch(()=>undefined);throw error;}
 }
-export async function verifyWorkflowArtifactReference(input:ArtifactIdentity & {uri:string;sha256:string}):Promise<boolean>{
+export async function verifyWorkflowArtifactReference(input:ArtifactIdentity & {uri:string;sha256:string;sizeBytes?:number}):Promise<boolean>{
  assertIdentity(input);
  if(!SHA256.test(input.sha256))return false;
  const parsed=parseArtifactUri(input.uri);
  if(!parsed||parsed.sha256!==input.sha256||parsed.identity.runId!==input.runId||parsed.identity.stageId!==input.stageId||parsed.identity.key!==input.key)return false;
  const filePath=artifactPath(artifactRoot(),input,input.sha256);
- try {const result=await hashFile(filePath);return result.sha256===input.sha256;}catch{return false;}
+ try {const result=await hashFile(filePath);return result.sha256===input.sha256&&(input.sizeBytes===undefined||result.sizeBytes===input.sizeBytes);}catch{return false;}
 }
 export async function findReusableWorkflowArtifact(input:ArtifactCacheKey & {mediaType?:string}):Promise<WorkflowArtifactInput|null>{
  assertCacheKey(input);
@@ -99,7 +127,7 @@ export async function findReusableWorkflowArtifact(input:ArtifactCacheKey & {med
   WHERE run_id=? AND stage_id=? AND artifact_key=? AND source_fingerprint=? AND stage_config_hash=? AND producer_version=?`)
   .get(input.runId,input.stageId,input.key,input.sourceFingerprint,input.stageConfigHash,input.producerVersion) as ArtifactRow|undefined;
  if(!row||!row.sha256||!row.uri|| (input.mediaType&&row.media_type!==input.mediaType))return null;
- const valid=await verifyWorkflowArtifactReference({runId:input.runId,stageId:input.stageId,key:input.key,uri:row.uri,sha256:row.sha256});
+ const valid=await verifyWorkflowArtifactReference({runId:input.runId,stageId:input.stageId,key:input.key,uri:row.uri,sha256:row.sha256,sizeBytes:row.size_bytes??undefined});
  if(!valid)return null;
  const now=new Date().toISOString();
  getDatabase().prepare("UPDATE workflow_artifacts SET verified_at=? WHERE id=?").run(now,row.id);
