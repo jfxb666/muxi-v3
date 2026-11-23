@@ -1,5 +1,5 @@
 import type { WorkflowRunSnapshot } from "./contracts";
-import { claimNextWorkflowStage, completeWorkflowStage, failWorkflowStage, getWorkflowRun, getWorkflowStageDefinition, waitForWorkflowStageExecutor } from "./workflow-service";
+import { claimNextWorkflowStage, completeWorkflowStage, failWorkflowStage, getWorkflowRun, getWorkflowStageDefinition, pauseWorkflowAwaitingDependencies, waitForWorkflowStageExecutor } from "./workflow-service";
 import { resolveWorkflowExecutor } from "./executor-registry-core";
 export { registerWorkflowExecutor, resolveWorkflowExecutor } from "./executor-registry-core";
 export type { WorkflowExecutorContext, WorkflowExecutorRegistration, WorkflowExecutorResult } from "./executor-registry-core";
@@ -61,7 +61,7 @@ export function dispatchWorkflowRun(input:{runId:string;approvedStageId?:string;
    if(!before)throw new Error("工作流不存在");
    if(["completed","completed_with_errors","failed","cancelled"].includes(before.status))return before;
    const next=nextDependencyReadyStage(before);
-   if(!next)return before;
+   if(!next)return pauseWorkflowAwaitingDependencies(input.runId);
    if(approval && approval!==next.id)throw new Error("审批阶段不是当前依赖就绪的下一阶段，请刷新工作流后重新确认");
    if(next.status==="blocked" && next.error!=="该阶段需要用户明确批准后才能执行")return before;
    try{
