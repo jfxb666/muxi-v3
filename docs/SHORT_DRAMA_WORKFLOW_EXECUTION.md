@@ -1,0 +1,59 @@
+# Short-drama workflow execution architecture
+
+## Runtime model
+
+The main process registers the short-drama executor set during startup. Workflow creation, failed-stage retry, and downstream invalidation invoke the dependency-aware dispatcher.
+
+- A dispatcher is serialized per workflow run in the current main process. A stage is claimed through the workflow service's immediate SQLite transaction and conditional status update.
+- The dispatcher selects only stages whose declared dependencies are completed or skipped. Independent branches remain eligible when a different branch is blocked.
+- Read-only stages may run without approval. Every stage with a non-read-only risk must declare explicit approval and must receive consent for that exact stage ID. Approval is not carried forward.
+- The executor is resolved before a stage is claimed. If a handler is not registered or its permission/risk declaration does not match, the stage remains pending, the run is paused, and a stage.executor_missing event is recorded. The attempt counter is not incremented and the condition is not misreported as a business execution failure.
+- If no dependency-ready stage remains because a predecessor failed or is blocked, the run is paused with a run.awaiting_dependencies event.
+- On startup, interrupted runs are recovered first. Queued and paused runs are then offered to the dispatcher. A recovered non-idempotent stage remains blocked for manual invalidation/review.
+
+## Registered short-drama stages
+
+| Stage ID | Actual operation | Persisted outputs | Risk / approval |
+|---|---|---|---|
+| inventory | Reads the current project's available local video assets, metadata and source identity | offsets | Read-only |
+| ocr | Runs local scene detection and Whisper ASR; emits subtitle/dialogue timing. This stage does not claim visual OCR. | subtitle_timeline, subtitles_absolute | Media write / explicit approval |
+| audio-index | Runs FFmpeg silencedetect using configured thresholds (defaults: -35 dB, 0.25 s) | audio_index_manifest, pauses | Media processing / explicit approval |
+| story-understanding | Calls the configured story_analysis provider per available asset and records evidence-linked candidates | story_map, hook_pool | External model call / explicit approval |
+| duration-solver | Uses approved, evidence-eligible candidates to generate deterministic variants and a timeline TSV | edit_plan | Local write / explicit approval |
+| audio-snap | Moves a proposed cut to the nearest silence onset within 1.2 seconds and within the original candidate bounds; does not overwrite the original variant | snapped_plan | Media processing / explicit approval |
+| validate-iterate | Rechecks candidate approval/evidence, asset availability, time bounds, source-plan consistency, duration, duplicate candidates and overlaps | validation_report | Local write / explicit approval |
+| draft-build | Builds a versioned MUXI portable multi-timeline manifest from the passing plan and rechecks persisted variant contents | draft_manifest | Draft/artifact write / explicit approval |
+| human-review | Builds a five-point manual acceptance checklist and leaves it in awaiting_human_review | delivery_report | Read-only checklist generation |
+
+## Batch isolation
+
+When duration-solver has no configured batchId, it creates or reuses a batch named with the workflow run ID and source fingerprint. Defaults are 3 target variants, 1–3 minimum/maximum variants, 30–60 seconds, automatic strategy, and a 0.82 dedupe threshold. A stage config can override these defaults or pin an existing project batch.
+
+The batch identity is stable across retries for the same workflow run and source fingerprint. A changed source fingerprint yields a separate batch identity. Variant generation uses an additional transactional onlyIfEmpty guard so this workflow cannot delete or replace a batch's existing variants. If a plan already exists for the same workflow batch after an interrupted attempt, the executor reuses the variants instead of regenerating them.
+
+## Artifact and source integrity
+
+- The project must still exist, have a current rights-confirmation record, and contain available local video sources.
+- Source fingerprints are checked at each downstream stage. If source files, project-relative identities, or source fingerprints change between stages, downstream processing stops and asks for dependency invalidation/reprocessing.
+- Every produced artifact is written through the workflow Artifact Store with source fingerprint, stage config hash, producer version, SHA-256, size, and a content-addressed URI.
+- The service verifies required output keys, persisted metadata and file hashes before a stage can be marked completed.
+- The timeline packaging stage rechecks the current candidate review/evidence status, project asset identity, and persisted variant segments after the validation stage. It rejects a stale or manually changed variant instead of packaging a plan that no longer matches the database.
+
+## Output boundary and remaining work
+
+The final automatic output is a **MUXI standardised multi-timeline manifest**, plus a manual acceptance checklist. The manifest includes project/workflow identity, source fingerprint, variants, segment roles, candidate IDs, source asset paths, timecodes, audio-snap deltas and editor-compatibility metadata.
+
+It explicitly sets nativeJianyingProject to false. This is not a native Jianying/CapCut draft project, does not write to an editor's private project database, does not render video, and does not export a finished video. A version-specific native editor adapter remains separate work and must be validated against the target editor version before it can be advertised as a native draft generator.
+
+Other operational prerequisites:
+- Local Whisper CLI/model must be installed for audio-bearing assets in the ASR stage.
+- FFmpeg must be available for silence detection.
+- A story_analysis provider role must be configured for the external story-understanding stage; model usage may incur provider charges.
+- Generated candidates still require human review before the batch solver can use them.
+- The delivery checklist remains awaiting_human_review; automatic pipeline completion is not human acceptance or export approval.
+
+## Source-level tests and verification
+
+tests/workflow-dispatcher.test.ts covers sequential dependency dispatch, explicit per-stage approval, missing-executor waiting without incrementing attempts, and independent branches continuing around failed dependencies. The batch-service transactional empty-batch guard is also in the production service.
+
+These tests have been authored but have **not** been executed in this GitHub-only editing session. Typecheck, unit tests, build, Electron execution, actual media fixtures, Whisper/FFmpeg runtime tests, and native editor import verification remain pending.
