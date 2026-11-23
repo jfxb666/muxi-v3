@@ -122,3 +122,10 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - Added safe-area-aware bottom spacing, reserved content space for the fixed navigation, and moved the assistant floating action above the navigation.
 - The mobile navigation uses the same route targets and project-required disabled behavior as the desktop workspace navigation.
 - Source-level responsive implementation only; 375px browser/Electron screenshots, touch-target checks, keyboard navigation, and device QA remain pending.
+
+## Increment 9 — review/export project-load isolation
+
+- High-light Review and Delivery/Export now sequence their asynchronous project data loads and ignore late responses after a newer refresh, project switch, or unmount.
+- This extends the project-switch protection already added to Assets and Analysis; the Workflow overview already uses effect cancellation.
+- Review candidate/asset records and export candidate/history records therefore cannot be overwritten by an older in-flight request from the previous project.
+- Source-level change only; runtime, typecheck, tests, build, and Electron/browser QA remain pending.
