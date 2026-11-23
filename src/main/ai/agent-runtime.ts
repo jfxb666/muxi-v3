@@ -122,6 +122,11 @@ export function cancelAgentRun(runId: string): AgentRunSnapshot {
 }
 
 async function executeRun(run: ActiveRun): Promise<void> {
+  if (run.cancelRequested) {
+    run.status = "cancelled";
+    addEvent(run, "warning", "任务在启动前已取消", 100);
+    return;
+  }
   run.status = "running";
   addEvent(run, "info", "Agent 开始执行任务", 1);
 
@@ -129,6 +134,9 @@ async function executeRun(run: ActiveRun): Promise<void> {
     addEvent(run, "progress", "正在启动项目增量扫描", 5);
     const scan = startProjectScan({ projectId: run.projectId, mode: "incremental" });
     run.scanId = scan.id;
+    if (run.cancelRequested) {
+      try { cancelProjectScan(scan.id); } catch { /* scan may have finished */ }
+    }
     while (true) {
       const latest = getScanRun(scan.id);
       if (!latest) throw new Error("扫描任务状态丢失");
