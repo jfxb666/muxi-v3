@@ -140,7 +140,7 @@ export function WorkflowPage() {
   }) : [];
 
   return (
-    <div className="mx-auto w-full max-w-[1440px] space-y-6">
+    <div className="mui-workflow-page mx-auto w-full max-w-[1440px] space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="mt-1 text-2xl font-semibold text-slate-100">{projectName} · 生产工作流</h1>
@@ -220,6 +220,7 @@ export function WorkflowPage() {
             {selectedRun.stages.map((stage) => <div key={stage.id} className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}</div></div>
               <div className="mt-1 text-[10px] text-slate-400">第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}</div>
+              {stage.dependsOn.some((dependency) => selectedRun.stages.find((item) => item.id === dependency)?.status !== "completed" && selectedRun.stages.find((item) => item.id === dependency)?.status !== "skipped") && <div className="mt-1 text-[10px] text-amber-300">依赖尚未全部完成；当前阶段不能视为就绪。</div>}
               {stage.error && <div className="mt-1 text-[11px] text-rose-300">{stage.error}</div>}
               {stage.artifacts.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{stage.artifacts.map((artifact) => <span key={artifact.key} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">{artifact.key} · {artifact.mediaType}</span>)}</div>}
             </div>)}
