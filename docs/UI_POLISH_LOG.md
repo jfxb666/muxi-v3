@@ -118,3 +118,10 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - The bottom bar accounts for device safe areas; page content and the assistant floating action are offset so they are not obscured by navigation.
 - The shared navigation keeps the same route semantics and project gating as the desktop sidebar.
 - No real 375px screenshot, touch/keyboard test, Electron run, or browser console verification has been performed in this environment.
+
+## Review/export project-load isolation · increment 9
+
+- Added request sequencing and cleanup invalidation to the High-light Review and Delivery/Export page loaders.
+- Slow responses from an earlier project or an obsolete refresh are discarded before they can replace the current candidate, asset, export-candidate, or export-history state.
+- This is a data-integrity and cross-project UX safeguard, not a new backend capability.
+- No typecheck, tests, build, Electron runtime, browser screenshot, or visual QA is claimed.
