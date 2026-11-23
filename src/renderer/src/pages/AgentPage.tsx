@@ -33,6 +33,19 @@ interface ProjectOverview extends AssistantOverview {
   root_status: string;
   rights_confirmed_at: string | null;
 }
+interface WorkflowMaintenanceStage {
+  runId: string; stageId: string; status: string; attempt: number;
+  startedAt: string | null; finishedAt: string | null; dependencies: string[];
+  error: string | null; validation: { status?: string; summary?: string; checks?: Array<{ id: string; passed: boolean; message: string; evidenceRefs?: string[] }> } | null;
+  artifacts: Array<{ key: string; uri: string; sha256: string | null; sizeBytes: number | null; mediaType: string; sourceFingerprint: string | null; stageConfigHash: string | null; producerVersion: string | null; metadata: Record<string, unknown> }>;
+}
+interface WorkflowMaintenanceData { artifactCount: number; referencedBytes: number; cacheReuseCount: number; stages: WorkflowMaintenanceStage[]; }
+interface ArtifactGcPreview { scanned: number; orphaned: number; removed: number; bytes: number; }
+const WORKFLOW_STAGE_LABELS: Record<string, string> = { pending:"待执行",ready:"就绪",running:"执行中",completed:"已完成",failed:"失败",blocked:"已阻止",skipped:"已跳过" };
+function formatBytes(value:number):string { if(!Number.isFinite(value)||value<=0)return "0 B";const units=["B","KB","MB","GB"];let size=value,index=0;while(size>=1024&&index<units.length-1){size/=1024;index++;}return size.toFixed(index?1:0)+" "+units[index]; }
+function workflowStageDuration(stage:WorkflowMaintenanceStage):string { if(!stage.startedAt)return "—";const start=Date.parse(stage.startedAt),end=stage.finishedAt?Date.parse(stage.finishedAt):Date.now();if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)return "—";const seconds=Math.floor((end-start)/1000);return seconds<60?seconds+" 秒":Math.floor(seconds/60)+" 分 "+seconds%60+" 秒"; }
+function downstreamStageIds(stages:WorkflowMaintenanceStage[],stageId:string):string[] { const affected=new Set([stageId]);let changed=true;while(changed){changed=false;for(const stage of stages){if(!affected.has(stage.stageId)&&stage.dependencies.some(dep=>affected.has(dep))){affected.add(stage.stageId);changed=true;}}}return stages.filter(stage=>affected.has(stage.stageId)).map(stage=>stage.stageId); }
+
 interface AgentRunSnapshot {
   id: string;
   projectId: string;
