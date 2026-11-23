@@ -39,7 +39,7 @@ describe("native Jianying timeline spec", () => {
       ],
     });
 
-    expect(spec.name).toBe("MUXI-project-run-variant");
+    expect(spec.name).toBe("MUXI 测试项目 第 1 条");
     expect(spec.tracks.map((track) => track.type)).toEqual(["video", "text"]);
     expect(spec.tracks[0].items).toEqual([
       { path: "/media/episode-01.mp4", start: 0, duration: 3, sourceStart: 1, type: "video" },
