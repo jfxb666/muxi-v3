@@ -339,7 +339,7 @@ export function AgentPage() {
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] tabular-nums" style={{ color: "var(--color-text-dim)" }}>{agentRun.progress}% · {agentRun.status}</span>
                   {["queued", "running"].includes(agentRun.status) && (
-                    <Button size="xs" variant="danger" onClick={() => void cancelAgentRun()}>停止任务</Button>
+                    <Button size="sm" variant="danger" onClick={() => void cancelAgentRun()}>停止任务</Button>
                   )}
                 </div>
               </div>
