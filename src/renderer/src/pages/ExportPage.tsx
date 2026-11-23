@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, CheckCircle2, Clock, Download, Film, FolderOpen, History,
   Loader2, Play, Rocket, ShieldCheck, XCircle,
@@ -47,6 +47,8 @@ function defaultFileName(candidate: ExportCandidate | null): string {
 export function ExportPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const requestedRenderJobId = searchParams.get("renderJobId") || "";
   const [candidates, setCandidates] = useState<ExportCandidate[]>([]);
   const [records, setRecords] = useState<ExportRecord[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -66,12 +68,14 @@ export function ExportPage() {
     if (candidatesResult.ok) {
       const rows = (candidatesResult.data as ExportCandidate[]) || [];
       setCandidates(rows);
-      setSelectedId((current) => rows.some((row) => row.render_job_id === current) ? current : (rows[0]?.render_job_id || ""));
+      setSelectedId((current) => rows.some((row) => row.render_job_id === requestedRenderJobId)
+        ? requestedRenderJobId
+        : rows.some((row) => row.render_job_id === current) ? current : (rows[0]?.render_job_id || ""));
     } else {
       setError(candidatesResult.error || "加载成片失败");
     }
     if (recordsResult.ok) setRecords((recordsResult.data as ExportRecord[]) || []);
-  }, [projectId]);
+  }, [projectId, requestedRenderJobId]);
 
   useEffect(() => { void load(); }, [load]);
 
