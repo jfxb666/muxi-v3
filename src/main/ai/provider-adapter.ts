@@ -469,6 +469,30 @@ export async function listModels(provider: ProviderConfig): Promise<ListModelsRe
   };
 }
 
+export function parseChatCompletionPayload(body: string, httpStatus: number): ChatResult {
+  let data: {
+    choices?: Array<{ message?: { content?: string; tool_calls?: ChatToolCall[] } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
+  try {
+    data = JSON.parse(body) as typeof data;
+  } catch {
+    return { ok: false, content: "", httpStatus, errorCode: "invalid_response", errorSummary: "Provider 响应不是有效 JSON" };
+  }
+  const message = data.choices?.[0]?.message;
+  return {
+    ok: true,
+    content: message?.content ?? "",
+    toolCalls: Array.isArray(message?.tool_calls)
+      ? message.tool_calls.filter((call) =>
+          typeof call.id === "string" && call.type === "function" &&
+          typeof call.function?.name === "string" && typeof call.function?.arguments === "string")
+      : [],
+    httpStatus,
+    usage: { promptTokens: data.usage?.prompt_tokens, completionTokens: data.usage?.completion_tokens },
+  };
+}
+
 export async function chatCompletion(
   provider: ProviderConfig,
   messages: ChatMessage[],
@@ -532,27 +556,7 @@ export async function chatCompletion(
         continue;
       }
 
-      let data: {
-        choices?: Array<{ message?: { content?: string; tool_calls?: ChatToolCall[] } }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
-      };
-      try {
-        data = JSON.parse(response.body) as typeof data;
-      } catch {
-        return { ok: false, content: "", httpStatus: response.status, errorCode: "invalid_response", errorSummary: "Provider 响应不是有效 JSON" };
-      }
-      const message = data.choices?.[0]?.message;
-      return {
-        ok: true,
-        content: message?.content ?? "",
-        toolCalls: Array.isArray(message?.tool_calls)
-          ? message.tool_calls.filter((call) =>
-              typeof call.id === "string" && call.type === "function" &&
-              typeof call.function?.name === "string" && typeof call.function?.arguments === "string")
-          : [],
-        httpStatus: response.status,
-        usage: { promptTokens: data.usage?.prompt_tokens, completionTokens: data.usage?.completion_tokens },
-      };
+      return parseChatCompletionPayload(response.body, response.status);
     } catch (error) {
       lastFailure = failureMessage(error, timeoutMs);
       if (lastFailure.code === "blocked_address" || lastFailure.code === "redirect_blocked" ||
