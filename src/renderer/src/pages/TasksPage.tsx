@@ -289,7 +289,7 @@ export function TasksPage() {
   const current = detail?.task ?? tasks.find((task) => task.id === selectedId) ?? null;
 
   return (
-    <div className="mui-page mui-page-tight">
+    <div className="mui-page mui-page-tight mui-task-page">
       <PageHeader
         helpArticleId="render-qa-approval"
         eyebrow="执行控制台"
