@@ -31,7 +31,7 @@
 
 - 不要把当前版本描述成完整自主编程 Agent。
 - Agent run/事件目前只在主进程内存中，应用重启后不保留；聊天历史仍未持久化。
-- 目前仅为扫描/本地证据两类任务提供确定性指令路由；模型不能主动拆解并连续调用多种工具，也不能读取具体视频画面或验证对白准确性。
+- 已增加有限的原生 Tool Calling 循环：模型目前只能请求只读 get_project_status；主进程校验工具名、空参数、调用 ID、调用数量和循环次数。扫描/本地证据仍由确定性用户意图授权。Agent 仍不能调用任意工具或读取具体视频画面、验证对白准确性。
 - 用户明确要求扫描或本地场景/ASR 处理时，主进程通过保守的确定性中文意图解析启动固定白名单工具；模型输出不作为授权。询问怎么做、询问结果、准确率讨论或明确拒绝不会触发执行。
 - 场景检测、关键帧提取和 ASR 子进程支持取消；扫描目录遍历支持取消，但文件探测/缩略图当前步骤结束后才停止。
 - 当前不支持任意 shell、任意文件读写、动态工具发现、Skills 安装或 Git 自动提交。意图解析是保守规则，不等同于自然语言理解或 LLM 原生 Tool Calling。
@@ -107,3 +107,15 @@ npm run build
 请不要只给建议；在安全边界内直接完成检查、修复、测试与提交。
 ```
 
+
+
+## v0.5.0 后续增量（2026-11-23）
+
+已在开发分支新增原生 OpenAI-compatible Tool Calling 基础设施：
+- `src/main/ai/provider-adapter.ts` 支持 tools 请求、assistant tool_calls 与 tool role 结果消息。
+- `src/main/ai/agent-tools.ts` 定义唯一只读工具 get_project_status，并校验调用 ID、工具名、空参数和参数长度。
+- `src/main/ai/agent-service.ts` 增加最多 3 轮、每轮最多 4 个调用的闭环；重复 ID、未知工具、超限请求均拒绝。
+- 对不支持 function calling 的兼容 Provider，在特定请求形态错误时退回普通 JSON chat，不执行工具。
+- 新增 `tests/agent-tools.test.ts`。测试尚未运行。
+
+请额外阅读 `docs/agent-workbench-v0.5.0.md`，并按该文档的 Provider 兼容性和工具安全用例验收。不要因为协议已接入就宣称所有模型都支持工具调用。
