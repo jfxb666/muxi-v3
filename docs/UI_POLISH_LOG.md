@@ -125,3 +125,10 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Slow responses from an earlier project or an obsolete refresh are discarded before they can replace the current candidate, asset, export-candidate, or export-history state.
 - This is a data-integrity and cross-project UX safeguard, not a new backend capability.
 - No typecheck, tests, build, Electron runtime, browser screenshot, or visual QA is claimed.
+
+## Composition batch/variant isolation · increment 10
+
+- Reset dependent composition state on project changes so the previous project's timeline, validation, versions, jobs, approvals, and candidate pool are not left on screen while the new project loads.
+- Added independent stale-response guards for batch lists, approved candidate/asset pools, render jobs/approvals, variants, and variant details.
+- Batch/variant changes invalidate obsolete in-flight requests. Empty selections now clear the timeline, saved snapshot, validation, versions, and selection index rather than retaining a prior variant's details.
+- No typecheck, unit tests, build, Electron runtime, Playwright, screenshot, or Huashu validation has been run.
