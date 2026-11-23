@@ -109,7 +109,7 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
           <span className="mr-2 font-semibold" style={{ color: "var(--color-cyan)" }}>本阶段交接</span>{guidance}
         </div>
         {readiness && <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
-          <Chip tone={readiness.level === "blocked" ? "danger" : readiness.level === "attention" ? "warning" : "mint"}>{readiness.level === "blocked" ? "存在前置条件" : readiness.level === "attention" ? "需要检查" : "阶段就绪"}</Chip>
+          <Chip tone={readiness.level === "blocked" ? "warning" : readiness.level === "attention" ? "warning" : "mint"}>{readiness.level === "blocked" ? "存在前置条件" : readiness.level === "attention" ? "需要检查" : "阶段就绪"}</Chip>
           <span className="min-w-0" style={{color:"var(--color-text-dim)"}}>{readiness.message}</span>
         </div>}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3" style={{ borderColor: "var(--color-border)" }}>
