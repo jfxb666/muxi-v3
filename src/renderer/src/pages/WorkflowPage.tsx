@@ -142,6 +142,7 @@ export function WorkflowPage() {
         window.muxi.workflows.events({runId}),
         window.muxi.workflows.list({projectId}),
       ]);
+      if (activeProjectIdRef.current !== projectId) return;
       const runResult = runRaw as IpcResult<WorkflowRun>;
       const eventsResult = eventsRaw as IpcResult<WorkflowEvent[]>;
       const listResult = listRaw as IpcResult<WorkflowRun[]>;
@@ -168,6 +169,7 @@ export function WorkflowPage() {
       setWorkflowRuns((current) => current.map((run) => run.id === runId ? result.data! : run));
       setSelectedRunId(runId);
       const eventsRaw = await window.muxi.workflows.events({ runId });
+      if (activeProjectIdRef.current !== projectId) return;
       const eventsResult = eventsRaw as IpcResult<WorkflowEvent[]>;
       if (eventsResult.ok) setWorkflowEvents(eventsResult.data || []);
     } catch (cause) {
