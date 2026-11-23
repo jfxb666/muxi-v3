@@ -81,6 +81,7 @@ const RUN_RESULT_LABELS: Record<string, string> = {
   failed: "失败",
   sceneDone: "场景证据就绪",
   sceneFallback: "场景检测回退",
+  sceneFrameWarnings: "关键帧失败",
   transcriptDone: "新转写",
   transcriptCached: "缓存转写",
   total: "素材总数",
