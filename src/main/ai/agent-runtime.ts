@@ -242,7 +242,7 @@ async function executeRun(run: ActiveRun): Promise<void> {
     }
   }
 
-  run.result = { sceneDone, sceneFallback, transcriptDone, transcriptCached, failed, skipped, total: assets.length };
+  run.result = { sceneDone, sceneFallback, sceneFrameWarnings, transcriptDone, transcriptCached, failed, skipped, total: assets.length };
   const hasWarnings = failed > 0 || sceneFallback > 0 || sceneFrameWarnings > 0;
   run.status = run.cancelRequested ? "cancelled" : hasWarnings ? "completed_with_errors" : "completed";
   addEvent(run, run.cancelRequested ? "warning" : hasWarnings ? "warning" : "success",
