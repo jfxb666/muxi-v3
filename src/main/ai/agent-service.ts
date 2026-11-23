@@ -246,6 +246,16 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
       finalContent = result.content;
       break;
     }
+    const callIds = calls.map((call) => call.id);
+    if (new Set(callIds).size !== callIds.length) {
+      return {
+        reply: "模型返回了重复的工具调用标识，已拒绝执行并保护当前项目状态。请重试。",
+        nextRoute: fallbackRoute,
+        suggestedAction: "none",
+        actionReason: "",
+        providerReady: true,
+      };
+    }
     if (calls.length > MAX_AGENT_TOOL_CALLS_PER_ROUND) {
       return {
         reply: "模型一次请求了过多工具，已被安全限制拦截。没有执行这些请求，请简化问题后重试。",
