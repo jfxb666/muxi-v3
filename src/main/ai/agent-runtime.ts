@@ -183,7 +183,9 @@ async function executeRun(run: ActiveRun): Promise<void> {
   }
   const asrReady = getWhisperStatus().ready;
   let sceneDone = 0;
+  let sceneFallback = 0;
   let transcriptDone = 0;
+  let transcriptCached = 0;
   let failed = 0;
   let skipped = 0;
   addEvent(run, "info", `已读取 ${assets.length} 个可用视频；所有处理均在本机完成`, 2);
@@ -191,7 +193,7 @@ async function executeRun(run: ActiveRun): Promise<void> {
   for (let index = 0; index < assets.length; index += 1) {
     if (run.cancelRequested) {
       run.status = "cancelled";
-      run.result = { sceneDone, transcriptDone, failed, skipped, total: assets.length };
+      run.result = { sceneDone, sceneFallback, transcriptDone, transcriptCached, failed, skipped, total: assets.length };
       addEvent(run, "warning", `任务已停止：完成 ${index} / ${assets.length} 个视频`, Math.round(index / assets.length * 100));
       return;
     }
@@ -202,7 +204,7 @@ async function executeRun(run: ActiveRun): Promise<void> {
       const scene = await ensureSceneEvidence(asset.id, { signal: run.abortController.signal });
       if (scene.sceneCount > 0) sceneDone += 1;
       else failed += 1;
-      if (scene.warning) skipped += 1;
+      if (scene.warning) sceneFallback += 1;
     } catch {
       if (run.cancelRequested) break;
       failed += 1;
@@ -212,6 +214,7 @@ async function executeRun(run: ActiveRun): Promise<void> {
       try {
         const transcript = await ensureTranscriptEvidence(asset.id, { signal: run.abortController.signal });
         if (transcript.warning) skipped += 1;
+        else if (transcript.cached) transcriptCached += 1;
         else transcriptDone += 1;
       } catch {
         if (run.cancelRequested) break;
@@ -224,10 +227,10 @@ async function executeRun(run: ActiveRun): Promise<void> {
     }
   }
 
-  run.result = { sceneDone, transcriptDone, failed, skipped, total: assets.length };
+  run.result = { sceneDone, sceneFallback, transcriptDone, transcriptCached, failed, skipped, total: assets.length };
   run.status = run.cancelRequested ? "cancelled" : failed > 0 ? "completed_with_errors" : "completed";
   addEvent(run, run.cancelRequested ? "warning" : failed > 0 ? "warning" : "success",
     run.cancelRequested
-      ? `任务已停止：场景切分 ${sceneDone} 个，语音转写 ${transcriptDone} 个，跳过 ${skipped} 个，失败 ${failed} 个`
-      : `本地处理结束：场景切分 ${sceneDone} 个，语音转写 ${transcriptDone} 个，跳过 ${skipped} 个，失败 ${failed} 个。素材内容未上传云端`, 100);
+      ? `任务已停止：场景证据就绪 ${sceneDone} 个（回退结果 ${sceneFallback} 个），新转写 ${transcriptDone} 个，缓存转写 ${transcriptCached} 个，跳过 ${skipped} 个，失败 ${failed} 个`
+      : `本地处理结束：场景证据就绪 ${sceneDone} 个（回退结果 ${sceneFallback} 个），新转写 ${transcriptDone} 个，缓存转写 ${transcriptCached} 个，跳过 ${skipped} 个，失败 ${failed} 个。素材内容未上传云端`, 100);
 }
