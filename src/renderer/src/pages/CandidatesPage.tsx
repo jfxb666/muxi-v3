@@ -147,12 +147,16 @@ export function CandidatesPage() {
   const [startSec, setStartSec] = useState("");
   const [endSec, setEndSec] = useState("");
 
+  const loadRequestRef = useRef(0);
+
   const load = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++loadRequestRef.current;
     const [candidatesResult, assetsResult] = await Promise.all([
       window.muxi.candidates.list({ projectId }) as Promise<IpcResult>,
       window.muxi.assets.list({ projectId }) as Promise<IpcResult>,
     ]);
+    if (requestId !== loadRequestRef.current) return;
     if (candidatesResult.ok) {
       const rows = (candidatesResult.data as Candidate[]) || [];
       setCandidates(rows);
@@ -166,7 +170,10 @@ export function CandidatesPage() {
     }
   }, [projectId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { loadRequestRef.current += 1; };
+  }, [load]);
 
   const selected = candidates.find((candidate) => candidate.id === selectedId) || null;
   const selectedAsset = selected ? assets[selected.asset_id] : null;
