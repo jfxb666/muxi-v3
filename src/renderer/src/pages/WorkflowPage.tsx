@@ -180,7 +180,7 @@ export function WorkflowPage() {
 
   const retryWorkflowStage = async (runId: string, stageId: string) => {
     if (workflowActionBusy) return;
-    if (!window.confirm("将失败阶段重新排队。当前版本只写入待执行状态，不会自动启动尚未接入的业务执行器。继续？")) return;
+    if (!window.confirm("将失败阶段重新排队。调度器会自动推进无需额外审批的阶段，并在下一个高风险阶段停下等待你确认。继续？")) return;
     setWorkflowActionBusy(true);
     try {
       const raw = await window.muxi.workflows.retryStage({ runId, stageId });
