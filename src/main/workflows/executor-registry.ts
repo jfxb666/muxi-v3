@@ -77,11 +77,16 @@ export function dispatchWorkflowRun(input:{runId:string;approvedStageId?:string;
     approval=undefined;
     if(!after)return getWorkflowRun(input.runId);
     const updated=after.stages.find((stage)=>stage.id===next.id);
-    if(updated?.status!=="completed")return after;
+    if(updated?.status==="completed")continue;
+    if(updated?.status==="failed")continue;
+    if(updated?.status==="blocked"&&updated.error!=="该阶段需要用户明确批准后才能执行")continue;
+    return after;
    }catch(error){
     const current=getWorkflowRun(input.runId);
     const state=current?.stages.find((stage)=>stage.id===next.id);
-    if(state?.status==="blocked"||state?.status==="failed")return current;
+    if(state?.status==="failed")continue;
+    if(state?.status==="blocked"&&state.error!=="该阶段需要用户明确批准后才能执行")continue;
+    if(state?.status==="blocked")return current;
     throw error;
    }
   }
