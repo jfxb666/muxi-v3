@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
+import { resolveFfprobePath } from "../../media/ffmpeg";
 import { computeWorkflowFingerprint } from "../artifact-store";
 
 export const CAPCUT_CLI_VERSION = "0.36.0";
@@ -209,9 +210,14 @@ function parseJson<T>(stdout: string, command: string): T {
 function runCapcutCli(cliPath: string, args: string[], signal: AbortSignal, timeoutMs = 20 * 60 * 1000): Promise<CliResult> {
   if (signal.aborted) return Promise.reject(new Error("剪映草稿生成已取消"));
   return new Promise((resolve, reject) => {
+    const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+    const ffprobePath = resolveFfprobePath();
+    if (path.isAbsolute(ffprobePath)) {
+      env.PATH = `${path.dirname(ffprobePath)}${path.delimiter}${env.PATH || ""}`;
+    }
     const child = spawn(process.execPath, [cliPath, ...args], {
       windowsHide: true,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -276,7 +282,7 @@ async function verifyAndDescribeDraft(input: {
   warnings: string[];
   signal: AbortSignal;
 }): Promise<NativeJianyingDraftResult> {
-  const lintRun = await runCapcutCli(input.cliPath, ["lint", input.draftPath], input.signal);
+  const lintRun = await runCapcutCli(input.cliPath, ["lint", input.draftPath, "--no-probe"], input.signal);
   if (lintRun.status === null || lintRun.status >= 2) {
     await fs.writeFile(path.join(input.draftPath, ".muxi-workflow.json"), JSON.stringify({
       schemaVersion: 1,
