@@ -1,5 +1,5 @@
 import type { WorkflowRunSnapshot } from "./contracts";
-import { claimNextWorkflowStage, completeWorkflowStage, failWorkflowStage, getWorkflowRun } from "./workflow-service";
+import { claimNextWorkflowStage, completeWorkflowStage, failWorkflowStage, getWorkflowRun, getWorkflowStageDefinition, waitForWorkflowStageExecutor } from "./workflow-service";
 import { resolveWorkflowExecutor } from "./executor-registry-core";
 export { registerWorkflowExecutor, resolveWorkflowExecutor } from "./executor-registry-core";
 export type { WorkflowExecutorContext, WorkflowExecutorRegistration, WorkflowExecutorResult } from "./executor-registry-core";
@@ -9,11 +9,26 @@ const activeDispatches = new Map<string, Promise<WorkflowRunSnapshot | null>>();
 export async function executeNextWorkflowStage(input:{runId:string;approved?:boolean;expectedStageId?:string;signal?:AbortSignal}):Promise<WorkflowRunSnapshot|null>{
  const before=getWorkflowRun(input.runId);
  if(!before)throw new Error("工作流不存在");
- const stage=claimNextWorkflowStage({runId:input.runId,approved:input.approved,expectedStageId:input.expectedStageId});
+ const definition=getWorkflowStageDefinition(input.runId,input.expectedStageId??nextDependencyReadyStage(before)?.id??"");
+ if(!definition)throw new Error("工作流阶段定义不存在");
+ // Persist the user-consent gate before looking up a handler. Approval is never implicit.
+ if(definition.risk!=="read_only"&&input.approved!==true){
+  const unapproved=claimNextWorkflowStage({runId:input.runId,approved:false,expectedStageId:definition.id});
+  return unapproved?getWorkflowRun(input.runId):getWorkflowRun(input.runId);
+ }
+ let registration;
+ try{
+  registration=resolveWorkflowExecutor(before.workflowId,definition);
+ }catch(error){
+  const reason=error instanceof Error?error.message:"工作流阶段执行器不可用";
+  return waitForWorkflowStageExecutor({runId:input.runId,stageId:definition.id,reason});
+ }
+ const stage=claimNextWorkflowStage({runId:input.runId,approved:input.approved,expectedStageId:definition.id});
  if(!stage)return getWorkflowRun(input.runId);
  try{
-  const registration=resolveWorkflowExecutor(before.workflowId,stage);
-  const result=await registration.execute({run:before,stage,signal:input.signal??new AbortController().signal});
+  const latest=getWorkflowRun(input.runId);
+  if(!latest)throw new Error("工作流在阶段启动后消失");
+  const result=await registration.execute({run:latest,stage,signal:input.signal??new AbortController().signal});
   return completeWorkflowStage({runId:input.runId,stageId:stage.id,artifacts:result.artifacts,validation:result.validation});
  }catch(error){
   const message=error instanceof Error?error.message:"工作流阶段执行失败";
