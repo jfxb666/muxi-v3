@@ -177,3 +177,11 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Task detail now exposes source identifiers and artifact location alongside the existing task event timeline, QA report, approval history, pause/resume/cancel/retry controls.
 - Home, Workflow, Agent and Task Center received a shared responsive spacing/touch/focus pass. These are source-level changes only; no actual screenshot or visual acceptance is claimed.
 - The workflow executor gap remains explicit: the current workflow API can persist and queue stages but does not yet dispatch all production business executors.
+
+
+## Short-drama production execution · increment 15
+
+- The production workflow now registers real local media and provider-backed executors plus a dependency-aware dispatcher. Workflow details show real persisted stage, validation, artifact and event records; they do not present queue state as completed work.
+- Stage approval is tied to the exact permission-gated stage. User approval is not carried to subsequent stages, and the delivery checklist is itself an explicit local-artifact write approval.
+- The story-analysis stage now reuses successful per-asset model analyses by workflow/source/config identity, avoiding duplicate model calls and duplicate candidate creation on same-identity retries.
+- Source-level only. New dispatcher and analysis-idempotency tests were authored, but not run. No screenshots, browser/device QA, native Jianying import, local FFmpeg/Whisper run, typecheck, or build result is claimed.
