@@ -58,7 +58,6 @@ export function WorkflowPage() {
     <div className="mx-auto w-full max-w-[1440px] space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          
           <h1 className="mt-1 text-2xl font-semibold text-slate-100">{projectName} · 生产工作流</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">五个相互衔接的阶段，明确每一步的输入、产出和人工确认边界。阶段状态依据项目现有真实统计推导，不代表任务正在自动运行。</p>
         </div>
@@ -80,12 +79,11 @@ export function WorkflowPage() {
         {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
           : routes.map((stage) => <div key={stage.key} className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
             <div className="flex items-center justify-between"><span className="text-xs font-medium text-slate-400">{stage.title}</span>{stage.state === "done" ? <CheckCircle2 size={16} className="text-emerald-400" /> : stage.state === "active" ? <span className="h-2 w-2 rounded-full bg-sky-400" /> : <Circle size={15} className="text-slate-600" />}</div>
-            
             <div className="mt-1 text-xs text-slate-400">{stage.state === "done" ? "已有真实产出" : stage.state === "active" ? "当前建议推进" : "等待前序阶段"}</div>
           </div>)}
       </section>
       <section className="space-y-3">
-        <div><h2 className="text-lg font-semibold text-slate-100">阶段交接与操作入口</h2></div>
+        <div><h2 className="text-lg font-semibold text-slate-100">阶段交接与操作入口</h2><p className="mt-1 text-xs text-slate-400">每个阶段都说明输入、产出、进入条件与失败后的回退方式。</p></div>
         {loading ? <div className="space-y-3">{[0,1,2,3,4].map((item) => <Skeleton key={item} className="h-32 rounded-xl" />)}</div>
           : routes.map((stage) => <article key={stage.key} className="grid gap-4 rounded-xl border border-slate-700/70 bg-slate-900/65 p-4 md:grid-cols-[52px_minmax(0,1fr)_auto] md:items-center md:p-5">
             <div className="grid h-12 w-12 place-items-center rounded-xl bg-sky-400/10 text-sky-300"><stage.icon size={21} /></div>
