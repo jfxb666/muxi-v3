@@ -94,7 +94,7 @@ declare global {
         retryStage: (input: { runId: string; stageId: string }) => Promise<unknown>;
         previewInvalidateStage: (input: { runId: string; stageId: string }) => Promise<unknown>;
         maintenanceSummary: (input: { projectId: string }) => Promise<unknown>;
-        invalidateStage: (input: { runId: string; stageId: string; reason: string }) => Promise<unknown>;
+        invalidateStage: (input: { runId: string; stageId: string; reason: string; previewToken: string }) => Promise<unknown>;
         artifactGcPreview: () => Promise<unknown>;
         artifactGcRun: (input: { confirm: true; token: string }) => Promise<unknown>;
       };
