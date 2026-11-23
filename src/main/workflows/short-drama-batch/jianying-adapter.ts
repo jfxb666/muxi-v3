@@ -383,9 +383,9 @@ export async function createNativeJianyingDrafts(input: {
     const compatibleSeeds: Array<{ path: string; appVersion: string }> = [];
     for (const project of store.projects || []) {
       const versionRun = await runCapcutCli(cliPath, ["version", project.path], input.signal);
-      if (versionRun.status !== 0) continue; // Encrypted/unreadable projects cannot be used as a seed.
+      if (versionRun.status !== 0) throw new Error("剪映草稿库包含加密或不可读取的工程，无法可靠判断当前编辑器版本；为避免写入错误版本，本次原生导出已停止");
       const version = parseJson<VersionResult>(versionRun.stdout, "version");
-      if (version.app_source === "unknown") continue;
+      if (version.app_source === "unknown") throw new Error("剪映草稿库包含无法识别编辑器来源的工程；为避免模板选择歧义，本次原生导出已停止");
       if (version.app_source !== "lv") {
         throw new Error("剪映草稿库中混入了非剪映工程；为避免 CLI 选错模板，本次原生草稿生成已停止");
       }
