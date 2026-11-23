@@ -487,9 +487,12 @@ export function AgentPage() {
             <Button variant="default" icon={ScanSearch} disabled={scanBusy || agentRunActive || !overview?.rights_confirmed_at} loading={scanBusy} onClick={() => void startLocalScan()}>
               扫描 / 更新素材库
             </Button>
-            <Button variant="default" icon={Film} disabled={localBusy || agentRunActive || !overview?.assets_ready || !overview?.rights_confirmed_at} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
+            <Button variant="default" icon={Film} disabled={localBusy || agentRunActive || !overview?.assets_ready || overview.assets_ready > 500 || !overview?.rights_confirmed_at} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
               本地分析全部可用素材
             </Button>
+            <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+              单次 Agent 本地证据准备最多处理 500 个可用素材；云端分析仍需单独预览并确认。
+            </div>
             <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
               扫描与分析会在你点击时开始。云端高光分析、人工审核、渲染与导出仍需要单独确认。
             </div>
