@@ -229,7 +229,7 @@ async function executeAudioIndex(context: WorkflowExecutorContext): Promise<Work
     await persistJson(context, "pauses", { schemaVersion: 1, ...config, pauses }, "application/json", fingerprint, [], config),
   ];
   return { artifacts, validation: validation("short-drama.audio-index", "本地音轨停顿索引完成", [
-    { id: "audio-scanned", passed: scanned.some((item) => item.hasAudio), message: `扫描 ${scanned.filter((item) => item.hasAudio).length} 个含音轨素材` },
+    { id: "audio-scanned", passed: scanned.length > 0, message: `扫描 ${scanned.filter((item) => item.hasAudio).length} 个含音轨素材；无音轨素材允许生成空停顿索引` },
     { id: "pause-index", passed: pauses.every((item) => item.endMs >= item.startMs), message: `记录 ${pauses.length} 个静音区间；检测阈值 ${noiseDb} dB / ${minDuration}s` },
   ]) };
 }
@@ -269,8 +269,9 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
 async function executeDurationSolver(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
   const batches = batchService.listBatches(context.run.projectId);
   const configuredBatchId = typeof context.stage.config.batchId === "string" ? context.stage.config.batchId : null;
-  const selected = configuredBatchId ? batches.find((item) => item.id === configuredBatchId) : batches.length === 1 ? batches[0] : null;
-  if (!selected) throw new Error(batches.length === 0 ? "请先在组合编排中创建批次，再继续时长预算和组合求解" : "当前项目存在多个批次；请在工作流阶段配置中明确指定 batchId，不能自动猜测批次");
+  const selected = configuredBatchId ? batches.find((item) => item.id === configuredBatchId) : batches.filter((item) => batchService.listVariants(item.id).length === 0).length === 1 ? batches.find((item) => batchService.listVariants(item.id).length === 0) : null;
+  if (!selected) throw new Error(batches.length === 0 ? "请先在组合编排中创建批次，再继续时长预算和组合求解" : "当前项目有多个可用批次，或尚无空白批次；请创建一个专用于此工作流的新批次，避免自动猜测或覆盖已有方案");
+  if (batchService.listVariants(selected.id).length > 0) throw new Error("所选批次已有方案。为保护已有编排，工作流不会自动覆盖；请创建一个空白批次后重试");
   const result = batchService.generateBatchPlan(selected.id);
   if (!result.ok) throw new Error(result.errorSummary || "组合求解未生成可用方案");
   const variants = batchService.listVariants(selected.id);
@@ -343,9 +344,14 @@ async function executeValidateIterate(context: WorkflowExecutorContext): Promise
     const errors:string[]=[];
     if(!variant) errors.push("方案不存在或不属于当前项目");
     let total=0;
+    const sourceSegments = batchService.listVariantSegments(variantId);
+    if(sourceSegments.length!==segments.length) errors.push("计划片段数量与持久化方案不一致");
     const candidateRows = segments.map((segment) => db.prepare("SELECT c.review_status,c.evidence_status,c.start_ms,c.end_ms,a.duration_ms,a.availability_status FROM candidates c JOIN assets a ON a.id=c.asset_id WHERE c.id=? AND c.project_id=? AND c.asset_id=?").get(segment.candidateId,context.run.projectId,segment.assetId) as {review_status:string;evidence_status:string;start_ms:number;end_ms:number;duration_ms:number|null;availability_status:string}|undefined);
     segments.forEach((segment,index) => {
       total += segment.endMs-segment.startMs;
+      if(!Number.isFinite(segment.startMs)||!Number.isFinite(segment.endMs)||segment.endMs<=segment.startMs) errors.push(`片段 ${index+1} 时间码不是有效正数区间`);
+      const sourceSegment=sourceSegments[index];
+      if(!sourceSegment||sourceSegment.candidate_id!==segment.candidateId||sourceSegment.asset_id!==segment.assetId||sourceSegment.effective_start_ms!==segment.startMs||segment.endMs>sourceSegment.effective_end_ms) errors.push(`片段 ${index+1} 与原始方案不一致，或吸附后超出原候选边界`);
       const candidate = candidateRows[index];
       if(!candidate) errors.push(`片段 ${index+1} 的候选/素材关联无效`);
       else {
