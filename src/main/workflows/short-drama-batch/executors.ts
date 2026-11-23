@@ -11,7 +11,6 @@ import * as assetService from "../../services/asset-service";
 import * as projectService from "../../services/project-service";
 import * as providerService from "../../services/provider-service";
 import * as batchService from "../../services/batch-service";
-import { validateVariant } from "../../services/variant-validator";
 import {
   computeWorkflowSourceFingerprint,
   computeWorkflowStageConfigHash,
@@ -151,7 +150,7 @@ async function runFfmpegSilenceDetection(filePath: string, signal: AbortSignal, 
     });
   });
   const events: Array<{ type: "start" | "end"; seconds: number }> = [];
-  const pattern = /silence_(start|end):\\s*([0-9]+(?:\\.[0-9]+)?)/g;
+  const pattern = /silence_(start|end):\s*([0-9]+(?:\.[0-9]+)?)/g;
   for (const match of output.matchAll(pattern)) events.push({ type: match[1] as "start" | "end", seconds: Number(match[2]) });
   const pauses: Array<{ startMs: number; endMs: number; durationMs: number }> = [];
   let openStart: number | null = null;
@@ -200,7 +199,7 @@ async function executeSubtitleEvidence(context: WorkflowExecutorContext): Promis
   }
   if (audioAssetCount > 0 && transcriptCount === 0) throw new Error("已检测到音轨，但没有获得任何本地转写片段；请检查 Whisper 安装和素材音轨");
   const srt = subtitleRows.map((row, index) => `${index + 1}\n${formatSrtTime(row.startMs)} --> ${formatSrtTime(row.endMs)}\n[${row.relativePath}] ${row.text}\n`).join("\n");
-  const tsv = ["asset_id\\trelative_path\\tstart_ms\\tend_ms\\ttext", ...subtitleRows.map((row) => [row.assetId,row.relativePath,row.startMs,row.endMs,row.text.replace(/[\\t\\r\\n]+/g," ")].join("\\t"))].join("\n");
+  const tsv = ["asset_id\trelative_path\tstart_ms\tend_ms\ttext", ...subtitleRows.map((row) => [row.assetId,row.relativePath,row.startMs,row.endMs,row.text.replace(/[\t\r\n]+/g," ")].join("\t"))].join("\n");
   const artifacts = [
     await persistText(context, "subtitle_timeline", srt, "text/plain", fingerprint, inputs),
     await persistText(context, "subtitles_absolute", tsv, "text/tab-separated-values", fingerprint, inputs),
@@ -279,8 +278,8 @@ async function executeDurationSolver(context: WorkflowExecutorContext): Promise<
   const rows = variants.flatMap((variant) => batchService.listVariantSegments(variant.id).map((segment) => [
     selected.id,variant.id,segment.order_index,segment.candidate_id,segment.asset_id,
     segment.effective_start_ms,segment.effective_end_ms,segment.role,
-  ].join("\\t")));
-  const tsv = ["batch_id\\tvariant_id\\torder_index\\tcandidate_id\\tasset_id\\tstart_ms\\tend_ms\\trole", ...rows].join("\n");
+  ].join("\t")));
+  const tsv = ["batch_id\tvariant_id\torder_index\tcandidate_id\tasset_id\tstart_ms\tend_ms\trole", ...rows].join("\n");
   const { fingerprint } = await collectSources(context.run.projectId, context.signal);
   const artifact = await persistText(context, "edit_plan", tsv, "text/tab-separated-values", fingerprint, inputArtifacts(context, ["story-understanding"]));
   return { artifacts:[artifact], validation:validation("short-drama.duration-solver", "确定性组合求解已生成方案", [
@@ -302,12 +301,12 @@ async function executeAudioSnap(context: WorkflowExecutorContext): Promise<Workf
   const pausesData = JSON.parse(pausesRaw) as { pauses:Array<{assetId:string;startMs:number;endMs:number}> };
   const lines = plan.trim().split(/\r?\n/);
   const header = lines.shift();
-  if (header !== "batch_id\\tvariant_id\\torder_index\\tcandidate_id\\tasset_id\\tstart_ms\\tend_ms\\trole") throw new Error("组合计划格式不匹配，无法执行音频落点吸附");
-  const output = [`${header}\\tsnap_delta_ms\\tsnap_applied`];
+  if (header !== "batch_id\tvariant_id\torder_index\tcandidate_id\tasset_id\tstart_ms\tend_ms\trole") throw new Error("组合计划格式不匹配，无法执行音频落点吸附");
+  const output = [`${header}\tsnap_delta_ms\tsnap_applied`];
   let snappedCount = 0;
   for (const line of lines) {
     assertNotAborted(context.signal);
-    const columns = line.split("\\t");
+    const columns = line.split("\t");
     if (columns.length !== 8) throw new Error("组合计划包含格式错误的时间线行");
     const endMs = Number(columns[6]), assetId = columns[4], startMs = Number(columns[5]);
     const nearest = pausesData.pauses.filter((pause) => pause.assetId === assetId).map((pause) => pause.endMs)
@@ -316,7 +315,7 @@ async function executeAudioSnap(context: WorkflowExecutorContext): Promise<Workf
     const delta = nearest === undefined ? 0 : nearest-endMs;
     const apply = nearest !== undefined && Math.abs(delta) <= 1200;
     if (apply) { columns[6] = String(nearest); snappedCount++; }
-    output.push([...columns,String(apply?delta:0),String(apply)].join("\\t"));
+    output.push([...columns,String(apply?delta:0),String(apply)].join("\t"));
   }
   const { fingerprint } = await collectSources(context.run.projectId,context.signal);
   const artifact = await persistText(context,"snapped_plan",output.join("\n"),"text/tab-separated-values",fingerprint,inputArtifacts(context,["duration-solver","audio-index"]));
@@ -329,10 +328,10 @@ async function executeAudioSnap(context: WorkflowExecutorContext): Promise<Workf
 async function executeValidateIterate(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
   const textPlan = await readArtifactText(context,"audio-snap","snapped_plan");
   const lines = textPlan.trim().split(/\r?\n/), header = lines.shift();
-  if (!header?.startsWith("batch_id\\tvariant_id\\torder_index")) throw new Error("音频落点计划格式无效");
+  if (!header?.startsWith("batch_id\tvariant_id\torder_index")) throw new Error("音频落点计划格式无效");
   const grouped = new Map<string,Array<{candidateId:string;assetId:string;startMs:number;endMs:number;order:number}>>();
   for (const line of lines) {
-    const c = line.split("\\t");
+    const c = line.split("\t");
     if (c.length !== 10) throw new Error("音频落点计划包含格式错误的行");
     const list = grouped.get(c[1]) || [];
     list.push({candidateId:c[3],assetId:c[4],startMs:Number(c[5]),endMs:Number(c[6]),order:Number(c[2])});
