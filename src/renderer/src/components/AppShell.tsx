@@ -179,7 +179,7 @@ export function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [projectId, location.pathname]);
+  }, [projectId]);
 
   const message = useMemo(() => assistantMessage(location.pathname, overview), [location.pathname, overview]);
 
