@@ -290,14 +290,33 @@ export function WorkflowPage() {
           </select>
           {selectedRun && <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-medium text-slate-200">{selectedRun.title}</span><div className="flex flex-wrap items-center gap-2"><span className="text-slate-400">{selectedRun.status} · {new Date(selectedRun.createdAt).toLocaleString()}</span>{["queued","paused"].includes(selectedRun.status) && selectedRun.stages.some((stage) => stage.status === "pending" || stage.status === "ready") && !selectedRun.stages.some((stage) => stage.status === "blocked" || stage.status === "failed") && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id)}>继续调度</Button>}</div></div>
-            {selectedRun.stages.map((stage) => <div key={stage.id} className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
+            {selectedRun.stages.map((stage) => {
+              const stageEvents = workflowEvents.filter((event) => event.stageId === stage.id);
+              return <div key={stage.id} className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex flex-wrap items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" || stage.status === "blocked" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "blocked" && stage.error === "该阶段需要用户明确批准后才能执行" && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id,stage.id)}>批准并执行</Button>}{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}{["completed","failed","blocked","skipped"].includes(stage.status) && <Button size="sm" variant="ghost" disabled={workflowActionBusy || selectedRun.stages.some((item) => item.status === "running")} onClick={() => void invalidateWorkflowStage(selectedRun.id,stage.id)}>失效此阶段及下游</Button>}</div></div>
               <div className="mt-1 text-[10px] text-slate-400">第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}</div>
               {stage.id === "duration-solver" && <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-800/50 bg-amber-950/15 px-2.5 py-2 text-[10px] text-amber-100/90"><span>先到高光审核批准至少一条具备可追溯证据的候选，再批准组合求解；模型生成的候选默认仍是待审核。</span><Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/candidates`)}>打开高光审核</Button></div>}
               {stage.dependsOn.some((dependency) => selectedRun.stages.find((item) => item.id === dependency)?.status !== "completed" && selectedRun.stages.find((item) => item.id === dependency)?.status !== "skipped") && <div className="mt-1 text-[10px] text-amber-300">依赖尚未全部完成；当前阶段不能视为就绪。</div>}
               {stage.error && <div className="mt-1 text-[11px] text-rose-300">{stage.error}</div>}
-              {stage.artifacts.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{stage.artifacts.map((artifact) => <span key={artifact.key} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">{artifact.key} · {artifact.mediaType}</span>)}</div>}
-            </div>)}
+              {stage.artifacts.length > 0 && <div className="mt-2 space-y-1.5">
+                <div className="text-[10px] font-medium text-slate-400">阶段产物（{stage.artifacts.length}）</div>
+                {stage.artifacts.map((artifact) => <div key={artifact.key} className="rounded bg-slate-800/80 px-2.5 py-2 text-[10px] text-slate-300">
+                  <div className="font-medium">{artifact.key} · {artifact.mediaType}</div>
+                  <div className="mt-0.5 break-all text-slate-500">{artifact.uri}</div>
+                  {artifact.sha256 && <div className="mt-0.5 break-all text-slate-500">SHA-256：{artifact.sha256}</div>}
+                </div>)}
+              </div>}
+              <div className="mt-2 rounded-md border border-slate-700/70 bg-slate-900/50 p-2">
+                <div className="mb-1 text-[10px] font-medium text-slate-400">本阶段执行事件 · {stageEvents.length} 条</div>
+                {stageEvents.length ? <div className="max-h-28 space-y-1 overflow-auto">
+                  {stageEvents.slice(-8).map((event) => <div key={event.sequence} className="text-[10px]">
+                    <div className="flex flex-wrap justify-between gap-2 text-slate-500"><span>#{event.sequence} · {event.type}</span><span>{new Date(event.createdAt).toLocaleString()}</span></div>
+                    <div className="mt-0.5 text-slate-300">{event.message}</div>
+                  </div>)}
+                </div> : <p className="text-[10px] text-slate-500">暂无该阶段事件。</p>}
+              </div>
+            </div>;
+            })}
             {selectedRun.stages.some((stage) => stage.id === "human-review" && stage.status === "completed") && <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-[11px] leading-5 text-amber-100/90">自动处理阶段已完成，交付验收报告仍标记为“待人工验收”。生成的是 MUXI 标准化多时间线交付包，不是剪映原生草稿，也不代表已完成软件导入、视频渲染或最终导出。</div>}
             <div className="border-t border-slate-700 pt-3"><div className="mb-2 text-xs font-semibold text-slate-200">运行事件</div>
               {workflowEvents.length === 0 ? <p className="text-[10px] text-slate-400">暂无事件记录。</p> : <div className="max-h-48 space-y-1 overflow-auto">{workflowEvents.slice(-30).map((event) => <div key={event.sequence} className="rounded bg-slate-950/40 px-2.5 py-2 text-[10px]"><div className="flex flex-wrap justify-between gap-2 text-slate-400"><span>#{event.sequence} · {event.type}{event.stageId ? " / " + event.stageId : ""}</span><span>{new Date(event.createdAt).toLocaleString()}</span></div><div className="mt-0.5 text-slate-300">{event.message}</div></div>)}</div>}
