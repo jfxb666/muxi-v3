@@ -449,7 +449,9 @@ export function CompositionPage() {
       setError("方案尚未通过校验，不能进入导出。");
       return;
     }
-    navigate(`/project/${projectId}/export`);
+    const completedJob = jobs.find((job) => job.variant_id === variantId && job.status === "completed");
+    const handoff = completedJob ? `?renderJobId=${encodeURIComponent(completedJob.id)}` : "";
+    navigate(`/project/${projectId}/export${handoff}`);
   };
 
   const approvalMap = new Map(approvals.map((approval) => [approval.render_job_id, approval]));
