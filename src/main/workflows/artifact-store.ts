@@ -50,16 +50,20 @@ function canonicalize(value:unknown,seen=new WeakSet<object>()):unknown {
  throw new Error("指纹数据只允许 JSON 类型");
 }
 export function computeWorkflowFingerprint(value:unknown):string {
- return createHash("sha256").update(JSON.stringify(canonicalize(value))).digest("hex");
+ const serialized=JSON.stringify(canonicalize(value));
+ if(serialized===undefined)throw new Error("无法序列化工作流指纹");
+ return createHash("sha256").update(serialized).digest("hex");
 }
 export function computeWorkflowStageConfigHash(input:{config:Record<string,unknown>;inputs:Array<{key:string;sha256:string}>;parameters?:Record<string,unknown>}):string {
  const inputs=[...input.inputs].sort((a,b)=>a.key.localeCompare(b.key));
+ if(new Set(inputs.map(item=>item.key)).size!==inputs.length)throw new Error("阶段输入产物 key 重复");
  for(const item of inputs)if(!item.key||!SHA256.test(item.sha256))throw new Error("阶段输入产物指纹无效");
  return computeWorkflowFingerprint({config:input.config,inputs,parameters:input.parameters??{}});
 }
 export function computeWorkflowSourceFingerprint(input:{sources:Array<{relativePath:string;sizeBytes:number;mtimeMs:number;sha256?:string}>;profileVersion?:string}):string {
  const sources=[...input.sources].map(source=>({...source,relativePath:source.relativePath.replace(/\\/g,"/")})).sort((a,b)=>a.relativePath.localeCompare(b.relativePath));
- for(const source of sources){if(!source.relativePath||path.isAbsolute(source.relativePath)||source.relativePath.split("/").includes("..")||!Number.isSafeInteger(source.sizeBytes)||source.sizeBytes<0||!Number.isFinite(source.mtimeMs)||(source.sha256&&!SHA256.test(source.sha256)))throw new Error("素材来源指纹数据无效");}
+ for(const source of sources){if(!source.relativePath||path.isAbsolute(source.relativePath)||/^[a-z]:\//i.test(source.relativePath)||source.relativePath.startsWith("/")||source.relativePath.split("/").includes("..")||!Number.isSafeInteger(source.sizeBytes)||source.sizeBytes<0||!Number.isFinite(source.mtimeMs)||(source.sha256&&!SHA256.test(source.sha256)))throw new Error("素材来源指纹数据无效");}
+ if(new Set(sources.map(source=>source.relativePath)).size!==sources.length)throw new Error("素材来源相对路径重复");
  return computeWorkflowFingerprint({sources,profileVersion:input.profileVersion??"1"});
 }
 export async function cleanupWorkflowArtifactTemps():Promise<number>{
