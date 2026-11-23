@@ -134,7 +134,7 @@ export async function verifyWorkflowArtifactReference(input:ArtifactIdentity & {
  const filePath=artifactPath(artifactRoot(),input.sha256);
  try {const result=await hashFile(filePath);return result.sha256===input.sha256&&(input.sizeBytes===undefined||result.sizeBytes===input.sizeBytes);}catch{return false;}
 }
-export async function findReusableWorkflowArtifact(input:ArtifactCacheKey & {mediaType?:string}):Promise<WorkflowArtifactInput|null>{
+async function findReusableWorkflowArtifactUnlocked(input:ArtifactCacheKey & {mediaType?:string}):Promise<WorkflowArtifactInput|null>{
  assertCacheKey(input);
  const row=getDatabase().prepare(`SELECT a.* FROM workflow_artifacts a
   JOIN workflow_runs owner_run ON owner_run.id=a.run_id
@@ -157,6 +157,9 @@ export async function findReusableWorkflowArtifact(input:ArtifactCacheKey & {med
  }else getDatabase().prepare("UPDATE workflow_artifacts SET verified_at=? WHERE id=?").run(now,row.id);
  let metadata:Record<string,unknown>={};try{metadata=JSON.parse(row.metadata_json) as Record<string,unknown>;}catch{/* keep empty metadata */}
  return {key:row.artifact_key,uri:row.uri,mediaType:row.media_type,sha256:row.sha256,sourceFingerprint:row.source_fingerprint??undefined,producerStageId:row.stage_id,stageConfigHash:row.stage_config_hash??undefined,producerVersion:row.producer_version??undefined,sizeBytes:row.size_bytes??undefined,metadata};
+}
+export async function findReusableWorkflowArtifact(input:ArtifactCacheKey & {mediaType?:string}):Promise<WorkflowArtifactInput|null>{
+ return withWorkflowArtifactLock(() => findReusableWorkflowArtifactUnlocked(input));
 }
 export async function getWorkflowArtifactFilePath(input:ArtifactIdentity & {uri:string;sha256:string}):Promise<string>{
  const valid=await verifyWorkflowArtifactReference(input);
