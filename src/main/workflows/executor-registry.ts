@@ -42,9 +42,9 @@ export async function executeNextWorkflowStage(input:{runId:string;approved?:boo
  if(!before)throw new Error("工作流不存在");
  const stage=claimNextWorkflowStage({runId:input.runId,approved:input.approved});
  if(!stage)return getWorkflowRun(input.runId);
- const registration=resolveWorkflowExecutor(before.workflowId,stage);
  const controller=input.signal?null:new AbortController();
  try{
+  const registration=resolveWorkflowExecutor(before.workflowId,stage);
   const result=await registration.execute({run:before,stage,signal:input.signal??controller!.signal});
   return completeWorkflowStage({runId:input.runId,stageId:stage.id,artifacts:result.artifacts,validation:result.validation});
  }catch(error){
