@@ -431,9 +431,10 @@ async function executeDraftBuild(context: WorkflowExecutorContext): Promise<Work
   const plan = await readArtifactText(context, "audio-snap", "snapped_plan");
   const reportText = await readArtifactText(context, "validate-iterate", "validation_report");
   const report = JSON.parse(reportText) as { variantCount: number; passedCount: number; failedCount: number; variants: Array<{ variantId: string; passed: boolean }> };
-  if (!report || report.failedCount !== 0 || report.passedCount !== report.variantCount || report.variantCount < 1) {
+  if (!report || report.failedCount !== 0 || report.passedCount !== report.variantCount || report.variantCount < 1 || !Array.isArray(report.variants) || !report.variants.every((variant) => variant.passed)) {
     throw new Error("独立方案校验报告不存在、未通过或没有可交付方案，已阻止生成时间线包");
   }
+  const validatedVariantIds = new Set(report.variants.map((variant) => variant.variantId));
   const { project, sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
   const inputs = inputArtifacts(context, ["audio-snap", "validate-iterate"]);
   assertSourceFingerprint(inputs, fingerprint, context.stage.id);
@@ -451,6 +452,7 @@ async function executeDraftBuild(context: WorkflowExecutorContext): Promise<Work
     const columns = line.split("\t");
     if (columns.length !== 10) throw new Error("时间线计划包含无效字段数");
     const [rowBatchId, variantId, orderText, candidateId, assetId, startText, endText, role, deltaText, appliedText] = columns;
+    if (!validatedVariantIds.has(variantId)) throw new Error("方案未包含在通过校验的报告中：" + variantId);
     const source = byAsset.get(assetId);
     if (!source) throw new Error("时间线引用了当前项目中不可用的素材：" + assetId);
     const startMs = Number(startText), endMs = Number(endText), orderIndex = Number(orderText), snapDeltaMs = Number(deltaText);
@@ -479,6 +481,16 @@ async function executeDraftBuild(context: WorkflowExecutorContext): Promise<Work
     const row = db.prepare("SELECT title,strategy_type,hook,synopsis FROM variants WHERE id=?").get(variantId) as { title: string; strategy_type: string; hook: string; synopsis: string } | undefined;
     if (!row) throw new Error("方案在生成交付包时已被删除：" + variantId);
     segments.sort((a, b) => a.orderIndex - b.orderIndex);
+    const currentSegments = batchService.listVariantSegments(variantId);
+    if (currentSegments.length !== segments.length || segments.some((segment, index) => {
+      const current = currentSegments[index];
+      const originalEnd = segment.snapApplied ? segment.endMs - segment.snapDeltaMs : segment.endMs;
+      return !current || current.order_index !== segment.orderIndex || current.candidate_id !== segment.candidateId ||
+        current.asset_id !== segment.assetId || current.effective_start_ms !== segment.startMs ||
+        current.effective_end_ms !== originalEnd;
+    })) {
+      throw new Error("方案在校验后发生变化，已阻止生成过期时间线交付包：" + variantId);
+    }
     return {
       id: variantId, title: row.title, strategy: row.strategy_type, hook: row.hook, synopsis: row.synopsis,
       totalDurationMs: segments.reduce((sum, segment) => sum + segment.durationMs, 0),
