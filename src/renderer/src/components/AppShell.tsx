@@ -321,7 +321,7 @@ export function AppShell() {
           <div className="mui-topbar-context flex items-center gap-2 min-w-0">
             <FolderOpen size={14} style={{ color: "var(--color-primary)" }} />
             <span className="text-[13px] font-semibold truncate max-w-[240px]" title={projectName || undefined}>
-              {projectName || "项目总览"}
+              {projectName || "MUXI 工作台"}
             </span>
             {rootPath && (
               <span className="mui-topbar-path text-[10px] truncate max-w-[300px] hidden 2xl:block" style={{ color: "var(--color-text-dim)" }} title={rootPath}>
