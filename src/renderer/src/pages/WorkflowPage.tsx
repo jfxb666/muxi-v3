@@ -143,6 +143,18 @@ export function WorkflowPage() {
             ["已完成",maintenance.stages.filter(stage=>stage.status==="completed").length,"text-emerald-300"],
           ].map(([label,count,color])=><span key={String(label)} className={`rounded-md border border-slate-700 px-2 py-1 text-[10px] ${color}`}>{label} {count}</span>)}
         </div>}
+        {maintenance.stages.some((stage) => stage.status === "failed") && <div className="mt-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><div className="text-xs font-semibold text-rose-200">发现失败的工作流阶段</div><p className="mt-1 text-[10px] text-rose-200/70">查看失败原因、验证记录与依赖状态后，再决定是否重置并重新排队。</p></div>
+            <Button size="sm" variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>打开维护中心</Button>
+          </div>
+          <div className="mt-2 space-y-1.5">
+            {maintenance.stages.filter((stage) => stage.status === "failed").slice(0, 3).map((stage) => <div key={stage.runId + ":" + stage.stageId} className="rounded-md bg-slate-950/35 px-2.5 py-2 text-[10px]">
+              <div className="font-medium text-slate-200">{stage.stageId} · 第 {stage.attempt} 次尝试</div>
+              <div className="mt-0.5 text-rose-200/80">{stage.error || "阶段失败，尚无错误摘要"}</div>
+            </div>)}
+          </div>
+        </div>}
       </section>}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
