@@ -56,8 +56,15 @@ export function recoverInterruptedAgentRuns():number {
  const db=getDatabase(),rows=db.prepare("SELECT id FROM agent_runs WHERE status IN ('queued','running')").all() as {id:string}[];
  for(const row of rows){
   const now=new Date().toISOString(),message="应用重启导致 Agent 任务中断；原任务记录与事件已保留，请检查关联扫描/证据任务后重新启动";
-  db.prepare("UPDATE agent_runs SET status='failed',error=?,current_step=?,updated_at=? WHERE id=?").run(message,message,now,row.id);
-  appendAgentRunEvent(row.id,{id:randomUUID(),at:now,type:"error",message});
+  db.exec("BEGIN IMMEDIATE");
+  try {
+   db.prepare("UPDATE agent_runs SET status='failed',error=?,current_step=?,updated_at=? WHERE id=?").run(message,message,now,row.id);
+   appendAgentRunEvent(row.id,{id:randomUUID(),at:now,type:"error",message});
+   db.exec("COMMIT");
+  } catch(error) {
+   try { db.exec("ROLLBACK"); } catch { /* preserve original error */ }
+   throw error;
+  }
  }
  return rows.length;
 }
