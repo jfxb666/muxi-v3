@@ -17,6 +17,8 @@ type AgentReply = {
   suggestedAction: AgentAction;
   actionReason: string;
   providerReady: boolean;
+  run?: AgentRunSnapshot | null;
+  runStartError?: string;
 };
 type IpcResult<T = unknown> = { ok: boolean; data?: T; error?: string };
 type ChatMessage = {
@@ -171,6 +173,11 @@ export function AgentPage() {
         return;
       }
       addAssistantMessage(result.data.reply, result.data);
+      if (result.data.run) setAgentRun(result.data.run);
+      if (result.data.runStartError) {
+        setError(result.data.runStartError);
+        addAssistantMessage("我已经给出执行建议，但本地任务未能启动：" + result.data.runStartError);
+      }
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "小幕暂时无法回复。";
       setError(detail);
@@ -280,7 +287,7 @@ export function AgentPage() {
                   {message.suggestion && (
                     <div className="mui-card-flat p-3 space-y-2">
                       <div className="mui-eyebrow">小幕建议</div>
-                      {message.suggestion.suggestedAction === "scan_assets" && (
+                      {message.suggestion.suggestedAction === "scan_assets" && !message.suggestion.run && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
                             {message.suggestion.actionReason || "你确认后，将在本机对项目目录执行增量扫描。"}
@@ -290,7 +297,7 @@ export function AgentPage() {
                           </Button>
                         </div>
                       )}
-                      {message.suggestion.suggestedAction === "prepare_local_evidence" && (
+                      {message.suggestion.suggestedAction === "prepare_local_evidence" && !message.suggestion.run && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
                             {message.suggestion.actionReason || "你确认后，在本机执行场景切分和可用的语音转写，不上传素材。"}
