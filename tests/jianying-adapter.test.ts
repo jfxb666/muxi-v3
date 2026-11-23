@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
@@ -10,6 +11,8 @@ vi.mock("electron", () => ({
 import { buildCapcutTimelineSpec, CAPCUT_CLI_VERSION } from "../src/main/workflows/short-drama-batch/jianying-adapter";
 
 describe("native Jianying timeline spec", () => {
+  const episodeOne = path.resolve("media", "episode-01.mp4");
+  const episodeTwo = path.resolve("media", "episode-02.mp4");
   it("builds a deterministic editable video track and clips source-timed subtitles onto timeline time", () => {
     const spec = buildCapcutTimelineSpec({
       draftName: "MUXI-project-run-variant",
@@ -19,7 +22,7 @@ describe("native Jianying timeline spec", () => {
       fps: 30,
       segments: [
         {
-          sourcePath: "/media/episode-01.mp4",
+          sourcePath: episodeOne,
           startMs: 1000,
           endMs: 4000,
           durationMs: 3000,
@@ -30,7 +33,7 @@ describe("native Jianying timeline spec", () => {
           ],
         },
         {
-          sourcePath: "/media/episode-02.mp4",
+          sourcePath: episodeTwo,
           startMs: 5000,
           endMs: 7000,
           durationMs: 2000,
@@ -42,8 +45,8 @@ describe("native Jianying timeline spec", () => {
     expect(spec.name).toBe("MUXI 测试项目 第 1 条");
     expect(spec.tracks.map((track) => track.type)).toEqual(["video", "text"]);
     expect(spec.tracks[0].items).toEqual([
-      { path: "/media/episode-01.mp4", start: 0, duration: 3, sourceStart: 1, type: "video" },
-      { path: "/media/episode-02.mp4", start: 3, duration: 2, sourceStart: 5, type: "video" },
+      { path: episodeOne, start: 0, duration: 3, sourceStart: 1, type: "video" },
+      { path: episodeTwo, start: 3, duration: 2, sourceStart: 5, type: "video" },
     ]);
     expect(spec.tracks[1].items).toEqual([
       { text: "第一行对白", start: 0, duration: 0.5 },
@@ -59,7 +62,7 @@ describe("native Jianying timeline spec", () => {
       width: 1080,
       height: 1920,
       fps: 30,
-      segments: [{ sourcePath: "/media/episode.mp4", startMs: 100, endMs: 500, durationMs: 400 }],
+      segments: [{ sourcePath: path.resolve("media", "episode.mp4"), startMs: 100, endMs: 500, durationMs: 400 }],
     };
     expect(() => buildCapcutTimelineSpec({ ...base, draftName: "../outside" })).toThrow(/安全/);
     expect(() => buildCapcutTimelineSpec({ ...base, width: 100 })).toThrow(/画布/);
