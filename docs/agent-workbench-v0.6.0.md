@@ -34,9 +34,9 @@ Read-only stages can be claimed without approval. Any non-read-only stage must d
 
 ## v0.6.2 artifact integrity and cache increment
 - Migration v14 adds stage_config_hash, producer_version, size_bytes and verified_at to workflow_artifacts, plus a unique (run, stage, key) index and cache lookup index.
-- Artifact files are stored below the Electron userData artifacts/workflows directory, never in SQLite blobs and never under the original media directory.
+- Artifact files are stored as SHA-256 content-addressed objects below the Electron userData artifacts/workflows/objects directory, never in SQLite blobs and never under the original media directory. Identical bytes deduplicate across workflow runs.
 - writeWorkflowArtifact writes bytes to a unique temporary file, fsyncs, hashes SHA-256, atomically promotes to a content-addressed file and only then registers its opaque muxi-artifact:// URI in SQLite. importWorkflowArtifact streams an existing generated file into the same commit path.
-- Cache reuse requires exact source fingerprint, stage-config hash, producer version and media type match; the stored file is re-hashed and its size checked before reuse. Corrupt or missing files are cache misses, never accepted as valid outputs.
+- Cache reuse searches prior runs for the same project and workflow ID and requires exact source fingerprint, stage-config hash, producer version and media type match; the stored file is re-hashed and its size checked before reuse. A verified hit is linked into the current run's artifact row without copying the binary. Corrupt or missing files are cache misses, never accepted as valid outputs.
 - computeWorkflowSourceFingerprint and computeWorkflowStageConfigHash provide deterministic hashes. Stage config identity includes upstream artifact hashes and parameters, so changed inputs naturally miss downstream cache entries.
 - completeWorkflowStage now refuses arbitrary file paths or unregistered URIs; every returned artifact must match a durable Artifact Store row and pass SHA-256 + byte-size verification before a stage can complete.
 - Application startup removes abandoned .tmp-* files. Content-addressed files and metadata remain local.
