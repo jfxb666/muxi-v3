@@ -54,11 +54,14 @@ PR：#3（Draft）
 第一步：阅读以下文件，理解现有实现，不要先重写：
 - src/main/ai/agent-service.ts
 - src/main/ai/agent-intent.ts
+- src/main/ai/agent-tools.ts
+- src/main/ai/provider-adapter.ts
 - src/main/services/scan-service.ts
 - src/main/services/evidence-service.ts
 - src/main/services/transcription-service.ts
 - src/main/media/scene-detect.ts
 - tests/agent-intent.test.ts
+- tests/agent-tools.test.ts
 - docs/agent-workbench-v0.4.1-review.md
 - src/main/ai/agent-runtime.ts
 - src/main/ipc/register-ipc.ts
@@ -80,7 +83,7 @@ PR：#3（Draft）
 
 第三步：执行并记录真实命令结果：
 npm run typecheck
-npm test -- tests/agent-intent.test.ts
+npm test -- tests/agent-intent.test.ts tests/agent-tools.test.ts
 npm test
 npm run build
 如环境允许，再运行 npm run electron:dev 和 npm run e2e。
