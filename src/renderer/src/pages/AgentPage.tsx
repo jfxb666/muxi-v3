@@ -387,7 +387,7 @@ export function AgentPage() {
               <div className="text-[10px] font-semibold tracking-[0.12em]" style={{color:"var(--color-cyan)"}}>共享项目上下文</div>
               <h2 className="mt-1 truncate text-base font-semibold">{overview.name}</h2>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]" style={{color:"var(--color-text-muted)"}}>
-                <Chip tone={overview.root_status==="available"?"mint":"warning"}>{overview.root_status==="available"?"项目目录可用":"项目目录需检查"}</Chip>
+                <Chip tone={["available","empty"].includes(overview.root_status)?"mint":"warning"}>{["available","empty"].includes(overview.root_status)?"项目目录可用":"项目目录需检查"}</Chip>
                 <Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"素材授权已记录":"尚未记录素材授权"}</Chip>
                 <span>工作流与 Agent 共用此项目的素材、任务和产物</span>
               </div>
