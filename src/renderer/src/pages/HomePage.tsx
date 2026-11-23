@@ -80,8 +80,8 @@ export function HomePage() {
     : "继续生产或查看交付记录";
 
   return (
-    <div className="mx-auto w-full max-w-[1440px] space-y-6">
-      <section className="relative overflow-hidden rounded-2xl border border-slate-700/70 bg-gradient-to-br from-slate-900 via-[#12233d] to-[#18365a] p-6 md:p-8">
+    <div className="mui-home-page mx-auto w-full max-w-[1440px] space-y-6">
+      <section className="mui-home-hero relative overflow-hidden rounded-2xl border border-slate-700/70 bg-gradient-to-br from-slate-900 via-[#12233d] to-[#18365a] p-6 md:p-8">
         <div className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full bg-sky-400/10 blur-3xl" />
         <div className="relative grid gap-8 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)] lg:items-end">
           <div className="max-w-3xl space-y-4">
@@ -121,7 +121,7 @@ export function HomePage() {
       {overviewUnavailable && !loading && <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">项目列表已加载，但项目统计暂时不可用。请刷新重试；当前不会将未知统计显示为 0。</div>}
 
       <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,0.7fr)]">
-        <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
+        <div className="mui-home-panel rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <h2 className="mt-1 text-lg font-semibold text-slate-100">继续上次创作</h2>
