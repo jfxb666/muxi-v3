@@ -81,7 +81,7 @@ export async function completeWorkflowStage(input:{runId:string;stageId:string;a
   if(!output||output.mediaType!==a.mediaType)throw new Error(`阶段产物声明不匹配：${a.key}`);
   const stored=db.prepare("SELECT uri,media_type,sha256,source_fingerprint,stage_config_hash,producer_version,size_bytes FROM workflow_artifacts WHERE run_id=? AND stage_id=? AND artifact_key=?").get(input.runId,input.stageId,a.key) as {uri:string;media_type:string;sha256:string|null;source_fingerprint:string|null;stage_config_hash:string|null;producer_version:string|null;size_bytes:number|null}|undefined;
   if(!stored||stored.uri!==a.uri||stored.media_type!==a.mediaType||stored.sha256!==a.sha256||stored.source_fingerprint!==a.sourceFingerprint||stored.stage_config_hash!==a.stageConfigHash||stored.producer_version!==a.producerVersion||stored.size_bytes!==a.sizeBytes)throw new Error(`产物尚未由本地 Artifact Store 持久化：${a.key}`);
-  if(!await verifyWorkflowArtifactReference({runId:input.runId,stageId:input.stageId,key:a.key,uri:a.uri,sha256:a.sha256}))throw new Error(`产物文件缺失或 SHA-256 校验失败：${a.key}`);
+  if(!await verifyWorkflowArtifactReference({runId:input.runId,stageId:input.stageId,key:a.key,uri:a.uri,sha256:a.sha256,sizeBytes:a.sizeBytes}))throw new Error(`产物文件缺失或 SHA-256 校验失败：${a.key}`);
  }
  if(definition.requiresValidation&&(!input.validation||input.validation.status!=="PASS"||input.validation.checks.length===0||input.validation.checks.some(check=>!check.passed)))throw new Error("该阶段必须先通过独立验证器的全部检查，才能标记完成");
  const now=new Date().toISOString(); db.exec("BEGIN IMMEDIATE");
