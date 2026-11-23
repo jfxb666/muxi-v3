@@ -212,14 +212,14 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 
 ## Increment 15 — Real short-drama executors and dependency dispatcher
 
-- Registered nine short-drama stage executors in the Electron main-process startup: local asset inventory, scene/Whisper subtitle timing, FFmpeg silence indexing, provider-backed story understanding, deterministic batch planning, silence-onset snapping, independent plan validation, portable timeline-manifest packaging, and manual acceptance checklist generation.
+- Registered ten short-drama stage executors in the Electron main-process startup: local asset inventory, scene/Whisper subtitle timing, FFmpeg silence indexing, provider-backed story understanding, deterministic batch planning, silence-onset snapping, independent plan validation, portable timeline-manifest packaging, version-gated native JianYing project generation, and manual acceptance checklist generation.
 - Added a per-run serialized dispatcher that claims only dependency-ready stages, advances safe work automatically, stops at each non-read-only permission boundary for exact-stage user approval, and does not carry approval to later stages.
 - Executor resolution now happens before claiming a stage. Missing or mismatched handlers leave the stage pending with a stage.executor_missing audit event rather than incrementing the attempt or recording a false business failure.
 - Claim selection now skips pending stages whose dependencies are incomplete so independent branches can continue. When remaining work is waiting on failed/blocked predecessors, the run is explicitly paused with an audit event.
 - Startup recovery now re-offers queued and paused runs to the dispatcher after recovery. Non-idempotent interrupted stages remain blocked for manual review.
 - Short-drama downstream stages compare source fingerprints to upstream artifacts; a changed source requires invalidation/reprocessing instead of mixing artifacts from different source snapshots.
 - The duration solver creates/reuses a workflow-run + source-fingerprint-isolated batch when no batch is pinned (defaults: 3 variants, 30–60 seconds, automatic strategy). A transactional onlyIfEmpty guard prevents replacing any existing variant set; retries reuse previously created variants.
-- Final automatic outputs are a hash-verified MUXI portable multi-timeline manifest and a manual acceptance checklist. The manifest clearly declares that it is not a native Jianying project; native editor generation, final rendering, and export remain separate work.
+- Final automatic outputs include a hash-verified MUXI portable multi-timeline manifest, plus a version-gated native JianYing draft stage when a readable 5.9.x seed exists. The native adapter builds editable video cuts and source-timed ASR subtitle tracks per variant, then runs structural lint/version checks. It does not render a finished video or claim desktop open/save acceptance.
 - Added tests/workflow-dispatcher.test.ts for approval gates, missing executors, and independent dependency branches. Tests are source-authored only and have not been run in this environment.
 
 ## Increment 15 validation boundary
@@ -239,3 +239,14 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - Claim-time attempt-budget checks also protect crash recovery; an interrupted idempotent stage cannot bypass its configured retry ceiling.
 - Stage failure, retry queueing, executor-missing wait, dependency pause and interrupted-run recovery now commit state plus audit events atomically.
 - The final checklist-generation phase is classified as an approved local artifact write, rather than a read-only action, because it persists a delivery report.
+
+
+## Increment 16 — Native JianYing draft execution and subtitle timeline
+
+- Added a pinned capcut-cli 0.36.0 runtime dependency (MIT, zero runtime dependencies) and Electron asarUnpack packaging for its executable files.
+- Native generation targets the JianYingPro draft store explicitly on Windows/macOS. It requires a readable JianYing 5.9.x seed, preflights all readable projects in that store, and refuses CapCut/mixed-editor or unsupported versions. It uses --template auto to derive a clean skeleton from the app-authored seed, plus --jianying; it never uses the CapCut bundled template as a JianYing substitute and never passes --force-write.
+- Each approved variant becomes a distinct native editable draft. The adapter compiles sequential source-time video cuts and overlays ASR subtitle cues clipped to each selected source interval and remapped onto timeline time.
+- Added media-copy preflight with a default 15 GiB total ceiling, deterministic per-run draft naming, ownership sidecars, safe reuse of matching drafts, refusal to overwrite unrelated projects, and post-write lint/version checks.
+- The human-review stage now depends on both portable manifest and native JianYing output, verifies each timeline file exists, and records app version, compatibility warnings, paths, media-copy estimate and five desktop acceptance checks.
+- Added tests/jianying-adapter.test.ts and tests/short-drama-executors.test.ts; tests are authored but not executed here. No typecheck, unit test, build, Windows Electron, actual JianYing 5.9 import/save/reopen, Whisper/FFmpeg fixture, or desktop visual acceptance is claimed.
+- A compatible 5.9.x seed project is a real prerequisite. If the draft store is empty, encrypted/unreadable, mixed-editor or outside the supported range, native export stops safely while the MUXI manifest remains intact.
