@@ -94,7 +94,7 @@ export function AgentPage() {
       const runsResult = (await window.muxi.ai.listRuns({ projectId })) as IpcResult<AgentRunSnapshot[]>;
       if (runsResult.ok && runsResult.data) {
         setAgentRun((current) => {
-          if (current && ["queued", "running"].includes(current.status)) return current;
+          if (current && current.projectId === projectId && ["queued", "running"].includes(current.status)) return current;
           return runsResult.data!.find((run) => ["queued", "running"].includes(run.status)) || runsResult.data![0] || null;
         });
       }
