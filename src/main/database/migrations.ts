@@ -531,6 +531,18 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         ON workflow_artifacts(run_id, stage_id, artifact_key, source_fingerprint, stage_config_hash, producer_version);
     `,
   },
+
+  {
+    version: 15,
+    name: "workflow-analysis-idempotency",
+    sql: `
+      ALTER TABLE analysis_runs ADD COLUMN workflow_run_id TEXT REFERENCES workflow_runs(id) ON DELETE SET NULL;
+      ALTER TABLE analysis_runs ADD COLUMN workflow_source_fingerprint TEXT;
+      ALTER TABLE analysis_runs ADD COLUMN workflow_config_hash TEXT;
+      CREATE INDEX IF NOT EXISTS idx_analysis_runs_workflow_reuse
+        ON analysis_runs(workflow_run_id, asset_id, workflow_source_fingerprint, workflow_config_hash, status);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
