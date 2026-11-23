@@ -11,6 +11,7 @@ import {
   PanelHead, ProgressBar, Segmented, compareFileNames, formatBytes, fileNameOf, cx, shortTimecode,
 } from "../components/ui";
 
+import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
 interface Asset {
   id: string;
   source_path: string;
@@ -292,6 +293,7 @@ export function AssetsPage() {
   };
 
   return (
+    <WorkflowStageFrame stageKey="assets">
     <div className="mui-page mui-page-tight">
       <PageHeader
         helpArticleId="assets-scan"
@@ -759,5 +761,6 @@ export function AssetsPage() {
         />
       )}
     </div>
+    </WorkflowStageFrame>
   );
 }
