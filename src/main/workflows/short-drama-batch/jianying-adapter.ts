@@ -69,12 +69,12 @@ export function buildCapcutTimelineSpec(input: NativeTimelineSpecInput): CapcutC
     return item;
   });
   return {
-    name: input.displayName,
+    name: input.draftName,
     width: input.width,
     height: input.height,
     fps: input.fps,
     ratio: "original",
-    tracks: [{ type: "video", name: "MUXI 主视频轨", items }],
+    tracks: [{ type: "video", name: `MUXI 主视频轨 · ${input.displayName}`, items }],
   };
 }
 
