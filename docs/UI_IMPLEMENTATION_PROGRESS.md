@@ -137,3 +137,19 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - Switching to an empty batch/variant now explicitly clears dependent state; variant-detail loading runs for the empty selection as well, preventing the previous variant's timeline and validation from remaining visible.
 - The project-scope effect invalidates all pending request sequences during cleanup/unmount.
 - Source-level state-integrity change only; no typecheck, test suite, build, Electron, or browser QA is claimed.
+
+
+## Increment 11 — Agent / Workflow / Task Center synchronization
+
+- Agent project overview, active render-task count, and persisted Agent run history now use request sequencing and project identity checks; a slower response from a previous project cannot replace the current project's context.
+- Agent run polling is bound to both the active project ID and run ID. Poll results are accepted only when both identifiers match; completion refreshes the same project's overview and active-task count.
+- Switching projects resets the Agent conversation, draft, transient busy flags, overview, and selected run so the previous project's chat and execution state are not presented as belonging to the new project.
+- Chat replies and local Agent start results are discarded after a project switch; returned run snapshots must identify the project that initiated them. Stale start errors are also ignored.
+- Workflow clears its previous project's overview, maintenance summary, active-task count, and error before loading the next project. Its existing effect-cancellation guard still discards late responses.
+- Task Center resets project-scoped selection and detail on project changes, filters list responses by `project_id`, and verifies the returned detail's task ID and project ID before displaying it. Detail reads and task actions are guarded against stale project responses.
+- These changes reuse existing IPC and SQLite records; no new task schema, duplicate artifact state, or automatic workflow execution was introduced.
+
+## Verification boundaries for increment 11
+
+- GitHub source read-back was used to inspect the changed page implementations and commit contents.
+- No local typecheck, unit tests, production build, Electron runtime, browser/Playwright run, or Huashu visual scripts were executed. Do not interpret source review as runtime verification.
