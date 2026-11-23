@@ -8,11 +8,18 @@ import { computeWorkflowFingerprint } from "../artifact-store";
 export const CAPCUT_CLI_VERSION = "0.36.0";
 export const DEFAULT_MAX_NATIVE_COPY_BYTES = 15 * 1024 * 1024 * 1024;
 
+export interface NativeTimelineCaption {
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
 export interface NativeTimelineSegment {
   sourcePath: string;
   startMs: number;
   endMs: number;
   durationMs: number;
+  captions?: NativeTimelineCaption[];
 }
 
 export interface NativeTimelineSpecInput {
@@ -31,9 +38,9 @@ export interface CapcutCompileSpec {
   fps: number;
   ratio: string;
   tracks: Array<{
-    type: "video";
+    type: "video" | "text";
     name: string;
-    items: Array<{ path: string; start: number; duration: number; sourceStart: number; type: "video" }>;
+    items: Array<{ path?: string; text?: string; start: number; duration: number; sourceStart?: number; type?: "video" }>;
   }>;
 }
 
@@ -51,30 +58,46 @@ export function buildCapcutTimelineSpec(input: NativeTimelineSpecInput): CapcutC
   }
   if (input.segments.length === 0) throw new Error("没有可构建的剪映时间线片段");
   let cursorMs = 0;
-  const items = input.segments.map((segment) => {
+  const videoItems: CapcutCompileSpec["tracks"][number]["items"] = [];
+  const textItems: CapcutCompileSpec["tracks"][number]["items"] = [];
+  for (const segment of input.segments) {
     if (!path.isAbsolute(segment.sourcePath) || !Number.isSafeInteger(segment.startMs) ||
         !Number.isSafeInteger(segment.endMs) || !Number.isSafeInteger(segment.durationMs) ||
         segment.startMs < 0 || segment.endMs <= segment.startMs ||
         segment.durationMs !== segment.endMs - segment.startMs) {
       throw new Error("剪映时间线包含无效素材路径或时间码");
     }
-    const item = {
+    videoItems.push({
       path: segment.sourcePath,
       start: cursorMs / 1000,
       duration: segment.durationMs / 1000,
       sourceStart: segment.startMs / 1000,
-      type: "video" as const,
-    };
+      type: "video",
+    });
+    for (const caption of segment.captions ?? []) {
+      const startMs = Math.max(segment.startMs, caption.startMs);
+      const endMs = Math.min(segment.endMs, caption.endMs);
+      const text = caption.text.replace(/[\\t\\r\\n]+/g, " ").trim();
+      if (!text || endMs - startMs < 120) continue;
+      textItems.push({
+        text,
+        start: (cursorMs + startMs - segment.startMs) / 1000,
+        duration: (endMs - startMs) / 1000,
+      });
+    }
     cursorMs += segment.durationMs;
-    return item;
-  });
+  }
+  const tracks: CapcutCompileSpec["tracks"] = [
+    { type: "video", name: `MUXI 主视频轨 · ${input.displayName}`, items: videoItems },
+  ];
+  if (textItems.length > 0) tracks.push({ type: "text", name: "MUXI 中文字幕", items: textItems });
   return {
     name: input.draftName,
     width: input.width,
     height: input.height,
     fps: input.fps,
     ratio: "original",
-    tracks: [{ type: "video", name: `MUXI 主视频轨 · ${input.displayName}`, items }],
+    tracks,
   };
 }
 
