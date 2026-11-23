@@ -294,7 +294,6 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
       messages.push({
         role: "tool",
         tool_call_id: call.id,
-        name: call.function.name.slice(0, 64),
         content: JSON.stringify(toolResult),
       });
     }
