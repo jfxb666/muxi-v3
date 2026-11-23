@@ -81,6 +81,11 @@ const api = {
   ai: {
     analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number }) => invoke("muxi:ai:analyze", input),
     requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number }) => invoke("muxi:ai:requestPreview", input),
+    agentChat: (input: {
+      projectId: string;
+      message: string;
+      history?: Array<{ role: "user" | "assistant"; content: string }>;
+    }) => invoke("muxi:ai:agentChat", input),
   },
   candidates: {
     list: (input: { projectId: string }) => invoke("muxi:candidates:list", input),
