@@ -37,6 +37,29 @@ export function createWorkflowRun(input:{projectId:string;definition:WorkflowDef
  } catch(error) { db.exec("ROLLBACK"); throw error; }
  return getWorkflowRun(id)!;
 }
+export function getWorkflowStageDefinition(runId:string,stageId:string):WorkflowStageDefinition|null {
+ const row=getDatabase().prepare("SELECT definition_json FROM workflow_stages WHERE run_id=? AND stage_id=?").get(runId,stageId) as {definition_json:string}|undefined;
+ if(!row)return null;
+ return json<WorkflowStageDefinition|null>(row.definition_json,null);
+}
+
+export function waitForWorkflowStageExecutor(input:{runId:string;stageId:string;reason:string}):WorkflowRunSnapshot {
+ const db=getDatabase();
+ return inImmediateTransaction(db,()=>{
+  const row=db.prepare("SELECT status FROM workflow_stages WHERE run_id=? AND stage_id=?").get(input.runId,input.stageId) as {status:WorkflowStageStatus}|undefined;
+  if(!row)throw new Error("工作流阶段不存在");
+  if(row.status==="running")throw new Error("执行中的阶段不能等待执行器注册");
+  if(row.status!=="completed"&&row.status!=="failed"&&row.status!=="skipped"){
+   db.prepare("UPDATE workflow_stages SET status='pending',error=? WHERE run_id=? AND stage_id=?").run(input.reason.slice(0,1000),input.runId,input.stageId);
+   db.prepare("UPDATE workflow_runs SET status='paused',current_stage_id=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),input.runId);
+   appendEvent(input.runId,"stage.executor_missing",input.stageId,"阶段等待执行器注册，未启动执行", {reason:input.reason.slice(0,500)});
+  }
+  const run=getWorkflowRun(input.runId);
+  if(!run)throw new Error("工作流不存在");
+  return run;
+ });
+}
+
 export function getWorkflowRun(runId:string):WorkflowRunSnapshot|null {
  const db=getDatabase(), run=db.prepare("SELECT * FROM workflow_runs WHERE id=?").get(runId) as RunRow|undefined;
  if(!run)return null;
@@ -56,10 +79,15 @@ export function claimNextWorkflowStage(input:{runId:string;approved?:boolean;exp
   const definition=validateWorkflowDefinition(json<WorkflowDefinition>(run.definition_json,{} as WorkflowDefinition));
   const rows=db.prepare("SELECT * FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(input.runId) as StageRow[];
   const done=new Set(rows.filter(s=>s.status==="completed"||s.status==="skipped").map(s=>s.stage_id));
-  const row=rows.find(s=>s.status==="pending"||s.status==="ready"||(s.status==="blocked"&&input.approved===true&&s.error==="该阶段需要用户明确批准后才能执行"));
-  if(!row || (input.expectedStageId && row.stage_id!==input.expectedStageId))return {claimed:null,blocked:null};
+  const row=rows.find(s=>{
+   if(input.expectedStageId && s.stage_id!==input.expectedStageId)return false;
+   const eligible=s.status==="pending"||s.status==="ready"||(s.status==="blocked"&&input.approved===true&&s.error==="该阶段需要用户明确批准后才能执行");
+   if(!eligible)return false;
+   const stage=definition.stages.find(item=>item.id===s.stage_id);
+   return !!stage && stage.dependsOn.every(dep=>done.has(dep));
+  });
+  if(!row)return {claimed:null,blocked:null};
   const stage=definition.stages.find(s=>s.id===row.stage_id)!;
-  if(!stage.dependsOn.every(dep=>done.has(dep)))return {claimed:null,blocked:null};
   if(stage.risk!=="read_only"&&(!stage.requiresApproval||input.approved!==true)){
    db.prepare("UPDATE workflow_stages SET status='blocked',error=? WHERE run_id=? AND stage_id=? AND status IN ('pending','ready')").run("该阶段需要用户明确批准后才能执行",input.runId,row.stage_id);
    db.prepare("UPDATE workflow_runs SET status='paused',updated_at=? WHERE id=?").run(new Date().toISOString(),input.runId);
