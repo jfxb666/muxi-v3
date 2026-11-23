@@ -138,7 +138,8 @@ export async function extractKeyframe(
   inputPath: string,
   timeMs: number,
   outputPath: string,
-  width = 320
+  width = 320,
+  signal?: AbortSignal
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const args = [
@@ -162,18 +163,40 @@ export async function extractKeyframe(
 
     const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
     let stderr = "";
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      if (error) reject(error);
+      else resolve();
+    };
+    const onAbort = () => {
+      proc.kill();
+      finish(new Error("SCENE_DETECT_CANCELLED"));
+    };
+
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
     proc.stderr.on("data", (chunk) => (stderr += chunk.toString()));
-    proc.on("error", (err) => reject(new Error(`关键帧启动失败: ${err.message}`)));
+    proc.on("error", (err) => finish(new Error(`关键帧启动失败: ${err.message}`)));
     proc.on("close", (code) => {
+      if (signal?.aborted) {
+        finish(new Error("SCENE_DETECT_CANCELLED"));
+        return;
+      }
       if (code !== 0) {
-        reject(new Error(`关键帧提取失败 (${code}): ${stderr.slice(-300)}`));
+        finish(new Error(`关键帧提取失败 (${code}): ${stderr.slice(-300)}`));
         return;
       }
       if (!fs.existsSync(outputPath)) {
-        reject(new Error("关键帧提取失败: 输出文件不存在"));
+        finish(new Error("关键帧提取失败: 输出文件不存在"));
         return;
       }
-      resolve();
+      finish();
     });
   });
 }
