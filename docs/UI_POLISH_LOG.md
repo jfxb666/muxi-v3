@@ -51,3 +51,13 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Added an explicit missing-project recovery state to the Workflow route.
 - The current implementation still uses the repository's existing system font stack and dark shell tokens; no external font/CDN dependency was introduced. A full Direction 3 token and typography pass remains open.
 - These are source-level corrections informed by Huashu's web/content/polish guidance. They do not replace screenshot-based review; 1440px / 375px, contrast, touch targets, and keyboard behavior remain unverified.
+
+
+## Direction 3 implementation polish · increment 2 · 2026-11-23
+
+- The Agent workspace now opens with a shared project context strip: project identity, directory availability, rights-record state, and live project summary counts. It links directly to the same project's Workflow and Task Center.
+- Agent action suggestions are explicitly labeled as action plans. Local scan/evidence cards state their execution scope and data boundary; the existing confirmation controls remain the only way to start these tasks.
+- Added handler-level prerequisites for local Agent tools: recorded rights confirmation and a usable project directory are required. UI disabled states mirror the same guard.
+- Workflow stage cards now state entry conditions, inputs, outputs, human confirmation gates, and recovery guidance. Copy explicitly warns that aggregate counters are not proof of QA approval or a currently running task.
+- Global color tokens and common surfaces now use a cool-blue workspace palette instead of the prior purple-heavy palette, aligning the production UI with the selected Direction 3 prototype.
+- Source-level review only. Browser screenshots, 1440px/375px checks, console review, keyboard/touch testing, Huashu `design_lint.py`, and `polish.py shot` remain unexecuted and are not marked passed.
