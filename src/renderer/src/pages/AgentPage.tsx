@@ -39,6 +39,17 @@ interface AsrStatus {
   ready: boolean;
   error?: string;
 }
+interface AgentRunSnapshot {
+  id: string;
+  projectId: string;
+  tool: "scan_project" | "prepare_local_evidence";
+  status: "queued" | "running" | "completed" | "completed_with_errors" | "cancelled" | "failed";
+  progress: number;
+  currentStep: string;
+  result?: Record<string, number>;
+  error?: string;
+  events: Array<{ id: string; at: string; type: string; message: string; progress?: number }>;
+}
 
 const QUICK_PROMPTS = [
   "带我完成第一条成片",
@@ -78,6 +89,7 @@ export function AgentPage() {
   const [scanBusy, setScanBusy] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
   const [localProgress, setLocalProgress] = useState("");
+  const [agentRun, setAgentRun] = useState<AgentRunSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -96,6 +108,20 @@ export function AgentPage() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, sending]);
+
+  useEffect(() => {
+    if (!agentRun || !["queued", "running"].includes(agentRun.status)) return;
+    const timer = window.setInterval(() => {
+      void window.muxi.ai.getRun({ runId: agentRun.id }).then((raw) => {
+        const result = raw as IpcResult<AgentRunSnapshot>;
+        if (result.ok && result.data) {
+          setAgentRun(result.data);
+          if (!["queued", "running"].includes(result.data.status)) void loadOverview();
+        }
+      }).catch(() => undefined);
+    }, 800);
+    return () => window.clearInterval(timer);
+  }, [agentRun?.id, agentRun?.status]);
 
   const stages = useMemo(() => overview ? productionStages(overview) : [], [overview]);
   const nextStep = useMemo(() => nextStepAction(overview), [overview]);
@@ -147,74 +173,40 @@ export function AgentPage() {
     }
   };
 
-  const startLocalScan = async () => {
-    if (!projectId || scanBusy) return;
-    setScanBusy(true);
+  const startAgentTool = async (tool: AgentRunSnapshot["tool"]) => {
+    if (!projectId || scanBusy || localBusy ||
+      (agentRun && ["queued", "running"].includes(agentRun.status))) return;
+    setScanBusy(tool === "scan_project");
+    setLocalBusy(tool === "prepare_local_evidence");
     setError(null);
     try {
-      const result = (await window.muxi.scan.start({
+      const result = (await window.muxi.ai.startRun({
         projectId,
-        mode: "incremental",
-      })) as IpcResult;
-      if (!result.ok) throw new Error(result.error || "启动扫描失败");
-      addAssistantMessage("已启动本地增量扫描。视频不会上传到云端；扫描进度、导入数量和失败项可以在素材管理中查看。");
-      navigate("/project/" + projectId + "/assets");
+        tool,
+        approved: true,
+      })) as IpcResult<AgentRunSnapshot>;
+      if (!result.ok || !result.data) throw new Error(result.error || "Agent 任务启动失败");
+      setAgentRun(result.data);
+      addAssistantMessage(tool === "scan_project"
+        ? "已按安全自主模式启动本地增量扫描。我会持续跟踪进度；你可以随时停止。"
+        : "已按安全自主模式启动本地场景切分与可用的语音转写。处理在本机完成，你可以随时停止。");
     } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : "启动本地扫描失败";
+      const detail = cause instanceof Error ? cause.message : "Agent 任务启动失败";
       setError(detail);
       addAssistantMessage(detail);
     } finally {
       setScanBusy(false);
+      setLocalBusy(false);
     }
   };
 
-  const prepareLocalEvidence = async () => {
-    if (!projectId || localBusy) return;
-    setLocalBusy(true);
-    setError(null);
-    let sceneDone = 0;
-    let asrDone = 0;
-    let failed = 0;
-    try {
-      const [assetsResult, asrResult] = await Promise.all([
-        window.muxi.assets.list({ projectId }) as Promise<IpcResult<AssetRow[]>>,
-        window.muxi.system.asrStatus() as Promise<IpcResult<AsrStatus>>,
-      ]);
-      if (!assetsResult.ok || !assetsResult.data) {
-        throw new Error(assetsResult.error || "读取素材失败");
-      }
-      const assets = assetsResult.data.filter((asset) => asset.availability_status === "available");
-      if (assets.length === 0) {
-        throw new Error("当前没有可用素材。请先扫描或导入视频。");
-      }
-      const asrReady = asrResult.ok && asrResult.data?.ready === true;
-      for (let index = 0; index < assets.length; index += 1) {
-        const asset = assets[index];
-        setLocalProgress("正在本机处理第 " + (index + 1) + " / " + assets.length + " 个视频");
-        const sceneResult = (await window.muxi.evidence.ensure({ projectId, assetId: asset.id })) as IpcResult;
-        if (sceneResult.ok) sceneDone += 1;
-        else failed += 1;
-        if (asrReady) {
-          const transcriptResult = (await window.muxi.evidence.transcribe({ projectId, assetId: asset.id })) as IpcResult;
-          if (transcriptResult.ok) asrDone += 1;
-          else failed += 1;
-        }
-      }
-      const asrNote = asrReady
-        ? "本地对白转写成功处理 " + asrDone + " 个视频"
-        : "未检测到本地 ASR，因此只完成场景切分";
-      const message = "本地素材准备完成：场景切分成功处理 " + sceneDone + " 个视频；" +
-        asrNote + "；失败项 " + failed + " 个。结果保存在本机。下一步可以在 AI 识别页面预览云端分析请求，再由你决定是否发送。";
-      addAssistantMessage(message);
-      await loadOverview();
-    } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : "本地素材准备失败";
-      setError(detail);
-      addAssistantMessage(detail);
-    } finally {
-      setLocalBusy(false);
-      setLocalProgress("");
-    }
+  const startLocalScan = () => startAgentTool("scan_project");
+  const prepareLocalEvidence = () => startAgentTool("prepare_local_evidence");
+
+  const cancelAgentRun = async () => {
+    if (!agentRun || !["queued", "running"].includes(agentRun.status)) return;
+    const result = (await window.muxi.ai.cancelRun({ runId: agentRun.id })) as IpcResult<AgentRunSnapshot>;
+    if (result.ok && result.data) setAgentRun(result.data);
   };
 
   const projectStats = overview ? [
@@ -338,6 +330,32 @@ export function AgentPage() {
           {localProgress && (
             <div className="flex items-center gap-2 text-xs" style={{ color: "var(--color-cyan)" }}>
               <Loader2 size={13} className="mui-spinner" />{localProgress}
+            </div>
+          )}
+          {agentRun && (
+            <div className="mui-card-flat p-3 space-y-2" aria-live="polite">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold">Agent 执行过程</div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] tabular-nums" style={{ color: "var(--color-text-dim)" }}>{agentRun.progress}% · {agentRun.status}</span>
+                  {["queued", "running"].includes(agentRun.status) && (
+                    <Button size="xs" variant="danger" onClick={() => void cancelAgentRun()}>停止任务</Button>
+                  )}
+                </div>
+              </div>
+              <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--color-border)" }}>
+                <div className="h-full rounded-full" style={{ width: agentRun.progress + "%", background: "var(--color-primary-soft)", transition: "width 180ms ease" }} />
+              </div>
+              <p className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>{agentRun.currentStep}</p>
+              <div className="max-h-36 overflow-y-auto space-y-1">
+                {agentRun.events.slice(-8).map((event) => (
+                  <div key={event.id} className="text-[10px] flex gap-2" style={{ color: event.type === "error" ? "var(--color-danger)" : "var(--color-text-dim)" }}>
+                    <span className="tabular-nums flex-shrink-0">{new Date(event.at).toLocaleTimeString()}</span>
+                    <span>{event.message}</span>
+                  </div>
+                ))}
+              </div>
+              {agentRun.error && <p className="text-[11px]" style={{ color: "var(--color-danger)" }}>{agentRun.error}</p>}
             </div>
           )}
 
