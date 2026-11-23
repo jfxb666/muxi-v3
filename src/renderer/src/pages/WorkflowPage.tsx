@@ -101,6 +101,28 @@ export function WorkflowPage() {
   }, [projectId, searchParams]);
 
   const selectedRun = workflowRuns.find((run) => run.id === selectedRunId) || null;
+  const dispatchWorkflow = async (runId: string, approvedStageId?: string) => {
+    if (workflowActionBusy) return;
+    if (approvedStageId && !window.confirm("你将明确批准并执行阶段「" + approvedStageId + "」。这可能调用本地媒体处理或已配置的外部模型。继续？")) return;
+    setWorkflowActionBusy(true);
+    try {
+      const raw = await window.muxi.workflows.dispatch({ projectId, runId, ...(approvedStageId ? { approvedStageId } : {}) });
+      if (activeProjectIdRef.current !== projectId) return;
+      const result = raw as IpcResult<WorkflowRun>;
+      if (!result.ok || !result.data) throw new Error(result.error || "工作流调度失败");
+      if (result.data.projectId !== projectId) throw new Error("返回的工作流不属于当前项目");
+      setWorkflowRuns((current) => current.map((run) => run.id === runId ? result.data! : run));
+      const eventsRaw = await window.muxi.workflows.events({ runId });
+      if (activeProjectIdRef.current !== projectId) return;
+      const eventsResult = eventsRaw as IpcResult<WorkflowEvent[]>;
+      if (eventsResult.ok) setWorkflowEvents(eventsResult.data || []);
+    } catch (cause) {
+      if (activeProjectIdRef.current === projectId) setError(cause instanceof Error ? cause.message : "工作流调度失败");
+    } finally {
+      setWorkflowActionBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!workflowRuns.some((run) => ["queued","running","paused"].includes(run.status))) return;
     let cancelled = false;
@@ -267,9 +289,9 @@ export function WorkflowPage() {
             {workflowRuns.map((run) => <option key={run.id} value={run.id}>{run.title} · {run.status} · {run.id.slice(0,8)}</option>)}
           </select>
           {selectedRun && <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-medium text-slate-200">{selectedRun.title}</span><span className="text-slate-400">{selectedRun.status} · {new Date(selectedRun.createdAt).toLocaleString()}</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-medium text-slate-200">{selectedRun.title}</span><div className="flex flex-wrap items-center gap-2"><span className="text-slate-400">{selectedRun.status} · {new Date(selectedRun.createdAt).toLocaleString()}</span>{["queued","paused"].includes(selectedRun.status) && selectedRun.stages.some((stage) => stage.status === "pending" || stage.status === "ready") && !selectedRun.stages.some((stage) => stage.status === "blocked" || stage.status === "failed") && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id)}>继续调度</Button>}</div></div>
             {selectedRun.stages.map((stage) => <div key={stage.id} className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex flex-wrap items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" || stage.status === "blocked" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}{["completed","failed","blocked","skipped"].includes(stage.status) && <Button size="sm" variant="ghost" disabled={workflowActionBusy || selectedRun.stages.some((item) => item.status === "running")} onClick={() => void invalidateWorkflowStage(selectedRun.id,stage.id)}>失效此阶段及下游</Button>}</div></div>
+              <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex flex-wrap items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" || stage.status === "blocked" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "blocked" && stage.error === "该阶段需要用户明确批准后才能执行" && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id,stage.id)}>批准并执行</Button>}{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}{["completed","failed","blocked","skipped"].includes(stage.status) && <Button size="sm" variant="ghost" disabled={workflowActionBusy || selectedRun.stages.some((item) => item.status === "running")} onClick={() => void invalidateWorkflowStage(selectedRun.id,stage.id)}>失效此阶段及下游</Button>}</div></div>
               <div className="mt-1 text-[10px] text-slate-400">第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}</div>
               {stage.dependsOn.some((dependency) => selectedRun.stages.find((item) => item.id === dependency)?.status !== "completed" && selectedRun.stages.find((item) => item.id === dependency)?.status !== "skipped") && <div className="mt-1 text-[10px] text-amber-300">依赖尚未全部完成；当前阶段不能视为就绪。</div>}
               {stage.error && <div className="mt-1 text-[11px] text-rose-300">{stage.error}</div>}
