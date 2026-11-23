@@ -3199,3 +3199,93 @@ button:disabled,
     width: 100%;
   }
 }
+
+
+/* ---- Cross-workspace production finish · increment 14 ---- */
+.mui-home-page,
+.mui-workflow-page {
+  padding-inline: clamp(12px, 2.4vw, 28px);
+}
+.mui-home-hero,
+.mui-home-panel,
+.mui-workflow-overview,
+.mui-workflow-runs,
+.mui-task-provenance,
+.mui-task-detail {
+  min-width: 0;
+}
+.mui-home-page button,
+.mui-workflow-page button,
+.mui-task-queue-tools button,
+.mui-task-detail button {
+  touch-action: manipulation;
+}
+.mui-workflow-runs select,
+.mui-task-queue-tools input {
+  min-height: 40px;
+}
+.mui-workflow-runs .mui-card-flat,
+.mui-task-provenance {
+  overflow-wrap: anywhere;
+}
+.mui-task-row {
+  min-height: 68px;
+  border-radius: 12px;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+.mui-task-row:focus-visible,
+.mui-home-page button:focus-visible,
+.mui-workflow-page button:focus-visible {
+  outline-offset: 3px;
+}
+.mui-task-detail {
+  border-radius: 14px;
+}
+@media (max-width: 900px) {
+  .mui-home-page,
+  .mui-workflow-page {
+    padding-inline: 12px;
+  }
+  .mui-task-queue-tools > .flex {
+    align-items: stretch;
+  }
+  .mui-task-queue-tools .mui-tab {
+    min-height: 38px;
+    flex: 1 1 auto;
+  }
+  .mui-task-row {
+    padding: 12px;
+  }
+}
+@media (max-width: 560px) {
+  .mui-home-hero {
+    padding: 18px;
+  }
+  .mui-home-hero h1 {
+    font-size: clamp(1.45rem, 7vw, 2rem);
+    line-height: 1.2;
+  }
+  .mui-home-page .grid.grid-cols-2 {
+    gap: 8px;
+  }
+  .mui-workflow-overview .grid.grid-cols-5 {
+    gap: 4px;
+  }
+  .mui-workflow-runs .flex.flex-wrap {
+    align-items: flex-start;
+  }
+  .mui-task-queue-tools .flex.min-w-0 {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .mui-task-queue-tools input {
+    width: 100%;
+    max-width: none;
+  }
+  .mui-task-detail {
+    padding: 12px;
+  }
+  .mui-task-provenance .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
