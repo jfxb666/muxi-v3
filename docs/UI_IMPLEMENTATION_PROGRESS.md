@@ -63,3 +63,18 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 
 
 - Both Agent and Workflow now read the same project's active task list via the existing `window.muxi.tasks.list({ projectId, filter: "active", limit: 500 })` API and display the active-task count. A failed read remains “unavailable” rather than being shown as a false zero.
+
+
+## Increment 3 — integrated five production-stage pages
+
+- Added `WorkflowStageFrame`, a shared production-stage shell used by the five existing business pages: Assets, Analysis, Candidates/Review, Composition/Render, and Export.
+- The shared frame provides direct five-stage navigation, current-stage indication, previous/next stage links, a return to the workflow overview, and the same project's live aggregate context plus active-task count.
+- Each page shows stage-specific handoff guidance driven by the current project's existing overview fields: rights/directory readiness, registered assets, pending/approved candidates, and completed renders.
+- The handoff copy preserves existing business pages as the source of truth. It does not launch tasks, mark stages complete, bypass candidate review, infer QA success, or auto-approve exports.
+- Existing page-level functionality and IPC calls remain in place; this increment wraps the pages with shared navigation rather than replacing their domain logic.
+
+## Verification boundaries for increment 3
+
+- Read back the new shared component and all five wrapped page sources from the branch; each page has exactly one matching `WorkflowStageFrame` open/close pair and the intended stage key.
+- No local TypeScript check, unit tests, production build, Electron run, browser/Playwright test, screenshot, keyboard/mobile QA, or Huashu scripts were run in this environment.
+- The stage progress strip still uses the existing aggregate `productionStages` model; task-specific QA and human approval remain in their respective business/task records.
