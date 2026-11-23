@@ -13,7 +13,7 @@ MUXI 是 Local-first AI 短剧视频生产桌面软件。本仓库是从零重�
 智能对话使用「设置 → AI 模型 → 剧情分析」角色。普通问答发送给聊天模型的内容仅包含当前用户输入、最近几轮用户文本与项目安全汇总统计；明确的本地扫描/场景切分/转写指令由主进程本地识别，不发送给聊天模型。任何聊天上下文均不包含本机绝对路径、素材文件名、视频/音频、缩略图或对白文本。云端素材分析仍须在 AI 识别页面预览发送范围与预计费用并明确确认。
 
 具体能力边界、使用方式与建议验收步骤见 [小幕智能体工作台说明](docs/agent-workbench-v0.3.0.md)。
-v0.4 增加了受限的本地工具运行时、任务进度事件和协作式停止入口；目前仅开放本地增量扫描与本地场景切分/ASR 两类工具。能力边界与验收项见 [v0.4 开发说明](docs/agent-workbench-v0.4.0.md)。本轮 Bug 审查与准确性修复记录见 [v0.4.1 代码审查](docs/agent-workbench-v0.4.1-review.md)。v0.5.0 增加受限原生 Tool Calling（仅只读项目状态工具），见 [v0.5.0 Tool Calling 说明](docs/agent-workbench-v0.5.0.md)。v0.6 建立通用工作流内核与独立短剧工作流蓝图；v0.6.1 将旧 Agent 运行记录/进度事件迁移至 SQLite，并增加阶段执行器注册与权限校验基础，详见 [v0.6 工作流内核说明](docs/agent-workbench-v0.6.0.md) 和 [v0.6 Windows 验收交接](docs/LOCAL_AGENT_HANDOFF_v0.6.md)。交给本地代码 Agent 进行验证和接手的完整说明及提示词见 [本地 Agent 交接文档](docs/LOCAL_AGENT_HANDOFF_v0.4.md)。
+v0.4 增加了受限的本地工具运行时、任务进度事件和协作式停止入口；目前仅开放本地增量扫描与本地场景切分/ASR 两类工具。能力边界与验收项见 [v0.4 开发说明](docs/agent-workbench-v0.4.0.md)。本轮 Bug 审查与准确性修复记录见 [v0.4.1 代码审查](docs/agent-workbench-v0.4.1-review.md)。v0.5.0 增加受限原生 Tool Calling（仅只读项目状态工具），见 [v0.5.0 Tool Calling 说明](docs/agent-workbench-v0.5.0.md)。v0.6 建立通用工作流内核与独立短剧工作流蓝图；v0.6.1 将旧 Agent 运行记录/进度事件迁移至 SQLite，并增加阶段执行器注册与权限校验基础；v0.6.2 增加原子化本地产物存储、SHA-256 校验、来源/配置/工具版本指纹和验证后缓存复用，详见 [v0.6 工作流内核说明](docs/agent-workbench-v0.6.0.md) 和 [v0.6 Windows 验收交接](docs/LOCAL_AGENT_HANDOFF_v0.6.md)。交给本地代码 Agent 进行验证和接手的完整说明及提示词见 [本地 Agent 交接文档](docs/LOCAL_AGENT_HANDOFF_v0.4.md)。
 
 新用户可先阅读 [使用流程与体验评估](docs/user-workflow-and-ux-review-2026-11-21.md)，查看端到端流程图、页面分工、体验评分和后续优化优先级。
 
