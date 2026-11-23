@@ -32,8 +32,18 @@ Read-only stages can be claimed without approval. Any non-read-only stage must d
 - Added a main-process executor registry keyed by workflow ID + stage ID. It rejects unknown handlers, duplicate registrations, permission/risk mismatches and shell.execute. Dispatch claims a stage, executes its registered handler and requires the structured validator report before completion.
 - No domain stage executors are registered yet. The registry is a safe extension point, not a claim that OCR/audio/Jianying processing is available.
 
+## v0.6.2 artifact integrity and cache increment
+- Migration v14 adds stage_config_hash, producer_version, size_bytes and verified_at to workflow_artifacts, plus a unique (run, stage, key) index and cache lookup index.
+- Artifact files are stored below the Electron userData artifacts/workflows directory, never in SQLite blobs and never under the original media directory.
+- writeWorkflowArtifact writes bytes to a unique temporary file, fsyncs, hashes SHA-256, atomically promotes to a content-addressed file and only then registers its opaque muxi-artifact:// URI in SQLite. importWorkflowArtifact streams an existing generated file into the same commit path.
+- Cache reuse requires exact source fingerprint, stage-config hash, producer version and media type match; the stored file is re-hashed and its size checked before reuse. Corrupt or missing files are cache misses, never accepted as valid outputs.
+- computeWorkflowSourceFingerprint and computeWorkflowStageConfigHash provide deterministic hashes. Stage config identity includes upstream artifact hashes and parameters, so changed inputs naturally miss downstream cache entries.
+- completeWorkflowStage now refuses arbitrary file paths or unregistered URIs; every returned artifact must match a durable Artifact Store row and pass SHA-256 + byte-size verification before a stage can complete.
+- Application startup removes abandoned .tmp-* files. Content-addressed files and metadata remain local.
+- This increment provides cache identity and safe reuse; a domain executor still must compute accurate source fingerprints, include all effective parameters/input hashes, and call findReusableWorkflowArtifact before recomputing. Existing stale artifact rows are not automatically garbage-collected yet.
+
 ## Current implementation boundary
-The generic workflow contracts, SQLite workflow persistence, short-drama manifest, legacy Agent run persistence and executor registry are now present. OCR/audio/Jianying executors and renderer workflow UI remain unimplemented.
+The generic workflow contracts, SQLite workflow persistence, short-drama manifest, legacy Agent run persistence, executor registry and durable artifact integrity/cache foundation are present. OCR/audio/Jianying executors and renderer workflow UI remain unimplemented.
 
 ## Windows local verification
 Run from the project root:
