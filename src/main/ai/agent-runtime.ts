@@ -5,7 +5,7 @@ import { startProjectScan, getScanRun, latestScanRun, cancelProjectScan } from "
 import { ensureSceneEvidence } from "../services/evidence-service";
 import { ensureTranscriptEvidence } from "../services/transcription-service";
 import { getWhisperStatus } from "../media/whisper";
-import { appendAgentRunEvent, getPersistedAgentRun, insertAgentRun, listPersistedAgentRuns, pruneAgentRuns, saveAgentRun, setAgentRunScanId } from "./agent-run-store";
+import { getPersistedAgentRun, insertAgentRun, listPersistedAgentRuns, persistAgentRunEvent, pruneAgentRuns, setAgentRunScanId } from "./agent-run-store";
 
 export type AgentRunTool = "scan_project" | "prepare_local_evidence";
 export type AgentRunStatus = "queued" | "running" | "completed" | "completed_with_errors" | "cancelled" | "failed";
@@ -48,8 +48,7 @@ function addEvent(run: ActiveRun, type: AgentRunEvent["type"], message: string, 
   run.updatedAt = new Date().toISOString();
   if (progress !== undefined) run.progress = Math.max(0, Math.min(100, progress));
   run.currentStep = message;
-  saveAgentRun(run);
-  appendAgentRunEvent(run.id, run.events[run.events.length - 1]);
+  persistAgentRunEvent(run, run.events[run.events.length - 1]);
 }
 
 function snapshot(run: ActiveRun): AgentRunSnapshot {
