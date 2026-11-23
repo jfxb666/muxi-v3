@@ -598,11 +598,13 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
       segments: Array<{ assetId: string; sourcePath: string; startMs: number; endMs: number; durationMs: number }>;
     }>;
   };
-  if (manifest.format !== "muxi.timeline-manifest" || manifest.project.id !== context.run.projectId ||
-      manifest.sourceFingerprint.length !== 64 || manifest.variants.length === 0) {
+  if (!manifest || manifest.format !== "muxi.timeline-manifest" || manifest.project?.id !== context.run.projectId ||
+      typeof manifest.sourceFingerprint !== "string" || !Array.isArray(manifest.variants) || manifest.variants.length === 0 ||
+      manifest.variants.some((variant) => !variant || typeof variant.id !== "string" || !Array.isArray(variant.segments) || variant.segments.length === 0)) {
     throw new Error("MUXI 多时间线包无效，已阻止生成剪映原生草稿");
   }
   const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
+  if (manifest.sourceFingerprint !== fingerprint) throw new Error("多时间线包的素材指纹与当前项目不一致，已阻止生成剪映原生草稿");
   const inputs = inputArtifacts(context, ["draft-build", "ocr"]);
   assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const subtitleText = await readArtifactText(context, "ocr", "subtitles_absolute");
