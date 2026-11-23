@@ -153,3 +153,19 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 
 - GitHub source read-back was used to inspect the changed page implementations and commit contents.
 - No local typecheck, unit tests, production build, Electron runtime, browser/Playwright run, or Huashu visual scripts were executed. Do not interpret source review as runtime verification.
+
+
+## Increment 12 — Home, workflow and shell reliability pass
+
+- Home now supports an explicit refresh of local project data, distinguishes project-list failure from overview-statistics unavailability, and explains partial data instead of presenting missing overview values as zero.
+- Home now treats both `available` and `empty` project directories as usable in its primary project status.
+- Workflow overview catches thrown IPC failures, always releases its loading state for the active request, and scopes the displayed active-task metric to the route's project.
+- The shared five-stage frame applies the same project scope to its active-task metric, keeping stage navigation/context consistent with the selected project.
+- AppShell clears project identity/path/overview immediately on project route changes, clears the topbar task count before fetching the next project's tasks, and scopes task-count rows to the active project.
+- AppShell project metadata and overview are no longer re-fetched on every route change within the same project; they refresh when the project identity changes.
+- These changes preserve existing IPC and persisted data models; no new execution behavior, approvals, or task records were introduced.
+
+## Verification boundaries for increment 12
+
+- Changed source files were read back from the target GitHub branch after writes.
+- No local typecheck, tests, production build, Electron runtime, browser/Playwright screenshots, console checks, or Huashu scripts were executed. Runtime acceptance remains outstanding.
