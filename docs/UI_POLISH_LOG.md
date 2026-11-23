@@ -110,3 +110,11 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Added a final, centralized Direction 3 palette pass so shared application surfaces, controls, project cards, workflow timeline, assistant surfaces, and focus indicators use the cool-blue workspace system consistently.
 - Semantic status colors remain distinct; the change does not recolor success/warning/error states as primary actions.
 - No screenshot, browser-console, contrast, responsive, keyboard, Huashu lint, or polish-script result is claimed. Those checks remain pending in the local Electron/browser environment.
+
+## Mobile workspace navigation · increment 8
+
+- At widths up to 900px, the desktop sidebar no longer consumes a permanent 76px rail. A fixed three-item workspace navigation replaces it.
+- The Workflow item remains active across all five production-stage pages, rather than appearing inactive after navigating into an individual stage.
+- The bottom bar accounts for device safe areas; page content and the assistant floating action are offset so they are not obscured by navigation.
+- The shared navigation keeps the same route semantics and project gating as the desktop sidebar.
+- No real 375px screenshot, touch/keyboard test, Electron run, or browser console verification has been performed in this environment.
