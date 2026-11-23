@@ -24,6 +24,7 @@ import { generateAssetThumbnail } from "../services/thumbnail-service";
 import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
 import { replyToAgent } from "../ai/agent-service";
+import * as agentRuntime from "../ai/agent-runtime";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -553,6 +554,40 @@ function registerIpcHandlersGuarded(): void {
         })).max(8).optional(),
       }), raw);
       return ok(await replyToAgent(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentRunStart", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        tool: z.enum(["scan_project", "prepare_local_evidence"]),
+        approved: z.literal(true),
+      }), raw);
+      return ok(agentRuntime.startAgentRun(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentRunGet", (_event, raw: unknown) => {
+    try {
+      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      const run = agentRuntime.getAgentRun(runId);
+      if (!run) throw new Error("Agent 任务不存在或已过期");
+      return ok(run);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentRunList", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      return ok(agentRuntime.listAgentRuns(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentRunCancel", (_event, raw: unknown) => {
+    try {
+      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      return ok(agentRuntime.cancelAgentRun(runId));
     } catch (err) { return fail(err); }
   });
 
