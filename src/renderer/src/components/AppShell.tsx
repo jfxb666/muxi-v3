@@ -151,6 +151,10 @@ export function AppShell() {
       return;
     }
     let cancelled = false;
+    setProjectName("");
+    setRootPath("");
+    setRightsMissing(false);
+    setOverview(null);
     void (async () => {
       const result = (await window.muxi.projects.get({ projectId })) as {
         ok: boolean;
@@ -185,10 +189,8 @@ export function AppShell() {
   // 失败保留上次真实值并以非侵入方式提示；首次加载未知时不显示 0 冒充真实值。
   const [runningTasks, setRunningTasks] = useState<{ count: number | null; stale: boolean }>({ count: null, stale: false });
   useEffect(() => {
-    if (!projectId) {
-      setRunningTasks({ count: null, stale: false });
-      return;
-    }
+    setRunningTasks({ count: null, stale: false });
+    if (!projectId) return;
     let cancelled = false;
     let inFlight = false;
     const fetchCount = async (): Promise<void> => {
@@ -203,7 +205,8 @@ export function AppShell() {
         };
         if (cancelled) return;
         if (result.ok) {
-          setRunningTasks({ count: countRunningTasks(result.data), stale: false });
+          const scopedTasks = (result.data || []).filter((task: { project_id?: string }) => !task.project_id || task.project_id === projectId);
+          setRunningTasks({ count: countRunningTasks(scopedTasks), stale: false });
         } else {
           setRunningTasks((current) => ({ count: current.count, stale: true }));
         }
