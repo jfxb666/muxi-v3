@@ -164,3 +164,5 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Export remains protected by the pre-existing QA and human-approval checks; the new route only carries a render job identity.
 - Added responsive Direction 3 styles for the new production workspace surfaces and Task Center controls.
 - Source review only. No local typecheck, tests, build, Electron/browser runtime, screenshots, console, or Huashu validation is claimed.
+
+- Follow-up recovery affordance: failed persisted workflow stages are now visible directly from Workflow overview, with error summaries and a link to the Agent maintenance center; no automatic reset/retry occurs.
