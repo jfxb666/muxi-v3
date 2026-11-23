@@ -281,7 +281,7 @@ export function WorkflowPage() {
       </section>}
       <section className="mui-workflow-runs rounded-xl border border-slate-700/70 bg-slate-900/60 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><h2 className="text-sm font-semibold text-slate-100">工作流运行记录</h2><p className="mt-1 text-xs text-slate-400">持久化运行、阶段状态、事件和产物；排队不等于执行。</p></div>
+          <div><h2 className="text-sm font-semibold text-slate-100">工作流运行记录</h2><p className="mt-1 text-xs text-slate-400">持久化运行、真实阶段执行、依赖状态、审批边界、事件和产物。</p></div>
           <span className="text-[10px] text-slate-400">{workflowRuns.length} 条运行记录</span>
         </div>
         {workflowRuns.length === 0 ? <p className="text-xs text-slate-400">当前项目尚无工作流运行记录。可以从 AI 智能体创建一条待执行工作流。</p> : <>
@@ -297,6 +297,7 @@ export function WorkflowPage() {
               {stage.error && <div className="mt-1 text-[11px] text-rose-300">{stage.error}</div>}
               {stage.artifacts.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{stage.artifacts.map((artifact) => <span key={artifact.key} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">{artifact.key} · {artifact.mediaType}</span>)}</div>}
             </div>)}
+            {selectedRun.stages.some((stage) => stage.id === "human-review" && stage.status === "completed") && <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-[11px] leading-5 text-amber-100/90">自动处理阶段已完成，交付验收报告仍标记为“待人工验收”。生成的是 MUXI 标准化多时间线交付包，不是剪映原生草稿，也不代表已完成软件导入、视频渲染或最终导出。</div>}
             <div className="border-t border-slate-700 pt-3"><div className="mb-2 text-xs font-semibold text-slate-200">运行事件</div>
               {workflowEvents.length === 0 ? <p className="text-[10px] text-slate-400">暂无事件记录。</p> : <div className="max-h-48 space-y-1 overflow-auto">{workflowEvents.slice(-30).map((event) => <div key={event.sequence} className="rounded bg-slate-950/40 px-2.5 py-2 text-[10px]"><div className="flex flex-wrap justify-between gap-2 text-slate-400"><span>#{event.sequence} · {event.type}{event.stageId ? " / " + event.stageId : ""}</span><span>{new Date(event.createdAt).toLocaleString()}</span></div><div className="mt-0.5 text-slate-300">{event.message}</div></div>)}</div>}
             </div>
