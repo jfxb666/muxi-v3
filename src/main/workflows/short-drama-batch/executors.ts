@@ -18,6 +18,7 @@ import {
   writeWorkflowArtifact,
 } from "../artifact-store";
 import type { WorkflowArtifactInput, WorkflowValidationReport } from "../contracts";
+import { createNativeJianyingDrafts, DEFAULT_MAX_NATIVE_COPY_BYTES } from "./jianying-adapter";
 import { registerWorkflowExecutor, type WorkflowExecutorContext, type WorkflowExecutorResult } from "../executor-registry-core";
 
 const PRODUCER_VERSION = "muxi-short-drama-executors/0.2.0";
@@ -585,17 +586,121 @@ async function executeDraftBuild(context: WorkflowExecutorContext): Promise<Work
   };
 }
 
-async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+async function executeJianyingExport(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
   const manifestText = await readArtifactText(context, "draft-build", "draft_manifest");
-  const manifest = JSON.parse(manifestText) as { format: string; variants: Array<{ id: string; title: string; totalDurationMs: number; segments: Array<{ assetId: string; relativePath: string; startMs: number; endMs: number }> }> };
-  if (manifest.format !== "muxi.timeline-manifest" || !Array.isArray(manifest.variants) || manifest.variants.length === 0) {
-    throw new Error("多时间线交付包格式无效，无法生成验收清单");
+  const manifest = JSON.parse(manifestText) as {
+    format: string;
+    project: { id: string; name: string };
+    sourceFingerprint: string;
+    variants: Array<{
+      id: string;
+      title: string;
+      segments: Array<{ assetId: string; sourcePath: string; startMs: number; endMs: number; durationMs: number }>;
+    }>;
+  };
+  if (manifest.format !== "muxi.timeline-manifest" || manifest.project.id !== context.run.projectId ||
+      manifest.sourceFingerprint.length !== 64 || manifest.variants.length === 0) {
+    throw new Error("MUXI 多时间线包无效，已阻止生成剪映原生草稿");
   }
-  const { fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
   const inputs = inputArtifacts(context, ["draft-build"]);
   assertSourceFingerprint(inputs, fingerprint, context.stage.id);
+  const assets = new Map(sources.map((source) => [source.asset.id, source]));
+  const variants = manifest.variants.map((variant) => ({
+    id: variant.id,
+    title: variant.title,
+    segments: variant.segments.map((segment) => {
+      const source = assets.get(segment.assetId);
+      if (!source || source.asset.source_path !== segment.sourcePath) {
+        throw new Error("多时间线包引用的素材路径已变化，拒绝导出剪映工程：" + segment.assetId);
+      }
+      return {
+        sourcePath: source.asset.source_path,
+        startMs: segment.startMs,
+        endMs: segment.endMs,
+        durationMs: segment.durationMs,
+        width: source.asset.width,
+        height: source.asset.height,
+        fps: source.asset.fps,
+        fileSizeBytes: source.sizeBytes,
+      };
+    }),
+  }));
+  const maxNativeCopyBytes = typeof context.stage.config.maxNativeDraftCopyBytes === "number"
+    ? Math.max(0, Math.floor(context.stage.config.maxNativeDraftCopyBytes))
+    : DEFAULT_MAX_NATIVE_COPY_BYTES;
+  const result = await createNativeJianyingDrafts({
+    projectId: context.run.projectId,
+    projectName: manifest.project.name,
+    workflowRunId: context.run.id,
+    sourceFingerprint: fingerprint,
+    variants,
+    signal: context.signal,
+    maxMediaCopyBytes: maxNativeCopyBytes,
+  });
+  if (result.drafts.length !== manifest.variants.length || result.drafts.some((draft) => !draft.draftPath || !draft.timelineFile)) {
+    throw new Error("剪映原生草稿数量或时间线文件不完整");
+  }
+  const artifact = await persistJson(
+    context,
+    "jianying_projects",
+    {
+      schemaVersion: 1,
+      format: "muxi.jianying-native-projects",
+      projectId: context.run.projectId,
+      workflowRunId: context.run.id,
+      sourceFingerprint: fingerprint,
+      adapter: "capcut-cli",
+      adapterVersion: result.adapterVersion,
+      estimatedMediaCopyBytes: result.estimatedMediaCopyBytes,
+      generatedAt: new Date().toISOString(),
+      drafts: result.drafts,
+      safety: {
+        forceWrite: false,
+        note: "严格遵循 capcut-cli 的本机版本写入保护；不会使用 --force-write。桌面打开、播放和保存回读仍需人工验收。",
+      },
+    },
+    "application/json",
+    fingerprint,
+    inputs,
+  );
+  return {
+    artifacts: [artifact],
+    validation: validation("short-drama.jianying-native-export", "本机剪映原生草稿已生成并通过结构检查；桌面导入仍待人工验收", [
+      { id: "native-count", passed: result.drafts.length === manifest.variants.length, message: `为 ${result.drafts.length} 条方案生成独立原生草稿` },
+      { id: "lint", passed: result.drafts.every((draft) => draft.lintExitCode < 2), message: "所有草稿通过 capcut-cli lint（可能包含需人工处理的警告）" },
+      { id: "version-guard", passed: result.drafts.every((draft) => draft.writeGuard !== "refuse"), message: "生成过程没有绕过剪映版本写入保护" },
+    ]),
+  };
+}
+
+async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const manifestText = await readArtifactText(context, "draft-build", "draft_manifest");
+  const nativeText = await readArtifactText(context, "jianying-export", "jianying_projects");
+  const manifest = JSON.parse(manifestText) as {
+    format: string;
+    variants: Array<{ id: string; title: string; totalDurationMs: number; segments: Array<{ assetId: string; relativePath: string; startMs: number; endMs: number }> }>;
+  };
+  const native = JSON.parse(nativeText) as {
+    format: string;
+    adapterVersion: string;
+    drafts: Array<{ variantId: string; draftPath: string; timelineFile: string; appVersion: string | null; supportStatus: string; lintExitCode: number; warnings: string[] }>;
+  };
+  if (manifest.format !== "muxi.timeline-manifest" || !Array.isArray(manifest.variants) || manifest.variants.length === 0 ||
+      native.format !== "muxi.jianying-native-projects" || !Array.isArray(native.drafts) ||
+      native.drafts.length !== manifest.variants.length) {
+    throw new Error("多时间线包或剪映原生草稿清单无效，无法生成验收清单");
+  }
+  for (const draft of native.drafts) {
+    if (draft.lintExitCode >= 2) throw new Error("剪映草稿存在 lint 错误，不能进入人工验收清单");
+    const stat = await fs.stat(draft.timelineFile).catch(() => null);
+    if (!stat?.isFile()) throw new Error("剪映原生时间线文件缺失：" + draft.timelineFile);
+  }
+  const { fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const inputs = inputArtifacts(context, ["draft-build", "jianying-export"]);
+  assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const checklist = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     status: "awaiting_human_review",
     workflowRunId: context.run.id,
     generatedAt: new Date().toISOString(),
@@ -603,29 +708,51 @@ async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promi
       variantCount: manifest.variants.length,
       segmentCount: manifest.variants.reduce((sum, variant) => sum + variant.segments.length, 0),
       totalTimelineDurationMs: manifest.variants.reduce((sum, variant) => sum + variant.totalDurationMs, 0),
+      nativeJianyingDraftCount: native.drafts.length,
+      adapterVersion: native.adapterVersion,
+      estimatedMediaCopyBytes: native.drafts.reduce((sum, draft) => sum + (draft as { estimatedMediaCopyBytes?: number }).estimatedMediaCopyBytes || sum, 0),
     },
-    variants: manifest.variants.map((variant) => ({
-      id: variant.id, title: variant.title, totalDurationMs: variant.totalDurationMs,
-      sources: variant.segments.map((segment) => ({ assetId: segment.assetId, relativePath: segment.relativePath, startMs: segment.startMs, endMs: segment.endMs })),
-    })),
+    variants: manifest.variants.map((variant) => {
+      const nativeDraft = native.drafts.find((draft) => draft.variantId === variant.id);
+      if (!nativeDraft) throw new Error("剪映原生草稿未关联到方案：" + variant.id);
+      return {
+        id: variant.id,
+        title: variant.title,
+        totalDurationMs: variant.totalDurationMs,
+        nativeDraftPath: nativeDraft.draftPath,
+        nativeTimelineFile: nativeDraft.timelineFile,
+        editorVersion: nativeDraft.appVersion,
+        compatibilityStatus: nativeDraft.supportStatus,
+        lintExitCode: nativeDraft.lintExitCode,
+        warnings: nativeDraft.warnings,
+        sources: variant.segments.map((segment) => ({
+          assetId: segment.assetId,
+          relativePath: segment.relativePath,
+          startMs: segment.startMs,
+          endMs: segment.endMs,
+        })),
+      };
+    }),
     manualChecks: [
-      { id: "story-continuity", label: "核对剧情起承转合与上下文完整性", required: true },
-      { id: "source-accuracy", label: "抽查素材来源、分集和时间码是否正确", required: true },
-      { id: "audio-cuts", label: "试听音频落点，确认无截断、爆音或突兀静音", required: true },
-      { id: "subtitle-alignment", label: "核对字幕/对白时间与画面是否同步", required: true },
-      { id: "editor-import", label: "在目标剪辑软件中人工导入并确认轨道结构", required: true },
+      { id: "open-projects", label: "逐个在本机剪映中打开生成的原生草稿，确认没有版本/加密/工程损坏提示", required: true },
+      { id: "timeline-editable", label: "确认每条方案都能看到独立视频轨和可编辑片段，拖动/选择片段正常", required: true },
+      { id: "source-media", label: "抽查工程内媒体路径、画面、分集和源时间码是否正确", required: true },
+      { id: "audio-cuts", label: "试听每处音频落点，确认无截断、爆音或突兀静音", required: true },
+      { id: "save-reopen", label: "在剪映保存后关闭并重新打开，确认轨道与媒体引用仍完整", required: true },
     ],
-    note: "清单生成不代表人工验收已完成，也不代表已生成原生剪映草稿、渲染视频或导出成片。",
+    note: "自动阶段已生成原生草稿文件并运行结构 lint，但没有自动启动剪映、模拟桌面打开或替用户完成播放/保存回读。该报告仍为待人工验收。",
   };
   const artifact = await persistJson(context, "delivery_report", checklist, "application/json", fingerprint, inputs);
   return {
     artifacts: [artifact],
-    validation: validation("short-drama.delivery-checklist", "待人工执行的交付验收清单已生成", [
-      { id: "manifest-linked", passed: manifest.variants.length > 0, message: "验收清单已关联标准化多时间线交付包" },
-      { id: "human-review-pending", passed: checklist.manualChecks.length === 5, message: "已列出五项人工验收内容；状态仍为待人工验收" },
+    validation: validation("short-drama.delivery-checklist", "原生剪映草稿人工验收清单已生成，状态仍为待人工验收", [
+      { id: "native-draft-linked", passed: native.drafts.length === manifest.variants.length, message: "每条组合方案都已关联一个本机原生剪映工程" },
+      { id: "lint-clean", passed: native.drafts.every((draft) => draft.lintExitCode < 2), message: "所有原生工程通过结构 lint；仍需在桌面剪映中打开验证" },
+      { id: "human-review-pending", passed: checklist.manualChecks.length === 5, message: "已生成五项桌面人工验收内容，未自动批准交付" },
     ]),
   };
 }
+
 
 export function registerShortDramaWorkflowExecutors(): void {
   const registrations = [
@@ -637,6 +764,7 @@ export function registerShortDramaWorkflowExecutors(): void {
     { workflowId:"short-drama.batch-edit",stageId:"audio-snap",permission:"media.process" as const,risk:"media_write" as const,execute:executeAudioSnap },
     { workflowId:"short-drama.batch-edit",stageId:"validate-iterate",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeValidateIterate },
     { workflowId:"short-drama.batch-edit",stageId:"draft-build",permission:"draft.write" as const,risk:"local_write" as const,execute:executeDraftBuild },
+    { workflowId:"short-drama.batch-edit",stageId:"jianying-export",permission:"draft.write" as const,risk:"local_write" as const,execute:executeJianyingExport },
     { workflowId:"short-drama.batch-edit",stageId:"human-review",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeDeliveryChecklist },
   ];
   for (const registration of registrations) registerWorkflowExecutor(registration);
