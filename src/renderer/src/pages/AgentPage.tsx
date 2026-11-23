@@ -232,8 +232,13 @@ export function AgentPage() {
 
   const cancelAgentRun = async () => {
     if (!agentRun || !["queued", "running"].includes(agentRun.status)) return;
-    const result = (await window.muxi.ai.cancelRun({ runId: agentRun.id })) as IpcResult<AgentRunSnapshot>;
-    if (result.ok && result.data) setAgentRun(result.data);
+    try {
+      const result = (await window.muxi.ai.cancelRun({ runId: agentRun.id })) as IpcResult<AgentRunSnapshot>;
+      if (result.ok && result.data) setAgentRun(result.data);
+      else setError(result.error || "停止任务请求失败");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "停止任务请求失败");
+    }
   };
 
   const agentRunActive = Boolean(agentRun && ["queued", "running"].includes(agentRun.status));
@@ -332,7 +337,7 @@ export function AgentPage() {
                       )}
                       {!message.suggestion.providerReady && (
                         <p className="text-[10px]" style={{ color: "var(--color-warning)" }}>
-                          智能对话模型尚未配置；下方的本地工作流入口仍然可用。
+                          智能对话模型当前不可用；明确要求的本地白名单任务仍可执行。
                         </p>
                       )}
                     </div>
