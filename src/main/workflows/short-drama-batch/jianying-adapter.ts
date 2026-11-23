@@ -77,7 +77,7 @@ export function buildCapcutTimelineSpec(input: NativeTimelineSpecInput): CapcutC
     for (const caption of segment.captions ?? []) {
       const startMs = Math.max(segment.startMs, caption.startMs);
       const endMs = Math.min(segment.endMs, caption.endMs);
-      const text = caption.text.replace(/[\\t\\r\\n]+/g, " ").trim();
+      const text = caption.text.replace(/[\t\r\n]+/g, " ").trim();
       if (!text || endMs - startMs < 120) continue;
       textItems.push({
         text,
