@@ -117,7 +117,7 @@ export function WorkflowPage() {
         </div>
         <div className="mt-3 grid grid-cols-5 gap-1.5" aria-label="五阶段产出概览">
           {routes.map((stage) => <div key={stage.key} className="min-w-0">
-            <div className="h-1.5 rounded-full" style={{ background: stage.state === "done" ? "var(--color-success)" : "var(--color-border)" }} />
+            <div className="h-1.5 rounded-full" style={{ background: stage.state === "done" ? "var(--color-mint)" : "var(--color-border)" }} />
             <div className="mt-1 truncate text-[10px] text-slate-400">{stage.title}</div>
           </div>)}
         </div>
