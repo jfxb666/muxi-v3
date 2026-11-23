@@ -227,3 +227,15 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - GitHub source read-back confirms the dispatcher, executor registration, IPC/preload dispatch path, startup recovery hook, batch isolation guard, artifact stages, and test source are present.
 - No local TypeScript check, unit test run, build, Electron launch, media fixture run, Whisper/FFmpeg execution, Playwright/browser QA, screenshot, native Jianying import, or Huashu lint/polish run has been performed. Do not treat source read-back as runtime acceptance.
 - Detailed runtime semantics, prerequisites, stage outputs and remaining native-editor boundary: docs/SHORT_DRAMA_WORKFLOW_EXECUTION.md.
+
+
+### Increment 15 follow-up — idempotency and recovery hardening
+
+- Added schema migration 15 to bind analysis runs to workflow run, per-asset source fingerprint and analysis configuration hash.
+- Story-understanding now reuses completed model analysis and candidate rows for the same workflow, asset, source identity, provider endpoint/model and prompt configuration. It does not repeat external calls after downstream artifact-write failure or a same-identity retry.
+- Per-asset source fingerprints let an unchanged episode reuse its prior analysis when a different episode in the project changes; project-level fingerprints still guard the multi-asset workflow artifacts and dependency chain.
+- Added a real SQLite-backed source test for same-identity reuse and source-fingerprint invalidation. The test source is authored but not executed here.
+- Dispatcher now continues independent dependency-ready branches after a stage fails, rather than stopping at the first runtime failure. Stages waiting on failed dependencies remain pending and the run pauses for recovery.
+- Claim-time attempt-budget checks also protect crash recovery; an interrupted idempotent stage cannot bypass its configured retry ceiling.
+- Stage failure, retry queueing, executor-missing wait, dependency pause and interrupted-run recovery now commit state plus audit events atomically.
+- The final checklist-generation phase is classified as an approved local artifact write, rather than a read-only action, because it persists a delivery report.
