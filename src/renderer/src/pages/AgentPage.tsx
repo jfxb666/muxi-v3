@@ -42,6 +42,20 @@ interface WorkflowMaintenanceStage {
 }
 interface WorkflowMaintenanceData { artifactCount: number; referencedBytes: number; reusedArtifactCount: number; stages: WorkflowMaintenanceStage[]; }
 interface WorkflowMaintenanceSnapshot extends WorkflowMaintenanceData { projectId: string; }
+interface WorkflowRunStageSnapshot {
+  id: string; title: string; dependsOn: string[];
+  status: "pending" | "ready" | "running" | "completed" | "failed" | "blocked" | "skipped";
+  attempt: number; startedAt: string | null; finishedAt: string | null; error: string | null;
+  validation: { status?: string; summary?: string } | null;
+  artifacts: Array<{ key: string; uri: string; mediaType: string; sha256?: string; sizeBytes?: number; metadata?: Record<string, unknown> }>;
+}
+interface WorkflowRunSnapshot {
+  id: string; projectId: string; title: string; status: string; createdAt: string; updatedAt: string;
+  currentStageId: string | null; stages: WorkflowRunStageSnapshot[];
+}
+interface WorkflowEventSnapshot {
+  sequence: number; type: string; stageId: string | null; message: string; createdAt: string; payload?: unknown;
+}
 interface ArtifactGcPreview { scanned: number; orphaned: number; removed: number; bytes: number; digest: string; token: string; expiresAt: string; }
 interface ArtifactGcRunResult { status: "deleted" | "partial" | "stale-preview" | "expired-preview"; scanned: number; orphaned: number; removed: number; failed: number; bytes: number; reclaimedBytes: number; preview: ArtifactGcPreview | null; }
 const WORKFLOW_STAGE_LABELS: Record<string, string> = { pending:"待执行",ready:"就绪",running:"执行中",completed:"已完成",failed:"失败",blocked:"已阻止",skipped:"已跳过" };
@@ -125,8 +139,13 @@ export function AgentPage() {
   const [localBusy, setLocalBusy] = useState(false);
   const [agentRun, setAgentRun] = useState<AgentRunSnapshot | null>(null);
   const [workflowMaintenance, setWorkflowMaintenance] = useState<WorkflowMaintenanceSnapshot | null>(null);
+  const [workflowRuns, setWorkflowRuns] = useState<WorkflowRunSnapshot[]>([]);
+  const [selectedWorkflowRunId, setSelectedWorkflowRunId] = useState("");
+  const [workflowEvents, setWorkflowEvents] = useState<WorkflowEventSnapshot[]>([]);
   const [gcPreview, setGcPreview] = useState<{ projectId: string; preview: ArtifactGcPreview } | null>(null);
   const maintenanceLoadSequence = useRef(0);
+  const workflowLoadSequence = useRef(0);
+  const reportedAgentRunRef = useRef("");
   const overviewLoadSequence = useRef(0);
   const runPollSequence = useRef(0);
   const chatRequestSequence = useRef(0);
@@ -173,13 +192,19 @@ export function AgentPage() {
   const loadWorkflowMaintenance = async (targetProjectId = projectId) => {
     if (!targetProjectId || targetProjectId !== activeProjectIdRef.current) return;
     const requestSequence = ++maintenanceLoadSequence.current;
-    const [summaryRaw, previewRaw] = await Promise.all([
+    const [summaryRaw, previewRaw, runsRaw] = await Promise.all([
       window.muxi.workflows.maintenanceSummary({ projectId: targetProjectId }),
-      window.muxi.workflows.artifactGcPreview()
+      window.muxi.workflows.artifactGcPreview(),
+      window.muxi.workflows.list({ projectId: targetProjectId })
     ]);
     if (requestSequence !== maintenanceLoadSequence.current || targetProjectId !== activeProjectIdRef.current) return;
     const summary = summaryRaw as IpcResult<WorkflowMaintenanceData>;
     const preview = previewRaw as IpcResult<ArtifactGcPreview>;
+    const runsResult = runsRaw as IpcResult<WorkflowRunSnapshot[]>;
+    const runs = runsResult.ok ? (runsResult.data || []).filter(run => run.projectId === targetProjectId) : [];
+    setWorkflowRuns(runs);
+    setSelectedWorkflowRunId(current => current && runs.some(run => run.id === current) ? current : runs[0]?.id || "");
+    if (!runsResult.ok) setError(runsResult.error || "无法读取工作流运行记录");
     if (summary.ok && summary.data) {
       setWorkflowMaintenance({ ...summary.data, projectId: targetProjectId });
       setSelectedWorkflowRun(current => current && summary.data!.stages.some(stage => stage.runId === current)
@@ -246,6 +271,10 @@ export function AgentPage() {
     setOverview(null);
     setActiveTaskCount(null);
     setAgentRun(null);
+    setWorkflowRuns([]);
+    setSelectedWorkflowRunId("");
+    setWorkflowEvents([]);
+    reportedAgentRunRef.current = "";
     setMessages([makeMessage("assistant", "你好，我是小幕。你不需要先学会所有页面，直接告诉我想完成什么就好。我会先看项目进度，再安排下一步。你明确要求扫描或本地分析时，我可以自动执行这些低风险本地任务；云端费用、人工审核和最终交付仍由你把关。")]);
     setDraft("");
     setSending(false);
@@ -261,12 +290,48 @@ export function AgentPage() {
   }, [projectId]);
   useEffect(() => {
     setWorkflowMaintenance(null);
+    setWorkflowRuns([]);
+    setSelectedWorkflowRunId("");
+    setWorkflowEvents([]);
     setGcPreview(null);
     setSelectedWorkflowRun("");
     setMaintenanceNotice(null);
     void loadWorkflowMaintenance(projectId);
     return () => { maintenanceLoadSequence.current += 1; };
   }, [projectId]);
+
+  useEffect(() => {
+    if (!selectedWorkflowRunId || !workflowRuns.some(run => run.id === selectedWorkflowRunId && run.projectId === projectId)) {
+      setWorkflowEvents([]);
+      return;
+    }
+    let cancelled = false;
+    const loadEvents = async () => {
+      const sequence = ++workflowLoadSequence.current;
+      try {
+        const raw = await window.muxi.workflows.events({ runId: selectedWorkflowRunId });
+        const result = raw as IpcResult<WorkflowEventSnapshot[]>;
+        if (!cancelled && sequence === workflowLoadSequence.current && activeProjectIdRef.current === projectId &&
+          result.ok) setWorkflowEvents(result.data || []);
+      } catch { /* transient polling errors keep the last confirmed event snapshot */ }
+    };
+    void loadEvents();
+    return () => { cancelled = true; workflowLoadSequence.current += 1; };
+  }, [selectedWorkflowRunId, projectId, workflowRuns]);
+
+  useEffect(() => {
+    if (!workflowRuns.some(run => ["queued", "running", "paused"].includes(run.status))) return;
+    const targetProjectId = projectId;
+    const timer = window.setInterval(() => {
+      void window.muxi.workflows.list({ projectId: targetProjectId }).then(raw => {
+        const result = raw as IpcResult<WorkflowRunSnapshot[]>;
+        if (activeProjectIdRef.current !== targetProjectId || !result.ok) return;
+        const next = (result.data || []).filter(run => run.projectId === targetProjectId);
+        setWorkflowRuns(next);
+      }).catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [workflowRuns.some(run => ["queued", "running", "paused"].includes(run.status)), projectId]);
 
   // A local tick keeps running-stage durations moving without re-reading SQLite.
   // It only exists while a stage runs and is torn down on project switch/unmount.
@@ -321,6 +386,34 @@ export function AgentPage() {
   const addAssistantMessage = (text: string, suggestion?: AgentReply) => {
     setMessages((current) => [...current, makeMessage("assistant", text, suggestion)]);
   };
+
+  useEffect(() => {
+    if (!agentRun || agentRun.projectId !== projectId ||
+      ["queued", "running"].includes(agentRun.status)) return;
+    const reportKey = agentRun.id + ":" + agentRun.status;
+    if (reportedAgentRunRef.current === reportKey) return;
+    reportedAgentRunRef.current = reportKey;
+    const toolLabel = agentRun.tool === "scan_project" ? "本地素材扫描" : "本地场景与语音证据处理";
+    const resultSummary = agentRun.result
+      ? Object.entries(agentRun.result).map(([key, value]) => (RUN_RESULT_LABELS[key] || key) + " " + value).join("、")
+      : "";
+    const statusText = agentRun.status === "completed" ? "已完成"
+      : agentRun.status === "completed_with_errors" ? "部分完成，存在失败项"
+      : agentRun.status === "cancelled" ? "已停止" : "执行失败";
+    const detail = toolLabel + statusText + "。" +
+      (resultSummary ? "真实执行结果：" + resultSummary + "。" : "") +
+      (agentRun.error ? "错误信息：" + agentRun.error + "。" : "") +
+      "可以在任务中心查看任务记录与事件，再决定下一步。";
+    addAssistantMessage(detail, {
+      reply: detail, nextRoute: "tasks", suggestedAction: "none",
+      actionReason: "打开当前项目任务中心查看本次执行记录。",
+      providerReady: true, run: agentRun
+    });
+    if (agentRun.status === "completed" || agentRun.status === "completed_with_errors") {
+      void loadOverview(projectId);
+      void loadWorkflowMaintenance(projectId);
+    }
+  }, [agentRun, projectId]);
 
   const sendMessage = async (override?: string) => {
     const text = (override ?? draft).trim();
@@ -627,6 +720,12 @@ export function AgentPage() {
                 ))}
               </div>
               {agentRun.error && <p className="text-[11px]" style={{ color: "var(--color-danger)" }}>{agentRun.error}</p>}
+              {["failed", "completed_with_errors", "cancelled"].includes(agentRun.status) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[10px]" style={{color:"var(--color-text-dim)"}}>保留本次历史记录；重试会创建一条新的 Agent 运行。</span>
+                  <Button size="sm" variant="default" disabled={!localToolsReady || scanBusy || localBusy} onClick={() => void startAgentTool(agentRun.tool)}>重新执行此任务</Button>
+                </div>
+              )}
             </div>
           )}
 
@@ -719,6 +818,72 @@ export function AgentPage() {
               </>
             ) : (
               <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>尚未读取到项目统计，请刷新或返回项目总览。</p>
+            )}
+          </section>
+
+          <section className="mui-panel p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2"><Workflow size={16} style={{color:"var(--color-primary-soft)"}}/><h2 className="text-sm font-semibold">真实工作流运行</h2></div>
+              <Button size="sm" variant="ghost" disabled={maintenanceBusy} onClick={()=>void loadWorkflowMaintenance()}><RefreshCw size={12}/>刷新</Button>
+            </div>
+            {workflowRuns.length === 0 ? (
+              <p className="text-xs" style={{color:"var(--color-text-dim)"}}>当前项目暂无工作流运行记录。创建后，Agent 会持续读取真实阶段状态、事件和产物。</p>
+            ) : (
+              <>
+                <label className="block text-[10px]" style={{color:"var(--color-text-dim)"}}>选择运行记录</label>
+                <select className="mui-input w-full" value={selectedWorkflowRunId} onChange={event=>setSelectedWorkflowRunId(event.target.value)}>
+                  {workflowRuns.map(run=><option key={run.id} value={run.id}>{run.title} · {run.status} · {run.id.slice(0,8)}</option>)}
+                </select>
+                {(() => {
+                  const run = workflowRuns.find(item=>item.id===selectedWorkflowRunId && item.projectId===projectId);
+                  if (!run) return <p className="text-xs" style={{color:"var(--color-text-dim)"}}>所选运行不属于当前项目，已隐藏其详情。</p>;
+                  const failedStages = run.stages.filter(stage=>stage.status==="failed");
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[11px] font-semibold">{run.title} · {run.status}</div>
+                        <Button size="sm" variant="ghost" onClick={()=>navigate("/project/"+projectId+"/workflow?workflowRunId="+encodeURIComponent(run.id))}>打开完整工作流</Button>
+                      </div>
+                      {run.stages.map(stage=>(
+                        <div key={stage.id} className="mui-card-flat p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold">{stage.title}</div>
+                              <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>{WORKFLOW_STAGE_LABELS[stage.status]||stage.status} · 尝试 {stage.attempt} · {stage.artifacts.length} 个产物</div>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {stage.status==="failed" && <Button size="sm" variant="ghost" disabled={maintenanceBusy} onClick={()=>void retryWorkflowStage(run.id,stage.id)}>重新排队</Button>}
+                              {stage.status==="blocked" && stage.error==="该阶段需要用户明确批准后才能执行" && <Button size="sm" variant="default" onClick={()=>navigate("/project/"+projectId+"/workflow?workflowRunId="+encodeURIComponent(run.id))}>前往确认</Button>}
+                              {stage.status==="failed" && <Button size="sm" variant="ghost" onClick={()=>navigate("/project/"+projectId+"/tasks")}>查看任务</Button>}
+                            </div>
+                          </div>
+                          {stage.error && <div className="text-[10px]" style={{color:"var(--color-danger)"}}>{stage.error}</div>}
+                          {stage.validation && <div className="text-[10px]" style={{color:stage.validation.status==="PASS"?"var(--color-mint)":"var(--color-warning)"}}>验证：{stage.validation.status} · {stage.validation.summary||"验证记录"}</div>}
+                          {stage.artifacts.map(artifact=><details key={artifact.key} className="text-[10px]">
+                            <summary className="cursor-pointer font-medium">产物：{artifact.key} · {artifact.mediaType}{artifact.sizeBytes!==undefined?" · "+formatBytes(artifact.sizeBytes):""}</summary>
+                            <div className="mt-1 space-y-1 break-all" style={{color:"var(--color-text-dim)"}}>
+                              <div>URI：{artifact.uri}</div>{artifact.sha256&&<div>SHA-256：{artifact.sha256}</div>}
+                            </div>
+                          </details>)}
+                        </div>
+                      ))}
+                      <div className="border-t pt-2 space-y-1" style={{borderColor:"var(--color-border)"}}>
+                        <div className="text-[10px] font-semibold">阶段事件 · {workflowEvents.length} 条</div>
+                        <div className="max-h-40 overflow-y-auto space-y-1">
+                          {workflowEvents.slice(-20).map(event=><div key={event.sequence} className="rounded-md px-2 py-1.5 text-[10px]" style={{background:"var(--color-surface-2)"}}>
+                            <div className="flex flex-wrap justify-between gap-2" style={{color:"var(--color-text-dim)"}}>
+                              <span>#{event.sequence} · {event.type}{event.stageId?" / "+event.stageId:""}</span><span>{new Date(event.createdAt).toLocaleString()}</span>
+                            </div>
+                            <div className="mt-0.5">{event.message}</div>
+                          </div>)}
+                          {workflowEvents.length===0&&<p className="text-[10px]" style={{color:"var(--color-text-dim)"}}>暂无事件记录。</p>}
+                        </div>
+                      </div>
+                      {failedStages.length>0&&<p className="text-[10px]" style={{color:"var(--color-warning)"}}>有 {failedStages.length} 个失败阶段。重试只会重新排队幂等阶段；需要批准的阶段仍须在工作流页面明确确认。</p>}
+                    </div>
+                  );
+                })()}
+              </>
             )}
           </section>
 
