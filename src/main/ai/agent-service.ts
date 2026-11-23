@@ -6,6 +6,7 @@ import { getProjectEvidenceCounts } from "../services/evidence-service";
 import { latestScanRun } from "../services/scan-service";
 import { getWhisperStatus } from "../media/whisper";
 import { classifyExplicitLocalAction, type AgentAction } from "./agent-intent";
+import { AGENT_TOOL_DEFINITIONS, MAX_AGENT_TOOL_CALLS_PER_ROUND, parseAgentToolCall } from "./agent-tools";
 
 export type AgentRoute =
   | "projects"
@@ -35,17 +36,6 @@ export interface AgentChatOutput {
 const responseSchema = z.object({
   reply: z.string().trim().min(1).max(3500),
 });
-
-const agentTools = [{
-  type: "function" as const,
-  function: {
-    name: "get_project_status",
-    description: "读取当前项目最新的安全统计。只读，不会启动任务，也不会读取文件路径、文件名或媒体内容。",
-    parameters: { type: "object", properties: {}, additionalProperties: false },
-  },
-}];
-
-const emptyToolArgsSchema = z.object({}).strict();
 
 function buildSafeProjectContext(projectId: string) {
   const overview = listProjectOverviews().find((row) => row.id === projectId);
@@ -226,7 +216,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     const result = await chatCompletion(provider, messages, {
       temperature: 0.2,
       maxTokens: 1100,
-      tools: agentTools,
+      tools: AGENT_TOOL_DEFINITIONS,
     });
     if (!result.ok) {
       return {
@@ -242,6 +232,15 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     if (calls.length === 0) {
       finalContent = result.content;
       break;
+    }
+    if (calls.length > MAX_AGENT_TOOL_CALLS_PER_ROUND) {
+      return {
+        reply: "模型一次请求了过多工具，已被安全限制拦截。没有执行这些请求，请简化问题后重试。",
+        nextRoute: fallbackRoute,
+        suggestedAction: "none",
+        actionReason: "",
+        providerReady: true,
+      };
     }
     if (round === MAX_TOOL_ROUNDS) {
       return {
@@ -259,20 +258,16 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
       tool_calls: calls,
     });
     for (const call of calls) {
-      let toolResult: { ok: boolean; data?: unknown; error?: string };
-      if (call.function.name !== "get_project_status") {
-        toolResult = { ok: false, error: "TOOL_NOT_ALLOWED：该工具不在当前会话的只读白名单中" };
-      } else if (call.function.arguments.length > 2048) {
-        toolResult = { ok: false, error: "INVALID_ARGUMENTS：工具参数过长" };
-      } else {
-        try {
-          const args = JSON.parse(call.function.arguments);
-          emptyToolArgsSchema.parse(args);
-          toolResult = { ok: true, data: buildSafeProjectContext(input.projectId) };
-        } catch {
-          toolResult = { ok: false, error: "INVALID_ARGUMENTS：工具参数必须是空 JSON 对象，或项目状态暂时不可用" };
-        }
-      }
+      const validation = parseAgentToolCall(call);
+      const toolResult: { ok: boolean; data?: unknown; error?: string } = validation.ok
+        ? (() => {
+            try {
+              return { ok: true, data: buildSafeProjectContext(input.projectId) };
+            } catch {
+              return { ok: false, error: "PROJECT_STATUS_UNAVAILABLE：当前项目状态暂时不可用" };
+            }
+          })()
+        : { ok: false, error: validation.error };
       messages.push({
         role: "tool",
         tool_call_id: call.id,
