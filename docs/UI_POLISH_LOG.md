@@ -96,3 +96,10 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Composition checks that ID against its own project-scoped, approved and evidence-backed pool, highlights a valid match, and keeps it visible through text filtering.
 - The handoff is intentionally non-destructive: it does not auto-add the candidate to the timeline. The user explicitly inspects and adds it; the existing approval guard remains authoritative.
 - Invalid or stale IDs show a warning. This is source-level review only; no browser or runtime QA is claimed.
+
+## Asset → analysis handoff hardening · increment 6
+
+- The Assets page filters the outgoing selection against the active project's current asset records and `availability_status === "available"`; a selection containing only unavailable files now produces a clear recovery message instead of navigating with an unusable handoff.
+- The Analysis page consumes the session handoff once, then independently validates the IDs against its own current-project asset query. Stale selections are not replayed on later visits.
+- Both pages use request sequencing plus effect cleanup to ignore late IPC responses after a newer load, project switch, or unmount.
+- This is source-level hardening only. No typecheck, test suite, build, Electron, Playwright, or Huashu run is claimed.
