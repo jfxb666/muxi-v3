@@ -77,6 +77,19 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
   const active = [...runs.values()].find((run) => run.projectId === input.projectId && ["queued", "running"].includes(run.status));
   if (active) throw new Error("当前项目已有 Agent 任务正在执行，请先等待或取消");
 
+  if (input.tool === "scan_project") {
+    const existingScan = latestScanRun(input.projectId);
+    if (existingScan && ["queued", "running"].includes(existingScan.status)) {
+      throw new Error("当前项目已有扫描任务正在执行，请先等待或在任务中心停止");
+    }
+  } else {
+    const availableAssets = listAssets(input.projectId).filter((asset) => asset.availability_status === "available").length;
+    if (availableAssets === 0) throw new Error("当前没有可用素材，请先扫描或导入视频");
+    if (availableAssets > MAX_EVIDENCE_ASSETS) {
+      throw new Error(`当前有 ${availableAssets} 个可用视频，单次 Agent 本地分析上限为 ${MAX_EVIDENCE_ASSETS} 个；请先分批处理`);
+    }
+  }
+
   if (runs.size >= MAX_RUNS) {
     const removable = [...runs.values()]
       .filter((item) => ["completed", "completed_with_errors", "cancelled", "failed"].includes(item.status))
