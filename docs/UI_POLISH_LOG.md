@@ -103,3 +103,10 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - The Analysis page consumes the session handoff once, then independently validates the IDs against its own current-project asset query. Stale selections are not replayed on later visits.
 - Both pages use request sequencing plus effect cleanup to ignore late IPC responses after a newer load, project switch, or unmount.
 - This is source-level hardening only. No typecheck, test suite, build, Electron, Playwright, or Huashu run is claimed.
+
+## Direction 3 palette reconciliation · increment 7
+
+- Source review found that later legacy glass-system CSS blocks still overrode the earlier blue design tokens with violet surfaces and purple primary actions.
+- Added a final, centralized Direction 3 palette pass so shared application surfaces, controls, project cards, workflow timeline, assistant surfaces, and focus indicators use the cool-blue workspace system consistently.
+- Semantic status colors remain distinct; the change does not recolor success/warning/error states as primary actions.
+- No screenshot, browser-console, contrast, responsive, keyboard, Huashu lint, or polish-script result is claimed. Those checks remain pending in the local Electron/browser environment.
