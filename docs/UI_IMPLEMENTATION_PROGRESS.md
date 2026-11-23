@@ -129,3 +129,11 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - This extends the project-switch protection already added to Assets and Analysis; the Workflow overview already uses effect cancellation.
 - Review candidate/asset records and export candidate/history records therefore cannot be overwritten by an older in-flight request from the previous project.
 - Source-level change only; runtime, typecheck, tests, build, and Electron/browser QA remain pending.
+
+## Increment 10 — composition batch/variant isolation
+
+- Composition now resets batch, variant, candidate-pool, asset, timeline, validation, version, render-job, and approval state when the project route changes.
+- Batch, candidate/asset pool, render-job/approval, variant-list, and variant-detail IPC reads now use independent request sequencing. Late responses from an earlier project, batch, or variant are ignored.
+- Switching to an empty batch/variant now explicitly clears dependent state; variant-detail loading runs for the empty selection as well, preventing the previous variant's timeline and validation from remaining visible.
+- The project-scope effect invalidates all pending request sequences during cleanup/unmount.
+- Source-level state-integrity change only; no typecheck, test suite, build, Electron, or browser QA is claimed.
