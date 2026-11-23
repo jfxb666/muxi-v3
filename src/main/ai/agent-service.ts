@@ -65,7 +65,7 @@ const systemPrompt = [
 ].join("\n");
 
 function classifyExplicitLocalAction(message: string): AgentAction {
-  const text = message.toLowerCase().replace(/[\\s，。！？、；：,.!?;:]/g, "");
+  const text = message.toLowerCase().replace(/[\s，。！？、；：,.!?;:]/g, "");
   // Conservative by design: any explicit opt-out suppresses automatic execution.
   if (/(不要|别|不需要|无需|不用|先不|暂不|暂时不|停止|取消)/.test(text)) return "none";
 
