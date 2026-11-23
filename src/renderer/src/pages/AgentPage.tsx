@@ -183,11 +183,11 @@ export function AgentPage() {
     setMaintenanceBusy(true);
     try {
       const previewRaw = await window.muxi.workflows.previewInvalidateStage({ runId, stageId });
-      const preview = previewRaw as IpcResult<string[]>;
+      const preview = previewRaw as IpcResult<{ affectedStageIds: string[]; token: string; expiresAt: string }>;
       if (!preview.ok || !preview.data) throw new Error(preview.error || "无法读取阶段失效范围");
-      const affected = preview.data;
+      const affected = preview.data.affectedStageIds;
       if (!window.confirm("将使以下阶段失效并等待重新执行：\n" + affected.join(" → ") + "\n\n原产物文件会保留到缓存回收期。确认继续？")) return;
-      const raw = await window.muxi.workflows.invalidateStage({ runId, stageId, reason: reason.trim() });
+      const raw = await window.muxi.workflows.invalidateStage({ runId, stageId, reason: reason.trim(), previewToken: preview.data.token });
       const result = raw as IpcResult<string[]>;
       if (!result.ok) throw new Error(result.error || "阶段失效操作失败");
       await loadWorkflowMaintenance();
