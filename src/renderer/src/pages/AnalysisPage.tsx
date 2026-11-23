@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Cloud, Eye, Film, Info, Loader2, Lock, RefreshCw,
@@ -156,13 +156,17 @@ export function AnalysisPage() {
     setLogs((current) => [...current, row].slice(-80));
   }, []);
 
+  const loadRequestRef = useRef(0);
+
   const load = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++loadRequestRef.current;
     const [assetsResult, asrResult, roleResult] = await Promise.all([
       window.muxi.assets.list({ projectId }) as Promise<IpcResult>,
       window.muxi.system.asrStatus() as Promise<IpcResult>,
       window.muxi.providers.getRole({ role: "story_analysis" }) as Promise<IpcResult>,
     ]);
+    if (requestId !== loadRequestRef.current) return;
     if (assetsResult.ok) {
       const list = ((assetsResult.data as Asset[]) || []).filter((asset) => asset.availability_status === "available");
       setAssets(list);
@@ -174,6 +178,7 @@ export function AnalysisPage() {
       const saved = (() => {
         try {
           const raw = sessionStorage.getItem("muxi.analysis.selection");
+          sessionStorage.removeItem("muxi.analysis.selection");
           return raw ? (JSON.parse(raw) as string[]) : [];
         } catch {
           return [];
@@ -201,7 +206,10 @@ export function AnalysisPage() {
     }
   }, [projectId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { loadRequestRef.current += 1; };
+  }, [load]);
 
   useEffect(() => {
     if (!activeAssetId) {
