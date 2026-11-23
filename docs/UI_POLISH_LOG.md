@@ -81,3 +81,11 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Stage-specific handoff copy is derived from project overview fields and reminds users of rights confirmation, local-first analysis, candidate evidence review, timeline validation, QA, and human approval.
 - The frame does not infer granular stage completion from unrelated counts and does not start work or bypass the existing business page controls.
 - Source read-back confirms all five page wrappers and stage keys. No browser screenshot, responsive visual acceptance, console, keyboard/touch, Huashu lint, or polish script results are claimed.
+
+
+## Task-level render → export handoff · increment 4
+
+- The composition workspace now carries the completed render-job ID for the selected variant into the export route.
+- The export workspace validates that ID against the current project's eligible candidate list before selecting it; stale or unrelated IDs cannot select another project's output.
+- Existing QA-failure and human-approval gates remain unchanged.
+- This is source-level integration only; no runtime, build, or browser test was run here.
