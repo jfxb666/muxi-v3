@@ -211,7 +211,7 @@ async function runScan(scanId: string): Promise<void> {
     const walk = await walkVideos(scan.root_path, () => Boolean(getScanRun(scanId)?.cancel_requested));
     const cancelledDuringWalk = walk.cancelled || Boolean(getScanRun(scanId)?.cancel_requested);
     // Never reconcile missing assets from a partial/cancelled directory walk.
-    const missingAssets = !cancelledDuringWalk && walk.errors === 0
+    const missingAssets = !cancelledDuringWalk && !walk.truncated && walk.errors === 0
       ? reconcileMissingAssets(scan.project_id, scan.root_path)
       : 0;
     db.prepare(
