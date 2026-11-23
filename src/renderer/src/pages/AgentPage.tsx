@@ -33,14 +33,6 @@ interface ProjectOverview extends AssistantOverview {
   root_status: string;
   rights_confirmed_at: string | null;
 }
-interface AssetRow {
-  id: string;
-  availability_status: string;
-}
-interface AsrStatus {
-  ready: boolean;
-  error?: string;
-}
 interface AgentRunSnapshot {
   id: string;
   projectId: string;
@@ -83,14 +75,13 @@ export function AgentPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([
     makeMessage(
       "assistant",
-      "你好，我是小幕。你不需要先学会所有页面，直接告诉我想完成什么就好。我会先看项目进度，再把下一步安排清楚。扫描和本地分析会在你确认后执行；云端费用、人工审核和最终交付仍由你把关。"
+      "你好，我是小幕。你不需要先学会所有页面，直接告诉我想完成什么就好。我会先看项目进度，再安排下一步。你明确要求扫描或本地分析时，我可以自动执行这些低风险本地任务；云端费用、人工审核和最终交付仍由你把关。"
     ),
   ]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [scanBusy, setScanBusy] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
-  const [localProgress, setLocalProgress] = useState("");
   const [agentRun, setAgentRun] = useState<AgentRunSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -340,11 +331,6 @@ export function AgentPage() {
             <div className="rounded-lg border px-3 py-2 text-[11px]"
               style={{ borderColor: "rgba(241,106,134,0.35)", color: "#ffb3c1", background: "rgba(241,106,134,0.08)" }}>
               {error}
-            </div>
-          )}
-          {localProgress && (
-            <div className="flex items-center gap-2 text-xs" style={{ color: "var(--color-cyan)" }}>
-              <Loader2 size={13} className="mui-spinner" />{localProgress}
             </div>
           )}
           {agentRun && (
