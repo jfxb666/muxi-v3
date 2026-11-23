@@ -541,11 +541,12 @@ export async function chatCompletion(
       } catch {
         return { ok: false, content: "", httpStatus: response.status, errorCode: "invalid_response", errorSummary: "Provider 响应不是有效 JSON" };
       }
+      const message = data.choices?.[0]?.message;
       return {
         ok: true,
-        content: data.choices?.[0]?.message?.content ?? "",
-        toolCalls: Array.isArray(data.choices?.[0]?.message?.tool_calls)
-          ? data.choices[0].message!.tool_calls!.filter((call) =>
+        content: message?.content ?? "",
+        toolCalls: Array.isArray(message?.tool_calls)
+          ? message.tool_calls.filter((call) =>
               typeof call.id === "string" && call.type === "function" &&
               typeof call.function?.name === "string" && typeof call.function?.arguments === "string")
           : [],
