@@ -72,3 +72,12 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 
 
 - Agent and Workflow now use the same active-task query for the current project. When the query fails, the UI shows an unavailable marker rather than implying there are zero active tasks.
+
+
+## Five-stage production journey · increment 3
+
+- Introduced a shared stage frame across Assets, Analysis, Candidates, Composition, and Export pages.
+- The frame keeps the same project context visible, provides a responsive five-step navigator and previous/next handoff links, and exposes active task count when the existing task query succeeds.
+- Stage-specific handoff copy is derived from project overview fields and reminds users of rights confirmation, local-first analysis, candidate evidence review, timeline validation, QA, and human approval.
+- The frame does not infer granular stage completion from unrelated counts and does not start work or bypass the existing business page controls.
+- Source read-back confirms all five page wrappers and stage keys. No browser screenshot, responsive visual acceptance, console, keyboard/touch, Huashu lint, or polish script results are claimed.
