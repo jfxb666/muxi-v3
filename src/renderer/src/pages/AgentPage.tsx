@@ -644,7 +644,7 @@ export function AgentPage() {
                     </Chip>
                   ))}
                 </div>
-                {progress && <div className="space-y-2">
+                {progress && <div className="mui-agent-stage-readiness space-y-2">
                   <div className="flex items-center justify-between text-[10px]" style={{color:"var(--color-text-dim)"}}>
                     <span>已有产出的生产阶段</span><span className="tabular-nums">{progress.completed}/{progress.total}</span>
                   </div>
