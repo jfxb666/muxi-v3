@@ -38,7 +38,7 @@ function toResult(
 
 export async function ensureTranscriptEvidence(
   assetId: string,
-  options: { force?: boolean } = {}
+  options: { force?: boolean; signal?: AbortSignal } = {}
 ): Promise<TranscriptionResult> {
   const asset = getAssetById(assetId);
   if (!asset) throw new Error(`素材不存在: ${assetId}`);
@@ -73,6 +73,7 @@ export async function ensureTranscriptEvidence(
   try {
     const transcription = await transcribeLocalAudio(asset.source_path, {
       durationMs: asset.duration_ms,
+      signal: options.signal,
     });
     const segments: WhisperSegment[] = transcription.segments;
     if (segments.length === 0) {
