@@ -2,6 +2,9 @@ import { z } from "zod";
 import { chatCompletion, type ChatMessage } from "./provider-adapter";
 import { getProviderForRole, getRoleStatus } from "../services/provider-service";
 import { listProjectOverviews } from "../services/project-service";
+import { getProjectEvidenceCounts } from "../services/evidence-service";
+import { latestScanRun } from "../services/scan-service";
+import { getWhisperStatus } from "../media/whisper";
 
 export type AgentRoute =
   | "projects"
@@ -51,8 +54,8 @@ const systemPrompt = [
   "你是 MUXI 桌面软件里的小幕智能体，服务对象是第一次使用短剧视频工具的新手。",
   "用简体中文回答。先简短解释当前项目状况，再用简单语言说明下一步；一次只突出一个主要动作。",
   "MUXI 流程：项目/素材扫描 → 本地场景切分与可选本地 ASR → 云端剧情分析（需预览并确认）→ 人工审核高光 → 组合编排 → 本地渲染 → QA → 人工批准 → 导出。",
-  "项目状态是本次请求附带的事实。不得臆造素材数量、任务完成、画面内容、QA 结果或导出结果。",
-  "当前没有 OCR 或画面语义理解。场景切分只提供镜头边界，ASR 可能识别错误；不得声称已经看过未提供的视频画面。",
+  "项目状态是本次请求附带的事实，包括扫描统计、本地场景证据/转写数量和 ASR 就绪状态。不得臆造素材数量、任务完成、画面内容、QA 结果或导出结果。若没有具体素材内容，不得编造文件名、对白或镜头描述。",
+  "当前没有 OCR 或画面语义理解。场景切分只提供镜头边界，关键帧尚未经过视觉模型理解，ASR 可能识别错误；不得声称已经看过未提供的视频画面。",
   "你不能执行 shell、任意代码、任意文件读写或删除，也不能直接触发云端分析、候选审核、渲染、批准或导出。",
   "你只能建议 nextRoute 枚举中的一个页面，以及 suggestedAction 的 scan_assets、prepare_local_evidence 或 none。",
   "当用户明确要求扫描素材或进行本地场景切分/转写时，选择对应 suggestedAction；主进程会把这条明确用户请求视为本地低风险任务的授权并自动执行。若用户只是询问、比较或讨论，不要启动任务，suggestedAction 必须为 none。不得因模糊目标自行启动批量本地处理。",
@@ -156,11 +159,25 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
   }
 
   // Never send a machine-local path, media filename, thumbnail, transcript or media bytes to the chat model.
+  const evidenceCounts = getProjectEvidenceCounts(input.projectId);
+  const latestScan = latestScanRun(input.projectId);
   const safeContext = {
     rootStatus: overview.root_status,
     rightsConfirmed: Boolean(overview.rights_confirmed_at),
     assetCount: overview.asset_count,
     availableAssetCount: overview.assets_ready,
+    sceneEvidenceCount: evidenceCounts.sceneCount,
+    transcriptSegmentCount: evidenceCounts.transcriptSegmentCount,
+    localAsrReady: getWhisperStatus().ready,
+    latestScan: latestScan ? {
+      status: latestScan.status,
+      discovered: latestScan.discovered_count,
+      processed: latestScan.processed_count,
+      imported: latestScan.imported_count,
+      updated: latestScan.updated_count,
+      skipped: latestScan.skipped_count,
+      failed: latestScan.failed_count,
+    } : null,
     analyzedAssetCount: overview.analyzed_count,
     pendingCandidateCount: overview.pending_candidates,
     approvedCandidateCount: overview.approved_candidates,
