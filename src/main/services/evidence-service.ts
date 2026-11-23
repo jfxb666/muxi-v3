@@ -54,7 +54,7 @@ export function listEvidenceForProject(projectId: string): EvidenceRow[] {
 export function getProjectEvidenceCounts(projectId: string): { sceneCount: number; sceneAssetCount: number; transcriptSegmentCount: number } {
   const db = getDatabase();
   const rows = db.prepare(
-    "SELECT kind, count(*) as count, count(DISTINCT asset_id) as asset_count FROM evidence WHERE project_id = ? AND kind IN ('scene', 'transcript') GROUP BY kind"
+    "SELECT e.kind, count(*) as count, count(DISTINCT e.asset_id) as asset_count FROM evidence e INNER JOIN assets a ON a.id = e.asset_id AND a.availability_status = 'available' WHERE e.project_id = ? AND e.kind IN ('scene', 'transcript') GROUP BY e.kind"
   ).all(projectId) as Array<{ kind: string; count: number }>;
   return {
     sceneCount: rows.find((row) => row.kind === "scene")?.count ?? 0,
