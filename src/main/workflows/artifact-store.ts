@@ -135,7 +135,7 @@ export async function findReusableWorkflowArtifact(input:ArtifactCacheKey & {med
  const row=getDatabase().prepare(`SELECT a.* FROM workflow_artifacts a
   JOIN workflow_runs owner_run ON owner_run.id=a.run_id
   JOIN workflow_runs current_run ON current_run.id=?
-  WHERE owner_run.project_id=current_run.project_id AND owner_run.workflow_id=current_run.workflow_id
+  WHERE owner_run.project_id=current_run.project_id AND owner_run.workflow_id=current_run.workflow_id AND owner_run.workflow_version=current_run.workflow_version
    AND a.stage_id=? AND a.artifact_key=? AND a.source_fingerprint=? AND a.stage_config_hash=? AND a.producer_version=?
   ORDER BY a.created_at DESC LIMIT 1`)
   .get(input.runId,input.stageId,input.key,input.sourceFingerprint,input.stageConfigHash,input.producerVersion) as ArtifactRow|undefined;
