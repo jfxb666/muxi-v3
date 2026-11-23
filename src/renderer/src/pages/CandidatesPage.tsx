@@ -10,6 +10,7 @@ import {
 } from "../components/ui";
 import { resolveCandidateShortcut } from "../lib/candidate-shortcuts";
 
+import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
 interface EvidenceItem {
   id: string;
   kind: string;
@@ -343,6 +344,7 @@ export function CandidatesPage() {
   };
 
   return (
+    <WorkflowStageFrame stageKey="review">
     <div className="mui-page mui-page-tight">
       <PageHeader
         helpArticleId="review-evidence-detail"
@@ -792,5 +794,6 @@ export function CandidatesPage() {
         />
       )}
     </div>
+    </WorkflowStageFrame>
   );
 }
