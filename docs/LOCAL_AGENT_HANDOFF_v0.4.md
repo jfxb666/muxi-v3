@@ -20,11 +20,11 @@
    - `muxi:ai:agentRunList`
    - `muxi:ai:agentRunCancel`
 3. 修改 `src/preload/index.ts` 与 `src/renderer/src/types/global.d.ts`，只暴露对应白名单方法。
-4. 修改 `src/renderer/src/pages/AgentPage.tsx`，将两个本地动作接入 Agent runtime；用户明确要求扫描或本地处理时，可由模型选择白名单工具并自动启动，显示运行状态、进度、最近事件并提供停止按钮。仅询问/讨论不会触发执行。
+4. 修改 `src/renderer/src/pages/AgentPage.tsx`，将两个本地动作接入 Agent runtime；用户明确要求扫描或本地处理时，主进程使用确定性意图解析启动白名单工具，显示运行状态、进度、最近事件和真实结果，并提供停止按钮。模型不控制工具权限。
 5. 增加确定性意图解析与测试：`src/main/ai/agent-intent.ts`、`tests/agent-intent.test.ts`。模型不再决定是否调用本地工具或页面路由。
 6. 修复扫描与取消边界：已有素材项目允许增量扫描；Agent 不会接管其他页面的活动扫描；目录扫描取消/截断/遍历错误时跳过 missing reconciliation；场景检测、关键帧和 ASR 处理支持 AbortSignal。
 7. 增加事实上下文：对话模型只接收项目计数、场景证据覆盖数、转写段数、ASR 就绪状态与脱敏扫描统计，不传本机路径或素材内容。
-8. 任务结果区分场景回退、新转写、缓存转写、跳过和失败；UI 显示中文状态和实际计数。
+8. 任务结果区分场景回退、关键帧失败、新转写、缓存转写、无有效对白、无音轨、ASR 未就绪和失败；UI 显示中文状态和实际计数。
 9. 新增 `docs/agent-workbench-v0.4.1-review.md`，记录本轮发现、修复和剩余风险。
 
 ## 重要边界
