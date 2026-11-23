@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ListChecks, ScanSearch } from "lucide-react";
 import { Button, Chip, ErrorBanner, Skeleton } from "../components/ui";
 import { buildGuideSteps, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey, stageReadiness, workflowProgress } from "../lib/next-step";
@@ -10,6 +10,9 @@ interface ProjectOverview extends AssistantOverview {
   root_status: string;
   rights_confirmed_at: string | null;
 }
+interface WorkflowRunStage { id: string; title: string; status: string; attempt: number; error: string | null; dependsOn: string[]; artifacts: Array<{key:string;uri:string;mediaType:string;sizeBytes?:number}>; validation?: {status:string;summary?:string}|null; }
+interface WorkflowRun { id:string; projectId:string; title:string; status:string; createdAt:string; currentStageId:string|null; stages:WorkflowRunStage[]; }
+interface WorkflowEvent { sequence:number; type:string; stageId:string|null; message:string; createdAt:string; payload?:unknown; }
 interface WorkflowMaintenanceData {
   artifactCount: number;
   referencedBytes: number;
@@ -38,6 +41,11 @@ export function WorkflowPage() {
   const navigate = useNavigate();
   const [overview, setOverview] = useState<ProjectOverview | null>(null);
   const [maintenance, setMaintenance] = useState<WorkflowMaintenanceData | null>(null);
+  const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState("");
+  const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([]);
+  const [workflowActionBusy, setWorkflowActionBusy] = useState(false);
+  const [searchParams] = useSearchParams();
   const [activeTaskCount, setActiveTaskCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -51,13 +59,22 @@ export function WorkflowPage() {
       setActiveTaskCount(null);
       setError(null);
       try {
-        const [result, maintenanceRaw, tasksRaw] = await Promise.all([
+        const [result, maintenanceRaw, runsRaw, tasksRaw] = await Promise.all([
           window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
           window.muxi.workflows.maintenanceSummary({ projectId }).catch(() => null),
+          window.muxi.workflows.list({ projectId }).catch(() => null),
           window.muxi.tasks.list({ projectId, filter: "active", limit: 500 }).catch(() => null),
         ]);
         if (cancelled) return;
         const maintenanceResult = maintenanceRaw as IpcResult<WorkflowMaintenanceData> | null;
+        const runsResult = runsRaw as IpcResult<WorkflowRun[]> | null;
+        const runs = runsResult?.ok ? (runsResult.data || []).filter((run) => run.projectId === projectId) : [];
+        setWorkflowRuns(runs);
+        setSelectedRunId((current) => {
+          const requested = searchParams.get("workflowRunId");
+          if (requested && runs.some((run) => run.id === requested)) return requested;
+          return current && runs.some((run) => run.id === current) ? current : runs[0]?.id || "";
+        });
         const tasksResult = tasksRaw as IpcResult<Array<{ project_id?: string; status: string }>> | null;
         setMaintenance(maintenanceResult?.ok ? maintenanceResult.data || null : null);
         setActiveTaskCount(tasksResult?.ok
@@ -76,7 +93,40 @@ export function WorkflowPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId]);
+  }, [projectId, searchParams]);
+
+  const selectedRun = workflowRuns.find((run) => run.id === selectedRunId) || null;
+  useEffect(() => {
+    let cancelled = false;
+    setWorkflowEvents([]);
+    if (!selectedRunId || !workflowRuns.some((run) => run.id === selectedRunId && run.projectId === projectId)) return;
+    void window.muxi.workflows.events({ runId: selectedRunId }).then((raw) => {
+      const result = raw as IpcResult<WorkflowEvent[]>;
+      if (!cancelled && result.ok) setWorkflowEvents(result.data || []);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [selectedRunId, projectId, workflowRuns]);
+
+  const retryWorkflowStage = async (runId: string, stageId: string) => {
+    if (workflowActionBusy) return;
+    if (!window.confirm("将失败阶段重新排队。当前版本只写入待执行状态，不会自动启动尚未接入的业务执行器。继续？")) return;
+    setWorkflowActionBusy(true);
+    try {
+      const raw = await window.muxi.workflows.retryStage({ runId, stageId });
+      const result = raw as IpcResult<WorkflowRun>;
+      if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
+      if (result.data.projectId !== projectId) throw new Error("返回的工作流不属于当前项目");
+      setWorkflowRuns((current) => current.map((run) => run.id === runId ? result.data! : run));
+      setSelectedRunId(runId);
+      const eventsRaw = await window.muxi.workflows.events({ runId });
+      const eventsResult = eventsRaw as IpcResult<WorkflowEvent[]>;
+      if (eventsResult.ok) setWorkflowEvents(eventsResult.data || []);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "阶段重新排队失败");
+    } finally {
+      setWorkflowActionBusy(false);
+    }
+  };
 
   const stages = overview ? productionStages(overview) : [];
   const guideSteps = overview ? buildGuideSteps(overview) : [];
@@ -156,6 +206,29 @@ export function WorkflowPage() {
           </div>
         </div>}
       </section>}
+      <section className="mui-workflow-runs rounded-xl border border-slate-700/70 bg-slate-900/60 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><h2 className="text-sm font-semibold text-slate-100">工作流运行记录</h2><p className="mt-1 text-xs text-slate-400">持久化运行、阶段状态、事件和产物；排队不等于执行。</p></div>
+          <span className="text-[10px] text-slate-400">{workflowRuns.length} 条运行记录</span>
+        </div>
+        {workflowRuns.length === 0 ? <p className="text-xs text-slate-400">当前项目尚无工作流运行记录。可以从 AI 智能体创建一条待执行工作流。</p> : <>
+          <select className="mui-input w-full sm:max-w-sm" value={selectedRunId} onChange={(event) => setSelectedRunId(event.target.value)}>
+            {workflowRuns.map((run) => <option key={run.id} value={run.id}>{run.title} · {run.status} · {run.id.slice(0,8)}</option>)}
+          </select>
+          {selectedRun && <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-medium text-slate-200">{selectedRun.title}</span><span className="text-slate-400">{selectedRun.status} · {new Date(selectedRun.createdAt).toLocaleString()}</span></div>
+            {selectedRun.stages.map((stage) => <div key={stage.id} className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}</div></div>
+              <div className="mt-1 text-[10px] text-slate-400">第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}</div>
+              {stage.error && <div className="mt-1 text-[11px] text-rose-300">{stage.error}</div>}
+              {stage.artifacts.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{stage.artifacts.map((artifact) => <span key={artifact.key} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">{artifact.key} · {artifact.mediaType}</span>)}</div>}
+            </div>)}
+            <div className="border-t border-slate-700 pt-3"><div className="mb-2 text-xs font-semibold text-slate-200">运行事件</div>
+              {workflowEvents.length === 0 ? <p className="text-[10px] text-slate-400">暂无事件记录。</p> : <div className="max-h-48 space-y-1 overflow-auto">{workflowEvents.slice(-30).map((event) => <div key={event.sequence} className="rounded bg-slate-950/40 px-2.5 py-2 text-[10px]"><div className="flex flex-wrap justify-between gap-2 text-slate-400"><span>#{event.sequence} · {event.type}{event.stageId ? " / " + event.stageId : ""}</span><span>{new Date(event.createdAt).toLocaleString()}</span></div><div className="mt-0.5 text-slate-300">{event.message}</div></div>)}</div>}
+            </div>
+          </div>}
+        </>}
+      </section>
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
           : routes.map((stage) => <div key={stage.key} className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
