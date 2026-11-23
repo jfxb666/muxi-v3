@@ -16,6 +16,6 @@ describe("workflow contracts", () => {
   expect(() => validateWorkflowDefinition({ ...base, stages: [base.stages[0], base.stages[0]] })).toThrow(/重复/);
  });
  it("requires explicit approval on mutating stages", () => {
-  expect(() => validateWorkflowDefinition({ id:"test.workflow", version:"1", title:"test", domain:"test", stages:[{ id:"write-stage", title:"write", permission:"artifact.write", risk:"local_write" }] })).not.toThrow();
+  expect(() => validateWorkflowDefinition({ id:"test.workflow", version:"1", title:"test", domain:"test", stages:[{ id:"write-stage", title:"write", permission:"artifact.write", risk:"local_write" }] })).toThrow(/requiresApproval/);
  });
 });
