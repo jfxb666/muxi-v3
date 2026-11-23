@@ -81,6 +81,10 @@ declare global {
           message: string;
           history?: Array<{ role: "user" | "assistant"; content: string }>;
         }) => Promise<unknown>;
+        startRun: (input: { projectId: string; tool: "scan_project" | "prepare_local_evidence"; approved: true }) => Promise<unknown>;
+        getRun: (input: { runId: string }) => Promise<unknown>;
+        listRuns: (input: { projectId: string }) => Promise<unknown>;
+        cancelRun: (input: { runId: string }) => Promise<unknown>;
       };
       candidates: {
         list: (input: { projectId: string }) => Promise<unknown>;
