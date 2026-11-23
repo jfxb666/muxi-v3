@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ScanSearch } from "lucide-react";
+import { CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ListChecks, ScanSearch } from "lucide-react";
 import { Button, Chip, ErrorBanner, Skeleton } from "../components/ui";
 import { buildGuideSteps, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey } from "../lib/next-step";
 
@@ -10,7 +10,20 @@ interface ProjectOverview extends AssistantOverview {
   root_status: string;
   rights_confirmed_at: string | null;
 }
+interface WorkflowMaintenanceData {
+  artifactCount: number;
+  referencedBytes: number;
+  reusedArtifactCount: number;
+  stages: Array<{ runId: string; stageId: string; status: string; attempt: number; error: string | null; artifacts: Array<{ key: string; sizeBytes: number | null; uri: string }> }>;
+}
 type IpcResult<T> = { ok: boolean; data?: T; error?: string };
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let size = value, index = 0;
+  while (size >= 1024 && index < units.length - 1) { size /= 1024; index++; }
+  return size.toFixed(index ? 1 : 0) + " " + units[index];
+}
 
 const STAGE_DETAILS: Record<StageKey, { title: string; description: string; input: string; output: string; gate: string; recovery: string; icon: typeof Film }> = {
   assets: { title: "素材准备", description: "扫描项目目录、登记媒体文件并检查素材可用性。", input: "项目工作目录与媒体文件", output: "可追踪的本地素材记录", gate: "确认素材授权，并检查项目目录可访问。", recovery: "目录缺失或读取失败时，先修复目录权限，再回到素材页重新扫描。", icon: Film },
@@ -24,6 +37,7 @@ export function WorkflowPage() {
   const { projectId = "" } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const [overview, setOverview] = useState<ProjectOverview | null>(null);
+  const [maintenance, setMaintenance] = useState<WorkflowMaintenanceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,8 +45,13 @@ export function WorkflowPage() {
     let cancelled = false;
     void (async () => {
       setLoading(true);
-      const result = await window.muxi.projects.overviews() as IpcResult<ProjectOverview[]>;
+      const [result, maintenanceRaw] = await Promise.all([
+        window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
+        window.muxi.workflows.maintenanceSummary({ projectId }).catch(() => null),
+      ]);
       if (cancelled) return;
+      const maintenanceResult = maintenanceRaw as IpcResult<WorkflowMaintenanceData> | null;
+      setMaintenance(maintenanceResult?.ok ? maintenanceResult.data || null : null);
       if (!result.ok) setError(result.error || "无法读取项目生产状态");
       else {
         const match = result.data?.find((item) => item.id === projectId) || null;
@@ -61,7 +80,7 @@ export function WorkflowPage() {
           <h1 className="mt-1 text-2xl font-semibold text-slate-100">{projectName} · 生产工作流</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">五个相互衔接的阶段，明确每一步的输入、产出和人工确认边界。阶段状态依据项目现有真实统计推导，不代表任务正在自动运行。</p>
         </div>
-        <Button variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>切换到 AI 智能体</Button>
+        <div className="flex flex-wrap gap-2"><Button variant="default" icon={ListChecks} onClick={() => navigate(`/project/${projectId}/tasks`)}>任务中心</Button><Button variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>切换到 AI 智能体</Button></div>
       </header>
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {!loading && !overview ? (
@@ -73,7 +92,28 @@ export function WorkflowPage() {
       ) : (
       <>
       {overview && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold text-slate-200">项目共享上下文</div><div className="mt-1 text-xs text-slate-400">素材 {overview.asset_count} · 已识别 {overview.analyzed_count} · 待审核 {overview.pending_candidates} · 已批准 {overview.approved_candidates} · 已渲染 {overview.completed_renders} · 已导出 {overview.export_count}</div></div><div className="flex flex-wrap gap-2"><Chip tone={overview.root_status==="available"?"mint":"warning"}>{overview.root_status==="available"?"项目目录可用":"项目目录需检查"}</Chip><Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"授权已记录":"授权未记录"}</Chip></div></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold text-slate-200">项目共享上下文</div><div className="mt-1 text-xs text-slate-400">素材 {overview.asset_count} · 已识别 {overview.analyzed_count} · 待审核 {overview.pending_candidates} · 已批准 {overview.approved_candidates} · 已渲染 {overview.completed_renders} · 已导出 {overview.export_count}</div></div><div className="flex flex-wrap gap-2"><Chip tone={["available","empty"].includes(overview.root_status)?"mint":"warning"}>{["available","empty"].includes(overview.root_status)?"项目目录可用":"项目目录需检查"}</Chip><Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"授权已记录":"授权未记录"}</Chip></div></div>
+      </section>}
+      {maintenance && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><h2 className="text-sm font-semibold text-slate-100">共享任务与产物记录</h2><p className="mt-1 text-xs text-slate-400">与 Agent 工作区读取同一份持久化工作流数据</p></div>
+          <Button size="sm" variant="ghost" onClick={()=>navigate(`/project/${projectId}/tasks`)}>查看任务详情</Button>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            ["阶段记录",maintenance.stages.length],
+            ["持久化产物",maintenance.artifactCount],
+            ["产物引用空间",formatBytes(maintenance.referencedBytes)],
+            ["复用产物",maintenance.reusedArtifactCount],
+          ].map(([label,value])=><div key={String(label)} className="rounded-lg border border-slate-700/70 bg-slate-950/35 px-3 py-2"><div className="text-[10px] text-slate-400">{label}</div><div className="mt-1 text-base font-semibold tabular-nums text-slate-100">{value}</div></div>)}
+        </div>
+        {maintenance.stages.length>0 && <div className="mt-3 flex flex-wrap gap-2">
+          {[
+            ["执行中",maintenance.stages.filter(stage=>stage.status==="running").length,"text-sky-300"],
+            ["失败",maintenance.stages.filter(stage=>stage.status==="failed").length,"text-rose-300"],
+            ["已完成",maintenance.stages.filter(stage=>stage.status==="completed").length,"text-emerald-300"],
+          ].map(([label,count,color])=><span key={String(label)} className={`rounded-md border border-slate-700 px-2 py-1 text-[10px] ${color}`}>{label} {count}</span>)}
+        </div>}
       </section>}
       <section className="grid gap-3 md:grid-cols-5">
         {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
