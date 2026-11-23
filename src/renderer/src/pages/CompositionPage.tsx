@@ -194,13 +194,20 @@ export function CompositionPage() {
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [poolQuery, setPoolQuery] = useState("");
+  const batchLoadRef = useRef(0);
+  const poolLoadRef = useRef(0);
+  const jobsLoadRef = useRef(0);
+  const variantsLoadRef = useRef(0);
+  const detailLoadRef = useRef(0);
 
   const currentBatch = batches.find((batch) => batch.id === batchId);
   const currentVariant = variants.find((variant) => variant.id === variantId);
 
   const loadBatches = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++batchLoadRef.current;
     const result = (await window.muxi.batches.list({ projectId })) as IpcResult;
+    if (requestId !== batchLoadRef.current) return;
     if (!result.ok) { setError(result.error || "加载批次失败"); return; }
     const list = (result.data as Batch[]) || [];
     setBatches(list);
@@ -209,10 +216,12 @@ export function CompositionPage() {
 
   const loadPool = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++poolLoadRef.current;
     const [candidateResult, assetResult] = await Promise.all([
       window.muxi.candidates.list({ projectId }) as Promise<IpcResult>,
       window.muxi.assets.list({ projectId }) as Promise<IpcResult>,
     ]);
+    if (requestId !== poolLoadRef.current) return;
     if (candidateResult.ok) {
       const list = ((candidateResult.data as Candidate[]) || []).filter(
         (candidate) => candidate.evidence_status !== "inferred" && candidate.review_status === "approved"
@@ -233,15 +242,40 @@ export function CompositionPage() {
 
   const loadJobs = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++jobsLoadRef.current;
     const [jobsResult, approvalsResult] = await Promise.all([
       window.muxi.render.list({ projectId }) as Promise<IpcResult>,
       window.muxi.approvals.list({ projectId }) as Promise<IpcResult>,
     ]);
+    if (requestId !== jobsLoadRef.current) return;
     if (jobsResult.ok) setJobs(((jobsResult.data as RenderJob[]) || []).filter((job) => job.variant_id));
     if (approvalsResult.ok) setApprovals((approvalsResult.data as Approval[]) || []);
   }, [projectId]);
 
-  useEffect(() => { void loadBatches(); void loadPool(); void loadJobs(); }, [loadBatches, loadPool, loadJobs]);
+  useEffect(() => {
+    setBatches([]);
+    setBatchId("");
+    setVariants([]);
+    setVariantId("");
+    setPool([]);
+    setAssets({});
+    setSegments([]);
+    setSavedSegments([]);
+    setValidation(null);
+    setVersions([]);
+    setJobs([]);
+    setApprovals([]);
+    void loadBatches();
+    void loadPool();
+    void loadJobs();
+    return () => {
+      batchLoadRef.current += 1;
+      poolLoadRef.current += 1;
+      jobsLoadRef.current += 1;
+      variantsLoadRef.current += 1;
+      detailLoadRef.current += 1;
+    };
+  }, [loadBatches, loadPool, loadJobs]);
 
   useEffect(() => {
     if (!jobs.some((job) => ["queued", "running", "rendering", "qa_checking"].includes(job.status))) return;
@@ -250,17 +284,24 @@ export function CompositionPage() {
   }, [jobs, loadJobs]);
 
   const loadVariants = useCallback(async (id: string) => {
-    if (!id) { setVariants([]); return; }
+    const requestId = ++variantsLoadRef.current;
+    if (!id) {
+      setVariants([]);
+      setVariantId("");
+      return;
+    }
     const result = (await window.muxi.batches.variants({ batchId: id })) as IpcResult;
+    if (requestId !== variantsLoadRef.current) return;
     if (!result.ok) { setError(result.error || "加载方案失败"); return; }
     const list = (result.data as Variant[]) || [];
     setVariants(list);
     setVariantId((current) => list.some((variant) => variant.id === current) ? current : (list[0]?.id || ""));
   }, []);
 
-  useEffect(() => { if (batchId) void loadVariants(batchId); }, [batchId, loadVariants]);
+  useEffect(() => { void loadVariants(batchId); }, [batchId, loadVariants]);
 
   const loadVariantDetail = useCallback(async (id: string) => {
+    const requestId = ++detailLoadRef.current;
     if (!id) {
       setSegments([]);
       setSavedSegments([]);
@@ -274,6 +315,7 @@ export function CompositionPage() {
       window.muxi.batches.validate({ variantId: id }) as Promise<IpcResult>,
       window.muxi.batches.versions({ variantId: id }) as Promise<IpcResult>,
     ]);
+    if (requestId !== detailLoadRef.current) return;
     if (segmentsResult.ok) {
       const rows = (segmentsResult.data as SegmentRow[]) || [];
       const editable = rows.map((row) => ({
@@ -290,7 +332,7 @@ export function CompositionPage() {
     if (versionsResult.ok) setVersions((versionsResult.data as VersionRow[]) || []);
   }, []);
 
-  useEffect(() => { if (variantId) void loadVariantDetail(variantId); }, [variantId, loadVariantDetail]);
+  useEffect(() => { void loadVariantDetail(variantId); }, [variantId, loadVariantDetail]);
 
   const poolMap = useMemo(() => new Map(pool.map((candidate) => [candidate.id, candidate])), [pool]);
   const handoffCandidate = handoffCandidateId ? poolMap.get(handoffCandidateId) || null : null;
