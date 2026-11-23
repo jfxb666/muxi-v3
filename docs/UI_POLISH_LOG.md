@@ -132,3 +132,13 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Added independent stale-response guards for batch lists, approved candidate/asset pools, render jobs/approvals, variants, and variant details.
 - Batch/variant changes invalidate obsolete in-flight requests. Empty selections now clear the timeline, saved snapshot, validation, versions, and selection index rather than retaining a prior variant's details.
 - No typecheck, unit tests, build, Electron runtime, Playwright, screenshot, or Huashu validation has been run.
+
+
+## Cross-workspace state isolation · increment 11 · 2026-11-23
+
+- Agent now treats project identity as part of every async result: overview/task/run reads, run polling, chat responses, and local task-start responses are scoped to the project that initiated them.
+- Agent project navigation clears the previous conversation and transient state. A run snapshot is accepted only when its project ID matches the active project, and polling also checks the run ID to avoid stale completion events.
+- Workflow clears the prior project's visible context immediately while the next project's overview, persisted workflow artifacts/stages, and active-task count load under its existing cancellation guard.
+- Task Center validates list rows and task detail against the active project, resets selection/detail when the project route changes, and ignores action results that return after navigation.
+- The handoff remains ID-based and uses existing project-scoped records. No URL parameter grants approval, starts downstream work, or bypasses QA/human gates.
+- Source-level review only. No typecheck, tests, build, Electron runtime, Playwright, screenshots, console checks, or Huashu lint/polish results are claimed.
