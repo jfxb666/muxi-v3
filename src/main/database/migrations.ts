@@ -412,6 +412,69 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         ON approvals(render_job_id, invalidated_at, created_at DESC);
     `,
   },
+  {
+    version: 12,
+    name: "agent-workflow-persistence",
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        workflow_id TEXT NOT NULL,
+        workflow_version TEXT NOT NULL,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        definition_json TEXT NOT NULL,
+        current_stage_id TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_runs_project ON workflow_runs(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_workflow_runs_status ON workflow_runs(status, updated_at);
+      CREATE TABLE IF NOT EXISTS workflow_stages (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        stage_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        stage_order INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        definition_json TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT,
+        finished_at TEXT,
+        error TEXT,
+        validation_json TEXT,
+        UNIQUE(run_id, stage_id),
+        UNIQUE(run_id, stage_order)
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_stages_status ON workflow_stages(run_id, status, stage_order);
+      CREATE TABLE IF NOT EXISTS workflow_artifacts (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        stage_id TEXT NOT NULL,
+        artifact_key TEXT NOT NULL,
+        uri TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        sha256 TEXT,
+        source_fingerprint TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY(run_id, stage_id) REFERENCES workflow_stages(run_id, stage_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_artifacts_stage ON workflow_artifacts(run_id, stage_id);
+      CREATE TABLE IF NOT EXISTS workflow_events (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        stage_id TEXT,
+        message TEXT NOT NULL,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(run_id, sequence)
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_events_run_sequence ON workflow_events(run_id, sequence);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
