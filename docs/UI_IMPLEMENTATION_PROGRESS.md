@@ -86,3 +86,16 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - Export reads that optional ID and selects it only if it exists in the current project's export-candidate response. If it is absent or no longer eligible, the existing current-selection/first-row fallback remains.
 - Export continues to enforce its existing QA and human-approval checks before enabling the export action. The URL handoff does not grant approval, alter QA, or bypass backend validation.
 - This is a focused task-identity handoff; it does not yet implement a full stage dispatcher or automatically start downstream work.
+
+## Increment 5 — approved-candidate review-to-composition handoff
+
+- The review page now passes the currently selected approved candidate ID into Composition; if the selected candidate is not approved, it passes the first approved candidate from the current project list.
+- Composition resolves that ID only against its existing approved, evidence-backed candidate pool. A valid match is surfaced as a highlighted handoff card and is kept visible even when the pool text filter would otherwise hide it.
+- The candidate is not inserted into the timeline automatically. The user must inspect the evidence and explicitly choose “加入时间线”; the existing addSegment guard still requires approved review status.
+- If the candidate is no longer present in the approved pool, Composition shows a stale/unavailable handoff notice rather than trusting the URL value.
+- This preserves project-scoped IPC reads and existing domain records; it does not create duplicate candidate state or bypass review.
+
+## Verification boundaries for increment 5
+
+- Source read-back confirms the review navigation includes the candidate ID and Composition resolves/highlights it from the approved candidate pool.
+- No local TypeScript check, unit tests, production build, Electron run, browser/Playwright test, or Huashu scripts were run in this environment.
