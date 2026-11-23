@@ -9,6 +9,7 @@ import {
   Panel, PanelHead, ProgressBar, StatCard, formatBytes, fileNameOf, cx,
 } from "../components/ui";
 
+import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
 interface ExportCandidate {
   render_job_id: string;
   output_path: string;
@@ -132,6 +133,7 @@ export function ExportPage() {
   const approvalTone = selected?.approval_decision === "approved" ? "mint" : selected?.approval_decision === "rejected" ? "danger" : "warning";
 
   return (
+    <WorkflowStageFrame stageKey="export">
     <div className="mui-page mui-page-tight">
       <PageHeader
         helpArticleId="export-delivery"
@@ -428,5 +430,6 @@ function SummaryRow({ ok, label, value, action }: { ok: boolean; label: string; 
       <span className="ml-auto text-right truncate max-w-[46%]" style={{ color: ok ? "var(--color-text)" : "var(--color-warning)" }}>{value}</span>
       {action}
     </div>
+    </WorkflowStageFrame>
   );
 }
