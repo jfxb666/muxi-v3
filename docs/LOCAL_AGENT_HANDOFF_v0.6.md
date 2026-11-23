@@ -53,7 +53,7 @@ npm run electron:dev
 9. Confirm original project media files are never moved, renamed, modified or deleted by artifact storage.
 
 ## Next implementation increments
-A. Add downstream invalidation and artifact garbage collection. When a source or upstream artifact changes, mark dependent stage artifacts stale, reset dependent completed stages only when safe, and remove orphaned content-addressed files after reference checks.
+A. v0.6.3/v0.6.4 now include dependency-aware downstream invalidation, 24-hour grace-period artifact GC, a process-wide artifact lifecycle mutex, and the Agent maintenance center. The acceptance tests below must still be run locally.
 
 B. Implement short-drama executors only in src/main/workflows/short-drama-batch:
 - inventory/timeline (ffprobe)
