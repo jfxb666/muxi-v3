@@ -111,6 +111,8 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
       run.status = "failed";
       run.error = error instanceof Error ? error.message.slice(0, 500) : "Agent 任务执行失败";
       addEvent(run, "error", run.error);
+    }).finally(() => {
+      if (["completed", "completed_with_errors", "cancelled", "failed"].includes(run.status)) runs.delete(run.id);
     });
   });
   return snapshot(run);
