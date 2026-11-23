@@ -388,7 +388,7 @@ export function AgentPage() {
               <>
                 <div className="flex flex-wrap gap-1.5">
                   {stages.map((stage) => (
-                    <Chip key={stage.key} tone={stage.state === "done" ? "mint" : stage.state === "active" ? "primary" : "muted"}>
+                    <Chip key={stage.key} tone={stage.state === "done" ? "mint" : stage.state === "active" ? "primary" : "neutral"}>
                       {stage.state === "done" ? "✓ " : stage.state === "active" ? "● " : "○ "}
                       {stage.label}
                     </Chip>
