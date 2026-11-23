@@ -360,7 +360,13 @@ export function CandidatesPage() {
             <button
               className="mui-btn mui-btn-primary"
               disabled={stats.approved === 0}
-              onClick={() => navigate(`/project/${projectId}/composition`)}
+              onClick={() => {
+                const handoffCandidate = selected?.review_status === "approved"
+                  ? selected
+                  : candidates.find((candidate) => candidate.review_status === "approved");
+                const handoff = handoffCandidate ? `?candidateId=${encodeURIComponent(handoffCandidate.id)}` : "";
+                navigate(`/project/${projectId}/composition${handoff}`);
+              }}
             >
               确认审核并进入组合编排 <ChevronRight size={13} />
             </button>
