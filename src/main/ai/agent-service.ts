@@ -86,13 +86,15 @@ function classifyExplicitLocalAction(message: string): AgentAction {
 
 function recommendedRoute(overview: {
   asset_count: number;
+  assets_ready: number;
   analyzed_count: number;
   pending_candidates: number;
   approved_candidates: number;
   completed_renders: number;
   export_count: number;
-}): AgentRoute {
-  if (overview.asset_count === 0) return "assets";
+}, sceneEvidenceAssetCount: number): AgentRoute {
+  if (overview.asset_count === 0 || overview.assets_ready === 0) return "assets";
+  if (sceneEvidenceAssetCount === 0) return "assets";
   if (overview.analyzed_count === 0) return "analysis";
   if (overview.pending_candidates > 0 || overview.approved_candidates === 0) return "candidates";
   if (overview.completed_renders === 0) return "composition";
@@ -121,8 +123,9 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
       ? "你明确要求本地场景切分或语音转写；只处理当前项目中可用的素材。"
       : "";
 
+  const evidenceCounts = getProjectEvidenceCounts(input.projectId);
   const roleStatus = getRoleStatus("story_analysis");
-  const fallbackRoute = recommendedRoute(overview);
+  const fallbackRoute = recommendedRoute(overview, evidenceCounts.sceneAssetCount);
 
   // Explicit local commands are deterministic and do not need a chat-model round trip.
   if (explicitAction !== "none") {
@@ -159,7 +162,6 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
   }
 
   // Never send a machine-local path, media filename, thumbnail, transcript or media bytes to the chat model.
-  const evidenceCounts = getProjectEvidenceCounts(input.projectId);
   const latestScan = latestScanRun(input.projectId);
   const safeContext = {
     rootStatus: overview.root_status,
@@ -167,6 +169,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     assetCount: overview.asset_count,
     availableAssetCount: overview.assets_ready,
     sceneEvidenceCount: evidenceCounts.sceneCount,
+    sceneEvidenceAssetCount: evidenceCounts.sceneAssetCount,
     transcriptSegmentCount: evidenceCounts.transcriptSegmentCount,
     localAsrReady: getWhisperStatus().ready,
     latestScan: latestScan ? {
