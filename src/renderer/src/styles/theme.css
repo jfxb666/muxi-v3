@@ -3289,3 +3289,53 @@ button:disabled,
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+.mui-agent-page {
+  padding-inline: clamp(12px, 2.4vw, 28px);
+}
+.mui-agent-layout > * {
+  min-width: 0;
+}
+.mui-agent-page textarea,
+.mui-agent-page input,
+.mui-agent-page select {
+  min-width: 0;
+}
+.mui-agent-page button,
+.mui-task-page button {
+  touch-action: manipulation;
+}
+.mui-agent-page button:focus-visible,
+.mui-task-page button:focus-visible {
+  outline-offset: 3px;
+}
+@media (max-width: 900px) {
+  .mui-agent-page {
+    padding: 14px 12px calc(88px + env(safe-area-inset-bottom));
+  }
+  .mui-agent-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mui-agent-page .min-h-\[320px\] {
+    min-height: 240px;
+    max-height: 42vh;
+  }
+}
+@media (max-width: 560px) {
+  .mui-agent-page .mui-panel,
+  .mui-agent-page .mui-card-flat {
+    border-radius: 12px;
+  }
+  .mui-agent-page .flex.items-end.gap-2 {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .mui-agent-page form button {
+    min-height: 42px;
+    align-self: flex-end;
+  }
+  .mui-task-page .grid.lg\:grid-cols-\[minmax\(0\,1fr\)_minmax\(320px\,440px\)\] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
