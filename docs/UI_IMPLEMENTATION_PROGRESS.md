@@ -189,3 +189,22 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - No local TypeScript check, unit test, production build, Electron launch, browser/Playwright run, screenshot, console audit, or Huashu script execution was performed. The new UI must still be runtime-validated in the local Windows environment.
 
 - Follow-up: Workflow overview now surfaces up to three persisted failed-stage records with their attempt number and error summary, plus a direct entry into the Agent workflow maintenance center for inspection/reset/requeue. This remains an explicit operator action.
+
+
+## Increment 14 — Workflow operations, Agent handoff, task provenance and responsive pass
+
+- Workflow overview now loads persisted workflow runs for the active project, supports selecting a run, reads its persisted event stream, and refreshes active/paused/queued run snapshots while they remain non-terminal.
+- Run detail now shows stage status, attempt number, declared dependencies, dependency completion warnings, validation status, persisted artifact references, and chronological workflow events.
+- Failed idempotent stages can be sent through the existing `retryStage` IPC and are explicitly labeled “重新排队”. The UI states that this only persists the queued state: a complete business-stage dispatcher/executor is not yet connected, so no automatic execution is claimed.
+- Workflow stage invalidation is now available from the Workflow run detail. It requires a reason, obtains a server-side impact preview/token, asks for confirmation, then invokes the existing transactional invalidation API for the stage and downstream dependents. Running workflows disable this action.
+- Agent now provides an explicit, user-triggered handoff to create a project-scoped `short-drama.batch-edit` workflow run and navigates to its detail using the returned run ID. Existing rights confirmation is required; creation is not described as execution.
+- Agent maintenance now separates failed-stage retry queueing from “invalidate this stage and downstream”, while preserving the existing preview-confirmation flow and artifact provenance.
+- Task detail now groups origin type, clip/batch/variant identifiers, output artifact location, task controls, QA, approvals, and the persisted task event timeline. Source navigation returns to Composition for batch/variant render jobs.
+- Added shared layout hooks and responsive touch/focus/spacing refinements across Home, Workflow, Agent, and Task Center.
+- No new IPC contract or persisted database schema was introduced.
+
+## Increment 14 verification boundaries
+
+- GitHub source read-back confirms the new workflow-run UI, existing IPC handoffs, stage invalidation/retry calls, Agent run creation, task provenance panel, and responsive style hooks are present.
+- The repository's workflow kernel currently exposes create/list/get/events/retry/invalidation APIs, but the full production-stage dispatcher/executor is not connected. “Create” and “retry” therefore mean persisted run creation/queueing only.
+- No local TypeScript check, unit tests, production build, Electron launch, Playwright/browser run, desktop/mobile screenshots, console audit, or Huashu lint/polish execution was performed. Visual QA remains pending in the local runtime.
