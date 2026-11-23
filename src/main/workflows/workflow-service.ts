@@ -5,7 +5,7 @@ import { validateWorkflowDefinition, type WorkflowArtifactInput, type WorkflowDe
 
 type RunRow = { id:string; project_id:string; workflow_id:string; workflow_version:string; title:string; status:WorkflowRunStatus; definition_json:string; current_stage_id:string|null; created_at:string; updated_at:string };
 type StageRow = { id:string; stage_id:string; title:string; status:WorkflowStageStatus; stage_order:number; definition_json:string; attempt:number; started_at:string|null; finished_at:string|null; error:string|null; validation_json:string|null };
-type ArtifactRow = { id:string; stage_id:string; artifact_key:string; uri:string; media_type:string; sha256:string|null; source_fingerprint:string|null; metadata_json:string };
+type ArtifactRow = { id:string; stage_id:string; artifact_key:string; uri:string; media_type:string; sha256:string|null; source_fingerprint:string|null; stage_config_hash:string|null; producer_version:string|null; size_bytes:number|null; metadata_json:string };
 const TERMINAL: WorkflowRunStatus[] = ["completed","completed_with_errors","failed","cancelled"];
 const json = <T>(value:string|null, fallback:T):T => { try { return value ? JSON.parse(value) as T : fallback; } catch { return fallback; } };
 
@@ -18,7 +18,7 @@ function appendEvent(runId:string, type:string, stageId:string|null, message:str
 function toStage(row:StageRow, artifacts:ArtifactRow[]):WorkflowStageSnapshot {
  return { id:row.stage_id,title:row.title,status:row.status,attempt:row.attempt,startedAt:row.started_at,finishedAt:row.finished_at,error:row.error,
   validation:json<WorkflowValidationReport|null>(row.validation_json,null),
-  artifacts:artifacts.map(a=>({key:a.artifact_key,uri:a.uri,mediaType:a.media_type,...(a.sha256?{sha256:a.sha256}:{}),...(a.source_fingerprint?{sourceFingerprint:a.source_fingerprint}:{}),producerStageId:row.stage_id,metadata:json<Record<string,unknown>>(a.metadata_json,{})})) };
+  artifacts:artifacts.map(a=>({key:a.artifact_key,uri:a.uri,mediaType:a.media_type,...(a.sha256?{sha256:a.sha256}:{}),...(a.source_fingerprint?{sourceFingerprint:a.source_fingerprint}:{}),...(a.stage_config_hash?{stageConfigHash:a.stage_config_hash}:{}),...(a.producer_version?{producerVersion:a.producer_version}:{}),...(a.size_bytes===null?{}:{sizeBytes:a.size_bytes}),producerStageId:row.stage_id,metadata:json<Record<string,unknown>>(a.metadata_json,{})})) };
 }
 export function createWorkflowRun(input:{projectId:string;definition:WorkflowDefinition}):WorkflowRunSnapshot {
  const definition=validateWorkflowDefinition(input.definition), db=getDatabase();
