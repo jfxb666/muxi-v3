@@ -127,7 +127,7 @@ export function AgentPage() {
   const [gcPreview, setGcPreview] = useState<{ projectId: string; preview: ArtifactGcPreview } | null>(null);
   const maintenanceLoadSequence = useRef(0);
   const activeWorkflowMaintenance = workflowMaintenance?.projectId === projectId ? workflowMaintenance : null;
-  const activeGcPreview = activeGcPreview?.projectId === projectId ? gcPreview.preview : null;
+  const activeGcPreview = gcPreview?.projectId === projectId ? gcPreview.preview : null;
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
   const [maintenanceNotice, setMaintenanceNotice] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
