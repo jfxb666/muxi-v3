@@ -112,6 +112,7 @@ export function AgentPage() {
   const { projectId = "" } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const [overview, setOverview] = useState<ProjectOverview | null>(null);
+  const [activeTaskCount, setActiveTaskCount] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     makeMessage(
       "assistant",
@@ -139,8 +140,14 @@ export function AgentPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const loadOverview = async () => {
-    if (!projectId) return;
-    const result = (await window.muxi.projects.overviews()) as IpcResult<ProjectOverview[]>;
+    if (!projectId) { setActiveTaskCount(null); return; }
+    const [result, tasksRaw] = await Promise.all([
+      window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
+      window.muxi.tasks.list({ projectId, filter: "active", limit: 500 }).catch(() => null),
+    ]);
+    if (activeProjectIdRef.current !== projectId) return;
+    const tasksResult = tasksRaw as IpcResult<Array<{ status: string }>> | null;
+    setActiveTaskCount(tasksResult?.ok ? tasksResult.data?.length ?? 0 : null);
     if (result.ok && result.data) {
       setOverview(result.data.find((row) => row.id === projectId) || null);
       const runsResult = (await window.muxi.ai.listRuns({ projectId })) as IpcResult<AgentRunSnapshot[]>;
@@ -397,8 +404,8 @@ export function AgentPage() {
               <Button size="sm" variant="ghost" icon={FolderOpen} onClick={()=>navigate("/project/"+projectId+"/tasks")}>任务记录</Button>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {projectStats.slice(0,4).map(([label,value])=><div key={label} className="rounded-lg border px-3 py-2" style={{borderColor:"rgba(139,190,225,0.16)",background:"rgba(5,17,30,0.28)"}}>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+            {[...projectStats.slice(0,4), ["进行中任务", activeTaskCount === null ? "—" : activeTaskCount] as [string, string | number]].map(([label,value])=><div key={label} className="rounded-lg border px-3 py-2" style={{borderColor:"rgba(139,190,225,0.16)",background:"rgba(5,17,30,0.28)"}}>
               <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>{label}</div>
               <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
             </div>)}
