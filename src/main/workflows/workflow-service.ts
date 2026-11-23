@@ -52,7 +52,7 @@ export function claimNextWorkflowStage(input:{runId:string;approved?:boolean}):W
  const definition=validateWorkflowDefinition(json<WorkflowDefinition>(run.definition_json,{} as WorkflowDefinition));
  const rows=db.prepare("SELECT * FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(input.runId) as StageRow[];
  const done=new Set(rows.filter(s=>s.status==="completed"||s.status==="skipped").map(s=>s.stage_id));
- const row=rows.find(s=>s.status==="pending"||s.status==="ready");
+ const row=rows.find(s=>s.status==="pending"||s.status==="ready"||(s.status==="blocked"&&input.approved===true&&s.error==="该阶段需要用户明确批准后才能执行"));
  if(!row)return null;
  const stage=definition.stages.find(s=>s.id===row.stage_id)!;
  if(!stage.dependsOn.every(dep=>done.has(dep)))return null;
