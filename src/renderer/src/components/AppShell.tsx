@@ -12,6 +12,7 @@ import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
   { to: "/projects", label: "项目总览", icon: FolderOpen },
+  { to: "/project/:projectId/agent", label: "小幕智能体", icon: Sparkles },
   { to: "/project/:projectId/assets", label: "素材管理", icon: Film },
   { to: "/project/:projectId/analysis", label: "AI 识别", icon: Sparkles },
   { to: "/project/:projectId/candidates", label: "高光审核", icon: Star },
@@ -449,6 +450,12 @@ export function AppShell() {
             </div>
             <div className="mui-card-flat p-3 space-y-1.5" style={{ color: "var(--color-text-muted)" }}>
               <div className="mui-eyebrow">下一步</div>
+              <button
+                className="flex items-center justify-between w-full text-left"
+                onClick={() => { if (projectId) navigate("/project/" + projectId + "/agent"); setAssistantOpen(false); }}
+              >
+                <span>进入小幕智能体工作台</span><ChevronRight size={12} />
+              </button>
               <button className="flex items-center justify-between w-full text-left" onClick={() => navigate("/projects")}>
                 <span>回到项目总览</span><ChevronRight size={12} />
               </button>
