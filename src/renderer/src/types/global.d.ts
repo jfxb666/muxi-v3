@@ -76,6 +76,11 @@ declare global {
       ai: {
         analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number }) => Promise<unknown>;
         requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number }) => Promise<unknown>;
+        agentChat: (input: {
+          projectId: string;
+          message: string;
+          history?: Array<{ role: "user" | "assistant"; content: string }>;
+        }) => Promise<unknown>;
       };
       candidates: {
         list: (input: { projectId: string }) => Promise<unknown>;
