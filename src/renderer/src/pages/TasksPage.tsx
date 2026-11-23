@@ -122,6 +122,8 @@ export function TasksPage() {
   const [loading, setLoading] = useState(false);
   const [reviewerLabel, setReviewerLabel] = useState("本地用户");
   const [reviewReason, setReviewReason] = useState("");
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
 
   // B-04：请求序号 + 卸载保护。
   // - 只应用最新一次请求的结果，避免快速切换筛选/选中时旧响应覆盖新响应；
@@ -133,12 +135,13 @@ export function TasksPage() {
     const seq = ++listSeqRef.current;
     const res = (await window.muxi.tasks.list({ projectId, filter, limit: 200 })) as IpcResult;
     if (seq !== listSeqRef.current) return;
+    if (activeProjectIdRef.current !== projectId) return;
     if (!res.ok) {
       setError(res.error || "加载任务失败");
       return;
     }
     setError(null);
-    const list = (res.data as TaskRow[]) || [];
+    const list = ((res.data as TaskRow[]) || []).filter((task) => task.project_id === projectId);
     setTasks((previous) => {
       if (sameRows(previous, list)) return previous;
       return list;
@@ -151,16 +154,27 @@ export function TasksPage() {
     const seq = ++detailSeqRef.current;
     const res = (await window.muxi.tasks.detail({ taskId })) as IpcResult;
     if (seq !== detailSeqRef.current) return;
-    if (!res.ok) {
-      setError(res.error || "加载任务详情失败");
-      setDetail(null);
+    if (activeProjectIdRef.current !== projectId || !res.ok) {
+      if (!res.ok && activeProjectIdRef.current === projectId) setError(res.error || "加载任务详情失败");
+      if (activeProjectIdRef.current === projectId) setDetail(null);
       return;
     }
     const next = res.data as TaskDetail;
+    if (next?.task?.id !== taskId || next.task.project_id !== projectId) {
+      setDetail(null);
+      setError("任务详情与当前项目不匹配，已忽略该记录。");
+      return;
+    }
     setDetail((previous) => (previous && sameDetail(previous, next) ? previous : next));
   }, []);
 
   useEffect(() => {
+    setTasks([]);
+    setDetail(null);
+    setSelectedId(searchParams.get("task"));
+    setFilter("all");
+    setError(null);
+    setLoading(false);
     let cancelled = false;
     loadList();
     const timer = setInterval(() => { if (!cancelled) void loadList(); }, 2500);
@@ -214,15 +228,18 @@ export function TasksPage() {
 
     setLoading(true);
     setError(null);
+    const actionProjectId = projectId;
+    const actionTaskId = selectedId;
     const api = window.muxi.render;
     const res = (action === "pause" ? await api.pause({ jobId: selectedId })
       : action === "resume" ? await api.resume({ jobId: selectedId })
       : action === "cancel" ? await api.cancel({ jobId: selectedId })
       : await api.retry({ jobId: selectedId })) as IpcResult;
+    if (activeProjectIdRef.current !== actionProjectId) return;
     if (!res.ok) setError(res.error || "操作失败");
     await loadList();
-    await loadDetail(selectedId);
-    setLoading(false);
+    if (activeProjectIdRef.current === actionProjectId && selectedId === actionTaskId) await loadDetail(actionTaskId);
+    if (activeProjectIdRef.current === actionProjectId) setLoading(false);
   };
 
   const submitApproval = async (decision: "approved" | "rejected") => {
