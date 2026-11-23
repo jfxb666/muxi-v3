@@ -126,6 +126,8 @@ export function AgentPage() {
   const [workflowMaintenance, setWorkflowMaintenance] = useState<WorkflowMaintenanceSnapshot | null>(null);
   const [gcPreview, setGcPreview] = useState<{ projectId: string; preview: ArtifactGcPreview } | null>(null);
   const maintenanceLoadSequence = useRef(0);
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
   const activeWorkflowMaintenance = workflowMaintenance?.projectId === projectId ? workflowMaintenance : null;
   const activeGcPreview = gcPreview?.projectId === projectId ? gcPreview.preview : null;
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
@@ -155,13 +157,13 @@ export function AgentPage() {
 
 
   const loadWorkflowMaintenance = async (targetProjectId = projectId) => {
-    if (!targetProjectId) return;
+    if (!targetProjectId || targetProjectId !== activeProjectIdRef.current) return;
     const requestSequence = ++maintenanceLoadSequence.current;
     const [summaryRaw, previewRaw] = await Promise.all([
       window.muxi.workflows.maintenanceSummary({ projectId: targetProjectId }),
       window.muxi.workflows.artifactGcPreview()
     ]);
-    if (requestSequence !== maintenanceLoadSequence.current) return;
+    if (requestSequence !== maintenanceLoadSequence.current || targetProjectId !== activeProjectIdRef.current) return;
     const summary = summaryRaw as IpcResult<WorkflowMaintenanceData>;
     const preview = previewRaw as IpcResult<ArtifactGcPreview>;
     if (summary.ok && summary.data) {
