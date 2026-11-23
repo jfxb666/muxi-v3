@@ -23,6 +23,8 @@ describe("migrations", () => {
     expect(names).toEqual(expect.arrayContaining(["workflow_runs", "workflow_stages", "workflow_artifacts", "workflow_events", "agent_runs", "agent_run_events"]));
     const artifactColumns = db.prepare("PRAGMA table_info(workflow_artifacts)").all() as { name: string }[];
     expect(artifactColumns.map((column) => column.name)).toEqual(expect.arrayContaining(["stage_config_hash", "producer_version", "size_bytes", "verified_at"]));
+    const artifactIndexes = db.prepare("PRAGMA index_list(workflow_artifacts)").all() as { name: string; unique: number }[];
+    expect(artifactIndexes.some((index) => index.name === "idx_workflow_artifacts_unique_key" && index.unique === 1)).toBe(true);
     const agentRunColumns = db.prepare("PRAGMA table_info(agent_runs)").all() as { name: string }[];
     expect(agentRunColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       "project_id", "tool", "status", "progress", "result_json", "linked_scan_id",
