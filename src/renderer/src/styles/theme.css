@@ -2859,3 +2859,229 @@ button:disabled,
     transition-duration: 0.01ms;
   }
 }
+
+/* ---- Direction 3 palette reconciliation: remove legacy violet overrides ---- */
+:root {
+  --glass-border: rgba(77, 157, 223, 0.18);
+  --glass-highlight: rgba(255, 255, 255, 0.065);
+  --surface-line: rgba(77, 157, 223, 0.14);
+  --color-text-soft: #D4E4F1;
+  --color-text-muted: #A9BED0;
+  --color-text-dim: #8FA9BF;
+  --focus-ring: 0 0 0 3px rgba(77, 157, 223, 0.22);
+}
+
+.mui-app {
+  background:
+    radial-gradient(820px 520px at 78% -8%, rgba(38, 119, 189, 0.18), transparent 68%),
+    radial-gradient(620px 420px at 0% 100%, rgba(39, 215, 170, 0.055), transparent 70%),
+    linear-gradient(145deg, #081321 0%, #0B1929 52%, #0D1B2B 100%);
+}
+
+.mui-sidebar {
+  background: linear-gradient(180deg, rgba(11, 25, 41, 0.96), rgba(8, 19, 33, 0.98));
+  border-right-color: rgba(77, 157, 223, 0.16);
+}
+
+.mui-topbar {
+  background: rgba(11, 25, 41, 0.88);
+  border-bottom-color: rgba(77, 157, 223, 0.16);
+}
+
+.mui-content {
+  background:
+    radial-gradient(900px 520px at 78% 0%, rgba(38, 119, 189, 0.055), transparent 72%),
+    transparent;
+}
+
+.mui-card,
+.mui-panel,
+.mui-panel-flat,
+.mui-card-flat,
+.mui-stat,
+.mui-project-card {
+  border-color: rgba(77, 157, 223, 0.17);
+}
+
+.mui-card,
+.mui-panel {
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.88), rgba(8, 19, 33, 0.88));
+}
+
+.mui-card-flat,
+.mui-panel-flat {
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.62), rgba(8, 19, 33, 0.7));
+}
+
+.mui-raised,
+.mui-stat {
+  background: linear-gradient(145deg, rgba(23, 46, 69, 0.76), rgba(13, 27, 43, 0.82));
+}
+
+.mui-card:hover,
+.mui-project-card:hover {
+  border-color: rgba(105, 217, 255, 0.34);
+}
+
+.mui-nav-item:hover {
+  border-color: rgba(77, 157, 223, 0.14);
+}
+
+.mui-nav-item.is-active {
+  border-color: rgba(77, 157, 223, 0.28);
+  background: linear-gradient(105deg, rgba(77, 157, 223, 0.2), rgba(105, 217, 255, 0.045));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 6px 18px rgba(38, 119, 189, 0.12);
+}
+
+.mui-btn {
+  background: linear-gradient(145deg, rgba(23, 46, 69, 0.72), rgba(13, 27, 43, 0.78));
+  border-color: rgba(77, 157, 223, 0.2);
+}
+
+.mui-btn:hover:not(:disabled) {
+  border-color: rgba(105, 217, 255, 0.4);
+}
+
+.mui-btn-primary {
+  color: #F5FAFF;
+  background: linear-gradient(135deg, #4D9DDF 0%, #2677BD 100%);
+  border-color: rgba(155, 210, 255, 0.3);
+}
+
+.mui-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #69B5EF 0%, #378FD0 100%);
+}
+
+.mui-input,
+.mui-select {
+  background: rgba(8, 19, 33, 0.72);
+  border-color: rgba(77, 157, 223, 0.2);
+}
+
+.mui-input:focus,
+.mui-select:focus {
+  background: rgba(13, 27, 43, 0.92);
+  border-color: rgba(105, 217, 255, 0.64);
+}
+
+.mui-chip,
+.mui-badge,
+.mui-tabs,
+.mui-seg-switch {
+  border-color: rgba(77, 157, 223, 0.18);
+  background-color: rgba(16, 34, 56, 0.58);
+}
+
+.mui-tab.is-active,
+.mui-seg-switch button.is-active {
+  background: linear-gradient(135deg, rgba(77, 157, 223, 0.3), rgba(105, 217, 255, 0.1));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 14px rgba(38, 119, 189, 0.14);
+}
+
+.mui-hero {
+  border-color: rgba(105, 217, 255, 0.2);
+  background:
+    radial-gradient(560px 260px at 84% 8%, rgba(77, 157, 223, 0.24), transparent 72%),
+    radial-gradient(380px 220px at 4% 100%, rgba(39, 215, 170, 0.08), transparent 72%),
+    linear-gradient(132deg, rgba(16, 34, 56, 0.96), rgba(8, 19, 33, 0.94));
+}
+
+.mui-hero h2,
+.mui-utility-page h1,
+.mui-onboarding h2,
+.mui-onboarding h3 {
+  color: var(--color-text);
+}
+
+.mui-hero p,
+.mui-utility-page h2 {
+  color: var(--color-text-muted);
+}
+
+.mui-project-card {
+  background: linear-gradient(155deg, rgba(16, 34, 56, 0.9), rgba(8, 19, 33, 0.92));
+}
+
+.mui-project-cover {
+  background:
+    radial-gradient(180px 90px at 78% 18%, rgba(77, 157, 223, 0.24), transparent 72%),
+    linear-gradient(135deg, rgba(23, 46, 69, 0.94), rgba(8, 19, 33, 0.98));
+}
+
+.mui-assistant-panel {
+  background: linear-gradient(155deg, rgba(16, 34, 56, 0.96), rgba(8, 19, 33, 0.98));
+  border-left-color: rgba(77, 157, 223, 0.2);
+}
+
+.mui-assistant {
+  background: linear-gradient(145deg, rgba(38, 119, 189, 0.2), rgba(16, 34, 56, 0.58));
+  border-color: rgba(77, 157, 223, 0.22);
+}
+
+.mui-bubble::before {
+  background: rgba(16, 34, 56, 0.94);
+}
+
+.mui-statusbar {
+  background: rgba(8, 19, 33, 0.96);
+  border-top-color: rgba(77, 157, 223, 0.16);
+}
+
+.mui-table-wrap {
+  border-color: rgba(77, 157, 223, 0.18);
+  background: rgba(8, 19, 33, 0.42);
+}
+
+.mui-table-wrap thead {
+  background: rgba(23, 46, 69, 0.62);
+}
+
+.mui-empty {
+  background: rgba(8, 19, 33, 0.48);
+  border-color: rgba(77, 157, 223, 0.2);
+}
+
+.mui-modal {
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.96), rgba(8, 19, 33, 0.98));
+  border-color: rgba(105, 217, 255, 0.24);
+}
+
+.mui-timeline {
+  border-color: rgba(77, 157, 223, 0.2);
+  background: linear-gradient(145deg, rgba(8, 19, 33, 0.84), rgba(16, 34, 56, 0.78));
+  scrollbar-color: rgba(77, 157, 223, 0.5) transparent;
+}
+
+.mui-timeline-seg {
+  background: rgba(23, 46, 69, 0.82);
+}
+
+.mui-timeline-seg.is-active {
+  border-color: rgba(105, 217, 255, 0.8);
+  box-shadow: 0 0 0 1px rgba(77, 157, 223, 0.36), 0 0 20px rgba(38, 119, 189, 0.2);
+}
+
+.mui-playhead {
+  background: #9BD2FF;
+  box-shadow: 0 0 12px rgba(105, 217, 255, 0.72);
+}
+
+.mui-page-tight button[aria-pressed="true"],
+.mui-page-tight [role="option"][aria-selected="true"] {
+  border-color: rgba(105, 217, 255, 0.56);
+}
+
+.mui-page-tight input[type="checkbox"],
+.mui-page-tight input[type="radio"] {
+  accent-color: var(--color-primary);
+}
+
+.mui-assistant-fab {
+  color: #fff;
+  background: linear-gradient(135deg, #4D9DDF, #2677BD);
+  box-shadow: 0 10px 28px rgba(38, 119, 189, 0.36);
+}
+
+:focus-visible {
+  outline-color: var(--color-primary-soft);
+}
