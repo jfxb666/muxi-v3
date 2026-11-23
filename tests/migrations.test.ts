@@ -115,6 +115,22 @@ describe("migrations", () => {
     expect(columns.some((c) => c.name === "invalidated_at")).toBe(true);
   });
 
+  it("deduplicates legacy artifact keys before applying the v14 unique index", () => {
+    db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (datetime('now')))");
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 13)) {
+      db.exec(migration.sql);
+      db.prepare("INSERT INTO schema_migrations (version,name) VALUES (?,?)").run(migration.version,migration.name);
+    }
+    db.prepare("INSERT INTO projects (id,name,root_path) VALUES ('legacy-artifact-project','legacy','C:\\\\tmp')").run();
+    db.prepare("INSERT INTO workflow_runs (id,project_id,workflow_id,workflow_version,title,definition_json) VALUES ('legacy-artifact-run','legacy-artifact-project','test.workflow','1','test','{}')").run();
+    db.prepare("INSERT INTO workflow_stages (id,run_id,stage_id,title,stage_order,definition_json) VALUES ('legacy-artifact-stage','legacy-artifact-run','stage-a','A',0,'{}')").run();
+    db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type,created_at) VALUES ('legacy-old','legacy-artifact-run','stage-a','out','old','application/json','2026-01-01')").run();
+    db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type,created_at) VALUES ('legacy-new','legacy-artifact-run','stage-a','out','new','application/json','2026-01-02')").run();
+    runMigrations(db);
+    const rows = db.prepare("SELECT id,uri FROM workflow_artifacts WHERE run_id='legacy-artifact-run'").all() as {id:string;uri:string}[];
+    expect(rows).toEqual([{id:"legacy-new",uri:"new"}]);
+  });
+
   it("rolls back a failing migration atomically and can retry (C-06)", () => {
     // 预置 v1..v10，再对版本 11 的登记注入失败。
     for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
