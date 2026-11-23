@@ -15,7 +15,7 @@ vi.mock("electron", () => ({
 }));
 
 import { closeDatabase, getDatabase } from "../src/main/database/connection";
-import { writeWorkflowArtifact } from "../src/main/workflows/artifact-store";
+import { findReusableWorkflowArtifact, writeWorkflowArtifact } from "../src/main/workflows/artifact-store";
 import {
   collectInvalidatedStageIds,
   executeWorkflowArtifactGc,
@@ -294,6 +294,46 @@ describe("workflow artifact garbage collection (real fs + sqlite)", () => {
     } finally {
       unlink.mockRestore();
     }
+  });
+
+  it("reports mixed GC success and failure with exact reclaimed bytes", async () => {
+    const removedFile = await writeObject(orphanA, "remove-me");
+    const retainedFile = await writeObject(orphanB, "permission-denied");
+    const preview = await previewWorkflowArtifactGc();
+    const originalUnlink = fs.unlink.bind(fs);
+    const unlink = vi.spyOn(fs, "unlink").mockImplementation(async (filePath) => {
+      if (String(filePath) === retainedFile) throw Object.assign(new Error("access denied"), { code: "EACCES" });
+      return originalUnlink(filePath);
+    });
+    try {
+      const result = await executeWorkflowArtifactGc({ token: preview.token });
+      expect(result).toMatchObject({ status: "partial", removed: 1, failed: 1, reclaimedBytes: "remove-me".length });
+      await expect(fs.stat(removedFile)).rejects.toBeTruthy();
+      await expect(fs.stat(retainedFile)).resolves.toBeTruthy();
+    } finally {
+      unlink.mockRestore();
+    }
+  });
+
+  it("serialises cache reuse against GC and keeps the referenced cache object readable", async () => {
+    const projectId = seedProject();
+    const source = await seedRun({ projectId, workflowId: "shared.pipeline", stages: [{ id: "extract" }] });
+    const target = await seedRun({ projectId, workflowId: "shared.pipeline", stages: [{ id: "extract" }] });
+    const stored = await writeWorkflowArtifact({ ...artifactCacheKey(source.runId, "extract"), mediaType: "video/mp4", data: Buffer.from("reusable-cache", "utf8") });
+    const objectPath = path.join(artifactObjectsRoot(workdir), stored.sha256!.slice(0, 2), stored.sha256 + ".artifact");
+    const orphanPath = await writeObject(orphanA, "unrelated-orphan");
+    const preview = await previewWorkflowArtifactGc();
+
+    const [gc, reused] = await Promise.all([
+      executeWorkflowArtifactGc({ token: preview.token }),
+      findReusableWorkflowArtifact(artifactCacheKey(target.runId, "extract"))
+    ]);
+
+    expect(gc.status).toBe("deleted");
+    expect(reused?.sha256).toBe(stored.sha256);
+    await expect(fs.stat(objectPath)).resolves.toBeTruthy();
+    await expect(fs.stat(orphanPath)).rejects.toBeTruthy();
+    expect(getDatabase().prepare("SELECT COUNT(*) AS n FROM workflow_artifacts WHERE run_id=? AND sha256=?").get(target.runId, stored.sha256!)).toEqual({ n: 1 });
   });
 
   it("aborts with a fresh preview when the candidate set changed after the preview", async () => {
