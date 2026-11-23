@@ -74,6 +74,17 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
   const active = [...runs.values()].find((run) => run.projectId === input.projectId && ["queued", "running"].includes(run.status));
   if (active) throw new Error("当前项目已有 Agent 任务正在执行，请先等待或取消");
 
+  if (runs.size >= MAX_RUNS) {
+    const removable = [...runs.values()]
+      .filter((item) => ["completed", "completed_with_errors", "cancelled", "failed"].includes(item.status))
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+    while (runs.size >= MAX_RUNS && removable.length > 0) {
+      const oldest = removable.shift();
+      if (oldest) runs.delete(oldest.id);
+    }
+    if (runs.size >= MAX_RUNS) throw new Error("Agent 运行记录已满，请等待当前任务结束后重试");
+  }
+
   const run: ActiveRun = {
     id: randomUUID(),
     projectId: input.projectId,
@@ -136,6 +147,7 @@ async function executeRun(run: ActiveRun): Promise<void> {
         run.status = latest.status === "completed" ? "completed"
           : latest.status === "completed_with_errors" ? "completed_with_errors"
           : latest.status === "cancelled" ? "cancelled" : "failed";
+        if (latest.status === "failed") run.error = latest.error_message || "项目扫描失败";
         addEvent(run, run.status === "completed" ? "success" : run.status === "cancelled" ? "warning" : "error",
           `扫描结束：发现 ${latest.discovered_count}，新增 ${latest.imported_count}，更新 ${latest.updated_count}，跳过 ${latest.skipped_count}，失败 ${latest.failed_count}`, 100);
         return;
@@ -191,7 +203,9 @@ async function executeRun(run: ActiveRun): Promise<void> {
   }
 
   run.result = { sceneDone, transcriptDone, failed, skipped, total: assets.length };
-  run.status = failed > 0 ? "completed_with_errors" : "completed";
-  addEvent(run, failed > 0 ? "warning" : "success",
-    `本地处理结束：场景切分 ${sceneDone} 个，语音转写 ${transcriptDone} 个，跳过 ${skipped} 个，失败 ${failed} 个。素材内容未上传云端`, 100);
+  run.status = run.cancelRequested ? "cancelled" : failed > 0 ? "completed_with_errors" : "completed";
+  addEvent(run, run.cancelRequested ? "warning" : failed > 0 ? "warning" : "success",
+    run.cancelRequested
+      ? `任务已停止：场景切分 ${sceneDone} 个，语音转写 ${transcriptDone} 个，跳过 ${skipped} 个，失败 ${failed} 个`
+      : `本地处理结束：场景切分 ${sceneDone} 个，语音转写 ${transcriptDone} 个，跳过 ${skipped} 个，失败 ${failed} 个。素材内容未上传云端`, 100);
 }
