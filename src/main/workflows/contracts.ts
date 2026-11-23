@@ -22,9 +22,12 @@ export function validateWorkflowDefinition(input: unknown): WorkflowDefinition {
   const definition = workflowDefinitionSchema.parse(input);
   const ids = new Set(definition.stages.map((stage) => stage.id));
   if (ids.size !== definition.stages.length) throw new Error("工作流阶段 ID 重复");
-  for (const stage of definition.stages) {
+  for (const [index, stage] of definition.stages.entries()) {
     if (stage.risk !== "read_only" && !stage.requiresApproval) throw new Error(`高风险阶段 ${stage.id} 必须声明 requiresApproval`);
-    for (const dependency of stage.dependsOn) if (!ids.has(dependency) || dependency === stage.id) throw new Error(`阶段 ${stage.id} 的依赖无效：${dependency}`);
+    for (const dependency of stage.dependsOn) {
+      if (!ids.has(dependency) || dependency === stage.id) throw new Error(`阶段 ${stage.id} 的依赖无效：${dependency}`);
+      if (definition.stages.findIndex((candidate) => candidate.id === dependency) >= index) throw new Error(`阶段 ${stage.id} 必须排在其依赖之后：${dependency}`);
+    }
   }
   const visiting = new Set<string>(); const visited = new Set<string>(); const byId = new Map(definition.stages.map((stage) => [stage.id, stage]));
   const visit = (id: string): void => { if (visiting.has(id)) throw new Error("工作流阶段依赖存在循环"); if (visited.has(id)) return; visiting.add(id); for (const dependency of byId.get(id)?.dependsOn ?? []) visit(dependency); visiting.delete(id); visited.add(id); };
