@@ -25,6 +25,11 @@ describe("migrations", () => {
     expect(artifactColumns.map((column) => column.name)).toEqual(expect.arrayContaining(["stage_config_hash", "producer_version", "size_bytes", "verified_at"]));
     const artifactIndexes = db.prepare("PRAGMA index_list(workflow_artifacts)").all() as { name: string; unique: number }[];
     expect(artifactIndexes.some((index) => index.name === "idx_workflow_artifacts_unique_key" && index.unique === 1)).toBe(true);
+    db.prepare("INSERT INTO projects (id,name,root_path) VALUES ('artifact-project','test','C:\\\\tmp')").run();
+    db.prepare("INSERT INTO workflow_runs (id,project_id,workflow_id,workflow_version,title,definition_json) VALUES ('artifact-run','artifact-project','test.workflow','1','test','{}')").run();
+    db.prepare("INSERT INTO workflow_stages (id,run_id,stage_id,title,stage_order,definition_json) VALUES ('artifact-stage-row','artifact-run','stage-a','A',0,'{}')").run();
+    db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type) VALUES ('artifact-one','artifact-run','stage-a','output','muxi-artifact://sha256/test','application/json')").run();
+    expect(() => db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type) VALUES ('artifact-two','artifact-run','stage-a','output','muxi-artifact://sha256/test','application/json')").run()).toThrow();
     const agentRunColumns = db.prepare("PRAGMA table_info(agent_runs)").all() as { name: string }[];
     expect(agentRunColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       "project_id", "tool", "status", "progress", "result_json", "linked_scan_id",
