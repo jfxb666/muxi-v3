@@ -9,19 +9,24 @@ const activeDispatches = new Map<string, Promise<WorkflowRunSnapshot | null>>();
 export async function executeNextWorkflowStage(input:{runId:string;approved?:boolean;expectedStageId?:string;signal?:AbortSignal}):Promise<WorkflowRunSnapshot|null>{
  const before=getWorkflowRun(input.runId);
  if(!before)throw new Error("工作流不存在");
- const definition=getWorkflowStageDefinition(input.runId,input.expectedStageId??nextDependencyReadyStage(before)?.id??"");
+ const targetStageId=input.expectedStageId??nextDependencyReadyStage(before)?.id??"";
+ const definition=getWorkflowStageDefinition(input.runId,targetStageId);
  if(!definition)throw new Error("工作流阶段定义不存在");
- // Persist the user-consent gate before looking up a handler. Approval is never implicit.
- if(definition.risk!=="read_only"&&input.approved!==true){
-  const unapproved=claimNextWorkflowStage({runId:input.runId,approved:false,expectedStageId:definition.id});
-  return unapproved?getWorkflowRun(input.runId):getWorkflowRun(input.runId);
- }
- let registration;
+ let registration: ReturnType<typeof resolveWorkflowExecutor>;
  try{
   registration=resolveWorkflowExecutor(before.workflowId,definition);
  }catch(error){
   const reason=error instanceof Error?error.message:"工作流阶段执行器不可用";
   return waitForWorkflowStageExecutor({runId:input.runId,stageId:definition.id,reason});
+ }
+ // Persist the user-consent gate only after a matching executor is known to exist.
+ if(definition.risk!=="read_only"&&input.approved!==true){
+  try{claimNextWorkflowStage({runId:input.runId,approved:false,expectedStageId:definition.id});}
+  catch(error){
+   if(error instanceof Error&&error.message.includes("需要用户明确批准"))return getWorkflowRun(input.runId);
+   throw error;
+  }
+  return getWorkflowRun(input.runId);
  }
  const stage=claimNextWorkflowStage({runId:input.runId,approved:input.approved,expectedStageId:definition.id});
  if(!stage)return getWorkflowRun(input.runId);
@@ -40,7 +45,7 @@ export async function executeNextWorkflowStage(input:{runId:string;approved?:boo
 function nextDependencyReadyStage(run:WorkflowRunSnapshot) {
  const completed=new Set(run.stages.filter((stage)=>stage.status==="completed"||stage.status==="skipped").map((stage)=>stage.id));
  return run.stages.find((stage)=>
-  ["pending","ready","blocked"].includes(stage.status) &&
+  (stage.status==="pending"||stage.status==="ready"||(stage.status==="blocked"&&stage.error==="该阶段需要用户明确批准后才能执行")) &&
   stage.dependsOn.every((dependency)=>completed.has(dependency))
  ) || null;
 }
@@ -53,7 +58,10 @@ function nextDependencyReadyStage(run:WorkflowRunSnapshot) {
  */
 export function dispatchWorkflowRun(input:{runId:string;approvedStageId?:string;signal?:AbortSignal}):Promise<WorkflowRunSnapshot|null>{
  const active=activeDispatches.get(input.runId);
- if(active)return active;
+ if(active){
+  if(input.approvedStageId)return active.then(()=>dispatchWorkflowRun(input));
+  return active;
+ }
  const task=(async()=>{
   let approval=input.approvedStageId;
   for(let step=0;step<64;step++){
