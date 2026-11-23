@@ -94,7 +94,7 @@ function recommendedRoute(overview: {
   export_count: number;
 }, sceneEvidenceAssetCount: number): AgentRoute {
   if (overview.asset_count === 0 || overview.assets_ready === 0) return "assets";
-  if (sceneEvidenceAssetCount === 0) return "assets";
+  if (sceneEvidenceAssetCount < overview.assets_ready) return "assets";
   if (overview.analyzed_count === 0) return "analysis";
   if (overview.pending_candidates > 0 || overview.approved_candidates === 0) return "candidates";
   if (overview.completed_renders === 0) return "composition";
