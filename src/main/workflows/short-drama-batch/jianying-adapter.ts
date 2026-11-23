@@ -396,7 +396,7 @@ export async function createNativeJianyingDrafts(input: {
         throw new Error("剪映草稿库中混入了非剪映工程；为避免 CLI 选错模板，本次原生草稿生成已停止");
       }
       if (!version.app_version?.startsWith("5.9")) {
-        throw new Error(`当前剪映草稿库可读取的版本为 ${version.app_version || "unknown"}，适配器只允许使用经保守验证的 5.9.x 工程作为模板`);
+        throw new Error(`当前剪映草稿库可读取的版本为 ${version.app_version || "unknown"}，适配器当前只允许使用 5.9.x 工程作为模板；版本识别不等于桌面导入验收`);
       }
       if (version.support?.write_guard === "refuse") {
         throw new Error("capcut-cli 对当前剪映草稿库给出 refuse 写入保护；未创建任何原生工程");
