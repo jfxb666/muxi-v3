@@ -175,6 +175,7 @@ export function TasksPage() {
     setDetail(null);
     setSelectedId(searchParams.get("task"));
     setFilter("all");
+    setQuery("");
     setError(null);
     setLoading(false);
   }, [projectId, searchParams]);
