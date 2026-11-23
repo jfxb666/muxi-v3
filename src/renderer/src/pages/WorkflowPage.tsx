@@ -46,8 +46,10 @@ export function WorkflowPage() {
     let cancelled = false;
     void (async () => {
       setLoading(true);
+      setOverview(null);
       setMaintenance(null);
       setActiveTaskCount(null);
+      setError(null);
       const [result, maintenanceRaw, tasksRaw] = await Promise.all([
         window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
         window.muxi.workflows.maintenanceSummary({ projectId }).catch(() => null),
