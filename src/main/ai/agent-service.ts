@@ -65,11 +65,14 @@ const systemPrompt = [
 ].join("\n");
 
 function classifyExplicitLocalAction(message: string): AgentAction {
-  const text = message.toLowerCase().replace(/[\s，。！？、；：,.!?;:]/g, "");
-  // Conservative by design: any explicit opt-out suppresses automatic execution.
+  const text = message.toLowerCase().replace(/[\\s，。！？、；：,.!?;:]/g, "");
+  // Questions and explicit opt-outs never start a tool.
   if (/(不要|别|不需要|无需|不用|先不|暂不|暂时不|停止|取消)/.test(text)) return "none";
+  if (/^(扫描|重新扫描|增量扫描|本地场景切分|场景切分|切分场景|本地转写|语音转写|转写对白).*(吗|么|是否|有没有|怎么|如何|为什么|结果|状态|完成了吗|是什么|能不能|可以吗)$/.test(text)) {
+    return "none";
+  }
 
-  const scanIntent = /(重新扫描|增量扫描|扫描并整理|扫描(项目|素材|目录|文件夹|视频)?|更新素材库|刷新素材库)/.test(text);
+  const scanIntent = /(扫描并整理|重新扫描|增量扫描|更新素材库|刷新素材库|扫描(项目|素材|目录|文件夹|视频|一下|一遍))/.test(text);
   const localEvidenceIntent = /(本地场景切分|场景切分|切分场景|本地转写|语音转写|转写对白|提取关键帧|生成场景证据|准备本地分析|本地分析素材)/.test(text);
 
   // A single tool runs at a time. Prefer scanning first when the user asks for both.
