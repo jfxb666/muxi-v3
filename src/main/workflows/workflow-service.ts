@@ -76,7 +76,7 @@ export async function completeWorkflowStage(input:{runId:string;stageId:string;a
  if(keys.size!==artifacts.length)throw new Error("阶段产物 key 重复");
  for(const output of definition.outputs)if(output.required&&!keys.has(output.key))throw new Error(`阶段缺少必需产物：${output.key}`);
  for(const a of artifacts){
-  if(a.producerStageId!==input.stageId||!a.uri||a.uri.length>2000||!a.sha256||!a.sourceFingerprint||!a.stageConfigHash||!a.producerVersion||!Number.isSafeInteger(a.sizeBytes)||a.sizeBytes!<0)throw new Error("产物引用缺少完整完整性/来源信息");
+  if(a.producerStageId!==input.stageId||!a.uri||a.uri.length>2000||!a.sha256||!a.sourceFingerprint||!a.stageConfigHash||!a.producerVersion||typeof a.sizeBytes!=="number"||!Number.isSafeInteger(a.sizeBytes)||a.sizeBytes<0)throw new Error("产物引用缺少完整完整性/来源信息");
   const output=definition.outputs.find(candidate=>candidate.key===a.key);
   if(!output||output.mediaType!==a.mediaType)throw new Error(`阶段产物声明不匹配：${a.key}`);
   const stored=db.prepare("SELECT uri,media_type,sha256,source_fingerprint,stage_config_hash,producer_version,size_bytes FROM workflow_artifacts WHERE run_id=? AND stage_id=? AND artifact_key=?").get(input.runId,input.stageId,a.key) as {uri:string;media_type:string;sha256:string|null;source_fingerprint:string|null;stage_config_hash:string|null;producer_version:string|null;size_bytes:number|null}|undefined;
