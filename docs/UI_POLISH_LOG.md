@@ -61,3 +61,11 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Workflow stage cards now state entry conditions, inputs, outputs, human confirmation gates, and recovery guidance. Copy explicitly warns that aggregate counters are not proof of QA approval or a currently running task.
 - Global color tokens and common surfaces now use a cool-blue workspace palette instead of the prior purple-heavy palette, aligning the production UI with the selected Direction 3 prototype.
 - Source-level review only. Browser screenshots, 1440px/375px checks, console review, keyboard/touch testing, Huashu `design_lint.py`, and `polish.py shot` remain unexecuted and are not marked passed.
+
+
+### Shared context and responsive refinement
+
+- Workflow now reads the existing persisted workflow maintenance summary and displays the same stage/artifact aggregates used by Agent. Task Center remains the source of detailed task operations.
+- Added Task Center navigation beside the Agent workspace switcher.
+- Home, Workflow, and Agent now consistently treat an empty but accessible project directory as usable; missing/unreadable paths remain warnings.
+- Five-stage summary uses a 2 / 3 / 5-column responsive progression rather than forcing five narrow cards at tablet widths.
