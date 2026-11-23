@@ -40,8 +40,10 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
       if (cancelled) return;
       const match = overviewResult.ok ? overviewResult.data?.find((item) => item.id === projectId) || null : null;
       setProject(match);
-      const taskResult = taskRaw as Result<Array<{ status: string }>> | null;
-      setActiveTasks(taskResult?.ok ? taskResult.data?.length ?? 0 : null);
+      const taskResult = taskRaw as Result<Array<{ project_id?: string; status: string }>> | null;
+      setActiveTasks(taskResult?.ok
+        ? taskResult.data?.filter((task) => !task.project_id || task.project_id === projectId).length ?? 0
+        : null);
       setContextUnavailable(!match);
     }).catch(() => {
       if (!cancelled) setContextUnavailable(true);
