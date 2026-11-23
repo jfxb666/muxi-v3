@@ -253,28 +253,61 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
   const inputs = inputArtifacts(context, ["ocr"]);
   assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const targetCount = typeof context.stage.config.targetCount === "number" ? Math.max(1, Math.min(20, Math.floor(context.stage.config.targetCount))) : 5;
-  const db = getDatabase();
-  const existingIds = new Set((db.prepare("SELECT id FROM candidates WHERE project_id=?").all(context.run.projectId) as Array<{id:string}>).map((item) => item.id));
-  const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number }> = [];
+  const analysisConfigHash = computeWorkflowStageConfigHash({
+    config: context.stage.config,
+    inputs: inputs.filter((item) => !!item.sha256).map((item) => ({ key: item.key, sha256: item.sha256! })),
+    parameters: { providerId: provider.id, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" },
+  });
+  const analysisRunIds: string[] = [];
+  const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number; analysisRunId: string }> = [];
   for (const source of sources) {
     assertNotAborted(context.signal);
-    const result = await analyzeAsset({ projectId: context.run.projectId, assetId: source.asset.id, provider, targetCount });
+    const result = await analyzeAsset({
+      projectId: context.run.projectId,
+      assetId: source.asset.id,
+      provider,
+      targetCount,
+      workflowRunId: context.run.id,
+      workflowSourceFingerprint: fingerprint,
+      workflowConfigHash: analysisConfigHash,
+    });
     if (!result.ok) throw new Error(result.errorSummary || `素材剧情分析失败：${source.relativePath}`);
-    summaries.push({ assetId: source.asset.id, summary: result.summary || "", candidatesCreated: result.candidatesCreated || 0, evidencedCount: result.evidencedCount || 0, inferredCount: result.inferredCount || 0 });
+    if (!result.analysisRunId) throw new Error(`素材剧情分析未返回可追踪的 analysisRunId：${source.relativePath}`);
+    analysisRunIds.push(result.analysisRunId);
+    summaries.push({
+      assetId: source.asset.id,
+      summary: result.summary || "",
+      candidatesCreated: result.candidatesCreated || 0,
+      evidencedCount: result.evidencedCount || 0,
+      inferredCount: result.inferredCount || 0,
+      analysisRunId: result.analysisRunId,
+    });
   }
-  const rows = db.prepare("SELECT id,asset_id,start_ms,end_ms,reason,evidence_status,confidence,risk_flags,review_status FROM candidates WHERE project_id=? ORDER BY created_at ASC").all(context.run.projectId) as Array<{id:string;asset_id:string;start_ms:number;end_ms:number;reason:string;evidence_status:string;confidence:string;risk_flags:string;review_status:string}>;
-  const created = rows.filter((item) => !existingIds.has(item.id)).map((item) => ({
+  const placeholders = analysisRunIds.map(() => "?").join(",");
+  const rows = getDatabase().prepare(
+    `SELECT id,asset_id,start_ms,end_ms,reason,evidence_status,confidence,risk_flags,review_status,analysis_run_id
+       FROM candidates
+      WHERE project_id=? AND analysis_run_id IN (${placeholders})
+      ORDER BY created_at ASC`
+  ).all(context.run.projectId,...analysisRunIds) as Array<{
+    id:string;asset_id:string;start_ms:number;end_ms:number;reason:string;evidence_status:string;
+    confidence:string;risk_flags:string;review_status:string;analysis_run_id:string;
+  }>;
+  const candidates = rows.map((item) => ({
     id:item.id, assetId:item.asset_id, startMs:item.start_ms, endMs:item.end_ms, reason:item.reason,
-    evidenceStatus:item.evidence_status, confidence:item.confidence, riskFlags:(()=>{try{return JSON.parse(item.risk_flags||"[]");}catch{return [];}})(), reviewStatus:item.review_status,
+    evidenceStatus:item.evidence_status, confidence:item.confidence,
+    riskFlags:(()=>{try{return JSON.parse(item.risk_flags||"[]");}catch{return [];}})(),
+    reviewStatus:item.review_status, analysisRunId:item.analysis_run_id,
   }));
-  if (created.length === 0) throw new Error("剧情理解没有生成新的高光候选；请检查模型输出和素材对白证据");
+  if (candidates.length === 0) throw new Error("剧情理解没有生成可复用的高光候选；请检查模型输出和素材对白证据");
+  const storyConfig = { ...context.stage.config, providerId: provider.id, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" };
   const artifacts = [
-    await persistJson(context, "story_map", { schemaVersion:1, assets:summaries }, "application/json", fingerprint, inputs),
-    await persistJson(context, "hook_pool", { schemaVersion:1, candidates:created }, "application/json", fingerprint, inputs),
+    await persistJson(context, "story_map", { schemaVersion:1, assets:summaries }, "application/json", fingerprint, inputs, storyConfig),
+    await persistJson(context, "hook_pool", { schemaVersion:1, candidates }, "application/json", fingerprint, inputs, storyConfig),
   ];
   return { artifacts, validation: validation("short-drama.story-understanding", "剧情理解与候选池已生成；候选仍需人工审核", [
-    { id:"asset-analysis", passed:summaries.length>0, message:`完成 ${summaries.length} 个素材的剧情分析` },
-    { id:"hook-candidates", passed:created.length>0, message:`生成 ${created.length} 条候选，其中 ${created.filter((item)=>item.evidenceStatus==="verified").length} 条具备可追溯证据；全部候选仍需审核` },
+    { id:"asset-analysis", passed:summaries.length>0, message:`完成 ${summaries.length} 个素材的剧情分析；相同工作流来源和配置的重试会复用已完成分析` },
+    { id:"hook-candidates", passed:candidates.length>0, message:`复用/生成 ${candidates.length} 条候选，其中 ${candidates.filter((item)=>item.evidenceStatus==="verified").length} 条具备可追溯证据；全部候选仍需审核` },
   ]) };
 }
 
