@@ -1,41 +1,41 @@
 @import "tailwindcss";
 
 :root {
-  --app-bg: #081321;
-  --app-bg-2: #0D1B2B;
-  --sidebar-bg: #0B1929;
-  --panel-bg: #102238;
-  --panel-raised: #172E45;
-  --panel-hover: #1C3852;
+  --app-bg: #14110C;
+  --app-bg-2: #191510;
+  --sidebar-bg: #171310;
+  --panel-bg: #1C1812;
+  --panel-raised: #241F16;
+  --panel-hover: #2A241A;
 
   --color-bg: var(--app-bg);
   --color-surface: var(--panel-bg);
   --color-surface-raised: var(--panel-raised);
-  --color-border: #29435B;
-  --color-border-strong: #3A5B78;
-  --color-primary: #4D9DDF;
-  --color-primary-strong: #2677BD;
-  --color-primary-soft: #9BD2FF;
-  --color-pink: #D6B4E8;
-  --color-mint: #27D7AA;
-  --color-cyan: #69d9ff;
-  --color-warning: #F3B75E;
-  --color-error: #F16A86;
-  --color-text: #EFF6FC;
-  --color-text-muted: #A9BED0;
-  --color-text-dim: #8FA9BF;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --shadow-panel: 0 18px 50px rgba(0, 0, 0, 0.26);
-  --shadow-primary: 0 12px 32px rgba(38, 119, 189, 0.32);
+  --color-border: #3A3226;
+  --color-border-strong: #4A4030;
+  --color-primary: #F0A63C;
+  --color-primary-strong: #C77E1E;
+  --color-primary-soft: #F5CE8E;
+  --color-pink: #B8C0CC;
+  --color-mint: #A3C255;
+  --color-cyan: #E8C97A;
+  --color-warning: #D9B25E;
+  --color-error: #E4604E;
+  --color-text: #F0E9DB;
+  --color-text-muted: #B0A48D;
+  --color-text-dim: #A89F8D;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-panel: 0 16px 44px rgba(10, 8, 4, 0.4);
+  --shadow-primary: 0 10px 26px rgba(198, 126, 30, 0.22);
 }
 
 body {
   background:
-    radial-gradient(1100px 640px at 84% -10%, rgba(38, 119, 189, 0.22), transparent 62%),
-    radial-gradient(900px 560px at 4% 106%, rgba(38, 90, 190, 0.16), transparent 64%),
-    radial-gradient(620px 420px at 48% 44%, rgba(13, 35, 58, 0.4), transparent 70%),
+    radial-gradient(1100px 480px at 50% -140px, rgba(240, 166, 60, 0.07), transparent 62%),
+    radial-gradient(900px 560px at 105% 108%, rgba(120, 90, 40, 0.12), transparent 64%),
+    radial-gradient(620px 420px at -8% 44%, rgba(60, 48, 28, 0.35), transparent 70%),
     var(--color-bg);
   color: var(--color-text);
   font-family: "Segoe UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
@@ -50,7 +50,7 @@ body {
 }
 
 ::selection {
-  background: rgba(77, 157, 223, 0.35);
+  background: rgba(240, 166, 60, 0.35);
 }
 
 :focus-visible {
@@ -66,34 +66,34 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #29445D;
+  background: #3A3226;
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3D617D;
+  background: #4A4030;
   background-clip: content-box;
 }
 
 /* ---- shared design system ---- */
 
 .mui-panel {
-  background: linear-gradient(180deg, rgba(23, 46, 69, 0.72), rgba(14, 30, 48, 0.92));
+  background: linear-gradient(180deg, rgba(48,41,28, 0.72), rgba(14, 30, 48, 0.92));
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: 6px;
 }
 
 .mui-panel-flat {
   background: rgba(14, 30, 48, 0.78);
   border: 1px solid var(--color-border);
-  border-radius: 12px;
+  border-radius: 6px;
 }
 
 .mui-raised {
   background: var(--panel-raised);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: 5px;
 }
 
 .mui-btn {
@@ -102,18 +102,18 @@ body {
   justify-content: center;
   gap: 6px;
   padding: 7px 14px;
-  border-radius: 9px;
+  border-radius: 5px;
   font-size: 13px;
   line-height: 1.2;
   color: var(--color-text);
-  background: rgba(23, 46, 69, 0.9);
+  background: rgba(48,41,28, 0.9);
   border: 1px solid var(--color-border);
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 .mui-btn:hover:not(:disabled) {
-  background: #23415D;
-  border-color: #456B8A;
+  background: #322B1E;
+  border-color: #55492F;
 }
 .mui-btn:disabled {
   opacity: 0.45;
@@ -123,11 +123,11 @@ body {
 .mui-btn-primary {
   color: #fff;
   border-color: transparent;
-  background: linear-gradient(135deg, #4D9DDF 0%, #2677BD 100%);
-  box-shadow: 0 8px 22px rgba(38, 119, 189, 0.28);
+  background: linear-gradient(135deg, #F0A63C 0%, #C77E1E 100%);
+  box-shadow: 0 8px 22px rgba(198, 126, 30, 0.28);
 }
 .mui-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #78B9EA 0%, #3D8DCA 100%);
+  background: linear-gradient(135deg, #F5C36B 0%, #D89428 100%);
   border-color: transparent;
 }
 
@@ -137,33 +137,33 @@ body {
   color: var(--color-text-muted);
 }
 .mui-btn-ghost:hover:not(:disabled) {
-  background: rgba(77, 157, 223, 0.1);
+  background: rgba(240, 166, 60, 0.1);
   border-color: transparent;
   color: var(--color-text);
 }
 
 .mui-btn-danger {
-  color: #FFD9E1;
-  border-color: rgba(241, 106, 134, 0.45);
-  background: rgba(241, 106, 134, 0.12);
+  color: #F8D8C4;
+  border-color: rgba(228, 96, 78, 0.45);
+  background: rgba(228, 96, 78, 0.12);
 }
 
 .mui-input {
   width: 100%;
   padding: 8px 11px;
-  border-radius: 9px;
+  border-radius: 5px;
   font-size: 13px;
   color: var(--color-text);
-  background: rgba(9, 24, 39, 0.55);
+  background: rgba(28,24,17, 0.55);
   border: 1px solid var(--color-border);
   outline: none;
 }
 .mui-input::placeholder {
-  color: #718BA2;
+  color: #7D7360;
 }
 .mui-input:focus {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(77, 157, 223, 0.16);
+  box-shadow: 0 0 0 3px rgba(240, 166, 60, 0.16);
 }
 
 .mui-label {
@@ -182,7 +182,7 @@ body {
   border-radius: 999px;
   font-size: 11px;
   border: 1px solid var(--color-border);
-  background: rgba(23, 46, 69, 0.6);
+  background: rgba(48,41,28, 0.6);
   color: var(--color-text-muted);
 }
 
@@ -197,7 +197,7 @@ body {
   font-size: 10px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #718BA2;
+  color: #7D7360;
 }
 
 .mui-divider {
@@ -207,7 +207,7 @@ body {
 }
 
 .mui-glow-text {
-  text-shadow: 0 0 18px rgba(77, 157, 223, 0.45);
+  text-shadow: 0 0 18px rgba(240, 166, 60, 0.45);
 }
 
 /* ---- P0-B workspace system ---- */
@@ -217,8 +217,8 @@ body {
   display: flex;
   color: var(--color-text);
   background:
-    linear-gradient(180deg, rgba(9, 9, 27, 0.72), rgba(8, 19, 33, 0.94)),
-    radial-gradient(900px 500px at 72% 0%, rgba(38, 119, 189, 0.14), transparent 60%);
+    linear-gradient(180deg, rgba(21,18,13, 0.72), rgba(20, 17, 12, 0.94)),
+    radial-gradient(900px 500px at 72% 0%, rgba(198, 126, 30, 0.14), transparent 60%);
 }
 
 .mui-sidebar {
@@ -228,9 +228,9 @@ body {
   flex-direction: column;
   min-height: 0;
   background:
-    linear-gradient(180deg, rgba(16, 15, 39, 0.98), rgba(8, 19, 33, 0.98)),
+    linear-gradient(180deg, rgba(16, 15, 39, 0.98), rgba(20, 17, 12, 0.98)),
     var(--sidebar-bg);
-  border-right: 1px solid rgba(43, 67, 91, 0.65);
+  border-right: 1px solid rgba(58, 50, 38, 0.65);
   position: relative;
   overflow: hidden;
 }
@@ -241,18 +241,18 @@ body {
   height: 220px;
   pointer-events: none;
   background:
-    radial-gradient(180px 120px at 80% 100%, rgba(77, 157, 223, 0.16), transparent 70%),
-    linear-gradient(180deg, transparent, rgba(38, 119, 189, 0.04));
+    radial-gradient(180px 120px at 80% 100%, rgba(240, 166, 60, 0.16), transparent 70%),
+    linear-gradient(180deg, transparent, rgba(198, 126, 30, 0.04));
 }
 
 .mui-logo-mark {
   width: 38px;
   height: 38px;
-  border-radius: 12px;
+  border-radius: 6px;
   display: grid;
   place-items: center;
-  background: linear-gradient(145deg, #78B9EA 0%, #2677BD 52%, #1B5B8D 100%);
-  box-shadow: 0 8px 24px rgba(38, 119, 189, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  background: linear-gradient(145deg, #F5C36B 0%, #C77E1E 52%, #8A5E1A 100%);
+  box-shadow: 0 8px 24px rgba(198, 126, 30, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
   position: relative;
 }
 .mui-logo-mark::before,
@@ -275,20 +275,20 @@ body {
   gap: 10px;
   padding: 9px 11px;
   margin: 1px 0;
-  border-radius: 9px;
+  border-radius: 5px;
   font-size: 13px;
   color: var(--color-text-muted);
   transition: background 140ms ease, color 140ms ease, transform 140ms ease;
 }
 .mui-nav-item:hover {
-  background: rgba(77, 157, 223, 0.08);
+  background: rgba(240, 166, 60, 0.08);
   color: var(--color-text);
 }
 .mui-nav-item.is-active {
   color: #fff;
   font-weight: 600;
-  background: linear-gradient(90deg, rgba(77, 157, 223, 0.24), rgba(77, 157, 223, 0.05));
-  box-shadow: inset 0 0 0 1px rgba(77, 157, 223, 0.32);
+  background: linear-gradient(90deg, rgba(240, 166, 60, 0.24), rgba(240, 166, 60, 0.05));
+  box-shadow: inset 0 0 0 1px rgba(240, 166, 60, 0.32);
 }
 .mui-nav-item.is-active::before {
   content: "";
@@ -299,7 +299,7 @@ body {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--color-primary);
-  box-shadow: 0 0 12px rgba(77, 157, 223, 0.75);
+  box-shadow: 0 0 12px rgba(240, 166, 60, 0.75);
 }
 .mui-nav-item.is-disabled {
   opacity: 0.34;
@@ -321,7 +321,7 @@ body {
   align-items: center;
   gap: 12px;
   padding: 0 22px;
-  border-bottom: 1px solid rgba(43, 67, 91, 0.62);
+  border-bottom: 1px solid rgba(58, 50, 38, 0.62);
   background: rgba(11, 11, 30, 0.72);
 }
 
@@ -356,7 +356,7 @@ body {
   font-weight: 760;
   letter-spacing: 0.01em;
 }
-.mui-page-title svg { color: var(--color-primary); filter: drop-shadow(0 0 10px rgba(77,157,223,0.5)); }
+.mui-page-title svg { color: var(--color-primary); filter: drop-shadow(0 0 10px rgba(240,166,60,0.5)); }
 .mui-page-subtitle {
   margin-top: 6px;
   font-size: 12px;
@@ -368,14 +368,14 @@ body {
 .mui-card {
   background:
     linear-gradient(180deg, rgba(25, 24, 62, 0.88), rgba(15, 15, 40, 0.92));
-  border: 1px solid rgba(43, 67, 91, 0.78);
-  border-radius: 14px;
+  border: 1px solid rgba(58, 50, 38, 0.78);
+  border-radius: 6px;
   box-shadow: var(--shadow-panel);
 }
 .mui-card-flat {
   background: rgba(14, 30, 48, 0.72);
-  border: 1px solid rgba(43, 67, 91, 0.7);
-  border-radius: 12px;
+  border: 1px solid rgba(58, 50, 38, 0.7);
+  border-radius: 6px;
 }
 .mui-card-head {
   display: flex;
@@ -383,7 +383,7 @@ body {
   justify-content: space-between;
   gap: 10px;
   padding: 12px 14px;
-  border-bottom: 1px solid rgba(43, 67, 91, 0.6);
+  border-bottom: 1px solid rgba(58, 50, 38, 0.6);
   font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.02em;
@@ -394,9 +394,9 @@ body {
   position: relative;
   overflow: hidden;
   padding: 13px 14px;
-  border-radius: 12px;
+  border-radius: 6px;
   background: linear-gradient(150deg, rgba(34, 31, 78, 0.9), rgba(14, 30, 48, 0.94));
-  border: 1px solid rgba(43, 67, 91, 0.7);
+  border: 1px solid rgba(58, 50, 38, 0.7);
 }
 .mui-stat::after {
   content: "";
@@ -406,7 +406,7 @@ body {
   width: 88px;
   height: 88px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(77, 157, 223, 0.18), transparent 65%);
+  background: radial-gradient(circle, rgba(240, 166, 60, 0.18), transparent 65%);
 }
 .mui-stat-label { font-size: 11px; color: var(--color-text-muted); display: flex; align-items: center; gap: 6px; }
 .mui-stat-value { font-size: 24px; font-weight: 750; margin-top: 5px; line-height: 1; letter-spacing: -0.02em; }
@@ -420,27 +420,27 @@ body {
   border-radius: 999px;
   font-size: 10.5px;
   border: 1px solid var(--color-border);
-  background: rgba(23, 46, 69, 0.55);
+  background: rgba(48,41,28, 0.55);
   color: var(--color-text-muted);
   white-space: nowrap;
 }
-.mui-chip-primary { color: #B9DFFF; border-color: rgba(77, 157, 223, 0.42); background: rgba(77, 157, 223, 0.12); }
-.mui-chip-mint { color: var(--color-mint); border-color: rgba(39, 215, 170, 0.34); background: rgba(39, 215, 170, 0.08); }
-.mui-chip-warning { color: var(--color-warning); border-color: rgba(243, 183, 94, 0.34); background: rgba(243, 183, 94, 0.08); }
-.mui-chip-danger { color: var(--color-error); border-color: rgba(241, 106, 134, 0.34); background: rgba(241, 106, 134, 0.08); }
+.mui-chip-primary { color: #F8DCA8; border-color: rgba(240, 166, 60, 0.42); background: rgba(240, 166, 60, 0.12); }
+.mui-chip-mint { color: var(--color-mint); border-color: rgba(163, 194, 85, 0.34); background: rgba(163, 194, 85, 0.08); }
+.mui-chip-warning { color: var(--color-warning); border-color: rgba(217, 178, 94, 0.34); background: rgba(217, 178, 94, 0.08); }
+.mui-chip-danger { color: var(--color-error); border-color: rgba(228, 96, 78, 0.34); background: rgba(228, 96, 78, 0.08); }
 
 .mui-progress {
   height: 5px;
   border-radius: 999px;
-  background: rgba(43, 67, 91, 0.65);
+  background: rgba(58, 50, 38, 0.65);
   overflow: hidden;
 }
 .mui-progress > span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #2677BD, #78B9EA);
-  box-shadow: 0 0 12px rgba(77, 157, 223, 0.55);
+  background: linear-gradient(90deg, #C77E1E, #F5C36B);
+  box-shadow: 0 0 12px rgba(240, 166, 60, 0.55);
   transition: width 320ms ease;
 }
 .mui-progress[data-indeterminate="true"] > span {
@@ -464,7 +464,7 @@ body {
   border: 1px solid transparent;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.mui-icon-btn:hover { background: rgba(77, 157, 223, 0.1); color: var(--color-text); border-color: rgba(77, 157, 223, 0.2); }
+.mui-icon-btn:hover { background: rgba(240, 166, 60, 0.1); color: var(--color-text); border-color: rgba(240, 166, 60, 0.2); }
 
 .mui-select {
   appearance: none;
@@ -472,19 +472,19 @@ body {
   border-radius: 8px;
   font-size: 12px;
   color: var(--color-text);
-  background-color: rgba(10, 10, 30, 0.6);
+  background-color: rgba(24,21,15, 0.6);
   border: 1px solid var(--color-border);
   outline: none;
-  background-image: linear-gradient(45deg, transparent 50%, #8FA9BF 50%), linear-gradient(135deg, #8FA9BF 50%, transparent 50%);
+  background-image: linear-gradient(45deg, transparent 50%, #A89F8D 50%), linear-gradient(135deg, #A89F8D 50%, transparent 50%);
   background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
   background-size: 4px 4px, 4px 4px;
   background-repeat: no-repeat;
 }
-.mui-select:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(77, 157, 223, 0.14); }
+.mui-select:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(240, 166, 60, 0.14); }
 
 .mui-scroll { overflow: auto; min-height: 0; }
 .mui-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
-.mui-scroll::-webkit-scrollbar-thumb { background: #29445D; border-radius: 999px; }
+.mui-scroll::-webkit-scrollbar-thumb { background: #3A3226; border-radius: 999px; }
 
 .mui-empty {
   display: flex;
@@ -496,21 +496,21 @@ body {
   padding: 34px 18px;
   color: var(--color-text-muted);
   border: 1px dashed rgba(76, 68, 122, 0.7);
-  border-radius: 12px;
+  border-radius: 6px;
   background: rgba(15, 15, 38, 0.4);
 }
 
 .mui-thumb {
   position: relative;
   overflow: hidden;
-  border-radius: 10px;
-  background: linear-gradient(150deg, #1b1a42, #0d0d24);
+  border-radius: 5px;
+  background: linear-gradient(150deg, #2A241A, #161309);
 }
 .mui-thumb::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent 52%, rgba(4, 4, 16, 0.72));
+  background: linear-gradient(180deg, transparent 52%, rgba(12,10,8, 0.72));
   pointer-events: none;
 }
 .mui-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -518,16 +518,16 @@ body {
 .mui-player {
   position: relative;
   overflow: hidden;
-  border-radius: 12px;
-  background: #03030b;
-  border: 1px solid rgba(43, 67, 91, 0.7);
+  border-radius: 6px;
+  background: #0B0906;
+  border: 1px solid rgba(58, 50, 38, 0.7);
 }
-.mui-player video { width: 100%; height: 100%; object-fit: contain; display: block; background: #020208; }
+.mui-player video { width: 100%; height: 100%; object-fit: contain; display: block; background: #0A0806; }
 .mui-player-shade {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(8, 8, 24, 0.1), transparent 36%, rgba(6, 6, 17, 0.72));
+  background: linear-gradient(180deg, rgba(20,17,12, 0.1), transparent 36%, rgba(6, 6, 17, 0.72));
 }
 
 .mui-timeline {
@@ -538,8 +538,8 @@ body {
   min-height: 54px;
   padding: 7px;
   border-radius: 11px;
-  background: rgba(8, 8, 24, 0.72);
-  border: 1px solid rgba(43, 67, 91, 0.7);
+  background: rgba(20,17,12, 0.72);
+  border: 1px solid rgba(58, 50, 38, 0.7);
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -552,11 +552,11 @@ body {
   overflow: hidden;
   border: 1px solid transparent;
   cursor: pointer;
-  background: #191837;
+  background: #262015;
   transition: border-color 120ms ease, transform 120ms ease;
 }
-.mui-timeline-seg:hover { border-color: rgba(77, 157, 223, 0.5); transform: translateY(-1px); }
-.mui-timeline-seg.is-active { border-color: var(--color-primary); box-shadow: 0 0 0 1px rgba(77, 157, 223, 0.5), 0 0 18px rgba(77, 157, 223, 0.18); }
+.mui-timeline-seg:hover { border-color: rgba(240, 166, 60, 0.5); transform: translateY(-1px); }
+.mui-timeline-seg.is-active { border-color: var(--color-primary); box-shadow: 0 0 0 1px rgba(240, 166, 60, 0.5), 0 0 18px rgba(240, 166, 60, 0.18); }
 .mui-timeline-seg img { width: 100%; height: 100%; object-fit: cover; opacity: 0.82; }
 .mui-timeline-seg .seg-meta {
   position: absolute;
@@ -572,7 +572,7 @@ body {
   bottom: 4px;
   width: 2px;
   border-radius: 2px;
-  background: #B9DFFF;
+  background: #F8DCA8;
   box-shadow: 0 0 10px rgba(217, 186, 255, 0.9);
   pointer-events: none;
 }
@@ -580,14 +580,14 @@ body {
 .mui-label-strong { font-size: 11px; font-weight: 600; color: var(--color-text); margin-bottom: 6px; display: block; }
 .mui-hint { font-size: 10.5px; color: var(--color-text-dim); line-height: 1.6; }
 
-.mui-tabs { display: inline-flex; padding: 3px; border-radius: 9px; background: rgba(9, 9, 29, 0.7); border: 1px solid rgba(43, 67, 91, 0.7); }
+.mui-tabs { display: inline-flex; padding: 3px; border-radius: 5px; background: rgba(9, 9, 29, 0.7); border: 1px solid rgba(58, 50, 38, 0.7); }
 .mui-tab {
   padding: 5px 10px;
   border-radius: 7px;
   font-size: 11px;
   color: var(--color-text-muted);
 }
-.mui-tab.is-active { background: rgba(77, 157, 223, 0.18); color: #fff; box-shadow: inset 0 0 0 1px rgba(77, 157, 223, 0.3); }
+.mui-tab.is-active { background: rgba(240, 166, 60, 0.18); color: #fff; box-shadow: inset 0 0 0 1px rgba(240, 166, 60, 0.3); }
 
 .mui-avatar {
   position: relative;
@@ -600,8 +600,8 @@ body {
   color: #fff;
   background:
     radial-gradient(14px 14px at 35% 30%, rgba(255, 255, 255, 0.75), transparent 60%),
-    linear-gradient(145deg, #d0a4ff, #8b4dff 58%, #4b1fb5);
-  box-shadow: 0 0 0 2px rgba(77, 157, 223, 0.25), 0 0 26px rgba(77, 157, 223, 0.35);
+    linear-gradient(145deg, #C0CAD4, #7E8FA3 58%, #4A5666);
+  box-shadow: 0 0 0 2px rgba(240, 166, 60, 0.25), 0 0 26px rgba(240, 166, 60, 0.35);
   font-size: 12px;
   font-weight: 750;
 }
@@ -610,7 +610,7 @@ body {
   position: absolute;
   inset: -6px;
   border-radius: 50%;
-  border: 1px solid rgba(77, 157, 223, 0.22);
+  border: 1px solid rgba(240, 166, 60, 0.22);
 }
 
 .mui-assistant {
@@ -618,16 +618,16 @@ body {
   gap: 9px;
   align-items: flex-start;
   padding: 10px;
-  border-radius: 12px;
+  border-radius: 6px;
   background: linear-gradient(150deg, rgba(52, 36, 96, 0.62), rgba(22, 19, 49, 0.88));
-  border: 1px solid rgba(77, 157, 223, 0.22);
+  border: 1px solid rgba(240, 166, 60, 0.22);
 }
 .mui-bubble {
   position: relative;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: 5px;
   background: rgba(255, 255, 255, 0.06);
-  color: #e9e1ff;
+  color: #E2E6EA;
   font-size: 11px;
   line-height: 1.55;
 }
@@ -651,8 +651,8 @@ body {
   padding: 0 16px;
   overflow: hidden;
   font-size: 10px;
-  color: #77719f;
-  border-top: 1px solid rgba(43, 67, 91, 0.55);
+  color: #7D7360;
+  border-top: 1px solid rgba(58, 50, 38, 0.55);
   background: rgba(9, 9, 25, 0.94);
 }
 
@@ -664,9 +664,9 @@ body {
   border-radius: 18px;
   border: 1px solid rgba(83, 69, 143, 0.66);
   background:
-    radial-gradient(420px 180px at 82% 18%, rgba(77, 157, 223, 0.3), transparent 70%),
-    radial-gradient(300px 160px at 94% 100%, rgba(39, 215, 170, 0.1), transparent 70%),
-    linear-gradient(130deg, rgba(30, 26, 72, 0.95), rgba(13, 13, 36, 0.96));
+    radial-gradient(420px 180px at 82% 18%, rgba(240, 166, 60, 0.3), transparent 70%),
+    radial-gradient(300px 160px at 94% 100%, rgba(163, 194, 85, 0.1), transparent 70%),
+    linear-gradient(130deg, rgba(30, 26, 72, 0.95), rgba(26,23,16, 0.96));
 }
 .mui-hero::before {
   content: "";
@@ -676,8 +676,8 @@ body {
   width: 340px;
   height: 340px;
   border-radius: 50%;
-  border: 1px solid rgba(77, 157, 223, 0.14);
-  box-shadow: 0 0 0 36px rgba(77, 157, 223, 0.035), 0 0 0 72px rgba(77, 157, 223, 0.025);
+  border: 1px solid rgba(240, 166, 60, 0.14);
+  box-shadow: 0 0 0 36px rgba(240, 166, 60, 0.035), 0 0 0 72px rgba(240, 166, 60, 0.025);
   pointer-events: none;
 }
 .mui-hero h1 { font-size: 25px; font-weight: 760; letter-spacing: 0.01em; }
@@ -692,7 +692,7 @@ body {
   background:
     radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.7), transparent 15%),
     radial-gradient(circle at 50% 42%, rgba(211, 176, 255, 0.65), transparent 36%),
-    radial-gradient(circle at 50% 50%, rgba(38, 119, 189, 0.4), transparent 64%);
+    radial-gradient(circle at 50% 50%, rgba(198, 126, 30, 0.4), transparent 64%);
   filter: blur(0.2px);
   opacity: 0.8;
 }
@@ -712,29 +712,29 @@ body {
   font-size: 22px;
   letter-spacing: 0.18em;
   color: rgba(255, 255, 255, 0.82);
-  text-shadow: 0 0 24px rgba(77, 157, 223, 0.7);
+  text-shadow: 0 0 24px rgba(240, 166, 60, 0.7);
 }
 
 .mui-project-card {
   position: relative;
   overflow: hidden;
   border-radius: 13px;
-  background: linear-gradient(165deg, rgba(27, 25, 64, 0.92), rgba(13, 13, 36, 0.96));
-  border: 1px solid rgba(43, 67, 91, 0.78);
+  background: linear-gradient(165deg, rgba(27, 25, 64, 0.92), rgba(26,23,16, 0.96));
+  border: 1px solid rgba(58, 50, 38, 0.78);
   transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
   cursor: pointer;
 }
 .mui-project-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(77, 157, 223, 0.55);
-  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(77, 157, 223, 0.22);
+  border-color: rgba(240, 166, 60, 0.55);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(240, 166, 60, 0.22);
 }
 .mui-project-cover {
   height: 104px;
   position: relative;
   background:
-    radial-gradient(140px 70px at 70% 20%, rgba(77, 157, 223, 0.38), transparent 70%),
-    linear-gradient(130deg, #241f52, #0e0e26);
+    radial-gradient(140px 70px at 70% 20%, rgba(240, 166, 60, 0.38), transparent 70%),
+    linear-gradient(130deg, #322B1E, #171409);
 }
 .mui-project-cover img { width: 100%; height: 100%; object-fit: cover; }
 .mui-project-cover::after {
@@ -744,12 +744,12 @@ body {
   background: linear-gradient(0deg, rgba(11, 11, 31, 0.94), transparent 62%);
 }
 
-.mui-table-wrap { border: 1px solid rgba(43, 67, 91, 0.7); border-radius: 12px; overflow: hidden; }
+.mui-table-wrap { border: 1px solid rgba(58, 50, 38, 0.7); border-radius: 6px; overflow: hidden; }
 .mui-table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.mui-table-wrap thead { background: rgba(28, 26, 66, 0.92); }
+.mui-table-wrap thead { background: rgba(40,35,25, 0.92); }
 .mui-table-wrap th { text-align: left; padding: 9px 12px; font-size: 10.5px; color: var(--color-text-muted); font-weight: 600; letter-spacing: 0.03em; }
-.mui-table-wrap td { padding: 9px 12px; border-top: 1px solid rgba(43, 67, 91, 0.5); }
-.mui-table-wrap tbody tr:hover { background: rgba(77, 157, 223, 0.045); }
+.mui-table-wrap td { padding: 9px 12px; border-top: 1px solid rgba(58, 50, 38, 0.5); }
+.mui-table-wrap tbody tr:hover { background: rgba(240, 166, 60, 0.045); }
 
 .mui-scrim {
   position: fixed;
@@ -766,15 +766,15 @@ body {
   width: min(660px, 100%);
   max-height: calc(100vh - 48px);
   overflow: auto;
-  border-radius: 16px;
-  border: 1px solid rgba(77, 157, 223, 0.28);
-  background: linear-gradient(160deg, #19173d, #0e0e27 70%);
+  border-radius: 8px;
+  border: 1px solid rgba(240, 166, 60, 0.28);
+  background: linear-gradient(160deg, #262015, #171409 70%);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
 }
 
-.mui-seg-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(8, 8, 25, 0.72); border: 1px solid rgba(43, 67, 91, 0.7); }
+.mui-seg-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(20,17,12, 0.72); border: 1px solid rgba(58, 50, 38, 0.7); }
 .mui-seg-switch button { padding: 4px 8px; border-radius: 6px; color: var(--color-text-muted); font-size: 10.5px; }
-.mui-seg-switch button.is-active { background: rgba(77, 157, 223, 0.22); color: #fff; }
+.mui-seg-switch button.is-active { background: rgba(240, 166, 60, 0.22); color: #fff; }
 
 @media (max-width: 1360px) {
   .mui-sidebar { width: 204px; flex-basis: 204px; }
@@ -793,7 +793,7 @@ body {
 
 /* ---- MUXI commercial glass system · foundation pass ---- */
 :root {
-  --glass-border: rgba(183, 163, 255, 0.16);
+  --glass-border: rgba(169, 182, 196, 0.16);
   --glass-highlight: rgba(255, 255, 255, 0.055);
   --glass-blur: 18px;
   --shadow-glass: 0 22px 58px rgba(0, 0, 0, 0.34);
@@ -806,11 +806,11 @@ body {
   background:
     radial-gradient(820px 520px at 78% -8%, rgba(137, 91, 255, 0.16), transparent 68%),
     radial-gradient(620px 420px at 0% 100%, rgba(53, 119, 220, 0.1), transparent 70%),
-    linear-gradient(145deg, #09091b 0%, #080817 52%, #0b0a20 100%);
+    linear-gradient(145deg, #131009 0%, #12100B 52%, #151209 100%);
 }
 
 .mui-sidebar {
-  background: linear-gradient(180deg, rgba(17, 16, 42, 0.82), rgba(9, 9, 27, 0.88));
+  background: linear-gradient(180deg, rgba(17, 16, 42, 0.82), rgba(21,18,13, 0.88));
   border-right-color: var(--glass-border);
   box-shadow: 12px 0 44px rgba(0, 0, 0, 0.12);
 }
@@ -853,17 +853,17 @@ body {
 
 .mui-card-flat {
   background: rgba(17, 16, 42, 0.58);
-  border-color: rgba(183, 163, 255, 0.12);
+  border-color: rgba(169, 182, 196, 0.12);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
 }
 
 .mui-card-head {
-  border-bottom-color: rgba(183, 163, 255, 0.12);
+  border-bottom-color: rgba(169, 182, 196, 0.12);
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.025), transparent 72%);
 }
 
 .mui-stat {
-  border: 1px solid rgba(183, 163, 255, 0.13);
+  border: 1px solid rgba(169, 182, 196, 0.13);
   background: linear-gradient(145deg, rgba(30, 28, 68, 0.62), rgba(13, 13, 35, 0.62));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 10px 26px rgba(0, 0, 0, 0.14);
 }
@@ -873,19 +873,19 @@ body {
 }
 
 .mui-nav-item:hover {
-  background: rgba(77, 157, 223, 0.095);
-  border-color: rgba(183, 163, 255, 0.09);
+  background: rgba(240, 166, 60, 0.095);
+  border-color: rgba(169, 182, 196, 0.09);
 }
 
 .mui-nav-item.is-active {
-  background: linear-gradient(105deg, rgba(77, 157, 223, 0.2), rgba(105, 217, 255, 0.045));
-  border-color: rgba(183, 163, 255, 0.18);
+  background: linear-gradient(105deg, rgba(240, 166, 60, 0.2), rgba(232, 201, 122, 0.045));
+  border-color: rgba(169, 182, 196, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 6px 18px rgba(80, 44, 155, 0.12);
 }
 
 .mui-btn {
   min-height: 32px;
-  border-color: rgba(183, 163, 255, 0.16);
+  border-color: rgba(169, 182, 196, 0.16);
   background: rgba(34, 31, 72, 0.56);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   transition: transform 150ms ease, background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
@@ -902,19 +902,19 @@ body {
 }
 
 .mui-btn-primary {
-  background: linear-gradient(135deg, #a96aff 0%, #7543e8 100%);
-  box-shadow: 0 8px 24px rgba(38, 119, 189, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  background: linear-gradient(135deg, #9AA8BA 0%, #68788C 100%);
+  box-shadow: 0 8px 24px rgba(198, 126, 30, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .mui-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #b77cff 0%, #8655f0 100%);
-  box-shadow: 0 10px 28px rgba(38, 119, 189, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  background: linear-gradient(135deg, #A9B6C4 0%, #6E8098 100%);
+  box-shadow: 0 10px 28px rgba(198, 126, 30, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .mui-input,
 .mui-select {
-  background: rgba(8, 8, 25, 0.48);
-  border-color: rgba(183, 163, 255, 0.16);
+  background: rgba(20,17,12, 0.48);
+  border-color: rgba(169, 182, 196, 0.16);
   transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
 }
 
@@ -922,37 +922,37 @@ body {
 .mui-select:focus {
   background: rgba(12, 11, 34, 0.76);
   border-color: rgba(183, 147, 255, 0.68);
-  box-shadow: 0 0 0 3px rgba(77, 157, 223, 0.13), 0 0 22px rgba(38, 119, 189, 0.08);
+  box-shadow: 0 0 0 3px rgba(240, 166, 60, 0.13), 0 0 22px rgba(198, 126, 30, 0.08);
 }
 
 .mui-chip {
-  border-color: rgba(183, 163, 255, 0.14);
+  border-color: rgba(169, 182, 196, 0.14);
   background: rgba(25, 23, 57, 0.56);
 }
 
 .mui-project-card {
-  border-color: rgba(183, 163, 255, 0.15);
+  border-color: rgba(169, 182, 196, 0.15);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 12px 32px rgba(0, 0, 0, 0.16);
 }
 
 .mui-project-card:hover {
   border-color: rgba(183, 147, 255, 0.46);
-  box-shadow: 0 20px 42px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(77, 157, 223, 0.14);
+  box-shadow: 0 20px 42px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(240, 166, 60, 0.14);
 }
 
 .mui-modal {
-  border-color: rgba(183, 163, 255, 0.24);
+  border-color: rgba(169, 182, 196, 0.24);
   background: linear-gradient(145deg, rgba(30, 27, 68, 0.96), rgba(10, 10, 29, 0.97));
   box-shadow: 0 34px 90px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 .mui-statusbar {
-  border-top-color: rgba(183, 163, 255, 0.12);
+  border-top-color: rgba(169, 182, 196, 0.12);
   background: rgba(9, 9, 25, 0.72);
 }
 
 :focus-visible {
-  outline-color: #c7a5ff;
+  outline-color: #B4C0CC;
   outline-offset: 3px;
 }
 
@@ -1011,30 +1011,30 @@ body {
   --z-toast: 100;
   --motion-fast: 120ms;
   --motion-base: 180ms;
-  --color-text-soft: #c7c2dd;
-  --color-text-muted: #aaa4c8;
-  --color-text-dim: #8FA9BF;
-  --focus-ring: 0 0 0 3px rgba(77, 157, 223, 0.2);
+  --color-text-soft: #C8BFA8;
+  --color-text-muted: #A89F8D;
+  --color-text-dim: #A89F8D;
+  --focus-ring: 0 0 0 3px rgba(240, 166, 60, 0.2);
 
   /* UX v0.2.2 notice tokens: inline banners share one semantic surface scale.
      Values are carried over verbatim from the previous inline literals in
      components/ui.tsx (InlineNote / NoticeBanner / ErrorBanner). */
-  --notice-bg-mint: rgba(39, 215, 170, 0.09);
-  --notice-bg-warning: rgba(243, 183, 94, 0.10);
-  --notice-bg-danger: rgba(241, 106, 134, 0.12);
-  --notice-border-mint: rgba(39, 215, 170, 0.26);
-  --notice-border-mint-strong: rgba(39, 215, 170, 0.3);
-  --notice-border-warning: rgba(243, 183, 94, 0.26);
-  --notice-border-warning-strong: rgba(243, 183, 94, 0.3);
-  --notice-border-danger: rgba(241, 106, 134, 0.26);
-  --notice-border-danger-strong: rgba(241, 106, 134, 0.36);
-  --notice-border-primary: rgba(77, 157, 223, 0.28);
-  --notice-border-neutral: rgba(43, 67, 91, 0.7);
+  --notice-bg-mint: rgba(163, 194, 85, 0.09);
+  --notice-bg-warning: rgba(217, 178, 94, 0.10);
+  --notice-bg-danger: rgba(228, 96, 78, 0.12);
+  --notice-border-mint: rgba(163, 194, 85, 0.26);
+  --notice-border-mint-strong: rgba(163, 194, 85, 0.3);
+  --notice-border-warning: rgba(217, 178, 94, 0.26);
+  --notice-border-warning-strong: rgba(217, 178, 94, 0.3);
+  --notice-border-danger: rgba(228, 96, 78, 0.26);
+  --notice-border-danger-strong: rgba(228, 96, 78, 0.36);
+  --notice-border-primary: rgba(240, 166, 60, 0.28);
+  --notice-border-neutral: rgba(58, 50, 38, 0.7);
 
   /* UX v0.2.2 (UX-03): numbered step dot shared by help/settings/analysis/ui.
      Values carried over verbatim from the previous inline literals. */
-  --step-dot-bg: rgba(77, 157, 223, 0.16);
-  --step-dot-border: rgba(77, 157, 223, 0.35);
+  --step-dot-bg: rgba(240, 166, 60, 0.16);
+  --step-dot-border: rgba(240, 166, 60, 0.35);
 }
 
 html,
@@ -1155,13 +1155,13 @@ textarea,
 
 .mui-input[aria-invalid="true"],
 .mui-select[aria-invalid="true"] {
-  border-color: rgba(241, 106, 134, 0.65);
-  box-shadow: 0 0 0 3px rgba(241, 106, 134, 0.12);
+  border-color: rgba(228, 96, 78, 0.65);
+  box-shadow: 0 0 0 3px rgba(228, 96, 78, 0.12);
 }
 
 .mui-field-error {
   margin-top: 4px;
-  color: #ffb4c4;
+  color: #F0A08A;
   font-size: var(--text-xs);
   line-height: 1.5;
 }
@@ -1298,7 +1298,7 @@ textarea,
   align-items: center;
   gap: 12px;
   padding: 13px 16px;
-  border-bottom: 1px solid rgba(183, 163, 255, 0.12);
+  border-bottom: 1px solid rgba(169, 182, 196, 0.12);
   flex-shrink: 0;
 }
 
@@ -1342,7 +1342,7 @@ textarea,
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-left: 1px solid rgba(43, 67, 91, 0.65);
+  border-left: 1px solid rgba(58, 50, 38, 0.65);
   background: linear-gradient(180deg, rgba(16, 15, 39, 0.98), rgba(9, 9, 25, 0.98));
 }
 
@@ -1356,7 +1356,7 @@ textarea,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid rgba(43, 67, 91, 0.65);
+  border-bottom: 1px solid rgba(58, 50, 38, 0.65);
   flex: 0 0 58px;
 }
 
@@ -1377,8 +1377,8 @@ textarea,
   padding-inline: 12px 16px;
   border-radius: 999px;
   color: #fff;
-  background: linear-gradient(135deg, #a35bff, #6b2fe0);
-  box-shadow: 0 10px 28px rgba(38, 119, 189, 0.42);
+  background: linear-gradient(135deg, #98A6B8, #5E6E82);
+  box-shadow: 0 10px 28px rgba(198, 126, 30, 0.42);
 }
 
 @media (max-width: 1360px) {
@@ -1405,7 +1405,7 @@ textarea,
     width: min(360px, 100vw);
     max-width: 100vw;
     box-shadow: -24px 0 64px rgba(0, 0, 0, 0.46);
-    border-left-color: rgba(183, 163, 255, 0.2);
+    border-left-color: rgba(169, 182, 196, 0.2);
   }
 
   .mui-status-secondary {
@@ -1439,7 +1439,7 @@ textarea,
 
 /* ---- MUXI glass UI · stage 3 visual refinement ---- */
 :root {
-  --glass-border: rgba(198, 181, 255, 0.19);
+  --glass-border: rgba(169, 182, 196, 0.19);
   --glass-highlight: rgba(255, 255, 255, 0.085);
   --glass-blur: 22px;
   --shadow-glass: 0 26px 70px rgba(0, 0, 0, 0.38);
@@ -1452,12 +1452,12 @@ textarea,
     radial-gradient(780px 520px at 82% -8%, rgba(145, 101, 255, 0.2), transparent 68%),
     radial-gradient(680px 480px at 8% 92%, rgba(47, 148, 194, 0.11), transparent 70%),
     radial-gradient(420px 320px at 52% 52%, rgba(100, 73, 174, 0.075), transparent 72%),
-    linear-gradient(145deg, #090918 0%, #0b0a1d 52%, #0c0b21 100%);
+    linear-gradient(145deg, #131009 0%, #151209 52%, #161309 100%);
 }
 
 .mui-sidebar {
   background: linear-gradient(180deg, rgba(21, 19, 50, 0.68), rgba(9, 9, 26, 0.76));
-  border-right: 1px solid rgba(198, 181, 255, 0.15);
+  border-right: 1px solid rgba(169, 182, 196, 0.15);
   box-shadow: 14px 0 48px rgba(0, 0, 0, 0.16);
 }
 
@@ -1491,39 +1491,39 @@ textarea,
   background:
     linear-gradient(145deg, rgba(43, 39, 88, 0.52), rgba(14, 14, 37, 0.62)),
     rgba(18, 17, 43, 0.44);
-  border: 1px solid rgba(198, 181, 255, 0.17);
+  border: 1px solid rgba(169, 182, 196, 0.17);
   border-top-color: rgba(235, 228, 255, 0.22);
-  border-radius: 16px;
+  border-radius: 8px;
   box-shadow: var(--shadow-glass-soft), inset 0 1px 0 rgba(255, 255, 255, 0.075);
   transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
 
 .mui-card:hover {
-  border-color: rgba(198, 181, 255, 0.25);
+  border-color: rgba(169, 182, 196, 0.25);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.085);
 }
 
 .mui-card-flat,
 .mui-panel-flat {
   background: linear-gradient(145deg, rgba(40, 36, 78, 0.4), rgba(13, 13, 34, 0.48));
-  border: 1px solid rgba(198, 181, 255, 0.13);
+  border: 1px solid rgba(169, 182, 196, 0.13);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
 .mui-panel {
   background: linear-gradient(145deg, rgba(43, 39, 88, 0.48), rgba(14, 14, 37, 0.64));
-  border-color: rgba(198, 181, 255, 0.17);
+  border-color: rgba(169, 182, 196, 0.17);
   box-shadow: var(--shadow-glass-soft), inset 0 1px 0 rgba(255, 255, 255, 0.065);
 }
 
 .mui-raised {
   background: linear-gradient(145deg, rgba(52, 46, 98, 0.58), rgba(24, 22, 56, 0.68));
-  border-color: rgba(198, 181, 255, 0.16);
+  border-color: rgba(169, 182, 196, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.065);
 }
 
 .mui-card-head {
-  border-bottom-color: rgba(198, 181, 255, 0.13);
+  border-bottom-color: rgba(169, 182, 196, 0.13);
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.045), transparent 78%);
 }
 
@@ -1531,16 +1531,16 @@ textarea,
   background:
     radial-gradient(160px 100px at 100% 0%, rgba(163, 125, 255, 0.13), transparent 76%),
     linear-gradient(145deg, rgba(44, 40, 88, 0.54), rgba(14, 14, 37, 0.58));
-  border: 1px solid rgba(198, 181, 255, 0.16);
+  border: 1px solid rgba(169, 182, 196, 0.16);
   border-top-color: rgba(235, 228, 255, 0.2);
-  border-radius: 14px;
+  border-radius: 6px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 12px 30px rgba(0, 0, 0, 0.16);
 }
 
 .mui-hero {
   border-color: rgba(207, 190, 255, 0.24);
   background:
-    radial-gradient(460px 220px at 82% 8%, rgba(77, 157, 223, 0.34), transparent 72%),
+    radial-gradient(460px 220px at 82% 8%, rgba(240, 166, 60, 0.34), transparent 72%),
     radial-gradient(340px 180px at 8% 100%, rgba(64, 180, 205, 0.12), transparent 72%),
     linear-gradient(135deg, rgba(42, 35, 86, 0.72), rgba(12, 12, 34, 0.72));
   box-shadow: 0 24px 62px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.12);
@@ -1548,8 +1548,8 @@ textarea,
 
 .mui-project-card {
   background:
-    linear-gradient(145deg, rgba(41, 37, 83, 0.58), rgba(9, 24, 39, 0.68));
-  border-color: rgba(198, 181, 255, 0.17);
+    linear-gradient(145deg, rgba(41, 37, 83, 0.58), rgba(28,24,17, 0.68));
+  border-color: rgba(169, 182, 196, 0.17);
   border-top-color: rgba(235, 228, 255, 0.2);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
@@ -1557,17 +1557,17 @@ textarea,
 .mui-project-card:hover {
   transform: translateY(-3px);
   border-color: rgba(196, 169, 255, 0.48);
-  box-shadow: 0 24px 52px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(77, 157, 223, 0.12);
+  box-shadow: 0 24px 52px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(240, 166, 60, 0.12);
 }
 
 .mui-assistant-panel {
   background: linear-gradient(155deg, rgba(25, 22, 56, 0.76), rgba(9, 9, 26, 0.82));
-  border-left-color: rgba(198, 181, 255, 0.17);
+  border-left-color: rgba(169, 182, 196, 0.17);
   box-shadow: -18px 0 54px rgba(0, 0, 0, 0.16);
 }
 
 .mui-assistant-panel .mui-assistant-head {
-  border-bottom-color: rgba(198, 181, 255, 0.14);
+  border-bottom-color: rgba(169, 182, 196, 0.14);
   background: rgba(255, 255, 255, 0.025);
 }
 
@@ -1587,19 +1587,19 @@ textarea,
 }
 
 .mui-statusbar {
-  background: rgba(8, 19, 33, 0.92);
-  border-top-color: rgba(198, 181, 255, 0.13);
+  background: rgba(20, 17, 12, 0.92);
+  border-top-color: rgba(169, 182, 196, 0.13);
 }
 
 .mui-btn {
   background: linear-gradient(145deg, rgba(55, 49, 103, 0.58), rgba(24, 22, 57, 0.58));
-  border-color: rgba(198, 181, 255, 0.18);
+  border-color: rgba(169, 182, 196, 0.18);
   border-top-color: rgba(235, 228, 255, 0.2);
-  border-radius: 10px;
+  border-radius: 5px;
 }
 
 .mui-btn-primary {
-  background: linear-gradient(135deg, #ad76ff 0%, #7746e8 100%);
+  background: linear-gradient(135deg, #9EACBC 0%, #68788C 100%);
   border-color: rgba(224, 205, 255, 0.28);
 }
 
@@ -1611,30 +1611,30 @@ textarea,
 .mui-input,
 .mui-select {
   background: rgba(7, 7, 23, 0.42);
-  border-color: rgba(198, 181, 255, 0.17);
-  border-radius: 10px;
+  border-color: rgba(169, 182, 196, 0.17);
+  border-radius: 5px;
 }
 
 .mui-chip,
 .mui-badge {
   background: rgba(39, 35, 78, 0.48);
-  border-color: rgba(198, 181, 255, 0.17);
+  border-color: rgba(169, 182, 196, 0.17);
 }
 
 .mui-tabs,
 .mui-seg-switch {
-  background: rgba(8, 8, 25, 0.48);
-  border-color: rgba(198, 181, 255, 0.16);
+  background: rgba(20,17,12, 0.48);
+  border-color: rgba(169, 182, 196, 0.16);
 }
 
 .mui-tab.is-active,
 .mui-seg-switch button.is-active {
-  background: linear-gradient(135deg, rgba(77, 157, 223, 0.3), rgba(105, 217, 255, 0.1));
+  background: linear-gradient(135deg, rgba(240, 166, 60, 0.3), rgba(232, 201, 122, 0.1));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 14px rgba(92, 58, 170, 0.14);
 }
 
 .mui-table-wrap {
-  border-color: rgba(198, 181, 255, 0.15);
+  border-color: rgba(169, 182, 196, 0.15);
   background: rgba(14, 13, 35, 0.38);
 }
 
@@ -1644,7 +1644,7 @@ textarea,
 
 .mui-empty {
   background: rgba(20, 18, 47, 0.38);
-  border-color: rgba(198, 181, 255, 0.2);
+  border-color: rgba(169, 182, 196, 0.2);
 }
 
 .mui-modal {
@@ -1723,10 +1723,10 @@ textarea,
 :root {
   --text-reading: rgba(239, 236, 251, 0.94);
   --text-secondary: rgba(190, 184, 218, 0.82);
-  --line-subtle: rgba(139, 190, 225, 0.105);
-  --line-strong: rgba(139, 190, 225, 0.2);
+  --line-subtle: rgba(232, 201, 122, 0.105);
+  --line-strong: rgba(232, 201, 122, 0.2);
   --focus-ring: rgba(132, 194, 239, 0.82);
-  --control-surface: rgba(9, 9, 28, 0.58);
+  --control-surface: rgba(21,18,13, 0.58);
 }
 
 body {
@@ -1759,7 +1759,7 @@ body {
 .mui-nav-item {
   min-height: 37px;
   padding: 8px 11px;
-  border-radius: 10px;
+  border-radius: 5px;
   font-weight: 520;
 }
 
@@ -1842,7 +1842,7 @@ body {
 }
 
 .mui-page-title {
-  color: #f5f1ff;
+  color: #F2F0EA;
   font-size: clamp(19px, 1.45vw, 23px);
   line-height: 1.24;
   letter-spacing: -0.025em;
@@ -1928,7 +1928,7 @@ body {
 .mui-btn {
   min-height: 35px;
   padding-inline: 13px;
-  border-radius: 10px;
+  border-radius: 5px;
   font-weight: 620;
   letter-spacing: 0.005em;
 }
@@ -1949,8 +1949,8 @@ body {
 }
 
 .mui-btn-danger {
-  background: rgba(241, 106, 134, 0.105);
-  border-color: rgba(241, 106, 134, 0.28);
+  background: rgba(228, 96, 78, 0.105);
+  border-color: rgba(228, 96, 78, 0.28);
 }
 
 .mui-input,
@@ -1961,7 +1961,7 @@ textarea.mui-input {
   color: var(--text-reading);
   background: var(--control-surface);
   border-color: var(--line-strong);
-  border-radius: 10px;
+  border-radius: 5px;
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1985,16 +1985,16 @@ textarea.mui-input::placeholder {
 
 .mui-empty {
   min-height: 170px;
-  border-color: rgba(183, 163, 255, 0.22);
+  border-color: rgba(169, 182, 196, 0.22);
   background:
-    radial-gradient(260px 120px at 50% 0%, rgba(77, 157, 223, 0.08), transparent 80%),
+    radial-gradient(260px 120px at 50% 0%, rgba(240, 166, 60, 0.08), transparent 80%),
     rgba(16, 15, 41, 0.46);
 }
 
 .mui-table-wrap {
   overflow: auto;
   border: 1px solid var(--line-subtle);
-  border-radius: 12px;
+  border-radius: 6px;
   scrollbar-gutter: stable;
 }
 
@@ -2022,7 +2022,7 @@ textarea.mui-input::placeholder {
 
 .mui-table-wrap td {
   padding: 10px 12px;
-  border-bottom: 1px solid rgba(139, 190, 225, 0.075);
+  border-bottom: 1px solid rgba(232, 201, 122, 0.075);
   color: rgba(222, 217, 240, 0.9);
   font-size: 11.5px;
   line-height: 1.55;
@@ -2037,7 +2037,7 @@ textarea.mui-input::placeholder {
 }
 
 .mui-table-wrap tbody tr:hover {
-  background: rgba(77, 157, 223, 0.055);
+  background: rgba(240, 166, 60, 0.055);
 }
 
 .mui-project-card {
@@ -2053,7 +2053,7 @@ textarea.mui-input::placeholder {
 
 .mui-thumb,
 .mui-player {
-  border: 1px solid rgba(139, 190, 225, 0.12);
+  border: 1px solid rgba(232, 201, 122, 0.12);
 }
 
 .mui-thumb img {
@@ -2067,7 +2067,7 @@ textarea.mui-input::placeholder {
 .mui-tabs,
 .mui-seg-switch {
   padding: 3px;
-  border-radius: 10px;
+  border-radius: 5px;
 }
 
 .mui-tab {
@@ -2086,7 +2086,7 @@ textarea.mui-input::placeholder {
 .mui-icon-btn {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: 5px;
 }
 
 .mui-assistant-panel {
@@ -2236,7 +2236,7 @@ button:disabled,
 
 .mui-hero h2 {
   max-width: 22ch;
-  color: #f8f5ff;
+  color: #F2F0EA;
   font-size: clamp(21px, 2vw, 27px);
   line-height: 1.24;
   letter-spacing: -0.035em;
@@ -2256,8 +2256,8 @@ button:disabled,
 }
 
 .mui-project-card {
-  border-radius: 16px;
-  background: linear-gradient(155deg, rgba(34, 30, 75, 0.72), rgba(9, 24, 39, 0.78));
+  border-radius: 8px;
+  background: linear-gradient(155deg, rgba(34, 30, 75, 0.72), rgba(28,24,17, 0.78));
 }
 
 .mui-project-cover {
@@ -2274,8 +2274,8 @@ button:disabled,
 
 /* Asset library: image-first browsing with clear selection affordance. */
 .mui-thumb {
-  border-radius: 12px;
-  border-color: rgba(198, 181, 255, 0.15);
+  border-radius: 6px;
+  border-color: rgba(169, 182, 196, 0.15);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 }
 
@@ -2289,7 +2289,7 @@ button:disabled,
 
 .mui-player {
   border-radius: 15px;
-  border-color: rgba(198, 181, 255, 0.2);
+  border-color: rgba(169, 182, 196, 0.2);
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
@@ -2302,26 +2302,26 @@ button:disabled,
   gap: 4px;
   padding: 8px;
   border-radius: 13px;
-  border-color: rgba(198, 181, 255, 0.16);
-  background: linear-gradient(145deg, rgba(9, 9, 28, 0.76), rgba(18, 16, 43, 0.76));
+  border-color: rgba(169, 182, 196, 0.16);
+  background: linear-gradient(145deg, rgba(21,18,13, 0.76), rgba(18, 16, 43, 0.76));
   scrollbar-width: thin;
   scrollbar-color: rgba(151, 119, 218, 0.45) transparent;
 }
 
 .mui-timeline-seg {
   min-width: 72px;
-  border-radius: 9px;
+  border-radius: 5px;
   background: rgba(42, 37, 82, 0.8);
 }
 
 .mui-timeline-seg.is-active {
   border-color: rgba(200, 171, 255, 0.88);
-  box-shadow: 0 0 0 1px rgba(77, 157, 223, 0.36), 0 0 20px rgba(130, 82, 220, 0.2);
+  box-shadow: 0 0 0 1px rgba(240, 166, 60, 0.36), 0 0 20px rgba(130, 82, 220, 0.2);
 }
 
 .mui-playhead {
   width: 2px;
-  background: #e6d5ff;
+  background: #DCE2E8;
   box-shadow: 0 0 12px rgba(211, 177, 255, 0.9);
 }
 
@@ -2366,12 +2366,12 @@ button:disabled,
 .mui-page-tight button[aria-pressed="true"],
 .mui-page-tight [role="option"][aria-selected="true"] {
   border-color: rgba(191, 160, 255, 0.56);
-  box-shadow: inset 0 0 0 1px rgba(77, 157, 223, 0.12), 0 0 0 2px rgba(77, 157, 223, 0.075);
+  box-shadow: inset 0 0 0 1px rgba(240, 166, 60, 0.12), 0 0 0 2px rgba(240, 166, 60, 0.075);
 }
 
 .mui-page-tight input[type="checkbox"],
 .mui-page-tight input[type="radio"] {
-  accent-color: #a978ff;
+  accent-color: #9AA8BA;
 }
 
 .mui-page-tight :where(button, a, input, select, textarea) {
@@ -2448,7 +2448,7 @@ button:disabled,
   }
 
   .mui-table-wrap {
-    border-radius: 10px;
+    border-radius: 5px;
   }
 }
 
@@ -2466,9 +2466,9 @@ button:disabled,
 }
 
 .mui-page.max-w-4xl section {
-  border-radius: 14px;
-  border-color: rgba(139, 190, 225, 0.15) !important;
-  background: linear-gradient(145deg, rgba(24, 48, 70, 0.54), rgba(9, 24, 39, 0.62)) !important;
+  border-radius: 6px;
+  border-color: rgba(232, 201, 122, 0.15) !important;
+  background: linear-gradient(145deg, rgba(24, 48, 70, 0.54), rgba(28,24,17, 0.62)) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 12px 30px rgba(0, 0, 0, 0.12);
 }
 
@@ -2489,15 +2489,15 @@ button:disabled,
 .mui-page.max-w-4xl section select,
 .mui-page.max-w-4xl section textarea {
   min-width: 0;
-  border-radius: 9px !important;
-  border-color: rgba(139, 190, 225, 0.18) !important;
+  border-radius: 5px !important;
+  border-color: rgba(232, 201, 122, 0.18) !important;
   background-color: rgba(7, 7, 23, 0.48) !important;
   color: var(--text-reading) !important;
 }
 
 .mui-page.max-w-4xl section button {
   min-height: 32px;
-  border-radius: 9px;
+  border-radius: 5px;
   transition: filter 140ms ease, transform 140ms ease, border-color 140ms ease;
 }
 
@@ -2510,8 +2510,8 @@ button:disabled,
 }
 
 .mui-page.max-w-4xl section [style*="surface-raised"] {
-  border: 1px solid rgba(139, 190, 225, 0.1);
-  border-radius: 10px;
+  border: 1px solid rgba(232, 201, 122, 0.1);
+  border-radius: 5px;
 }
 
 .mui-page.max-w-4xl section [data-testid^="role-provider-"] {
@@ -2524,27 +2524,27 @@ button:disabled,
 
 /* Task center: clear selected row and make long paths wrap without breaking layout. */
 .mui-task-row {
-  border-radius: 12px !important;
-  border-color: rgba(139, 190, 225, 0.13) !important;
-  background: linear-gradient(145deg, rgba(31, 28, 67, 0.58), rgba(9, 24, 39, 0.62)) !important;
+  border-radius: 6px !important;
+  border-color: rgba(232, 201, 122, 0.13) !important;
+  background: linear-gradient(145deg, rgba(31, 28, 67, 0.58), rgba(28,24,17, 0.62)) !important;
   transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
 }
 
 .mui-task-row:hover {
-  border-color: rgba(139, 190, 225, 0.32) !important;
+  border-color: rgba(232, 201, 122, 0.32) !important;
   transform: translateY(-1px);
 }
 
 .mui-task-detail {
-  border-radius: 14px !important;
-  border-color: rgba(139, 190, 225, 0.15) !important;
+  border-radius: 6px !important;
+  border-color: rgba(232, 201, 122, 0.15) !important;
   background: linear-gradient(145deg, rgba(28, 25, 62, 0.68), rgba(11, 11, 31, 0.76)) !important;
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.18);
 }
 
 .mui-task-resources {
-  border: 1px solid rgba(139, 190, 225, 0.1);
-  border-radius: 10px;
+  border: 1px solid rgba(232, 201, 122, 0.1);
+  border-radius: 5px;
 }
 
 .mui-task-detail button {
@@ -2573,7 +2573,7 @@ button:disabled,
 }
 
 .mui-page-tight .mui-table-wrap tbody tr:hover td {
-  background: rgba(77, 157, 223, 0.045);
+  background: rgba(240, 166, 60, 0.045);
 }
 
 @media (max-width: 1000px) {
@@ -2639,7 +2639,7 @@ button:disabled,
 }
 
 .mui-utility-page h1 {
-  color: #f5f1ff;
+  color: #F2F0EA;
   font-size: clamp(19px, 1.45vw, 23px);
   line-height: 1.24;
   letter-spacing: -0.025em;
@@ -2652,7 +2652,7 @@ button:disabled,
 
 .mui-utility-page button {
   min-height: 32px;
-  border-radius: 9px;
+  border-radius: 5px;
   transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }
 
@@ -2664,7 +2664,7 @@ button:disabled,
 .mui-utility-page select,
 .mui-utility-page textarea {
   min-width: 0;
-  border-radius: 9px !important;
+  border-radius: 5px !important;
 }
 
 .mui-utility-page :where(button, a, input, select, textarea):focus-visible {
@@ -2674,35 +2674,35 @@ button:disabled,
 
 .mui-render-available {
   padding: 14px 15px;
-  border: 1px solid rgba(139, 190, 225, 0.13);
+  border: 1px solid rgba(232, 201, 122, 0.13);
   border-radius: 13px;
   background: rgba(18, 16, 43, 0.42);
 }
 
 .mui-clip-editor {
-  border: 1px solid rgba(139, 190, 225, 0.14);
-  border-radius: 14px;
-  background: linear-gradient(145deg, rgba(24, 48, 70, 0.56), rgba(9, 24, 39, 0.66));
+  border: 1px solid rgba(232, 201, 122, 0.14);
+  border-radius: 6px;
+  background: linear-gradient(145deg, rgba(24, 48, 70, 0.56), rgba(28,24,17, 0.66));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 12px 30px rgba(0, 0, 0, 0.1);
 }
 
 .mui-clips-table {
-  border: 1px solid rgba(139, 190, 225, 0.14);
-  border-radius: 14px;
-  background: rgba(9, 24, 39, 0.45);
+  border: 1px solid rgba(232, 201, 122, 0.14);
+  border-radius: 6px;
+  background: rgba(28,24,17, 0.45);
 }
 
 .mui-empty-state {
-  border: 1px dashed rgba(139, 190, 225, 0.2);
-  border-radius: 14px;
-  background: radial-gradient(280px 120px at 50% 0%, rgba(77, 157, 223, 0.075), transparent 78%), rgba(16, 15, 41, 0.34);
+  border: 1px dashed rgba(232, 201, 122, 0.2);
+  border-radius: 6px;
+  background: radial-gradient(280px 120px at 50% 0%, rgba(240, 166, 60, 0.075), transparent 78%), rgba(16, 15, 41, 0.34);
 }
 
 .mui-clip-editor select,
 .mui-clip-editor input {
   min-height: 37px;
   background: rgba(7, 7, 23, 0.58) !important;
-  border-color: rgba(139, 190, 225, 0.2) !important;
+  border-color: rgba(232, 201, 122, 0.2) !important;
 }
 
 .mui-clips-table {
@@ -2738,19 +2738,19 @@ button:disabled,
 .mui-clips-page td {
   padding: 11px 14px;
   color: rgba(222, 217, 240, 0.9);
-  border-top: 1px solid rgba(139, 190, 225, 0.075);
+  border-top: 1px solid rgba(232, 201, 122, 0.075);
   line-height: 1.5;
 }
 
 .mui-clips-page tbody tr:hover td {
-  background: rgba(77, 157, 223, 0.05);
+  background: rgba(240, 166, 60, 0.05);
 }
 
 .mui-renders-page .mui-render-job {
   padding: 15px 16px;
-  border: 1px solid rgba(139, 190, 225, 0.15) !important;
-  border-radius: 14px !important;
-  background: linear-gradient(145deg, rgba(24, 48, 70, 0.62), rgba(9, 24, 39, 0.72)) !important;
+  border: 1px solid rgba(232, 201, 122, 0.15) !important;
+  border-radius: 6px !important;
+  background: linear-gradient(145deg, rgba(24, 48, 70, 0.62), rgba(28,24,17, 0.72)) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 30px rgba(0, 0, 0, 0.1);
 }
 
@@ -2777,16 +2777,16 @@ button:disabled,
   position: relative;
   overflow: hidden;
   padding: clamp(20px, 3vw, 32px);
-  border: 1px solid rgba(139, 190, 225, 0.2) !important;
+  border: 1px solid rgba(232, 201, 122, 0.2) !important;
   border-radius: 20px !important;
   background:
-    radial-gradient(440px 180px at 100% 0%, rgba(77, 157, 223, 0.14), transparent 72%),
+    radial-gradient(440px 180px at 100% 0%, rgba(240, 166, 60, 0.14), transparent 72%),
     linear-gradient(145deg, rgba(24, 48, 70, 0.78), rgba(10, 10, 29, 0.88)) !important;
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 .mui-onboarding h2 {
-  color: #f7f3ff;
+  color: #F2F0EA;
   font-size: 19px;
   letter-spacing: -0.025em;
 }
@@ -2810,7 +2810,7 @@ button:disabled,
 
 .mui-onboarding button {
   min-height: 36px;
-  border-radius: 10px;
+  border-radius: 5px;
 }
 
 @media (max-width: 720px) {
@@ -2849,7 +2849,7 @@ button:disabled,
 
   .mui-onboarding-panel {
     padding: 18px;
-    border-radius: 16px !important;
+    border-radius: 8px !important;
   }
 }
 
@@ -2862,35 +2862,35 @@ button:disabled,
 
 /* ---- Direction 3 palette reconciliation: remove legacy violet overrides ---- */
 :root {
-  --glass-border: rgba(77, 157, 223, 0.18);
+  --glass-border: rgba(240, 166, 60, 0.18);
   --glass-highlight: rgba(255, 255, 255, 0.065);
-  --surface-line: rgba(77, 157, 223, 0.14);
-  --color-text-soft: #D4E4F1;
-  --color-text-muted: #A9BED0;
-  --color-text-dim: #8FA9BF;
-  --focus-ring: 0 0 0 3px rgba(77, 157, 223, 0.22);
+  --surface-line: rgba(240, 166, 60, 0.14);
+  --color-text-soft: #E8DFC8;
+  --color-text-muted: #B0A48D;
+  --color-text-dim: #A89F8D;
+  --focus-ring: 0 0 0 3px rgba(240, 166, 60, 0.22);
 }
 
 .mui-app {
   background:
-    radial-gradient(820px 520px at 78% -8%, rgba(38, 119, 189, 0.18), transparent 68%),
-    radial-gradient(620px 420px at 0% 100%, rgba(39, 215, 170, 0.055), transparent 70%),
-    linear-gradient(145deg, #081321 0%, #0B1929 52%, #0D1B2B 100%);
+    radial-gradient(820px 520px at 78% -8%, rgba(198, 126, 30, 0.18), transparent 68%),
+    radial-gradient(620px 420px at 0% 100%, rgba(163, 194, 85, 0.055), transparent 70%),
+    linear-gradient(145deg, #14110C 0%, #171310 52%, #191510 100%);
 }
 
 .mui-sidebar {
-  background: linear-gradient(180deg, rgba(11, 25, 41, 0.96), rgba(8, 19, 33, 0.98));
-  border-right-color: rgba(77, 157, 223, 0.16);
+  background: linear-gradient(180deg, rgba(11, 25, 41, 0.96), rgba(20, 17, 12, 0.98));
+  border-right-color: rgba(240, 166, 60, 0.16);
 }
 
 .mui-topbar {
   background: rgba(11, 25, 41, 0.88);
-  border-bottom-color: rgba(77, 157, 223, 0.16);
+  border-bottom-color: rgba(240, 166, 60, 0.16);
 }
 
 .mui-content {
   background:
-    radial-gradient(900px 520px at 78% 0%, rgba(38, 119, 189, 0.055), transparent 72%),
+    radial-gradient(900px 520px at 78% 0%, rgba(198, 126, 30, 0.055), transparent 72%),
     transparent;
 }
 
@@ -2900,90 +2900,90 @@ button:disabled,
 .mui-card-flat,
 .mui-stat,
 .mui-project-card {
-  border-color: rgba(77, 157, 223, 0.17);
+  border-color: rgba(240, 166, 60, 0.17);
 }
 
 .mui-card,
 .mui-panel {
-  background: linear-gradient(145deg, rgba(16, 34, 56, 0.88), rgba(8, 19, 33, 0.88));
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.88), rgba(20, 17, 12, 0.88));
 }
 
 .mui-card-flat,
 .mui-panel-flat {
-  background: linear-gradient(145deg, rgba(16, 34, 56, 0.62), rgba(8, 19, 33, 0.7));
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.62), rgba(20, 17, 12, 0.7));
 }
 
 .mui-raised,
 .mui-stat {
-  background: linear-gradient(145deg, rgba(23, 46, 69, 0.76), rgba(13, 27, 43, 0.82));
+  background: linear-gradient(145deg, rgba(48,41,28, 0.76), rgba(13, 27, 43, 0.82));
 }
 
 .mui-card:hover,
 .mui-project-card:hover {
-  border-color: rgba(105, 217, 255, 0.34);
+  border-color: rgba(232, 201, 122, 0.34);
 }
 
 .mui-nav-item:hover {
-  border-color: rgba(77, 157, 223, 0.14);
+  border-color: rgba(240, 166, 60, 0.14);
 }
 
 .mui-nav-item.is-active {
-  border-color: rgba(77, 157, 223, 0.28);
-  background: linear-gradient(105deg, rgba(77, 157, 223, 0.2), rgba(105, 217, 255, 0.045));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 6px 18px rgba(38, 119, 189, 0.12);
+  border-color: rgba(240, 166, 60, 0.28);
+  background: linear-gradient(105deg, rgba(240, 166, 60, 0.2), rgba(232, 201, 122, 0.045));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 6px 18px rgba(198, 126, 30, 0.12);
 }
 
 .mui-btn {
-  background: linear-gradient(145deg, rgba(23, 46, 69, 0.72), rgba(13, 27, 43, 0.78));
-  border-color: rgba(77, 157, 223, 0.2);
+  background: linear-gradient(145deg, rgba(48,41,28, 0.72), rgba(13, 27, 43, 0.78));
+  border-color: rgba(240, 166, 60, 0.2);
 }
 
 .mui-btn:hover:not(:disabled) {
-  border-color: rgba(105, 217, 255, 0.4);
+  border-color: rgba(232, 201, 122, 0.4);
 }
 
 .mui-btn-primary {
-  color: #F5FAFF;
-  background: linear-gradient(135deg, #4D9DDF 0%, #2677BD 100%);
+  color: #F2F0EA;
+  background: linear-gradient(135deg, #F0A63C 0%, #C77E1E 100%);
   border-color: rgba(155, 210, 255, 0.3);
 }
 
 .mui-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #69B5EF 0%, #378FD0 100%);
+  background: linear-gradient(135deg, #E8B45E 0%, #D89428 100%);
 }
 
 .mui-input,
 .mui-select {
-  background: rgba(8, 19, 33, 0.72);
-  border-color: rgba(77, 157, 223, 0.2);
+  background: rgba(20, 17, 12, 0.72);
+  border-color: rgba(240, 166, 60, 0.2);
 }
 
 .mui-input:focus,
 .mui-select:focus {
   background: rgba(13, 27, 43, 0.92);
-  border-color: rgba(105, 217, 255, 0.64);
+  border-color: rgba(232, 201, 122, 0.64);
 }
 
 .mui-chip,
 .mui-badge,
 .mui-tabs,
 .mui-seg-switch {
-  border-color: rgba(77, 157, 223, 0.18);
+  border-color: rgba(240, 166, 60, 0.18);
   background-color: rgba(16, 34, 56, 0.58);
 }
 
 .mui-tab.is-active,
 .mui-seg-switch button.is-active {
-  background: linear-gradient(135deg, rgba(77, 157, 223, 0.3), rgba(105, 217, 255, 0.1));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 14px rgba(38, 119, 189, 0.14);
+  background: linear-gradient(135deg, rgba(240, 166, 60, 0.3), rgba(232, 201, 122, 0.1));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 14px rgba(198, 126, 30, 0.14);
 }
 
 .mui-hero {
-  border-color: rgba(105, 217, 255, 0.2);
+  border-color: rgba(232, 201, 122, 0.2);
   background:
-    radial-gradient(560px 260px at 84% 8%, rgba(77, 157, 223, 0.24), transparent 72%),
-    radial-gradient(380px 220px at 4% 100%, rgba(39, 215, 170, 0.08), transparent 72%),
-    linear-gradient(132deg, rgba(16, 34, 56, 0.96), rgba(8, 19, 33, 0.94));
+    radial-gradient(560px 260px at 84% 8%, rgba(240, 166, 60, 0.24), transparent 72%),
+    radial-gradient(380px 220px at 4% 100%, rgba(163, 194, 85, 0.08), transparent 72%),
+    linear-gradient(132deg, rgba(16, 34, 56, 0.96), rgba(20, 17, 12, 0.94));
 }
 
 .mui-hero h2,
@@ -2999,23 +2999,23 @@ button:disabled,
 }
 
 .mui-project-card {
-  background: linear-gradient(155deg, rgba(16, 34, 56, 0.9), rgba(8, 19, 33, 0.92));
+  background: linear-gradient(155deg, rgba(16, 34, 56, 0.9), rgba(20, 17, 12, 0.92));
 }
 
 .mui-project-cover {
   background:
-    radial-gradient(180px 90px at 78% 18%, rgba(77, 157, 223, 0.24), transparent 72%),
-    linear-gradient(135deg, rgba(23, 46, 69, 0.94), rgba(8, 19, 33, 0.98));
+    radial-gradient(180px 90px at 78% 18%, rgba(240, 166, 60, 0.24), transparent 72%),
+    linear-gradient(135deg, rgba(48,41,28, 0.94), rgba(20, 17, 12, 0.98));
 }
 
 .mui-assistant-panel {
-  background: linear-gradient(155deg, rgba(16, 34, 56, 0.96), rgba(8, 19, 33, 0.98));
-  border-left-color: rgba(77, 157, 223, 0.2);
+  background: linear-gradient(155deg, rgba(16, 34, 56, 0.96), rgba(20, 17, 12, 0.98));
+  border-left-color: rgba(240, 166, 60, 0.2);
 }
 
 .mui-assistant {
-  background: linear-gradient(145deg, rgba(38, 119, 189, 0.2), rgba(16, 34, 56, 0.58));
-  border-color: rgba(77, 157, 223, 0.22);
+  background: linear-gradient(145deg, rgba(198, 126, 30, 0.2), rgba(16, 34, 56, 0.58));
+  border-color: rgba(240, 166, 60, 0.22);
 }
 
 .mui-bubble::before {
@@ -3023,52 +3023,52 @@ button:disabled,
 }
 
 .mui-statusbar {
-  background: rgba(8, 19, 33, 0.96);
-  border-top-color: rgba(77, 157, 223, 0.16);
+  background: rgba(20, 17, 12, 0.96);
+  border-top-color: rgba(240, 166, 60, 0.16);
 }
 
 .mui-table-wrap {
-  border-color: rgba(77, 157, 223, 0.18);
-  background: rgba(8, 19, 33, 0.42);
+  border-color: rgba(240, 166, 60, 0.18);
+  background: rgba(20, 17, 12, 0.42);
 }
 
 .mui-table-wrap thead {
-  background: rgba(23, 46, 69, 0.62);
+  background: rgba(48,41,28, 0.62);
 }
 
 .mui-empty {
-  background: rgba(8, 19, 33, 0.48);
-  border-color: rgba(77, 157, 223, 0.2);
+  background: rgba(20, 17, 12, 0.48);
+  border-color: rgba(240, 166, 60, 0.2);
 }
 
 .mui-modal {
-  background: linear-gradient(145deg, rgba(16, 34, 56, 0.96), rgba(8, 19, 33, 0.98));
-  border-color: rgba(105, 217, 255, 0.24);
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.96), rgba(20, 17, 12, 0.98));
+  border-color: rgba(232, 201, 122, 0.24);
 }
 
 .mui-timeline {
-  border-color: rgba(77, 157, 223, 0.2);
-  background: linear-gradient(145deg, rgba(8, 19, 33, 0.84), rgba(16, 34, 56, 0.78));
-  scrollbar-color: rgba(77, 157, 223, 0.5) transparent;
+  border-color: rgba(240, 166, 60, 0.2);
+  background: linear-gradient(145deg, rgba(20, 17, 12, 0.84), rgba(16, 34, 56, 0.78));
+  scrollbar-color: rgba(240, 166, 60, 0.5) transparent;
 }
 
 .mui-timeline-seg {
-  background: rgba(23, 46, 69, 0.82);
+  background: rgba(48,41,28, 0.82);
 }
 
 .mui-timeline-seg.is-active {
-  border-color: rgba(105, 217, 255, 0.8);
-  box-shadow: 0 0 0 1px rgba(77, 157, 223, 0.36), 0 0 20px rgba(38, 119, 189, 0.2);
+  border-color: rgba(232, 201, 122, 0.8);
+  box-shadow: 0 0 0 1px rgba(240, 166, 60, 0.36), 0 0 20px rgba(198, 126, 30, 0.2);
 }
 
 .mui-playhead {
-  background: #9BD2FF;
-  box-shadow: 0 0 12px rgba(105, 217, 255, 0.72);
+  background: #F5CE8E;
+  box-shadow: 0 0 12px rgba(232, 201, 122, 0.72);
 }
 
 .mui-page-tight button[aria-pressed="true"],
 .mui-page-tight [role="option"][aria-selected="true"] {
-  border-color: rgba(105, 217, 255, 0.56);
+  border-color: rgba(232, 201, 122, 0.56);
 }
 
 .mui-page-tight input[type="checkbox"],
@@ -3078,8 +3078,8 @@ button:disabled,
 
 .mui-assistant-fab {
   color: #fff;
-  background: linear-gradient(135deg, #4D9DDF, #2677BD);
-  box-shadow: 0 10px 28px rgba(38, 119, 189, 0.36);
+  background: linear-gradient(135deg, #F0A63C, #C77E1E);
+  box-shadow: 0 10px 28px rgba(198, 126, 30, 0.36);
 }
 
 :focus-visible {
@@ -3109,8 +3109,8 @@ button:disabled,
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
     padding: 7px 12px calc(7px + env(safe-area-inset-bottom));
-    border-top: 1px solid rgba(77, 157, 223, 0.2);
-    background: rgba(8, 19, 33, 0.94);
+    border-top: 1px solid rgba(240, 166, 60, 0.2);
+    background: rgba(20, 17, 12, 0.94);
     -webkit-backdrop-filter: blur(18px) saturate(145%);
     backdrop-filter: blur(18px) saturate(145%);
   }
@@ -3123,7 +3123,7 @@ button:disabled,
     justify-content: center;
     flex-direction: column;
     gap: 4px;
-    border-radius: 10px;
+    border-radius: 5px;
     font-size: 10px;
   }
 
@@ -3157,34 +3157,34 @@ button:disabled,
 
 /* ---- Production workspace finishing pass: direction 3 ---- */
 .mui-workflow-overview {
-  border-color: rgba(77, 157, 223, 0.22) !important;
-  background: linear-gradient(135deg, rgba(16, 44, 70, 0.72), rgba(8, 19, 33, 0.82)) !important;
+  border-color: rgba(240, 166, 60, 0.22) !important;
+  background: linear-gradient(135deg, rgba(16, 44, 70, 0.72), rgba(20, 17, 12, 0.82)) !important;
 }
 .mui-agent-stage-readiness button {
   min-height: 34px;
   transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
 .mui-agent-stage-readiness button:hover {
-  border-color: rgba(105, 217, 255, 0.34) !important;
-  background: rgba(38, 119, 189, 0.12) !important;
+  border-color: rgba(232, 201, 122, 0.34) !important;
+  background: rgba(198, 126, 30, 0.12) !important;
 }
 .mui-task-queue-tools .mui-input {
   min-height: 36px;
-  border-color: rgba(77, 157, 223, 0.22);
-  background: rgba(8, 19, 33, 0.72);
+  border-color: rgba(240, 166, 60, 0.22);
+  background: rgba(20, 17, 12, 0.72);
 }
 .mui-task-queue-tools .mui-input:focus {
-  border-color: rgba(105, 217, 255, 0.62);
-  box-shadow: 0 0 0 3px rgba(77, 157, 223, 0.13);
+  border-color: rgba(232, 201, 122, 0.62);
+  box-shadow: 0 0 0 3px rgba(240, 166, 60, 0.13);
 }
 .mui-task-row {
-  background: linear-gradient(145deg, rgba(16, 34, 56, 0.78), rgba(8, 19, 33, 0.84)) !important;
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.78), rgba(20, 17, 12, 0.84)) !important;
 }
 .mui-task-row:hover {
-  background: linear-gradient(145deg, rgba(23, 46, 69, 0.9), rgba(8, 19, 33, 0.92)) !important;
+  background: linear-gradient(145deg, rgba(48,41,28, 0.9), rgba(20, 17, 12, 0.92)) !important;
 }
 .mui-task-detail {
-  background: linear-gradient(145deg, rgba(16, 34, 56, 0.88), rgba(8, 19, 33, 0.94)) !important;
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.88), rgba(20, 17, 12, 0.94)) !important;
 }
 @media (max-width: 720px) {
   .mui-task-queue-tools > .grid {
@@ -3230,7 +3230,7 @@ button:disabled,
 }
 .mui-task-row {
   min-height: 68px;
-  border-radius: 12px;
+  border-radius: 6px;
   transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
 .mui-task-row:focus-visible,
@@ -3239,7 +3239,7 @@ button:disabled,
   outline-offset: 3px;
 }
 .mui-task-detail {
-  border-radius: 14px;
+  border-radius: 6px;
 }
 @media (max-width: 900px) {
   .mui-home-page,
@@ -3325,7 +3325,7 @@ button:disabled,
 @media (max-width: 560px) {
   .mui-agent-page .mui-panel,
   .mui-agent-page .mui-card-flat {
-    border-radius: 12px;
+    border-radius: 6px;
   }
   .mui-agent-page .flex.items-end.gap-2 {
     align-items: stretch;
@@ -3338,4 +3338,38 @@ button:disabled,
   .mui-task-page .grid.lg\:grid-cols-\[minmax\(0\,1fr\)_minmax\(320px\,440px\)\] {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* ---- Screening Room: Tailwind palette re-tint (unlayered :root wins over @layer theme) ---- */
+:root {
+  /* sky → projector amber */
+  --color-sky-100: #F8E3B8; --color-sky-200: #F5CE8E; --color-sky-300: #F0A63C;
+  --color-sky-400: #E89A2E; --color-sky-500: #D89428; --color-sky-600: #B87A1E;
+  --color-sky-700: #8A5E1A; --color-sky-800: #5C3E10; --color-sky-900: #3A2C12;
+  --color-sky-950: #241B0C;
+  /* cyan → moonlight silver (AI) */
+  --color-cyan-100: #E2E6EA; --color-cyan-200: #DCE2E8; --color-cyan-300: #A9B6C4;
+  --color-cyan-400: #8C9AAC; --color-cyan-500: #7E8FA3; --color-cyan-600: #68788C;
+  --color-cyan-700: #4A5666; --color-cyan-800: #333D4A; --color-cyan-900: #20272F;
+  --color-cyan-950: #141A20;
+  /* emerald → olive */
+  --color-emerald-100: #EAF2D4; --color-emerald-200: #D8EAB0; --color-emerald-300: #C6DB8F;
+  --color-emerald-400: #A3C255; --color-emerald-500: #8FAF4A; --color-emerald-600: #75923A;
+  --color-emerald-700: #586E2C; --color-emerald-800: #3C4A1E; --color-emerald-900: #263014;
+  --color-emerald-950: #171E0C;
+  /* rose → terracotta */
+  --color-rose-100: #FBE4DC; --color-rose-200: #F8D0C2; --color-rose-300: #F0A08A;
+  --color-rose-400: #E4604E; --color-rose-500: #D14B38; --color-rose-600: #B03A28;
+  --color-rose-700: #8A2F22; --color-rose-800: #5C2016; --color-rose-900: #4A1F16;
+  --color-rose-950: #2E130C;
+  /* amber → tungsten gold */
+  --color-amber-100: #F8E8C4; --color-amber-200: #F5CE8E; --color-amber-300: #E8C97A;
+  --color-amber-400: #F0A63C; --color-amber-500: #D89428; --color-amber-600: #B87A1E;
+  --color-amber-700: #8A5E1A; --color-amber-800: #5C3E10; --color-amber-900: #3A2C12;
+  --color-amber-950: #241B0C;
+  /* slate → warm charcoal grays */
+  --color-slate-50: #F5F0E6; --color-slate-100: #EDE6D6; --color-slate-200: #D8CFBC;
+  --color-slate-300: #B0A48D; --color-slate-400: #8F8570; --color-slate-500: #7D7360;
+  --color-slate-600: #5C5443; --color-slate-700: #3A3226; --color-slate-800: #2A241A;
+  --color-slate-900: #1C1812; --color-slate-950: #14110C;
 }

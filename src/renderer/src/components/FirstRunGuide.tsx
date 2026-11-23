@@ -69,20 +69,20 @@ export function FirstRunGuide({
             step.state === "done" ? "var(--color-mint)"
               : step.state === "active" ? "var(--color-primary)"
                 : step.state === "optional" ? "var(--color-text-dim)"
-                  : "rgba(85,77,132,0.8)";
+                  : "rgba(94,100,114,0.8)";
           return (
             <li key={step.key}
               className="flex items-center gap-2.5 rounded-lg px-2.5 py-2"
               style={{
-                background: step.state === "active" ? "rgba(163,91,255,0.08)" : "rgba(8,8,25,0.3)",
-                border: `1px solid ${step.state === "active" ? "rgba(163,91,255,0.35)" : "rgba(55,49,95,0.45)"}`,
+                background: step.state === "active" ? "rgba(169,182,196,0.08)" : "rgba(20,17,12,0.3)",
+                border: `1px solid ${step.state === "active" ? "rgba(169,182,196,0.35)" : "rgba(72,78,92,0.45)"}`,
               }}
               data-testid={`guide-step-${step.key}`}
               data-state={step.state}
             >
               <span className="flex-shrink-0 w-[18px] h-[18px] rounded-full grid place-items-center"
                 style={{
-                  background: step.state === "done" ? "rgba(39,215,170,0.14)" : "rgba(8,8,24,0.5)",
+                  background: step.state === "done" ? "rgba(163,194,85,0.14)" : "rgba(20,17,12,0.5)",
                   border: `1px solid ${stateColor}`,
                   color: stateColor,
                 }}

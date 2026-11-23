@@ -43,8 +43,8 @@ function ToolRow({ label, tool, checking, required }: { label: string; tool: { a
           className="text-[10px] px-1.5 py-0.5 rounded flex-shrink-0"
           style={{
             color: required ? "var(--color-warning)" : "var(--color-text-dim)",
-            border: `1px solid ${required ? "rgba(243,183,94,0.4)" : "rgba(85,77,132,0.6)"}`,
-            background: "rgba(8,8,25,0.4)",
+            border: `1px solid ${required ? "rgba(217,178,94,0.4)" : "rgba(94,100,114,0.6)"}`,
+            background: "rgba(20,17,12,0.4)",
           }}
         >
           {required ? "必需" : "可选"}

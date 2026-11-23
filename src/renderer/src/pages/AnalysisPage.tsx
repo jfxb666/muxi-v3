@@ -518,7 +518,7 @@ export function AnalysisPage() {
                 <button
                   key={asset.id}
                   className={cx("w-full flex items-center gap-2 rounded-lg p-1.5 text-left transition-colors", active && "ring-1 ring-[var(--color-primary)]")}
-                  style={{ background: active ? "rgba(163,91,255,0.1)" : "transparent" }}
+                  style={{ background: active ? "rgba(169,182,196,0.1)" : "transparent" }}
                   onClick={() => { setActiveAssetId(asset.id); setPreview(null); setConsent(false); }}
                 >
                   <span
@@ -527,7 +527,7 @@ export function AnalysisPage() {
                     aria-checked={checked}
                     aria-label={`${checked ? "取消选择" : "选择"} ${fileNameOf(asset.source_path)}`}
                     style={{
-                      background: checked ? "var(--color-primary-strong)" : "rgba(8,8,24,0.6)",
+                      background: checked ? "var(--color-primary-strong)" : "rgba(20,17,12,0.6)",
                       border: `1px solid ${checked ? "var(--color-primary)" : "rgba(255,255,255,0.18)"}`,
                     }}
                     onClick={(event) => { event.stopPropagation(); toggleAsset(asset.id); }}
@@ -559,7 +559,7 @@ export function AnalysisPage() {
             })}
           </div>
           <div className="border-t px-3 py-2.5 text-[10px] flex items-center justify-between"
-            style={{ borderColor: "rgba(55,49,95,0.55)", color: "var(--color-text-dim)" }}>
+            style={{ borderColor: "rgba(72,78,92,0.55)", color: "var(--color-text-dim)" }}>
             <span>已选择 {selectedIds.size} 个</span>
             <span>
               {assets.filter((asset) => asset.analysis_status === "completed").length} 个已识别
@@ -603,8 +603,8 @@ export function AnalysisPage() {
                     {index > 0 && <span aria-hidden="true">→</span>}
                     <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5"
                       style={{
-                        border: index === 2 ? "1px dashed rgba(163,91,255,0.4)" : "1px solid rgba(55,49,95,0.7)",
-                        background: "rgba(8,8,25,0.4)",
+                        border: index === 2 ? "1px dashed rgba(169,182,196,0.4)" : "1px solid rgba(72,78,92,0.7)",
+                        background: "rgba(20,17,12,0.4)",
                         color: "var(--color-text-muted)",
                       }}
                       title={step.hint}>
@@ -616,7 +616,7 @@ export function AnalysisPage() {
                 ))}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                <div className="rounded-xl p-3" style={{ background: "rgba(24,21,15,0.46)", border: "1px solid rgba(72,78,92,0.6)" }}>
                   <Toggle
                     checked={options.scene}
                     onChange={(value) => setOptions((current) => ({ ...current, scene: value }))}
@@ -625,7 +625,7 @@ export function AnalysisPage() {
                     ariaLabel="场景切分"
                   />
                 </div>
-                <div className="rounded-xl p-3" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                <div className="rounded-xl p-3" style={{ background: "rgba(24,21,15,0.46)", border: "1px solid rgba(72,78,92,0.6)" }}>
                   <Toggle
                     checked={options.asr}
                     onChange={(value) => setOptions((current) => ({ ...current, asr: value }))}
@@ -635,7 +635,7 @@ export function AnalysisPage() {
                     ariaLabel="本地语音转写"
                   />
                 </div>
-                <div className="rounded-xl p-3 md:col-span-2" style={{ background: "rgba(10,10,30,0.46)", border: "1px solid rgba(163,91,255,0.35)" }}>
+                <div className="rounded-xl p-3 md:col-span-2" style={{ background: "rgba(24,21,15,0.46)", border: "1px solid rgba(169,182,196,0.35)" }}>
                   <Toggle
                     checked={options.analyze}
                     onChange={(value) => {
@@ -652,7 +652,7 @@ export function AnalysisPage() {
                 </div>
               </div>
 
-              <div className="rounded-xl" style={{ border: "1px dashed rgba(85,77,132,0.6)" }}>
+              <div className="rounded-xl" style={{ border: "1px dashed rgba(94,100,114,0.6)" }}>
                 <button
                   type="button"
                   className="flex items-center justify-between w-full px-3 py-2 text-[11px]"
@@ -732,15 +732,15 @@ export function AnalysisPage() {
               />
               <div className="p-3.5 space-y-2.5">
                 <div className="grid grid-cols-3 gap-2 text-[10px]">
-                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(8,8,25,0.46)" }}>
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(20,17,12,0.46)" }}>
                     <div style={{ color: "var(--color-text-dim)" }}>输入 Token</div>
                     <div className="text-[13px] font-semibold mt-0.5">{preview.estimatedInputTokens}</div>
                   </div>
-                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(8,8,25,0.46)" }}>
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(20,17,12,0.46)" }}>
                     <div style={{ color: "var(--color-text-dim)" }}>输出 Token</div>
                     <div className="text-[13px] font-semibold mt-0.5">{preview.estimatedOutputTokens}</div>
                   </div>
-                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(8,8,25,0.46)" }}>
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(20,17,12,0.46)" }}>
                     <div style={{ color: "var(--color-text-dim)" }}>预估成本</div>
                     <div className="text-[13px] font-semibold mt-0.5">
                       {preview.estimatedCostUsdMin !== null && preview.estimatedCostUsdMax !== null
@@ -790,7 +790,7 @@ export function AnalysisPage() {
                   const total = (runScopeOptions.scene ? 1 : 0) + (runScopeOptions.asr ? 1 : 0) + (runScopeOptions.analyze ? 1 : 0);
                   return (
                     <div key={id} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2"
-                      style={{ background: "rgba(9,9,27,0.42)", border: "1px solid rgba(55,49,95,0.5)" }}>
+                      style={{ background: "rgba(21,18,13,0.42)", border: "1px solid rgba(72,78,92,0.5)" }}>
                       <span className="w-[54px] h-[31px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
                         {asset?.thumbnail_path && <img src={`muxi-media://thumbnail/${asset.id}`} alt="" className="w-full h-full object-cover" />}
                       </span>
@@ -845,7 +845,7 @@ export function AnalysisPage() {
                   当前素材还没有本地转写。点击「本地转写」后会写入证据库。
                 </div>
               ) : transcripts.map((row) => (
-                <div key={row.id} className="px-1.5 py-1.5 border-b last:border-b-0" style={{ borderColor: "rgba(55,49,95,0.4)" }}>
+                <div key={row.id} className="px-1.5 py-1.5 border-b last:border-b-0" style={{ borderColor: "rgba(72,78,92,0.4)" }}>
                   <div className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>{timecode(row.start_ms)} - {timecode(row.end_ms)}</div>
                   <div className="text-[10.5px] mt-0.5">{row.text}</div>
                 </div>

@@ -302,7 +302,7 @@ export function AppShell() {
 
         <div className="mui-sidebar-section px-3 pb-3 space-y-1 relative z-10">
           <div className="sidebar-footnote rounded-lg px-2.5 py-2 text-[10px] flex items-center gap-1.5"
-            style={{ background: "rgba(23,23,53,0.65)", border: "1px solid rgba(55,49,95,0.6)", color: "var(--color-text-dim)" }}>
+            style={{ background: "rgba(35,31,22,0.65)", border: "1px solid rgba(72,78,92,0.6)", color: "var(--color-text-dim)" }}>
             <HardDrive size={11} style={{ color: "var(--color-mint)" }} />
             本机运行 · 素材不出本机
           </div>
@@ -462,7 +462,7 @@ export function AppShell() {
             </IconButton>
           </div>
           <div className="mui-assistant-content space-y-3">
-            <div className="mui-bubble" style={{ background: "rgba(77,157,223,0.12)", border: "1px solid rgba(77,157,223,0.22)" }}>
+            <div className="mui-bubble" style={{ background: "rgba(240,166,60,0.12)", border: "1px solid rgba(240,166,60,0.22)" }}>
               {message}
             </div>
             <div className="mui-card-flat p-3 space-y-2">

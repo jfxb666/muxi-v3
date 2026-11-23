@@ -190,7 +190,7 @@ export function ExportPage() {
                   <button
                     key={candidate.render_job_id}
                     className={cx("w-full text-left rounded-lg px-2.5 py-2 transition-colors", active && "ring-1 ring-[var(--color-primary)]")}
-                    style={{ background: active ? "rgba(163,91,255,0.12)" : "rgba(8,8,25,0.38)" }}
+                    style={{ background: active ? "rgba(169,182,196,0.12)" : "rgba(20,17,12,0.38)" }}
                     onClick={() => setSelectedId(candidate.render_job_id)}
                   >
                     <div className="flex items-center gap-2">
@@ -218,11 +218,11 @@ export function ExportPage() {
             <PanelHead title="导出设置" icon={Download} meta="只支持真实落盘参数" />
             <div className="p-3 space-y-2.5">
               <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.55)" }}>
+                <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(20,17,12,0.44)", border: "1px solid rgba(72,78,92,0.55)" }}>
                   <div className="mui-eyebrow">输出格式</div>
                   <div className="text-[11px] mt-1">MP4 <span style={{ color: "var(--color-text-dim)" }}>· 跟随源文件</span></div>
                 </div>
-                <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.55)" }}>
+                <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(20,17,12,0.44)", border: "1px solid rgba(72,78,92,0.55)" }}>
                   <div className="mui-eyebrow">编码方式</div>
                   <div className="text-[11px] mt-1">流复制 <span style={{ color: "var(--color-text-dim)" }}>· 不转码</span></div>
                 </div>
@@ -258,7 +258,7 @@ export function ExportPage() {
               </label>
               {blockedReason && (
                 <div className="text-[10px] rounded-lg px-2.5 py-2"
-                  style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
+                  style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#E8C97A" }}>
                   {blockedReason}
                 </div>
               )}
@@ -306,7 +306,7 @@ export function ExportPage() {
                   />
                   <div className="mui-player-shade" />
                   <div className="absolute left-3 top-3 rounded-lg px-2.5 py-1 text-[9.5px]"
-                    style={{ background: "rgba(6,6,18,0.66)", border: "1px solid rgba(163,91,255,0.3)", color: "#dfccff" }}>
+                    style={{ background: "rgba(16,14,10,0.66)", border: "1px solid rgba(169,182,196,0.3)", color: "#B4C0CC" }}>
                     渲染输出 · 原片直出
                   </div>
                 </div>

@@ -495,11 +495,11 @@ export function AssetsPage() {
                     key={asset.id}
                     className={cx(
                       "group rounded-xl overflow-hidden transition-all",
-                      active && "ring-1 ring-[var(--color-primary)] shadow-[0_0_22px_rgba(163,91,255,0.14)]",
+                      active && "ring-1 ring-[var(--color-primary)] shadow-[0_0_22px_rgba(169,182,196,0.14)]",
                     )}
                     style={{
-                      background: "linear-gradient(165deg, rgba(28,26,66,0.9), rgba(13,13,36,0.96))",
-                      border: `1px solid ${active ? "rgba(163,91,255,0.55)" : "rgba(55,49,95,0.75)"}`,
+                      background: "linear-gradient(165deg, rgba(40,35,25,0.9), rgba(26,23,16,0.96))",
+                      border: `1px solid ${active ? "rgba(169,182,196,0.55)" : "rgba(72,78,92,0.75)"}`,
                     }}
                     onClick={() => setSelectedId(asset.id)}
                     onDoubleClick={() => {
@@ -515,7 +515,7 @@ export function AssetsPage() {
                       <button
                         className="absolute left-2 top-2 z-10 w-5 h-5 rounded-md flex items-center justify-center"
                         style={{
-                          background: checked ? "var(--color-primary-strong)" : "rgba(8,8,24,0.55)",
+                          background: checked ? "var(--color-primary-strong)" : "rgba(20,17,12,0.55)",
                           border: `1px solid ${checked ? "var(--color-primary)" : "rgba(255,255,255,0.22)"}`,
                         }}
                         onClick={(event) => { event.stopPropagation(); toggleSelection(asset.id); }}
@@ -526,12 +526,12 @@ export function AssetsPage() {
                       {asset.availability_status === "available" && (
                         <button
                           className="absolute inset-0 z-[2] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                          style={{ background: "rgba(4,4,16,0.25)" }}
+                          style={{ background: "rgba(12,10,8,0.25)" }}
                           onClick={(event) => { event.stopPropagation(); setPreviewAsset(asset); }}
                           title="预览"
                         >
                           <span className="w-10 h-10 rounded-full flex items-center justify-center"
-                            style={{ background: "rgba(9,9,28,0.72)", border: "1px solid rgba(163,91,255,0.5)", boxShadow: "0 0 20px rgba(163,91,255,0.3)" }}>
+                            style={{ background: "rgba(21,18,13,0.72)", border: "1px solid rgba(169,182,196,0.5)", boxShadow: "0 0 20px rgba(169,182,196,0.3)" }}>
                             <Play size={17} fill="white" style={{ color: "white" }} />
                           </span>
                         </button>
@@ -684,7 +684,7 @@ export function AssetsPage() {
                 ))}
               </div>
               <div className="rounded-lg px-2.5 py-2 text-[9.5px] break-all"
-                style={{ background: "rgba(8,8,25,0.46)", border: "1px solid rgba(55,49,95,0.55)", color: "var(--color-text-dim)" }}>
+                style={{ background: "rgba(20,17,12,0.46)", border: "1px solid rgba(72,78,92,0.55)", color: "var(--color-text-dim)" }}>
                 {selected.source_path.replace(/[\\/][^\\/]+$/, "") || selected.source_path}
               </div>
               <div className="flex gap-1.5">
@@ -714,7 +714,7 @@ export function AssetsPage() {
 
       {selectedIds.size > 0 && (
         <div data-testid="asset-bulk-bar" className="fixed bottom-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl"
-          style={{ background: "rgba(22,20,53,0.96)", border: "1px solid rgba(163,91,255,0.4)", boxShadow: "0 18px 40px rgba(0,0,0,0.42)" }}>
+          style={{ background: "rgba(34,30,21,0.96)", border: "1px solid rgba(169,182,196,0.4)", boxShadow: "0 18px 40px rgba(0,0,0,0.42)" }}>
           <span className="text-[11px]">已选择 {selectedIds.size} 个素材 · 操作仅作用于选中素材</span>
           <button className="mui-btn !px-2.5 !py-1 !text-[10.5px]" onClick={() => setSelectedIds(new Set())}>清除</button>
           <button className="mui-btn mui-btn-danger !px-2.5 !py-1 !text-[10.5px]" onClick={handleRemoveSelected} data-testid="asset-remove-selected">

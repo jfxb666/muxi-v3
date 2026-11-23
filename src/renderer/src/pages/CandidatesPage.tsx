@@ -124,7 +124,7 @@ function ClipPlayer({
       />
       <div className="mui-player-shade" />
       <div className="absolute left-3 top-3 rounded-lg px-2.5 py-1 text-[10px]"
-        style={{ background: "rgba(6,6,18,0.66)", border: "1px solid rgba(163,91,255,0.3)", color: "#dfccff" }}>
+        style={{ background: "rgba(16,14,10,0.66)", border: "1px solid rgba(169,182,196,0.3)", color: "#B4C0CC" }}>
         {timecode(startMs)} → {timecode(endMs)} · {((endMs - startMs) / 1000).toFixed(1)}s
       </div>
     </div>
@@ -458,7 +458,7 @@ export function CandidatesPage() {
                     <span>{fileNameOf(selectedAsset.source_path)} · {timecode(selectedAsset.duration_ms)}</span>
                   </div>
                   <div className="relative h-[44px] rounded-lg overflow-hidden"
-                    style={{ background: "rgba(8,8,24,0.72)", border: "1px solid rgba(55,49,95,0.65)" }}>
+                    style={{ background: "rgba(20,17,12,0.72)", border: "1px solid rgba(72,78,92,0.65)" }}>
                     {activeAssetCandidates.map((candidate) => {
                       const left = (candidate.start_ms / activeDuration) * 100;
                       const width = Math.max(2.2, ((candidate.end_ms - candidate.start_ms) / activeDuration) * 100);
@@ -470,14 +470,14 @@ export function CandidatesPage() {
                           style={{
                             left: `${left}%`,
                             width: `${Math.min(100 - left, width)}%`,
-                            border: `1px solid ${active ? "var(--color-primary)" : "rgba(120,105,190,0.45)"}`,
-                            background: active ? "rgba(163,91,255,0.35)" : "rgba(120,105,190,0.18)",
-                            boxShadow: active ? "0 0 14px rgba(163,91,255,0.25)" : undefined,
+                            border: `1px solid ${active ? "var(--color-primary)" : "rgba(142,152,168,0.45)"}`,
+                            background: active ? "rgba(169,182,196,0.35)" : "rgba(142,152,168,0.18)",
+                            boxShadow: active ? "0 0 14px rgba(169,182,196,0.25)" : undefined,
                           }}
                           title={`${timecode(candidate.start_ms)} → ${timecode(candidate.end_ms)}`}
                           onClick={() => setSelectedId(candidate.id)}
                         >
-                          <span className="absolute inset-0 flex items-center px-1 text-[8.5px] truncate" style={{ color: "#e9e1ff" }}>
+                          <span className="absolute inset-0 flex items-center px-1 text-[8.5px] truncate" style={{ color: "#E2E6EA" }}>
                             {timecode(candidate.start_ms)}
                           </span>
                         </button>
@@ -528,7 +528,7 @@ export function CandidatesPage() {
             ) : (
               <>
                 <div className="flex items-center gap-2 px-3 py-2 border-b text-[10px]"
-                  style={{ borderColor: "rgba(55,49,95,0.55)", color: "var(--color-text-muted)" }}>
+                  style={{ borderColor: "rgba(72,78,92,0.55)", color: "var(--color-text-muted)" }}>
                   <input
                     type="checkbox"
                     checked={filtered.every((candidate) => bulkIds.has(candidate.id))}
@@ -556,8 +556,8 @@ export function CandidatesPage() {
                         key={candidate.id}
                         className="flex items-center gap-2.5 px-3 py-2 border-b cursor-pointer"
                         style={{
-                          borderColor: "rgba(55,49,95,0.45)",
-                          background: active ? "rgba(163,91,255,0.1)" : "transparent",
+                          borderColor: "rgba(72,78,92,0.45)",
+                          background: active ? "rgba(169,182,196,0.1)" : "transparent",
                         }}
                         onClick={() => setSelectedId(candidate.id)}
                       >
@@ -627,12 +627,12 @@ export function CandidatesPage() {
           ) : (
             <div className="p-3 space-y-3">
               <div className="relative aspect-video rounded-lg overflow-hidden"
-                style={{ background: "var(--color-surface-raised)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                style={{ background: "var(--color-surface-raised)", border: "1px solid rgba(72,78,92,0.6)" }}>
                 {selectedAsset?.thumbnail_path
                   ? <img src={`muxi-media://thumbnail/${selected.asset_id}`} alt="" className="w-full h-full object-cover" />
                   : <Film size={22} className="absolute inset-0 m-auto" style={{ color: "var(--color-text-dim)" }} />}
                 <div className="absolute inset-x-0 bottom-0 p-2 flex items-end justify-between"
-                  style={{ background: "linear-gradient(0deg,rgba(5,5,16,0.9),transparent)" }}>
+                  style={{ background: "linear-gradient(0deg,rgba(14,12,9,0.9),transparent)" }}>
                   <span className="text-[10px] font-semibold">{fileNameOf(selectedAsset?.source_path)}</span>
                   <Chip tone={reviewConfig[selected.review_status]?.tone || "warning"}>
                     {reviewConfig[selected.review_status]?.label}
@@ -670,7 +670,7 @@ export function CandidatesPage() {
                   <div className="space-y-1.5 max-h-[190px] overflow-auto mui-scroll">
                     {selected.evidence.map((item) => (
                       <div key={item.id} className="flex gap-2 p-1.5 rounded-lg"
-                        style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.5)" }}>
+                        style={{ background: "rgba(20,17,12,0.44)", border: "1px solid rgba(72,78,92,0.5)" }}>
                         <img
                           src={`muxi-media://evidence/${item.id}`}
                           alt=""
@@ -689,7 +689,7 @@ export function CandidatesPage() {
                   </div>
                 ) : (
                   <div className="text-[10px] rounded-lg px-2.5 py-2"
-                    style={{ background: "rgba(243,183,94,0.07)", border: "1px solid rgba(243,183,94,0.24)", color: "#e8c78f" }}>
+                    style={{ background: "rgba(217,178,94,0.07)", border: "1px solid rgba(217,178,94,0.24)", color: "#E8C97A" }}>
                     {selected.evidence_status === "human_verified"
                       ? "没有自动证据；已记录人工核实，可进入组合，但不会被显示为场景证据。"
                       : selected.evidence_status === "manual"
@@ -702,14 +702,14 @@ export function CandidatesPage() {
               <div>
                 <div className="mui-eyebrow mb-1">推荐理由（模型生成，非客观证据）</div>
                 <div className="text-[10.5px] leading-relaxed rounded-lg px-2.5 py-2"
-                  style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.55)", color: "var(--color-text-muted)" }}>
+                  style={{ background: "rgba(20,17,12,0.44)", border: "1px solid rgba(72,78,92,0.55)", color: "var(--color-text-muted)" }}>
                   {selected.reason || "没有记录推荐理由。"}
                 </div>
               </div>
 
               {safeJson<string[]>(selected.risk_flags, []).length > 0 && (
                 <div className="rounded-lg px-2.5 py-2 text-[10px]"
-                  style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
+                  style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#E8C97A" }}>
                   <div className="flex items-center gap-1 font-medium mb-1"><AlertTriangle size={11} /> 风险提示</div>
                   {safeJson<string[]>(selected.risk_flags, []).map((risk) => <div key={risk}>· {risk}</div>)}
                 </div>
@@ -725,7 +725,7 @@ export function CandidatesPage() {
                 </button>
               ) : (
                 <div className="rounded-lg p-2.5 space-y-2"
-                  style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(163,91,255,0.26)" }}>
+                  style={{ background: "rgba(20,17,12,0.44)", border: "1px solid rgba(169,182,196,0.26)" }}>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="mui-label">入点（秒）</label>
@@ -774,7 +774,7 @@ export function CandidatesPage() {
       {busy && (
         // B-10：批量审核进行中的浮动提示固定在左下角，避免与小幕 FAB（右下角）重叠遮挡。
         <div className="fixed bottom-10 left-5 z-30 flex items-center gap-2 px-3 py-2 rounded-lg"
-          style={{ background: "rgba(22,20,53,0.96)", border: "1px solid rgba(163,91,255,0.4)" }}>
+          style={{ background: "rgba(34,30,21,0.96)", border: "1px solid rgba(169,182,196,0.4)" }}>
           <Loader2 size={13} className="animate-spin" style={{ color: "var(--color-primary)" }} />
           <span className="text-[10.5px]">正在处理批量审核…</span>
         </div>

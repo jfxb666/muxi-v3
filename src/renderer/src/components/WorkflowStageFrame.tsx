@@ -80,7 +80,7 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
 
   return (
     <div className="space-y-4">
-      <section className="rounded-xl border p-4 sm:p-5" style={{ borderColor: "var(--color-border)", background: "linear-gradient(120deg, rgba(13,35,58,0.9), rgba(9,24,39,0.94))" }}>
+      <section className="rounded-xl border p-4 sm:p-5" style={{ borderColor: "var(--color-border)", background: "linear-gradient(120deg, rgba(36,30,20,0.9), rgba(28,24,17,0.94))" }}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-[10px] font-semibold tracking-[0.12em]" style={{ color: "var(--color-cyan)" }}><Workflow size={13} /> 五阶段生产链</div>
@@ -105,7 +105,7 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
             </button>;
           })}
         </div>
-        <div className="mt-3 rounded-lg border px-3 py-2 text-[11px] leading-relaxed" style={{ borderColor: "rgba(77,157,223,0.22)", background: "rgba(13,35,58,0.38)", color: "var(--color-text-muted)" }}>
+        <div className="mt-3 rounded-lg border px-3 py-2 text-[11px] leading-relaxed" style={{ borderColor: "rgba(240,166,60,0.22)", background: "rgba(36,30,20,0.38)", color: "var(--color-text-muted)" }}>
           <span className="mr-2 font-semibold" style={{ color: "var(--color-cyan)" }}>本阶段交接</span>{guidance}
         </div>
         {readiness && <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">

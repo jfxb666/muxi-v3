@@ -445,7 +445,7 @@ export function ProjectsPage() {
         </div>
         <div className="mui-hero-orb" />
         <div className="absolute right-6 top-5 rounded-2xl px-3 py-2 text-[11px] hidden xl:block"
-          style={{ background: "rgba(8,8,24,0.62)", border: "1px solid rgba(163,91,255,0.28)", color: "var(--color-text-muted)" }}>
+          style={{ background: "rgba(20,17,12,0.62)", border: "1px solid rgba(169,182,196,0.28)", color: "var(--color-text-muted)" }}>
           素材不出本机 · 云端仅发必要文本
         </div>
       </section>
@@ -652,7 +652,7 @@ export function ProjectsPage() {
                       {visual?.thumbnailAssetId ? (
                         <img src={`muxi-media://thumbnail/${visual.thumbnailAssetId}`} alt={project.name} />
                       ) : (
-                        <div className="absolute inset-0 flex items-center justify-center" style={{ color: "rgba(199,186,255,0.35)" }}>
+                        <div className="absolute inset-0 flex items-center justify-center" style={{ color: "rgba(196,204,214,0.35)" }}>
                           <FolderOpen size={32} strokeWidth={1.3} />
                         </div>
                       )}
@@ -663,7 +663,7 @@ export function ProjectsPage() {
                         </Chip>
                       </div>
                       <div className="absolute right-3 top-3 z-10 text-[10px] px-2 py-0.5 rounded-full"
-                        style={{ background: "rgba(8,8,24,0.65)", color: "var(--color-text-muted)" }}>
+                        style={{ background: "rgba(20,17,12,0.65)", color: "var(--color-text-muted)" }}>
                         {overview?.asset_count ?? 0} 素材
                       </div>
                     </div>
@@ -722,10 +722,10 @@ export function ProjectsPage() {
                                   color: stage.state === "done" ? "var(--color-mint)"
                                     : stage.state === "active" ? "var(--color-primary-soft)"
                                     : "var(--color-text-dim)",
-                                  border: `1px solid ${stage.state === "done" ? "rgba(39,215,170,0.3)"
-                                    : stage.state === "active" ? "rgba(163,91,255,0.4)"
-                                    : "rgba(55,49,95,0.5)"}`,
-                                  background: stage.state === "active" ? "rgba(163,91,255,0.08)" : "rgba(8,8,25,0.35)",
+                                  border: `1px solid ${stage.state === "done" ? "rgba(163,194,85,0.3)"
+                                    : stage.state === "active" ? "rgba(169,182,196,0.4)"
+                                    : "rgba(72,78,92,0.5)"}`,
+                                  background: stage.state === "active" ? "rgba(169,182,196,0.08)" : "rgba(20,17,12,0.35)",
                                 }}
                                 title={stage.state === "done" ? `${stage.label}阶段已有真实产出`
                                   : stage.state === "active" ? `${stage.label}阶段待推进`
@@ -734,8 +734,8 @@ export function ProjectsPage() {
                                 <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{
                                   background: stage.state === "done" ? "var(--color-mint)"
                                     : stage.state === "active" ? "var(--color-primary)"
-                                    : "rgba(85,77,132,0.8)",
-                                  boxShadow: stage.state === "active" ? "0 0 8px rgba(163,91,255,0.55)" : undefined,
+                                    : "rgba(94,100,114,0.8)",
+                                  boxShadow: stage.state === "active" ? "0 0 8px rgba(169,182,196,0.55)" : undefined,
                                 }} />
                                 {stage.label}
                               </span>
@@ -752,7 +752,7 @@ export function ProjectsPage() {
                           ["导出", overview?.export_count ?? 0],
                         ].map(([label, value]) => (
                           <div key={String(label)} className="rounded-md px-1.5 py-1 text-center"
-                            style={{ background: "rgba(8,8,25,0.46)", border: "1px solid rgba(55,49,95,0.5)" }}>
+                            style={{ background: "rgba(20,17,12,0.46)", border: "1px solid rgba(72,78,92,0.5)" }}>
                             <div className="text-[12px] font-semibold">{value}</div>
                             <div className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>{label}</div>
                           </div>
@@ -861,7 +861,7 @@ export function ProjectsPage() {
               </div>
             </Field>
             <div className="rounded-xl p-3 space-y-2.5"
-              style={{ background: "rgba(8,8,25,0.42)", border: "1px solid rgba(55,49,95,0.7)" }}>
+              style={{ background: "rgba(20,17,12,0.42)", border: "1px solid rgba(72,78,92,0.7)" }}>
               <label className="flex items-start gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
                 <input
                   data-testid="project-rights"
