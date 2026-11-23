@@ -143,9 +143,10 @@ export async function ensureSceneEvidence(
     if (!row.frame_path) continue;
     const seekMs = row.start_ms + Math.min(400, Math.max(0, Math.floor((row.end_ms - row.start_ms) / 3)));
     try {
-      await extractKeyframe(asset.source_path, seekMs, row.frame_path);
+      await extractKeyframe(asset.source_path, seekMs, row.frame_path, 320, options.signal);
       frameCount++;
     } catch (err) {
+      if (options.signal?.aborted) throw new Error("SCENE_DETECT_CANCELLED");
       row.frame_path = null;
       log.warn(`关键帧提取失败 ${assetId} 场景 ${row.sceneIndex}: ${sanitizeLogMessage(err instanceof Error ? err.message : String(err))}`);
     }
