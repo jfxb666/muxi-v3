@@ -666,9 +666,8 @@ function registerIpcHandlersGuarded(): void {
     try {
       const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
       if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
-      const summary = workflowMaintenance.getWorkflowMaintenanceSummary();
-      const runIds = new Set(workflowService.listWorkflowRuns(projectId).map(run => run.id));
-      return ok({ ...summary, stages: summary.stages.filter(stage => runIds.has(stage.runId)) });
+      const summary = workflowMaintenance.getWorkflowMaintenanceSummary(projectId);
+      return ok(summary);
     } catch (err) { return fail(err); }
   });
 
