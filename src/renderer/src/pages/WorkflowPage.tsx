@@ -2,21 +2,22 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ScanSearch } from "lucide-react";
 import { Button, Chip, ErrorBanner, Skeleton } from "../components/ui";
-import { productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey } from "../lib/next-step";
+import { buildGuideSteps, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey } from "../lib/next-step";
 
 interface ProjectOverview extends AssistantOverview {
   id: string;
   name: string;
   root_status: string;
+  rights_confirmed_at: string | null;
 }
 type IpcResult<T> = { ok: boolean; data?: T; error?: string };
 
-const STAGE_DETAILS: Record<StageKey, { title: string; description: string; input: string; output: string; icon: typeof Film }> = {
-  assets: { title: "素材准备", description: "扫描项目目录、登记媒体文件并检查素材可用性。", input: "项目工作目录与媒体文件", output: "可追踪的本地素材记录", icon: Film },
-  analysis: { title: "内容理解", description: "执行场景切分与语音转写；云端分析需单独预览并确认。", input: "已登记素材与本地证据", output: "场景、转写与候选线索", icon: ScanSearch },
-  review: { title: "高光审核", description: "逐条核对时间码和证据，只有人工批准的候选才能进入后续制作。", input: "候选片段与证据引用", output: "已批准的片段候选", icon: ClipboardCheck },
-  render: { title: "组合编排", description: "组织片段、校验方案并在任务中心跟踪渲染与 QA。", input: "已批准片段与剪辑方案", output: "渲染文件与 QA 记录", icon: Layers },
-  export: { title: "交付导出", description: "满足 QA 与人工批准门禁后，完成成片导出与记录核对。", input: "通过 QA 且已批准的成片", output: "本地交付文件与导出记录", icon: Download },
+const STAGE_DETAILS: Record<StageKey, { title: string; description: string; input: string; output: string; gate: string; recovery: string; icon: typeof Film }> = {
+  assets: { title: "素材准备", description: "扫描项目目录、登记媒体文件并检查素材可用性。", input: "项目工作目录与媒体文件", output: "可追踪的本地素材记录", gate: "确认素材授权，并检查项目目录可访问。", recovery: "目录缺失或读取失败时，先修复目录权限，再回到素材页重新扫描。", icon: Film },
+  analysis: { title: "内容理解", description: "执行场景切分与语音转写；云端分析需单独预览并确认。", input: "已登记素材与本地证据", output: "场景、转写与候选线索", gate: "至少有可用素材；云端请求必须先检查发送范围和预计费用。", recovery: "本地识别失败时检查媒体/ASR 环境；云端失败时检查 Provider 与预算后重新预览。", icon: ScanSearch },
+  review: { title: "高光审核", description: "逐条核对时间码和证据，只有人工批准的候选才能进入后续制作。", input: "候选片段与证据引用", output: "已批准的片段候选", gate: "先生成候选；也可从剪辑片段页建立手工片段。", recovery: "证据不足或时间码不正确时退回识别/片段编辑，不要批准不确定候选。", icon: ClipboardCheck },
+  render: { title: "组合编排", description: "组织片段、校验方案并在任务中心跟踪渲染与 QA。", input: "已批准候选或有效手工片段", output: "渲染文件与 QA 记录", gate: "时间线至少包含可用片段，且组合校验通过。", recovery: "校验失败先修复片段顺序、时间码或配置；渲染失败到任务中心查看错误后重试。", icon: Layers },
+  export: { title: "交付导出", description: "满足 QA 与人工批准门禁后，完成成片导出与记录核对。", input: "通过 QA 且已批准的成片", output: "本地交付文件与导出记录", gate: "必须在导出页确认 QA 通过和人工批准；阶段统计本身不代表已获批准。", recovery: "QA 未通过时返回任务中心查看报告并修复；批准或校验缺失时不要绕过门禁。", icon: Download },
 };
 
 export function WorkflowPage() {
@@ -44,12 +45,14 @@ export function WorkflowPage() {
   }, [projectId]);
 
   const stages = overview ? productionStages(overview) : [];
+  const guideSteps = overview ? buildGuideSteps(overview) : [];
+  const guideByKey = new Map(guideSteps.map((step) => [step.key, step]));
   const projectName = overview?.name || "当前项目";
-  const routes = overview ? stages.map((stage) => ({
-    ...stage,
-    route: STAGE_PAGE_ROUTES[stage.key],
-    ...STAGE_DETAILS[stage.key],
-  })) : [];
+  const routes = overview ? stages.map((stage) => {
+    const guideKey = ({ assets: "assets", analysis: "local-analysis", review: "review", render: "render", export: "export" } as const)[stage.key];
+    const guide = guideByKey.get(guideKey);
+    return { ...stage, guide, route: STAGE_PAGE_ROUTES[stage.key], ...STAGE_DETAILS[stage.key] };
+  }) : [];
 
   return (
     <div className="mx-auto w-full max-w-[1440px] space-y-6">
@@ -70,6 +73,9 @@ export function WorkflowPage() {
         </div>
       ) : (
       <>
+      {overview && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold text-slate-200">项目共享上下文</div><div className="mt-1 text-xs text-slate-400">素材 {overview.asset_count} · 已识别 {overview.analyzed_count} · 待审核 {overview.pending_candidates} · 已批准 {overview.approved_candidates} · 已渲染 {overview.completed_renders} · 已导出 {overview.export_count}</div></div><div className="flex flex-wrap gap-2"><Chip tone={overview.root_status==="available"?"mint":"warning"}>{overview.root_status==="available"?"项目目录可用":"项目目录需检查"}</Chip><Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"授权已记录":"授权未记录"}</Chip></div></div>
+      </section>}
       <section className="grid gap-3 md:grid-cols-5">
         {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
           : routes.map((stage) => <div key={stage.key} className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
@@ -86,7 +92,8 @@ export function WorkflowPage() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold text-slate-100">{stage.title}</h3><Chip tone={stage.state === "done" ? "mint" : stage.state === "active" ? "primary" : "neutral"}>{stage.state === "done" ? "已有产出" : stage.state === "active" ? "建议下一步" : "待开始"}</Chip></div>
               <p className="mt-1 text-sm text-slate-300">{stage.description}</p>
-              <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2"><div className="rounded-lg bg-slate-950/45 px-3 py-2"><span className="text-slate-500">输入</span><div className="mt-1 text-slate-300">{stage.input}</div></div><div className="rounded-lg bg-slate-950/45 px-3 py-2"><span className="text-slate-500">产出</span><div className="mt-1 text-slate-300">{stage.output}</div></div></div>
+              {stage.guide && <p className="mt-2 text-xs text-slate-400">{stage.guide.description}</p>}
+              <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2"><div className="rounded-lg bg-slate-950/45 px-3 py-2"><span className="text-slate-500">输入</span><div className="mt-1 text-slate-300">{stage.input}</div></div><div className="rounded-lg bg-slate-950/45 px-3 py-2"><span className="text-slate-500">产出</span><div className="mt-1 text-slate-300">{stage.output}</div></div><div className="rounded-lg border border-sky-900/60 bg-sky-950/20 px-3 py-2"><span className="text-sky-300">进入条件 / 确认点</span><div className="mt-1 text-slate-300">{stage.gate}</div></div><div className="rounded-lg border border-amber-900/50 bg-amber-950/15 px-3 py-2"><span className="text-amber-300">异常恢复</span><div className="mt-1 text-slate-300">{stage.recovery}</div></div></div>
             </div>
             <Button variant={stage.state === "active" ? "primary" : "default"} size="sm" onClick={() => navigate(`/project/${projectId}/${stage.route}`)}>打开阶段</Button>
           </article>)}
