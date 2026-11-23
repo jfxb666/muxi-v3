@@ -780,7 +780,7 @@ async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promi
 }
 
 
-export function registerShortDramaWorkflowExecutors(): void {
+export function registerShortDramaWorkflowExecutors(): Array<() => void> {
   const registrations = [
     { workflowId:"short-drama.batch-edit",stageId:"inventory",permission:"asset.read" as const,risk:"read_only" as const,execute:executeInventory },
     { workflowId:"short-drama.batch-edit",stageId:"ocr",permission:"media.process" as const,risk:"media_write" as const,execute:executeSubtitleEvidence },
@@ -793,5 +793,5 @@ export function registerShortDramaWorkflowExecutors(): void {
     { workflowId:"short-drama.batch-edit",stageId:"jianying-export",permission:"draft.write" as const,risk:"local_write" as const,execute:executeJianyingExport },
     { workflowId:"short-drama.batch-edit",stageId:"human-review",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeDeliveryChecklist },
   ];
-  for (const registration of registrations) registerWorkflowExecutor(registration);
+  return registrations.map((registration) => registerWorkflowExecutor(registration));
 }
