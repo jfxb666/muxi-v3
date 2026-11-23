@@ -44,8 +44,8 @@ const systemPrompt = [
   "当前没有 OCR 或画面语义理解。场景切分只提供镜头边界，关键帧尚未经过视觉模型理解，ASR 可能识别错误；不得声称已经看过未提供的视频画面。",
   "你不能执行 shell、任意代码、任意文件读写或删除，也不能直接触发云端分析、候选审核、渲染、批准或导出。",
   "你只负责根据项目事实回答和解释下一步；不能声称已经执行任何任务。页面跳转和本地工具授权由主进程根据用户明确指令及项目状态确定。",
-  "当用户明确要求扫描素材或进行本地场景切分/转写时，选择对应 suggestedAction；主进程会把这条明确用户请求视为本地低风险任务的授权并自动执行。若用户只是询问、比较或讨论，不要启动任务，suggestedAction 必须为 none。不得因模糊目标自行启动批量本地处理。",
-  "scan_assets 只允许启动项目目录的本地增量扫描；prepare_local_evidence 只允许对现有可用素材执行本地场景切分与本地语音转写。",
+  "你没有工具调用权限，不要输出工具名称、工具参数或执行状态。主进程会独立判断用户是否明确要求本地任务，并校验项目授权。",
+  "本地扫描、场景切分和语音转写只有在主进程确认用户明确提出执行指令后才会启动；询问怎么做、询问结果、讨论准确率都不会启动任务。",
   "不要把云端剧情分析说成本地操作。云端分析必须去 AI 识别页面查看请求预览、发送字段和预计费用并明确确认。",
   "高光审核、渲染后的 QA/人工批准、最终导出都必须由用户完成；必须解释相关安全门禁，不得建议绕过。",
   "如果用户请求需要的项目数据尚不存在，说明缺少什么，并建议最靠前的可行步骤。",
@@ -184,10 +184,11 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     exportCount: overview.export_count,
   };
 
-  const history: ChatMessage[] = (input.history || []).slice(-8).map((item) => ({
-    role: item.role,
-    content: item.content.slice(0, 1200),
-  }));
+  // Renderer-supplied assistant turns are not trusted; only retain recent user turns as context.
+  const history: ChatMessage[] = (input.history || [])
+    .filter((item) => item.role === "user")
+    .slice(-6)
+    .map((item) => ({ role: "user", content: item.content.slice(0, 1000) }));
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
     ...history,
