@@ -396,6 +396,132 @@ async function executeValidateIterate(context: WorkflowExecutorContext): Promise
   return {artifacts:[artifact],validation:reportValidation};
 }
 
+async function executeDraftBuild(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const plan = await readArtifactText(context, "audio-snap", "snapped_plan");
+  const reportText = await readArtifactText(context, "validate-iterate", "validation_report");
+  const report = JSON.parse(reportText) as { variantCount: number; passedCount: number; failedCount: number; variants: Array<{ variantId: string; passed: boolean }> };
+  if (!report || report.failedCount !== 0 || report.passedCount !== report.variantCount || report.variantCount < 1) {
+    throw new Error("独立方案校验报告不存在、未通过或没有可交付方案，已阻止生成时间线包");
+  }
+  const { project, sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const inputs = inputArtifacts(context, ["audio-snap", "validate-iterate"]);
+  assertSourceFingerprint(inputs, fingerprint, context.stage.id);
+  const lines = plan.trim().split(/\r?\n/);
+  const header = lines.shift();
+  if (header !== "batch_id\tvariant_id\torder_index\tcandidate_id\tasset_id\tstart_ms\tend_ms\trole\tsnap_delta_ms\tsnap_applied") {
+    throw new Error("已校验时间线计划格式不匹配，无法生成交付包");
+  }
+  const byAsset = new Map(sources.map((source) => [source.asset.id, source]));
+  const groups = new Map<string, Array<{ orderIndex: number; candidateId: string; assetId: string; sourcePath: string; relativePath: string; startMs: number; endMs: number; durationMs: number; role: string; snapDeltaMs: number; snapApplied: boolean; evidenceStatus: string }>>();
+  const db = getDatabase();
+  let batchId = "";
+  for (const line of lines) {
+    assertNotAborted(context.signal);
+    const columns = line.split("\t");
+    if (columns.length !== 10) throw new Error("时间线计划包含无效字段数");
+    const [rowBatchId, variantId, orderText, candidateId, assetId, startText, endText, role, deltaText, appliedText] = columns;
+    const source = byAsset.get(assetId);
+    if (!source) throw new Error("时间线引用了当前项目中不可用的素材：" + assetId);
+    const startMs = Number(startText), endMs = Number(endText), orderIndex = Number(orderText), snapDeltaMs = Number(deltaText);
+    if (!Number.isSafeInteger(orderIndex) || orderIndex < 0 || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs || startMs < 0 || (source.asset.duration_ms !== null && endMs > source.asset.duration_ms)) {
+      throw new Error("时间线包含无效或越界的片段时间码");
+    }
+    const candidate = db.prepare("SELECT review_status,evidence_status,asset_id FROM candidates WHERE id=? AND project_id=?").get(candidateId, context.run.projectId) as { review_status: string; evidence_status: string; asset_id: string } | undefined;
+    if (!candidate || candidate.asset_id !== assetId || candidate.review_status !== "approved" || !isAutoRenderEligible(candidate.evidence_status)) {
+      throw new Error("候选审核状态或证据状态已变化，已阻止生成交付包：" + candidateId);
+    }
+    const variant = db.prepare("SELECT v.id,v.title,v.strategy_type,v.hook,v.synopsis,b.id AS batch_id FROM variants v JOIN batches b ON b.id=v.batch_id WHERE v.id=? AND b.project_id=?").get(variantId, context.run.projectId) as { id: string; title: string; strategy_type: string; hook: string; synopsis: string; batch_id: string } | undefined;
+    if (!variant || variant.batch_id !== rowBatchId) throw new Error("方案与批次的项目关联无效：" + variantId);
+    if (batchId && batchId !== rowBatchId) throw new Error("单次交付包包含多个批次，已停止自动合并");
+    batchId = rowBatchId;
+    const group = groups.get(variantId) || [];
+    group.push({
+      orderIndex, candidateId, assetId, sourcePath: source.asset.source_path, relativePath: source.relativePath,
+      startMs, endMs, durationMs: endMs - startMs, role,
+      snapDeltaMs: Number.isFinite(snapDeltaMs) ? snapDeltaMs : 0, snapApplied: appliedText === "true",
+      evidenceStatus: candidate.evidence_status,
+    });
+    groups.set(variantId, group);
+  }
+  if (groups.size !== report.variantCount) throw new Error("交付包方案数量与独立校验报告不一致");
+  const variants = Array.from(groups.entries()).map(([variantId, segments]) => {
+    const row = db.prepare("SELECT title,strategy_type,hook,synopsis FROM variants WHERE id=?").get(variantId) as { title: string; strategy_type: string; hook: string; synopsis: string } | undefined;
+    if (!row) throw new Error("方案在生成交付包时已被删除：" + variantId);
+    segments.sort((a, b) => a.orderIndex - b.orderIndex);
+    return {
+      id: variantId, title: row.title, strategy: row.strategy_type, hook: row.hook, synopsis: row.synopsis,
+      totalDurationMs: segments.reduce((sum, segment) => sum + segment.durationMs, 0),
+      segments,
+    };
+  });
+  const manifest = {
+    schemaVersion: 1,
+    format: "muxi.timeline-manifest",
+    producerVersion: PRODUCER_VERSION,
+    project: { id: project.id, name: project.name },
+    workflow: { runId: context.run.id, workflowId: context.run.workflowId, version: context.run.workflowVersion },
+    sourceFingerprint: fingerprint,
+    batchId,
+    generatedAt: new Date().toISOString(),
+    editorCompatibility: {
+      nativeJianyingProject: false,
+      note: "这是 MUXI 标准化多时间线交付包，不是剪映原生草稿文件；可供后续版本适配器或人工导入流程使用。",
+    },
+    variants,
+  };
+  const artifact = await persistJson(context, "draft_manifest", manifest, "application/json", fingerprint, inputs);
+  return {
+    artifacts: [artifact],
+    validation: validation("short-drama.timeline-manifest", "已生成标准化 MUXI 多时间线交付包（非剪映原生草稿）", [
+      { id: "validated-source", passed: report.failedCount === 0, message: "来源于已通过独立校验的时间线计划" },
+      { id: "project-assets", passed: variants.every((variant) => variant.segments.every((segment) => byAsset.has(segment.assetId))), message: "所有片段均关联当前项目可用素材" },
+      { id: "timeline-content", passed: variants.length > 0 && variants.every((variant) => variant.segments.length > 0), message: "交付包包含有效方案和时间线片段" },
+    ]),
+  };
+}
+
+async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const manifestText = await readArtifactText(context, "draft-build", "draft_manifest");
+  const manifest = JSON.parse(manifestText) as { format: string; variants: Array<{ id: string; title: string; totalDurationMs: number; segments: Array<{ assetId: string; relativePath: string; startMs: number; endMs: number }> }> };
+  if (manifest.format !== "muxi.timeline-manifest" || !Array.isArray(manifest.variants) || manifest.variants.length === 0) {
+    throw new Error("多时间线交付包格式无效，无法生成验收清单");
+  }
+  const { fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const inputs = inputArtifacts(context, ["draft-build"]);
+  assertSourceFingerprint(inputs, fingerprint, context.stage.id);
+  const checklist = {
+    schemaVersion: 1,
+    status: "awaiting_human_review",
+    workflowRunId: context.run.id,
+    generatedAt: new Date().toISOString(),
+    summary: {
+      variantCount: manifest.variants.length,
+      segmentCount: manifest.variants.reduce((sum, variant) => sum + variant.segments.length, 0),
+      totalTimelineDurationMs: manifest.variants.reduce((sum, variant) => sum + variant.totalDurationMs, 0),
+    },
+    variants: manifest.variants.map((variant) => ({
+      id: variant.id, title: variant.title, totalDurationMs: variant.totalDurationMs,
+      sources: variant.segments.map((segment) => ({ assetId: segment.assetId, relativePath: segment.relativePath, startMs: segment.startMs, endMs: segment.endMs })),
+    })),
+    manualChecks: [
+      { id: "story-continuity", label: "核对剧情起承转合与上下文完整性", required: true },
+      { id: "source-accuracy", label: "抽查素材来源、分集和时间码是否正确", required: true },
+      { id: "audio-cuts", label: "试听音频落点，确认无截断、爆音或突兀静音", required: true },
+      { id: "subtitle-alignment", label: "核对字幕/对白时间与画面是否同步", required: true },
+      { id: "editor-import", label: "在目标剪辑软件中人工导入并确认轨道结构", required: true },
+    ],
+    note: "清单生成不代表人工验收已完成，也不代表已生成原生剪映草稿、渲染视频或导出成片。",
+  };
+  const artifact = await persistJson(context, "delivery_report", checklist, "application/json", fingerprint, inputs);
+  return {
+    artifacts: [artifact],
+    validation: validation("short-drama.delivery-checklist", "待人工执行的交付验收清单已生成", [
+      { id: "manifest-linked", passed: manifest.variants.length > 0, message: "验收清单已关联标准化多时间线交付包" },
+      { id: "human-review-pending", passed: checklist.manualChecks.length === 5, message: "已列出五项人工验收内容；状态仍为待人工验收" },
+    ]),
+  };
+}
+
 export function registerShortDramaWorkflowExecutors(): void {
   const registrations = [
     { workflowId:"short-drama.batch-edit",stageId:"inventory",permission:"asset.read" as const,risk:"read_only" as const,execute:executeInventory },
@@ -405,6 +531,8 @@ export function registerShortDramaWorkflowExecutors(): void {
     { workflowId:"short-drama.batch-edit",stageId:"duration-solver",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeDurationSolver },
     { workflowId:"short-drama.batch-edit",stageId:"audio-snap",permission:"media.process" as const,risk:"media_write" as const,execute:executeAudioSnap },
     { workflowId:"short-drama.batch-edit",stageId:"validate-iterate",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeValidateIterate },
+    { workflowId:"short-drama.batch-edit",stageId:"draft-build",permission:"draft.write" as const,risk:"local_write" as const,execute:executeDraftBuild },
+    { workflowId:"short-drama.batch-edit",stageId:"human-review",permission:"project.read" as const,risk:"read_only" as const,execute:executeDeliveryChecklist },
   ];
   for (const registration of registrations) registerWorkflowExecutor(registration);
 }
