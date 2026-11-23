@@ -164,6 +164,17 @@ function resolveCapcutPackageRoot(): string {
   return path.join(root, "node_modules", "capcut-cli");
 }
 
+function resolveJianyingDraftsDir(): string {
+  if (process.platform === "win32") {
+    const local = process.env.LOCALAPPDATA ?? path.join(process.env.USERPROFILE ?? os.homedir(), "AppData", "Local");
+    return path.join(local, "JianyingPro", "User Data", "Projects", "com.lveditor.draft");
+  }
+  if (process.platform === "darwin") {
+    return path.join(os.homedir(), "Movies", "JianyingPro", "User Data", "Projects", "com.lveditor.draft");
+  }
+  throw new Error("MUXI 原生剪映草稿目前仅支持 Windows/macOS 桌面剪映；不会写入 CapCut 或未知草稿库");
+}
+
 function parseJson<T>(stdout: string, command: string): T {
   try {
     return JSON.parse(stdout.trim()) as T;
@@ -338,10 +349,11 @@ export async function createNativeJianyingDrafts(input: {
   if (packageJson.license !== "MIT") throw new Error("剪映草稿适配器许可证与锁定版本不匹配");
 
   const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), "muxi-capcut-"));
+  const jianyingDraftsDir = resolveJianyingDraftsDir();
   const results: NativeJianyingDraftResult[] = [];
   try {
     // Check for the user's existing managed draft store before writing any projects.
-    const projectsRun = await runCapcutCli(cliPath, ["projects"], input.signal);
+    const projectsRun = await runCapcutCli(cliPath, ["projects", "--drafts", jianyingDraftsDir], input.signal);
     if (projectsRun.status !== 0) throw new Error(`无法定位剪映草稿库：${projectsRun.stderr.slice(-1000)}`);
     parseJson<CliProjectsResult>(projectsRun.stdout, "projects");
 
@@ -379,7 +391,7 @@ export async function createNativeJianyingDrafts(input: {
       });
       const specFingerprint = computeWorkflowFingerprint(spec);
       const existingProjects = parseJson<CliProjectsResult>(
-        (await runCapcutCli(cliPath, ["projects", draftName], input.signal)).stdout,
+        (await runCapcutCli(cliPath, ["projects", draftName, "--drafts", jianyingDraftsDir], input.signal)).stdout,
         "projects",
       );
       const matchingProjects = (existingProjects.projects || []).filter((project) => project.folder === draftName);
@@ -401,7 +413,7 @@ export async function createNativeJianyingDrafts(input: {
       } else {
         const specPath = path.join(stagingDir, `variant-${index + 1}.json`);
         await fs.writeFile(specPath, JSON.stringify(spec, null, 2), "utf8");
-        const compile = await runCapcutCli(cliPath, ["compile", specPath], input.signal);
+        const compile = await runCapcutCli(cliPath, ["compile", specPath, "--drafts", jianyingDraftsDir, "--template", "bundled", "--jianying"], input.signal);
         if (compile.status !== 0) {
           throw new Error(`剪映草稿生成失败（退出码 ${String(compile.status)}）：${compile.stderr.slice(-1500)}`);
         }
