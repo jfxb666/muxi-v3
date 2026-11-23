@@ -90,7 +90,14 @@ export function claimNextWorkflowStage(input:{runId:string;approved?:boolean;exp
   });
   if(!row)return {claimed:null,blocked:null};
   const stage=definition.stages.find(s=>s.id===row.stage_id)!;
-  if(stage.risk!=="read_only"&&(!stage.requiresApproval||input.approved!==true)){
+  if(row.attempt>stage.retryLimit){
+   const message=`阶段已达到最大执行尝试次数（${stage.retryLimit+1}），必须先检查失败原因并失效该阶段后再重新执行`;
+   db.prepare("UPDATE workflow_stages SET status='blocked',error=? WHERE run_id=? AND stage_id=? AND status IN ('pending','ready')").run(message,input.runId,row.stage_id);
+   db.prepare("UPDATE workflow_runs SET status='paused',updated_at=? WHERE id=?").run(new Date().toISOString(),input.runId);
+   appendEvent(input.runId,"stage.retry_limit_reached",row.stage_id,message,{attempt:row.attempt,retryLimit:stage.retryLimit});
+   return {claimed:null,blocked:message};
+  }
+  if((stage.risk!=="read_only"||stage.requiresApproval)&&input.approved!==true){
    db.prepare("UPDATE workflow_stages SET status='blocked',error=? WHERE run_id=? AND stage_id=? AND status IN ('pending','ready')").run("该阶段需要用户明确批准后才能执行",input.runId,row.stage_id);
    db.prepare("UPDATE workflow_runs SET status='paused',updated_at=? WHERE id=?").run(new Date().toISOString(),input.runId);
    appendEvent(input.runId,"stage.blocked",row.stage_id,"高风险阶段等待用户批准",{risk:stage.risk,permission:stage.permission});
