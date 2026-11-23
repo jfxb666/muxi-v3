@@ -107,3 +107,10 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - Assets and Analysis now discard out-of-order async load responses and invalidate pending loads on project-route change/unmount, preventing a slower response from the previous project from overwriting the active project's view.
 - Analysis continues to validate every handed-off asset ID against the current project's available asset list before selecting it.
 - Source-level change only; typecheck, unit tests, build, Electron runtime, and browser QA remain pending.
+
+## Increment 7 — Direction 3 visual-system reconciliation
+
+- Added a final cascade-level reconciliation for legacy violet/glass overrides that were still winning over the initial cool-blue tokens.
+- Re-aligned the application background, sidebar, top bar, cards/panels, buttons, inputs, project cards, workflow timeline, assistant surfaces, selection controls, and focus rings to the approved cool-blue workspace palette.
+- Kept semantic success, warning, and error colors separate from the primary workspace accent.
+- This is a stylesheet source pass, not screenshot-based visual acceptance. Contrast, desktop/mobile layout, keyboard/touch behavior, and Electron rendering still require local verification.
