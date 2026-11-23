@@ -400,13 +400,17 @@ export function AgentPage() {
     const statusText = agentRun.status === "completed" ? "已完成"
       : agentRun.status === "completed_with_errors" ? "部分完成，存在失败项"
       : agentRun.status === "cancelled" ? "已停止" : "执行失败";
+    const nextRoute: AgentRoute = agentRun.tool === "scan_project" ? "assets" : "analysis";
+    const nextLabel = ROUTE_LABELS[nextRoute];
     const detail = toolLabel + statusText + "。" +
       (resultSummary ? "真实执行结果：" + resultSummary + "。" : "") +
       (agentRun.error ? "错误信息：" + agentRun.error + "。" : "") +
-      "可以在任务中心查看任务记录与事件，再决定下一步。";
+      (agentRun.status === "completed" || agentRun.status === "completed_with_errors"
+        ? "建议下一步打开" + nextLabel + "检查本次产出。"
+        : "请先检查错误原因，再决定是否重新执行。");
     addAssistantMessage(detail, {
-      reply: detail, nextRoute: "tasks", suggestedAction: "none",
-      actionReason: "打开当前项目任务中心查看本次执行记录。",
+      reply: detail, nextRoute, suggestedAction: "none",
+      actionReason: "根据本次任务类型打开" + nextLabel + "，继续处理当前项目。",
       providerReady: true, run: agentRun
     });
     if (agentRun.status === "completed" || agentRun.status === "completed_with_errors") {
@@ -844,7 +848,9 @@ export function AgentPage() {
                         <div className="text-[11px] font-semibold">{run.title} · {run.status}</div>
                         <Button size="sm" variant="ghost" onClick={()=>navigate("/project/"+projectId+"/workflow?workflowRunId="+encodeURIComponent(run.id))}>打开完整工作流</Button>
                       </div>
-                      {run.stages.map(stage=>(
+                      {run.stages.map(stage=>{
+                        const stageEvents = workflowEvents.filter(event=>event.stageId===stage.id);
+                        return (
                         <div key={stage.id} className="mui-card-flat p-3 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="min-w-0">
@@ -865,8 +871,13 @@ export function AgentPage() {
                               <div>URI：{artifact.uri}</div>{artifact.sha256&&<div>SHA-256：{artifact.sha256}</div>}
                             </div>
                           </details>)}
+                          <div className="border-t pt-2 space-y-1" style={{borderColor:"var(--color-border)"}}>
+                            <div className="text-[10px] font-medium">本阶段任务事件 · {stageEvents.length} 条</div>
+                            {stageEvents.slice(-3).map(event=><div key={event.sequence} className="text-[10px]" style={{color:"var(--color-text-dim)"}}>#{event.sequence} · {event.message}</div>)}
+                            {stageEvents.length===0&&<div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>暂无阶段级事件。</div>}
+                          </div>
                         </div>
-                      ))}
+                      );})}
                       <div className="border-t pt-2 space-y-1" style={{borderColor:"var(--color-border)"}}>
                         <div className="text-[10px] font-semibold">阶段事件 · {workflowEvents.length} 条</div>
                         <div className="max-h-40 overflow-y-auto space-y-1">
