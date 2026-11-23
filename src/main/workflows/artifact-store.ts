@@ -24,13 +24,13 @@ function assertCacheKey(input:ArtifactCacheKey):void {
  if(!input.producerVersion||input.producerVersion.length>120)throw new Error("producerVersion 缺失或过长");
 }
 function artifactRoot():string{return path.join(app.getPath("userData"),"artifacts","workflows");}
-function artifactUri(input:ArtifactIdentity,sha256:string):string{return `muxi-artifact://${input.runId}/${input.stageId}/${input.key}/${sha256}`;}
-function parseArtifactUri(uri:string):{identity:ArtifactIdentity;sha256:string}|null {
- const match=/^muxi-artifact:\/\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,99})\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,99})\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,99})\/([a-f0-9]{64})$/.exec(uri);
- return match?{identity:{runId:match[1],stageId:match[2],key:match[3]},sha256:match[4]}:null;
+function artifactUri(_input:ArtifactIdentity,sha256:string):string{return `muxi-artifact://sha256/${sha256}`;}
+function parseArtifactUri(uri:string):{sha256:string}|null {
+ const match=/^muxi-artifact:\/\/sha256\/([a-f0-9]{64})$/.exec(uri);
+ return match?{sha256:match[1]}:null;
 }
-function artifactPath(root:string,input:ArtifactIdentity,sha256:string):string {
- return path.join(root,input.runId,input.stageId,`${input.key}-${sha256}.artifact`);
+function artifactPath(root:string,sha256:string):string {
+ return path.join(root,"objects",sha256.slice(0,2),`${sha256}.artifact`);
 }
 async function hashFile(filePath:string):Promise<{sha256:string;sizeBytes:number}> {
  const hash=createHash("sha256");let sizeBytes=0;
@@ -76,9 +76,9 @@ export async function cleanupWorkflowArtifactTemps():Promise<number>{
 }
 async function commitTempFile(input:ArtifactCacheKey & {mediaType:string;tempPath:string;root:string;metadata?:Record<string,unknown>}):Promise<WorkflowArtifactInput>{
  const {sha256,sizeBytes}=await hashFile(input.tempPath);
- const dir=path.join(input.root,input.runId,input.stageId);
+ const dir=path.join(input.root,"objects",sha256.slice(0,2));
  await fs.mkdir(dir,{recursive:true});
- const finalPath=artifactPath(input.root,input,sha256);
+ const finalPath=artifactPath(input.root,sha256);
  try { await fs.rename(input.tempPath,finalPath); }
  catch(error) {
   const code=(error as NodeJS.ErrnoException).code;
@@ -126,25 +126,35 @@ export async function verifyWorkflowArtifactReference(input:ArtifactIdentity & {
  assertIdentity(input);
  if(!SHA256.test(input.sha256))return false;
  const parsed=parseArtifactUri(input.uri);
- if(!parsed||parsed.sha256!==input.sha256||parsed.identity.runId!==input.runId||parsed.identity.stageId!==input.stageId||parsed.identity.key!==input.key)return false;
- const filePath=artifactPath(artifactRoot(),input,input.sha256);
+ if(!parsed||parsed.sha256!==input.sha256)return false;
+ const filePath=artifactPath(artifactRoot(),input.sha256);
  try {const result=await hashFile(filePath);return result.sha256===input.sha256&&(input.sizeBytes===undefined||result.sizeBytes===input.sizeBytes);}catch{return false;}
 }
 export async function findReusableWorkflowArtifact(input:ArtifactCacheKey & {mediaType?:string}):Promise<WorkflowArtifactInput|null>{
  assertCacheKey(input);
- const row=getDatabase().prepare(`SELECT * FROM workflow_artifacts
-  WHERE run_id=? AND stage_id=? AND artifact_key=? AND source_fingerprint=? AND stage_config_hash=? AND producer_version=?`)
+ const row=getDatabase().prepare(`SELECT a.* FROM workflow_artifacts a
+  JOIN workflow_runs owner_run ON owner_run.id=a.run_id
+  JOIN workflow_runs current_run ON current_run.id=?
+  WHERE owner_run.project_id=current_run.project_id AND owner_run.workflow_id=current_run.workflow_id
+   AND a.stage_id=? AND a.artifact_key=? AND a.source_fingerprint=? AND a.stage_config_hash=? AND a.producer_version=?
+  ORDER BY a.created_at DESC LIMIT 1`)
   .get(input.runId,input.stageId,input.key,input.sourceFingerprint,input.stageConfigHash,input.producerVersion) as ArtifactRow|undefined;
  if(!row||!row.sha256||!row.uri|| (input.mediaType&&row.media_type!==input.mediaType))return null;
  const valid=await verifyWorkflowArtifactReference({runId:input.runId,stageId:input.stageId,key:input.key,uri:row.uri,sha256:row.sha256,sizeBytes:row.size_bytes??undefined});
  if(!valid)return null;
  const now=new Date().toISOString();
- getDatabase().prepare("UPDATE workflow_artifacts SET verified_at=? WHERE id=?").run(now,row.id);
+ const currentRow=getDatabase().prepare("SELECT id FROM workflow_artifacts WHERE run_id=? AND stage_id=? AND artifact_key=?").get(input.runId,input.stageId,input.key) as {id:string}|undefined;
+ if(!currentRow||row.run_id!==input.runId){
+  const metadata={...JSON.parse(row.metadata_json||"{}"),reusedFromRunId:row.run_id,reusedAt:now};
+  getDatabase().prepare(`INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type,sha256,source_fingerprint,metadata_json,stage_config_hash,producer_version,size_bytes,verified_at)
+   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,stage_id,artifact_key) DO UPDATE SET uri=excluded.uri,media_type=excluded.media_type,sha256=excluded.sha256,source_fingerprint=excluded.source_fingerprint,metadata_json=excluded.metadata_json,stage_config_hash=excluded.stage_config_hash,producer_version=excluded.producer_version,size_bytes=excluded.size_bytes,verified_at=excluded.verified_at`)
+   .run(randomUUID(),input.runId,input.stageId,input.key,row.uri,row.media_type,row.sha256,row.source_fingerprint,JSON.stringify(metadata),row.stage_config_hash,row.producer_version,row.size_bytes,now);
+ }else getDatabase().prepare("UPDATE workflow_artifacts SET verified_at=? WHERE id=?").run(now,row.id);
  let metadata:Record<string,unknown>={};try{metadata=JSON.parse(row.metadata_json) as Record<string,unknown>;}catch{/* keep empty metadata */}
  return {key:row.artifact_key,uri:row.uri,mediaType:row.media_type,sha256:row.sha256,sourceFingerprint:row.source_fingerprint??undefined,producerStageId:row.stage_id,stageConfigHash:row.stage_config_hash??undefined,producerVersion:row.producer_version??undefined,sizeBytes:row.size_bytes??undefined,metadata};
 }
 export async function getWorkflowArtifactFilePath(input:ArtifactIdentity & {uri:string;sha256:string}):Promise<string>{
  const valid=await verifyWorkflowArtifactReference(input);
  if(!valid)throw new Error("产物不存在或 SHA-256 校验失败");
- return artifactPath(artifactRoot(),input,input.sha256);
+ return artifactPath(artifactRoot(),input.sha256);
 }
