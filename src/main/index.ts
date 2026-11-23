@@ -8,6 +8,7 @@ import { recoverInterruptedJobs } from "./services/recovery-service";
 import { recoverInterruptedScans } from "./services/scan-service";
 import { recoverInterruptedAnalysisRuns } from "./ai/analysis-service";
 import { recoverInterruptedWorkflowRuns } from "./workflows/workflow-service";
+import { cleanupWorkflowArtifactTemps } from "./workflows/artifact-store";
 import { recoverInterruptedAgentRuns } from "./ai/agent-run-store";
 import { log } from "./services/logger";
 import { scheduleAutoUpdateCheck } from "./services/update-service";
@@ -69,8 +70,10 @@ process.on("unhandledRejection", (reason) => {
   log.error(`未处理的 Promise 拒绝: ${reason instanceof Error ? reason.message : String(reason)}`);
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   getDatabase();
+  const orphanedArtifactTemps = await cleanupWorkflowArtifactTemps();
+  if (orphanedArtifactTemps > 0) log.info(`工作流产物临时文件清理: ${orphanedArtifactTemps} 个`);
   registerMediaProtocol();
   registerIpcHandlers();
   const recovery = recoverInterruptedJobs();
