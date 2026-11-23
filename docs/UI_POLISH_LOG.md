@@ -32,3 +32,13 @@ Not completed in this environment. No local browser/Playwright runtime is availa
 ### Next implementation baseline
 
 Use Direction 3 as the production UI baseline. Reorganize the existing React routes and shell around Home / Workflow / AI Agent; preserve the existing domain services, preload APIs, IPC, SQLite, and workflow kernel. Implement in small reviewed increments and do not replace production UI with the standalone HTML prototype.
+
+
+## Production implementation · increment 1 · 2026-11-23
+
+- Replaced the root redirect with a real Home launchpad backed by the existing project list and overview IPC APIs.
+- Added a project-scoped five-stage Workflow overview. It reuses the canonical `productionStages` / `STAGE_PAGE_ROUTES` helpers rather than introducing parallel status logic.
+- Reorganized the sidebar into Home / Workflow / AI Agent; the five production pages are now grouped beneath Workflow while legacy project, task, report, settings, and help routes remain available.
+- The Home page makes no automatic task calls and labels its metrics as local project data. The Workflow page explicitly states that stage status is derived from summary fields and is not a claim that a task is currently running.
+- This is a source-level implementation pass, not a visual QA pass. No local typecheck/build/tests, Electron run, Playwright screenshots, browser-console review, Huashu lint, or polish script execution is claimed. These remain required before acceptance.
+- Next: refine the visual system against Direction 3, then redesign the five stage pages as a coherent guided flow, followed by the dedicated Agent workspace and shared project context.
