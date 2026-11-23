@@ -1,138 +1,140 @@
-# 交给本地 Agent 的执行提示词：MUXI Agent × Workflow 联调与补齐
+# 本地 Agent 执行任务：MUXI Agent × Workflow 联调、验证与 Render Job 关联
 
-你现在负责仓库 `jfxb666/muxi-v3` 的下一阶段工程工作。目标不是重做产品，而是在现有代码基础上完成 MUXI Agent 工作台与 Workflow Kernel 的可靠联调、验证，并补齐 Workflow Stage 与 Render Job 的显式关联。
+> **现在就开始执行本任务，不要只给建议或停留在分析报告。**  
+> 目标是在现有实现上完成代码检查、修复、测试，并优先补齐 Workflow Stage 与真实 Render Job 的可追溯关联。
 
-## 开始前必须遵守
+## 必须先读的项目交接文档
+
+- [MUXI Agent × Workflow 工作台升级交接文档](../MUXI_AGENT_WORKFLOW_HANDOFF_2026-11-23.md)
+- [PR #3：当前功能分支](https://github.com/jfxb666/muxi-v3/pull/3)
+
+交接文档说明已提交功能、涉及文件、当前架构边界和待验收风险。不要重复实现已存在的功能；先核对代码，再补缺口。
+
+## 当前仓库与分支约束
 
 - 仓库：`jfxb666/muxi-v3`
 - 工作分支：`feat/agent-workbench-v0.3`
-- PR：[#3](https://github.com/jfxb666/muxi-v3/pull/3)，必须保持 Open + Draft。
-- 已有交接文档：`docs/MUXI_AGENT_WORKFLOW_HANDOFF_2026-11-23.md`。先完整阅读。
-- 当前代码基线至少包含 commit `8df527b6d62123fc1f94a972c520f00c6823b462`；先检查远端/本地分支是否已前进，不要 reset 到旧 SHA。
-- 不得合并 PR、不得改 base branch、不得发布 release。
-- 不得重做已有 Agent/Workflow UI。保留现有设计，只做必要增量修改。
-- 不得覆盖、清理或 stash 用户已有未提交工作，除非先明确说明并获得许可。
-- 不要把推测当成事实；所有结论必须指向代码、测试或运行证据。
+- 已知代码基线：`8df527b6d62123fc1f94a972c520f00c6823b462`；远端可能已有后续文档提交，先 fetch 并检查最新 HEAD。
+- PR #3 必须保持 **Open + Draft**。严禁合并、发布或改动 base branch。
+- 不要 reset、clean、覆盖或 stash 用户已有未提交改动。发现工作区改动先保护并报告。
+- 保留现有 Agent/Workflow UI，不做视觉重设计。
+- 所有测试结果必须来自实际执行；没有运行就明确写“未运行”。
 
-## 核心目标
+---
 
-1. Agent 页面展示当前项目真实 workflow runs、阶段状态、事件、验证结果和产物。
-2. 每个 workflow stage 可追踪其阶段任务、events、artifacts；进一步建立与真实 Render Job/Task Center 任务的显式、可靠关联。
-3. Agent 和 Workflow 页面均可恢复失败任务；恢复操作幂等、可审计，不绕过人工审批。
-4. 多项目切换、并发运行、异步响应和轮询过程中，绝不串用其他项目的 runs、events、结果或 artifacts。
-5. Workflow/Agent 执行终态准确回传 Agent 对话，并提供与当前项目及结果类型匹配的下一步操作入口。
+## 现在要做什么：按顺序执行
 
-## 阶段 A：环境与代码盘点（先做，不要急着改代码）
+### 第 1 步：确认工作区和当前实现
 
-1. 检查 `git status`、当前 branch、HEAD、remote tracking 和 PR head。
-2. 若工作区有改动，先逐项识别归属并保护；不得丢弃。
-3. 阅读：
-   - `docs/MUXI_AGENT_WORKFLOW_HANDOFF_2026-11-23.md`
+执行并记录：
+
+1. `git status --short`、`git branch --show-current`、`git rev-parse HEAD`。
+2. `git fetch` 后检查本地分支与远端分支差异；不要强制重置。
+3. 确认 PR #3 head 仍是当前功能分支。
+4. 阅读上方交接文档，并检查：
    - `src/renderer/src/pages/AgentPage.tsx`
    - `src/renderer/src/pages/WorkflowPage.tsx`
-   - workflow service、dispatcher、数据库 migrations、IPC handlers、preload/global types
-   - render job 创建、持久化、查询、Task Center UI 相关实现
-4. 梳理真实数据流：Agent run → workflow run → workflow stage → executor → artifact → render job（如存在）→ Agent completion message。
-5. 输出一份简短盘点：已存在的实体、字段、IPC、调用方、缺口。特别指出哪些关联是数据库约束、哪些只是 UI 展示。
+   - workflow service、dispatcher、DB migrations、IPC、preload/global types
+   - Render Job 的 schema、创建入口、查询接口、Task Center 页面
+5. 输出简短现状清单：哪些功能已存在、哪些只有 UI 展示、哪些有数据库持久化和约束。
 
-## 阶段 B：静态检查与测试基线
+**不要在完成这一步前改代码。**
 
-先从 package scripts 确认项目实际命令，不要猜脚本名。执行并记录：
-- TypeScript/typecheck
-- 与 Agent、Workflow、project switching、artifact、render job 相关的定向 Vitest
-- 全量 Vitest
-- production build
+### 第 2 步：先跑基线检查，找出真实问题
 
-每条命令记录：实际命令、退出码、通过/失败数量、关键错误。若某项因环境/依赖无法运行，说明原因和下一步，不得写成通过。
+从 `package.json` 和项目配置确认实际脚本，不要猜命令。依次执行：
 
-优先修复本次变更引入的类型错误、竞态、重复副作用和测试失败。新增回归测试，不要通过删除或跳过测试来制造绿色结果。
+1. TypeScript/typecheck。
+2. Agent、Workflow、项目切换、artifact、Render Job 相关定向测试。
+3. 全量 Vitest。
+4. Production build。
 
-## 阶段 C：重点审查 Agent 与 Workflow 的联动
+记录每条命令、退出码、通过/失败数量和关键错误。先修复本分支当前代码存在的类型问题、回归问题、异步竞态和重复副作用；增加测试，不得删除或跳过测试来伪造通过。
 
-检查并验证：
+### 第 3 步：优先补齐 Stage 与 Render Job 的真实关系（本轮核心开发任务）
 
-### AgentPage
-- workflow list 查询必须严格限定当前 projectId。
-- 轮询、events 查询、dispatch、retry 和终态回传均需防 stale response。
-- 项目切换时清空所有项目级临时状态。
-- React effect 重跑、组件重挂载或轮询不能重复追加 completion message。
-- 失败/取消/部分成功/成功的状态与文案准确。
-- `scan_project` 的下一步应进入当前项目 Assets；`prepare_local_evidence` 的下一步应进入当前项目 Analysis。检查路由是否保留 project context。
-- Agent tool retry 应生成新 run 并保留旧 run 历史。
+当前交接文档明确指出：workflow stage 已有持久化的 `runId + stageId`、stage events 和 artifacts，但它与 Task Center 的 `render_jobs` 尚未建立可靠的显式关系。**这就是本轮优先要完成的结构性缺口。**
 
-### WorkflowPage / workflow APIs
-- stage events/artifacts 必须通过真实 stageId/runId 归属，不得按时间或名称猜测。
-- retry/dispatch 应服从状态机、依赖关系、幂等策略和审批要求。
-- blocked approval 不得被普通 dispatch 自动批准。
-- 处理 run 不存在、项目不匹配、events API 失败、stage 已变化、重复点击和并发请求。
+先追踪真实的 Render Job 创建链路，然后设计并实现最小、可靠的关联方案：
 
-## 阶段 D：建立 Workflow Stage ↔ Render Job 的真实关联（重点交付）
+1. 使用结构化字段或关系表，至少能表达 `projectId`、`workflowRunId`、`workflowStageId`、`renderJobId`。
+2. 加入适当外键/索引/唯一性约束，保证关联不能跨项目。
+3. 在真正创建 Render Job 的服务入口写入关联；保证事务一致性，或使用可审计、幂等的 outbox/补偿机制。
+4. 明确失败、重试、取消、重复提交、stage invalidation、job 删除时关联如何保留或更新。
+5. Workflow stage 详情可查询真实 Render Job 状态和详情；Task Center 的 Render Job 详情可反查 workflow run/stage。
+6. 历史 Render Job 没有来源关系时明确显示“历史任务/无关联”，绝不通过名称、时间戳或最近任务猜测。
+7. 查询必须校验当前 `projectId`。
+8. 增加 migration 和测试：新建关联、双向查询、项目隔离、幂等、失败补偿、重试、历史数据兼容。
+9. 先写简短设计说明，再实施。若当前架构不支持安全的事务关联，采用 outbox/补偿并说明一致性边界；不要只在前端拼一个假 ID。
 
-先确认当前代码是否已经存在等价可靠机制。若不存在，提出最小、可迁移的设计并实施。
+### 第 4 步：验证并修复 Agent ↔ Workflow 联动
 
-要求：
+- Agent 页面只展示当前项目 workflow runs。
+- events、轮询、dispatch、retry 和 completion 回传都防止 stale response。
+- 项目切换清理项目级状态；旧项目迟到响应不能覆盖新项目。
+- Agent 终态消息每个 run 只写入一次，不能因 effect 重跑、轮询或组件重挂载重复追加。
+- Agent 工具失败重跑创建新 Agent run，旧历史保留。
+- Workflow stage retry 遵循状态机和依赖关系，attempt/events/artifacts 记录准确。
+- queued/paused run 可恢复调度。
+- blocked approval 必须由人工明确批准，普通 dispatch 不能绕过审批。
+- `scan_project` 完成后进入当前项目 Assets；`prepare_local_evidence` 完成后进入当前项目 Analysis；路由必须保留正确项目上下文。
+- 成功、部分成功、失败、取消的回传内容应准确，并包含有效下一步入口。
 
-1. 使用明确的结构化字段或关系表，不使用自由文本、标题匹配、时间戳猜测或“最近任务”推断。
-2. 关系至少能表达 `projectId`、`workflowRunId`、`workflowStageId`、`renderJobId`，并有适当外键/索引/唯一性约束。
-3. 在 render job 创建入口写入关联；确保事务一致性，或设计可靠的幂等补偿流程。
-4. 明确失败、重试、取消、重复提交、stage invalidation、job 删除时关系如何处理。
-5. 从 Workflow stage 能查到 Render Job 状态/详情；从 Task Center Render Job 能反查来源 run/stage。
-6. 任何查询都必须校验 projectId，避免跨项目读取。
-7. 迁移必须兼容已有数据；历史 job 没有关联时显示“无来源/历史任务”，不要猜测补链。
-8. 为关联创建、双向查询、项目隔离、重复提交、重试/失败补偿和 migration 增加测试。
-9. UI 沿用现有风格，在 stage 卡片和 Task Center 详情中提供真实链接/状态；不要为了显示而伪造数据。
+### 第 5 步：做双项目隔离测试
 
-如果架构上不能安全实现事务关系，先实现可审计的 outbox/补偿机制并说明一致性边界，不要留下“写一半”的关联。
+准备 Project A 和 Project B，至少验证：
 
-## 阶段 E：多项目隔离与并发验证
+1. A 启动长时间 workflow，切换到 B。
+2. B 页面不能出现 A 的 runs、events、artifacts、Agent completion 或 Render Jobs。
+3. A 的迟到响应不能覆盖 B 的页面状态或对话。
+4. 快速 A↔B 切换时轮询和 events 请求不能串项目。
+5. A/B 分别执行 Agent 和 workflow 任务，所有记录关联正确 projectId。
+6. 在 A 中失败、重试或取消，不得改变 B 的任务和产物。
 
-至少使用两个独立项目 A/B 进行验证：
+尽量使用 deferred promise/fake timers 增加自动化竞态测试；无法自动化的部分提供明确 Electron 手工验收步骤。
 
-- A 启动一个持续运行的 workflow。
-- 切换到 B，B 页面不得显示 A 的 runs、events、artifacts、Agent completion 或 Render Jobs。
-- A 的迟到响应不得覆盖 B 的状态。
-- 快速 A↔B 连续切换，检查轮询和请求竞态。
-- A/B 分别启动 Agent 与 workflow 任务，检查 projectId 全链路一致。
-- 在一个项目中失败/重试，另一个项目数据不能变化。
-- 若可自动化，使用 deferred promise/fake timers 编写 stale response 回归测试；若做不到，提供 Electron 手工验收步骤。
+### 第 6 步：复测、更新文档并提交
 
-## 阶段 F：失败恢复与结果回传
+1. 重跑 typecheck、定向测试、全量测试和 production build。
+2. 尽可能启动 Electron，实测项目切换、workflow dispatch/retry、artifact 查看、Render Job 双向追溯和 Agent 结果回传。
+3. 更新[交接文档](../MUXI_AGENT_WORKFLOW_HANDOFF_2026-11-23.md)，记录本轮改动和真实测试证据。
+4. 仅提交本任务相关文件到 `feat/agent-workbench-v0.3`。
+5. 确认 PR #3 仍然 Open + Draft，不得合并。
 
-验证：
-- Agent 工具失败后重新执行会创建新 run，旧 run 保留。
-- workflow stage retry attempt 递增、旧 events 保留、旧 artifacts 不会被错误当作新结果。
-- queued/paused run 可以恢复调度。
-- 人工审批仍是显式人工动作。
-- Agent completion message 每个 run 只写入一次。
-- 结果消息包含准确状态、摘要、错误（如有）、run 标识及有效的下一步入口。
-- 项目切换后，迟到结果不能写入新项目对话。
-- 下一步 action 必须绑定当前 project context；若缺少前置条件，给出合理安全回退。
+---
 
-## 阶段 G：最终验收与提交
+## 完成标准（必须逐项给结论）
 
-完成后：
-1. 再跑 typecheck、相关定向测试、全量测试、production build。
-2. 运行 Electron smoke test；尽可能执行真实项目切换、workflow dispatch/retry、产物读取与 Task Center 反查。
-3. 更新交接文档，列出实际测试命令和结果。
-4. 仅提交本次相关文件，提交到 `feat/agent-workbench-v0.3`。
-5. 确认 PR #3 仍为 Open + Draft，绝不合并。
-6. 汇报：
-   - 代码审查发现
-   - 改动文件与设计决策
-   - migration/schema 变化
-   - 真实测试命令、退出码与结果
-   - 尚未解决的风险
-   - Windows/Electron 人工验收步骤
-   - commit SHA 和 PR 链接
+- [ ] TypeScript 检查通过。
+- [ ] Agent/Workflow 相关定向测试通过。
+- [ ] 全量 Vitest 通过。
+- [ ] Production build 通过。
+- [ ] Electron smoke test 完成，或明确说明阻塞原因。
+- [ ] Agent 能看到真实 workflow run、阶段状态、事件和产物。
+- [ ] Workflow stage 与 Render Job 有真实、持久化、双向可查询的关联；若无法完成，必须列出具体阻塞和安全替代方案，不得声称已完成。
+- [ ] Agent 和 Workflow 的失败恢复可用，审批边界未被绕过。
+- [ ] 双项目切换和并发场景无数据串用。
+- [ ] Agent 对话只收到一次正确终态回传，下一步入口准确。
+- [ ] 交接文档已更新，PR #3 保持 Open + Draft。
+
+## 最终汇报格式
+
+1. **现状盘点**：原本已有的能力与实际缺口。
+2. **本轮改动**：文件列表、核心设计、migration/schema 变化。
+3. **Render Job 关联**：关联模型、写入时机、双向查询方式、幂等和补偿策略。
+4. **测试证据**：每条真实命令、退出码、通过/失败数；未运行项目明确标记。
+5. **双项目验证**：A/B 场景和结果。
+6. **遗留风险**：未解决事项及原因。
+7. **提交信息**：commit SHA、分支、PR 状态。
 
 ## 绝对禁止
 
-- 不得声称未运行的测试已通过。
-- 不得通过跳过测试、弱化断言或删除测试来获得绿色结果。
-- 不得伪造 stage 与 render job 的关联。
+- 不得重做现有 UI。
+- 不得伪造 Stage 与 Render Job 关联。
 - 不得绕过审批、权限、风险等级或项目隔离。
-- 不得把 render job 与 workflow stage 混为同一种实体。
-- 不得重做现有 UI 或擅自改变产品交互方向。
+- 不得删除/跳过测试或弱化断言来制造绿色结果。
+- 不得丢弃用户本地改动。
+- 不得把未执行的测试写成通过。
 - 不得合并 PR #3、推送 base branch 或发布。
 
-**执行策略：先盘点和验证，再做最小必要修复；先证明数据关系，再实现 UI；每个重要结论都提供代码或测试证据。**
+**执行原则：现在开始按第 1 步到第 6 步推进。先盘点，再跑测试；优先补真实的 Stage ↔ Render Job 关联；随后完成双项目隔离与端到端验证。不要只输出计划，能安全实施的代码和测试要实际完成。**
