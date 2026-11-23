@@ -69,3 +69,6 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Added Task Center navigation beside the Agent workspace switcher.
 - Home, Workflow, and Agent now consistently treat an empty but accessible project directory as usable; missing/unreadable paths remain warnings.
 - Five-stage summary uses a 2 / 3 / 5-column responsive progression rather than forcing five narrow cards at tablet widths.
+
+
+- Agent and Workflow now use the same active-task query for the current project. When the query fails, the UI shows an unavailable marker rather than implying there are zero active tasks.
