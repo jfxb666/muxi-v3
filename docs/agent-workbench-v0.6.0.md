@@ -25,8 +25,15 @@ Binary outputs remain in a dedicated work directory, not SQLite. A future execut
 ## Safety contract
 Read-only stages can be claimed without approval. Any non-read-only stage must declare requiresApproval and receive approved=true at claim time. A shell permission label does not expose a generic shell tool. LLM output cannot grant permissions, assert validation PASS or complete a stage. Required validators must return structured PASS. Interrupted non-idempotent stages are blocked for human inspection; only failed idempotent stages can be retried within retryLimit.
 
+## v0.6.1 integration increment
+- Legacy Agent run snapshots and append-only progress events now persist in SQLite (agent_runs, agent_run_events, migration v13). Existing renderer IPC contracts remain unchanged.
+- agent-runtime keeps only active AbortControllers and scan handles in memory. getAgentRun/listAgentRuns read persisted records; progress, status, result and error are saved as execution advances.
+- The linked scan ID is retained for recovery inspection. On startup, queued/running Agent runs are marked failed with an interruption event rather than falsely resumed; scan/evidence services retain ownership of their own recovery semantics.
+- Added a main-process executor registry keyed by workflow ID + stage ID. It rejects unknown handlers, duplicate registrations, permission/risk mismatches and shell.execute. Dispatch claims a stage, executes its registered handler and requires the structured validator report before completion.
+- No domain stage executors are registered yet. The registry is a safe extension point, not a claim that OCR/audio/Jianying processing is available.
+
 ## Current implementation boundary
-This increment adds typed workflow contracts, the SQLite persistence schema, a domain-separated short-drama manifest, and contract tests. It does not yet include OCR/audio/Jianying executors or renderer UI. Existing agent chat runs remain separate until the next integration increment migrates agent-runtime to the workflow store.
+The generic workflow contracts, SQLite workflow persistence, short-drama manifest, legacy Agent run persistence and executor registry are now present. OCR/audio/Jianying executors and renderer workflow UI remain unimplemented.
 
 ## Windows local verification
 Run from the project root:
