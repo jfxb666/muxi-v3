@@ -82,6 +82,24 @@ describe("dependency-aware workflow dispatcher", () => {
     expect(completed?.stages.map((stage) => stage.status)).toEqual(["completed", "completed"]);
   });
 
+  it("blocks automatic recovery when a stage has exceeded its configured attempt budget", async () => {
+    const projectId = seedProject();
+    const { runId } = seedRun({
+      projectId,
+      workflowId: "test.pipeline",
+      stages: [{ id: "inventory", attempt: 3 }],
+    });
+    cleanups.push(registerWorkflowExecutor(registration("test.pipeline", "inventory")));
+
+    const result = await dispatchWorkflowRun({ runId });
+
+    expect(result?.status).toBe("paused");
+    expect(result?.stages[0].status).toBe("blocked");
+    expect(result?.stages[0].attempt).toBe(3);
+    expect(result?.stages[0].error).toContain("最大执行尝试次数");
+    expect((getWorkflowEvents(runId) as Array<{ type: string }>).map((event) => event.type)).toContain("stage.retry_limit_reached");
+  });
+
   it("waits without claiming or failing a stage when its executor is not registered", async () => {
     const projectId = seedProject();
     const { runId } = seedRun({ projectId, workflowId: "test.pipeline", stages: [{ id: "inventory" }] });
