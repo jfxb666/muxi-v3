@@ -16,7 +16,7 @@ export type WorkflowRunStatus = "queued" | "running" | "paused" | "completed" | 
 export type WorkflowStageStatus = "pending" | "ready" | "running" | "completed" | "failed" | "blocked" | "skipped";
 export interface WorkflowValidationReport { status: "PASS" | "FAIL"; validator: string; version: string; checkedAt: string; checks: Array<{ id: string; passed: boolean; message: string; evidenceRefs?: string[] }>; summary: string; }
 export interface WorkflowArtifactInput { key: string; uri: string; mediaType: string; sha256?: string; sourceFingerprint?: string; stageConfigHash?: string; producerVersion?: string; sizeBytes?: number; producerStageId: string; metadata?: Record<string, unknown>; }
-export interface WorkflowStageSnapshot { id: string; title: string; status: WorkflowStageStatus; attempt: number; startedAt: string | null; finishedAt: string | null; error: string | null; validation: WorkflowValidationReport | null; artifacts: WorkflowArtifactInput[]; }
+export interface WorkflowStageSnapshot { id: string; title: string; dependsOn: string[]; status: WorkflowStageStatus; attempt: number; startedAt: string | null; finishedAt: string | null; error: string | null; validation: WorkflowValidationReport | null; artifacts: WorkflowArtifactInput[]; }
 export interface WorkflowRunSnapshot { id: string; projectId: string; workflowId: string; workflowVersion: string; title: string; status: WorkflowRunStatus; createdAt: string; updatedAt: string; currentStageId: string | null; stages: WorkflowStageSnapshot[]; }
 export function validateWorkflowDefinition(input: unknown): WorkflowDefinition {
   const definition = workflowDefinitionSchema.parse(input);
