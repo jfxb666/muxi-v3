@@ -684,7 +684,9 @@ function registerIpcHandlersGuarded(): void {
     try {
       const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64), reason: z.string().trim().min(1).max(1000), previewToken: z.string().uuid() }), raw);
       if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
-      return ok(workflowMaintenance.invalidateWorkflowStageAndDependents(input));
+      const invalidated = workflowMaintenance.invalidateWorkflowStageAndDependents(input);
+      void dispatchWorkflowRun({ runId: input.runId }).catch(() => undefined);
+      return ok(invalidated);
     } catch (err) { return fail(err); }
   });
 
