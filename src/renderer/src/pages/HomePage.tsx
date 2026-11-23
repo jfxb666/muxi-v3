@@ -57,7 +57,7 @@ export function HomePage() {
   }, []);
 
   const recentProjects = useMemo(() => {
-    const overviewById = new Map(overviews.map((item) => [item.id, item]));
+    const overviewById = new Map<string, ProjectOverview>(overviews.map((item) => [item.id, item] as const));
     return [...projects]
       .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")))
       .slice(0, 4)
