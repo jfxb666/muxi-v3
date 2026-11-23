@@ -20,7 +20,7 @@ export async function executeNextWorkflowStage(input:{runId:string;approved?:boo
   return waitForWorkflowStageExecutor({runId:input.runId,stageId:definition.id,reason});
  }
  // Persist the user-consent gate only after a matching executor is known to exist.
- if(definition.risk!=="read_only"&&input.approved!==true){
+ if((definition.risk!=="read_only"||definition.requiresApproval)&&input.approved!==true){
   try{claimNextWorkflowStage({runId:input.runId,approved:false,expectedStageId:definition.id});}
   catch(error){
    if(error instanceof Error&&error.message.includes("需要用户明确批准"))return getWorkflowRun(input.runId);
