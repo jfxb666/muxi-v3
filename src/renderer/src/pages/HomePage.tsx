@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  ArrowRight, Bot, FolderOpen, Layers3, Plus, Sparkles, Workflow,
-  CheckCircle2, Clock3, HardDrive,
+  Bot, FolderOpen, Layers3, Plus, Sparkles, Workflow,
+  Clock3, HardDrive,
 } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorBanner, Skeleton } from "../components/ui";
 
@@ -83,7 +83,7 @@ export function HomePage() {
           <div className="max-w-3xl space-y-4">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] text-sky-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              MUXI CREATIVE WORKSPACE
+              本机创作工作台
             </div>
             <h1 className="text-3xl font-semibold tracking-tight text-white md:text-4xl">让每一条创作链路，都清晰可控。</h1>
             <p className="max-w-2xl text-sm leading-7 text-slate-300">
@@ -101,13 +101,13 @@ export function HomePage() {
               <Workflow size={18} className="mb-3 text-sky-300" />
               <div className="text-sm font-semibold text-white">生产工作流</div>
               <div className="mt-1 text-xs leading-5 text-slate-300">五阶段生产、审核与交付</div>
-              <button className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-sky-300 hover:text-white" onClick={() => navigate(focus ? `/project/${focus.project.id}/workflow` : "/projects")}>进入工作流 <ArrowRight size={13} /></button>
+              <button className="mt-3 min-h-11 text-left text-xs font-medium text-sky-300 hover:text-white" onClick={() => navigate(focus ? `/project/${focus.project.id}/workflow` : "/projects")}>进入工作流</button>
             </div>
             <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
               <Bot size={18} className="mb-3 text-cyan-300" />
               <div className="text-sm font-semibold text-white">AI 智能体</div>
               <div className="mt-1 text-xs leading-5 text-slate-300">理解目标、制定计划、执行工具</div>
-              <button className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-cyan-300 hover:text-white" onClick={() => navigate(focus ? `/project/${focus.project.id}/agent` : "/projects")}>与小幕协作 <ArrowRight size={13} /></button>
+              <button className="mt-3 min-h-11 text-left text-xs font-medium text-cyan-300 hover:text-white" onClick={() => navigate(focus ? `/project/${focus.project.id}/agent` : "/projects")}>与小幕协作</button>
             </div>
           </div>
         </div>
@@ -119,7 +119,6 @@ export function HomePage() {
         <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <div className="text-[11px] font-semibold tracking-[0.16em] text-slate-400">PICK UP WHERE YOU LEFT OFF</div>
               <h2 className="mt-1 text-lg font-semibold text-slate-100">继续上次创作</h2>
             </div>
             {focus && <Chip tone="mint">最近更新</Chip>}
@@ -147,7 +146,7 @@ export function HomePage() {
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs text-slate-300"><Clock3 size={13} className="text-sky-300" />建议下一步：{focusNext}</div>
-                <Button variant="primary" size="sm" iconAfter={ArrowRight} onClick={() => navigate(`/project/${focus.project.id}/workflow`)}>继续项目</Button>
+                <Button variant="primary" size="sm" onClick={() => navigate(`/project/${focus.project.id}/workflow`)}>继续项目</Button>
               </div>
             </div>
           ) : (
@@ -156,12 +155,11 @@ export function HomePage() {
         </div>
 
         <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
-          <div className="text-[11px] font-semibold tracking-[0.16em] text-slate-400">TWO ENGINES, ONE PROJECT</div>
           <h2 className="mt-1 text-lg font-semibold text-slate-100">两种工作方式，一个项目上下文</h2>
           <div className="mt-4 space-y-3">
             <button className="group flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-950/40 p-3 text-left hover:border-sky-500/60" onClick={() => navigate(focus ? `/project/${focus.project.id}/workflow` : "/projects")}>
               <Layers3 size={18} className="mt-0.5 text-sky-300" />
-              <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-100">确定性生产</span><span className="mt-1 block text-xs leading-5 text-slate-400">按阶段推进，关键节点由你审核和确认。</span></span><ArrowRight size={14} className="mt-1 text-slate-500 group-hover:text-sky-300" />
+              <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-100">确定性生产</span><span className="mt-1 block text-xs leading-5 text-slate-400">按阶段推进，关键节点由你审核和确认。</span></span>
             </button>
             <button className="group flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-950/40 p-3 text-left hover:border-cyan-500/60" onClick={() => navigate(focus ? `/project/${focus.project.id}/agent` : "/projects")}>
               <Sparkles size={18} className="mt-0.5 text-cyan-300" />
@@ -173,19 +171,19 @@ export function HomePage() {
 
       <section className="space-y-3">
         <div className="flex items-end justify-between gap-3">
-          <div><div className="text-[11px] font-semibold tracking-[0.16em] text-slate-400">YOUR PROJECTS</div><h2 className="mt-1 text-lg font-semibold text-slate-100">最近项目</h2></div>
-          <button className="text-xs text-sky-300 hover:text-white" onClick={() => navigate("/projects")}>管理全部项目 <ArrowRight size={12} className="inline" /></button>
+          <div><h2 className="mt-1 text-lg font-semibold text-slate-100">最近项目</h2></div>
+          <button className="min-h-11 text-xs text-sky-300 hover:text-white" onClick={() => navigate("/projects")}>管理全部项目</button>
         </div>
         {loading ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">{[0,1,2,3].map((item) => <Skeleton key={item} className="h-28 rounded-xl" />)}</div>
           : recentProjects.length > 0 ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             {recentProjects.map(({ project, overview }) => <button key={project.id} className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4 text-left transition hover:-translate-y-0.5 hover:border-sky-500/60 hover:bg-slate-900" onClick={() => navigate(`/project/${project.id}/workflow`)}>
-              <div className="flex items-center justify-between gap-2"><FolderOpen size={16} className="text-sky-300" /><ArrowRight size={13} className="text-slate-500" /></div>
+              <div className="flex items-center justify-between gap-2"><FolderOpen size={16} className="text-sky-300" /></div>
               <div className="mt-3 truncate text-sm font-semibold text-slate-100">{project.name}</div>
               <div className="mt-1 text-xs text-slate-400">{overview ? `${overview.asset_count} 个素材 · ${overview.export_count} 次导出` : "项目统计暂不可用"}</div>
             </button>)}
           </div> : null}
       </section>
-      <div className="flex items-center gap-2 border-t border-slate-800 pt-4 text-[11px] text-slate-500"><CheckCircle2 size={13} className="text-emerald-400" />本地优先 · 项目数据来自本机数据库 · 不会在首页自动启动任务</div>
+      <div className="border-t border-slate-800 pt-4 text-xs text-slate-500">本地优先。项目数据来自本机数据库；首页不会自动启动任务。</div>
     </div>
   );
 }
