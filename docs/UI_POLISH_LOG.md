@@ -185,3 +185,11 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - Stage approval is tied to the exact permission-gated stage. User approval is not carried to subsequent stages, and the delivery checklist is itself an explicit local-artifact write approval.
 - The story-analysis stage now reuses successful per-asset model analyses by workflow/source/config identity, avoiding duplicate model calls and duplicate candidate creation on same-identity retries.
 - Source-level only. New dispatcher and analysis-idempotency tests were authored, but not run. No screenshots, browser/device QA, native Jianying import, local FFmpeg/Whisper run, typecheck, or build result is claimed.
+
+
+## Native short-drama execution · increment 16
+
+- Added a real native JianYing stage after the portable manifest stage. It creates per-variant editable draft projects from a readable local JianYing 5.9.x seed and adds source-timed ASR subtitle overlays to the cut video track.
+- The adapter refuses CapCut/mixed-editor stores, unsupported versions and write_guard=refuse; it does not bypass write protection. A 15 GiB preflight limits estimated media copying before the first draft is created.
+- The delivery checklist verifies native project files and links each draft back to its variant. It remains awaiting_human_review until desktop open/edit/save/reopen checks are actually completed.
+- Tests were added for timeline/subtitle mapping and complete executor registration, but have not been run. No typecheck/build/runtime or native desktop QA is claimed.
