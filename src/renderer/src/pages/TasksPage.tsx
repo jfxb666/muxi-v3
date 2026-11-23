@@ -251,14 +251,17 @@ export function TasksPage() {
       setError("QA 未完全通过，批准前请填写接受理由");
       return;
     }
+    const actionProjectId = projectId;
+    const actionTaskId = selectedId;
     setLoading(true);
     setError(null);
     const res = (await window.muxi.approvals.create({
-      renderJobId: selectedId,
+      renderJobId: actionTaskId,
       decision,
       reason: reviewReason.trim() || undefined,
       reviewerLabel: reviewerLabel.trim() || undefined,
     })) as IpcResult;
+    if (activeProjectIdRef.current !== actionProjectId) return;
     setLoading(false);
     if (!res.ok) {
       setError(res.error || "审批失败");
@@ -266,7 +269,7 @@ export function TasksPage() {
     }
     setReviewReason("");
     await loadList();
-    await loadDetail(selectedId);
+    if (activeProjectIdRef.current === actionProjectId && selectedId === actionTaskId) await loadDetail(actionTaskId);
   };
 
   const current = detail?.task ?? tasks.find((task) => task.id === selectedId) ?? null;
