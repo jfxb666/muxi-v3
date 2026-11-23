@@ -442,7 +442,7 @@ export function AppShell() {
             </IconButton>
           </div>
           <div className="mui-assistant-content space-y-3">
-            <div className="mui-bubble" style={{ background: "rgba(163,91,255,0.12)", border: "1px solid rgba(163,91,255,0.22)" }}>
+            <div className="mui-bubble" style={{ background: "rgba(77,157,223,0.12)", border: "1px solid rgba(77,157,223,0.22)" }}>
               {message}
             </div>
             <div className="mui-card-flat p-3 space-y-2">
