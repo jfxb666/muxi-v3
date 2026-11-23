@@ -55,6 +55,25 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
   const previous = currentIndex > 0 ? ORDER[currentIndex - 1] : null;
   const next = currentIndex < ORDER.length - 1 ? ORDER[currentIndex + 1] : null;
   const go = (key: StageKey) => navigate(`/project/${projectId}/${STAGE_PAGE_ROUTES[key]}`);
+  const guidance = !project ? "项目上下文加载后，将显示与当前阶段相关的交接提示。" : ({
+    assets: project.rights_confirmed_at
+      ? "先扫描并核对素材可用性；扫描只登记本地引用，不会删除源文件。完成后进入内容理解。"
+      : "开始扫描前，请先在项目设置确认素材授权；项目目录也需要可访问。",
+    analysis: project.asset_count === 0
+      ? "当前还没有登记素材。请先完成素材准备；本阶段不会在空素材集上启动识别。"
+      : "优先执行本地场景切分与转写。云端分析必须单独预览发送内容、费用与 Provider，再由你确认。",
+    review: project.pending_candidates > 0
+      ? `当前有 ${project.pending_candidates} 个候选待审核。逐条核对时间码、证据和风险后再保留。`
+      : project.approved_candidates > 0
+        ? `已有 ${project.approved_candidates} 个候选通过审核；如需补充内容，可返回识别或建立手工片段。`
+        : "目前没有待审核候选。可从内容理解生成候选，也可在剪辑片段页建立手工片段；不要将未核实候选直接送入编排。",
+    render: project.approved_candidates > 0
+      ? "已有审核通过的候选，可进入组合编排；保存方案并完成校验后，再启动渲染。"
+      : "尚无已批准候选。你仍可通过剪辑片段页建立手工片段；渲染前请检查时间线和组合校验。",
+    export: project.completed_renders > 0
+      ? "请在导出页逐项核对 QA 结论与人工批准状态；只有满足门禁的成片才可导出。"
+      : "当前项目统计尚无已完成渲染。先完成组合编排与渲染，并通过 QA、人工批准后再导出。",
+  } as Record<StageKey, string>)[stageKey];
 
   return (
     <div className="space-y-4">
@@ -82,6 +101,9 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
               <div className="mt-0.5 text-[9px] text-slate-500">{state === "done" ? "已有产出" : active ? "当前阶段" : state === "active" ? "建议推进" : "待开始"}</div>
             </button>;
           })}
+        </div>
+        <div className="mt-3 rounded-lg border px-3 py-2 text-[11px] leading-relaxed" style={{ borderColor: "rgba(77,157,223,0.22)", background: "rgba(13,35,58,0.38)", color: "var(--color-text-muted)" }}>
+          <span className="mr-2 font-semibold" style={{ color: "var(--color-cyan)" }}>本阶段交接</span>{guidance}
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3" style={{ borderColor: "var(--color-border)" }}>
           <div className="text-[10px] text-slate-400">{current?.state === "done" ? "此阶段已有产出；请以业务页中的明细、审核与 QA 记录为准。" : "阶段指引来自项目真实统计，不会自动启动任务或替代人工审批。"}</div>
