@@ -56,7 +56,7 @@ The native adapter is deliberately conservative: it requires a non-empty JianYin
 
 Other operational prerequisites:
 - Local Whisper CLI/model must be installed for audio-bearing assets in the ASR stage.
-- FFmpeg must be available for silence detection.
+- FFmpeg must be available for silence detection. FFprobe must also be available for native draft compilation; the adapter adds MUXI’s configured FFprobe directory to the child-process PATH when it is an absolute path.
 - A story_analysis provider role must be configured for the external story-understanding stage; model usage may incur provider charges.
 - Generated candidates still require human review before the batch solver can use them.
 - The delivery checklist remains awaiting_human_review; automatic pipeline completion is not human acceptance or export approval.
