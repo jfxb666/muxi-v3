@@ -23,6 +23,7 @@ import * as updateService from "../services/update-service";
 import { generateAssetThumbnail } from "../services/thumbnail-service";
 import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
+import { replyToAgent } from "../ai/agent-service";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -538,6 +539,20 @@ function registerIpcHandlersGuarded(): void {
         inputPricePerMillion: providerRow?.input_price_per_million ?? null,
         outputPricePerMillion: providerRow?.output_price_per_million ?? null,
       }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentChat", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        message: z.string().trim().min(1).max(2000),
+        history: z.array(z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.string().max(1200),
+        })).max(8).optional(),
+      }), raw);
+      return ok(await replyToAgent(input));
     } catch (err) { return fail(err); }
   });
 
