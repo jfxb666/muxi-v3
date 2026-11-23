@@ -101,6 +101,30 @@ describe("dependency-aware workflow dispatcher", () => {
     expect(completed?.stages[0].error).toBeNull();
   });
 
+  it("continues an independent branch after an executor fails during the same dispatch", async () => {
+    const projectId = seedProject();
+    const { runId } = seedRun({
+      projectId,
+      workflowId: "test.pipeline",
+      stages: [
+        { id: "will-fail" },
+        { id: "blocked-child", dependsOn: ["will-fail"] },
+        { id: "independent" },
+      ],
+    });
+    const failing = registration("test.pipeline", "will-fail");
+    failing.execute = async () => { throw new Error("injected business failure"); };
+    cleanups.push(registerWorkflowExecutor(failing));
+    cleanups.push(registerWorkflowExecutor(registration("test.pipeline", "independent")));
+
+    const result = await dispatchWorkflowRun({ runId });
+
+    expect(result?.stages.find((stage) => stage.id === "will-fail")?.status).toBe("failed");
+    expect(result?.stages.find((stage) => stage.id === "blocked-child")?.status).toBe("pending");
+    expect(result?.stages.find((stage) => stage.id === "independent")?.status).toBe("completed");
+    expect(result?.status).toBe("paused");
+  });
+
   it("continues an independent dependency-ready branch when an earlier branch is failed", async () => {
     const projectId = seedProject();
     const { runId } = seedRun({
