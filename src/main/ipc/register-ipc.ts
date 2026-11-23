@@ -24,6 +24,8 @@ import { generateAssetThumbnail } from "../services/thumbnail-service";
 import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
 import { replyToAgent } from "../ai/agent-service";
+import * as workflowService from "../workflows/workflow-service";
+import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
 import * as agentRuntime from "../ai/agent-runtime";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
@@ -607,6 +609,45 @@ function registerIpcHandlersGuarded(): void {
     try {
       const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
       return ok(agentRuntime.cancelAgentRun(runId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:create", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ projectId: z.string().uuid(), workflowId: z.literal("short-drama.batch-edit") }), raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      return ok(workflowService.createWorkflowRun({ projectId: input.projectId, definition: SHORT_DRAMA_BATCH_WORKFLOW }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      return ok(workflowService.listWorkflowRuns(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:get", (_event, raw: unknown) => {
+    try {
+      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      const run = workflowService.getWorkflowRun(runId);
+      if (!run) throw new Error("工作流不存在");
+      return ok(run);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:events", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ runId: z.string().uuid(), afterSequence: z.number().int().min(0).optional() }), raw);
+      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
+      return ok(workflowService.getWorkflowEvents(input.runId, input.afterSequence));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:retryStage", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64) }), raw);
+      return ok(workflowService.retryFailedWorkflowStage(input.runId, input.stageId));
     } catch (err) { return fail(err); }
   });
 
