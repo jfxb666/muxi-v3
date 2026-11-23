@@ -400,6 +400,19 @@ export function TasksPage() {
                   <div>阶段：{current.progress_stage} · {current.progress_percent.toFixed(1)}%</div>
                   {current.approval_decision && <div>交付决策：{current.approval_decision}</div>}
                 </div>
+                <section className="mui-task-provenance mb-3 rounded-lg border p-3 space-y-2" style={{borderColor:"var(--color-border)",background:"var(--color-surface-raised)"}}>
+                  <div className="text-[11px] font-semibold" style={{color:"var(--color-text)"}}>任务来源与交付产物</div>
+                  <div className="grid grid-cols-2 gap-2 text-[10px]" style={{color:"var(--color-text-muted)"}}>
+                    <div><span style={{color:"var(--color-text-dim)"}}>来源类型</span><div className="mt-0.5">{current.batch_id ? "批量方案渲染" : "单片段渲染"}</div></div>
+                    <div><span style={{color:"var(--color-text-dim)"}}>片段记录</span><div className="mt-0.5 break-all">{current.clip_id || "—"}</div></div>
+                    {current.batch_id && <div><span style={{color:"var(--color-text-dim)"}}>批次 ID</span><div className="mt-0.5 break-all">{current.batch_id}</div></div>}
+                    {current.variant_id && <div><span style={{color:"var(--color-text-dim)"}}>方案 ID</span><div className="mt-0.5 break-all">{current.variant_id}</div></div>}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(current.variant_id || current.batch_id) && <button className="mui-btn !py-1 !text-[11px]" onClick={() => navigate(`/project/${projectId}/composition`)}><FolderOpen size={12}/>查看组合编排来源</button>}
+                    {current.status === "completed" && current.output_path && <button className="mui-btn !py-1 !text-[11px]" onClick={() => window.muxi.shell.showItemInFolder(current.output_path)}><FolderOpen size={12}/>定位产物文件</button>}
+                  </div>
+                </section>
 
                 {detail?.resources && (
                   <div className="mui-task-resources mb-3 px-3 py-2 rounded text-[11px]" data-testid="task-resources"
