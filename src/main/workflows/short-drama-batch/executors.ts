@@ -1,0 +1,387 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { getDatabase } from "../../database/connection";
+import { analyzeAsset } from "../../ai/analysis-service";
+import { isAutoRenderEligible } from "../../ai/evidence-logic";
+import { resolveFfmpegPath } from "../../media/ffmpeg";
+import { ensureSceneEvidence, listEvidenceForAsset } from "../../services/evidence-service";
+import { ensureTranscriptEvidence } from "../../services/transcription-service";
+import * as assetService from "../../services/asset-service";
+import * as projectService from "../../services/project-service";
+import * as providerService from "../../services/provider-service";
+import * as batchService from "../../services/batch-service";
+import { validateVariant } from "../../services/variant-validator";
+import {
+  computeWorkflowSourceFingerprint,
+  computeWorkflowStageConfigHash,
+  getWorkflowArtifactFilePath,
+  writeWorkflowArtifact,
+} from "../artifact-store";
+import type { WorkflowArtifactInput, WorkflowValidationReport } from "../contracts";
+import { registerWorkflowExecutor, type WorkflowExecutorContext, type WorkflowExecutorResult } from "../executor-registry-core";
+
+const PRODUCER_VERSION = "muxi-short-drama-executors/0.2.0";
+type AssetRow = ReturnType<typeof assetService.listAssets>[number];
+type SourceInfo = { asset: AssetRow; relativePath: string; sizeBytes: number; mtimeMs: number };
+
+function assertNotAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error("工作流阶段已取消");
+}
+
+async function collectSources(projectId: string, signal: AbortSignal): Promise<{ project: NonNullable<ReturnType<typeof projectService.getProjectById>>; sources: SourceInfo[]; fingerprint: string }> {
+  const project = projectService.getProjectById(projectId);
+  if (!project) throw new Error("工作流所属项目不存在");
+  const assets = assetService.listAssets(projectId).filter((asset) => asset.availability_status === "available");
+  const sources: SourceInfo[] = [];
+  for (const asset of assets) {
+    assertNotAborted(signal);
+    const stat = await fs.promises.stat(asset.source_path);
+    if (!stat.isFile()) continue;
+    const relative = path.relative(project.root_path, asset.source_path).replace(/\\/g, "/");
+    const relativePath = relative && !relative.startsWith("../") && relative !== ".." && !path.isAbsolute(relative)
+      ? relative
+      : `external/${asset.id}/${path.basename(asset.source_path)}`;
+    sources.push({ asset, relativePath, sizeBytes: stat.size, mtimeMs: stat.mtimeMs });
+  }
+  if (sources.length === 0) throw new Error("项目没有可读取的本地视频素材；请先导入素材并检查目录权限");
+  const fingerprint = computeWorkflowSourceFingerprint({
+    sources: sources.map((source) => ({
+      relativePath: source.relativePath,
+      sizeBytes: source.sizeBytes,
+      mtimeMs: source.mtimeMs,
+      ...(source.asset.content_hash ? { sha256: source.asset.content_hash } : {}),
+    })),
+    profileVersion: "short-drama-source-v2",
+  });
+  return { project, sources, fingerprint };
+}
+
+function inputArtifacts(context: WorkflowExecutorContext, stageIds: string[]): WorkflowArtifactInput[] {
+  return context.run.stages
+    .filter((stage) => stageIds.includes(stage.id))
+    .flatMap((stage) => stage.artifacts);
+}
+
+async function persistJson(
+  context: WorkflowExecutorContext,
+  key: string,
+  value: unknown,
+  mediaType: string,
+  sourceFingerprint: string,
+  inputs: WorkflowArtifactInput[],
+  config: Record<string, unknown> = context.stage.config,
+): Promise<WorkflowArtifactInput> {
+  const stageConfigHash = computeWorkflowStageConfigHash({
+    config,
+    inputs: inputs.filter((item) => !!item.sha256).map((item) => ({ key: item.key, sha256: item.sha256! })),
+  });
+  return writeWorkflowArtifact({
+    runId: context.run.id,
+    stageId: context.stage.id,
+    key,
+    mediaType,
+    data: Buffer.from(JSON.stringify(value, null, 2), "utf8"),
+    sourceFingerprint,
+    stageConfigHash,
+    producerVersion: PRODUCER_VERSION,
+    metadata: { workflowId: context.run.workflowId, stageId: context.stage.id, inputArtifactKeys: inputs.map((item) => item.key) },
+  });
+}
+
+async function persistText(
+  context: WorkflowExecutorContext,
+  key: string,
+  value: string,
+  mediaType: string,
+  sourceFingerprint: string,
+  inputs: WorkflowArtifactInput[],
+): Promise<WorkflowArtifactInput> {
+  const stageConfigHash = computeWorkflowStageConfigHash({
+    config: context.stage.config,
+    inputs: inputs.filter((item) => !!item.sha256).map((item) => ({ key: item.key, sha256: item.sha256! })),
+  });
+  return writeWorkflowArtifact({
+    runId: context.run.id,
+    stageId: context.stage.id,
+    key,
+    mediaType,
+    data: Buffer.from(value, "utf8"),
+    sourceFingerprint,
+    stageConfigHash,
+    producerVersion: PRODUCER_VERSION,
+    metadata: { workflowId: context.run.workflowId, stageId: context.stage.id, inputArtifactKeys: inputs.map((item) => item.key) },
+  });
+}
+
+function validation(validator: string, summary: string, checks: WorkflowValidationReport["checks"]): WorkflowValidationReport {
+  return { status: checks.length > 0 && checks.every((item) => item.passed) ? "PASS" : "FAIL", validator, version: PRODUCER_VERSION, checkedAt: new Date().toISOString(), checks, summary };
+}
+
+function formatSrtTime(ms: number): string {
+  const value = Math.max(0, Math.floor(ms));
+  const hours = Math.floor(value / 3_600_000);
+  const minutes = Math.floor((value % 3_600_000) / 60_000);
+  const seconds = Math.floor((value % 60_000) / 1000);
+  const millis = value % 1000;
+  return `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(seconds).padStart(2,"0")},${String(millis).padStart(3,"0")}`;
+}
+
+async function runFfmpegSilenceDetection(filePath: string, signal: AbortSignal, noiseDb: number, minDuration: number): Promise<Array<{ startMs: number; endMs: number; durationMs: number }>> {
+  assertNotAborted(signal);
+  const args = ["-hide_banner", "-nostats", "-i", filePath, "-vn", "-af", `silencedetect=noise=${noiseDb}dB:d=${minDuration}`, "-f", "null", "-"];
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = spawn(resolveFfmpegPath(), args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", abort);
+      if (error) reject(error); else resolve(stderr);
+    };
+    const abort = () => { child.kill(); finish(new Error("工作流阶段已取消")); };
+    signal.addEventListener("abort", abort, { once: true });
+    child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-2_000_000); });
+    child.on("error", (error) => finish(new Error(`FFmpeg 音频分析启动失败：${error.message}`)));
+    child.on("close", (code) => {
+      if (signal.aborted) finish(new Error("工作流阶段已取消"));
+      else if (code !== 0) finish(new Error(`FFmpeg 音频分析退出码 ${code}：${stderr.slice(-800)}`));
+      else finish();
+    });
+  });
+  const events: Array<{ type: "start" | "end"; seconds: number }> = [];
+  const pattern = /silence_(start|end):\\s*([0-9]+(?:\\.[0-9]+)?)/g;
+  for (const match of output.matchAll(pattern)) events.push({ type: match[1] as "start" | "end", seconds: Number(match[2]) });
+  const pauses: Array<{ startMs: number; endMs: number; durationMs: number }> = [];
+  let openStart: number | null = null;
+  for (const event of events) {
+    if (event.type === "start") openStart = event.seconds;
+    else if (openStart !== null && event.seconds >= openStart) {
+      const startMs = Math.round(openStart * 1000), endMs = Math.round(event.seconds * 1000);
+      pauses.push({ startMs, endMs, durationMs: endMs - startMs });
+      openStart = null;
+    }
+  }
+  if (openStart !== null) {
+    const startMs = Math.round(openStart * 1000);
+    pauses.push({ startMs, endMs: startMs, durationMs: 0 });
+  }
+  return pauses;
+}
+
+async function executeInventory(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const offsets = sources.map(({ asset, relativePath, sizeBytes }) => ({
+    assetId: asset.id, relativePath, durationMs: asset.duration_ms, width: asset.width, height: asset.height,
+    fps: asset.fps, hasAudio: asset.has_audio === 1, sizeBytes, contentHash: asset.content_hash,
+  }));
+  const artifact = await persistJson(context, "offsets", { schemaVersion: 1, projectId: context.run.projectId, assets: offsets }, "application/json", fingerprint, []);
+  return { artifacts: [artifact], validation: validation("short-drama.inventory", "本地素材盘点完成", [
+    { id: "available-assets", passed: offsets.length > 0, message: `已读取 ${offsets.length} 个可用视频素材` },
+    { id: "timeline-metadata", passed: offsets.every((item) => item.durationMs !== null && item.durationMs > 0), message: "素材时长与时间轴元数据完整" },
+  ]) };
+}
+
+async function executeSubtitleEvidence(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const inputs = inputArtifacts(context, ["inventory"]);
+  const subtitleRows: Array<{ assetId: string; relativePath: string; startMs: number; endMs: number; text: string }> = [];
+  let sceneCount = 0, audioAssetCount = 0, transcriptCount = 0;
+  for (const source of sources) {
+    assertNotAborted(context.signal);
+    const scene = await ensureSceneEvidence(source.asset.id, { signal: context.signal });
+    sceneCount += scene.sceneCount;
+    if (source.asset.has_audio === 1) audioAssetCount++;
+    const transcript = await ensureTranscriptEvidence(source.asset.id, { signal: context.signal });
+    transcriptCount += transcript.segments.length;
+    const rows = listEvidenceForAsset(source.asset.id, "transcript");
+    for (const row of rows) subtitleRows.push({ assetId: source.asset.id, relativePath: source.relativePath, startMs: row.start_ms, endMs: row.end_ms, text: row.text });
+  }
+  if (audioAssetCount > 0 && transcriptCount === 0) throw new Error("已检测到音轨，但没有获得任何本地转写片段；请检查 Whisper 安装和素材音轨");
+  const srt = subtitleRows.map((row, index) => `${index + 1}\n${formatSrtTime(row.startMs)} --> ${formatSrtTime(row.endMs)}\n[${row.relativePath}] ${row.text}\n`).join("\n");
+  const tsv = ["asset_id\\trelative_path\\tstart_ms\\tend_ms\\ttext", ...subtitleRows.map((row) => [row.assetId,row.relativePath,row.startMs,row.endMs,row.text.replace(/[\\t\\r\\n]+/g," ")].join("\\t"))].join("\n");
+  const artifacts = [
+    await persistText(context, "subtitle_timeline", srt, "text/plain", fingerprint, inputs),
+    await persistText(context, "subtitles_absolute", tsv, "text/tab-separated-values", fingerprint, inputs),
+  ];
+  return { artifacts, validation: validation("short-drama.subtitle-evidence", "本地场景与对白时间轴已生成", [
+    { id: "scene-evidence", passed: sceneCount > 0, message: `已登记 ${sceneCount} 个本地场景区间` },
+    { id: "transcript-coverage", passed: audioAssetCount === 0 || transcriptCount > 0, message: `含音轨素材 ${audioAssetCount} 个，转写片段 ${transcriptCount} 条` },
+  ]) };
+}
+
+async function executeAudioIndex(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const noiseDb = typeof context.stage.config.noiseDb === "number" ? Math.max(-80, Math.min(-10, context.stage.config.noiseDb)) : -35;
+  const minDuration = typeof context.stage.config.minSilenceSeconds === "number" ? Math.max(0.1, Math.min(3, context.stage.config.minSilenceSeconds)) : 0.25;
+  const pauses: Array<{ assetId: string; relativePath: string; startMs: number; endMs: number; durationMs: number }> = [];
+  const scanned: Array<{ assetId: string; relativePath: string; hasAudio: boolean; pauseCount: number }> = [];
+  for (const source of sources) {
+    assertNotAborted(context.signal);
+    const hasAudio = source.asset.has_audio === 1;
+    const found = hasAudio ? await runFfmpegSilenceDetection(source.asset.source_path, context.signal, noiseDb, minDuration) : [];
+    scanned.push({ assetId: source.asset.id, relativePath: source.relativePath, hasAudio, pauseCount: found.length });
+    for (const item of found) pauses.push({ assetId: source.asset.id, relativePath: source.relativePath, ...item });
+  }
+  const config = { noiseDb, minSilenceSeconds: minDuration, detector: "ffmpeg-silencedetect" };
+  const artifacts = [
+    await persistJson(context, "audio_index_manifest", { schemaVersion: 1, ...config, assets: scanned }, "application/json", fingerprint, [], config),
+    await persistJson(context, "pauses", { schemaVersion: 1, ...config, pauses }, "application/json", fingerprint, [], config),
+  ];
+  return { artifacts, validation: validation("short-drama.audio-index", "本地音轨停顿索引完成", [
+    { id: "audio-scanned", passed: scanned.some((item) => item.hasAudio), message: `扫描 ${scanned.filter((item) => item.hasAudio).length} 个含音轨素材` },
+    { id: "pause-index", passed: pauses.every((item) => item.endMs >= item.startMs), message: `记录 ${pauses.length} 个静音区间；检测阈值 ${noiseDb} dB / ${minDuration}s` },
+  ]) };
+}
+
+async function executeStoryUnderstanding(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const role = providerService.getRoleStatus("story_analysis");
+  const provider = providerService.getProviderForRole("story_analysis");
+  if (!role?.ready || !provider) throw new Error(role?.reason || "未配置 story_analysis 模型角色；请先在设置中分配 Provider");
+  const targetCount = typeof context.stage.config.targetCount === "number" ? Math.max(1, Math.min(20, Math.floor(context.stage.config.targetCount))) : 5;
+  const db = getDatabase();
+  const existingIds = new Set((db.prepare("SELECT id FROM candidates WHERE project_id=?").all(context.run.projectId) as Array<{id:string}>).map((item) => item.id));
+  const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number }> = [];
+  for (const source of sources) {
+    assertNotAborted(context.signal);
+    const result = await analyzeAsset({ projectId: context.run.projectId, assetId: source.asset.id, provider, targetCount });
+    if (!result.ok) throw new Error(result.errorSummary || `素材剧情分析失败：${source.relativePath}`);
+    summaries.push({ assetId: source.asset.id, summary: result.summary || "", candidatesCreated: result.candidatesCreated || 0, evidencedCount: result.evidencedCount || 0, inferredCount: result.inferredCount || 0 });
+  }
+  const rows = db.prepare("SELECT id,asset_id,start_ms,end_ms,reason,evidence_status,confidence,risk_flags,review_status FROM candidates WHERE project_id=? ORDER BY created_at ASC").all(context.run.projectId) as Array<{id:string;asset_id:string;start_ms:number;end_ms:number;reason:string;evidence_status:string;confidence:string;risk_flags:string;review_status:string}>;
+  const created = rows.filter((item) => !existingIds.has(item.id)).map((item) => ({
+    id:item.id, assetId:item.asset_id, startMs:item.start_ms, endMs:item.end_ms, reason:item.reason,
+    evidenceStatus:item.evidence_status, confidence:item.confidence, riskFlags:(()=>{try{return JSON.parse(item.risk_flags||"[]");}catch{return [];}})(), reviewStatus:item.review_status,
+  }));
+  if (created.length === 0) throw new Error("剧情理解没有生成新的高光候选；请检查模型输出和素材对白证据");
+  const inputs = inputArtifacts(context, ["ocr"]);
+  const artifacts = [
+    await persistJson(context, "story_map", { schemaVersion:1, assets:summaries }, "application/json", fingerprint, inputs),
+    await persistJson(context, "hook_pool", { schemaVersion:1, candidates:created }, "application/json", fingerprint, inputs),
+  ];
+  return { artifacts, validation: validation("short-drama.story-understanding", "剧情理解与候选池已生成；候选仍需人工审核", [
+    { id:"asset-analysis", passed:summaries.length>0, message:`完成 ${summaries.length} 个素材的剧情分析` },
+    { id:"hook-candidates", passed:created.length>0, message:`生成 ${created.length} 条候选，其中 ${created.filter((item)=>item.evidenceStatus==="verified").length} 条具备可追溯证据；全部候选仍需审核` },
+  ]) };
+}
+
+async function executeDurationSolver(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const batches = batchService.listBatches(context.run.projectId);
+  const configuredBatchId = typeof context.stage.config.batchId === "string" ? context.stage.config.batchId : null;
+  const selected = configuredBatchId ? batches.find((item) => item.id === configuredBatchId) : batches.length === 1 ? batches[0] : null;
+  if (!selected) throw new Error(batches.length === 0 ? "请先在组合编排中创建批次，再继续时长预算和组合求解" : "当前项目存在多个批次；请在工作流阶段配置中明确指定 batchId，不能自动猜测批次");
+  const result = batchService.generateBatchPlan(selected.id);
+  if (!result.ok) throw new Error(result.errorSummary || "组合求解未生成可用方案");
+  const variants = batchService.listVariants(selected.id);
+  if (variants.length === 0) throw new Error("组合求解没有生成任何方案");
+  const rows = variants.flatMap((variant) => batchService.listVariantSegments(variant.id).map((segment) => [
+    selected.id,variant.id,segment.order_index,segment.candidate_id,segment.asset_id,
+    segment.effective_start_ms,segment.effective_end_ms,segment.role,
+  ].join("\\t")));
+  const tsv = ["batch_id\\tvariant_id\\torder_index\\tcandidate_id\\tasset_id\\tstart_ms\\tend_ms\\trole", ...rows].join("\n");
+  const { fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const artifact = await persistText(context, "edit_plan", tsv, "text/tab-separated-values", fingerprint, inputArtifacts(context, ["story-understanding"]));
+  return { artifacts:[artifact], validation:validation("short-drama.duration-solver", "确定性组合求解已生成方案", [
+    { id:"batch-plan", passed:variants.length>0, message:`批次 ${selected.id} 生成 ${variants.length} 条方案` },
+    { id:"segments", passed:rows.length>0, message:`方案共包含 ${rows.length} 个时间线片段` },
+  ]) };
+}
+
+async function readArtifactText(context: WorkflowExecutorContext, stageId: string, key: string): Promise<string> {
+  const artifact = context.run.stages.find((stage) => stage.id === stageId)?.artifacts.find((item) => item.key === key);
+  if (!artifact?.sha256 || !artifact.uri) throw new Error(`缺少上游产物：${stageId}/${key}`);
+  const filePath = await getWorkflowArtifactFilePath({ runId:context.run.id,stageId,key,uri:artifact.uri,sha256:artifact.sha256 });
+  return fs.promises.readFile(filePath,"utf8");
+}
+
+async function executeAudioSnap(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const plan = await readArtifactText(context,"duration-solver","edit_plan");
+  const pausesRaw = await readArtifactText(context,"audio-index","pauses");
+  const pausesData = JSON.parse(pausesRaw) as { pauses:Array<{assetId:string;startMs:number;endMs:number}> };
+  const lines = plan.trim().split(/\r?\n/);
+  const header = lines.shift();
+  if (header !== "batch_id\\tvariant_id\\torder_index\\tcandidate_id\\tasset_id\\tstart_ms\\tend_ms\\trole") throw new Error("组合计划格式不匹配，无法执行音频落点吸附");
+  const output = [`${header}\\tsnap_delta_ms\\tsnap_applied`];
+  let snappedCount = 0;
+  for (const line of lines) {
+    assertNotAborted(context.signal);
+    const columns = line.split("\\t");
+    if (columns.length !== 8) throw new Error("组合计划包含格式错误的时间线行");
+    const endMs = Number(columns[6]), assetId = columns[4], startMs = Number(columns[5]);
+    const nearest = pausesData.pauses.filter((pause) => pause.assetId === assetId).map((pause) => pause.endMs)
+      .filter((candidate) => candidate > startMs + 1000)
+      .sort((a,b) => Math.abs(a-endMs)-Math.abs(b-endMs))[0];
+    const delta = nearest === undefined ? 0 : nearest-endMs;
+    const apply = nearest !== undefined && Math.abs(delta) <= 1200;
+    if (apply) { columns[6] = String(nearest); snappedCount++; }
+    output.push([...columns,String(apply?delta:0),String(apply)].join("\\t"));
+  }
+  const { fingerprint } = await collectSources(context.run.projectId,context.signal);
+  const artifact = await persistText(context,"snapped_plan",output.join("\n"),"text/tab-separated-values",fingerprint,inputArtifacts(context,["duration-solver","audio-index"]));
+  return { artifacts:[artifact],validation:validation("short-drama.audio-snap","基于本地 FFmpeg 静音区间生成音频落点建议",[
+    {id:"plan-rows",passed:output.length>1,message:`处理 ${output.length-1} 个时间线片段`},
+    {id:"snap-bounds",passed:true,message:`吸附 ${snappedCount} 个片段终点；单次最大偏移 1200ms；未写回原方案`},
+  ]) };
+}
+
+async function executeValidateIterate(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const textPlan = await readArtifactText(context,"audio-snap","snapped_plan");
+  const lines = textPlan.trim().split(/\r?\n/), header = lines.shift();
+  if (!header?.startsWith("batch_id\\tvariant_id\\torder_index")) throw new Error("音频落点计划格式无效");
+  const grouped = new Map<string,Array<{candidateId:string;assetId:string;startMs:number;endMs:number;order:number}>>();
+  for (const line of lines) {
+    const c = line.split("\\t");
+    if (c.length !== 10) throw new Error("音频落点计划包含格式错误的行");
+    const list = grouped.get(c[1]) || [];
+    list.push({candidateId:c[3],assetId:c[4],startMs:Number(c[5]),endMs:Number(c[6]),order:Number(c[2])});
+    grouped.set(c[1],list);
+  }
+  const db = getDatabase();
+  const variants = Array.from(grouped.entries()).map(([variantId,segments]) => {
+    const variant = db.prepare("SELECT v.id,b.duration_min_sec,b.duration_max_sec FROM variants v JOIN batches b ON b.id=v.batch_id WHERE v.id=? AND b.project_id=?").get(variantId,context.run.projectId) as {id:string;duration_min_sec:number;duration_max_sec:number}|undefined;
+    const errors:string[]=[];
+    if(!variant) errors.push("方案不存在或不属于当前项目");
+    let total=0;
+    const candidateRows = segments.map((segment) => db.prepare("SELECT c.review_status,c.evidence_status,c.start_ms,c.end_ms,a.duration_ms,a.availability_status FROM candidates c JOIN assets a ON a.id=c.asset_id WHERE c.id=? AND c.project_id=? AND c.asset_id=?").get(segment.candidateId,context.run.projectId,segment.assetId) as {review_status:string;evidence_status:string;start_ms:number;end_ms:number;duration_ms:number|null;availability_status:string}|undefined);
+    segments.forEach((segment,index) => {
+      total += segment.endMs-segment.startMs;
+      const candidate = candidateRows[index];
+      if(!candidate) errors.push(`片段 ${index+1} 的候选/素材关联无效`);
+      else {
+        if(candidate.review_status!=="approved") errors.push(`候选 ${segment.candidateId.slice(0,8)} 尚未人工批准`);
+        if(!isAutoRenderEligible(candidate.evidence_status)) errors.push(`候选 ${segment.candidateId.slice(0,8)} 缺少可追溯证据`);
+        if(candidate.availability_status!=="available") errors.push(`素材 ${segment.assetId.slice(0,8)} 当前不可用`);
+        if(segment.startMs<0||segment.endMs<=segment.startMs||(candidate.duration_ms!==null&&segment.endMs>candidate.duration_ms)) errors.push(`片段 ${index+1} 时间范围无效或超出素材`);
+      }
+      if(segments.slice(0,index).some((other)=>other.candidateId===segment.candidateId)) errors.push(`候选 ${segment.candidateId.slice(0,8)} 在同一方案中重复`);
+      if(segments.slice(0,index).some((other)=>other.assetId===segment.assetId&&Math.min(other.endMs,segment.endMs)-Math.max(other.startMs,segment.startMs)>500)) errors.push(`片段 ${index+1} 与前序片段时间重叠`);
+    });
+    if(variant&&(total<variant.duration_min_sec*1000||total>variant.duration_max_sec*1000)) errors.push(`方案总时长 ${(total/1000).toFixed(1)}s 不在 ${variant.duration_min_sec}-${variant.duration_max_sec}s 范围`);
+    return {variantId,segmentCount:segments.length,totalDurationMs:total,errors,passed:errors.length===0};
+  });
+  const failed = variants.filter((item)=>!item.passed);
+  const report = {schemaVersion:1,checkedAt:new Date().toISOString(),variantCount:variants.length,passedCount:variants.length-failed.length,failedCount:failed.length,variants};
+  const { fingerprint } = await collectSources(context.run.projectId,context.signal);
+  const artifact = await persistJson(context,"validation_report",report,"application/json",fingerprint,inputArtifacts(context,["audio-snap"]));
+  const reportValidation = validation("short-drama.plan-validation","独立校验音频落点计划",[
+    {id:"variant-count",passed:variants.length>0,message:`校验 ${variants.length} 条方案`},
+    {id:"variant-rules",passed:failed.length===0,message:failed.length===0?"所有方案通过候选审核、证据、素材可用性、时间边界和时长约束":failed.map((item)=>`${item.variantId.slice(0,8)}：${item.errors.join("；")}`).join(" | ").slice(0,900)},
+  ]);
+  if(reportValidation.status!=="PASS") throw new Error(reportValidation.summary);
+  return {artifacts:[artifact],validation:reportValidation};
+}
+
+export function registerShortDramaWorkflowExecutors(): void {
+  const registrations = [
+    { workflowId:"short-drama.batch-edit",stageId:"inventory",permission:"asset.read" as const,risk:"read_only" as const,execute:executeInventory },
+    { workflowId:"short-drama.batch-edit",stageId:"ocr",permission:"media.process" as const,risk:"media_write" as const,execute:executeSubtitleEvidence },
+    { workflowId:"short-drama.batch-edit",stageId:"audio-index",permission:"media.process" as const,risk:"media_write" as const,execute:executeAudioIndex },
+    { workflowId:"short-drama.batch-edit",stageId:"story-understanding",permission:"network.call" as const,risk:"external" as const,execute:executeStoryUnderstanding },
+    { workflowId:"short-drama.batch-edit",stageId:"duration-solver",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeDurationSolver },
+    { workflowId:"short-drama.batch-edit",stageId:"audio-snap",permission:"media.process" as const,risk:"media_write" as const,execute:executeAudioSnap },
+    { workflowId:"short-drama.batch-edit",stageId:"validate-iterate",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeValidateIterate },
+  ];
+  for (const registration of registrations) registerWorkflowExecutor(registration);
+}
