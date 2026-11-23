@@ -31,6 +31,7 @@ function assertNotAborted(signal: AbortSignal): void {
 async function collectSources(projectId: string, signal: AbortSignal): Promise<{ project: NonNullable<ReturnType<typeof projectService.getProjectById>>; sources: SourceInfo[]; fingerprint: string }> {
   const project = projectService.getProjectById(projectId);
   if (!project) throw new Error("工作流所属项目不存在");
+  if (!project.rights_confirmed_at) throw new Error("项目素材授权记录已失效；请先重新确认项目授权再执行工作流");
   const assets = assetService.listAssets(projectId).filter((asset) => asset.availability_status === "available");
   const sources: SourceInfo[] = [];
   for (const asset of assets) {
@@ -60,6 +61,13 @@ function inputArtifacts(context: WorkflowExecutorContext, stageIds: string[]): W
   return context.run.stages
     .filter((stage) => stageIds.includes(stage.id))
     .flatMap((stage) => stage.artifacts);
+}
+
+function assertSourceFingerprint(inputs: WorkflowArtifactInput[], currentFingerprint: string, stageId: string): void {
+  const stale = inputs.filter((artifact) => artifact.sourceFingerprint && artifact.sourceFingerprint !== currentFingerprint);
+  if (stale.length > 0) {
+    throw new Error(`素材在工作流阶段「${stageId}」之间发生变化（${stale.map((item) => item.producerStageId + "/" + item.key).join("、")}）；请先失效该阶段及下游，再重新处理`);
+  }
 }
 
 async function persistJson(
@@ -185,6 +193,7 @@ async function executeInventory(context: WorkflowExecutorContext): Promise<Workf
 async function executeSubtitleEvidence(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
   const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
   const inputs = inputArtifacts(context, ["inventory"]);
+  assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const subtitleRows: Array<{ assetId: string; relativePath: string; startMs: number; endMs: number; text: string }> = [];
   let sceneCount = 0, audioAssetCount = 0, transcriptCount = 0;
   for (const source of sources) {
@@ -214,6 +223,8 @@ async function executeAudioIndex(context: WorkflowExecutorContext): Promise<Work
   const { sources, fingerprint } = await collectSources(context.run.projectId, context.signal);
   const noiseDb = typeof context.stage.config.noiseDb === "number" ? Math.max(-80, Math.min(-10, context.stage.config.noiseDb)) : -35;
   const minDuration = typeof context.stage.config.minSilenceSeconds === "number" ? Math.max(0.1, Math.min(3, context.stage.config.minSilenceSeconds)) : 0.25;
+  const inputs = inputArtifacts(context, ["inventory"]);
+  assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const pauses: Array<{ assetId: string; relativePath: string; startMs: number; endMs: number; durationMs: number }> = [];
   const scanned: Array<{ assetId: string; relativePath: string; hasAudio: boolean; pauseCount: number }> = [];
   for (const source of sources) {
@@ -225,8 +236,8 @@ async function executeAudioIndex(context: WorkflowExecutorContext): Promise<Work
   }
   const config = { noiseDb, minSilenceSeconds: minDuration, detector: "ffmpeg-silencedetect" };
   const artifacts = [
-    await persistJson(context, "audio_index_manifest", { schemaVersion: 1, ...config, assets: scanned }, "application/json", fingerprint, [], config),
-    await persistJson(context, "pauses", { schemaVersion: 1, ...config, pauses }, "application/json", fingerprint, [], config),
+    await persistJson(context, "audio_index_manifest", { schemaVersion: 1, ...config, assets: scanned }, "application/json", fingerprint, inputs, config),
+    await persistJson(context, "pauses", { schemaVersion: 1, ...config, pauses }, "application/json", fingerprint, inputs, config),
   ];
   return { artifacts, validation: validation("short-drama.audio-index", "本地音轨停顿索引完成", [
     { id: "audio-scanned", passed: scanned.length > 0, message: `扫描 ${scanned.filter((item) => item.hasAudio).length} 个含音轨素材、${scanned.filter((item) => !item.hasAudio).length} 个无音轨素材` },
@@ -239,6 +250,8 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
   const role = providerService.getRoleStatus("story_analysis");
   const provider = providerService.getProviderForRole("story_analysis");
   if (!role?.ready || !provider) throw new Error(role?.reason || "未配置 story_analysis 模型角色；请先在设置中分配 Provider");
+  const inputs = inputArtifacts(context, ["ocr"]);
+  assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const targetCount = typeof context.stage.config.targetCount === "number" ? Math.max(1, Math.min(20, Math.floor(context.stage.config.targetCount))) : 5;
   const db = getDatabase();
   const existingIds = new Set((db.prepare("SELECT id FROM candidates WHERE project_id=?").all(context.run.projectId) as Array<{id:string}>).map((item) => item.id));
@@ -255,7 +268,6 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
     evidenceStatus:item.evidence_status, confidence:item.confidence, riskFlags:(()=>{try{return JSON.parse(item.risk_flags||"[]");}catch{return [];}})(), reviewStatus:item.review_status,
   }));
   if (created.length === 0) throw new Error("剧情理解没有生成新的高光候选；请检查模型输出和素材对白证据");
-  const inputs = inputArtifacts(context, ["ocr"]);
   const artifacts = [
     await persistJson(context, "story_map", { schemaVersion:1, assets:summaries }, "application/json", fingerprint, inputs),
     await persistJson(context, "hook_pool", { schemaVersion:1, candidates:created }, "application/json", fingerprint, inputs),
@@ -267,12 +279,15 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
 }
 
 async function executeDurationSolver(context: WorkflowExecutorContext): Promise<WorkflowExecutorResult> {
+  const { fingerprint } = await collectSources(context.run.projectId, context.signal);
+  const inputs = inputArtifacts(context, ["story-understanding"]);
+  assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const batches = batchService.listBatches(context.run.projectId);
   const configuredBatchId = typeof context.stage.config.batchId === "string" ? context.stage.config.batchId : null;
   const selected = configuredBatchId ? batches.find((item) => item.id === configuredBatchId) : batches.filter((item) => batchService.listVariants(item.id).length === 0).length === 1 ? batches.find((item) => batchService.listVariants(item.id).length === 0) : null;
   if (!selected) throw new Error(batches.length === 0 ? "请先在组合编排中创建批次，再继续时长预算和组合求解" : "当前项目有多个可用批次，或尚无空白批次；请创建一个专用于此工作流的新批次，避免自动猜测或覆盖已有方案");
   if (batchService.listVariants(selected.id).length > 0) throw new Error("所选批次已有方案。为保护已有编排，工作流不会自动覆盖；请创建一个空白批次后重试");
-  const result = batchService.generateBatchPlan(selected.id);
+  const result = batchService.generateBatchPlan(selected.id, { onlyIfEmpty: true });
   if (!result.ok) throw new Error(result.errorSummary || "组合求解未生成可用方案");
   const variants = batchService.listVariants(selected.id);
   if (variants.length === 0) throw new Error("组合求解没有生成任何方案");
@@ -281,8 +296,7 @@ async function executeDurationSolver(context: WorkflowExecutorContext): Promise<
     segment.effective_start_ms,segment.effective_end_ms,segment.role,
   ].join("\t")));
   const tsv = ["batch_id\tvariant_id\torder_index\tcandidate_id\tasset_id\tstart_ms\tend_ms\trole", ...rows].join("\n");
-  const { fingerprint } = await collectSources(context.run.projectId, context.signal);
-  const artifact = await persistText(context, "edit_plan", tsv, "text/tab-separated-values", fingerprint, inputArtifacts(context, ["story-understanding"]));
+  const artifact = await persistText(context, "edit_plan", tsv, "text/tab-separated-values", fingerprint, inputs);
   return { artifacts:[artifact], validation:validation("short-drama.duration-solver", "确定性组合求解已生成方案", [
     { id:"batch-plan", passed:variants.length>0, message:`批次 ${selected.id} 生成 ${variants.length} 条方案` },
     { id:"segments", passed:rows.length>0, message:`方案共包含 ${rows.length} 个时间线片段` },
@@ -300,6 +314,9 @@ async function executeAudioSnap(context: WorkflowExecutorContext): Promise<Workf
   const plan = await readArtifactText(context,"duration-solver","edit_plan");
   const pausesRaw = await readArtifactText(context,"audio-index","pauses");
   const pausesData = JSON.parse(pausesRaw) as { pauses:Array<{assetId:string;startMs:number;endMs:number}> };
+  const { fingerprint } = await collectSources(context.run.projectId,context.signal);
+  const inputs = inputArtifacts(context,["duration-solver","audio-index"]);
+  assertSourceFingerprint(inputs,fingerprint,context.stage.id);
   const lines = plan.trim().split(/\r?\n/);
   const header = lines.shift();
   if (header !== "batch_id\tvariant_id\torder_index\tcandidate_id\tasset_id\tstart_ms\tend_ms\trole") throw new Error("组合计划格式不匹配，无法执行音频落点吸附");
@@ -318,8 +335,7 @@ async function executeAudioSnap(context: WorkflowExecutorContext): Promise<Workf
     if (apply) { columns[6] = String(nearest); snappedCount++; }
     output.push([...columns,String(apply?delta:0),String(apply)].join("\t"));
   }
-  const { fingerprint } = await collectSources(context.run.projectId,context.signal);
-  const artifact = await persistText(context,"snapped_plan",output.join("\n"),"text/tab-separated-values",fingerprint,inputArtifacts(context,["duration-solver","audio-index"]));
+  const artifact = await persistText(context,"snapped_plan",output.join("\n"),"text/tab-separated-values",fingerprint,inputs);
   return { artifacts:[artifact],validation:validation("short-drama.audio-snap","基于本地 FFmpeg 静音区间生成音频落点建议",[
     {id:"plan-rows",passed:output.length>1,message:`处理 ${output.length-1} 个时间线片段`},
     {id:"snap-bounds",passed:true,message:`吸附 ${snappedCount} 个片段终点；单次最大偏移 1200ms；未写回原方案`},
@@ -366,10 +382,12 @@ async function executeValidateIterate(context: WorkflowExecutorContext): Promise
     if(variant&&(total<variant.duration_min_sec*1000||total>variant.duration_max_sec*1000)) errors.push(`方案总时长 ${(total/1000).toFixed(1)}s 不在 ${variant.duration_min_sec}-${variant.duration_max_sec}s 范围`);
     return {variantId,segmentCount:segments.length,totalDurationMs:total,errors,passed:errors.length===0};
   });
+  const { fingerprint } = await collectSources(context.run.projectId,context.signal);
+  const inputs = inputArtifacts(context,["audio-snap"]);
+  assertSourceFingerprint(inputs,fingerprint,context.stage.id);
   const failed = variants.filter((item)=>!item.passed);
   const report = {schemaVersion:1,checkedAt:new Date().toISOString(),variantCount:variants.length,passedCount:variants.length-failed.length,failedCount:failed.length,variants};
-  const { fingerprint } = await collectSources(context.run.projectId,context.signal);
-  const artifact = await persistJson(context,"validation_report",report,"application/json",fingerprint,inputArtifacts(context,["audio-snap"]));
+  const artifact = await persistJson(context,"validation_report",report,"application/json",fingerprint,inputs);
   const reportValidation = validation("short-drama.plan-validation","独立校验音频落点计划",[
     {id:"variant-count",passed:variants.length>0,message:`校验 ${variants.length} 条方案`},
     {id:"variant-rules",passed:failed.length===0,message:failed.length===0?"所有方案通过候选审核、证据、素材可用性、时间边界和时长约束":failed.map((item)=>`${item.variantId.slice(0,8)}：${item.errors.join("；")}`).join(" | ").slice(0,900)},
