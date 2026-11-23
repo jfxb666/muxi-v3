@@ -13,3 +13,22 @@ Three prototype HTML files were authored for comparison. The current environment
 - Open all three HTML files in a local browser at 1440×900 and 375×812.
 - Run Huashu `design_lint.py check` and `compare`; run `polish.py shot` and fix the three most damaging issues in each version.
 - User selects one direction or combines specific mechanisms; only then create `direction-approved.md` and begin production UI implementation.
+
+
+## Direction 3 selected · 2026-11-23
+
+The user selected **“方向三：双引擎智能工作台”**. The approved design contract is recorded in `docs/direction-approved.md`.
+
+### Selected-direction review (round 1 · source review, not screenshot review)
+
+1. **Navigation hierarchy** — retain Home / Workflow / AI Agent as the three top-level destinations; avoid exposing shared resources as duplicate destinations. In production, shared assets/tasks should resolve within the active project context.
+2. **Truthful state and action semantics** — keep all prototype counts and statuses visibly marked as illustrative. The simulated plan action must remain explicitly simulated and must not be confused with a real task execution.
+3. **Responsive and accessibility follow-up** — the prototype has responsive breakpoints and visible keyboard focus styles, but minimum touch target sizes, mobile stage navigation, contrast, and actual keyboard flow still require browser verification.
+
+### Round 2 / final verification status
+
+Not completed in this environment. No local browser/Playwright runtime is available through the GitHub-only workflow, so no screenshots were captured or visually inspected, no browser console result is claimed, and no `design_lint.py` result is claimed. Before production implementation is considered visually accepted, run Huashu's screenshot/polish and lint scripts at desktop and mobile viewports, then record the actual findings here.
+
+### Next implementation baseline
+
+Use Direction 3 as the production UI baseline. Reorganize the existing React routes and shell around Home / Workflow / AI Agent; preserve the existing domain services, preload APIs, IPC, SQLite, and workflow kernel. Implement in small reviewed increments and do not replace production UI with the standalone HTML prototype.
