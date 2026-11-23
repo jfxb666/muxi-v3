@@ -306,7 +306,7 @@ export function TasksPage() {
         )}
       />
 
-      <section className="mb-4 space-y-3">
+      <section className="mui-task-queue-tools mb-4 space-y-3">
         <div className="grid grid-cols-3 gap-2">
           <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>进行中</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.active}</div></div>
           <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>失败 / 取消</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.failed}</div></div>
