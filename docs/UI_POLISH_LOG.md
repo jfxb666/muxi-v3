@@ -152,3 +152,15 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - The shared five-stage context frame uses the same project-scoped task metric.
 - AppShell clears old project metadata, overview and task count while a different project loads. It no longer reloads project metadata on every in-project route navigation.
 - Source read-back only. No local typecheck, tests, build, Electron/browser execution, screenshot, console, or Huashu validation is claimed.
+
+
+## Production workspace experience · increment 13 · 2026-11-23
+
+- Unified stage readiness guidance across Workflow overview, all five production stage pages, and the Agent workspace using one shared helper derived from persisted project aggregates.
+- Added a five-stage output summary while explicitly avoiding fake execution percentages. QA, task status, and human approval remain detailed-record concerns.
+- Workflow cards now distinguish prerequisite blockers from attention guidance and show recovery/entry notes.
+- Agent's stage panel now provides direct, consistent links into each production stage and labels readiness with a shared vocabulary.
+- Task Center now supports local search, visible queue counts, clearer no-match messaging, return-to-composition navigation, and completed-render navigation into the existing export candidate flow.
+- Export remains protected by the pre-existing QA and human-approval checks; the new route only carries a render job identity.
+- Added responsive Direction 3 styles for the new production workspace surfaces and Task Center controls.
+- Source review only. No local typecheck, tests, build, Electron/browser runtime, screenshots, console, or Huashu validation is claimed.
