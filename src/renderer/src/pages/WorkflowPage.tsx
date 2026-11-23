@@ -50,23 +50,30 @@ export function WorkflowPage() {
       setMaintenance(null);
       setActiveTaskCount(null);
       setError(null);
-      const [result, maintenanceRaw, tasksRaw] = await Promise.all([
-        window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
-        window.muxi.workflows.maintenanceSummary({ projectId }).catch(() => null),
-        window.muxi.tasks.list({ projectId, filter: "active", limit: 500 }).catch(() => null),
-      ]);
-      if (cancelled) return;
-      const maintenanceResult = maintenanceRaw as IpcResult<WorkflowMaintenanceData> | null;
-      const tasksResult = tasksRaw as IpcResult<Array<{ status: string }>> | null;
-      setMaintenance(maintenanceResult?.ok ? maintenanceResult.data || null : null);
-      setActiveTaskCount(tasksResult?.ok ? tasksResult.data?.length ?? 0 : null);
-      if (!result.ok) setError(result.error || "无法读取项目生产状态");
-      else {
-        const match = result.data?.find((item) => item.id === projectId) || null;
-        setOverview(match);
-        if (!match) setError("项目不存在或无法读取，请返回首页重新选择项目。");
+      try {
+        const [result, maintenanceRaw, tasksRaw] = await Promise.all([
+          window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
+          window.muxi.workflows.maintenanceSummary({ projectId }).catch(() => null),
+          window.muxi.tasks.list({ projectId, filter: "active", limit: 500 }).catch(() => null),
+        ]);
+        if (cancelled) return;
+        const maintenanceResult = maintenanceRaw as IpcResult<WorkflowMaintenanceData> | null;
+        const tasksResult = tasksRaw as IpcResult<Array<{ project_id?: string; status: string }>> | null;
+        setMaintenance(maintenanceResult?.ok ? maintenanceResult.data || null : null);
+        setActiveTaskCount(tasksResult?.ok
+          ? tasksResult.data?.filter((task) => !task.project_id || task.project_id === projectId).length ?? 0
+          : null);
+        if (!result.ok) setError(result.error || "无法读取项目生产状态");
+        else {
+          const match = result.data?.find((item) => item.id === projectId) || null;
+          setOverview(match);
+          if (!match) setError("项目不存在或无法读取，请返回首页重新选择项目。");
+        }
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : "工作流数据加载失败");
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     })();
     return () => { cancelled = true; };
   }, [projectId]);
