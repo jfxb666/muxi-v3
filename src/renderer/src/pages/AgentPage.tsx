@@ -483,7 +483,7 @@ export function AgentPage() {
             <Button variant="default" icon={ScanSearch} disabled={scanBusy || agentRunActive || !overview?.rights_confirmed_at} loading={scanBusy} onClick={() => void startLocalScan()}>
               扫描 / 更新素材库
             </Button>
-            <Button variant="default" icon={Film} disabled={localBusy || agentRunActive || !overview?.asset_count || !overview?.rights_confirmed_at} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
+            <Button variant="default" icon={Film} disabled={localBusy || agentRunActive || !overview?.assets_ready || !overview?.rights_confirmed_at} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
               本地分析全部可用素材
             </Button>
             <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
