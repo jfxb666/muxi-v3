@@ -615,7 +615,9 @@ function registerIpcHandlersGuarded(): void {
   ipcMain.handle("muxi:workflows:create", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ projectId: z.string().uuid(), workflowId: z.literal("short-drama.batch-edit") }), raw);
-      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      const project = projectService.getProjectById(input.projectId);
+      if (!project) throw new Error("项目不存在");
+      if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动短剧批量剪辑工作流");
       return ok(workflowService.createWorkflowRun({ projectId: input.projectId, definition: SHORT_DRAMA_BATCH_WORKFLOW }));
     } catch (err) { return fail(err); }
   });
