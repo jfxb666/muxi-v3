@@ -169,3 +169,21 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 
 - Changed source files were read back from the target GitHub branch after writes.
 - No local typecheck, tests, production build, Electron runtime, browser/Playwright screenshots, console checks, or Huashu scripts were executed. Runtime acceptance remains outstanding.
+
+
+## Increment 13 — Production workspace experience pass
+
+- Added a shared `stageReadiness` model alongside the existing real-statistics `productionStages` model. It distinguishes hard prerequisites (for example, missing asset authorization, unusable project directory, no registered assets, or no completed render) from attention guidance (for example, no review candidates or the need to verify timeline/QA/human approval).
+- Added `workflowProgress` as a shared summary of stages with persisted output. The summary intentionally counts stage outputs rather than claiming task execution percentages.
+- Workflow overview now shows a five-stage production summary, per-stage readiness, entry conditions, recovery guidance, and explicit reminders that overview aggregates do not prove QA or approval.
+- The shared `WorkflowStageFrame` now surfaces the same readiness result inside each production page, so navigation and stage-level context use one source of truth.
+- Agent workspace now mirrors the same five-stage readiness model, with direct navigation from each stage row to its production page. Existing Agent plans, run event stream, confirmation controls, and maintenance artifact records remain intact.
+- Task Center now has local search across task title, task ID, status, progress stage, output path, variant/batch names, and error details; it adds queue status summaries and empty-search feedback.
+- Task Center now links a render task back to its composition workspace and, for completed jobs, to the export page using the existing render-job ID. Export's existing project candidate validation, QA failure gate, and approval gate remain authoritative; navigation does not grant export permission.
+- Added Direction 3 finishing styles for workflow overview, Agent stage readiness, Task Center search controls, task rows/details, and narrow-screen queue controls.
+- No new IPC endpoints, persisted schema, or autonomous production execution were added.
+
+## Verification boundaries for increment 13
+
+- GitHub source read-back confirms the shared readiness model and the corresponding Workflow, Agent, Task Center, stage-frame, and theme changes are present on the development branch.
+- No local TypeScript check, unit test, production build, Electron launch, browser/Playwright run, screenshot, console audit, or Huashu script execution was performed. The new UI must still be runtime-validated in the local Windows environment.
