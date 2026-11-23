@@ -208,3 +208,22 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - GitHub source read-back confirms the new workflow-run UI, existing IPC handoffs, stage invalidation/retry calls, Agent run creation, task provenance panel, and responsive style hooks are present.
 - The repository's workflow kernel currently exposes create/list/get/events/retry/invalidation APIs, but the full production-stage dispatcher/executor is not connected. “Create” and “retry” therefore mean persisted run creation/queueing only.
 - No local TypeScript check, unit tests, production build, Electron launch, Playwright/browser run, desktop/mobile screenshots, console audit, or Huashu lint/polish execution was performed. Visual QA remains pending in the local runtime.
+
+
+## Increment 15 — Real short-drama executors and dependency dispatcher
+
+- Registered nine short-drama stage executors in the Electron main-process startup: local asset inventory, scene/Whisper subtitle timing, FFmpeg silence indexing, provider-backed story understanding, deterministic batch planning, silence-onset snapping, independent plan validation, portable timeline-manifest packaging, and manual acceptance checklist generation.
+- Added a per-run serialized dispatcher that claims only dependency-ready stages, advances safe work automatically, stops at each non-read-only permission boundary for exact-stage user approval, and does not carry approval to later stages.
+- Executor resolution now happens before claiming a stage. Missing or mismatched handlers leave the stage pending with a stage.executor_missing audit event rather than incrementing the attempt or recording a false business failure.
+- Claim selection now skips pending stages whose dependencies are incomplete so independent branches can continue. When remaining work is waiting on failed/blocked predecessors, the run is explicitly paused with an audit event.
+- Startup recovery now re-offers queued and paused runs to the dispatcher after recovery. Non-idempotent interrupted stages remain blocked for manual review.
+- Short-drama downstream stages compare source fingerprints to upstream artifacts; a changed source requires invalidation/reprocessing instead of mixing artifacts from different source snapshots.
+- The duration solver creates/reuses a workflow-run + source-fingerprint-isolated batch when no batch is pinned (defaults: 3 variants, 30–60 seconds, automatic strategy). A transactional onlyIfEmpty guard prevents replacing any existing variant set; retries reuse previously created variants.
+- Final automatic outputs are a hash-verified MUXI portable multi-timeline manifest and a manual acceptance checklist. The manifest clearly declares that it is not a native Jianying project; native editor generation, final rendering, and export remain separate work.
+- Added tests/workflow-dispatcher.test.ts for approval gates, missing executors, and independent dependency branches. Tests are source-authored only and have not been run in this environment.
+
+## Increment 15 validation boundary
+
+- GitHub source read-back confirms the dispatcher, executor registration, IPC/preload dispatch path, startup recovery hook, batch isolation guard, artifact stages, and test source are present.
+- No local TypeScript check, unit test run, build, Electron launch, media fixture run, Whisper/FFmpeg execution, Playwright/browser QA, screenshot, native Jianying import, or Huashu lint/polish run has been performed. Do not treat source read-back as runtime acceptance.
+- Detailed runtime semantics, prerequisites, stage outputs and remaining native-editor boundary: docs/SHORT_DRAMA_WORKFLOW_EXECUTION.md.
