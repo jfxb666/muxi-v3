@@ -25,6 +25,7 @@ import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
 import { replyToAgent } from "../ai/agent-service";
 import * as workflowService from "../workflows/workflow-service";
+import * as workflowMaintenance from "../workflows/maintenance";
 import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
 import * as agentRuntime from "../ai/agent-runtime";
 import type { ProviderConfig } from "../ai/provider-adapter";
@@ -650,6 +651,26 @@ function registerIpcHandlersGuarded(): void {
     try {
       const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64) }), raw);
       return ok(workflowService.retryFailedWorkflowStage(input.runId, input.stageId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:invalidateStage", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64), reason: z.string().trim().min(1).max(1000) }), raw);
+      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
+      return ok(workflowMaintenance.invalidateWorkflowStageAndDependents(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:artifactGcPreview", async () => {
+    try { return ok(await workflowMaintenance.collectUnreferencedWorkflowArtifacts({ dryRun: true })); }
+    catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:artifactGcRun", async (_event, raw: unknown) => {
+    try {
+      validate(z.object({ confirm: z.literal(true) }), raw);
+      return ok(await workflowMaintenance.collectUnreferencedWorkflowArtifacts({ dryRun: false }));
     } catch (err) { return fail(err); }
   });
 
