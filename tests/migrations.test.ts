@@ -21,6 +21,10 @@ describe("migrations", () => {
     expect(names).toContain("qa_reports");
     expect(names).toContain("schema_migrations");
     expect(names).toEqual(expect.arrayContaining(["workflow_runs", "workflow_stages", "workflow_artifacts", "workflow_events", "agent_runs", "agent_run_events"]));
+    const analysisColumns = db.prepare("PRAGMA table_info(analysis_runs)").all() as { name: string }[];
+    expect(analysisColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      "workflow_run_id", "workflow_source_fingerprint", "workflow_config_hash",
+    ]));
     const artifactColumns = db.prepare("PRAGMA table_info(workflow_artifacts)").all() as { name: string }[];
     expect(artifactColumns.map((column) => column.name)).toEqual(expect.arrayContaining(["stage_config_hash", "producer_version", "size_bytes", "verified_at"]));
     const artifactIndexes = db.prepare("PRAGMA index_list(workflow_artifacts)").all() as { name: string; unique: number }[];
@@ -44,7 +48,7 @@ describe("migrations", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(14);
+    expect(count.c).toBe(15);
   });
 
   it("adds scan, provider model and export records schema", () => {
@@ -101,7 +105,7 @@ describe("migrations", () => {
   });
 
   it("applies v11-v14 when upgrading from a v10 database (C-06)", () => {
-    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用 v11-v14。
+    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用 v11-v15。
     for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
       db.exec(migration.sql);
       db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)").run(migration.version, migration.name);
@@ -109,7 +113,7 @@ describe("migrations", () => {
     runMigrations(db);
     const versions = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     const columns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
     expect(columns.some((c) => c.name === "qa_report_id")).toBe(true);
     expect(columns.some((c) => c.name === "invalidated_at")).toBe(true);
@@ -157,7 +161,7 @@ describe("migrations", () => {
     expect(columnsAfter.some((c) => c.name === "qa_report_id")).toBe(true);
     const versionsAfter = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   });
 });
 
