@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowRight, Bot, CheckCircle2, Circle, FolderOpen, Loader2, RefreshCw,
+  ArrowRight, Bot, CheckCircle2, FolderOpen, Loader2, RefreshCw,
   ScanSearch, Send, Settings2, Sparkles, Workflow, Film, ShieldCheck,
 } from "lucide-react";
 import { Button, Chip, PageHeader } from "../components/ui";
