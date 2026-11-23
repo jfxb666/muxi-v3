@@ -9,6 +9,9 @@ import { recoverInterruptedScans } from "./services/scan-service";
 import { recoverInterruptedAnalysisRuns } from "./ai/analysis-service";
 import { recoverInterruptedWorkflowRuns } from "./workflows/workflow-service";
 import { registerShortDramaWorkflowExecutors } from "./workflows/short-drama-batch/executors";
+import { dispatchWorkflowRun } from "./workflows/executor-registry";
+import * as projectService from "./services/project-service";
+import { listWorkflowRuns } from "./workflows/workflow-service";
 import { cleanupWorkflowArtifactTemps } from "./workflows/artifact-store";
 import { recoverInterruptedAgentRuns } from "./ai/agent-run-store";
 import { log } from "./services/logger";
@@ -109,6 +112,11 @@ app.whenReady().then(async () => {
   const interruptedScans = recoverInterruptedScans();
   const interruptedAnalyses = recoverInterruptedAnalysisRuns();
   const interruptedWorkflows = recoverInterruptedWorkflowRuns();
+  for (const project of projectService.listProjects()) {
+    for (const run of listWorkflowRuns(project.id)) {
+      if (run.status === "queued") void dispatchWorkflowRun({ runId: run.id }).catch(() => undefined);
+    }
+  }
   const interruptedAgentRuns = recoverInterruptedAgentRuns();
   if (recovery.markedFailed > 0 || recovery.orphanPartials > 0 || recovery.preservedOutputs > 0) {
     log.info(`重启恢复完成: failed=${recovery.markedFailed} orphans=${recovery.orphanPartials} preserved=${recovery.preservedOutputs}`);
