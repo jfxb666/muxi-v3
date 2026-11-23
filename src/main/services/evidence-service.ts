@@ -49,6 +49,17 @@ export function listEvidenceForProject(projectId: string): EvidenceRow[] {
   return db.prepare("SELECT * FROM evidence WHERE project_id = ? ORDER BY asset_id ASC, start_ms ASC").all(projectId) as unknown as EvidenceRow[];
 }
 
+export function getProjectEvidenceCounts(projectId: string): { sceneCount: number; transcriptSegmentCount: number } {
+  const db = getDatabase();
+  const rows = db.prepare(
+    "SELECT kind, count(*) as count FROM evidence WHERE project_id = ? AND kind IN ('scene', 'transcript') GROUP BY kind"
+  ).all(projectId) as Array<{ kind: string; count: number }>;
+  return {
+    sceneCount: rows.find((row) => row.kind === "scene")?.count ?? 0,
+    transcriptSegmentCount: rows.find((row) => row.kind === "transcript")?.count ?? 0,
+  };
+}
+
 export function getEvidenceByIds(ids: string[]): EvidenceRow[] {
   if (ids.length === 0) return [];
   const db = getDatabase();
