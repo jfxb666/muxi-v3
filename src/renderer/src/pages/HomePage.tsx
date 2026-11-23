@@ -125,8 +125,12 @@ export function HomePage() {
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <h2 className="mt-1 text-lg font-semibold text-slate-100">继续上次创作</h2>
+              <p className="mt-1 text-xs text-slate-400">项目列表与统计分别读取；统计不可用时不会用零值代替。</p>
             </div>
-            {focus && <Chip tone="mint">最近更新</Chip>}
+            <div className="flex items-center gap-2">
+              {focus && <Chip tone="mint">最近更新</Chip>}
+              <Button size="sm" variant="ghost" icon={RefreshCw} disabled={loading} onClick={() => setRefreshKey((value) => value + 1)}>刷新</Button>
+            </div>
           </div>
           {loading ? (
             <div className="space-y-3"><Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-10 w-full" /></div>
