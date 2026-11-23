@@ -102,6 +102,32 @@ function recommendedRoute(overview: {
   return "tasks";
 }
 
+function resolveSuggestedRoute(
+  message: string,
+  overview: {
+    asset_count: number;
+    assets_ready: number;
+    analyzed_count: number;
+    pending_candidates: number;
+    approved_candidates: number;
+    completed_renders: number;
+    export_count: number;
+  },
+  sceneEvidenceAssetCount: number
+): AgentRoute {
+  const text = message.toLowerCase();
+  if (/(设置|模型配置|provider|api.?key|密钥)/i.test(text)) return "settings";
+  if (/(导出|下载成片|成片文件)/.test(text)) return "export";
+  if (/(高光|候选|人工审核|审核片段)/.test(text)) return "candidates";
+  if (/(编排|剪辑|时间线|组合)/.test(text)) return "composition";
+  if (/(渲染|任务中心|任务进度|任务状态)/.test(text)) return "tasks";
+  if (/(剧情分析|ai识别|识别素材|分析素材)/i.test(text)) {
+    return overview.assets_ready > 0 && sceneEvidenceAssetCount < overview.assets_ready ? "assets" : "analysis";
+  }
+  if (/(扫描|素材库|素材管理|视频目录|导入视频)/.test(text)) return "assets";
+  return recommendedRoute(overview, sceneEvidenceAssetCount);
+}
+
 export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutput> {
   const overview = listProjectOverviews().find((row) => row.id === input.projectId);
   if (!overview) throw new Error("当前项目不存在，请返回项目总览重新选择");
@@ -243,7 +269,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
 
   return {
     reply: validated.data.reply,
-    nextRoute: validated.data.nextRoute === "none" ? fallbackRoute : validated.data.nextRoute,
+    nextRoute: resolveSuggestedRoute(input.message, overview, evidenceCounts.sceneAssetCount),
     suggestedAction: explicitAction,
     actionReason,
     providerReady: true,
