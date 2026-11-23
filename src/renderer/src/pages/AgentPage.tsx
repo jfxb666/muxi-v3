@@ -444,7 +444,7 @@ export function AgentPage() {
                     (message.role === "user" ? "rounded-br-sm" : "rounded-bl-sm")}
                     style={message.role === "user"
                       ? { background: "linear-gradient(135deg, var(--color-primary-strong), var(--color-primary))", color: "#fff" }
-                      : { background: "rgba(33,30,73,0.85)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}>
+                      : { background: "rgba(23,46,69,0.85)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}>
                     {message.text}
                   </div>
                   {message.suggestion && (
