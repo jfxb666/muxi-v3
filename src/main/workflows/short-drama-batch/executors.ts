@@ -606,7 +606,7 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
   const inputs = inputArtifacts(context, ["draft-build", "ocr"]);
   assertSourceFingerprint(inputs, fingerprint, context.stage.id);
   const subtitleText = await readArtifactText(context, "ocr", "subtitles_absolute");
-  const subtitleLines = subtitleText.trim().split(/\\r?\\n/);
+  const subtitleLines = subtitleText.trim().split(/\r?\n/);
   if (subtitleLines.shift() !== "asset_id\trelative_path\tstart_ms\tend_ms\ttext") {
     throw new Error("本地对白时间轴格式不匹配，已阻止剪映字幕生成");
   }
