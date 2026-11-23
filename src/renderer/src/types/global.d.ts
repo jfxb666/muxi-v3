@@ -92,6 +92,10 @@ declare global {
         get: (input: { runId: string }) => Promise<unknown>;
         events: (input: { runId: string; afterSequence?: number }) => Promise<unknown>;
         retryStage: (input: { runId: string; stageId: string }) => Promise<unknown>;
+        maintenanceSummary: (input: { projectId: string }) => Promise<unknown>;
+        invalidateStage: (input: { runId: string; stageId: string; reason: string }) => Promise<unknown>;
+        artifactGcPreview: () => Promise<unknown>;
+        artifactGcRun: (input: { confirm: true }) => Promise<unknown>;
       };
       candidates: {
         list: (input: { projectId: string }) => Promise<unknown>;
