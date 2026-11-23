@@ -174,7 +174,7 @@ export function pauseWorkflowAwaitingDependencies(runId:string):WorkflowRunSnaps
    const definition=json<WorkflowStageDefinition>(row.definition_json,{} as WorkflowStageDefinition);
    return definition.dependsOn.some(dependency=>{
     const parent=byId.get(dependency);
-    return !parent||parent.status==="failed"||parent.status==="blocked"||parent.status==="cancelled";
+    return !parent||parent.status==="failed"||parent.status==="blocked";
    });
   });
   if(blocked.length>0&&run.status!=="paused"){
