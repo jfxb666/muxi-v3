@@ -20,7 +20,7 @@ import {
   collectInvalidatedStageIds,
   executeWorkflowArtifactGc,
   getWorkflowMaintenanceSummary,
-  invalidateWorkflowStageAndDependents,
+  invalidateWorkflowStageAndDependents as invalidateWorkflowStageAndDependentsWithGrant,
   previewWorkflowArtifactGc,
   previewWorkflowStageInvalidation
 } from "../src/main/workflows/maintenance";
@@ -91,6 +91,11 @@ function stageRows(runId: string) {
   return getDatabase().prepare("SELECT stage_id,status,attempt,started_at,finished_at,error,validation_json FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(runId) as Array<{ stage_id: string; status: string; attempt: number; started_at: string | null; finished_at: string | null; error: string | null; validation_json: string | null }>;
 }
 
+function invalidateWorkflowStageAndDependents(input: { runId: string; stageId: string; reason: string }): string[] {
+  const preview = previewWorkflowStageInvalidation({ runId: input.runId, stageId: input.stageId });
+  return invalidateWorkflowStageAndDependentsWithGrant({ ...input, previewToken: preview.token });
+}
+
 function artifactStageIds(runId: string): string[] {
   return (getDatabase().prepare("SELECT stage_id FROM workflow_artifacts WHERE run_id=? ORDER BY stage_id").all(runId) as Array<{ stage_id: string }>).map(row => row.stage_id);
 }
@@ -102,13 +107,34 @@ function setStageStatus(runId: string, stageId: string, status: string) {
 describe("workflow stage invalidation (real sqlite)", () => {
   it("returns the authoritative downstream closure from persisted definitions", () => {
     const { runId } = seedCompletedRun();
-    expect(previewWorkflowStageInvalidation({ runId, stageId: "story" })).toEqual(["story", "draft"]);
+    expect(previewWorkflowStageInvalidation({ runId, stageId: "story" }).affectedStageIds).toEqual(["story", "draft"]);
   });
 
   it("refuses to preview a run while any stage is running", () => {
     const { runId } = seedCompletedRun({ status: "paused" });
     setStageStatus(runId, "draft", "running");
     expect(() => previewWorkflowStageInvalidation({ runId, stageId: "story" })).toThrow(/仍有阶段在执行/);
+  });
+
+  it("rejects execution when persisted dependencies changed after preview and requires a new confirmation", () => {
+    const { runId } = seedCompletedRun();
+    const preview = previewWorkflowStageInvalidation({ runId, stageId: "story" });
+    const definition = getDatabase().prepare("SELECT definition_json FROM workflow_stages WHERE run_id=? AND stage_id='draft'").get(runId) as { definition_json: string };
+    const changed = { ...JSON.parse(definition.definition_json), dependsOn: ["inventory"] };
+    getDatabase().prepare("UPDATE workflow_stages SET definition_json=? WHERE run_id=? AND stage_id='draft'").run(JSON.stringify(changed), runId);
+
+    expect(() => invalidateWorkflowStageAndDependentsWithGrant({ runId, stageId: "story", reason: "配置变更", previewToken: preview.token })).toThrow(/定义已变化/);
+    expect(stageRows(runId).every(row => row.status === "completed")).toBe(true);
+    expect(artifactStageIds(runId)).toHaveLength(chain.length);
+    const refreshed = previewWorkflowStageInvalidation({ runId, stageId: "story" });
+    expect(refreshed.affectedStageIds).toEqual(["story"]);
+  });
+
+  it("burns invalidation preview grants after one execution attempt", () => {
+    const { runId } = seedCompletedRun();
+    const preview = previewWorkflowStageInvalidation({ runId, stageId: "story" });
+    invalidateWorkflowStageAndDependentsWithGrant({ runId, stageId: "story", reason: "确认失效", previewToken: preview.token });
+    expect(() => invalidateWorkflowStageAndDependentsWithGrant({ runId, stageId: "story", reason: "重放", previewToken: preview.token })).toThrow(/过期或无效/);
   });
 
   it("resets the stage and its transitive dependants, keeps attempts and clears artifacts and validation", () => {
