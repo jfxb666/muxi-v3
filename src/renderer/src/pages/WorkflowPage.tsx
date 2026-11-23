@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ListChecks, ScanSearch } from "lucide-react";
 import { Button, Chip, ErrorBanner, Skeleton } from "../components/ui";
-import { buildGuideSteps, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey } from "../lib/next-step";
+import { buildGuideSteps, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey, stageReadiness, workflowProgress } from "../lib/next-step";
 
 interface ProjectOverview extends AssistantOverview {
   id: string;
@@ -82,10 +82,11 @@ export function WorkflowPage() {
   const guideSteps = overview ? buildGuideSteps(overview) : [];
   const guideByKey = new Map(guideSteps.map((step) => [step.key, step]));
   const projectName = overview?.name || "当前项目";
+  const progress = overview ? workflowProgress(overview) : null;
   const routes = overview ? stages.map((stage) => {
     const guideKey = ({ assets: "assets", analysis: "local-analysis", review: "review", render: "render", export: "export" } as const)[stage.key];
     const guide = guideByKey.get(guideKey);
-    return { ...stage, guide, route: STAGE_PAGE_ROUTES[stage.key], ...STAGE_DETAILS[stage.key] };
+    return { ...stage, guide, route: STAGE_PAGE_ROUTES[stage.key], readiness: stageReadiness(overview, stage.key), ...STAGE_DETAILS[stage.key] };
   }) : [];
 
   return (
@@ -109,7 +110,19 @@ export function WorkflowPage() {
       {overview && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold text-slate-200">项目共享上下文</div><div className="mt-1 text-xs text-slate-400">素材 {overview.asset_count} · 已识别 {overview.analyzed_count} · 待审核 {overview.pending_candidates} · 已批准 {overview.approved_candidates} · 已渲染 {overview.completed_renders} · 已导出 {overview.export_count}</div></div><div className="flex flex-wrap gap-2"><Chip tone={["available","empty"].includes(overview.root_status)?"mint":"warning"}>{["available","empty"].includes(overview.root_status)?"项目目录可用":"项目目录需检查"}</Chip><Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"授权已记录":"授权未记录"}</Chip></div></div>
       </section>}
-      {maintenance && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
+      {overview && progress && <section className="rounded-xl border border-sky-900/60 bg-sky-950/20 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><div className="text-xs font-semibold text-slate-100">生产链总览</div><p className="mt-1 text-xs text-slate-400">已有真实产出阶段：{progress.completed}/{progress.total}。这不是任务执行百分比，也不代表 QA 或交付批准。</p></div>
+          <Chip tone={progress.completed === progress.total ? "mint" : "primary"}>{progress.completed === progress.total ? "五阶段均有产出" : "下一步：" + (routes.find((stage) => stage.key === progress.next)?.title || "查看记录")}</Chip>
+        </div>
+        <div className="mt-3 grid grid-cols-5 gap-1.5" aria-label="五阶段产出概览">
+          {routes.map((stage) => <div key={stage.key} className="min-w-0">
+            <div className="h-1.5 rounded-full" style={{ background: stage.state === "done" ? "var(--color-success)" : "var(--color-border)" }} />
+            <div className="mt-1 truncate text-[10px] text-slate-400">{stage.title}</div>
+          </div>)}
+        </div>
+      </section>}
+            {maintenance && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><h2 className="text-sm font-semibold text-slate-100">共享任务与产物记录</h2><p className="mt-1 text-xs text-slate-400">与 Agent 工作区读取同一份持久化工作流数据</p></div>
           <Button size="sm" variant="ghost" onClick={()=>navigate(`/project/${projectId}/tasks`)}>查看任务详情</Button>
@@ -147,6 +160,10 @@ export function WorkflowPage() {
               <div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold text-slate-100">{stage.title}</h3><Chip tone={stage.state === "done" ? "mint" : stage.state === "active" ? "primary" : "neutral"}>{stage.state === "done" ? "已有产出" : stage.state === "active" ? "建议下一步" : "待开始"}</Chip></div>
               <p className="mt-1 text-sm text-slate-300">{stage.description}</p>
               {stage.guide && <p className="mt-2 text-xs text-slate-400">{stage.guide.description}</p>}
+              <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${stage.readiness.level === "blocked" ? "border-rose-900/60 bg-rose-950/20" : stage.readiness.level === "attention" ? "border-amber-900/50 bg-amber-950/15" : "border-sky-900/50 bg-sky-950/15"}`}>
+                <span className="font-medium">{stage.readiness.level === "blocked" ? "前置条件" : stage.readiness.level === "attention" ? "需要留意" : "当前就绪"}</span>
+                <div className="mt-1 text-slate-300">{stage.readiness.message}</div>
+              </div>
               <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2"><div className="rounded-lg bg-slate-950/45 px-3 py-2"><span className="text-slate-500">输入</span><div className="mt-1 text-slate-300">{stage.input}</div></div><div className="rounded-lg bg-slate-950/45 px-3 py-2"><span className="text-slate-500">产出</span><div className="mt-1 text-slate-300">{stage.output}</div></div><div className="rounded-lg border border-sky-900/60 bg-sky-950/20 px-3 py-2"><span className="text-sky-300">进入条件 / 确认点</span><div className="mt-1 text-slate-300">{stage.gate}</div></div><div className="rounded-lg border border-amber-900/50 bg-amber-950/15 px-3 py-2"><span className="text-amber-300">异常恢复</span><div className="mt-1 text-slate-300">{stage.recovery}</div></div></div>
             </div>
             <Button variant={stage.state === "active" ? "primary" : "default"} size="sm" onClick={() => navigate(`/project/${projectId}/${stage.route}`)}>打开阶段</Button>
