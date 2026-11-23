@@ -101,14 +101,31 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
   const overview = listProjectOverviews().find((row) => row.id === input.projectId);
   if (!overview) throw new Error("当前项目不存在，请返回项目总览重新选择");
 
+  // Derive execution intent from the latest user message and trusted local project state.
+  // This path deliberately works even when the chat Provider is unavailable.
+  let explicitAction = classifyExplicitLocalAction(input.message);
+  if (
+    explicitAction === "scan_assets" &&
+    (!overview.rights_confirmed_at || !["available", "empty"].includes(overview.root_status))
+  ) explicitAction = "none";
+  if (
+    explicitAction === "prepare_local_evidence" &&
+    (overview.asset_count === 0 || overview.assets_ready === 0 || !overview.rights_confirmed_at)
+  ) explicitAction = "none";
+  const actionReason = explicitAction === "scan_assets"
+    ? "你明确要求扫描或更新素材库；将启动项目目录的本地增量扫描。"
+    : explicitAction === "prepare_local_evidence"
+      ? "你明确要求本地场景切分或语音转写；只处理当前项目中可用的素材。"
+      : "";
+
   const roleStatus = getRoleStatus("story_analysis");
   const fallbackRoute = recommendedRoute(overview);
   if (!roleStatus?.ready) {
     return {
       reply: "我已经读取到当前项目进度。要启用自然语言智能对话，请到「设置 → AI 模型」配置并测试「剧情分析」模型角色。你仍然可以使用右侧的本地工作流按钮，不需要先配置云端模型。",
       nextRoute: overview.asset_count === 0 ? "assets" : "settings",
-      suggestedAction: "none",
-      actionReason: "",
+      suggestedAction: explicitAction,
+      actionReason,
       providerReady: false,
     };
   }
@@ -170,32 +187,10 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     throw new Error("小幕建议未通过安全格式校验，请重试。");
   }
 
-  // Tool authorization is derived from the latest user message, never from model output or chat history.
-  // The model may explain the action, but it cannot create execution intent.
-  let action = classifyExplicitLocalAction(input.message);
-  if (
-    action === "scan_assets" &&
-    (!overview.rights_confirmed_at || !["available", "empty"].includes(overview.root_status))
-  ) {
-    action = "none";
-  }
-  if (
-    action === "prepare_local_evidence" &&
-    (overview.asset_count === 0 || overview.assets_ready === 0 || !overview.rights_confirmed_at)
-  ) {
-    action = "none";
-  }
-
-  const actionReason = action === "scan_assets"
-    ? "你明确要求扫描或更新素材库；将启动项目目录的本地增量扫描。"
-    : action === "prepare_local_evidence"
-      ? "你明确要求本地场景切分或语音转写；只处理当前项目中可用的素材。"
-      : "";
-
   return {
     reply: validated.data.reply,
     nextRoute: validated.data.nextRoute === "none" ? fallbackRoute : validated.data.nextRoute,
-    suggestedAction: action,
+    suggestedAction: explicitAction,
     actionReason,
     providerReady: true,
   };
