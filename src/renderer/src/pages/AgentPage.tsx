@@ -649,7 +649,7 @@ export function AgentPage() {
                     <span>已有产出的生产阶段</span><span className="tabular-nums">{progress.completed}/{progress.total}</span>
                   </div>
                   <div className="grid grid-cols-5 gap-1">
-                    {stages.map((stage) => <div key={stage.key} className="h-1.5 rounded-full" title={stage.label} style={{background:stage.state==="done"?"var(--color-success)":"var(--color-border)"}} />)}
+                    {stages.map((stage) => <div key={stage.key} className="h-1.5 rounded-full" title={stage.label} style={{background:stage.state==="done"?"var(--color-mint)":"var(--color-border)"}} />)}
                   </div>
                   <div className="space-y-1.5">
                     {stages.map((stage) => {
