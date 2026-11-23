@@ -113,3 +113,12 @@ npm run e2e
 - 原有素材、AI 识别、候选审核、编排、渲染、QA、批准和导出链路无回归。
 
 本审查不代表测试已通过，也不代表 PR 已可合并。PR #3 必须保持 Draft，直到本地验证完成。
+
+
+## v0.5.0 原生 Tool Calling 第一阶段
+
+本轮继续升级后，新增了受限的 OpenAI-compatible Tool Calling 协议支持：Provider Adapter 可传递工具定义并解析 `tool_calls`；Agent Service 最多运行 3 轮、每轮最多 4 次工具调用，当前唯一可调用工具为只读 `get_project_status`。工具名、空参数、调用 ID 和参数长度由主进程校验，工具结果由本地项目服务实时生成后回传模型。
+
+未知工具、非法参数、重复调用 ID、调用数量/轮数超限均拒绝。扫描和本地场景/ASR 任务仍只接受用户明确指令，并继续走确定性主进程授权路径。对不支持工具调用的 Provider，在 400/404/422 请求形态错误时退回普通 JSON chat，不会执行工具。
+
+新增 `src/main/ai/agent-tools.ts` 与 `tests/agent-tools.test.ts`；新增完整说明见 `docs/agent-workbench-v0.5.0.md`。测试仅已编写，尚未在 Windows 本机执行。
