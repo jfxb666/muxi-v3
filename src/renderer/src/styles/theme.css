@@ -3153,3 +3153,49 @@ button:disabled,
     bottom: calc(76px + env(safe-area-inset-bottom) + 12px);
   }
 }
+
+
+/* ---- Production workspace finishing pass: direction 3 ---- */
+.mui-workflow-overview {
+  border-color: rgba(77, 157, 223, 0.22) !important;
+  background: linear-gradient(135deg, rgba(16, 44, 70, 0.72), rgba(8, 19, 33, 0.82)) !important;
+}
+.mui-agent-stage-readiness > button {
+  min-height: 34px;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+.mui-agent-stage-readiness > button:hover {
+  border-color: rgba(105, 217, 255, 0.34) !important;
+  background: rgba(38, 119, 189, 0.12) !important;
+}
+.mui-task-queue-tools .mui-input {
+  min-height: 36px;
+  border-color: rgba(77, 157, 223, 0.22);
+  background: rgba(8, 19, 33, 0.72);
+}
+.mui-task-queue-tools .mui-input:focus {
+  border-color: rgba(105, 217, 255, 0.62);
+  box-shadow: 0 0 0 3px rgba(77, 157, 223, 0.13);
+}
+.mui-task-row {
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.78), rgba(8, 19, 33, 0.84)) !important;
+}
+.mui-task-row:hover {
+  background: linear-gradient(145deg, rgba(23, 46, 69, 0.9), rgba(8, 19, 33, 0.92)) !important;
+}
+.mui-task-detail {
+  background: linear-gradient(145deg, rgba(16, 34, 56, 0.88), rgba(8, 19, 33, 0.94)) !important;
+}
+@media (max-width: 720px) {
+  .mui-task-queue-tools > .grid {
+    gap: 6px;
+  }
+  .mui-task-queue-tools .flex.min-w-0 {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .mui-task-queue-tools .mui-input {
+    max-width: none;
+    width: 100%;
+  }
+}
