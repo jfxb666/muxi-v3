@@ -244,6 +244,18 @@ async function verifyAndDescribeDraft(input: {
 }): Promise<NativeJianyingDraftResult> {
   const lintRun = await runCapcutCli(input.cliPath, ["lint", input.draftPath], input.signal);
   if (lintRun.status === null || lintRun.status >= 2) {
+    await fs.writeFile(path.join(input.draftPath, ".muxi-workflow.json"), JSON.stringify({
+      schemaVersion: 1,
+      workflowRunId: input.workflowRunId,
+      variantId: input.variantId,
+      sourceFingerprint: input.sourceFingerprint,
+      specFingerprint: input.specFingerprint,
+      draftName: input.draftName,
+      capcutCliVersion: input.packageVersion,
+      status: "lint_failed",
+      generatedAt: new Date().toISOString(),
+      error: lintRun.stderr.slice(-1200),
+    } satisfies DraftSidecar, null, 2), "utf8");
     throw new Error(`剪映草稿结构检查失败（退出码 ${String(lintRun.status)}）：${lintRun.stderr.slice(-1200)}`);
   }
   const lint = parseJson<LintResult>(lintRun.stdout, "lint");
@@ -252,6 +264,8 @@ async function verifyAndDescribeDraft(input: {
     throw new Error(`无法读取剪映草稿版本信息：${versionRun.stderr.slice(-1000)}`);
   }
   const version = parseJson<VersionResult>(versionRun.stdout, "version");
+  if (version.app_source !== "lv") throw new Error("草稿库未识别为剪映（JianYing）；拒绝把 CapCut 或未知编辑器工程标记为剪映原生草稿");
+  if (version.support?.write_guard === "refuse" || version.support?.status === "unsupported") throw new Error("capcut-cli 判定当前剪映版本/工程结构不支持安全写入；没有使用 --force-write 绕过保护");
   const files = await fs.readdir(input.draftPath);
   const timelineName = files.includes("draft_content.json") ? "draft_content.json" : files.includes("draft_info.json") ? "draft_info.json" : null;
   if (!timelineName) throw new Error("生成目录中没有剪映原生时间线文件");
@@ -333,18 +347,26 @@ export async function createNativeJianyingDrafts(input: {
     if (projectsRun.status !== 0) throw new Error(`无法定位剪映草稿库：${projectsRun.stderr.slice(-1000)}`);
     parseJson<CliProjectsResult>(projectsRun.stdout, "projects");
 
+  const sourceAssetsByVariant = input.variants.map((variant) => {
+    const assets = new Map<string, NativeTimelineSegment & { width: number | null; height: number | null; fps: number | null; fileSizeBytes: number | null }>();
+    for (const segment of variant.segments) {
+      if (!assets.has(segment.sourcePath)) assets.set(segment.sourcePath, segment);
+    }
+    return Array.from(assets.values());
+  });
+  const estimatedTotalBytes = sourceAssetsByVariant.reduce(
+    (total, assets) => total + assets.reduce((sum, asset) => sum + (asset.fileSizeBytes ?? 0), 0),
+    0,
+  );
+  const maxMediaCopyBytes = input.maxMediaCopyBytes ?? DEFAULT_MAX_NATIVE_COPY_BYTES;
+  if (!Number.isSafeInteger(maxMediaCopyBytes) || maxMediaCopyBytes <= 0) throw new Error("原生剪映素材复制上限配置无效");
+  if (estimatedTotalBytes > maxMediaCopyBytes) {
+    throw new Error(`原生剪映草稿预计复制素材 ${(estimatedTotalBytes / (1024 ** 3)).toFixed(1)} GiB，超过本次工作流上限 ${(maxMediaCopyBytes / (1024 ** 3)).toFixed(1)} GiB；本次尚未创建任何草稿，请减少方案数量或调整阶段 maxNativeDraftCopyBytes 配置`);
+  }
+
     for (const [index, variant] of input.variants.entries()) {
       if (input.signal.aborted) throw new Error("剪映草稿生成已取消");
-      const sourceAssets = new Map<string, NativeTimelineSegment & { width: number | null; height: number | null; fps: number | null; fileSizeBytes: number | null }>();
-      for (const segment of variant.segments) {
-        const existing = sourceAssets.get(segment.sourcePath);
-        if (!existing) sourceAssets.set(segment.sourcePath, segment);
-      }
-      const estimatedMediaCopyBytes = Array.from(sourceAssets.values()).reduce((sum, segment) => sum + (segment.fileSizeBytes ?? 0), 0);
-      estimatedTotalBytes += estimatedMediaCopyBytes;
-      if (estimatedTotalBytes > maxMediaCopyBytes) {
-        throw new Error(`原生剪映草稿预计复制素材 ${(estimatedTotalBytes / (1024 ** 3)).toFixed(1)} GiB，超过本次工作流上限 ${(maxMediaCopyBytes / (1024 ** 3)).toFixed(1)} GiB；请减少方案数量或调整阶段 maxNativeDraftCopyBytes 配置`);
-      }
+      const estimatedMediaCopyBytes = sourceAssetsByVariant[index].reduce((sum, segment) => sum + (segment.fileSizeBytes ?? 0), 0);
       const first = variant.segments[0];
       if (!first) throw new Error(`方案没有时间线片段：${variant.id}`);
       const draftName = `MUXI-${input.projectId.slice(0, 8)}-${input.workflowRunId.slice(0, 8)}-${variant.id.slice(0, 8)}`;
@@ -372,7 +394,7 @@ export async function createNativeJianyingDrafts(input: {
         const sidecar = await loadSidecar(existingPath);
         if (!sidecar || sidecar.workflowRunId !== input.workflowRunId || sidecar.variantId !== variant.id ||
             sidecar.sourceFingerprint !== input.sourceFingerprint || sidecar.specFingerprint !== specFingerprint ||
-            sidecar.capcutCliVersion !== CAPCUT_CLI_VERSION || sidecar.status !== "ready") {
+            sidecar.capcutCliVersion !== CAPCUT_CLI_VERSION || !["ready", "created_pending_lint", "lint_failed"].includes(sidecar.status)) {
           throw new Error(`剪映草稿目录已存在但不是同一工作流的可验证产物，拒绝覆盖：${existingPath}`);
         }
         draftPath = existingPath;
@@ -390,8 +412,8 @@ export async function createNativeJianyingDrafts(input: {
           throw new Error("capcut-cli 返回的草稿路径或生成状态无效");
         }
         draftPath = result.draft_path;
-        if (!path.isAbsolute(draftPath) || !path.resolve(draftPath).startsWith(path.resolve(path.dirname(draftPath)) + path.sep)) {
-          throw new Error("capcut-cli 返回的草稿路径不安全");
+        if (!path.isAbsolute(draftPath) || path.basename(path.resolve(draftPath)) !== draftName) {
+          throw new Error("capcut-cli 返回的草稿路径不符合预期");
         }
         warnings = result.warnings || [];
         await fs.writeFile(path.join(draftPath, ".muxi-workflow.json"), JSON.stringify({
