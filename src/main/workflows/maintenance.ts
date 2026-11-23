@@ -4,6 +4,7 @@ import path from "node:path";
 import { app } from "electron";
 import { getDatabase } from "../database/connection";
 import type { WorkflowStageStatus } from "./contracts";
+import { withWorkflowArtifactLock } from "./artifact-lock";
 
 type StageRow = { stage_id: string; status: WorkflowStageStatus; definition_json: string };
 type DefinitionStage = { id: string; dependsOn?: string[]; idempotent?: boolean };
@@ -67,6 +68,22 @@ export function invalidateWorkflowStageAndDependents(input: { runId: string; sta
   return affected.map(item => item.row.stage_id);
 }
 
+export async function collectUnreferencedWorkflowArtifacts(input: { dryRun?: boolean } = {}): Promise<{ scanned: number; orphaned: number; removed: number; bytes: number }> {
+  return withWorkflowArtifactLock(() => collectUnreferencedWorkflowArtifactsUnlocked(input));
+}
+
+export function getWorkflowMaintenanceSummary(): { artifactCount: number; referencedBytes: number; cacheReuseCount: number; stages: Array<{ runId: string; stageId: string; status: string; attempt: number; startedAt: string | null; finishedAt: string | null; dependencies: string[]; error: string | null; validation: unknown; artifacts: Array<{ key: string; uri: string; sha256: string | null; sizeBytes: number | null; mediaType: string; sourceFingerprint: string | null; stageConfigHash: string | null; producerVersion: string | null; metadata: unknown }> }> } {
+  const db = getDatabase();
+  const totals = db.prepare("SELECT COUNT(*) AS artifactCount, COALESCE(SUM(size_bytes),0) AS referencedBytes, SUM(CASE WHEN metadata_json LIKE '%reusedFromRunId%' THEN 1 ELSE 0 END) AS cacheReuseCount FROM workflow_artifacts").get() as { artifactCount: number; referencedBytes: number; cacheReuseCount: number };
+  const rows = db.prepare("SELECT s.run_id,s.stage_id,s.status,s.attempt,s.started_at,s.finished_at,s.definition_json,s.error,s.validation_json FROM workflow_stages s JOIN workflow_runs r ON r.id=s.run_id ORDER BY r.updated_at DESC,s.stage_order").all() as Array<{run_id:string;stage_id:string;status:string;attempt:number;started_at:string|null;finished_at:string|null;definition_json:string;error:string|null;validation_json:string|null}>;
+  const stages = rows.map(row => {
+    const definition = JSON.parse(row.definition_json) as { dependsOn?: string[] };
+    const artifacts = db.prepare("SELECT artifact_key,uri,sha256,size_bytes,media_type,source_fingerprint,stage_config_hash,producer_version,metadata_json FROM workflow_artifacts WHERE run_id=? AND stage_id=?").all(row.run_id,row.stage_id) as Array<{artifact_key:string;uri:string;sha256:string|null;size_bytes:number|null;media_type:string;source_fingerprint:string|null;stage_config_hash:string|null;producer_version:string|null;metadata_json:string}>;
+    return { runId:row.run_id,stageId:row.stage_id,status:row.status,attempt:row.attempt,startedAt:row.started_at,finishedAt:row.finished_at,dependencies:definition.dependsOn??[],error:row.error,validation:row.validation_json?JSON.parse(row.validation_json):null,artifacts:artifacts.map(a=>({key:a.artifact_key,uri:a.uri,sha256:a.sha256,sizeBytes:a.size_bytes,mediaType:a.media_type,sourceFingerprint:a.source_fingerprint,stageConfigHash:a.stage_config_hash,producerVersion:a.producer_version,metadata:a.metadata_json?JSON.parse(a.metadata_json):{}}))};
+  });
+  return { artifactCount:totals.artifactCount, referencedBytes:totals.referencedBytes, cacheReuseCount:totals.cacheReuseCount??0, stages };
+}
+
 const SHA256 = /^[a-f0-9]{64}$/;
 function artifactRoot(): string {
   return path.join(app.getPath("userData"), "artifacts", "workflows");
@@ -76,7 +93,7 @@ function artifactRoot(): string {
  * Removes only valid SHA-256 object files with no database references.
  * Dry-run is the default; callers must explicitly opt into deletion.
  */
-export async function collectUnreferencedWorkflowArtifacts(input: { dryRun?: boolean } = {}): Promise<{ scanned: number; orphaned: number; removed: number; bytes: number }> {
+async function collectUnreferencedWorkflowArtifactsUnlocked(input: { dryRun?: boolean } = {}): Promise<{ scanned: number; orphaned: number; removed: number; bytes: number }> {
   const dryRun = input.dryRun !== false;
   const root = artifactRoot();
   const objectsRoot = path.join(root, "objects");
@@ -95,10 +112,12 @@ export async function collectUnreferencedWorkflowArtifacts(input: { dryRun?: boo
       if (!SHA256.test(sha256) || sha256.slice(0, 2) !== prefix.name) continue;
       scanned++;
       if (referenced.has(sha256)) continue;
-      orphaned++;
       const filePath = path.join(dir, entry.name);
       const stat = await fs.stat(filePath).catch(() => null);
       if (!stat?.isFile()) continue;
+      // A 24-hour grace period protects recently promoted objects and crash recovery.
+      if (Date.now() - stat.mtimeMs < 24 * 60 * 60 * 1000) continue;
+      orphaned++;
       bytes += stat.size;
       if (!dryRun) {
         // Re-check immediately before unlink so a newly-created cross-run reference is not deleted.
