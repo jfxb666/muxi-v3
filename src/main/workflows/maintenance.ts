@@ -8,6 +8,22 @@ import type { WorkflowStageStatus } from "./contracts";
 type StageRow = { stage_id: string; status: WorkflowStageStatus; definition_json: string };
 type DefinitionStage = { id: string; dependsOn?: string[]; idempotent?: boolean };
 
+export function collectInvalidatedStageIds(stages: Array<{ id: string; dependsOn?: string[] }>, stageId: string): string[] {
+  if (!stages.some(stage => stage.id === stageId)) throw new Error("阶段不存在");
+  const invalid = new Set<string>([stageId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const stage of stages) {
+      if (!invalid.has(stage.id) && (stage.dependsOn ?? []).some(dep => invalid.has(dep))) {
+        invalid.add(stage.id);
+        changed = true;
+      }
+    }
+  }
+  return stages.filter(stage => invalid.has(stage.id)).map(stage => stage.id);
+}
+
 function appendMaintenanceEvent(runId: string, type: string, stageId: string | null, message: string, payload: unknown): void {
   const db = getDatabase();
   const row = db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM workflow_events WHERE run_id=?").get(runId) as { n: number };
@@ -28,18 +44,8 @@ export function invalidateWorkflowStageAndDependents(input: { runId: string; sta
   const rows = db.prepare("SELECT stage_id, status, definition_json FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(input.runId) as StageRow[];
   const stages = rows.map(row => ({ row, definition: JSON.parse(row.definition_json) as DefinitionStage }));
   if (!stages.some(item => item.row.stage_id === input.stageId)) throw new Error("阶段不存在");
-  const invalid = new Set<string>([input.stageId]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const item of stages) {
-      if (!invalid.has(item.row.stage_id) && (item.definition.dependsOn ?? []).some(dep => invalid.has(dep))) {
-        invalid.add(item.row.stage_id);
-        changed = true;
-      }
-    }
-  }
-  const affected = stages.filter(item => invalid.has(item.row.stage_id));
+  const invalidatedIds = new Set(collectInvalidatedStageIds(stages.map(item => ({ id: item.row.stage_id, dependsOn: item.definition.dependsOn })), input.stageId));
+  const affected = stages.filter(item => invalidatedIds.has(item.row.stage_id));
   if (affected.some(item => item.row.status === "running")) throw new Error("受影响阶段仍在执行，必须先停止执行器再失效");
   const now = new Date().toISOString();
   db.exec("BEGIN IMMEDIATE");
