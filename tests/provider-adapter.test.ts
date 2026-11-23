@@ -141,10 +141,14 @@ describe("provider adapter", () => {
     expect(parseChatCompletionPayload("{", 200)).toMatchObject({
       ok: false, errorCode: "invalid_response", httpStatus: 200,
     });
+    expect(parseChatCompletionPayload("null", 200)).toMatchObject({
+      ok: false, errorCode: "invalid_response", httpStatus: 200,
+    });
     const parsed = parseChatCompletionPayload(JSON.stringify({
       choices: [{ message: { content: "safe", tool_calls: [
         { id: "ok", type: "function", function: { name: "get_project_status", arguments: "{}" } },
         { id: "bad", type: "other", function: { name: "run_shell", arguments: "{}" } },
+        null,
       ] } }],
     }), 200);
     expect(parsed.ok).toBe(true);
