@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle, Check, CheckCircle2, Film, FolderSearch, Grid2X2, List,
@@ -75,6 +75,7 @@ function resolution(asset: Asset): string {
 export function AssetsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const loadRequestRef = useRef(0);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [scan, setScan] = useState<ScanRun | null>(null);
   const [selectedId, setSelectedId] = useState("");
@@ -92,10 +93,12 @@ export function AssetsPage() {
 
   const load = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++loadRequestRef.current;
     const [assetsResult, scanResult] = await Promise.all([
       window.muxi.assets.list({ projectId }) as Promise<IpcResult>,
       window.muxi.scan.latest({ projectId }) as Promise<IpcResult>,
     ]);
+    if (requestId !== loadRequestRef.current) return;
     if (assetsResult.ok) {
       setAssets((assetsResult.data as Asset[]) || []);
     } else {
@@ -104,7 +107,10 @@ export function AssetsPage() {
     if (scanResult.ok) setScan((scanResult.data as ScanRun | null) ?? null);
   }, [projectId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { loadRequestRef.current += 1; };
+  }, [load]);
 
   const scanActive = !!scan && ["queued", "running"].includes(scan.status);
   useEffect(() => {
@@ -283,9 +289,12 @@ export function AssetsPage() {
   };
 
   const sendSelectionToAnalysis = () => {
-    const ids = selectedIds.size > 0 ? [...selectedIds] : (selected ? [selected.id] : []);
+    const requestedIds = selectedIds.size > 0 ? [...selectedIds] : (selected ? [selected.id] : []);
+    const ids = assets
+      .filter((asset) => requestedIds.includes(asset.id) && asset.availability_status === "available")
+      .map((asset) => asset.id);
     if (ids.length === 0) {
-      setError("请先选择至少一个可用素材");
+      setError("所选素材中没有可用文件。请检查缺失或探测失败项，或选择其他可用素材。");
       return;
     }
     sessionStorage.setItem("muxi.analysis.selection", JSON.stringify(ids));
