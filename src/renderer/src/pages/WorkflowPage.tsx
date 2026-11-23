@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ListChecks, ScanSearch } from "lucide-react";
 import { Button, Chip, ErrorBanner, Skeleton } from "../components/ui";
@@ -38,6 +38,8 @@ const STAGE_DETAILS: Record<StageKey, { title: string; description: string; inpu
 
 export function WorkflowPage() {
   const { projectId = "" } = useParams<{ projectId: string }>();
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
   const navigate = useNavigate();
   const [overview, setOverview] = useState<ProjectOverview | null>(null);
   const [maintenance, setMaintenance] = useState<WorkflowMaintenanceData | null>(null);
@@ -55,6 +57,9 @@ export function WorkflowPage() {
     void (async () => {
       setLoading(true);
       setOverview(null);
+      setWorkflowRuns([]);
+      setSelectedRunId("");
+      setWorkflowEvents([]);
       setMaintenance(null);
       setActiveTaskCount(null);
       setError(null);
@@ -124,10 +129,12 @@ export function WorkflowPage() {
     setWorkflowActionBusy(true);
     try {
       const previewRaw = await window.muxi.workflows.previewInvalidateStage({ runId, stageId });
+      if (activeProjectIdRef.current !== projectId) return;
       const preview = previewRaw as IpcResult<{affectedStageIds:string[];token:string;expiresAt:string}>;
       if (!preview.ok || !preview.data) throw new Error(preview.error || "无法预览阶段失效范围");
-      if (!window.confirm("将使以下阶段及其下游失效并等待重新处理：\\n" + preview.data.affectedStageIds.join(" → ") + "\\n\\n现有产物保留在缓存回收期内。继续？")) return;
+      if (!window.confirm("将使以下阶段及其下游失效并等待重新处理：\n" + preview.data.affectedStageIds.join(" → ") + "\n\n现有产物保留在缓存回收期内。继续？")) return;
       const raw = await window.muxi.workflows.invalidateStage({runId,stageId,reason:reason.trim(),previewToken:preview.data.token});
+      if (activeProjectIdRef.current !== projectId) return;
       const result = raw as IpcResult<string[]>;
       if (!result.ok) throw new Error(result.error || "阶段失效操作失败");
       const [runRaw, eventsRaw, listRaw] = await Promise.all([
@@ -154,6 +161,7 @@ export function WorkflowPage() {
     setWorkflowActionBusy(true);
     try {
       const raw = await window.muxi.workflows.retryStage({ runId, stageId });
+      if (activeProjectIdRef.current !== projectId) return;
       const result = raw as IpcResult<WorkflowRun>;
       if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
       if (result.data.projectId !== projectId) throw new Error("返回的工作流不属于当前项目");
