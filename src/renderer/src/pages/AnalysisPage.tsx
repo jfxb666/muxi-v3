@@ -9,6 +9,7 @@ import {
   Panel, PanelHead, ProgressBar, Toggle, cx, timecode, fileNameOf,
 } from "../components/ui";
 
+import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
 interface Asset {
   id: string;
   source_path: string;
@@ -439,6 +440,7 @@ export function AnalysisPage() {
   const elapsed = runStartedAt ? Math.max(0, Math.round((Date.now() - runStartedAt) / 1000)) : 0;
 
   return (
+    <WorkflowStageFrame stageKey="analysis">
     <div className="mui-page mui-page-tight">
       <PageHeader
         helpArticleId="analysis-review"
@@ -879,6 +881,7 @@ export function AnalysisPage() {
         </div>
       </div>
     </div>
+    </WorkflowStageFrame>
   );
 }
 
