@@ -298,7 +298,7 @@ async function verifyAndDescribeDraft(input: {
     throw new Error(`无法读取剪映草稿版本信息：${versionRun.stderr.slice(-1000)}`);
   }
   const version = parseJson<VersionResult>(versionRun.stdout, "version");
-  if (version.app_source !== "lv") throw new Error("草稿库未识别为剪映（JianYing）；拒绝把 CapCut 或未知编辑器工程标记为剪映原生草稿");
+  if (version.app_source !== "lv" || !version.app_version?.startsWith("5.9")) throw new Error("生成结果未继承可读取的剪映 5.9.x 工程模板；拒绝标记为剪映原生草稿");
   if (version.support?.write_guard === "refuse" || version.support?.status === "unsupported") throw new Error("capcut-cli 判定当前剪映版本/工程结构不支持安全写入；没有使用 --force-write 绕过保护");
   const files = await fs.readdir(input.draftPath);
   const timelineName = files.includes("draft_content.json") ? "draft_content.json" : files.includes("draft_info.json") ? "draft_info.json" : null;
@@ -379,7 +379,27 @@ export async function createNativeJianyingDrafts(input: {
     // Check for the user's existing managed draft store before writing any projects.
     const projectsRun = await runCapcutCli(cliPath, ["projects", "--drafts", jianyingDraftsDir], input.signal);
     if (projectsRun.status !== 0) throw new Error(`无法定位剪映草稿库：${projectsRun.stderr.slice(-1000)}`);
-    parseJson<CliProjectsResult>(projectsRun.stdout, "projects");
+    const store = parseJson<CliProjectsResult>(projectsRun.stdout, "projects");
+    const compatibleSeeds: Array<{ path: string; appVersion: string }> = [];
+    for (const project of store.projects || []) {
+      const versionRun = await runCapcutCli(cliPath, ["version", project.path], input.signal);
+      if (versionRun.status !== 0) continue; // Encrypted/unreadable projects cannot be used as a seed.
+      const version = parseJson<VersionResult>(versionRun.stdout, "version");
+      if (version.app_source === "unknown") continue;
+      if (version.app_source !== "lv") {
+        throw new Error("剪映草稿库中混入了非剪映工程；为避免 CLI 选错模板，本次原生草稿生成已停止");
+      }
+      if (!version.app_version?.startsWith("5.9")) {
+        throw new Error(`当前剪映草稿库可读取的版本为 ${version.app_version || "unknown"}，适配器只允许使用经保守验证的 5.9.x 工程作为模板`);
+      }
+      if (version.support?.write_guard === "refuse") {
+        throw new Error("capcut-cli 对当前剪映草稿库给出 refuse 写入保护；未创建任何原生工程");
+      }
+      compatibleSeeds.push({ path: project.path, appVersion: version.app_version });
+    }
+    if (compatibleSeeds.length === 0) {
+      throw new Error("未找到可读取的剪映 5.9.x 模板工程。请先在本机剪映 5.9.x 中创建并保存一个空白草稿，再重试；不会使用 CapCut 模板冒充剪映工程");
+    }
 
     const sourceAssetsByVariant = input.variants.map((variant) => {
       const assets = new Map<string, NativeTimelineSegment & { width: number | null; height: number | null; fps: number | null; fileSizeBytes: number | null }>();
@@ -437,7 +457,7 @@ export async function createNativeJianyingDrafts(input: {
       } else {
         const specPath = path.join(stagingDir, `variant-${index + 1}.json`);
         await fs.writeFile(specPath, JSON.stringify(spec, null, 2), "utf8");
-        const compile = await runCapcutCli(cliPath, ["compile", specPath, "--out", path.join(jianyingDraftsDir, draftName), "--template", "bundled", "--jianying"], input.signal);
+        const compile = await runCapcutCli(cliPath, ["compile", specPath, "--out", path.join(jianyingDraftsDir, draftName), "--template", "auto", "--jianying"], input.signal);
         if (compile.status !== 0) {
           throw new Error(`剪映草稿生成失败（退出码 ${String(compile.status)}）：${compile.stderr.slice(-1500)}`);
         }
