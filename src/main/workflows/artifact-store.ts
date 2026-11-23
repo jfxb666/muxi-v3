@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { app } from "electron";
 import { getDatabase } from "../database/connection";
 import type { WorkflowArtifactInput } from "./contracts";
+import { withWorkflowArtifactLock } from "./artifact-lock";
 
 const SAFE_SEGMENT=/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 const SHA256=/^[a-f0-9]{64}$/;
@@ -74,7 +75,7 @@ export async function cleanupWorkflowArtifactTemps():Promise<number>{
  }
  await visit(root);return removed;
 }
-async function commitTempFile(input:ArtifactCacheKey & {mediaType:string;tempPath:string;root:string;metadata?:Record<string,unknown>}):Promise<WorkflowArtifactInput>{
+async function commitTempFileUnlocked(input:ArtifactCacheKey & {mediaType:string;tempPath:string;root:string;metadata?:Record<string,unknown>}):Promise<WorkflowArtifactInput>{
  const {sha256,sizeBytes}=await hashFile(input.tempPath);
  const dir=path.join(input.root,"objects",sha256.slice(0,2));
  await fs.mkdir(dir,{recursive:true});
@@ -100,6 +101,9 @@ async function commitTempFile(input:ArtifactCacheKey & {mediaType:string;tempPat
    size_bytes=excluded.size_bytes,verified_at=excluded.verified_at,created_at=CURRENT_TIMESTAMP`)
   .run(randomUUID(),input.runId,input.stageId,input.key,uri,input.mediaType,sha256,input.sourceFingerprint,JSON.stringify(metadata),input.stageConfigHash,input.producerVersion,sizeBytes,now);
  return {key:input.key,uri,mediaType:input.mediaType,sha256,sourceFingerprint:input.sourceFingerprint,producerStageId:input.stageId,stageConfigHash:input.stageConfigHash,producerVersion:input.producerVersion,sizeBytes,metadata};
+}
+async function commitTempFile(input:ArtifactCacheKey & {mediaType:string;tempPath:string;root:string;metadata?:Record<string,unknown>}):Promise<WorkflowArtifactInput>{
+ return withWorkflowArtifactLock(() => commitTempFileUnlocked(input));
 }
 export async function writeWorkflowArtifact(input:ArtifactCacheKey & {mediaType:string;data:Uint8Array;metadata?:Record<string,unknown>}):Promise<WorkflowArtifactInput>{
  assertCacheKey(input);
