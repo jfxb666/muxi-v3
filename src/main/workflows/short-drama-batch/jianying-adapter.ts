@@ -339,30 +339,28 @@ export async function createNativeJianyingDrafts(input: {
 
   const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), "muxi-capcut-"));
   const results: NativeJianyingDraftResult[] = [];
-  let estimatedTotalBytes = 0;
-  const maxMediaCopyBytes = input.maxMediaCopyBytes ?? DEFAULT_MAX_NATIVE_COPY_BYTES;
   try {
     // Check for the user's existing managed draft store before writing any projects.
     const projectsRun = await runCapcutCli(cliPath, ["projects"], input.signal);
     if (projectsRun.status !== 0) throw new Error(`无法定位剪映草稿库：${projectsRun.stderr.slice(-1000)}`);
     parseJson<CliProjectsResult>(projectsRun.stdout, "projects");
 
-  const sourceAssetsByVariant = input.variants.map((variant) => {
-    const assets = new Map<string, NativeTimelineSegment & { width: number | null; height: number | null; fps: number | null; fileSizeBytes: number | null }>();
-    for (const segment of variant.segments) {
-      if (!assets.has(segment.sourcePath)) assets.set(segment.sourcePath, segment);
+    const sourceAssetsByVariant = input.variants.map((variant) => {
+      const assets = new Map<string, NativeTimelineSegment & { width: number | null; height: number | null; fps: number | null; fileSizeBytes: number | null }>();
+      for (const segment of variant.segments) {
+        if (!assets.has(segment.sourcePath)) assets.set(segment.sourcePath, segment);
+      }
+      return Array.from(assets.values());
+    });
+    const estimatedTotalBytes = sourceAssetsByVariant.reduce(
+      (total, assets) => total + assets.reduce((sum, asset) => sum + (asset.fileSizeBytes ?? 0), 0),
+      0,
+    );
+    const maxMediaCopyBytes = input.maxMediaCopyBytes ?? DEFAULT_MAX_NATIVE_COPY_BYTES;
+    if (!Number.isSafeInteger(maxMediaCopyBytes) || maxMediaCopyBytes <= 0) throw new Error("原生剪映素材复制上限配置无效");
+    if (estimatedTotalBytes > maxMediaCopyBytes) {
+      throw new Error(`原生剪映草稿预计复制素材 ${(estimatedTotalBytes / (1024 ** 3)).toFixed(1)} GiB，超过本次工作流上限 ${(maxMediaCopyBytes / (1024 ** 3)).toFixed(1)} GiB；本次尚未创建任何草稿，请减少方案数量或调整阶段 maxNativeDraftCopyBytes 配置`);
     }
-    return Array.from(assets.values());
-  });
-  const estimatedTotalBytes = sourceAssetsByVariant.reduce(
-    (total, assets) => total + assets.reduce((sum, asset) => sum + (asset.fileSizeBytes ?? 0), 0),
-    0,
-  );
-  const maxMediaCopyBytes = input.maxMediaCopyBytes ?? DEFAULT_MAX_NATIVE_COPY_BYTES;
-  if (!Number.isSafeInteger(maxMediaCopyBytes) || maxMediaCopyBytes <= 0) throw new Error("原生剪映素材复制上限配置无效");
-  if (estimatedTotalBytes > maxMediaCopyBytes) {
-    throw new Error(`原生剪映草稿预计复制素材 ${(estimatedTotalBytes / (1024 ** 3)).toFixed(1)} GiB，超过本次工作流上限 ${(maxMediaCopyBytes / (1024 ** 3)).toFixed(1)} GiB；本次尚未创建任何草稿，请减少方案数量或调整阶段 maxNativeDraftCopyBytes 配置`);
-  }
 
     for (const [index, variant] of input.variants.entries()) {
       if (input.signal.aborted) throw new Error("剪映草稿生成已取消");
@@ -403,7 +401,7 @@ export async function createNativeJianyingDrafts(input: {
       } else {
         const specPath = path.join(stagingDir, `variant-${index + 1}.json`);
         await fs.writeFile(specPath, JSON.stringify(spec, null, 2), "utf8");
-        const compile = await runCapcutCli(cliPath, ["compile", specPath, "--template", "auto"], input.signal);
+        const compile = await runCapcutCli(cliPath, ["compile", specPath], input.signal);
         if (compile.status !== 0) {
           throw new Error(`剪映草稿生成失败（退出码 ${String(compile.status)}）：${compile.stderr.slice(-1500)}`);
         }
@@ -411,10 +409,18 @@ export async function createNativeJianyingDrafts(input: {
         if (!result.ok || !result.draft_path || path.basename(result.draft_path) !== draftName) {
           throw new Error("capcut-cli 返回的草稿路径或生成状态无效");
         }
-        draftPath = result.draft_path;
-        if (!path.isAbsolute(draftPath) || path.basename(path.resolve(draftPath)) !== draftName) {
+        draftPath = path.resolve(result.draft_path);
+        if (!path.isAbsolute(result.draft_path) || path.basename(draftPath) !== draftName) {
           throw new Error("capcut-cli 返回的草稿路径不符合预期");
         }
+        const registered = parseJson<CliProjectsResult>(
+          (await runCapcutCli(cliPath, ["projects", draftName], input.signal)).stdout,
+          "projects",
+        );
+        const registeredMatches = (registered.projects || []).filter(
+          (project) => project.folder === draftName && path.resolve(path.dirname(project.path)) === draftPath,
+        );
+        if (registeredMatches.length !== 1) throw new Error("剪映草稿未能在本机草稿库中唯一定位，已停止后续处理");
         warnings = result.warnings || [];
         await fs.writeFile(path.join(draftPath, ".muxi-workflow.json"), JSON.stringify({
           schemaVersion: 1,
