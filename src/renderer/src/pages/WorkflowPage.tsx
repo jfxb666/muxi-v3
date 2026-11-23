@@ -110,7 +110,7 @@ export function WorkflowPage() {
       {overview && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold text-slate-200">项目共享上下文</div><div className="mt-1 text-xs text-slate-400">素材 {overview.asset_count} · 已识别 {overview.analyzed_count} · 待审核 {overview.pending_candidates} · 已批准 {overview.approved_candidates} · 已渲染 {overview.completed_renders} · 已导出 {overview.export_count}</div></div><div className="flex flex-wrap gap-2"><Chip tone={["available","empty"].includes(overview.root_status)?"mint":"warning"}>{["available","empty"].includes(overview.root_status)?"项目目录可用":"项目目录需检查"}</Chip><Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"授权已记录":"授权未记录"}</Chip></div></div>
       </section>}
-      {overview && progress && <section className="rounded-xl border border-sky-900/60 bg-sky-950/20 p-4">
+      {overview && progress && <section className="mui-workflow-overview rounded-xl border border-sky-900/60 bg-sky-950/20 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><div className="text-xs font-semibold text-slate-100">生产链总览</div><p className="mt-1 text-xs text-slate-400">已有真实产出阶段：{progress.completed}/{progress.total}。这不是任务执行百分比，也不代表 QA 或交付批准。</p></div>
           <Chip tone={progress.completed === progress.total ? "mint" : "primary"}>{progress.completed === progress.total ? "五阶段均有产出" : "下一步：" + (routes.find((stage) => stage.key === progress.next)?.title || "查看记录")}</Chip>
