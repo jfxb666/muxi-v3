@@ -101,7 +101,7 @@ const api = {
     invalidateStage: (input: { runId: string; stageId: string; reason: string }) => invoke("muxi:workflows:invalidateStage", input),
     maintenanceSummary: (input: { projectId: string }) => invoke("muxi:workflows:maintenanceSummary", input),
     artifactGcPreview: () => invoke("muxi:workflows:artifactGcPreview"),
-    artifactGcRun: (input: { confirm: true }) => invoke("muxi:workflows:artifactGcRun", input),
+    artifactGcRun: (input: { confirm: true; token: string }) => invoke("muxi:workflows:artifactGcRun", input),
   },
   candidates: {
     list: (input: { projectId: string }) => invoke("muxi:candidates:list", input),

@@ -55,7 +55,7 @@ export function getProjectEvidenceCounts(projectId: string): { sceneCount: numbe
   const db = getDatabase();
   const rows = db.prepare(
     "SELECT e.kind, count(*) as count, count(DISTINCT e.asset_id) as asset_count FROM evidence e INNER JOIN assets a ON a.id = e.asset_id AND a.availability_status = 'available' WHERE e.project_id = ? AND e.kind IN ('scene', 'transcript') GROUP BY e.kind"
-  ).all(projectId) as Array<{ kind: string; count: number }>;
+  ).all(projectId) as Array<{ kind: string; count: number; asset_count: number }>;
   return {
     sceneCount: rows.find((row) => row.kind === "scene")?.count ?? 0,
     sceneAssetCount: rows.find((row) => row.kind === "scene")?.asset_count ?? 0,

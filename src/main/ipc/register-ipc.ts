@@ -672,14 +672,14 @@ function registerIpcHandlersGuarded(): void {
   });
 
   ipcMain.handle("muxi:workflows:artifactGcPreview", async () => {
-    try { return ok(await workflowMaintenance.collectUnreferencedWorkflowArtifacts({ dryRun: true })); }
+    try { return ok(await workflowMaintenance.previewWorkflowArtifactGc()); }
     catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:workflows:artifactGcRun", async (_event, raw: unknown) => {
     try {
-      validate(z.object({ confirm: z.literal(true) }), raw);
-      return ok(await workflowMaintenance.collectUnreferencedWorkflowArtifacts({ dryRun: false }));
+      const input = validate(z.object({ confirm: z.literal(true), token: z.string().uuid() }), raw);
+      return ok(await workflowMaintenance.executeWorkflowArtifactGc({ token: input.token }));
     } catch (err) { return fail(err); }
   });
 

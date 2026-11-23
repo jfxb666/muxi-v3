@@ -95,7 +95,7 @@ declare global {
         maintenanceSummary: (input: { projectId: string }) => Promise<unknown>;
         invalidateStage: (input: { runId: string; stageId: string; reason: string }) => Promise<unknown>;
         artifactGcPreview: () => Promise<unknown>;
-        artifactGcRun: (input: { confirm: true }) => Promise<unknown>;
+        artifactGcRun: (input: { confirm: true; token: string }) => Promise<unknown>;
       };
       candidates: {
         list: (input: { projectId: string }) => Promise<unknown>;

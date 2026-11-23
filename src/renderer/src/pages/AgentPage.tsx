@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { Button, Chip, PageHeader } from "../components/ui";
 import { nextStepAction, productionStages, type AssistantOverview } from "../lib/next-step";
+import { formatWorkflowStageDuration } from "../lib/workflow-duration";
 
 type AgentRoute =
   | "projects" | "assets" | "analysis" | "candidates"
@@ -39,11 +40,11 @@ interface WorkflowMaintenanceStage {
   error: string | null; validation: { status?: string; summary?: string; checks?: Array<{ id: string; passed: boolean; message: string; evidenceRefs?: string[] }> } | null;
   artifacts: Array<{ key: string; uri: string; sha256: string | null; sizeBytes: number | null; mediaType: string; sourceFingerprint: string | null; stageConfigHash: string | null; producerVersion: string | null; metadata: Record<string, unknown> }>;
 }
-interface WorkflowMaintenanceData { artifactCount: number; referencedBytes: number; cacheReuseCount: number; stages: WorkflowMaintenanceStage[]; }
-interface ArtifactGcPreview { scanned: number; orphaned: number; removed: number; bytes: number; }
+interface WorkflowMaintenanceData { artifactCount: number; referencedBytes: number; reusedArtifactCount: number; stages: WorkflowMaintenanceStage[]; }
+interface ArtifactGcPreview { scanned: number; orphaned: number; removed: number; bytes: number; digest: string; token: string; expiresAt: string; }
+interface ArtifactGcRunResult { status: "deleted" | "stale-preview" | "expired-preview"; scanned: number; orphaned: number; removed: number; bytes: number; reclaimedBytes: number; preview: ArtifactGcPreview | null; }
 const WORKFLOW_STAGE_LABELS: Record<string, string> = { pending:"待执行",ready:"就绪",running:"执行中",completed:"已完成",failed:"失败",blocked:"已阻止",skipped:"已跳过" };
 function formatBytes(value:number):string { if(!Number.isFinite(value)||value<=0)return "0 B";const units=["B","KB","MB","GB"];let size=value,index=0;while(size>=1024&&index<units.length-1){size/=1024;index++;}return size.toFixed(index?1:0)+" "+units[index]; }
-function workflowStageDuration(stage:WorkflowMaintenanceStage):string { if(!stage.startedAt)return "—";const start=Date.parse(stage.startedAt),end=stage.finishedAt?Date.parse(stage.finishedAt):Date.now();if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)return "—";const seconds=Math.floor((end-start)/1000);return seconds<60?seconds+" 秒":Math.floor(seconds/60)+" 分 "+seconds%60+" 秒"; }
 function downstreamStageIds(stages:WorkflowMaintenanceStage[],stageId:string):string[] { const affected=new Set([stageId]);let changed=true;while(changed){changed=false;for(const stage of stages){if(!affected.has(stage.stageId)&&stage.dependencies.some(dep=>affected.has(dep))){affected.add(stage.stageId);changed=true;}}}return stages.filter(stage=>affected.has(stage.stageId)).map(stage=>stage.stageId); }
 
 interface AgentRunSnapshot {
@@ -125,6 +126,8 @@ export function AgentPage() {
   const [workflowMaintenance, setWorkflowMaintenance] = useState<WorkflowMaintenanceData | null>(null);
   const [gcPreview, setGcPreview] = useState<ArtifactGcPreview | null>(null);
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const [maintenanceNotice, setMaintenanceNotice] = useState<string | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const [selectedWorkflowRun, setSelectedWorkflowRun] = useState("");
 
   const [error, setError] = useState<string | null>(null);
@@ -167,15 +170,33 @@ export function AgentPage() {
     catch(cause){setError(cause instanceof Error?cause.message:"阶段失效操作失败");}finally{setMaintenanceBusy(false);}
   };
   const runArtifactGc = async () => {
-    if(!gcPreview||gcPreview.orphaned===0)return;
+    if(!gcPreview||gcPreview.orphaned===0||!gcPreview.token)return;
     if(!window.confirm("将清理 "+gcPreview.orphaned+" 个超过 24 小时且无引用的缓存文件，预计释放 "+formatBytes(gcPreview.bytes)+"。此操作不可撤销。继续？"))return;
     setMaintenanceBusy(true);
-    try{const raw=await window.muxi.workflows.artifactGcRun({confirm:true});const result=raw as IpcResult<ArtifactGcPreview>;if(!result.ok||!result.data)throw new Error(result.error||"缓存清理失败");setGcPreview(result.data);await loadWorkflowMaintenance();}
+    setMaintenanceNotice(null);
+    try{
+      const raw=await window.muxi.workflows.artifactGcRun({confirm:true,token:gcPreview.token});
+      const result=raw as IpcResult<ArtifactGcRunResult>;
+      if(!result.ok||!result.data)throw new Error(result.error||"缓存清理失败");
+      const data=result.data;
+      if(data.status==="deleted")setMaintenanceNotice("已清理 "+data.removed+" 个对象，实际释放 "+formatBytes(data.reclaimedBytes)+"。");
+      else if(data.status==="stale-preview")setMaintenanceNotice("缓存对象集合在确认前发生变化（预览 "+gcPreview.orphaned+" 个 / "+formatBytes(gcPreview.bytes)+"，当前 "+data.orphaned+" 个 / "+formatBytes(data.bytes)+"），本次未删除任何文件，请按新预览重新确认。");
+      else setMaintenanceNotice("预览已过期或被使用过，本次未删除任何文件，请按最新预览重新确认。");
+      await loadWorkflowMaintenance();}
     catch(cause){setError(cause instanceof Error?cause.message:"缓存清理失败");}finally{setMaintenanceBusy(false);}
   };
 
   useEffect(() => { void loadOverview(); }, [projectId]);
   useEffect(() => { void loadWorkflowMaintenance(); }, [projectId]);
+
+  // A local tick keeps running-stage durations moving without re-reading SQLite.
+  // It only exists while a stage runs and is torn down on project switch/unmount.
+  const maintenanceHasRunningStage = Boolean(workflowMaintenance?.stages.some((stage) => stage.status === "running"));
+  useEffect(() => {
+    if (!maintenanceHasRunningStage) return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [maintenanceHasRunningStage, projectId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -316,7 +337,7 @@ export function AgentPage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl grid place-items-center flex-shrink-0"
-                style={{ background: "rgba(163,91,255,0.16)", border: "1px solid rgba(163,91,255,0.28)" }}>
+                style={{ background: "var(--step-dot-bg)", border: "1px solid var(--step-dot-border)" }}>
                 <Bot size={20} style={{ color: "var(--color-primary-soft)" }} />
               </div>
               <div className="min-w-0">
@@ -531,9 +552,9 @@ export function AgentPage() {
               <div className="grid grid-cols-3 gap-2">
                 <div className="mui-card-flat p-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>产物数量</div><div className="text-base font-semibold tabular-nums">{workflowMaintenance.artifactCount}</div></div>
                 <div className="mui-card-flat p-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>引用空间</div><div className="text-base font-semibold tabular-nums">{formatBytes(workflowMaintenance.referencedBytes)}</div></div>
-                <div className="mui-card-flat p-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>缓存复用</div><div className="text-base font-semibold tabular-nums">{workflowMaintenance.cacheReuseCount}</div></div>
+                <div className="mui-card-flat p-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>已复用产物</div><div className="text-base font-semibold tabular-nums">{workflowMaintenance.reusedArtifactCount}</div></div>
               </div>
-              <div className="flex justify-between text-[10px]" style={{color:"var(--color-text-dim)"}}><span>阶段记录：{workflowMaintenance.stages.length}</span><span>复用占比：{workflowMaintenance.artifactCount?Math.round(workflowMaintenance.cacheReuseCount/workflowMaintenance.artifactCount*100):0}%</span></div>
+              <div className="flex justify-between text-[10px]" style={{color:"var(--color-text-dim)"}}><span>阶段记录：{workflowMaintenance.stages.length}</span><span title="已复用产物占比 = 已复用产物引用数 / 产物引用数；这不是缓存命中率，不含 lookup 命中/未命中统计">已复用产物占比：{workflowMaintenance.artifactCount?Math.round(workflowMaintenance.reusedArtifactCount/workflowMaintenance.artifactCount*100):0}%</span></div>
               {workflowMaintenance.stages.length ? <>
                 <label className="block text-[10px]" style={{color:"var(--color-text-dim)"}}>选择工作流运行</label>
                 <select className="mui-input w-full" value={selectedWorkflowRun} onChange={event=>setSelectedWorkflowRun(event.target.value)}>
@@ -541,7 +562,7 @@ export function AgentPage() {
                 </select>
                 <div className="space-y-2">
                   {workflowMaintenance.stages.filter(stage=>stage.runId===selectedWorkflowRun).map(stage=><div key={stage.runId+":"+stage.stageId} className="mui-card-flat p-3 space-y-2">
-                    <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="text-xs font-semibold break-all">{stage.stageId}</div><div className="text-[10px] mt-1" style={{color:"var(--color-text-dim)"}}>{WORKFLOW_STAGE_LABELS[stage.status]||stage.status} · 第 {stage.attempt} 次尝试 · 耗时 {workflowStageDuration(stage)}</div></div>
+                    <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="text-xs font-semibold break-all">{stage.stageId}</div><div className="text-[10px] mt-1" style={{color:"var(--color-text-dim)"}}>{WORKFLOW_STAGE_LABELS[stage.status]||stage.status} · 第 {stage.attempt} 次尝试 · 耗时 {formatWorkflowStageDuration(stage,clockNow)}</div></div>
                     <Button size="sm" variant="ghost" disabled={maintenanceBusy||workflowMaintenance.stages.some(item=>item.runId===stage.runId&&item.status==="running")} onClick={()=>void invalidateWorkflowStage(stage.runId,stage.stageId)}>重置并排队</Button></div>
                     <div className="text-[10px]" style={{color:"var(--color-text-muted)"}}>依赖：{stage.dependencies.length?stage.dependencies.join("、"):"无"}</div>
                     {stage.error&&<div className="text-[10px]" style={{color:"var(--color-danger)"}}>错误：{stage.error}</div>}
@@ -553,8 +574,10 @@ export function AgentPage() {
               <div className="border-t pt-3 space-y-2" style={{borderColor:"var(--color-border)"}}>
                 <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">缓存回收预览（全局缓存）</span><span className="text-[10px]" style={{color:"var(--color-text-dim)"}}>{gcPreview?.orphaned||0} 个可回收</span></div>
                 <div className="text-[10px]" style={{color:"var(--color-text-muted)"}}>扫描 {gcPreview?.scanned||0} 个对象 · 预计释放 {formatBytes(gcPreview?.bytes||0)} · 24 小时保留期</div>
-                <Button size="sm" variant="danger" disabled={maintenanceBusy||!gcPreview?.orphaned} onClick={()=>void runArtifactGc()}>确认清理无引用缓存</Button>
+                <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>预览令牌 {gcPreview?.token?("有效至 "+new Date(gcPreview.expiresAt).toLocaleTimeString()):"尚未生成"} · 确认前会重新校验候选集合</div>
+                <Button size="sm" variant="danger" disabled={maintenanceBusy||!gcPreview?.orphaned||!gcPreview?.token} onClick={()=>void runArtifactGc()}>确认清理无引用缓存</Button>
                 <p className="text-[10px]" style={{color:"var(--color-text-dim)"}}>清理范围为本机所有项目；只删除超过保留期且没有数据库引用的对象文件。</p>
+                {maintenanceNotice&&<p className="text-[10px]" style={{color:"var(--color-mint)"}}>{maintenanceNotice}</p>}
               </div>
             </> : <p className="text-xs" style={{color:"var(--color-text-dim)"}}>正在读取工作流维护信息…</p>}
           </section>
