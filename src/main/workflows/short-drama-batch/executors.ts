@@ -608,7 +608,7 @@ export function registerShortDramaWorkflowExecutors(): void {
     { workflowId:"short-drama.batch-edit",stageId:"audio-snap",permission:"media.process" as const,risk:"media_write" as const,execute:executeAudioSnap },
     { workflowId:"short-drama.batch-edit",stageId:"validate-iterate",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeValidateIterate },
     { workflowId:"short-drama.batch-edit",stageId:"draft-build",permission:"draft.write" as const,risk:"local_write" as const,execute:executeDraftBuild },
-    { workflowId:"short-drama.batch-edit",stageId:"human-review",permission:"project.read" as const,risk:"read_only" as const,execute:executeDeliveryChecklist },
+    { workflowId:"short-drama.batch-edit",stageId:"human-review",permission:"artifact.write" as const,risk:"local_write" as const,execute:executeDeliveryChecklist },
   ];
   for (const registration of registrations) registerWorkflowExecutor(registration);
 }
