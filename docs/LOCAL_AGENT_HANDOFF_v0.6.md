@@ -45,8 +45,8 @@ npm run electron:dev
 1. Run the artifact provenance tests and migration tests.
 2. Write a disposable artifact and confirm the temporary file is atomically promoted to a content-addressed file under userData/artifacts/workflows.
 3. Confirm the SQLite row contains URI, media type, SHA-256, source fingerprint, stage-config hash, producer version, byte size and verified timestamp.
-4. Reuse with the exact cache identity and confirm the stored file is re-hashed and size-checked before a cache hit.
-5. Change the source fingerprint, stage config, upstream artifact hash, producer version or media type one at a time; each must produce a cache miss.
+4. Create a second workflow run for the same project/workflow/version, reuse with the exact cache identity and confirm the stored file is re-hashed and size-checked before a cache hit; the binary object must not be copied.
+5. Change the source fingerprint, stage config, upstream artifact hash, producer version, media type or workflow definition version one at a time; each must produce a cache miss.
 6. Corrupt or remove the stored file; cache lookup must return a miss and stage completion must reject it.
 7. Confirm stage completion rejects arbitrary file:// paths, missing Artifact Store rows, mismatched hashes, mismatched output keys/media types and missing required artifacts.
 8. Simulate an interrupted write; on app restart, orphan .tmp-* files are removed while committed artifacts remain intact.
