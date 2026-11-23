@@ -47,7 +47,7 @@ export function invalidateWorkflowStageAndDependents(input: { runId: string; sta
   if (!stages.some(item => item.row.stage_id === input.stageId)) throw new Error("阶段不存在");
   const invalidatedIds = new Set(collectInvalidatedStageIds(stages.map(item => ({ id: item.row.stage_id, dependsOn: item.definition.dependsOn })), input.stageId));
   const affected = stages.filter(item => invalidatedIds.has(item.row.stage_id));
-  if (affected.some(item => item.row.status === "running")) throw new Error("受影响阶段仍在执行，必须先停止执行器再失效");
+  if (stages.some(item => item.row.status === "running")) throw new Error("当前工作流仍有阶段在执行，必须先停止执行器再失效");
   const now = new Date().toISOString();
   db.exec("BEGIN IMMEDIATE");
   try {
