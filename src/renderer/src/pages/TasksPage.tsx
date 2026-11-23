@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, Ban, FolderOpen, ListChecks, Pause, PlayCircle, RefreshCw, RotateCcw, XCircle,
 } from "lucide-react";
@@ -112,11 +112,13 @@ function taskTitle(task: TaskRow): string {
 
 export function TasksPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // 支持从渲染任务页「查看任务详情」跳转定位：?task=<renderJobId>（任务 id 与渲染任务 id 一致）。
   const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get("task"));
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -205,6 +207,17 @@ export function TasksPage() {
   }, [selectedId, loadDetail]);
 
   const hasActive = useMemo(() => tasks.some((task) => activeStatuses.includes(task.status)), [tasks]);
+  const visibleTasks = useMemo(() => {
+    const normalized = query.trim().toLocaleLowerCase();
+    if (!normalized) return tasks;
+    return tasks.filter((task) => [taskTitle(task), task.id, task.status, task.progress_stage, task.error_code || "", task.error_message || "", task.output_path, task.variant_title || "", task.batch_name || ""]
+      .some((value) => value.toLocaleLowerCase().includes(normalized)));
+  }, [tasks, query]);
+  const taskSummary = useMemo(() => ({
+    active: tasks.filter((task) => activeStatuses.includes(task.status)).length,
+    failed: tasks.filter((task) => retryStatuses.includes(task.status)).length,
+    completed: tasks.filter((task) => task.status === "completed").length,
+  }), [tasks]);
 
   // C-01：取消任务改用共享 ConfirmDialog（原 window.confirm）。取消无副作用。
   const [cancelConfirm, setCancelConfirm] = useState(false);
@@ -292,32 +305,37 @@ export function TasksPage() {
         )}
       />
 
-      <div className="flex gap-1.5 mb-4">
-        {filters.map((item) => (
-          <button
-            key={item.key}
-            className={cx("mui-tab", filter === item.key && "is-active")}
-            onClick={() => setFilter(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <section className="mb-4 space-y-3">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>进行中</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.active}</div></div>
+          <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>失败 / 取消</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.failed}</div></div>
+          <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>已完成</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.completed}</div></div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-1 gap-1.5">
+            {filters.map((item) => (
+              <button key={item.key} className={cx("mui-tab", filter === item.key && "is-active")} onClick={() => setFilter(item.key)}>{item.label}</button>
+            ))}
+          </div>
+          <input className="mui-input min-w-[180px] flex-1 sm:max-w-[320px]" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务、方案、批次或错误…" aria-label="搜索当前任务列表" />
+        </div>
+        <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>当前筛选载入 {tasks.length} 条 · 匹配 {visibleTasks.length} 条 · 每 2.5 秒自动同步</div>
+      </section>
 
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-render-failed">{error}</ErrorBanner>}
 
-      {tasks.length === 0 ? (
+      {visibleTasks.length === 0 ? (
         <Panel padded>
           <div className="mui-empty">
             <ListChecks size={24} strokeWidth={1.5} style={{ opacity: 0.55 }} />
-            <div className="text-[12px] font-medium">当前筛选下暂无任务</div>
-            <div className="text-[11px] max-w-[320px]">从「剪辑片段」或「组合编排」启动渲染后，任务会出现在这里。</div>
+            <div className="text-[12px] font-medium">{query.trim() ? "没有匹配的任务" : "当前筛选下暂无任务"}</div>
+            <div className="text-[11px] max-w-[320px]">{query.trim() ? "试试任务名称、方案、批次、任务 ID 或错误信息中的其他关键词。" : "从「剪辑片段」或「组合编排」启动渲染后，任务会出现在这里。"}</div>
           </div>
         </Panel>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,440px)]">
           <div className="space-y-2 min-w-0" data-testid="task-list">
-            {tasks.map((task) => {
+            {visibleTasks.map((task) => {
               const selected = selectedId === task.id;
               return (
                 <button
@@ -425,11 +443,21 @@ export function TasksPage() {
                     <button disabled={loading} className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-warning)" }}
                       onClick={() => runAction("retry")}><RotateCcw size={12} /> 重试</button>
                   )}
-                  {current.status === "completed" && (
-                    <button className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-mint)" }}
-                      onClick={() => window.muxi.shell.showItemInFolder(current.output_path)}>
-                      <FolderOpen size={12} /> 打开文件位置
+                  {current.variant_id && (
+                    <button className="mui-btn !py-1 !text-[11px]" onClick={() => navigate(`/project/${projectId}/composition`)}>
+                      <FolderOpen size={12} /> 返回组合编排
                     </button>
+                  )}
+                  {current.status === "completed" && (
+                    <>
+                      <button className="mui-btn !py-1 !text-[11px]" style={{ color: "var(--color-mint)" }}
+                        onClick={() => window.muxi.shell.showItemInFolder(current.output_path)}>
+                        <FolderOpen size={12} /> 打开文件位置
+                      </button>
+                      <button className="mui-btn !py-1 !text-[11px]" onClick={() => navigate(`/project/${projectId}/export?renderJobId=${encodeURIComponent(current.id)}`)}>
+                        查看导出资格
+                      </button>
+                    </>
                   )}
                 </div>
 
