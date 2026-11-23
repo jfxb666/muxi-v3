@@ -59,12 +59,16 @@ export function ExportPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const loadRequestRef = useRef(0);
+
   const load = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++loadRequestRef.current;
     const [candidatesResult, recordsResult] = await Promise.all([
       window.muxi.exports.candidates({ projectId }) as Promise<IpcResult>,
       window.muxi.exports.list({ projectId }) as Promise<IpcResult>,
     ]);
+    if (requestId !== loadRequestRef.current) return;
     if (candidatesResult.ok) {
       const rows = (candidatesResult.data as ExportCandidate[]) || [];
       setCandidates(rows);
@@ -77,7 +81,10 @@ export function ExportPage() {
     if (recordsResult.ok) setRecords((recordsResult.data as ExportRecord[]) || []);
   }, [projectId, requestedRenderJobId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { loadRequestRef.current += 1; };
+  }, [load]);
 
   const selected = useMemo(
     () => candidates.find((item) => item.render_job_id === selectedId) ?? null,
