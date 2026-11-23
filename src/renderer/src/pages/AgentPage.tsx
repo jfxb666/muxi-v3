@@ -5,7 +5,7 @@ import {
   ScanSearch, Send, Settings2, Sparkles, Workflow, Film, ShieldCheck,
 } from "lucide-react";
 import { Button, Chip, PageHeader } from "../components/ui";
-import { nextStepAction, productionStages, type AssistantOverview } from "../lib/next-step";
+import { nextStepAction, productionStages, stageReadiness, workflowProgress, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
 import { formatWorkflowStageDuration } from "../lib/workflow-duration";
 
 type AgentRoute =
@@ -407,6 +407,7 @@ export function AgentPage() {
   const agentRunActive = Boolean(agentRun && ["queued", "running"].includes(agentRun.status));
   const projectDirectoryUsable = Boolean(overview && ["available", "empty"].includes(overview.root_status));
   const localToolsReady = Boolean(overview?.rights_confirmed_at && projectDirectoryUsable);
+  const progress = overview ? workflowProgress(overview) : null;
   const projectStats = overview ? [
     ["素材", overview.asset_count],
     ["已识别", overview.analyzed_count],
@@ -643,6 +644,24 @@ export function AgentPage() {
                     </Chip>
                   ))}
                 </div>
+                {progress && <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[10px]" style={{color:"var(--color-text-dim)"}}>
+                    <span>已有产出的生产阶段</span><span className="tabular-nums">{progress.completed}/{progress.total}</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {stages.map((stage) => <div key={stage.key} className="h-1.5 rounded-full" title={stage.label} style={{background:stage.state==="done"?"var(--color-success)":"var(--color-border)"}} />)}
+                  </div>
+                  <div className="space-y-1.5">
+                    {stages.map((stage) => {
+                      const readiness = stageReadiness(overview, stage.key);
+                      return <button key={stage.key} className="w-full rounded-lg px-2.5 py-2 text-left flex items-center justify-between gap-2" style={{background:"var(--color-surface-2)",border:"1px solid var(--color-border)"}} onClick={() => navigate("/project/"+projectId+"/"+STAGE_PAGE_ROUTES[stage.key])}>
+                        <span className="text-[11px] font-medium">{stage.label}</span>
+                        <span className="text-[10px] text-right" style={{color:readiness.level==="blocked"?"var(--color-danger)":readiness.level==="attention"?"var(--color-warning)":"var(--color-mint)"}}>{readiness.level==="blocked"?"有前置条件":readiness.level==="attention"?"需要留意":"可继续"}</span>
+                      </button>;
+                    })}
+                  </div>
+                  <p className="text-[10px]" style={{color:"var(--color-text-dim)"}}>就绪提示来自项目统计；具体校验、QA 和人工批准仍以对应业务页面为准。</p>
+                </div>}
                 <div className="grid grid-cols-2 gap-2">
                   {projectStats.map(([label, value]) => (
                     <div key={label} className="mui-card-flat px-3 py-2">
