@@ -120,6 +120,20 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
 
   const roleStatus = getRoleStatus("story_analysis");
   const fallbackRoute = recommendedRoute(overview);
+
+  // Explicit local commands are deterministic and do not need a chat-model round trip.
+  if (explicitAction !== "none") {
+    return {
+      reply: explicitAction === "scan_assets"
+        ? "已识别到明确的素材扫描指令，正在启动本地增量扫描。"
+        : "已识别到明确的本地证据准备指令，正在启动场景切分与可用的本地语音转写。",
+      nextRoute: explicitAction === "scan_assets" ? "assets" : "analysis",
+      suggestedAction: explicitAction,
+      actionReason,
+      providerReady: Boolean(roleStatus?.ready),
+    };
+  }
+
   if (!roleStatus?.ready) {
     return {
       reply: "我已经读取到当前项目进度。要启用自然语言智能对话，请到「设置 → AI 模型」配置并测试「剧情分析」模型角色。你仍然可以使用右侧的本地工作流按钮，不需要先配置云端模型。",
@@ -174,17 +188,37 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     maxTokens: 1100,
     jsonMode: true,
   });
-  if (!result.ok) throw new Error(result.errorSummary || "小幕暂时无法连接模型，请检查 Provider 设置");
+  if (!result.ok) {
+    return {
+      reply: "我已读取项目统计，但智能对话模型暂时不可用。没有根据模型猜测执行任何操作；你可以检查 Provider 后重试。",
+      nextRoute: fallbackRoute,
+      suggestedAction: "none",
+      actionReason: "",
+      providerReady: false,
+    };
+  }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(result.content);
   } catch {
-    throw new Error("模型返回内容无法解析。请重试，或在设置中更换支持 JSON 输出的模型。");
+    return {
+      reply: "模型返回格式异常。我没有采用这次模型建议，也没有启动任何操作；请重试或检查模型的 JSON 输出兼容性。",
+      nextRoute: fallbackRoute,
+      suggestedAction: "none",
+      actionReason: "",
+      providerReady: false,
+    };
   }
   const validated = responseSchema.safeParse(parsed);
   if (!validated.success) {
-    throw new Error("小幕建议未通过安全格式校验，请重试。");
+    return {
+      reply: "模型建议未通过格式校验。我没有采用这次模型建议，也没有启动任何操作；请重试。",
+      nextRoute: fallbackRoute,
+      suggestedAction: "none",
+      actionReason: "",
+      providerReady: false,
+    };
   }
 
   return {
