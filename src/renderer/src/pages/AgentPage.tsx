@@ -98,6 +98,13 @@ export function AgentPage() {
     const result = (await window.muxi.projects.overviews()) as IpcResult<ProjectOverview[]>;
     if (result.ok && result.data) {
       setOverview(result.data.find((row) => row.id === projectId) || null);
+      const runsResult = (await window.muxi.ai.listRuns({ projectId })) as IpcResult<AgentRunSnapshot[]>;
+      if (runsResult.ok && runsResult.data) {
+        setAgentRun((current) => {
+          if (current && ["queued", "running"].includes(current.status)) return current;
+          return runsResult.data!.find((run) => ["queued", "running"].includes(run.status)) || runsResult.data![0] || null;
+        });
+      }
     } else {
       setError(result.error || "无法读取项目状态");
     }
@@ -209,6 +216,7 @@ export function AgentPage() {
     if (result.ok && result.data) setAgentRun(result.data);
   };
 
+  const agentRunActive = Boolean(agentRun && ["queued", "running"].includes(agentRun.status));
   const projectStats = overview ? [
     ["素材", overview.asset_count],
     ["已识别", overview.analyzed_count],
@@ -277,7 +285,7 @@ export function AgentPage() {
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
                             {message.suggestion.actionReason || "你确认后，将在本机对项目目录执行增量扫描。"}
                           </span>
-                          <Button size="sm" icon={ScanSearch} loading={scanBusy} onClick={() => void startLocalScan()}>
+                          <Button size="sm" icon={ScanSearch} loading={scanBusy} disabled={agentRunActive} onClick={() => void startLocalScan()}>
                             确认启动扫描
                           </Button>
                         </div>
@@ -287,7 +295,7 @@ export function AgentPage() {
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
                             {message.suggestion.actionReason || "你确认后，在本机执行场景切分和可用的语音转写，不上传素材。"}
                           </span>
-                          <Button size="sm" icon={Film} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
+                          <Button size="sm" icon={Film} loading={localBusy} disabled={agentRunActive} onClick={() => void prepareLocalEvidence()}>
                             确认本地分析
                           </Button>
                         </div>
@@ -442,10 +450,10 @@ export function AgentPage() {
             <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
               这两个操作只使用本机文件与已有服务。它们不会调用云端模型，也不会产生 API 费用。
             </p>
-            <Button variant="default" icon={ScanSearch} disabled={scanBusy || !overview?.rights_confirmed_at} loading={scanBusy} onClick={() => void startLocalScan()}>
+            <Button variant="default" icon={ScanSearch} disabled={scanBusy || agentRunActive || !overview?.rights_confirmed_at} loading={scanBusy} onClick={() => void startLocalScan()}>
               扫描 / 更新素材库
             </Button>
-            <Button variant="default" icon={Film} disabled={localBusy || !overview?.asset_count || !overview?.rights_confirmed_at} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
+            <Button variant="default" icon={Film} disabled={localBusy || agentRunActive || !overview?.asset_count || !overview?.rights_confirmed_at} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
               本地分析全部可用素材
             </Button>
             <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
