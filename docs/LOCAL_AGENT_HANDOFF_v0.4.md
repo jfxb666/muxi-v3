@@ -21,15 +21,20 @@
    - `muxi:ai:agentRunCancel`
 3. 修改 `src/preload/index.ts` 与 `src/renderer/src/types/global.d.ts`，只暴露对应白名单方法。
 4. 修改 `src/renderer/src/pages/AgentPage.tsx`，将两个本地动作接入 Agent runtime；用户明确要求扫描或本地处理时，可由模型选择白名单工具并自动启动，显示运行状态、进度、最近事件并提供停止按钮。仅询问/讨论不会触发执行。
-5. 新增本说明与 v0.4 能力边界文档。
+5. 增加确定性意图解析与测试：`src/main/ai/agent-intent.ts`、`tests/agent-intent.test.ts`。模型不再决定是否调用本地工具或页面路由。
+6. 修复扫描与取消边界：已有素材项目允许增量扫描；Agent 不会接管其他页面的活动扫描；目录扫描取消/截断/遍历错误时跳过 missing reconciliation；场景检测、关键帧和 ASR 处理支持 AbortSignal。
+7. 增加事实上下文：对话模型只接收项目计数、场景证据覆盖数、转写段数、ASR 就绪状态与脱敏扫描统计，不传本机路径或素材内容。
+8. 任务结果区分场景回退、新转写、缓存转写、跳过和失败；UI 显示中文状态和实际计数。
+9. 新增 `docs/agent-workbench-v0.4.1-review.md`，记录本轮发现、修复和剩余风险。
 
 ## 重要边界
 
 - 不要把当前版本描述成完整自主编程 Agent。
 - Agent run/事件目前只在主进程内存中，应用重启后不保留；聊天历史仍未持久化。
-- 用户明确要求扫描或本地场景/ASR 处理时，模型可以自动触发这两个低风险白名单工具；不得将“问问/解释/比较”误判为执行指令。
-- 取消是协作式停止；单个 FFmpeg/Whisper 处理步骤可能先完成再停。
-- 当前不支持任意 shell、任意文件读写、动态工具发现、Skills 安装或 Git 自动提交。
+- 目前仅为扫描/本地证据两类任务提供确定性指令路由；模型不能主动拆解并连续调用多种工具，也不能读取具体视频画面或验证对白准确性。
+- 用户明确要求扫描或本地场景/ASR 处理时，主进程通过保守的确定性中文意图解析启动固定白名单工具；模型输出不作为授权。询问怎么做、询问结果、准确率讨论或明确拒绝不会触发执行。
+- 场景检测、关键帧提取和 ASR 子进程支持取消；扫描目录遍历支持取消，但文件探测/缩略图当前步骤结束后才停止。
+- 当前不支持任意 shell、任意文件读写、动态工具发现、Skills 安装或 Git 自动提交。意图解析是保守规则，不等同于自然语言理解或 LLM 原生 Tool Calling。
 - 云端 AI 分析、人工审核、渲染、QA 批准、导出以及 Git push/merge/release 仍须独立门禁。
 - 不修改基线分支，不合并 PR，不发布安装包。
 
@@ -48,6 +53,13 @@ PR：#3（Draft）
 
 第一步：阅读以下文件，理解现有实现，不要先重写：
 - src/main/ai/agent-service.ts
+- src/main/ai/agent-intent.ts
+- src/main/services/scan-service.ts
+- src/main/services/evidence-service.ts
+- src/main/services/transcription-service.ts
+- src/main/media/scene-detect.ts
+- tests/agent-intent.test.ts
+- docs/agent-workbench-v0.4.1-review.md
 - src/main/ai/agent-runtime.ts
 - src/main/ipc/register-ipc.ts
 - src/preload/index.ts
@@ -68,6 +80,7 @@ PR：#3（Draft）
 
 第三步：执行并记录真实命令结果：
 npm run typecheck
+npm test -- tests/agent-intent.test.ts
 npm test
 npm run build
 如环境允许，再运行 npm run electron:dev 和 npm run e2e。
