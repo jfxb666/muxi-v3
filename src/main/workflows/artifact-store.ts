@@ -97,7 +97,7 @@ async function commitTempFile(input:ArtifactCacheKey & {mediaType:string;tempPat
    uri=excluded.uri,media_type=excluded.media_type,sha256=excluded.sha256,
    source_fingerprint=excluded.source_fingerprint,metadata_json=excluded.metadata_json,
    stage_config_hash=excluded.stage_config_hash,producer_version=excluded.producer_version,
-   size_bytes=excluded.size_bytes,verified_at=excluded.verified_at`)
+   size_bytes=excluded.size_bytes,verified_at=excluded.verified_at,created_at=CURRENT_TIMESTAMP`)
   .run(randomUUID(),input.runId,input.stageId,input.key,uri,input.mediaType,sha256,input.sourceFingerprint,JSON.stringify(metadata),input.stageConfigHash,input.producerVersion,sizeBytes,now);
  return {key:input.key,uri,mediaType:input.mediaType,sha256,sourceFingerprint:input.sourceFingerprint,producerStageId:input.stageId,stageConfigHash:input.stageConfigHash,producerVersion:input.producerVersion,sizeBytes,metadata};
 }
@@ -145,9 +145,10 @@ export async function findReusableWorkflowArtifact(input:ArtifactCacheKey & {med
  const now=new Date().toISOString();
  const currentRow=getDatabase().prepare("SELECT id FROM workflow_artifacts WHERE run_id=? AND stage_id=? AND artifact_key=?").get(input.runId,input.stageId,input.key) as {id:string}|undefined;
  if(!currentRow||row.run_id!==input.runId){
-  const metadata={...JSON.parse(row.metadata_json||"{}"),reusedFromRunId:row.run_id,reusedAt:now};
+  let cachedMetadata:Record<string,unknown>={};try{cachedMetadata=JSON.parse(row.metadata_json||"{}") as Record<string,unknown>;}catch{/* corrupted metadata is not trusted */}
+  const metadata={...cachedMetadata,reusedFromRunId:row.run_id,reusedAt:now};
   getDatabase().prepare(`INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type,sha256,source_fingerprint,metadata_json,stage_config_hash,producer_version,size_bytes,verified_at)
-   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,stage_id,artifact_key) DO UPDATE SET uri=excluded.uri,media_type=excluded.media_type,sha256=excluded.sha256,source_fingerprint=excluded.source_fingerprint,metadata_json=excluded.metadata_json,stage_config_hash=excluded.stage_config_hash,producer_version=excluded.producer_version,size_bytes=excluded.size_bytes,verified_at=excluded.verified_at`)
+   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,stage_id,artifact_key) DO UPDATE SET uri=excluded.uri,media_type=excluded.media_type,sha256=excluded.sha256,source_fingerprint=excluded.source_fingerprint,metadata_json=excluded.metadata_json,stage_config_hash=excluded.stage_config_hash,producer_version=excluded.producer_version,size_bytes=excluded.size_bytes,verified_at=excluded.verified_at,created_at=CURRENT_TIMESTAMP`)
    .run(randomUUID(),input.runId,input.stageId,input.key,row.uri,row.media_type,row.sha256,row.source_fingerprint,JSON.stringify(metadata),row.stage_config_hash,row.producer_version,row.size_bytes,now);
  }else getDatabase().prepare("UPDATE workflow_artifacts SET verified_at=? WHERE id=?").run(now,row.id);
  let metadata:Record<string,unknown>={};try{metadata=JSON.parse(row.metadata_json) as Record<string,unknown>;}catch{/* keep empty metadata */}
