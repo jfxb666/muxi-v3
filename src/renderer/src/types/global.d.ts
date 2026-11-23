@@ -86,6 +86,13 @@ declare global {
         listRuns: (input: { projectId: string }) => Promise<unknown>;
         cancelRun: (input: { runId: string }) => Promise<unknown>;
       };
+      workflows: {
+        create: (input: { projectId: string; workflowId: "short-drama.batch-edit" }) => Promise<unknown>;
+        list: (input: { projectId: string }) => Promise<unknown>;
+        get: (input: { runId: string }) => Promise<unknown>;
+        events: (input: { runId: string; afterSequence?: number }) => Promise<unknown>;
+        retryStage: (input: { runId: string; stageId: string }) => Promise<unknown>;
+      };
       candidates: {
         list: (input: { projectId: string }) => Promise<unknown>;
         review: (input: { candidateId: string; decision: string; reviewerNote?: string }) => Promise<unknown>;
