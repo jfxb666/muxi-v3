@@ -2,7 +2,7 @@ import { validateWorkflowDefinition, type WorkflowDefinition } from "../contract
 /** Domain manifest only. The generic kernel must not implement short-drama business rules. */
 export const SHORT_DRAMA_BATCH_WORKFLOW: WorkflowDefinition = validateWorkflowDefinition({
  id: "short-drama.batch-edit", version: "0.2.0", title: "短剧批量剪辑产线", domain: "short-drama",
- description: "从分集素材生成多时间线剪映草稿；不渲染、不导出、不操作剪映界面、不修改原素材。",
+ description: "从分集素材生成经校验的 MUXI 标准化多时间线交付包和人工验收清单；当前不生成剪映原生草稿、不渲染、不导出、不操作剪映界面、不修改原素材。",
  stages: [
   { id: "inventory", title: "素材盘点与时间轴", description: "探测分集、时长、分辨率、帧率和音轨，建立绝对时间映射。", dependsOn: [], permission: "asset.read", risk: "read_only", outputs: [{ key: "offsets", mediaType: "application/json" }] },
   { id: "ocr", title: "本地场景与对白时间轴", description: "本地场景切分与 Whisper 对白转写，生成带素材身份和绝对时间码的字幕时间轴；当前使用 ASR，不宣称执行画面 OCR。", dependsOn: ["inventory"], permission: "media.process", risk: "media_write", requiresApproval: true, outputs: [{ key: "subtitle_timeline", mediaType: "text/plain" }, { key: "subtitles_absolute", mediaType: "text/tab-separated-values" }] },
@@ -11,7 +11,7 @@ export const SHORT_DRAMA_BATCH_WORKFLOW: WorkflowDefinition = validateWorkflowDe
   { id: "duration-solver", title: "时长预算和组合求解", description: "确定性程序按时长分档、素材总时长和唯一性约束求解。", dependsOn: ["inventory", "story-understanding"], permission: "artifact.write", risk: "local_write", requiresApproval: true, outputs: [{ key: "edit_plan", mediaType: "text/tab-separated-values" }] },
   { id: "audio-snap", title: "音频落点吸附", description: "将句尾候选吸附到经校准的真实停顿；不得直接使用字幕 b_abs。", dependsOn: ["audio-index", "duration-solver"], permission: "media.process", risk: "media_write", requiresApproval: true, outputs: [{ key: "snapped_plan", mediaType: "text/tab-separated-values" }] },
   { id: "validate-iterate", title: "自动校验与迭代", description: "独立验证器输出 PASS/FAIL、违规条目和证据；失败后规则化迭代。", dependsOn: ["audio-snap", "ocr", "audio-index"], permission: "artifact.write", risk: "local_write", requiresApproval: true, outputs: [{ key: "validation_report", mediaType: "application/json" }] },
-  { id: "draft-build", title: "剪映草稿生成与结构检查", description: "从已验证计划构建多时间线草稿并只读自查；不导出成片。", dependsOn: ["validate-iterate"], permission: "draft.write", risk: "local_write", requiresApproval: true, outputs: [{ key: "draft_manifest", mediaType: "application/json" }] },
-  { id: "human-review", title: "交付与人工验收", description: "输出时长/段数、分档统计、自查结论及剪映人工确认项。", dependsOn: ["draft-build"], permission: "project.read", risk: "read_only", outputs: [{ key: "delivery_report", mediaType: "application/json" }] },
+  { id: "draft-build", title: "标准化多时间线交付包", description: "从已验证时间线计划生成 MUXI timeline-manifest，保留素材路径、候选来源、时间码和音频落点；不是剪映原生工程文件，不导出成片。", dependsOn: ["validate-iterate"], permission: "draft.write", risk: "local_write", requiresApproval: true, outputs: [{ key: "draft_manifest", mediaType: "application/json" }] },
+  { id: "human-review", title: "人工验收清单生成", description: "生成待人工核对的素材来源、时间码、音频落点和编辑器导入清单；清单生成不代表人工验收已通过。", dependsOn: ["draft-build"], permission: "project.read", risk: "read_only", outputs: [{ key: "delivery_report", mediaType: "application/json" }] },
  ]
 });
