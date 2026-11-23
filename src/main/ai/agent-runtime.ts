@@ -5,6 +5,7 @@ import { startProjectScan, getScanRun, latestScanRun, cancelProjectScan } from "
 import { ensureSceneEvidence } from "../services/evidence-service";
 import { ensureTranscriptEvidence } from "../services/transcription-service";
 import { getWhisperStatus } from "../media/whisper";
+import { appendAgentRunEvent, getPersistedAgentRun, insertAgentRun, listPersistedAgentRuns, pruneAgentRuns, saveAgentRun, setAgentRunScanId } from "./agent-run-store";
 
 export type AgentRunTool = "scan_project" | "prepare_local_evidence";
 export type AgentRunStatus = "queued" | "running" | "completed" | "completed_with_errors" | "cancelled" | "failed";
@@ -46,6 +47,8 @@ function addEvent(run: ActiveRun, type: AgentRunEvent["type"], message: string, 
   run.updatedAt = new Date().toISOString();
   if (progress !== undefined) run.progress = Math.max(0, Math.min(100, progress));
   run.currentStep = message;
+  saveAgentRun(run);
+  appendAgentRunEvent(run.id, run.events[run.events.length - 1]);
 }
 
 function snapshot(run: ActiveRun): AgentRunSnapshot {
@@ -59,22 +62,18 @@ function delay(ms: number): Promise<void> {
 
 export function getAgentRun(runId: string): AgentRunSnapshot | null {
   const run = runs.get(runId);
-  return run ? snapshot(run) : null;
+  return run ? snapshot(run) : getPersistedAgentRun(runId);
 }
 
 export function listAgentRuns(projectId: string): AgentRunSnapshot[] {
-  return [...runs.values()]
-    .filter((run) => run.projectId === projectId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, MAX_RUNS)
-    .map(snapshot);
+  return listPersistedAgentRuns(projectId, MAX_RUNS);
 }
 
 export function startAgentRun(input: { projectId: string; tool: AgentRunTool; approved: true }): AgentRunSnapshot {
   const project = getProjectById(input.projectId);
   if (!project) throw new Error("项目不存在");
   if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动本地处理");
-  const active = [...runs.values()].find((run) => run.projectId === input.projectId && ["queued", "running"].includes(run.status));
+  const active = listPersistedAgentRuns(input.projectId, MAX_RUNS).find((run) => ["queued", "running"].includes(run.status));
   if (active) throw new Error("当前项目已有 Agent 任务正在执行，请先等待或取消");
 
   if (input.tool === "scan_project") {
@@ -88,17 +87,6 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
     if (availableAssets > MAX_EVIDENCE_ASSETS) {
       throw new Error(`当前有 ${availableAssets} 个可用视频，单次 Agent 本地分析上限为 ${MAX_EVIDENCE_ASSETS} 个；请先分批处理`);
     }
-  }
-
-  if (runs.size >= MAX_RUNS) {
-    const removable = [...runs.values()]
-      .filter((item) => ["completed", "completed_with_errors", "cancelled", "failed"].includes(item.status))
-      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
-    while (runs.size >= MAX_RUNS && removable.length > 0) {
-      const oldest = removable.shift();
-      if (oldest) runs.delete(oldest.id);
-    }
-    if (runs.size >= MAX_RUNS) throw new Error("Agent 运行记录已满，请等待当前任务结束后重试");
   }
 
   const run: ActiveRun = {
@@ -115,6 +103,8 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
     abortController: new AbortController(),
   };
   runs.set(run.id, run);
+  insertAgentRun(run);
+  pruneAgentRuns(input.projectId, MAX_RUNS);
   addEvent(run, "info", "任务已通过用户确认，准备执行");
   setImmediate(() => {
     void executeRun(run).catch((error) => {
@@ -128,7 +118,11 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
 
 export function cancelAgentRun(runId: string): AgentRunSnapshot {
   const run = runs.get(runId);
-  if (!run) throw new Error("Agent 任务不存在或已过期");
+  if (!run) {
+    const persisted = getPersistedAgentRun(runId);
+    if (persisted && ["completed", "completed_with_errors", "cancelled", "failed"].includes(persisted.status)) return persisted;
+    throw new Error("Agent 任务当前不在执行中或不存在");
+  }
   if (["completed", "completed_with_errors", "cancelled", "failed"].includes(run.status)) return snapshot(run);
   run.cancelRequested = true;
   run.abortController.abort();
@@ -156,6 +150,7 @@ async function executeRun(run: ActiveRun): Promise<void> {
     }
     const scan = startProjectScan({ projectId: run.projectId, mode: "incremental" });
     run.scanId = scan.id;
+    setAgentRunScanId(run.id, scan.id);
     if (run.cancelRequested) {
       try { cancelProjectScan(scan.id); } catch { /* scan may have finished */ }
     }
