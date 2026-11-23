@@ -99,3 +99,11 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 
 - Source read-back confirms the review navigation includes the candidate ID and Composition resolves/highlights it from the approved candidate pool.
 - No local TypeScript check, unit tests, production build, Electron run, browser/Playwright test, or Huashu scripts were run in this environment.
+
+## Increment 6 — asset → analysis handoff and project-switch safety
+
+- Asset selection now forwards only IDs that still belong to the current project's loaded asset list and whose files are currently available; missing/probe-failed entries are excluded before navigation.
+- The Analysis page consumes the one-time session handoff after reading it, so a previous selection is not silently replayed on later visits or refreshes.
+- Assets and Analysis now discard out-of-order async load responses and invalidate pending loads on project-route change/unmount, preventing a slower response from the previous project from overwriting the active project's view.
+- Analysis continues to validate every handed-off asset ID against the current project's available asset list before selecting it.
+- Source-level change only; typecheck, unit tests, build, Electron runtime, and browser QA remain pending.
