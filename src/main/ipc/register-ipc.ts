@@ -662,6 +662,16 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:workflows:maintenanceSummary", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
+      const summary = workflowMaintenance.getWorkflowMaintenanceSummary();
+      const runIds = new Set(workflowService.listWorkflowRuns(projectId).map(run => run.id));
+      return ok({ ...summary, stages: summary.stages.filter(stage => runIds.has(stage.runId)) });
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:workflows:artifactGcPreview", async () => {
     try { return ok(await workflowMaintenance.collectUnreferencedWorkflowArtifacts({ dryRun: true })); }
     catch (err) { return fail(err); }
