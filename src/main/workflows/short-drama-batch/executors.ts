@@ -256,7 +256,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
   const analysisConfigHash = computeWorkflowStageConfigHash({
     config: context.stage.config,
     inputs: inputs.filter((item) => !!item.sha256).map((item) => ({ key: item.key, sha256: item.sha256! })),
-    parameters: { providerId: provider.id, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" },
+    parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" },
   });
   const analysisRunIds: string[] = [];
   const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number; analysisRunId: string }> = [];
@@ -300,7 +300,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
     reviewStatus:item.review_status, analysisRunId:item.analysis_run_id,
   }));
   if (candidates.length === 0) throw new Error("剧情理解没有生成可复用的高光候选；请检查模型输出和素材对白证据");
-  const storyConfig = { ...context.stage.config, providerId: provider.id, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" };
+  const storyConfig = { ...context.stage.config, providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" };
   const artifacts = [
     await persistJson(context, "story_map", { schemaVersion:1, assets:summaries }, "application/json", fingerprint, inputs, storyConfig),
     await persistJson(context, "hook_pool", { schemaVersion:1, candidates }, "application/json", fingerprint, inputs, storyConfig),
