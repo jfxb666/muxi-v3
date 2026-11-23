@@ -8,6 +8,7 @@ import { recoverInterruptedJobs } from "./services/recovery-service";
 import { recoverInterruptedScans } from "./services/scan-service";
 import { recoverInterruptedAnalysisRuns } from "./ai/analysis-service";
 import { recoverInterruptedWorkflowRuns } from "./workflows/workflow-service";
+import { registerShortDramaWorkflowExecutors } from "./workflows/short-drama-batch/executors";
 import { cleanupWorkflowArtifactTemps } from "./workflows/artifact-store";
 import { recoverInterruptedAgentRuns } from "./ai/agent-run-store";
 import { log } from "./services/logger";
@@ -99,6 +100,7 @@ process.on("unhandledRejection", (reason) => {
 
 app.whenReady().then(async () => {
   getDatabase();
+  registerShortDramaWorkflowExecutors();
   const orphanedArtifactTemps = await cleanupWorkflowArtifactTemps();
   if (orphanedArtifactTemps > 0) log.info(`工作流产物临时文件清理: ${orphanedArtifactTemps} 个`);
   registerMediaProtocol();
