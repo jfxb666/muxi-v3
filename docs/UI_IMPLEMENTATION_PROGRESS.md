@@ -114,3 +114,11 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - Re-aligned the application background, sidebar, top bar, cards/panels, buttons, inputs, project cards, workflow timeline, assistant surfaces, selection controls, and focus rings to the approved cool-blue workspace palette.
 - Kept semantic success, warning, and error colors separate from the primary workspace accent.
 - This is a stylesheet source pass, not screenshot-based visual acceptance. Contrast, desktop/mobile layout, keyboard/touch behavior, and Electron rendering still require local verification.
+
+## Increment 8 — compact mobile workspace navigation
+
+- Added a three-destination mobile navigation for Home, Workflow, and AI Agent; the full sidebar is hidden below 900px to preserve the production canvas width.
+- The Workflow workspace remains visibly active across its five production-stage routes, including the individual stage pages.
+- Added safe-area-aware bottom spacing, reserved content space for the fixed navigation, and moved the assistant floating action above the navigation.
+- The mobile navigation uses the same route targets and project-required disabled behavior as the desktop workspace navigation.
+- Source-level responsive implementation only; 375px browser/Electron screenshots, touch-target checks, keyboard navigation, and device QA remain pending.
