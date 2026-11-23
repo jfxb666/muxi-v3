@@ -92,7 +92,7 @@ export function buildCapcutTimelineSpec(input: NativeTimelineSpecInput): CapcutC
   ];
   if (textItems.length > 0) tracks.push({ type: "text", name: "MUXI 中文字幕", items: textItems });
   return {
-    name: input.draftName,
+    name: input.displayName,
     width: input.width,
     height: input.height,
     fps: input.fps,
@@ -436,7 +436,7 @@ export async function createNativeJianyingDrafts(input: {
       } else {
         const specPath = path.join(stagingDir, `variant-${index + 1}.json`);
         await fs.writeFile(specPath, JSON.stringify(spec, null, 2), "utf8");
-        const compile = await runCapcutCli(cliPath, ["compile", specPath, "--drafts", jianyingDraftsDir, "--template", "bundled", "--jianying"], input.signal);
+        const compile = await runCapcutCli(cliPath, ["compile", specPath, "--out", path.join(jianyingDraftsDir, draftName), "--template", "bundled", "--jianying"], input.signal);
         if (compile.status !== 0) {
           throw new Error(`剪映草稿生成失败（退出码 ${String(compile.status)}）：${compile.stderr.slice(-1500)}`);
         }
@@ -449,7 +449,7 @@ export async function createNativeJianyingDrafts(input: {
           throw new Error("capcut-cli 返回的草稿路径不符合预期");
         }
         const registered = parseJson<CliProjectsResult>(
-          (await runCapcutCli(cliPath, ["projects", draftName], input.signal)).stdout,
+          (await runCapcutCli(cliPath, ["projects", draftName, "--drafts", jianyingDraftsDir], input.signal)).stdout,
           "projects",
         );
         const registeredMatches = (registered.projects || []).filter(
