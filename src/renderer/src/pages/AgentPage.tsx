@@ -64,6 +64,28 @@ const ROUTE_LABELS: Record<AgentRoute, string> = {
   none: "当前页面",
 };
 
+const RUN_STATUS_LABELS: Record<AgentRunSnapshot["status"], string> = {
+  queued: "排队中",
+  running: "执行中",
+  completed: "已完成",
+  completed_with_errors: "部分失败",
+  cancelled: "已停止",
+  failed: "失败",
+};
+
+const RUN_RESULT_LABELS: Record<string, string> = {
+  discovered: "发现",
+  imported: "新增",
+  updated: "更新",
+  skipped: "跳过",
+  failed: "失败",
+  sceneDone: "场景证据就绪",
+  sceneFallback: "场景检测回退",
+  transcriptDone: "新转写",
+  transcriptCached: "缓存转写",
+  total: "素材总数",
+};
+
 function makeMessage(role: ChatMessage["role"], text: string, suggestion?: AgentReply): ChatMessage {
   return { id: crypto.randomUUID(), role, text, suggestion };
 }
@@ -338,7 +360,7 @@ export function AgentPage() {
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold">Agent 执行过程</div>
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] tabular-nums" style={{ color: "var(--color-text-dim)" }}>{agentRun.progress}% · {agentRun.status}</span>
+                  <span className="text-[10px] tabular-nums" style={{ color: "var(--color-text-dim)" }}>{agentRun.progress}% · {RUN_STATUS_LABELS[agentRun.status]}</span>
                   {["queued", "running"].includes(agentRun.status) && (
                     <Button size="sm" variant="danger" onClick={() => void cancelAgentRun()}>停止任务</Button>
                   )}
@@ -348,6 +370,16 @@ export function AgentPage() {
                 <div className="h-full rounded-full" style={{ width: agentRun.progress + "%", background: "var(--color-primary-soft)", transition: "width 180ms ease" }} />
               </div>
               <p className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>{agentRun.currentStep}</p>
+              {agentRun.result && (
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(agentRun.result).map(([key, value]) => (
+                    <span key={key} className="rounded-md px-2 py-1 text-[10px] tabular-nums"
+                      style={{ background: "var(--color-surface-2)", color: "var(--color-text-muted)" }}>
+                      {RUN_RESULT_LABELS[key] || key}：{value}
+                    </span>
+                  ))}
+                </div>
+              )}
               <div className="max-h-36 overflow-y-auto space-y-1">
                 {agentRun.events.slice(-8).map((event) => (
                   <div key={event.id} className="text-[10px] flex gap-2" style={{ color: event.type === "error" ? "var(--color-danger)" : "var(--color-text-dim)" }}>
