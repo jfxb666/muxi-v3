@@ -78,3 +78,11 @@ Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, S
 - Read back the new shared component and all five wrapped page sources from the branch; each page has exactly one matching `WorkflowStageFrame` open/close pair and the intended stage key.
 - No local TypeScript check, unit tests, production build, Electron run, browser/Playwright test, screenshot, keyboard/mobile QA, or Huashu scripts were run in this environment.
 - The stage progress strip still uses the existing aggregate `productionStages` model; task-specific QA and human approval remain in their respective business/task records.
+
+
+## Increment 4 — render-to-export task handoff
+
+- Composition now identifies the most recent in-memory render job for the selected variant whose status is actually `completed`, and passes its render-job ID to Export via the `renderJobId` query parameter.
+- Export reads that optional ID and selects it only if it exists in the current project's export-candidate response. If it is absent or no longer eligible, the existing current-selection/first-row fallback remains.
+- Export continues to enforce its existing QA and human-approval checks before enabling the export action. The URL handoff does not grant approval, alter QA, or bypass backend validation.
+- This is a focused task-identity handoff; it does not yet implement a full stage dispatcher or automatically start downstream work.
