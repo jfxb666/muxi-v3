@@ -565,6 +565,13 @@ function registerIpcHandlersGuarded(): void {
       } catch (error) {
         runStartError = error instanceof Error ? error.message : "Agent 本地任务启动失败";
       }
+      if (reply.suggestedAction !== "none") {
+        reply.reply = run
+          ? reply.suggestedAction === "scan_assets"
+            ? "收到，你明确要求扫描素材库。本地增量扫描已启动；当前显示的是实际任务状态，完成后我会汇报扫描统计。"
+            : "收到，你明确要求进行本地场景切分或语音转写。任务已启动；处理过程与结果会显示在下方，素材内容不会上传到聊天模型。"
+          : `我没有启动本地任务：${runStartError || "当前项目条件不满足执行要求"}。请检查项目授权、素材目录和已有任务状态后重试。`;
+      }
       return ok({ ...reply, run, runStartError });
     } catch (err) { return fail(err); }
   });
