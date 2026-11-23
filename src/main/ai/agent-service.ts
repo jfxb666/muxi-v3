@@ -139,7 +139,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
   if (!roleStatus?.ready) {
     return {
       reply: "我已经读取到当前项目进度。要启用自然语言智能对话，请到「设置 → AI 模型」配置并测试「剧情分析」模型角色。你仍然可以使用右侧的本地工作流按钮，不需要先配置云端模型。",
-      nextRoute: overview.asset_count === 0 ? "assets" : "settings",
+      nextRoute: resolveSuggestedRoute(input.message, overview, evidenceCounts.sceneAssetCount),
       suggestedAction: explicitAction,
       actionReason,
       providerReady: false,
@@ -150,7 +150,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
   if (!provider) {
     return {
       reply: "剧情分析模型当前不可用。请检查 Provider 是否启用、API Key 是否保存，再执行连接测试。",
-      nextRoute: "settings",
+      nextRoute: resolveSuggestedRoute(input.message, overview, evidenceCounts.sceneAssetCount),
       suggestedAction: explicitAction,
       actionReason,
       providerReady: false,
