@@ -92,6 +92,13 @@ const api = {
     listRuns: (input: { projectId: string }) => invoke("muxi:ai:agentRunList", input),
     cancelRun: (input: { runId: string }) => invoke("muxi:ai:agentRunCancel", input),
   },
+  workflows: {
+    create: (input: { projectId: string; workflowId: "short-drama.batch-edit" }) => invoke("muxi:workflows:create", input),
+    list: (input: { projectId: string }) => invoke("muxi:workflows:list", input),
+    get: (input: { runId: string }) => invoke("muxi:workflows:get", input),
+    events: (input: { runId: string; afterSequence?: number }) => invoke("muxi:workflows:events", input),
+    retryStage: (input: { runId: string; stageId: string }) => invoke("muxi:workflows:retryStage", input),
+  },
   candidates: {
     list: (input: { projectId: string }) => invoke("muxi:candidates:list", input),
     review: (input: { candidateId: string; decision: string; reviewerNote?: string }) => invoke("muxi:candidates:review", input),
