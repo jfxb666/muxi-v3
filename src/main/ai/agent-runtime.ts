@@ -202,12 +202,15 @@ async function executeRun(run: ActiveRun): Promise<void> {
   let transcriptCached = 0;
   let failed = 0;
   let skipped = 0;
+  let skippedNoAudio = 0;
+  let skippedAsrUnavailable = 0;
+  let transcriptNoSegments = 0;
   addEvent(run, "info", `已读取 ${assets.length} 个可用视频；所有处理均在本机完成`, 2);
 
   for (let index = 0; index < assets.length; index += 1) {
     if (run.cancelRequested) {
       run.status = "cancelled";
-      run.result = { sceneDone, sceneFallback, sceneFrameWarnings, transcriptDone, transcriptCached, failed, skipped, total: assets.length };
+      run.result = { sceneDone, sceneFallback, sceneFrameWarnings, transcriptDone, transcriptCached, transcriptNoSegments, skippedNoAudio, skippedAsrUnavailable, failed, skipped, total: assets.length };
       addEvent(run, "warning", `任务已停止：完成 ${index} / ${assets.length} 个视频`, Math.round(index / assets.length * 100));
       return;
     }
@@ -228,7 +231,10 @@ async function executeRun(run: ActiveRun): Promise<void> {
     if (asrReady && asset.has_audio) {
       try {
         const transcript = await ensureTranscriptEvidence(asset.id, { signal: run.abortController.signal });
-        if (transcript.warning) skipped += 1;
+        if (transcript.warning) {
+          skipped += 1;
+          transcriptNoSegments += 1;
+        }
         else if (transcript.cached) transcriptCached += 1;
         else transcriptDone += 1;
       } catch {
@@ -237,8 +243,10 @@ async function executeRun(run: ActiveRun): Promise<void> {
       }
     } else if (!asrReady && asset.has_audio) {
       skipped += 1;
+      skippedAsrUnavailable += 1;
     } else if (!asset.has_audio) {
       skipped += 1;
+      skippedNoAudio += 1;
     }
   }
 
