@@ -1,0 +1,463 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import {
+  ArrowRight, Bot, CheckCircle2, Circle, FolderOpen, Loader2, RefreshCw,
+  ScanSearch, Send, Settings2, Sparkles, Workflow, Film, ShieldCheck,
+} from "lucide-react";
+import { Button, Chip, PageHeader } from "../components/ui";
+import { nextStepAction, productionStages, type AssistantOverview } from "../lib/next-step";
+
+type AgentRoute =
+  | "projects" | "assets" | "analysis" | "candidates"
+  | "composition" | "tasks" | "export" | "settings" | "none";
+type AgentAction = "scan_assets" | "prepare_local_evidence" | "none";
+type AgentReply = {
+  reply: string;
+  nextRoute: AgentRoute;
+  suggestedAction: AgentAction;
+  actionReason: string;
+  providerReady: boolean;
+};
+type IpcResult<T = unknown> = { ok: boolean; data?: T; error?: string };
+type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  suggestion?: AgentReply;
+};
+interface ProjectOverview extends AssistantOverview {
+  id: string;
+  name: string;
+  root_status: string;
+  rights_confirmed_at: string | null;
+}
+interface AssetRow {
+  id: string;
+  availability_status: string;
+}
+interface AsrStatus {
+  ready: boolean;
+  error?: string;
+}
+
+const QUICK_PROMPTS = [
+  "带我完成第一条成片",
+  "扫描并整理这个项目里的视频",
+  "分析素材，帮我寻找高光片段",
+  "告诉我项目现在卡在哪里",
+];
+
+const ROUTE_LABELS: Record<AgentRoute, string> = {
+  projects: "项目总览",
+  assets: "素材管理",
+  analysis: "AI 识别",
+  candidates: "高光审核",
+  composition: "组合编排",
+  tasks: "任务中心",
+  export: "导出成片",
+  settings: "设置",
+  none: "当前页面",
+};
+
+function makeMessage(role: ChatMessage["role"], text: string, suggestion?: AgentReply): ChatMessage {
+  return { id: crypto.randomUUID(), role, text, suggestion };
+}
+
+export function AgentPage() {
+  const { projectId = "" } = useParams<{ projectId: string }>();
+  const navigate = useNavigate();
+  const [overview, setOverview] = useState<ProjectOverview | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    makeMessage(
+      "assistant",
+      "你好，我是小幕。你不需要先学会所有页面，直接告诉我想完成什么就好。我会先看项目进度，再把下一步安排清楚。扫描和本地分析会在你确认后执行；云端费用、人工审核和最终交付仍由你把关。"
+    ),
+  ]);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localProgress, setLocalProgress] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const loadOverview = async () => {
+    if (!projectId) return;
+    const result = (await window.muxi.projects.overviews()) as IpcResult<ProjectOverview[]>;
+    if (result.ok && result.data) {
+      setOverview(result.data.find((row) => row.id === projectId) || null);
+    } else {
+      setError(result.error || "无法读取项目状态");
+    }
+  };
+
+  useEffect(() => { void loadOverview(); }, [projectId]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, sending]);
+
+  const stages = useMemo(() => overview ? productionStages(overview) : [], [overview]);
+  const nextStep = useMemo(() => nextStepAction(overview), [overview]);
+
+  const routeTo = (route: AgentRoute) => {
+    if (route === "none") return;
+    if (route === "projects") {
+      navigate("/projects");
+      return;
+    }
+    if (route === "settings") {
+      navigate("/settings");
+      return;
+    }
+    if (projectId) navigate("/project/" + projectId + "/" + route);
+  };
+
+  const addAssistantMessage = (text: string, suggestion?: AgentReply) => {
+    setMessages((current) => [...current, makeMessage("assistant", text, suggestion)]);
+  };
+
+  const sendMessage = async (override?: string) => {
+    const text = (override ?? draft).trim();
+    if (!text || sending || !projectId) return;
+    const history = messages.slice(-8).map((item) => ({ role: item.role, content: item.text }));
+    setMessages((current) => [...current, makeMessage("user", text)]);
+    setDraft("");
+    setError(null);
+    setSending(true);
+    try {
+      const result = (await window.muxi.ai.agentChat({
+        projectId,
+        message: text,
+        history,
+      })) as IpcResult<AgentReply>;
+      if (!result.ok || !result.data) {
+        const detail = result.error || "小幕暂时无法回复，请检查模型设置或网络连接。";
+        setError(detail);
+        addAssistantMessage(detail);
+        return;
+      }
+      addAssistantMessage(result.data.reply, result.data);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "小幕暂时无法回复。";
+      setError(detail);
+      addAssistantMessage(detail);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const startLocalScan = async () => {
+    if (!projectId || scanBusy) return;
+    setScanBusy(true);
+    setError(null);
+    try {
+      const result = (await window.muxi.scan.start({
+        projectId,
+        mode: "incremental",
+      })) as IpcResult;
+      if (!result.ok) throw new Error(result.error || "启动扫描失败");
+      addAssistantMessage("已启动本地增量扫描。视频不会上传到云端；扫描进度、导入数量和失败项可以在素材管理中查看。");
+      navigate("/project/" + projectId + "/assets");
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "启动本地扫描失败";
+      setError(detail);
+      addAssistantMessage(detail);
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
+  const prepareLocalEvidence = async () => {
+    if (!projectId || localBusy) return;
+    setLocalBusy(true);
+    setError(null);
+    let sceneDone = 0;
+    let asrDone = 0;
+    let failed = 0;
+    try {
+      const [assetsResult, asrResult] = await Promise.all([
+        window.muxi.assets.list({ projectId }) as Promise<IpcResult<AssetRow[]>>,
+        window.muxi.system.asrStatus() as Promise<IpcResult<AsrStatus>>,
+      ]);
+      if (!assetsResult.ok || !assetsResult.data) {
+        throw new Error(assetsResult.error || "读取素材失败");
+      }
+      const assets = assetsResult.data.filter((asset) => asset.availability_status === "available");
+      if (assets.length === 0) {
+        throw new Error("当前没有可用素材。请先扫描或导入视频。");
+      }
+      const asrReady = asrResult.ok && asrResult.data?.ready === true;
+      for (let index = 0; index < assets.length; index += 1) {
+        const asset = assets[index];
+        setLocalProgress("正在本机处理第 " + (index + 1) + " / " + assets.length + " 个视频");
+        const sceneResult = (await window.muxi.evidence.ensure({ projectId, assetId: asset.id })) as IpcResult;
+        if (sceneResult.ok) sceneDone += 1;
+        else failed += 1;
+        if (asrReady) {
+          const transcriptResult = (await window.muxi.evidence.transcribe({ projectId, assetId: asset.id })) as IpcResult;
+          if (transcriptResult.ok) asrDone += 1;
+          else failed += 1;
+        }
+      }
+      const asrNote = asrReady
+        ? "本地对白转写成功处理 " + asrDone + " 个视频"
+        : "未检测到本地 ASR，因此只完成场景切分";
+      const message = "本地素材准备完成：场景切分成功处理 " + sceneDone + " 个视频；" +
+        asrNote + "；失败项 " + failed + " 个。结果保存在本机。下一步可以在 AI 识别页面预览云端分析请求，再由你决定是否发送。";
+      addAssistantMessage(message);
+      await loadOverview();
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "本地素材准备失败";
+      setError(detail);
+      addAssistantMessage(detail);
+    } finally {
+      setLocalBusy(false);
+      setLocalProgress("");
+    }
+  };
+
+  const projectStats = overview ? [
+    ["素材", overview.asset_count],
+    ["已识别", overview.analyzed_count],
+    ["待审核", overview.pending_candidates],
+    ["已批准", overview.approved_candidates],
+    ["已渲染", overview.completed_renders],
+    ["已导出", overview.export_count],
+  ] as Array<[string, number]> : [];
+
+  return (
+    <div className="h-full min-h-0 overflow-y-auto p-5 lg:p-7 space-y-5">
+      <PageHeader
+        icon={Sparkles}
+        eyebrow="MUXI AI WORKSPACE"
+        title="小幕智能体"
+        subtitle="用一句话告诉 MUXI 你要做什么。小幕会理解当前项目、规划下一步，并在需要时调用本地工作流。"
+        actions={<Chip tone="mint">本机素材 · 人工把关</Chip>}
+      />
+
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.55fr)_minmax(270px,0.85fr)] gap-4">
+        <section className="mui-panel p-4 lg:p-5 space-y-4 min-w-0">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl grid place-items-center flex-shrink-0"
+                style={{ background: "rgba(163,91,255,0.16)", border: "1px solid rgba(163,91,255,0.28)" }}>
+                <Bot size={20} style={{ color: "var(--color-primary-soft)" }} />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold">和小幕对话</h2>
+                <p className="text-xs mt-1" style={{ color: "var(--color-text-dim)" }}>
+                  {overview ? "当前项目：" + overview.name : "正在读取项目状态…"}
+                </p>
+              </div>
+            </div>
+            <Button variant="ghost" size="sm" icon={RefreshCw} onClick={() => void loadOverview()}>
+              刷新状态
+            </Button>
+          </div>
+
+          <div className="rounded-xl border p-3 flex items-start gap-2.5"
+            style={{ borderColor: "rgba(105,217,255,0.22)", background: "rgba(105,217,255,0.06)" }}>
+            <ShieldCheck size={15} className="mt-0.5 flex-shrink-0" style={{ color: "var(--color-cyan)" }} />
+            <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+              智能对话发送的内容仅包括你输入的文字、最近几轮对话和项目汇总统计，不包含本机目录路径、视频、音频或缩略图。素材云端分析仍需先预览发送范围和预计费用，再由你明确确认。
+            </p>
+          </div>
+
+          <div className="min-h-[320px] max-h-[48vh] overflow-y-auto rounded-xl p-3 space-y-3"
+            style={{ background: "rgba(7,7,22,0.48)", border: "1px solid var(--color-border)" }}
+            aria-live="polite" aria-label="与小幕的对话记录">
+            {messages.map((message) => (
+              <div key={message.id} className={"flex " + (message.role === "user" ? "justify-end" : "justify-start")}>
+                <div className="max-w-[92%] min-w-0 space-y-2">
+                  <div className={"rounded-2xl px-3.5 py-3 text-xs leading-relaxed whitespace-pre-wrap " +
+                    (message.role === "user" ? "rounded-br-sm" : "rounded-bl-sm")}
+                    style={message.role === "user"
+                      ? { background: "linear-gradient(135deg, #7D3FF0, #A35BFF)", color: "#fff" }
+                      : { background: "rgba(33,30,73,0.85)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}>
+                    {message.text}
+                  </div>
+                  {message.suggestion && (
+                    <div className="mui-card-flat p-3 space-y-2">
+                      <div className="mui-eyebrow">小幕建议</div>
+                      {message.suggestion.suggestedAction === "scan_assets" && (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                            {message.suggestion.actionReason || "你确认后，将在本机对项目目录执行增量扫描。"}
+                          </span>
+                          <Button size="sm" icon={ScanSearch} loading={scanBusy} onClick={() => void startLocalScan()}>
+                            确认启动扫描
+                          </Button>
+                        </div>
+                      )}
+                      {message.suggestion.suggestedAction === "prepare_local_evidence" && (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                            {message.suggestion.actionReason || "你确认后，在本机执行场景切分和可用的语音转写，不上传素材。"}
+                          </span>
+                          <Button size="sm" icon={Film} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
+                            确认本地分析
+                          </Button>
+                        </div>
+                      )}
+                      {message.suggestion.nextRoute !== "none" && (
+                        <button
+                          className="inline-flex items-center gap-1.5 text-[11px] font-semibold"
+                          style={{ color: "var(--color-primary-soft)" }}
+                          onClick={() => routeTo(message.suggestion!.nextRoute)}
+                        >
+                          打开{ROUTE_LABELS[message.suggestion.nextRoute]}
+                          <ArrowRight size={12} />
+                        </button>
+                      )}
+                      {!message.suggestion.providerReady && (
+                        <p className="text-[10px]" style={{ color: "var(--color-warning)" }}>
+                          智能对话模型尚未配置；下方的本地工作流入口仍然可用。
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+            {sending && (
+              <div className="flex items-center gap-2 text-xs" style={{ color: "var(--color-text-dim)" }}>
+                <Loader2 size={13} className="mui-spinner" />
+                小幕正在整理项目状态…
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          {error && (
+            <div className="rounded-lg border px-3 py-2 text-[11px]"
+              style={{ borderColor: "rgba(241,106,134,0.35)", color: "#ffb3c1", background: "rgba(241,106,134,0.08)" }}>
+              {error}
+            </div>
+          )}
+          {localProgress && (
+            <div className="flex items-center gap-2 text-xs" style={{ color: "var(--color-cyan)" }}>
+              <Loader2 size={13} className="mui-spinner" />{localProgress}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            {QUICK_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                className="mui-chip"
+                disabled={sending}
+                onClick={() => void sendMessage(prompt)}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}
+          >
+            <textarea
+              className="mui-input min-h-[74px] max-h-36 resize-y"
+              placeholder="例如：帮我从这个项目里做一条 60 秒的竖屏短剧混剪……"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              maxLength={2000}
+              aria-label="输入你想完成的任务"
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void sendMessage();
+                }
+              }}
+            />
+            <Button type="submit" variant="primary" icon={Send} disabled={!draft.trim() || sending}>
+              发送
+            </Button>
+          </form>
+        </section>
+
+        <aside className="space-y-4 min-w-0">
+          <section className="mui-panel p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <Workflow size={16} style={{ color: "var(--color-primary-soft)" }} />
+              <h2 className="text-sm font-semibold">当前制作进度</h2>
+            </div>
+            {overview ? (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  {stages.map((stage) => (
+                    <Chip key={stage.key} tone={stage.state === "done" ? "mint" : stage.state === "active" ? "primary" : "muted"}>
+                      {stage.state === "done" ? "✓ " : stage.state === "active" ? "● " : "○ "}
+                      {stage.label}
+                    </Chip>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {projectStats.map(([label, value]) => (
+                    <div key={label} className="mui-card-flat px-3 py-2">
+                      <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>{label}</div>
+                      <div className="text-lg font-semibold tabular-nums mt-0.5">{value}</div>
+                    </div>
+                  ))}
+                </div>
+                {nextStep && (
+                  <div className="pt-2 border-t" style={{ borderColor: "var(--color-border)" }}>
+                    <div className="text-[10px] mb-2" style={{ color: "var(--color-text-dim)" }}>建议的下一步</div>
+                    <Button variant="primary" icon={ArrowRight} onClick={() => routeTo(nextStep.route)}>
+                      {nextStep.label}
+                    </Button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>尚未读取到项目统计，请刷新或返回项目总览。</p>
+            )}
+          </section>
+
+          <section className="mui-panel p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <FolderOpen size={16} style={{ color: "var(--color-primary-soft)" }} />
+              <h2 className="text-sm font-semibold">一键本地工作流</h2>
+            </div>
+            <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+              这两个操作只使用本机文件与已有服务。它们不会调用云端模型，也不会产生 API 费用。
+            </p>
+            <Button variant="default" icon={ScanSearch} disabled={scanBusy || !overview?.rights_confirmed_at} loading={scanBusy} onClick={() => void startLocalScan()}>
+              扫描 / 更新素材库
+            </Button>
+            <Button variant="default" icon={Film} disabled={localBusy || !overview?.asset_count || !overview?.rights_confirmed_at} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
+              本地分析全部可用素材
+            </Button>
+            <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+              扫描与分析会在你点击时开始。云端高光分析、人工审核、渲染与导出仍需要单独确认。
+            </div>
+          </section>
+
+          <section className="mui-panel p-4 space-y-2">
+            <div className="flex items-center gap-2">
+              <Settings2 size={16} style={{ color: "var(--color-primary-soft)" }} />
+              <h2 className="text-sm font-semibold">新手只需记住三件事</h2>
+            </div>
+            <ol className="space-y-2 text-[11px] leading-relaxed list-decimal pl-4" style={{ color: "var(--color-text-muted)" }}>
+              <li>告诉小幕你想做什么，它会解释当前状态和下一步。</li>
+              <li>本地扫描与本地分析可以一键执行；云端模型请求会先显示内容和预计费用。</li>
+              <li>高光是否保留、成片是否合格以及最终导出，都由你决定。</li>
+            </ol>
+          </section>
+
+          <section className="mui-panel p-4 space-y-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 size={16} style={{ color: "var(--color-mint)" }} />
+              <h2 className="text-sm font-semibold">原有功能完整保留</h2>
+            </div>
+            <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+              这是新增的统一入口。素材管理、AI 识别、高光审核、组合编排、任务中心、报告和导出等原页面与业务逻辑都保留，想精细控制时仍可进入原页面。
+            </p>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
