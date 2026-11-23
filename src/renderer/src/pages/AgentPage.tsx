@@ -127,6 +127,9 @@ export function AgentPage() {
   const [workflowMaintenance, setWorkflowMaintenance] = useState<WorkflowMaintenanceSnapshot | null>(null);
   const [gcPreview, setGcPreview] = useState<{ projectId: string; preview: ArtifactGcPreview } | null>(null);
   const maintenanceLoadSequence = useRef(0);
+  const overviewLoadSequence = useRef(0);
+  const runPollSequence = useRef(0);
+  const chatRequestSequence = useRef(0);
   const activeProjectIdRef = useRef(projectId);
   activeProjectIdRef.current = projectId;
   const activeWorkflowMaintenance = workflowMaintenance?.projectId === projectId ? workflowMaintenance : null;
@@ -139,22 +142,25 @@ export function AgentPage() {
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  const loadOverview = async () => {
-    if (!projectId) { setActiveTaskCount(null); return; }
+  const loadOverview = async (targetProjectId = projectId) => {
+    if (!targetProjectId || targetProjectId !== activeProjectIdRef.current) { setActiveTaskCount(null); return; }
+    const requestSequence = ++overviewLoadSequence.current;
     const [result, tasksRaw] = await Promise.all([
       window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
-      window.muxi.tasks.list({ projectId, filter: "active", limit: 500 }).catch(() => null),
+      window.muxi.tasks.list({ projectId: targetProjectId, filter: "active", limit: 500 }).catch(() => null),
     ]);
-    if (activeProjectIdRef.current !== projectId) return;
+    if (requestSequence !== overviewLoadSequence.current || activeProjectIdRef.current !== targetProjectId) return;
     const tasksResult = tasksRaw as IpcResult<Array<{ status: string }>> | null;
     setActiveTaskCount(tasksResult?.ok ? tasksResult.data?.length ?? 0 : null);
     if (result.ok && result.data) {
-      setOverview(result.data.find((row) => row.id === projectId) || null);
-      const runsResult = (await window.muxi.ai.listRuns({ projectId })) as IpcResult<AgentRunSnapshot[]>;
+      setOverview(result.data.find((row) => row.id === targetProjectId) || null);
+      const runsResult = (await window.muxi.ai.listRuns({ projectId: targetProjectId })) as IpcResult<AgentRunSnapshot[]>;
+      if (requestSequence !== overviewLoadSequence.current || activeProjectIdRef.current !== targetProjectId) return;
       if (runsResult.ok && runsResult.data) {
         setAgentRun((current) => {
-          if (current && current.projectId === projectId && ["queued", "running"].includes(current.status)) return current;
-          return runsResult.data!.find((run) => ["queued", "running"].includes(run.status)) || runsResult.data![0] || null;
+          if (current && current.projectId === targetProjectId && ["queued", "running"].includes(current.status)) return current;
+          return runsResult.data!.find((run) => run.projectId === targetProjectId && ["queued", "running"].includes(run.status))
+            || runsResult.data!.find((run) => run.projectId === targetProjectId) || null;
         });
       }
     } else {
@@ -232,7 +238,26 @@ export function AgentPage() {
     }
   };
 
-  useEffect(() => { void loadOverview(); }, [projectId]);
+  useEffect(() => {
+    overviewLoadSequence.current += 1;
+    runPollSequence.current += 1;
+    chatRequestSequence.current += 1;
+    setOverview(null);
+    setActiveTaskCount(null);
+    setAgentRun(null);
+    setMessages([makeMessage("assistant", "你好，我是小幕。你不需要先学会所有页面，直接告诉我想完成什么就好。我会先看项目进度，再安排下一步。你明确要求扫描或本地分析时，我可以自动执行这些低风险本地任务；云端费用、人工审核和最终交付仍由你把关。")]);
+    setDraft("");
+    setSending(false);
+    setScanBusy(false);
+    setLocalBusy(false);
+    setError(null);
+    void loadOverview(projectId);
+    return () => {
+      overviewLoadSequence.current += 1;
+      runPollSequence.current += 1;
+      chatRequestSequence.current += 1;
+    };
+  }, [projectId]);
   useEffect(() => {
     setWorkflowMaintenance(null);
     setGcPreview(null);
@@ -256,18 +281,25 @@ export function AgentPage() {
   }, [messages, sending]);
 
   useEffect(() => {
-    if (!agentRun || !["queued", "running"].includes(agentRun.status)) return;
+    if (!agentRun || agentRun.projectId !== projectId || !["queued", "running"].includes(agentRun.status)) return;
+    const targetProjectId = projectId;
+    const targetRunId = agentRun.id;
+    const pollSequence = ++runPollSequence.current;
     const timer = window.setInterval(() => {
-      void window.muxi.ai.getRun({ runId: agentRun.id }).then((raw) => {
+      void window.muxi.ai.getRun({ runId: targetRunId }).then((raw) => {
         const result = raw as IpcResult<AgentRunSnapshot>;
-        if (result.ok && result.data) {
-          setAgentRun(result.data);
-          if (!["queued", "running"].includes(result.data.status)) void loadOverview();
+        if (pollSequence !== runPollSequence.current || activeProjectIdRef.current !== targetProjectId) return;
+        if (result.ok && result.data && result.data.id === targetRunId && result.data.projectId === targetProjectId) {
+          setAgentRun((current) => current?.id === targetRunId && current.projectId === targetProjectId ? result.data! : current);
+          if (!["queued", "running"].includes(result.data.status)) void loadOverview(targetProjectId);
         }
       }).catch(() => undefined);
     }, 800);
-    return () => window.clearInterval(timer);
-  }, [agentRun?.id, agentRun?.status]);
+    return () => {
+      window.clearInterval(timer);
+      runPollSequence.current += 1;
+    };
+  }, [agentRun?.id, agentRun?.projectId, agentRun?.status, projectId]);
 
   const stages = useMemo(() => overview ? productionStages(overview) : [], [overview]);
   const nextStep = useMemo(() => nextStepAction(overview), [overview]);
@@ -292,6 +324,8 @@ export function AgentPage() {
   const sendMessage = async (override?: string) => {
     const text = (override ?? draft).trim();
     if (!text || sending || !projectId) return;
+    const requestProjectId = projectId;
+    const requestSequence = ++chatRequestSequence.current;
     const history = messages.slice(-8).map((item) => ({ role: item.role, content: item.text }));
     setMessages((current) => [...current, makeMessage("user", text)]);
     setDraft("");
@@ -303,6 +337,7 @@ export function AgentPage() {
         message: text,
         history,
       })) as IpcResult<AgentReply>;
+      if (requestSequence !== chatRequestSequence.current || activeProjectIdRef.current !== requestProjectId) return;
       if (!result.ok || !result.data) {
         const detail = result.error || "小幕暂时无法回复，请检查模型设置或网络连接。";
         setError(detail);
@@ -320,7 +355,7 @@ export function AgentPage() {
       setError(detail);
       addAssistantMessage(detail);
     } finally {
-      setSending(false);
+      if (requestSequence === chatRequestSequence.current && activeProjectIdRef.current === requestProjectId) setSending(false);
     }
   };
 
@@ -336,7 +371,9 @@ export function AgentPage() {
         tool,
         approved: true,
       })) as IpcResult<AgentRunSnapshot>;
+      if (activeProjectIdRef.current !== projectId) return;
       if (!result.ok || !result.data) throw new Error(result.error || "Agent 任务启动失败");
+      if (result.data.projectId !== projectId) throw new Error("任务返回的项目与当前项目不一致，已拒绝显示。");
       setAgentRun(result.data);
       addAssistantMessage(tool === "scan_project"
         ? "已按安全自主模式启动本地增量扫描。我会持续跟踪进度；你可以随时停止。"
@@ -358,7 +395,8 @@ export function AgentPage() {
     if (!agentRun || !["queued", "running"].includes(agentRun.status)) return;
     try {
       const result = (await window.muxi.ai.cancelRun({ runId: agentRun.id })) as IpcResult<AgentRunSnapshot>;
-      if (result.ok && result.data) setAgentRun(result.data);
+      if (activeProjectIdRef.current !== agentRun.projectId) return;
+      if (result.ok && result.data && result.data.id === agentRun.id && result.data.projectId === agentRun.projectId) setAgentRun(result.data);
       else setError(result.error || "停止任务请求失败");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "停止任务请求失败");
