@@ -21,6 +21,14 @@ describe("migrations", () => {
     expect(names).toContain("qa_reports");
     expect(names).toContain("schema_migrations");
     expect(names).toEqual(expect.arrayContaining(["workflow_runs", "workflow_stages", "workflow_artifacts", "workflow_events", "agent_runs", "agent_run_events"]));
+    const agentRunColumns = db.prepare("PRAGMA table_info(agent_runs)").all() as { name: string }[];
+    expect(agentRunColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      "project_id", "tool", "status", "progress", "result_json", "linked_scan_id",
+    ]));
+    const agentEventColumns = db.prepare("PRAGMA table_info(agent_run_events)").all() as { name: string }[];
+    expect(agentEventColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      "run_id", "sequence", "event_type", "message", "progress",
+    ]));
   });
 
   it("is idempotent on re-run", () => {
