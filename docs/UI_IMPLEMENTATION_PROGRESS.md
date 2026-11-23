@@ -32,3 +32,22 @@ Approved direction: Direction 3 — Dual-engine intelligent workspace
 ## Architecture constraints
 
 Preserve HashRouter for packaged `file://` loading, existing preload/IPC APIs, SQLite-backed services, project switching guards, workflow kernel contracts, and all manual confirmation / export gates. Do not replace production React pages with standalone HTML prototypes.
+
+
+## Increment 2 — workflow handoffs, Agent workspace, shared context, visual system
+
+- Expanded the Workflow overview with stage-specific entry conditions, human confirmation gates, outputs, and recovery guidance.
+- Reused `buildGuideSteps` for the canonical first-production guide copy while retaining `productionStages` as the shared summary-state source.
+- Added the same project context summary to Workflow and Agent: project name, directory availability, authorization-record state, and project-level production counters.
+- Agent now foregrounds the shared project context and provides direct links to the matching Workflow and Task Center.
+- Agent action suggestions are presented as action plans with an explicit confirmation affordance and a short local execution/data-boundary explanation.
+- Local scan/evidence-preparation controls now require recorded rights confirmation and a usable project directory (`available` or `empty`); the handler enforces the same guard rather than relying only on disabled UI controls.
+- Shifted the shared global design tokens and core surfaces from purple toward the selected cool-blue Direction 3 palette; no external font/CDN dependency was added.
+
+## Verification boundaries for increment 2
+
+- Source files were read back from the branch after writes.
+- No local typecheck, unit tests, build, Electron launch, Playwright, or Huashu scripts were executed in this environment.
+- No screenshot-based layout/contrast/mobile/keyboard acceptance is claimed.
+- The project overview still provides aggregate counters rather than a canonical per-stage execution/QA/approval model. The Workflow page therefore explains gates and recovery paths, but does not infer that QA passed or that a task is running from aggregate counts.
+- Agent run polling, cancellation, maintenance summary, stage invalidation, and artifact GC continue to use the existing IPC contracts; no new backend executor or task dispatcher is claimed.
