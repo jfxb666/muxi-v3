@@ -45,6 +45,7 @@ export function WorkflowPage() {
     let cancelled = false;
     void (async () => {
       setLoading(true);
+      setMaintenance(null);
       const [result, maintenanceRaw] = await Promise.all([
         window.muxi.projects.overviews() as Promise<IpcResult<ProjectOverview[]>>,
         window.muxi.workflows.maintenanceSummary({ projectId }).catch(() => null),
@@ -115,7 +116,7 @@ export function WorkflowPage() {
           ].map(([label,count,color])=><span key={String(label)} className={`rounded-md border border-slate-700 px-2 py-1 text-[10px] ${color}`}>{label} {count}</span>)}
         </div>}
       </section>}
-      <section className="grid gap-3 md:grid-cols-5">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
           : routes.map((stage) => <div key={stage.key} className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
             <div className="flex items-center justify-between"><span className="text-xs font-medium text-slate-400">{stage.title}</span>{stage.state === "done" ? <CheckCircle2 size={16} className="text-emerald-400" /> : stage.state === "active" ? <span className="h-2 w-2 rounded-full bg-sky-400" /> : <Circle size={15} className="text-slate-600" />}</div>
