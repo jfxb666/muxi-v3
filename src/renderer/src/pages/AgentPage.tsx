@@ -372,11 +372,37 @@ export function AgentPage() {
     <div className="h-full min-h-0 overflow-y-auto p-5 lg:p-7 space-y-5">
       <PageHeader
         icon={Sparkles}
-        eyebrow="MUXI AI WORKSPACE"
-        title="小幕智能体"
-        subtitle="用一句话告诉 MUXI 你要做什么。小幕会理解当前项目、规划下一步，并在需要时调用本地工作流。"
+        eyebrow="AI 创作工作区"
+        title="和小幕一起完成创作"
+        subtitle="先理解项目，再提出计划；执行过程持续可见，涉及云端费用、素材审核和最终交付时由你确认。"
         actions={<Chip tone="mint">本机素材 · 人工把关</Chip>}
       />
+
+      {overview && (
+        <section className="rounded-xl border p-4 lg:p-5 space-y-3" style={{borderColor:"var(--color-border)",background:"linear-gradient(120deg,rgba(20,52,78,0.72),rgba(13,29,48,0.82))"}}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold tracking-[0.12em]" style={{color:"var(--color-cyan)"}}>共享项目上下文</div>
+              <h2 className="mt-1 truncate text-base font-semibold">{overview.name}</h2>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]" style={{color:"var(--color-text-muted)"}}>
+                <Chip tone={overview.root_status==="available"?"mint":"warning"}>{overview.root_status==="available"?"项目目录可用":"项目目录需检查"}</Chip>
+                <Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"素材授权已记录":"尚未记录素材授权"}</Chip>
+                <span>工作流与 Agent 共用此项目的素材、任务和产物</span>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="default" icon={Workflow} onClick={()=>navigate("/project/"+projectId+"/workflow")}>查看生产工作流</Button>
+              <Button size="sm" variant="ghost" icon={FolderOpen} onClick={()=>navigate("/project/"+projectId+"/tasks")}>任务记录</Button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {projectStats.slice(0,4).map(([label,value])=><div key={label} className="rounded-lg border px-3 py-2" style={{borderColor:"rgba(139,190,225,0.16)",background:"rgba(5,17,30,0.28)"}}>
+              <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>{label}</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
+            </div>)}
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.55fr)_minmax(270px,0.85fr)] gap-4">
         <section className="mui-panel p-4 lg:p-5 space-y-4 min-w-0">
@@ -415,13 +441,13 @@ export function AgentPage() {
                   <div className={"rounded-2xl px-3.5 py-3 text-xs leading-relaxed whitespace-pre-wrap " +
                     (message.role === "user" ? "rounded-br-sm" : "rounded-bl-sm")}
                     style={message.role === "user"
-                      ? { background: "linear-gradient(135deg, #7D3FF0, #A35BFF)", color: "#fff" }
+                      ? { background: "linear-gradient(135deg, var(--color-primary-strong), var(--color-primary))", color: "#fff" }
                       : { background: "rgba(33,30,73,0.85)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}>
                     {message.text}
                   </div>
                   {message.suggestion && (
                     <div className="mui-card-flat p-3 space-y-2">
-                      <div className="mui-eyebrow">小幕建议</div>
+                      <div className="flex items-center justify-between gap-2"><span className="mui-eyebrow">行动计划</span><Chip tone={message.suggestion.suggestedAction==="none"?"neutral":"warning"}>{message.suggestion.suggestedAction==="none"?"建议与导航":"等待你的确认"}</Chip></div>
                       {message.suggestion.suggestedAction === "scan_assets" && !message.suggestion.run && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
@@ -576,11 +602,10 @@ export function AgentPage() {
                   ))}
                 </div>
                 {nextStep && (
-                  <div className="pt-2 border-t" style={{ borderColor: "var(--color-border)" }}>
-                    <div className="text-[10px] mb-2" style={{ color: "var(--color-text-dim)" }}>建议的下一步</div>
-                    <Button variant="primary" icon={ArrowRight} onClick={() => routeTo(nextStep.route)}>
-                      {nextStep.label}
-                    </Button>
+                  <div className="pt-2 border-t space-y-2" style={{ borderColor: "var(--color-border)" }}>
+                    <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>根据当前真实统计，建议先完成这一项</div>
+                    <Button variant="primary" icon={ArrowRight} onClick={() => routeTo(nextStep.route)}>{nextStep.label}</Button>
+                    <Button variant="ghost" size="sm" block onClick={() => navigate("/project/"+projectId+"/workflow")}>查看五阶段交接</Button>
                   </div>
                 )}
               </>
