@@ -25,7 +25,8 @@ The main process registers the short-drama executor set during startup. Workflow
 | audio-snap | Moves a proposed cut to the nearest silence onset within 1.2 seconds and within the original candidate bounds; does not overwrite the original variant | snapped_plan | Media processing / explicit approval |
 | validate-iterate | Rechecks candidate approval/evidence, asset availability, time bounds, source-plan consistency, duration, duplicate candidates and overlaps | validation_report | Local write / explicit approval |
 | draft-build | Builds a versioned MUXI portable multi-timeline manifest from the passing plan and rechecks persisted variant contents | draft_manifest | Draft/artifact write / explicit approval |
-| human-review | After a separate explicit approval, writes a five-point manual acceptance checklist and leaves it in awaiting_human_review | delivery_report | Local artifact write / explicit approval |
+| jianying-export | Requires a readable JianYing 5.9.x seed in the JianYing draft store; uses capcut-cli 0.36.0 with --template auto --jianying to create one native editable project per variant, including source-timed video cuts and ASR subtitle text tracks. It preflights the store, verifies generated app source/version, runs lint/version, and never uses --force-write. It refuses empty, mixed-editor, unsupported or write-guard-refused stores. | jianying_projects | Local draft write / explicit approval |
+| human-review | Verifies every native project path and structural lint result, then writes a five-point manual acceptance checklist and leaves it in awaiting_human_review | delivery_report | Local artifact write / explicit approval |
 
 ## Batch isolation
 
@@ -49,9 +50,9 @@ The project-wide source fingerprint is still used for stage dependency integrity
 
 ## Output boundary and remaining work
 
-The final automatic output is a **MUXI standardised multi-timeline manifest**, plus a manual acceptance checklist. The manifest includes project/workflow identity, source fingerprint, variants, segment roles, candidate IDs, source asset paths, timecodes, audio-snap deltas and editor-compatibility metadata.
+The automatic outputs are a **MUXI standardised multi-timeline manifest**, version-gated native JianYing draft projects when a compatible local seed is available, and a manual acceptance checklist. Each native project is a separate editable timeline containing selected source video segments and clipped, source-timed ASR subtitle overlays. The adapter uses an existing JianYing 5.9.x project as its schema seed so it does not relabel the bundled CapCut template as JianYing.
 
-It explicitly sets nativeJianyingProject to false. This is not a native Jianying/CapCut draft project, does not write to an editor's private project database, does not render video, and does not export a finished video. A version-specific native editor adapter remains separate work and must be validated against the target editor version before it can be advertised as a native draft generator.
+The native adapter is deliberately conservative: it requires at least one readable JianYing 5.9.x project in the default JianYing draft store, refuses mixed-editor or unsupported readable projects, obeys capcut-cli write protection, and never uses --force-write. If no compatible seed exists, the native stage fails safely and the MUXI manifest remains available. capcut-cli may copy source media into each new project; MUXI estimates per-variant copies and enforces a default 15 GiB total ceiling before creating any project. The adapter does not render a finished video or claim desktop open/save acceptance.
 
 Other operational prerequisites:
 - Local Whisper CLI/model must be installed for audio-bearing assets in the ASR stage.
@@ -62,6 +63,6 @@ Other operational prerequisites:
 
 ## Source-level tests and verification
 
-tests/workflow-dispatcher.test.ts covers sequential dependency dispatch, explicit per-stage approval, missing-executor waiting without incrementing attempts, and independent branches continuing around failed dependencies. The batch-service transactional empty-batch guard is also in the production service.
+tests/workflow-dispatcher.test.ts covers sequential dependency dispatch, explicit per-stage approval, missing-executor waiting without incrementing attempts, and independent branches continuing around failed dependencies. tests/short-drama-executors.test.ts verifies every declared business stage has a matching permission/risk-checked executor. tests/jianying-adapter.test.ts covers native timeline construction, source-time subtitle clipping, unsafe inputs and the pinned adapter version. The batch-service transactional empty-batch guard is also in the production service.
 
-These tests have been authored but have **not** been executed in this GitHub-only editing session. Typecheck, unit tests, build, Electron execution, actual media fixtures, Whisper/FFmpeg runtime tests, and native editor import verification remain pending.
+These tests have been authored but have **not** been executed in this GitHub-only editing session. Typecheck, unit tests, build, Electron execution, actual media fixtures, Whisper/FFmpeg runtime tests, and native editor import verification remain pending. The 5.9.x seed requirement means a fresh/empty JianYing store will not generate native drafts until the user creates a compatible blank JianYing project.
