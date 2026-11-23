@@ -143,37 +143,56 @@ function formatSrtTime(ms: number): string {
   return `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(seconds).padStart(2,"0")},${String(millis).padStart(3,"0")}`;
 }
 
-async function runFfmpegSilenceDetection(filePath: string, signal: AbortSignal, noiseDb: number, minDuration: number): Promise<Array<{ startMs: number; endMs: number; durationMs: number }>> {
+async function runFfmpegSilenceDetection(
+  filePath: string,
+  signal: AbortSignal,
+  noiseDb: number,
+  minDuration: number,
+  durationMs: number | null,
+): Promise<Array<{ startMs: number; endMs: number; durationMs: number }>> {
   assertNotAborted(signal);
   const args = ["-hide_banner", "-nostats", "-i", filePath, "-vn", "-af", `silencedetect=noise=${noiseDb}dB:d=${minDuration}`, "-f", "null", "-"];
-  const output = await new Promise<string>((resolve, reject) => {
+  const events: Array<{ type: "start" | "end"; seconds: number }> = [];
+  let stderrTail = "";
+  let pendingLine = "";
+  const pattern = /silence_(start|end):\\s*([0-9]+(?:\\.[0-9]+)?)/g;
+  const parseLine = (line: string) => {
+    for (const match of line.matchAll(pattern)) {
+      events.push({ type: match[1] as "start" | "end", seconds: Number(match[2]) });
+    }
+  };
+  await new Promise<void>((resolve, reject) => {
     const child = spawn(resolveFfmpegPath(), args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
-    let stderr = "";
     let settled = false;
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener("abort", abort);
-      if (error) reject(error); else resolve(stderr);
+      if (error) reject(error); else resolve();
     };
     const abort = () => { child.kill(); finish(new Error("工作流阶段已取消")); };
     signal.addEventListener("abort", abort, { once: true });
-    child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-2_000_000); });
+    child.stderr.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      stderrTail = (stderrTail + text).slice(-4000);
+      const lines = (pendingLine + text).split(/\\r?\\n/);
+      pendingLine = lines.pop() || "";
+      for (const line of lines) parseLine(line);
+    });
     child.on("error", (error) => finish(new Error(`FFmpeg 音频分析启动失败：${error.message}`)));
     child.on("close", (code) => {
+      if (pendingLine) parseLine(pendingLine);
       if (signal.aborted) finish(new Error("工作流阶段已取消"));
-      else if (code !== 0) finish(new Error(`FFmpeg 音频分析退出码 ${code}：${stderr.slice(-800)}`));
+      else if (code !== 0) finish(new Error(`FFmpeg 音频分析退出码 ${code}：${stderrTail.slice(-800)}`));
       else finish();
     });
   });
-  const events: Array<{ type: "start" | "end"; seconds: number }> = [];
-  const pattern = /silence_(start|end):\s*([0-9]+(?:\.[0-9]+)?)/g;
-  for (const match of output.matchAll(pattern)) events.push({ type: match[1] as "start" | "end", seconds: Number(match[2]) });
   const pauses: Array<{ startMs: number; endMs: number; durationMs: number }> = [];
   let openStart: number | null = null;
   for (const event of events) {
-    if (event.type === "start") openStart = event.seconds;
-    else if (openStart !== null && event.seconds >= openStart) {
+    if (event.type === "start") {
+      openStart = event.seconds;
+    } else if (openStart !== null && event.seconds >= openStart) {
       const startMs = Math.round(openStart * 1000), endMs = Math.round(event.seconds * 1000);
       pauses.push({ startMs, endMs, durationMs: endMs - startMs });
       openStart = null;
@@ -181,7 +200,8 @@ async function runFfmpegSilenceDetection(filePath: string, signal: AbortSignal, 
   }
   if (openStart !== null) {
     const startMs = Math.round(openStart * 1000);
-    pauses.push({ startMs, endMs: startMs, durationMs: 0 });
+    const endMs = durationMs !== null && durationMs > startMs ? durationMs : startMs;
+    pauses.push({ startMs, endMs, durationMs: endMs - startMs });
   }
   return pauses;
 }
@@ -239,7 +259,7 @@ async function executeAudioIndex(context: WorkflowExecutorContext): Promise<Work
   for (const source of sources) {
     assertNotAborted(context.signal);
     const hasAudio = source.asset.has_audio === 1;
-    const found = hasAudio ? await runFfmpegSilenceDetection(source.asset.source_path, context.signal, noiseDb, minDuration) : [];
+    const found = hasAudio ? await runFfmpegSilenceDetection(source.asset.source_path, context.signal, noiseDb, minDuration, source.asset.duration_ms) : [];
     scanned.push({ assetId: source.asset.id, relativePath: source.relativePath, hasAudio, pauseCount: found.length });
     for (const item of found) pauses.push({ assetId: source.asset.id, relativePath: source.relativePath, ...item });
   }
