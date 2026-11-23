@@ -525,6 +525,25 @@ export function AgentPage() {
     }
   };
 
+  const dispatchWorkflowRun = async (runId: string) => {
+    if (maintenanceBusy || !projectId) return;
+    setMaintenanceBusy(true);
+    setError(null);
+    try {
+      const raw = await window.muxi.workflows.dispatch({ projectId, runId });
+      if (activeProjectIdRef.current !== projectId) return;
+      const result = raw as IpcResult<WorkflowRunSnapshot>;
+      if (!result.ok || !result.data) throw new Error(result.error || "工作流调度失败");
+      if (result.data.projectId !== projectId || result.data.id !== runId) throw new Error("工作流运行与当前项目不一致，已拒绝更新。");
+      await loadWorkflowMaintenance(projectId);
+      setMaintenanceNotice("已继续调度安全阶段；遇到需要人工批准的阶段时会暂停等待确认。");
+    } catch (cause) {
+      if (activeProjectIdRef.current === projectId) setError(cause instanceof Error ? cause.message : "工作流调度失败");
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
+
   const startLocalScan = () => startAgentTool("scan_project");
   const prepareLocalEvidence = () => startAgentTool("prepare_local_evidence");
 
@@ -846,7 +865,11 @@ export function AgentPage() {
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-[11px] font-semibold">{run.title} · {run.status}</div>
-                        <Button size="sm" variant="ghost" onClick={()=>navigate("/project/"+projectId+"/workflow?workflowRunId="+encodeURIComponent(run.id))}>打开完整工作流</Button>
+                        <div className="flex flex-wrap gap-1.5">
+                          {["queued", "paused"].includes(run.status) && run.stages.some(stage=>["pending","ready"].includes(stage.status)) && !run.stages.some(stage=>["blocked","failed"].includes(stage.status)) &&
+                            <Button size="sm" variant="default" disabled={maintenanceBusy} onClick={()=>void dispatchWorkflowRun(run.id)}>继续调度</Button>}
+                          <Button size="sm" variant="ghost" onClick={()=>navigate("/project/"+projectId+"/workflow?workflowRunId="+encodeURIComponent(run.id))}>打开完整工作流</Button>
+                        </div>
                       </div>
                       {run.stages.map(stage=>{
                         const stageEvents = workflowEvents.filter(event=>event.stageId===stage.id);
