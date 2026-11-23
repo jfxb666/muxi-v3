@@ -42,3 +42,12 @@ Use Direction 3 as the production UI baseline. Reorganize the existing React rou
 - The Home page makes no automatic task calls and labels its metrics as local project data. The Workflow page explicitly states that stage status is derived from summary fields and is not a claim that a task is currently running.
 - This is a source-level implementation pass, not a visual QA pass. No local typecheck/build/tests, Electron run, Playwright screenshots, browser-console review, Huashu lint, or polish script execution is claimed. These remain required before acceptance.
 - Next: refine the visual system against Direction 3, then redesign the five stage pages as a coherent guided flow, followed by the dedicated Agent workspace and shared project context.
+
+
+### Source-level design review after implementation (not visual QA)
+
+- Removed generic all-caps section labels and decorative stage numbering from the new Home / Workflow pages; the Chinese product language now carries the hierarchy.
+- Removed repeated trailing arrow decoration from primary actions. Kept icons only where they identify a workspace or a real operation.
+- Added an explicit missing-project recovery state to the Workflow route.
+- The current implementation still uses the repository's existing system font stack and dark shell tokens; no external font/CDN dependency was introduced. A full Direction 3 token and typography pass remains open.
+- These are source-level corrections informed by Huashu's web/content/polish guidance. They do not replace screenshot-based review; 1440px / 375px, contrast, touch targets, and keyboard behavior remain unverified.
