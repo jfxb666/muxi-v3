@@ -609,7 +609,7 @@ export function AgentPage() {
                   <div className="pt-2 border-t space-y-2" style={{ borderColor: "var(--color-border)" }}>
                     <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>根据当前真实统计，建议先完成这一项</div>
                     <Button variant="primary" icon={ArrowRight} onClick={() => routeTo(nextStep.route)}>{nextStep.label}</Button>
-                    <Button variant="ghost" size="sm" block onClick={() => navigate("/project/"+projectId+"/workflow")}>查看五阶段交接</Button>
+                    <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => navigate("/project/"+projectId+"/workflow")}>查看五阶段交接</Button>
                   </div>
                 )}
               </>
