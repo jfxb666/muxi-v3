@@ -113,7 +113,9 @@ describe("dependency-aware workflow dispatcher", () => {
       ],
     });
 
+    cleanups.push(registerWorkflowExecutor(registration("test.pipeline", "independent")));
     const completed = await dispatchWorkflowRun({ runId });
+    expect(completed?.status).toBe("paused");
     expect(completed?.stages.find((stage) => stage.id === "independent")?.status).toBe("completed");
     expect(completed?.stages.find((stage) => stage.id === "blocked-child")?.status).toBe("pending");
   });
