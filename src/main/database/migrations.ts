@@ -507,6 +507,20 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_agent_run_events_run_sequence ON agent_run_events(run_id, sequence);
     `,
   },
+  {
+    version: 14,
+    name: "workflow-artifact-integrity-cache",
+    sql: `
+      ALTER TABLE workflow_artifacts ADD COLUMN stage_config_hash TEXT;
+      ALTER TABLE workflow_artifacts ADD COLUMN producer_version TEXT;
+      ALTER TABLE workflow_artifacts ADD COLUMN size_bytes INTEGER;
+      ALTER TABLE workflow_artifacts ADD COLUMN verified_at TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_artifacts_unique_key
+        ON workflow_artifacts(run_id, stage_id, artifact_key);
+      CREATE INDEX IF NOT EXISTS idx_workflow_artifacts_cache
+        ON workflow_artifacts(run_id, stage_id, artifact_key, source_fingerprint, stage_config_hash, producer_version);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
