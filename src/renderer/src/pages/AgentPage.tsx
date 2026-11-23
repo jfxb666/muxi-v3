@@ -135,6 +135,7 @@ export function AgentPage() {
   const activeWorkflowMaintenance = workflowMaintenance?.projectId === projectId ? workflowMaintenance : null;
   const activeGcPreview = gcPreview?.projectId === projectId ? gcPreview.preview : null;
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const [workflowCreateBusy, setWorkflowCreateBusy] = useState(false);
   const [maintenanceNotice, setMaintenanceNotice] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [selectedWorkflowRun, setSelectedWorkflowRun] = useState("");
@@ -386,6 +387,40 @@ export function AgentPage() {
     } finally {
       setScanBusy(false);
       setLocalBusy(false);
+    }
+  };
+
+  const createProductionWorkflow = async () => {
+    if (!projectId || !overview?.rights_confirmed_at || workflowCreateBusy) return;
+    setWorkflowCreateBusy(true);
+    setError(null);
+    try {
+      const raw = await window.muxi.workflows.create({ projectId, workflowId: "short-drama.batch-edit" });
+      const result = raw as IpcResult<{ id:string; projectId:string; status:string }>;
+      if (!result.ok || !result.data) throw new Error(result.error || "创建工作流失败");
+      if (result.data.projectId !== projectId) throw new Error("工作流返回的项目与当前项目不一致，已拒绝跳转。");
+      navigate("/project/" + projectId + "/workflow?workflowRunId=" + encodeURIComponent(result.data.id));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "创建工作流失败");
+    } finally {
+      setWorkflowCreateBusy(false);
+    }
+  };
+
+  const retryWorkflowStage = async (runId:string,stageId:string) => {
+    if (maintenanceBusy) return;
+    if (!window.confirm("将失败阶段重新排队。当前版本不会自动启动尚未接入的业务执行器。继续？")) return;
+    setMaintenanceBusy(true);
+    try {
+      const raw = await window.muxi.workflows.retryStage({ runId, stageId });
+      const result = raw as IpcResult<{projectId:string}>;
+      if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
+      await loadWorkflowMaintenance();
+      setMaintenanceNotice("阶段已重新排队。业务执行器接入前，需要在维护记录中确认后续执行状态。");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "阶段重新排队失败");
+    } finally {
+      setMaintenanceBusy(false);
     }
   };
 
@@ -703,7 +738,10 @@ export function AgentPage() {
                 <div className="space-y-2">
                   {activeWorkflowMaintenance.stages.filter(stage=>stage.runId===selectedWorkflowRun).map(stage=><div key={stage.runId+":"+stage.stageId} className="mui-card-flat p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="text-xs font-semibold break-all">{stage.stageId}</div><div className="text-[10px] mt-1" style={{color:"var(--color-text-dim)"}}>{WORKFLOW_STAGE_LABELS[stage.status]||stage.status} · 第 {stage.attempt} 次尝试 · 耗时 {formatWorkflowStageDuration(stage,clockNow)}</div></div>
-                    <Button size="sm" variant="ghost" disabled={maintenanceBusy||activeWorkflowMaintenance.stages.some(item=>item.runId===stage.runId&&item.status==="running")} onClick={()=>void invalidateWorkflowStage(stage.runId,stage.stageId)}>重置并排队</Button></div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {stage.status === "failed" && <Button size="sm" variant="ghost" disabled={maintenanceBusy} onClick={()=>void retryWorkflowStage(stage.runId,stage.stageId)}>重新排队</Button>}
+                      <Button size="sm" variant="ghost" disabled={maintenanceBusy||activeWorkflowMaintenance.stages.some(item=>item.runId===stage.runId&&item.status==="running")} onClick={()=>void invalidateWorkflowStage(stage.runId,stage.stageId)}>失效此阶段及下游</Button>
+                    </div></div>
                     <div className="text-[10px]" style={{color:"var(--color-text-muted)"}}>依赖：{stage.dependencies.length?stage.dependencies.join("、"):"无"}</div>
                     {stage.error&&<div className="text-[10px]" style={{color:"var(--color-danger)"}}>错误：{stage.error}</div>}
                     {stage.validation&&<div className="text-[10px]" style={{color:stage.validation.status==="PASS"?"var(--color-mint)":"var(--color-danger)"}}>验证：{stage.validation.status} · {stage.validation.summary||"验证报告"}{stage.validation.checks?.map(check=><div key={check.id}>• {check.passed?"通过":"失败"}：{check.message}</div>)}</div>}
@@ -730,6 +768,12 @@ export function AgentPage() {
             <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
               这两个操作只使用本机文件与已有服务。它们不会调用云端模型，也不会产生 API 费用。
             </p>
+            <div className="rounded-lg border p-3 space-y-2" style={{borderColor:"rgba(77,157,223,0.24)",background:"rgba(77,157,223,0.07)"}}>
+              <div className="text-xs font-semibold">从 Agent 交接到生产工作流</div>
+              <p className="text-[10px] leading-relaxed" style={{color:"var(--color-text-muted)"}}>创建一条绑定当前项目的持久化工作流运行记录，并带着运行 ID 打开工作流详情。当前内核可创建、追踪、重试排队和失效阶段；业务阶段自动执行器尚未接入，因此创建/排队不代表已经开始生产。</p>
+              <Button size="sm" variant="primary" icon={Workflow} loading={workflowCreateBusy} disabled={workflowCreateBusy||!overview?.rights_confirmed_at} onClick={()=>void createProductionWorkflow()}>创建工作流任务</Button>
+              {!overview?.rights_confirmed_at && <p className="text-[10px]" style={{color:"var(--color-warning)"}}>先确认当前项目的素材授权，才能创建工作流。</p>}
+            </div>
             <Button variant="default" icon={ScanSearch} disabled={scanBusy || agentRunActive || !localToolsReady} loading={scanBusy} onClick={() => void startLocalScan()}>
               扫描 / 更新素材库
             </Button>
