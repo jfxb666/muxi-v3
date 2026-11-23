@@ -143,4 +143,6 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   closeDatabase();
 });
+} else {
+  app.quit();
 }
