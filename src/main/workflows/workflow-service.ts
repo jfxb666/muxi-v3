@@ -162,6 +162,31 @@ export function recoverInterruptedWorkflowRuns():number {
  }
  return count;
 }
+export function pauseWorkflowAwaitingDependencies(runId:string):WorkflowRunSnapshot {
+ const db=getDatabase();
+ return inImmediateTransaction(db,()=>{
+  const run=db.prepare("SELECT status FROM workflow_runs WHERE id=?").get(runId) as {status:WorkflowRunStatus}|undefined;
+  if(!run)throw new Error("工作流不存在");
+  const rows=db.prepare("SELECT stage_id,status,definition_json FROM workflow_stages WHERE run_id=? ORDER BY stage_order").all(runId) as Array<{stage_id:string;status:WorkflowStageStatus;definition_json:string}>;
+  const byId=new Map(rows.map(row=>[row.stage_id,row]));
+  const blocked=rows.filter(row=>{
+   if(row.status!=="pending"&&row.status!=="ready")return false;
+   const definition=json<WorkflowStageDefinition>(row.definition_json,{} as WorkflowStageDefinition);
+   return definition.dependsOn.some(dependency=>{
+    const parent=byId.get(dependency);
+    return !parent||parent.status==="failed"||parent.status==="blocked"||parent.status==="cancelled";
+   });
+  });
+  if(blocked.length>0&&run.status!=="paused"){
+   db.prepare("UPDATE workflow_runs SET status='paused',current_stage_id=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),runId);
+   appendEvent(runId,"run.awaiting_dependencies",null,"没有可继续执行的阶段；部分阶段正在等待失败或阻止的前置阶段恢复",{blockedStageIds:blocked.map(item=>item.stage_id)});
+  }
+  const result=getWorkflowRun(runId);
+  if(!result)throw new Error("工作流不存在");
+  return result;
+ });
+}
+
 export function getWorkflowEvents(runId:string,afterSequence=0):Array<Record<string,unknown>> {
  return getDatabase().prepare("SELECT sequence,event_type AS type,stage_id AS stageId,message,payload_json AS payload,created_at AS createdAt FROM workflow_events WHERE run_id=? AND sequence>? ORDER BY sequence").all(runId,Math.max(0,afterSequence)) as Array<Record<string,unknown>>;
 }
