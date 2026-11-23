@@ -166,7 +166,7 @@ export function TasksPage() {
       return;
     }
     setDetail((previous) => (previous && sameDetail(previous, next) ? previous : next));
-  }, []);
+  }, [projectId]);
 
   useEffect(() => {
     setTasks([]);
@@ -175,6 +175,9 @@ export function TasksPage() {
     setFilter("all");
     setError(null);
     setLoading(false);
+  }, [projectId, searchParams]);
+
+  useEffect(() => {
     let cancelled = false;
     loadList();
     const timer = setInterval(() => { if (!cancelled) void loadList(); }, 2500);
