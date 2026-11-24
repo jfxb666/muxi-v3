@@ -13,6 +13,7 @@ import { generateStoryBatchPlan } from "../services/story-batch-planner";
 import * as evidenceService from "../services/evidence-service";
 import * as transcriptionService from "../services/transcription-service";
 import * as storyKnowledgeService from "../services/story-knowledge-service";
+import * as templateLibraryService from "../services/template-library-service";
 import * as planService from "../services/plan-service";
 import { validateVariant, listVariantSimilarities } from "../services/variant-validator";
 import * as reportService from "../services/report-service";
@@ -935,6 +936,111 @@ function registerIpcHandlersGuarded(): void {
       const { projectId } = validate(projectIdSchema, raw);
       if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
       return ok(storyKnowledgeService.listCandidateStoryLinks(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:templates:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid().optional() }), raw ?? {});
+      return ok(templateLibraryService.listTemplates(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:templates:create", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid().nullable().optional(),
+        name: z.string().trim().min(1).max(200),
+        description: z.string().max(2000).optional(),
+        assetPath: z.string().min(1).max(2000),
+        assetKind: z.enum(["image", "video"]),
+        contentTags: z.array(z.string().max(100)).max(50).optional(),
+        definition: z.record(z.string(), z.unknown()).optional(),
+      }), raw);
+      return ok(templateLibraryService.createTemplate(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:templates:update", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        templateId: z.string().uuid(),
+        name: z.string().trim().min(1).max(200),
+        description: z.string().max(2000).optional(),
+        assetPath: z.string().min(1).max(2000),
+        assetKind: z.enum(["image", "video"]),
+        contentTags: z.array(z.string().max(100)).max(50).optional(),
+        definition: z.record(z.string(), z.unknown()).optional(),
+        enabled: z.boolean().optional(),
+      }), raw);
+      templateLibraryService.updateTemplate(input);
+      return ok(null);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:outros:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid().optional() }), raw ?? {});
+      return ok(templateLibraryService.listOutros(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:outros:create", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid().nullable().optional(),
+        name: z.string().trim().min(1).max(200),
+        contentText: z.string().max(2000).optional(),
+        assetPath: z.string().max(2000).nullable().optional(),
+        assetKind: z.enum(["text", "image", "video"]).optional(),
+        contentTags: z.array(z.string().max(100)).max(50).optional(),
+      }), raw);
+      return ok(templateLibraryService.createOutro(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:outros:update", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        outroId: z.string().uuid(),
+        name: z.string().trim().min(1).max(200),
+        contentText: z.string().max(2000).optional(),
+        assetPath: z.string().max(2000).nullable().optional(),
+        assetKind: z.enum(["text", "image", "video"]),
+        contentTags: z.array(z.string().max(100)).max(50).optional(),
+        enabled: z.boolean().optional(),
+      }), raw);
+      templateLibraryService.updateOutro(input);
+      return ok(null);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:assignTemplates", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        batchId: z.string().uuid(),
+        templateIds: z.array(z.string().uuid()).min(1).max(100),
+        strategy: z.enum(["balanced_rotation", "random", "content_match", "brand_consistency", "grouped_batch"]).optional(),
+      }), raw);
+      return ok(templateLibraryService.assignTemplatesToBatch(input.batchId, input.templateIds, input.strategy));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:assignOutros", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        batchId: z.string().uuid(),
+        outroIds: z.array(z.string().uuid()).min(1).max(100),
+        strategy: z.enum(["balanced_rotation", "random", "content_match", "brand_consistency", "grouped_batch"]).optional(),
+      }), raw);
+      return ok(templateLibraryService.assignOutrosToBatch(input.batchId, input.outroIds, input.strategy));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:packagingAssignments", (_event, raw: unknown) => {
+    try {
+      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      return ok(templateLibraryService.listBatchPackagingAssignments(batchId));
     } catch (err) { return fail(err); }
   });
 
