@@ -286,7 +286,7 @@ export function AppShell() {
         <div className="mui-sidebar-section px-3 pb-1">
           <div className="nav-section mui-eyebrow px-2 mb-1.5">工作空间</div>
           <nav className="space-y-0.5">
-            {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
+            {(workflowMode === "quick" ? primaryNav.filter((item) => item.to === "/") : primaryNav).map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
           </nav>
         </div>
 
