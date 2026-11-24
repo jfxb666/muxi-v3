@@ -191,7 +191,10 @@ export function generateStoryBatchPlan(
     // Re-check only-if-empty workflows under the write lock to close the race.
     // Allocate the round number and run record in the same transaction as its variants.
     const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
-    if (options.onlyIfEmpty && existing.count > 0) throw new Error(`该批次已有 ${existing.count} 条方案；仅空批次工作流已取消`);
+    if (options.onlyIfEmpty && existing.count > 0) {
+      db.exec("ROLLBACK");
+      return { ok: false, errorSummary: `该批次已有 ${existing.count} 条方案；仅空批次工作流已取消` };
+    }
     const titleOffset = existing.count;
     const priorSegments = db.prepare(`SELECT vs.variant_id, vs.candidate_id, vs.role, vs.order_index
       FROM variants v JOIN variant_segments vs ON vs.variant_id = v.id
