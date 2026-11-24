@@ -285,10 +285,9 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
   // C-05：新一轮策划只追加新方案；已有方案及其版本快照不得因重新策划而被删除。
   db.exec("BEGIN IMMEDIATE");
   try {
-    if (options.onlyIfEmpty) {
-      const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
-      if (existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
-    }
+    const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+    if (options.onlyIfEmpty && existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
+    const titleOffset = existing.count;
 
     const targetCount = Math.min(batch.target_count, batch.max_count);
     const accepted: VariantComposition[] = [];
@@ -326,7 +325,7 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
           variantId,
           batchId,
           plan.strategyName,
-          `${batch.name || "批次"}#${variantCount + 1}`,
+          `${batch.name || "批次"}#${titleOffset + variantCount + 1}`,
           plan.hook,
           plan.synopsis
         );
