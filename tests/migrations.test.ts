@@ -48,7 +48,7 @@ describe("migrations", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(20);
+    expect(count.c).toBe(21);
   });
 
   it("adds scan, provider model and export records schema", () => {
