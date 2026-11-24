@@ -130,6 +130,7 @@ declare global {
         list: (input: { projectId: string }) => Promise<unknown>;
         estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => Promise<unknown>;
         generatePlan: (input: { batchId: string }) => Promise<unknown>;
+        generateStoryPlan: (input: { batchId: string }) => Promise<unknown>;
         variants: (input: { batchId: string }) => Promise<unknown>;
         segments: (input: { variantId: string }) => Promise<unknown>;
         validate: (input: { variantId: string }) => Promise<unknown>;
