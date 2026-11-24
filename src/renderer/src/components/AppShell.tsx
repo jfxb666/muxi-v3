@@ -25,6 +25,13 @@ const stageNav = [
   { to: "/project/:projectId/export", label: "交付导出", icon: Download },
 ];
 
+const quickNav = [
+  { to: "/project/:projectId/assets", label: "创建项目 · 素材", icon: Film },
+  { to: "/project/:projectId/analysis", label: "AI 智能选片", icon: Sparkles },
+  { to: "/project/:projectId/batches", label: "成片策划", icon: Layers },
+  { to: "/project/:projectId/export", label: "包装与交付", icon: Download },
+];
+
 const secondaryNav = [
   { to: "/project/:projectId/batches", label: "批量生产", icon: Boxes },
   { to: "/project/:projectId/packaging", label: "模板与片尾", icon: Layers },
@@ -75,6 +82,14 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [projectName, setProjectName] = useState("");
+  const [workflowMode, setWorkflowMode] = useState<"quick" | "pro">(() => {
+    try { return window.localStorage.getItem("muxi:workflow-mode") === "pro" ? "pro" : "quick"; }
+    catch { return "quick"; }
+  });
+  const changeWorkflowMode = (mode: "quick" | "pro") => {
+    setWorkflowMode(mode);
+    try { window.localStorage.setItem("muxi:workflow-mode", mode); } catch { /* preference is optional */ }
+  };
   const [rootPath, setRootPath] = useState("");
   const [rightsMissing, setRightsMissing] = useState(false);
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -277,19 +292,25 @@ export function AppShell() {
 
         {projectId && (
           <div className="mui-sidebar-section px-3 py-2">
-            <div className="nav-section mui-eyebrow px-2 mb-1.5">五阶段生产链</div>
+            <div className="nav-section mui-eyebrow px-2 mb-1.5">
+              {workflowMode === "quick" ? "四步生产流程" : "专业工作台"}
+            </div>
             <nav className="space-y-0.5">
-              {stageNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+              {(workflowMode === "quick" ? quickNav : stageNav).map((item) => (
+                <NavItem key={item.to} item={item} projectId={projectId} />
+              ))}
             </nav>
           </div>
         )}
 
-        <div className="mui-sidebar-section px-3 py-2">
-          <div className="nav-section mui-eyebrow px-2 mb-1.5">辅助工具</div>
-          <nav className="space-y-0.5">
-            {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
-          </nav>
-        </div>
+        {workflowMode === "pro" && (
+          <div className="mui-sidebar-section px-3 py-2">
+            <div className="nav-section mui-eyebrow px-2 mb-1.5">专业工具</div>
+            <nav className="space-y-0.5">
+              {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+            </nav>
+          </div>
+        )}
 
         <div className="sidebar-assistant px-3 mt-auto mb-2">
           <div className="mui-assistant">
@@ -369,6 +390,14 @@ export function AppShell() {
           </div>
 
           <div className="mui-topbar-actions ml-auto">
+            <div className="mui-mode-switch" role="group" aria-label="工作模式">
+              <button type="button" data-testid="mode-quick" aria-pressed={workflowMode === "quick"}
+                className={workflowMode === "quick" ? "is-active" : ""}
+                onClick={() => changeWorkflowMode("quick")}>快速生产</button>
+              <button type="button" data-testid="mode-pro" aria-pressed={workflowMode === "pro"}
+                className={workflowMode === "pro" ? "is-active" : ""}
+                onClick={() => changeWorkflowMode("pro")}>专业策划</button>
+            </div>
             {projectId && (
               <NavLink
                 to={`/project/${projectId}/tasks`}
