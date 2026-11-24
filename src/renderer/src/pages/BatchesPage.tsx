@@ -103,6 +103,12 @@ export function BatchesPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  useEffect(() => {
+    setSelectedTemplateIds([]);
+    setSelectedOutroIds([]);
+    setPackagingAssignments(null);
+  }, [projectId]);
+
   const handleEstimate = async () => {
     setError(null);
     const res = (await window.muxi.batches.estimate({ projectId: projectId!, durationMinSec: form.durationMinSec, durationMaxSec: form.durationMaxSec })) as IpcResult;
@@ -497,7 +503,7 @@ export function BatchesPage() {
                             <span>{item.name}</span><span style={{ color: "var(--color-text-dim)" }}>v{item.version}</span>
                           </label>
                         ))}
-                        <button className="mui-btn mui-btn-sm" disabled={selectedTemplateIds.length === 0} onClick={() => void handleAssignTemplates(b.id)}>分配模板到本批次</button>
+                        <button className="mui-btn mui-btn-sm" disabled={selectedTemplateIds.length === 0 || variants.length === 0} onClick={() => void handleAssignTemplates(b.id)}>分配模板到本批次</button>
                       </div>
                       <div className="space-y-2">
                         <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>选择多个片尾（每条成片分配一个）</div>
@@ -507,7 +513,7 @@ export function BatchesPage() {
                             <span>{item.name}</span><span style={{ color: "var(--color-text-dim)" }}>v{item.version}</span>
                           </label>
                         ))}
-                        <button className="mui-btn mui-btn-sm" disabled={selectedOutroIds.length === 0} onClick={() => void handleAssignOutros(b.id)}>轮换片尾到本批次</button>
+                        <button className="mui-btn mui-btn-sm" disabled={selectedOutroIds.length === 0 || variants.length === 0} onClick={() => void handleAssignOutros(b.id)}>轮换片尾到本批次</button>
                       </div>
                     </div>
                     {packagingAssignments && (packagingAssignments.templates.length > 0 || packagingAssignments.outros.length > 0) && (
