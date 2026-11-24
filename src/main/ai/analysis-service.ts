@@ -415,6 +415,12 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
     let storyGraphCounts: AnalysisResult["storyGraphCounts"];
     let storyGraphWarning: string | undefined;
     try {
+      const graph = validated.data.storyGraph;
+      const graphIsEmpty = graph.entities.length + graph.relations.length + graph.events.length +
+        graph.eventLinks.length + graph.threads.length === 0;
+      if (graphIsEmpty) {
+        storyGraphWarning = "模型本次未返回可验证的剧情知识结构；仅生成高光候选，建议补充视觉关键帧或对白证据后重试。";
+      }
       const persisted = persistModelStoryGraph({
         projectId: request.projectId,
         sourceAssetId: request.assetId,
