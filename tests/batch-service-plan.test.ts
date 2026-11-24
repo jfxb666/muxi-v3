@@ -118,6 +118,23 @@ describe("C-05 batch plan generation transaction", () => {
     expect(batch.estimated_capacity_max).toBeNull();
   });
 
+  it("rolls back a generated plan when source-boundary validation fails", () => {
+    db.prepare("UPDATE assets SET duration_ms = 10000 WHERE id = ?").run(ASSET_ID);
+    let thrown: unknown = null;
+    try {
+      generateBatchPlan(BATCH_ID);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toMatch(/未通过成片校验/);
+    const oldVariant = db.prepare("SELECT id, plan_status FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { id: string; plan_status: string };
+    expect(oldVariant).toEqual({ id: OLD_VARIANT_ID, plan_status: "valid" });
+    const oldSegment = db.prepare("SELECT candidate_id, start_ms, end_ms FROM variant_segments WHERE id = ?").get(OLD_SEGMENT_ID) as { candidate_id: string; start_ms: number; end_ms: number };
+    expect(oldSegment).toEqual({ candidate_id: CANDIDATE_ID, start_ms: 1000, end_ms: 31000 });
+    const count = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
+    expect(count.c).toBe(1);
+  });
   it("rolls back when segment insertion fails mid-generation (trigger fault injection)", () => {
     // 注入：variant_segments 插入一律中止（模拟写库失败）。
     db.prepare(
