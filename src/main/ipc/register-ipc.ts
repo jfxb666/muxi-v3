@@ -11,6 +11,7 @@ import * as candidateService from "../services/candidate-service";
 import * as batchService from "../services/batch-service";
 import * as evidenceService from "../services/evidence-service";
 import * as transcriptionService from "../services/transcription-service";
+import * as storyKnowledgeService from "../services/story-knowledge-service";
 import * as planService from "../services/plan-service";
 import { validateVariant, listVariantSimilarities } from "../services/variant-validator";
 import * as reportService from "../services/report-service";
@@ -813,6 +814,102 @@ function registerIpcHandlersGuarded(): void {
     try {
       const { candidateId } = validate(z.object({ candidateId: z.string().uuid() }), raw);
       return ok(evidenceService.getEvidenceForCandidate(candidateId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(projectIdSchema, raw);
+      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.listStoryKnowledge(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createEntity", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        entityType: z.enum(["person", "place", "organization", "object", "unknown"]),
+        name: z.string().trim().min(1).max(200),
+        canonicalName: z.string().max(200).optional(),
+        aliases: z.array(z.string().max(200)).max(50).optional(),
+        description: z.string().max(4000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.createStoryEntity(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createEvent", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        sourceAssetId: z.string().uuid(),
+        episodeOrder: z.number().int().min(0),
+        sourceStartMs: z.number().int().min(0),
+        sourceEndMs: z.number().int().min(1),
+        eventOrder: z.number().int().min(0),
+        eventType: z.string().max(80).optional(),
+        title: z.string().trim().min(1).max(300),
+        description: z.string().max(8000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        participantIds: z.array(z.object({ entityId: z.string().uuid(), role: z.string().max(100).optional() })).max(100).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.createStoryEvent(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createRelation", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        subjectEntityId: z.string().uuid(),
+        objectEntityId: z.string().uuid(),
+        relationType: z.string().trim().min(1).max(100),
+        description: z.string().max(4000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      return ok(storyKnowledgeService.createStoryRelation(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createEventLink", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        fromEventId: z.string().uuid(),
+        toEventId: z.string().uuid(),
+        linkType: z.enum(["causes", "precedes", "enables", "reveals", "contradicts", "related"]),
+        description: z.string().max(4000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      return ok(storyKnowledgeService.createStoryEventLink(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createThread", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        threadType: z.enum(["conflict", "emotion", "suspense"]),
+        title: z.string().trim().min(1).max(300),
+        description: z.string().max(8000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        events: z.array(z.object({ eventId: z.string().uuid(), role: z.string().max(100).optional() })).max(500).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      return ok(storyKnowledgeService.createStoryThread(input));
     } catch (err) { return fail(err); }
   });
 
