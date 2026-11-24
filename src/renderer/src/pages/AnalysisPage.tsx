@@ -360,6 +360,7 @@ export function AnalysisPage() {
       ok: boolean; errorSummary?: string; warning?: string; candidatesCreated?: number; rejectedCount?: number;
       summary?: string; sceneCount?: number; transcriptCount?: number; transcriptTruncated?: boolean; visualFrameCount?: number;
       evidencedCount?: number; inferredCount?: number; inputTokens?: number; outputTokens?: number;
+      storyGraphCounts?: { entities: number; events: number; relations: number; eventLinks: number; threads: number };
       usageEstimated?: boolean; estimatedCostUsd?: number;
     } | undefined;
     if (result.ok && data?.ok) {
@@ -368,6 +369,7 @@ export function AnalysisPage() {
         `场景 ${data.sceneCount ?? 0} 个，对白 ${data.transcriptCount ?? 0} 段，有证据 ${data.evidencedCount ?? 0} 条，模型推断 ${data.inferredCount ?? 0} 条。` +
         `${data.transcriptTruncated ? " 对白过多，发送时已截断。" : ""}` +
         `${data.visualFrameCount ? ` 视觉关键帧 ${data.visualFrameCount} 张。` : ""}` +
+        `${data.storyGraphCounts ? ` 剧情结构：人物/实体 ${data.storyGraphCounts.entities}，事件 ${data.storyGraphCounts.events}，关系 ${data.storyGraphCounts.relations}，事件关联 ${data.storyGraphCounts.eventLinks}，剧情线 ${data.storyGraphCounts.threads}。` : ""}` +
         `${data.inputTokens !== undefined ? ` Token ${data.inputTokens} 输入 / ${data.outputTokens ?? 0} 输出${data.usageEstimated ? "（估算）" : ""}。` : ""}` +
         `${data.estimatedCostUsd !== undefined ? ` 估算成本 $${data.estimatedCostUsd.toFixed(4)}。` : ""}` +
         `${data.warning ? ` 注意：${data.warning}` : ""}${data.summary ? ` 剧情摘要：${data.summary}` : ""}`;
