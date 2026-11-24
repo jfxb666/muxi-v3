@@ -347,7 +347,12 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     }
 
     const variantIds = accepted.map((item) => item.id);
-    for (const variantId of variantIds) validateVariant(variantId);
+    const validationResults = variantIds.map((variantId) => validateVariant(variantId));
+    const invalidResults = validationResults.filter((result) => !result.ok);
+    if (invalidResults.length > 0) {
+      const details = invalidResults.flatMap((result) => result.errors).slice(0, 5).join("；");
+      throw new Error(`新方案未通过成片校验，已回滚本轮生成：${details}`);
+    }
 
     db.prepare(
       "UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?"
