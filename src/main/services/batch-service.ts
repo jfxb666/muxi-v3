@@ -288,6 +288,8 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
     if (options.onlyIfEmpty && existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
     const titleOffset = existing.count;
+    const planRunId = randomUUID();
+    db.prepare("INSERT INTO variant_plan_runs (id, batch_id, planner_type) VALUES (?, ?, ?)").run(planRunId, batchId, "standard");
 
     const targetCount = Math.min(batch.target_count, batch.max_count);
     const accepted: VariantComposition[] = [];
@@ -320,10 +322,11 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
 
         const variantId = randomUUID();
         db.prepare(
-          "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')"
+          "INSERT INTO variants (id, batch_id, plan_run_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')"
         ).run(
           variantId,
           batchId,
+          planRunId,
           plan.strategyName,
           `${batch.name || "批次"}#${titleOffset + variantCount + 1}`,
           plan.hook,
