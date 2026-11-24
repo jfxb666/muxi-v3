@@ -185,6 +185,48 @@ describe("story knowledge graph", () => {
     expect(db.prepare("SELECT COUNT(*) AS count FROM story_events WHERE source_asset_id = 'a1'").get()).toMatchObject({ count: 1 });
   });
 
+  it("resolves a cross-episode person through a unique alias and preserves source evidence", () => {
+    db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms) VALUES ('a2', 'p1', 'C:\\\\tmp\\\\ep02.mp4', 60000)").run();
+    db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene2', 'p1', 'a2', 'scene', 1000, 5000, '')").run();
+    const first = persistModelStoryGraph({
+      projectId: "p1", sourceAssetId: "a1",
+      entities: [{ key: "hero", entityType: "person", name: "林晓", aliases: ["晓晓"], confidence: "high", sceneIds: [1] }],
+      relations: [], events: [], eventLinks: [], threads: [],
+      scenes: [{ index: 1, id: "scene1", startMs: 1000, endMs: 5000 }], transcripts: [],
+    }, db);
+    const second = persistModelStoryGraph({
+      projectId: "p1", sourceAssetId: "a2",
+      entities: [{ key: "hero_alias", entityType: "person", name: "晓晓", aliases: ["林晓", "小林"], confidence: "medium", sceneIds: [1] }],
+      relations: [], events: [], eventLinks: [], threads: [],
+      scenes: [{ index: 1, id: "scene2", startMs: 1000, endMs: 5000 }], transcripts: [],
+    }, db);
+    expect(first.entitiesCreated).toBe(1);
+    expect(second.entitiesCreated).toBe(0);
+    const graph = listStoryKnowledge("p1", db);
+    expect(graph.entities).toHaveLength(1);
+    const entity = graph.entities[0] as { canonical_name: string; aliases_json: string };
+    expect(entity.canonical_name).toBe("林晓");
+    expect(JSON.parse(entity.aliases_json)).toEqual(expect.arrayContaining(["晓晓", "小林"]));
+    const evidence = graph.evidenceLinks as Array<{ owner_type: string; evidence_id: string }>;
+    expect(evidence.filter((row) => row.owner_type === "entity").map((row) => row.evidence_id))
+      .toEqual(expect.arrayContaining(["scene1", "scene2"]));
+  });
+
+  it("does not merge entities when an alias matches multiple existing people", () => {
+    createStoryEntity({ projectId: "p1", entityType: "person", name: "林晓", aliases: ["小林"] }, db);
+    createStoryEntity({ projectId: "p1", entityType: "person", name: "林筱", aliases: ["小林"] }, db);
+    db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms) VALUES ('a2', 'p1', 'C:\\\\tmp\\\\ep02.mp4', 60000)").run();
+    db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene2', 'p1', 'a2', 'scene', 1000, 5000, '')").run();
+    const result = persistModelStoryGraph({
+      projectId: "p1", sourceAssetId: "a2",
+      entities: [{ key: "ambiguous", entityType: "person", name: "小林", confidence: "low", sceneIds: [1] }],
+      relations: [], events: [], eventLinks: [], threads: [],
+      scenes: [{ index: 1, id: "scene2", startMs: 1000, endMs: 5000 }], transcripts: [],
+    }, db);
+    expect(result.entitiesCreated).toBe(1);
+    expect(listStoryKnowledge("p1", db).entities).toHaveLength(3);
+  });
+
   it("merges the same story thread across episodes in source chronology", () => {
     db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms) VALUES ('a2', 'p1', 'C:\\\\tmp\\\\ep02.mp4', 60000)").run();
     const base = {
