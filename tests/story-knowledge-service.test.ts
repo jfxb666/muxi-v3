@@ -183,4 +183,36 @@ describe("story knowledge graph", () => {
     expect(db.prepare("SELECT COUNT(*) AS count FROM story_events WHERE source_asset_id = 'a1'").get()).toMatchObject({ count: 1 });
   });
 
+  it("merges the same story thread across episodes in source chronology", () => {
+    db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms) VALUES ('a2', 'p1', 'C:\\\\tmp\\\\ep02.mp4', 60000)").run();
+    const base = {
+      projectId: "p1",
+      entities: [],
+      relations: [],
+      eventLinks: [],
+      scenes: [],
+      transcripts: [],
+    };
+    persistModelStoryGraph({
+      ...base,
+      sourceAssetId: "a1",
+      events: [{ key: "v1", title: "第一次冲突", startMs: 1000, endMs: 5000, confidence: "medium" }],
+      threads: [{ threadType: "conflict", title: "跨集矛盾", eventKeys: [{ eventKey: "v1" }], confidence: "medium" }],
+    }, db);
+    persistModelStoryGraph({
+      ...base,
+      sourceAssetId: "a2",
+      events: [{ key: "v2", title: "第二次冲突", startMs: 2000, endMs: 6000, confidence: "medium" }],
+      threads: [{ threadType: "conflict", title: "跨集矛盾", eventKeys: [{ eventKey: "v2" }], confidence: "medium" }],
+    }, db);
+    const graph = listStoryKnowledge("p1", db);
+    expect(graph.threads).toHaveLength(1);
+    const members = graph.threadEvents as Array<{ event_id: string; order_index: number }>;
+    expect(members).toHaveLength(2);
+    expect(members.map((member) => member.order_index)).toEqual([0, 1]);
+    const events = graph.events as Array<{ id: string; episode_order: number }>;
+    const orderedIds = events.map((event) => event.id);
+    expect(members.map((member) => orderedIds.indexOf(member.event_id))).toEqual([0, 1]);
+  });
+
 });
