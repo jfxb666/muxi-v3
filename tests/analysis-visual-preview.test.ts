@@ -28,6 +28,7 @@ describe("visual evidence request preview", () => {
     });
     const visual = preview.fields.find((field) => field.name === "本地关键帧图片");
     expect(visual?.included).toBe(true);
+    expect(preview.visualFrameCount).toBe(6);
     expect(visual?.note).toContain("6 张关键帧");
     expect(visual?.note).toContain("不上传原视频");
     expect(preview.purpose).toContain("关键帧图片");
