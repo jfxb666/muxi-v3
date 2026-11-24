@@ -21,6 +21,7 @@ const BATCH_ID = "a1000000-3333-4333-8333-333333333333";
 const OLD_VARIANT_ID = "a1000000-4444-4444-8444-444444444444";
 const OLD_SEGMENT_ID = "a1000000-5555-4555-8555-555555555555";
 const CANDIDATE_ID = "a1000000-6666-4666-8666-666666666666";
+const OLD_CANDIDATE_ID = "a1000000-7777-4777-8777-777777777777";
 
 let db: DatabaseSync;
 
@@ -42,13 +43,14 @@ beforeEach(() => {
   db.prepare(
     "INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec) VALUES (?, ?, 'C05 批次', 1, 30, 60)"
   ).run(BATCH_ID, PROJECT_ID);
-  // 预置一条旧方案；无论新一轮成功还是失败，都必须保留历史方案与片段。
+  // 旧方案使用另一段独立素材区间，验证新策划可以追加不同内容而不误判重复。
+  db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, review_status, evidence_status) VALUES (?, ?, ?, 35000, 60000, 'approved', 'verified')").run(OLD_CANDIDATE_ID, ASSET_ID, PROJECT_ID);
   db.prepare(
     "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, 'auto', '旧方案', '', '', 'ready', 'valid')"
   ).run(OLD_VARIANT_ID, BATCH_ID);
   db.prepare(
-    "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, 0, 'body', 1000, 31000)"
-  ).run(OLD_SEGMENT_ID, OLD_VARIANT_ID, CANDIDATE_ID);
+    "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, 0, 'body', 35000, 60000)"
+  ).run(OLD_SEGMENT_ID, OLD_VARIANT_ID, OLD_CANDIDATE_ID);
 });
 
 afterEach(() => {
@@ -90,7 +92,7 @@ describe("C-05 batch plan generation transaction", () => {
     const oldVariant = db.prepare("SELECT id, plan_status FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { id: string; plan_status: string };
     expect(oldVariant).toEqual({ id: OLD_VARIANT_ID, plan_status: "valid" });
     const oldSegment = db.prepare("SELECT candidate_id, start_ms, end_ms FROM variant_segments WHERE id = ?").get(OLD_SEGMENT_ID) as { candidate_id: string; start_ms: number; end_ms: number };
-    expect(oldSegment).toEqual({ candidate_id: CANDIDATE_ID, start_ms: 1000, end_ms: 31000 });
+    expect(oldSegment).toEqual({ candidate_id: OLD_CANDIDATE_ID, start_ms: 35000, end_ms: 60000 });
     const newVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
     expect(newVariants.c).toBeGreaterThanOrEqual(2);
     const listed = listVariants(BATCH_ID);
@@ -107,6 +109,20 @@ describe("C-05 batch plan generation transaction", () => {
     expect(batch.status).toBe("ready_to_render");
   });
 
+  it("does not regenerate a duplicate composition in a later planning round", () => {
+    const first = generateBatchPlan(BATCH_ID);
+    expect(first.ok).toBe(true);
+    const afterFirst = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
+    expect(afterFirst.c).toBe(2);
+
+    const second = generateBatchPlan(BATCH_ID);
+    expect(second.ok).toBe(false);
+    expect(second.variantCount).toBe(0);
+    const afterSecond = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
+    expect(afterSecond.c).toBe(2);
+    const runs = db.prepare("SELECT COUNT(*) AS c FROM variant_plan_runs WHERE batch_id = ?").get(BATCH_ID) as { c: number };
+    expect(runs.c).toBe(1);
+  });
   it("rolls back and preserves the previous plan when zero variants are generated", () => {
     seedShortCandidate();
     const result = generateBatchPlan(BATCH_ID);
