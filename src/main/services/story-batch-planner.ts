@@ -95,6 +95,10 @@ export function generateStoryBatchPlan(
     | undefined;
   if (!batch) return { ok: false, errorSummary: "批次不存在" };
 
+  if (options.onlyIfEmpty) {
+    const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+    if (existing.count > 0) return { ok: false, errorSummary: `该批次已有 ${existing.count} 条方案；仅空批次工作流已取消` };
+  }
 
   const rows = db.prepare(`SELECT
       c.id AS candidate_id, c.asset_id, c.start_ms, c.end_ms, c.reason,
