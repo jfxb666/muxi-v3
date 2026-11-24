@@ -166,9 +166,27 @@ export function createStoryEventLink(input: {
   linkType: "causes" | "precedes" | "enables" | "reveals" | "contradicts" | "related";
   description?: string; confidence?: Confidence; reviewStatus?: ReviewStatus; evidenceIds?: string[];
 }, db = getDatabase()) {
-  assertProjectEvent(db, input.projectId, input.fromEventId);
-  assertProjectEvent(db, input.projectId, input.toEventId);
+  const fromEvent = db.prepare(
+    "SELECT id, episode_order, source_start_ms, event_order FROM story_events WHERE id = ? AND project_id = ?"
+  ).get(input.fromEventId, input.projectId) as
+    | { id: string; episode_order: number; source_start_ms: number; event_order: number }
+    | undefined;
+  const toEvent = db.prepare(
+    "SELECT id, episode_order, source_start_ms, event_order FROM story_events WHERE id = ? AND project_id = ?"
+  ).get(input.toEventId, input.projectId) as
+    | { id: string; episode_order: number; source_start_ms: number; event_order: number }
+    | undefined;
+  if (!fromEvent || !toEvent) throw new Error("剧情事件不存在或不属于当前项目");
   if (input.fromEventId === input.toEventId) throw new Error("事件不能关联自身");
+  if (["causes", "precedes", "enables"].includes(input.linkType)) {
+    const fromKey = [fromEvent.episode_order, fromEvent.source_start_ms, fromEvent.event_order];
+    const toKey = [toEvent.episode_order, toEvent.source_start_ms, toEvent.event_order];
+    let comparison = 0;
+    for (let index = 0; index < fromKey.length && comparison === 0; index++) {
+      comparison = fromKey[index] - toKey[index];
+    }
+    if (comparison >= 0) throw new Error("因果/先后关系必须沿原剧时间线从早到晚");
+  }
   const id = randomUUID();
   db.exec("BEGIN IMMEDIATE");
   try {
