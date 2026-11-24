@@ -186,6 +186,7 @@ describe("story knowledge graph", () => {
   });
 
   it("resolves a cross-episode person through a unique alias and preserves source evidence", () => {
+    db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene1', 'p1', 'a1', 'scene', 1000, 5000, '')").run();
     db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms) VALUES ('a2', 'p1', 'C:\\\\tmp\\\\ep02.mp4', 60000)").run();
     db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene2', 'p1', 'a2', 'scene', 1000, 5000, '')").run();
     const first = persistModelStoryGraph({
