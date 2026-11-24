@@ -149,7 +149,7 @@ function buildPrompt(
   }
 
   const system = [
-    "你是一名短剧剪辑分析师。根据本地场景切分结果、本地 ASR 对白和用户提示，提出可能有高光价值的片段建议。",
+    "你是一名短剧剪辑分析师。根据本地场景切分、ASR 对白、用户提示以及本次明确授权提供的视觉关键帧，提出有证据支持的高光片段建议。",
     '你必须只返回 JSON，格式：{"summary": "剧情摘要（不超过200字）", "candidates": [{"startMs": 数字, "endMs": 数字, "sceneIds": [场景编号], "reason": "推荐理由", "confidence": "high|medium|low", "riskFlags": ["风险标签"]}]}',
     `候选数量建议 ${targetCount} 条，不超过 20 条。片段时长应在 30-90 秒。`,
     "每条候选必须引用至少一个与其时间范围重叠的场景编号（sceneIds，整数数组）。无法确定时返回空数组，系统会把它标记为“模型推断”，且禁止进入自动批量生产。",
@@ -443,6 +443,7 @@ export function buildRequestPreview(provider: ProviderConfig, userHint: string, 
   estimatedCostUsdMin: number | null;
   estimatedCostUsdMax: number | null;
   costNote: string;
+  visualFrameCount: number;
 } {
   const transcriptCount = options.transcriptCount ?? 0;
   const promptChars = 600
@@ -459,6 +460,7 @@ export function buildRequestPreview(provider: ProviderConfig, userHint: string, 
   return {
     providerName: provider.displayName,
     model: provider.defaultModel,
+    visualFrameCount: visualEnabled ? Math.min(MAX_VISUAL_FRAMES, options.visualFrameCount ?? 0) : 0,
     purpose: visualEnabled ? "短剧高光分析（文本与本地关键帧图片）" : "短剧高光片段分析（结构化文本元数据）",
     fields: [
       { name: "素材总时长", included: true, note: "数字（秒）" },
