@@ -673,7 +673,7 @@ export function AnalysisPage() {
                       setConsent(false);
                     }}
                     label={<span className="flex items-center gap-1.5"><Eye size={11} /> 发送视觉关键帧（可选）</span>}
-                    hint="最多发送 8 张本地压缩关键帧；不上传原视频。开启后必须重新预览并确认，当前一次处理一个素材。"
+                    hint="最多发送 8 张本地压缩关键帧；不上传原视频。需要模型支持图片输入；开启后必须重新预览并确认，当前一次处理一个素材。"
                     disabled={!role?.ready || running}
                     ariaLabel="发送视觉关键帧"
                   />
