@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../src/main/database/migrations";
 import {
-  createStoryEntity, createStoryEvent, createStoryEventLink, createStoryRelation, createStoryThread, listStoryKnowledge, linkCandidateToStoryEvent, listCandidateStoryLinks,
+  createStoryEntity, createStoryEvent, createStoryEventLink, createStoryRelation, createStoryThread, listStoryKnowledge, linkCandidateToStoryEvent, listCandidateStoryLinks, persistModelStoryGraph,
 } from "../src/main/services/story-knowledge-service";
 
 let db: InstanceType<typeof DatabaseSync>;
@@ -119,4 +119,68 @@ describe("story knowledge graph", () => {
     const row = db.prepare("SELECT confidence, review_status FROM story_entities WHERE id = ?").get(entityId) as { confidence: string; review_status: string };
     expect(row).toEqual({ confidence: "medium", review_status: "needs_review" });
   });
+  it("persists model story graph with source evidence and review status", () => {
+    db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene1', 'p1', 'a1', 'scene', 1000, 5000, '')").run();
+    const result = persistModelStoryGraph({
+      projectId: "p1",
+      sourceAssetId: "a1",
+      entities: [
+        { key: "p1", entityType: "person", name: "林晓", confidence: "high", sceneIds: [1] },
+        { key: "p2", entityType: "person", name: "周明", confidence: "medium", sceneIds: [1] },
+      ],
+      relations: [{
+        subjectKey: "p1", objectKey: "p2", relationType: "前任", description: "对白中提及旧关系",
+        confidence: "medium", sceneIds: [1],
+      }],
+      events: [
+        { key: "v1", title: "当面对质", startMs: 1000, endMs: 5000, confidence: "high", sceneIds: [1], participantKeys: [{ entityKey: "p1", role: "confronts" }] },
+        { key: "v2", title: "揭露秘密", startMs: 6000, endMs: 9000, confidence: "medium", sceneIds: [] },
+      ],
+      eventLinks: [{
+        fromKey: "v1", toKey: "v2", linkType: "reveals", description: "对质引出秘密",
+        confidence: "medium", sceneIds: [1],
+      }],
+      threads: [{
+        threadType: "conflict", title: "旧情冲突", description: "双方矛盾升级",
+        eventKeys: [{ eventKey: "v2" }, { eventKey: "v1" }],
+        confidence: "medium", sceneIds: [1],
+      }],
+      scenes: [{ index: 1, id: "scene1", startMs: 1000, endMs: 5000 }],
+      transcripts: [{ id: "ev1", startMs: 1000, endMs: 5000 }],
+    }, db);
+
+    expect(result).toEqual({ entitiesCreated: 2, eventsCreated: 2, relationsCreated: 1, eventLinksCreated: 1, threadsCreated: 1 });
+    const graph = listStoryKnowledge("p1", db);
+    expect(graph.entities).toHaveLength(2);
+    expect(graph.events).toHaveLength(2);
+    expect(graph.events.map((event) => (event as { episode_order: number }).episode_order)).toEqual([0, 0]);
+    expect(graph.eventParticipants).toHaveLength(1);
+    expect(graph.evidenceLinks.length).toBeGreaterThanOrEqual(5);
+    expect((graph.entities[0] as { review_status: string }).review_status).toBe("needs_review");
+    const threadMembers = graph.threadEvents as Array<{ order_index: number; event_id: string }>;
+    expect(threadMembers.map((row) => row.order_index)).toEqual([0, 1]);
+  });
+
+  it("reuses exact existing entity and event evidence instead of duplicating on retry", () => {
+    const input = {
+      projectId: "p1",
+      sourceAssetId: "a1",
+      entities: [{ key: "p1", entityType: "person" as const, name: "重复人物", confidence: "medium" as const, sceneIds: [] }],
+      relations: [],
+      events: [{ key: "v1", title: "重复事件", startMs: 1000, endMs: 5000, confidence: "medium" as const, sceneIds: [] }],
+      eventLinks: [],
+      threads: [],
+      scenes: [],
+      transcripts: [],
+    };
+    const first = persistModelStoryGraph(input, db);
+    const second = persistModelStoryGraph(input, db);
+    expect(first.entitiesCreated).toBe(1);
+    expect(second.entitiesCreated).toBe(0);
+    expect(first.eventsCreated).toBe(1);
+    expect(second.eventsCreated).toBe(0);
+    expect(db.prepare("SELECT COUNT(*) AS count FROM story_entities WHERE project_id = 'p1'").get()).toMatchObject({ count: 1 });
+    expect(db.prepare("SELECT COUNT(*) AS count FROM story_events WHERE source_asset_id = 'a1'").get()).toMatchObject({ count: 1 });
+  });
+
 });
