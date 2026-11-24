@@ -1,9 +1,12 @@
 import { z } from "zod";
+import fs from "node:fs";
+import path from "node:path";
 import { chatCompletion, type ProviderConfig, type ChatMessage } from "./provider-adapter";
 import { analysisResponseSchema } from "./schema";
 import { getDatabase } from "../database/connection";
 import { randomUUID } from "node:crypto";
 import { getAssetById } from "../services/asset-service";
+import { getProjectById } from "../services/project-service";
 import { ensureSceneEvidence, listEvidenceForAsset, type EvidenceRow } from "../services/evidence-service";
 import { classifyCandidateEvidence, type SceneRef } from "./evidence-logic";
 import { getProviderById } from "../services/provider-service";
@@ -18,6 +21,7 @@ export interface AnalysisRequest {
   workflowRunId?: string;
   workflowSourceFingerprint?: string;
   workflowConfigHash?: string;
+  includeVisualEvidence?: boolean;
 }
 
 export interface AnalysisResult {
@@ -38,9 +42,13 @@ export interface AnalysisResult {
   usageEstimated?: boolean;
   estimatedCostUsd?: number;
   analysisRunId?: string;
+  visualFrameCount?: number;
 }
 
-const PROMPT_VERSION = "analysis-v2-scene-evidence";
+const PROMPT_VERSION = "analysis-v3-multimodal-keyframes";
+const MAX_VISUAL_FRAMES = 8;
+const MAX_VISUAL_FRAME_BYTES = 512 * 1024;
+const MAX_VISUAL_TOTAL_BYTES = 3 * 1024 * 1024;
 const MAX_PROMPT_SCENES = 120;
 const MAX_PROMPT_TRANSCRIPTS = 160;
 const MAX_TRANSCRIPT_CHARS = 16_000;
@@ -50,6 +58,62 @@ interface TranscriptRef {
   startMs: number;
   endMs: number;
   text: string;
+}
+
+interface VisualFrameAttachment {
+  sceneIndex: number;
+  startMs: number;
+  endMs: number;
+  dataUrl: string;
+  label: string;
+}
+
+async function loadVisualFrames(
+  projectId: string,
+  assetId: string,
+  rows: EvidenceRow[]
+): Promise<{ frames: VisualFrameAttachment[]; warning?: string }> {
+  const project = getProjectById(projectId);
+  if (!project) throw new Error("项目不存在，无法读取本地关键帧");
+  const frameRoot = path.resolve(project.root_path, "analysis", "frames", assetId);
+  const candidates = rows.filter((row) => row.frame_path).slice(0, MAX_VISUAL_FRAMES);
+  const frames: VisualFrameAttachment[] = [];
+  let totalBytes = 0;
+  let skipped = 0;
+  for (let index = 0; index < candidates.length; index++) {
+    const row = candidates[index];
+    const framePath = path.resolve(row.frame_path!);
+    const relative = path.relative(frameRoot, framePath);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+      skipped++;
+      continue;
+    }
+    try {
+      const stat = await fs.promises.stat(framePath);
+      if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_VISUAL_FRAME_BYTES ||
+          totalBytes + stat.size > MAX_VISUAL_TOTAL_BYTES) {
+        skipped++;
+        continue;
+      }
+      const bytes = await fs.promises.readFile(framePath);
+      const extension = path.extname(framePath).toLowerCase();
+      const mime = extension === ".png" ? "image/png" : extension === ".webp" ? "image/webp" : "image/jpeg";
+      totalBytes += bytes.byteLength;
+      frames.push({
+        sceneIndex: rows.findIndex((item) => item.id === row.id) + 1,
+        startMs: row.start_ms,
+        endMs: row.end_ms,
+        dataUrl: `data:${mime};base64,${bytes.toString("base64")}`,
+        label: `关键帧：场景 ${rows.findIndex((item) => item.id === row.id) + 1}，${toTimecode(row.start_ms)}–${toTimecode(row.end_ms)}`,
+      });
+    } catch {
+      skipped++;
+    }
+  }
+  return {
+    frames,
+    warning: skipped > 0 ? `有 ${skipped} 张关键帧因文件缺失、路径校验或大小限制未发送` : undefined,
+  };
 }
 
 function toTimecode(ms: number): string {
@@ -62,7 +126,8 @@ function buildPrompt(
   userHint: string,
   targetCount: number,
   scenes: SceneRef[],
-  transcripts: TranscriptRef[]
+  transcripts: TranscriptRef[],
+  visualFrames: VisualFrameAttachment[] = []
 ): { messages: ChatMessage[]; transcriptTruncated: boolean } {
   const step = Math.max(1, Math.ceil(scenes.length / MAX_PROMPT_SCENES));
   const promptScenes = scenes.filter((_, index) => index % step === 0);
@@ -88,7 +153,8 @@ function buildPrompt(
     '你必须只返回 JSON，格式：{"summary": "剧情摘要（不超过200字）", "candidates": [{"startMs": 数字, "endMs": 数字, "sceneIds": [场景编号], "reason": "推荐理由", "confidence": "high|medium|low", "riskFlags": ["风险标签"]}]}',
     `候选数量建议 ${targetCount} 条，不超过 20 条。片段时长应在 30-90 秒。`,
     "每条候选必须引用至少一个与其时间范围重叠的场景编号（sceneIds，整数数组）。无法确定时返回空数组，系统会把它标记为“模型推断”，且禁止进入自动批量生产。",
-    "注意：你无法直接观看画面，场景切分只提供镜头边界；本地 ASR 可能有错字、漏字或说话人合并，不能把转写当成绝对事实。不要编造 sceneIds 或对白，confidence 应保守标注。",
+    visualFrames.length > 0 ? "你会收到按原片时间码标注的本地关键帧图片。请结合画面中的人物、地点、动作、道具、屏幕文字与对白理解剧情；只描述图片真实可见内容，不推断身份或画外事件。" : "你无法直接观看画面；场景切分只提供镜头边界，本地 ASR 可能有错字、漏字或说话人合并，不能把转写当成绝对事实。",
+    "不要编造 sceneIds 或对白；所有候选时间码必须落在素材范围内，confidence 应保守标注。",
   ].join("\n");
 
   const userParts = [
@@ -192,9 +258,15 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
 
   let transactionOpen = false;
   try {
-    const prompt = buildPrompt(asset.duration_ms, request.userHint || "", request.targetCount, scenes, transcripts);
+    const visualResult = request.includeVisualEvidence
+      ? await loadVisualFrames(request.projectId, request.assetId, evidenceRows)
+      : { frames: [] as VisualFrameAttachment[] };
+    const prompt = buildPrompt(asset.duration_ms, request.userHint || "", request.targetCount, scenes, transcripts, visualResult.frames);
     const messages = prompt.messages;
-    const result = await chatCompletion(request.provider, messages, { jsonMode: true, temperature: 0.6 });
+    const result = await chatCompletion(request.provider, messages, {
+      jsonMode: true, temperature: 0.6,
+      ...(visualResult.frames.length > 0 ? { images: visualResult.frames.map((frame) => ({ dataUrl: frame.dataUrl, label: frame.label, detail: "low" as const })) } : {}),
+    });
 
     if (!result.ok) {
       db.prepare(
@@ -286,13 +358,13 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
       outputPricePerMillion: providerRow?.output_price_per_million ?? null,
     };
     const inputTokens = result.usage?.promptTokens
-      ?? estimateTokensFromChars(messages.reduce((sum, message) => sum + message.content.length, 0));
+      ?? (visualResult.frames.length > 0 ? undefined : estimateTokensFromChars(messages.reduce((sum, message) => sum + message.content.length, 0)));
     const outputTokens = result.usage?.completionTokens ?? estimateTokensFromChars(result.content.length);
     const usageEstimated = result.usage?.promptTokens === undefined || result.usage?.completionTokens === undefined;
     const usage = {
       inputTokens,
       outputTokens,
-      costUsd: computeActualCost(inputTokens, outputTokens, prices),
+      costUsd: inputTokens === undefined ? null : computeActualCost(inputTokens, outputTokens, prices),
     };
 
     db.prepare(
@@ -383,13 +455,13 @@ export function buildRequestPreview(provider: ProviderConfig, userHint: string, 
   return {
     providerName: provider.displayName,
     model: provider.defaultModel,
-    purpose: "短剧高光片段分析（结构化文本元数据）",
+    purpose: options.includeVisualEvidence ? "短剧高光分析（文本与本地关键帧图片）" : "短剧高光片段分析（结构化文本元数据）",
     fields: [
       { name: "素材总时长", included: true, note: "数字（秒）" },
       { name: "本地场景切分结果", included: sceneCount > 0, note: sceneCount > 0 ? `${sceneCount} 个场景的时间码` : "暂无场景证据" },
-      { name: "本地 ASR 对白", included: transcriptCount > 0, note: transcriptCount > 0 ? `${transcriptCount} 段带时间码文本` : "尚未运行本地转写" },
+      { name: "本地 ASR 对白", included: transcriptCount > 0, note: transcriptCount > 0 ? `${transcriptCount} 段带时间码文本` : "尚未运行本地转写" },\n      { name: "本地关键帧图片", included: options.includeVisualEvidence === true && (options.visualFrameCount ?? 0) > 0, note: options.includeVisualEvidence ? `${options.visualFrameCount ?? 0} 张关键帧；仅上传压缩图片，不上传原视频` : "未授权发送图片" },
       { name: "用户提示词", included: !!userHint, note: userHint ? `${userHint.length} 字` : "未填写" },
-      { name: "视频/音频二进制", included: false, note: "始终不上传" },
+      { name: "原始视频/音频", included: false, note: "始终不上传" },
       { name: "文件路径", included: false, note: "不上传" },
       { name: "工程文件", included: false, note: "不上传" },
     ],
