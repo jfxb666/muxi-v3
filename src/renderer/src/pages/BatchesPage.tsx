@@ -147,6 +147,19 @@ export function BatchesPage() {
     }
   };
 
+  const handleGenerateStoryPlan = async (batchId: string) => {
+    setError(null); setNotice(null);
+    const res = (await window.muxi.batches.generateStoryPlan({ batchId })) as IpcResult;
+    const data = res.data as { ok: boolean; errorSummary?: string; warning?: string; variantCount?: number; requestedCount?: number } | undefined;
+    if (res.ok && data?.ok) {
+      setNotice(`剧情线策划生成 ${data.variantCount ?? 0}/${data.requestedCount ?? 0} 条。${data.warning ? ` ${data.warning}` : ""}`);
+      load();
+      loadVariants(batchId);
+    } else {
+      setError(data?.errorSummary || res.error || "剧情线策划失败");
+    }
+  };
+
   const loadVariants = async (batchId: string) => {
     const [res, simRes] = await Promise.all([
       window.muxi.batches.variants({ batchId }) as Promise<IpcResult>,
@@ -408,6 +421,11 @@ export function BatchesPage() {
                 <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-primary)", border: "1px solid var(--color-primary)" }}
                   onClick={() => handleGenerate(b.id)}>
                   <Play size={12} /> 生成方案
+                </button>
+                <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                  data-testid={`batch-story-plan-${b.id}`}
+                  onClick={() => handleGenerateStoryPlan(b.id)}>
+                  <Play size={12} /> 剧情线整组策划
                 </button>
                 <button className="text-xs px-2 py-1 rounded" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
                   onClick={() => loadVariants(b.id)}>
