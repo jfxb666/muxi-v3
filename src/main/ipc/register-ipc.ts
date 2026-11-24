@@ -975,6 +975,7 @@ function registerIpcHandlersGuarded(): void {
   ipcMain.handle("muxi:templates:update", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
+        projectId: z.string().uuid(),
         templateId: z.string().uuid(),
         name: z.string().trim().min(1).max(200),
         description: z.string().max(2000).optional(),
@@ -1013,6 +1014,7 @@ function registerIpcHandlersGuarded(): void {
   ipcMain.handle("muxi:outros:update", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
+        projectId: z.string().uuid(),
         outroId: z.string().uuid(),
         name: z.string().trim().min(1).max(200),
         contentText: z.string().max(2000).optional(),
