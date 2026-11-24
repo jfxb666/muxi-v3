@@ -69,7 +69,7 @@ export function PackagingPage() {
       assetKind: templateForm.assetKind, contentTags: templateForm.tags.split(/[，,]/).map((item) => item.trim()).filter(Boolean),
     };
     const result = (await (templateEditing
-      ? window.muxi.templates.update({ templateId: templateEditing, ...payload })
+      ? window.muxi.templates.update({ projectId: projectId!, templateId: templateEditing, ...payload })
       : window.muxi.templates.create({ projectId: null, ...payload })) as IpcResult);
     setBusy(false);
     if (!result.ok) { setError(result.error || "模板保存失败"); return; }
@@ -89,7 +89,7 @@ export function PackagingPage() {
 
   const disableTemplate = async (item: TemplateRow) => {
     const result = (await window.muxi.templates.update({
-      templateId: item.id, name: item.name, description: item.description, assetPath: item.asset_path,
+      projectId: projectId!, templateId: item.id, name: item.name, description: item.description, assetPath: item.asset_path,
       assetKind: item.asset_kind, contentTags: parseTags(item.content_tags_json), enabled: false,
     }) as IpcResult);
     if (!result.ok) { setError(result.error || "停用模板失败"); return; }
@@ -107,7 +107,7 @@ export function PackagingPage() {
       assetKind: outroForm.assetKind, contentTags: outroForm.tags.split(/[，,]/).map((item) => item.trim()).filter(Boolean),
     };
     const result = (await (outroEditing
-      ? window.muxi.outros.update({ outroId: outroEditing, ...payload })
+      ? window.muxi.outros.update({ projectId: projectId!, outroId: outroEditing, ...payload })
       : window.muxi.outros.create({ projectId: null, ...payload })) as IpcResult);
     setBusy(false);
     if (!result.ok) { setError(result.error || "片尾保存失败"); return; }
@@ -127,7 +127,7 @@ export function PackagingPage() {
 
   const disableOutro = async (item: OutroRow) => {
     const result = (await window.muxi.outros.update({
-      outroId: item.id, name: item.name, contentText: item.content_text, assetPath: item.asset_path,
+      projectId: projectId!, outroId: item.id, name: item.name, contentText: item.content_text, assetPath: item.asset_path,
       assetKind: item.asset_kind, contentTags: parseTags(item.content_tags_json), enabled: false,
     }) as IpcResult);
     if (!result.ok) { setError(result.error || "停用片尾失败"); return; }
