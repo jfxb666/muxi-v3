@@ -287,7 +287,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
   const analysisConfigHash = computeWorkflowStageConfigHash({
     config: context.stage.config,
     inputs: [],
-    parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v3-multimodal-keyframes" },
+    parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v4-story-graph-multimodal" },
   });
   const analysisRunIds: string[] = [];
   const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number; analysisRunId: string }> = [];
@@ -333,7 +333,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
     reviewStatus:item.review_status, analysisRunId:item.analysis_run_id,
   }));
   if (candidates.length === 0) throw new Error("剧情理解没有生成可复用的高光候选；请检查模型输出和素材对白证据");
-  const storyConfig = { ...context.stage.config, providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v3-multimodal-keyframes-story-graph" };
+  const storyConfig = { ...context.stage.config, providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v4-story-graph-multimodal" };
   const knowledgeGraph = listStoryKnowledge(context.run.projectId);
   const artifacts = [
     await persistJson(context, "story_map", { schemaVersion:2, assets:summaries, knowledgeGraph }, "application/json", fingerprint, inputs, storyConfig),
