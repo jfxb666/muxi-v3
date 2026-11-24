@@ -48,7 +48,7 @@ describe("migrations", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(16);
+    expect(count.c).toBe(17);
   });
 
   it("adds scan, provider model and export records schema", () => {
@@ -59,6 +59,8 @@ describe("migrations", () => {
     expect(names).toContain("provider_models");
     expect(names).toContain("provider_tests");
     expect(names).toContain("export_records");
+    const batchColumns = db.prepare("PRAGMA table_info(batches)").all() as { name: string }[];
+    expect(batchColumns.map((column) => column.name)).toContain("duration_tolerance_sec");
     const assetColumns = db.prepare("PRAGMA table_info(assets)").all() as { name: string }[];
     expect(assetColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       "source_mtime_ms", "thumbnail_path", "last_scanned_at", "scan_run_id",
@@ -113,7 +115,7 @@ describe("migrations", () => {
     runMigrations(db);
     const versions = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
     const columns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
     expect(columns.some((c) => c.name === "qa_report_id")).toBe(true);
     expect(columns.some((c) => c.name === "invalidated_at")).toBe(true);
@@ -161,7 +163,7 @@ describe("migrations", () => {
     expect(columnsAfter.some((c) => c.name === "qa_report_id")).toBe(true);
     const versionsAfter = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
   });
 });
 
