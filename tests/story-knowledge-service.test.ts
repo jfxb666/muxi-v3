@@ -1,0 +1,64 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { runMigrations } from "../src/main/database/migrations";
+import {
+  createStoryEntity, createStoryEvent, createStoryEventLink, createStoryRelation, createStoryThread, listStoryKnowledge,
+} from "../src/main/services/story-knowledge-service";
+
+let db: InstanceType<typeof DatabaseSync>;
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  runMigrations(db);
+  db.prepare("INSERT INTO projects (id, name, root_path) VALUES ('p1', '剧集项目', 'C:\\\\tmp')").run();
+  db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms) VALUES ('a1', 'p1', 'C:\\\\tmp\\\\ep01.mp4', 60000)").run();
+  db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('ev1', 'p1', 'a1', 'transcript', 1000, 5000, '你骗了我')").run();
+});
+afterEach(() => db.close());
+
+describe("story knowledge graph", () => {
+  it("stores people, relationships, events, causality and story threads with source evidence", () => {
+    const alice = createStoryEntity({ projectId: "p1", entityType: "person", name: "林晓", aliases: ["晓晓"], evidenceIds: ["ev1"] }, db);
+    const bob = createStoryEntity({ projectId: "p1", entityType: "person", name: "周明" }, db);
+    createStoryRelation({ projectId: "p1", subjectEntityId: alice, objectEntityId: bob, relationType: "前任", evidenceIds: ["ev1"] }, db);
+    const first = createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 1000, sourceEndMs: 5000,
+      eventOrder: 1, title: "当面对质", participantIds: [{ entityId: alice, role: "confronts" }, { entityId: bob, role: "target" }],
+      evidenceIds: ["ev1"],
+    }, db);
+    const second = createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 7000, sourceEndMs: 9000,
+      eventOrder: 2, title: "秘密曝光",
+    }, db);
+    createStoryEventLink({ projectId: "p1", fromEventId: first, toEventId: second, linkType: "causes" }, db);
+    createStoryThread({ projectId: "p1", threadType: "conflict", title: "旧情与背叛", events: [{ eventId: first }, { eventId: second }] }, db);
+
+    const graph = listStoryKnowledge("p1", db);
+    expect(graph.entities).toHaveLength(2);
+    expect(graph.relations).toHaveLength(1);
+    expect(graph.events).toHaveLength(2);
+    expect(graph.eventParticipants).toHaveLength(2);
+    expect(graph.eventLinks).toHaveLength(1);
+    expect(graph.threads).toHaveLength(1);
+    expect(graph.threadEvents).toHaveLength(2);
+    expect(graph.evidenceLinks).toHaveLength(3);
+    expect((graph.events[0] as { source_start_ms: number }).source_start_ms).toBe(1000);
+  });
+
+  it("rejects evidence and assets from another project and out-of-range source timecodes", () => {
+    expect(() => createStoryEntity({ projectId: "p1", entityType: "person", name: "无证据人物", evidenceIds: ["missing"] }, db)).toThrow(/证据不存在/);
+    expect(() => createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 1000, sourceEndMs: 70000,
+      eventOrder: 1, title: "超出视频",
+    }, db)).toThrow(/超出原视频时长/);
+    expect(() => createStoryEvent({
+      projectId: "other", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 1000, sourceEndMs: 2000,
+      eventOrder: 1, title: "跨项目引用",
+    }, db)).toThrow(/素材不存在/);
+  });
+
+  it("keeps uncertain AI inferences marked for review by default", () => {
+    const entityId = createStoryEntity({ projectId: "p1", entityType: "person", name: "待确认人物" }, db);
+    const row = db.prepare("SELECT confidence, review_status FROM story_entities WHERE id = ?").get(entityId) as { confidence: string; review_status: string };
+    expect(row).toEqual({ confidence: "medium", review_status: "needs_review" });
+  });
+});
