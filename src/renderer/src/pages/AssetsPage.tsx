@@ -303,7 +303,7 @@ export function AssetsPage() {
 
   return (
     <WorkflowStageFrame stageKey="assets">
-    <div className="mui-page mui-page-tight">
+    <div className="mui-page mui-page-tight mui-assets-page">
       <PageHeader
         helpArticleId="assets-scan"
         eyebrow="素材库"

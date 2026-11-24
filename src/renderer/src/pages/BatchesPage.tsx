@@ -173,7 +173,7 @@ export function BatchesPage() {
   };
 
   return (
-    <div className="mui-page mui-page-tight">
+    <div className="mui-page mui-page-tight mui-batches-page">
       <PageHeader
         helpArticleId="batches-overview"
         eyebrow="批量流水线"

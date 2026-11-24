@@ -504,7 +504,7 @@ export function CompositionPage() {
 
   return (
     <WorkflowStageFrame stageKey="render">
-    <div className="mui-page mui-page-tight">
+    <div className="mui-page mui-page-tight mui-composition-page">
       <PageHeader
         helpArticleId="composition-validation"
         eyebrow="方案工作台"

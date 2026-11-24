@@ -122,7 +122,7 @@ export function HomePage() {
             <div className="mui-home-console-head">
               <div className="mui-home-window-dots" aria-hidden="true"><i /><i /><i /></div>
               <span>STUDIO / OVERVIEW</span>
-              <span className="mui-home-console-live"><i /> LIVE</span>
+              <span className="mui-home-console-live"><i /> LOCAL</span>
             </div>
             <div className="mui-home-console-focus">
               <div className="mui-home-console-label">PROJECT IN FOCUS</div>
@@ -145,7 +145,7 @@ export function HomePage() {
             </div>
             <div className="mui-home-console-pipeline">
               <div className="mui-home-console-pipeline-head">
-                <span>PRODUCTION PIPELINE</span>
+                <span>PRODUCTION MAP</span>
                 <span>05 STAGES</span>
               </div>
               <div className="mui-home-pipeline-track" aria-label="五阶段生产链">
