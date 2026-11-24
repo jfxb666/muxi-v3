@@ -62,6 +62,23 @@ describe("story-aware batch planner", () => {
     expect(Object.values(result.endingReuse ?? {}).every((count) => count <= 3)).toBe(true);
   });
 
+  it("does not append exact story compositions again in a later planning round", () => {
+    seedStoryLinks();
+    const first = generateStoryBatchPlan("b1", {}, db);
+    expect(first.ok).toBe(true);
+    let secondError: unknown = null;
+    try {
+      generateStoryBatchPlan("b1", {}, db);
+    } catch (error) {
+      secondError = error;
+    }
+    expect(secondError).toBeInstanceOf(Error);
+    expect((secondError as Error).message).toMatch(/排除与历史策划重复/);
+    const variants = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get("b1") as { count: number };
+    expect(variants.count).toBe(2);
+    const rounds = db.prepare("SELECT COUNT(*) AS count FROM variant_plan_runs WHERE batch_id = ?").get("b1") as { count: number };
+    expect(rounds.count).toBe(1);
+  });
   it("preserves existing variants and refuses to overwrite a user plan", () => {
     seedStoryLinks();
     db.prepare("INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("existing-v1", "b1", "manual", "用户已调整方案", "保留的开头", "保留的剧情顺序", "ready", "locked");
