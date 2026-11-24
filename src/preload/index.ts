@@ -126,6 +126,14 @@ const api = {
     transcripts: (input: { assetId: string }) => invoke("muxi:evidence:transcripts", input),
     forCandidate: (input: { candidateId: string }) => invoke("muxi:evidence:forCandidate", input),
   },
+  storyKnowledge: {
+    list: (input: { projectId: string }) => invoke("muxi:storyKnowledge:list", input),
+    createEntity: (input: { projectId: string; entityType: "person" | "place" | "organization" | "object" | "unknown"; name: string; canonicalName?: string; aliases?: string[]; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => invoke("muxi:storyKnowledge:createEntity", input),
+    createEvent: (input: { projectId: string; sourceAssetId: string; episodeOrder: number; sourceStartMs: number; sourceEndMs: number; eventOrder: number; eventType?: string; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; participantIds?: Array<{ entityId: string; role?: string }>; evidenceIds?: string[] }) => invoke("muxi:storyKnowledge:createEvent", input),
+    createRelation: (input: { projectId: string; subjectEntityId: string; objectEntityId: string; relationType: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => invoke("muxi:storyKnowledge:createRelation", input),
+    createEventLink: (input: { projectId: string; fromEventId: string; toEventId: string; linkType: "causes" | "precedes" | "enables" | "reveals" | "contradicts" | "related"; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => invoke("muxi:storyKnowledge:createEventLink", input),
+    createThread: (input: { projectId: string; threadType: "conflict" | "emotion" | "suspense"; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; events?: Array<{ eventId: string; role?: string }>; evidenceIds?: string[] }) => invoke("muxi:storyKnowledge:createThread", input),
+  },
   batches: {
     create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => invoke("muxi:batches:create", input),
     updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => invoke("muxi:batches:updateBudget", input),
