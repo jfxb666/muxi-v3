@@ -76,7 +76,7 @@ export function BatchesPage() {
 
   const [form, setForm] = useState({
     name: "", targetCount: 10, minCount: 1, maxCount: 20,
-    durationMinSec: 120, durationMaxSec: 480, durationToleranceSec: 30, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
+    durationMinSec: 30, durationMaxSec: 60, durationToleranceSec: 30, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
     platform: "generic", aspectRatio: "9:16", resolution: "1080p", fps: 30, crf: 23, apiBudgetUsd: "",
   });
 
@@ -339,7 +339,7 @@ export function BatchesPage() {
               <div className="flex items-center justify-between mb-2">
                 <div className="font-medium text-sm">{b.name || "（未命名批次）"}</div>
                 <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  目标 {b.target_count} · 估算 {b.estimated_capacity_min ?? "?"}–{b.estimated_capacity_max ?? "?"} · {b.status} · {b.platform} · {b.aspect_ratio}
+                  目标 {b.target_count} · 时长 {b.duration_min_sec}–{b.duration_max_sec}s（可超 +{b.duration_tolerance_sec}s） · 估算 {b.estimated_capacity_min ?? "?"}–{b.estimated_capacity_max ?? "?"} · {b.status} · {b.platform} · {b.aspect_ratio}
                 </div>
               </div>
               {b.estimated_reason && <div className="text-xs mb-2" style={{ color: "var(--color-text-muted)" }}>{b.estimated_reason}</div>}
