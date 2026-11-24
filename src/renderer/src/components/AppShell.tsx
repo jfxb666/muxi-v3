@@ -26,10 +26,10 @@ const stageNav = [
 ];
 
 const quickNav = [
-  { to: "/project/:projectId/assets", label: "创建项目 · 素材", icon: Film },
+  { to: "/project/:projectId/workflow", label: "项目准备", icon: FolderOpen },
   { to: "/project/:projectId/analysis", label: "AI 智能选片", icon: Sparkles },
   { to: "/project/:projectId/batches", label: "成片策划", icon: Layers },
-  { to: "/project/:projectId/export", label: "包装与交付", icon: Download },
+  { to: "/project/:projectId/packaging", label: "包装与交付", icon: Download },
 ];
 
 const secondaryNav = [
