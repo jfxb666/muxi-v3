@@ -414,7 +414,7 @@ export function AnalysisPage() {
       setError("请至少选择一个素材");
       return;
     }
-    if (options.visual && ids.length > 1) {\n      setError("视觉关键帧分析当前按单个素材逐一确认发送范围；请一次选择一个素材，完成预览和确认后再分析。");
+    if (options.analyze && options.visual && ids.length > 1) {\n      setError("视觉关键帧分析当前按单个素材逐一确认发送范围；请一次选择一个素材，完成预览和确认后再分析。");
       return;
     }\n    if (options.visual && (preview?.visualFrameCount ?? 0) <= 0) {
       setError("视觉分析没有可发送的关键帧。请先执行本地场景切分，再重新生成请求预览。");
