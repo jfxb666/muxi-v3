@@ -69,7 +69,7 @@ describe("story knowledge graph", () => {
       projectId: "p1", candidateId: "c1", eventId: event, threadId: thread, role: "hook",
       rationale: "该片段呈现冲突爆发，可作为开头钩子",
     }, db);
-    const links = listCandidateStoryLinks("p1", db) as Array<{ candidate_id: string; event_id: string; thread_id: string; link_role: string; evidence_ids: string }>;
+    const links = listCandidateStoryLinks("p1", db) as Array<{ id: string; candidate_id: string; event_id: string; thread_id: string; link_role: string; evidence_ids: string }>;
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({ candidate_id: "c1", event_id: event, thread_id: thread, link_role: "hook", evidence_ids: '["ev1"]' });
     updateStoryReviewStatus({ projectId: "p1", itemType: "candidate_link", itemId: links[0].id, reviewStatus: "human_confirmed" }, db);
