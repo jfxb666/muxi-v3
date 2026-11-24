@@ -691,6 +691,27 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_story_evidence_project ON story_evidence_links(project_id, evidence_id);
     `,
   },
+  {
+    version: 19,
+    name: "candidate-story-evidence-links",
+    sql: `
+      CREATE TABLE IF NOT EXISTS candidate_story_links (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        candidate_id TEXT NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        thread_id TEXT REFERENCES story_threads(id) ON DELETE SET NULL,
+        link_role TEXT NOT NULL CHECK (link_role IN ('hook', 'body', 'ending', 'supporting')),
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        rationale TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(candidate_id, event_id, link_role)
+      );
+      CREATE INDEX IF NOT EXISTS idx_candidate_story_project ON candidate_story_links(project_id, link_role, review_status);
+      CREATE INDEX IF NOT EXISTS idx_candidate_story_event ON candidate_story_links(event_id, link_role);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
