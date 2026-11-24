@@ -47,8 +47,12 @@ describe("story-aware batch planner", () => {
     const result = generateStoryBatchPlan("b1", {}, db);
     expect(result.ok).toBe(true);
     expect(result.variantCount).toBe(2);
-    const variants = db.prepare("SELECT id FROM variants WHERE batch_id = 'b1' ORDER BY rowid").all() as Array<{ id: string }>;
+    const variants = db.prepare("SELECT id, plan_run_id FROM variants WHERE batch_id = 'b1' ORDER BY rowid").all() as Array<{ id: string; plan_run_id: string | null }>;
     expect(variants).toHaveLength(2);
+    expect(variants.every((variant) => !!variant.plan_run_id)).toBe(true);
+    expect(new Set(variants.map((variant) => variant.plan_run_id)).size).toBe(1);
+    const run = db.prepare("SELECT planner_type FROM variant_plan_runs WHERE id = ?").get(variants[0].plan_run_id) as { planner_type: string };
+    expect(run.planner_type).toBe("story-aware");
     for (const variant of variants) {
       const segments = db.prepare("SELECT role, candidate_id, order_index FROM variant_segments WHERE variant_id = ? ORDER BY order_index").all(variant.id) as Array<{ role: string; candidate_id: string; order_index: number }>;
       expect(segments.map((segment) => segment.role)).toEqual(["hook", "body", "ending"]);
@@ -88,6 +92,8 @@ describe("story-aware batch planner", () => {
     expect(oldSegment).toEqual({ candidate_id: "h1" });
     const count = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get("b1") as { count: number };
     expect(count.count).toBe(3);
+    const rounds = db.prepare("SELECT COUNT(*) AS count FROM variant_plan_runs WHERE batch_id = ?").get("b1") as { count: number };
+    expect(rounds.count).toBe(1);
   });
   it("does not fabricate plans when confirmed hook/body/ending coverage is missing", () => {
     const result = generateStoryBatchPlan("b1", {}, db);
