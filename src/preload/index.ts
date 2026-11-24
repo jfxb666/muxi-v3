@@ -127,7 +127,7 @@ const api = {
     forCandidate: (input: { candidateId: string }) => invoke("muxi:evidence:forCandidate", input),
   },
   batches: {
-    create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => invoke("muxi:batches:create", input),
+    create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => invoke("muxi:batches:create", input),
     updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => invoke("muxi:batches:updateBudget", input),
     list: (input: { projectId: string }) => invoke("muxi:batches:list", input),
     estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => invoke("muxi:batches:estimate", input),
