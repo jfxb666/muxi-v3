@@ -357,8 +357,8 @@ async function executeDurationSolver(context: WorkflowExecutorContext): Promise<
       const targetCount = typeof context.stage.config.targetCount === "number" ? Math.max(1, Math.min(20, Math.floor(context.stage.config.targetCount))) : 10;
       const minCount = typeof context.stage.config.minCount === "number" ? Math.max(1, Math.min(targetCount, Math.floor(context.stage.config.minCount))) : 1;
       const maxCount = typeof context.stage.config.maxCount === "number" ? Math.max(targetCount, Math.min(20, Math.floor(context.stage.config.maxCount))) : targetCount;
-      const durationMinSec = typeof context.stage.config.durationMinSec === "number" ? Math.max(5, Math.min(300, Math.floor(context.stage.config.durationMinSec))) : 120;
-      const durationMaxSec = typeof context.stage.config.durationMaxSec === "number" ? Math.max(durationMinSec + 1, Math.min(600, Math.floor(context.stage.config.durationMaxSec))) : 480;
+      const durationMinSec = typeof context.stage.config.durationMinSec === "number" ? Math.max(5, Math.min(300, Math.floor(context.stage.config.durationMinSec))) : 30;
+      const durationMaxSec = typeof context.stage.config.durationMaxSec === "number" ? Math.max(durationMinSec + 1, Math.min(600, Math.floor(context.stage.config.durationMaxSec))) : 60;
       const durationToleranceSec = typeof context.stage.config.durationToleranceSec === "number" ? Math.max(0, Math.min(600, Math.floor(context.stage.config.durationToleranceSec))) : 30;
       const dedupeThreshold = typeof context.stage.config.dedupeThreshold === "number" ? Math.max(0, Math.min(1, context.stage.config.dedupeThreshold)) : 0.82;
       selected = batchService.createBatch({
