@@ -184,7 +184,7 @@ export function BatchesPage() {
     const [res, simRes, packagingRes] = await Promise.all([
       window.muxi.batches.variants({ batchId }) as Promise<IpcResult>,
       window.muxi.batches.similarities({ batchId }) as Promise<IpcResult>,
-      window.muxi.batches.packagingAssignments({ batchId }) as Promise<IpcResult>,
+      window.muxi.batches.packagingAssignments({ batchId, projectId: projectId! }) as Promise<IpcResult>,
     ]);
     if (res.ok) { setVariants((res.data as Variant[]) || []); setExpandedBatch(batchId); }
     if (simRes.ok) setSimilarities((simRes.data as SimilarityPair[]) || []);
