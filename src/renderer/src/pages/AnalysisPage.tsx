@@ -658,7 +658,7 @@ export function AnalysisPage() {
                     }}
                     label={<span className="flex items-center gap-1.5"><Cloud size={11} /> 剧情与高光分析（可选 · 云端）</span>}
                     hint={role?.ready
-                      ? `云端 ${role.model} · 仅发送文本与时间码，发送前会展示请求预览与成本估算`
+                      ? `云端 ${role.model} · ${options.visual ? "文本 + 最多 8 张本地关键帧图片" : "仅文本与时间码"}；发送前展示数据范围`
                       : role?.reason || "未配置剧情分析角色，无法启用"}
                     disabled={!role?.ready}
                     ariaLabel="剧情与高光分析"
