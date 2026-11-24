@@ -403,7 +403,7 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
 export function listVariants(batchId: string) {
   const db = getDatabase();
   return db.prepare(
-    `SELECT v.*,
+    `SELECT v.*, r.planner_type AS planner_type, r.created_at AS plan_run_created_at,
             (SELECT count(*) FROM variant_segments vs WHERE vs.variant_id = v.id) AS segment_count,
             (SELECT COALESCE(SUM(COALESCE(vs.end_ms, c.end_ms) - COALESCE(vs.start_ms, c.start_ms)), 0)
                FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id
