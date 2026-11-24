@@ -22,7 +22,7 @@ interface BudgetStatus {
 
 interface Batch {
   id: string; name: string; target_count: number; min_count: number; max_count: number;
-  duration_min_sec: number; duration_max_sec: number; status: string;
+  duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; status: string;
   estimated_capacity_min: number | null; estimated_capacity_max: number | null; estimated_reason: string | null;
   platform: string; aspect_ratio: string; api_budget_usd: number | null; budget?: BudgetStatus;
 }
@@ -76,7 +76,7 @@ export function BatchesPage() {
 
   const [form, setForm] = useState({
     name: "", targetCount: 10, minCount: 1, maxCount: 20,
-    durationMinSec: 30, durationMaxSec: 60, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
+    durationMinSec: 120, durationMaxSec: 480, durationToleranceSec: 30, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
     platform: "generic", aspectRatio: "9:16", resolution: "1080p", fps: 30, crf: 23, apiBudgetUsd: "",
   });
 
@@ -179,7 +179,7 @@ export function BatchesPage() {
         eyebrow="批量流水线"
         icon={Boxes}
         title="批量生产"
-        subtitle="目标数量不是承诺：先估算可产能，再启动生产。质量优先，不凑数。核心目标设置完成后，可在高级输出设置中调整分辨率、帧率与质量。"
+        subtitle="目标数量不是承诺：先估算可产能，再启动生产。时长允许在容忍值内有限超出，优先保证剧情完整。核心目标设置完成后，可在高级输出设置中调整分辨率、帧率与质量。"
         actions={(
           <>
             <button className="mui-btn" onClick={load}>
@@ -217,6 +217,12 @@ export function BatchesPage() {
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>时长上限（秒）</label>
               <input type="number" min={10} max={900} className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
                 value={form.durationMaxSec} onChange={(e) => setForm({ ...form, durationMaxSec: Number(e.target.value) })} />
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>时长超出容忍值（秒）</label>
+              <input type="number" min={0} max={600} step={1} className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                value={form.durationToleranceSec} onChange={(e) => setForm({ ...form, durationToleranceSec: Number(e.target.value) })} />
+              <div className="text-[10px] mt-1" style={{ color: "var(--color-text-dim)" }}>优先保证剧情完整；超过目标上限但未超过此容忍值时仅提示，不强行删减关键剧情。</div>
             </div>
             <div>
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>API 预算上限（USD，可选）</label>
