@@ -42,7 +42,7 @@ beforeEach(() => {
   db.prepare(
     "INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec) VALUES (?, ?, 'C05 批次', 1, 30, 60)"
   ).run(BATCH_ID, PROJECT_ID);
-  // 预置一条旧方案（成功时应被替换；失败/零结果时应原样保留）。
+  // 预置一条旧方案；无论新一轮成功还是失败，都必须保留历史方案与片段。
   db.prepare(
     "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, 'auto', '旧方案', '', '', 'ready', 'valid')"
   ).run(OLD_VARIANT_ID, BATCH_ID);
@@ -83,14 +83,16 @@ describe("C-05 batch plan generation transaction", () => {
     expect(beyondTolerance.errors.some((error) => error.includes("超过上限及容忍值"))).toBe(true);
   });
 
-  it("commits the full replacement on success (old variants replaced, batch marked ready)", () => {
+  it("appends a new plan on success and preserves previous variants and segments", () => {
     const result = generateBatchPlan(BATCH_ID);
     expect(result.ok).toBe(true);
 
-    const oldVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { c: number };
-    expect(oldVariants.c).toBe(0);
+    const oldVariant = db.prepare("SELECT id, plan_status FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { id: string; plan_status: string };
+    expect(oldVariant).toEqual({ id: OLD_VARIANT_ID, plan_status: "valid" });
+    const oldSegment = db.prepare("SELECT candidate_id, start_ms, end_ms FROM variant_segments WHERE id = ?").get(OLD_SEGMENT_ID) as { candidate_id: string; start_ms: number; end_ms: number };
+    expect(oldSegment).toEqual({ candidate_id: CANDIDATE_ID, start_ms: 1000, end_ms: 31000 });
     const newVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
-    expect(newVariants.c).toBeGreaterThanOrEqual(1);
+    expect(newVariants.c).toBeGreaterThanOrEqual(2);
     const segments = db.prepare(
       "SELECT COUNT(*) AS c FROM variant_segments vs JOIN variants v ON v.id = vs.variant_id WHERE v.batch_id = ?"
     ).get(BATCH_ID) as { c: number };
