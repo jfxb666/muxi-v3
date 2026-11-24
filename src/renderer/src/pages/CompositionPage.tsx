@@ -531,6 +531,20 @@ export function CompositionPage() {
         )}
       />
 
+      <section className="mui-edit-bay" aria-label="剪辑会话状态">
+        <div className="mui-edit-bay-heading">
+          <span className="mui-edit-bay-overline">MUXI / EDIT SUITE / SEQUENCE</span>
+          <strong>{currentVariant?.title || "未选择剪辑方案"}</strong>
+          <span>{currentBatch?.name || "选择一个批次"} · {currentVariant ? currentVariant.strategy_type : "等待方案载入"}</span>
+        </div>
+        <div className="mui-edit-bay-readouts">
+          <div><span>片段</span><strong>{segments.length.toString().padStart(2, "0")}</strong></div>
+          <div><span>序列时长</span><strong>{(totalDuration / 1000).toFixed(1)}<small> SEC</small></strong></div>
+          <div><span>版本</span><strong>{versions.length.toString().padStart(2, "0")}</strong></div>
+          <div className={dirty ? "is-dirty" : validation?.ok ? "is-valid" : ""}><span>状态</span><strong>{dirty ? "未保存" : validation?.ok ? "已校验" : "编辑中"}</strong></div>
+        </div>
+      </section>
+
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="composition-validation">{error}</ErrorBanner>}
       {message && <NoticeBanner>{message}</NoticeBanner>}
 
@@ -654,6 +668,11 @@ export function CompositionPage() {
                 <EmptyState icon={Play} title="时间线还是空的" hint="从左侧片段池加入片段，或选择一个已有方案。" />
               )}
 
+              <div className="mui-timeline-toolbar">
+                <span><i /> V1 · 主视频轨</span>
+                <span>{segments.length} 个剪辑块</span>
+                <span>{timecode(totalDuration)}</span>
+              </div>
               <div className="mui-timeline mt-2.5">
                 {segments.length === 0 ? (
                   <div className="w-full flex items-center justify-center text-[10px]" style={{ color: "var(--color-text-dim)" }}>
@@ -687,6 +706,9 @@ export function CompositionPage() {
                     </button>
                   );
                 })}
+              </div>
+              <div className="mui-timeline-ruler" aria-hidden="true">
+                <span>00:00</span><span>SEQUENCE</span><span>{timecode(totalDuration)}</span>
               </div>
               <div className="flex items-center justify-between mt-1.5 text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
                 <span>{segments.length} 段 · 总时长 {(totalDuration / 1000).toFixed(1)}s</span>
