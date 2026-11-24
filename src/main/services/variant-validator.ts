@@ -1,4 +1,5 @@
 import { getDatabase } from "../database/connection";
+import type { DatabaseSync } from "node:sqlite";
 import { isAutoRenderEligible } from "../ai/evidence-logic";
 import { findDuplicatePairs, type VariantComposition } from "./variant-similarity";
 
@@ -49,8 +50,7 @@ export function loadVariantComposition(variantId: string): VariantComposition | 
   };
 }
 
-export function validateVariant(variantId: string): VariantValidation {
-  const db = getDatabase();
+export function validateVariant(variantId: string, db: DatabaseSync = getDatabase()): VariantValidation {
   const variant = db.prepare(
     "SELECT v.id, v.batch_id, b.duration_min_sec, b.duration_max_sec, b.duration_tolerance_sec, b.project_id FROM variants v JOIN batches b ON b.id = v.batch_id WHERE v.id = ?"
   ).get(variantId) as
