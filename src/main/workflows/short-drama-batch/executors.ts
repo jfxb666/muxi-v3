@@ -286,7 +286,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
   const analysisConfigHash = computeWorkflowStageConfigHash({
     config: context.stage.config,
     inputs: [],
-    parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" },
+    parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v3-multimodal-keyframes" },
   });
   const analysisRunIds: string[] = [];
   const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number; analysisRunId: string }> = [];
@@ -297,6 +297,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
       assetId: source.asset.id,
       provider,
       targetCount,
+      includeVisualEvidence: context.stage.config.includeVisualEvidence === true,
       workflowRunId: context.run.id,
       workflowSourceFingerprint: source.sourceFingerprint,
       workflowConfigHash: analysisConfigHash,
