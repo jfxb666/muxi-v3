@@ -826,6 +826,7 @@ function registerIpcHandlersGuarded(): void {
         maxCount: z.number().int().min(1).max(100),
         durationMinSec: z.number().int().min(5).max(600),
         durationMaxSec: z.number().int().min(10).max(900),
+        durationToleranceSec: z.number().int().min(0).max(600).optional(),
         qualityThreshold: z.enum(["low", "medium", "high"]),
         dedupeThreshold: z.number().min(0).max(1),
         strategy: z.string().max(50),
