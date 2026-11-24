@@ -63,7 +63,7 @@ describe("story-aware batch planner", () => {
     db.prepare("INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("existing-v1", "b1", "manual", "用户已调整方案", "保留的开头", "保留的剧情顺序", "ready", "locked");
     db.prepare("INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)").run("existing-seg-1", "existing-v1", "h1", 0, "hook", 1000, 4000);
 
-    const result = generateStoryBatchPlan("b1", {}, db);
+    const result = generateStoryBatchPlan("b1", { onlyIfEmpty: true }, db);
 
     expect(result.ok).toBe(false);
     expect(result.errorSummary).toMatch(/已有 1 条方案/);
@@ -73,6 +73,21 @@ describe("story-aware batch planner", () => {
     expect(segments).toEqual([{ candidate_id: "h1" }]);
     const count = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get("b1") as { count: number };
     expect(count.count).toBe(1);
+  });
+  it("appends a new story plan set without deleting existing variants by default", () => {
+    seedStoryLinks();
+    db.prepare("INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("existing-v2", "b1", "manual", "历史策划", "历史开头", "历史顺序", "ready", "locked");
+    db.prepare("INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)").run("existing-seg-2", "existing-v2", "h1", 0, "hook", 1000, 4000);
+
+    const result = generateStoryBatchPlan("b1", {}, db);
+
+    expect(result.ok).toBe(true);
+    const preserved = db.prepare("SELECT title, plan_status FROM variants WHERE id = ?").get("existing-v2") as { title: string; plan_status: string };
+    expect(preserved).toEqual({ title: "历史策划", plan_status: "locked" });
+    const oldSegment = db.prepare("SELECT candidate_id FROM variant_segments WHERE id = ?").get("existing-seg-2") as { candidate_id: string };
+    expect(oldSegment).toEqual({ candidate_id: "h1" });
+    const count = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get("b1") as { count: number };
+    expect(count.count).toBe(3);
   });
   it("does not fabricate plans when confirmed hook/body/ending coverage is missing", () => {
     const result = generateStoryBatchPlan("b1", {}, db);
