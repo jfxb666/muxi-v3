@@ -141,7 +141,7 @@ export function PackagingPage() {
       <PageHeader
         icon={Layers}
         title="模板与片尾库"
-        subtitle="管理本机可复用的包装模板与片尾文案。模板默认全程展示，剧名变量会绑定当前项目名称。"
+        subtitle="管理本机可复用的包装模板与片尾文案。模板保存全程展示策略，分配快照绑定当前项目名称；实际剪映叠加轨道仍待接入。"
       />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {notice && <NoticeBanner>{notice}</NoticeBanner>}
@@ -171,7 +171,7 @@ export function PackagingPage() {
               <div key={item.id} className="flex items-center gap-3 rounded-lg p-3" style={{ background: "var(--color-surface-raised)" }}>
                 {item.asset_kind === "image" ? <FileImage size={18} /> : <Film size={18} />}
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium">{item.name} <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>v{item.version} · 全程展示</span></div>
+                  <div className="text-sm font-medium">{item.name} <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>v{item.version} · 全程展示策略</span></div>
                   <div className="text-xs truncate" style={{ color: "var(--color-text-muted)" }}>{item.asset_path}</div>
                 </div>
                 <button className="mui-btn" onClick={() => editTemplate(item)}>编辑</button>
