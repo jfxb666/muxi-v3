@@ -76,14 +76,19 @@ async function loadVisualFrames(
   const project = getProjectById(projectId);
   if (!project) throw new Error("项目不存在，无法读取本地关键帧");
   const frameRoot = path.resolve(project.root_path, "analysis", "frames", assetId);
+  let realFrameRoot: string;
+  try { realFrameRoot = await fs.promises.realpath(frameRoot); }
+  catch { return { frames: [], warning: "本地关键帧目录不存在，请先完成场景切分" }; }
   const candidates = rows.filter((row) => row.frame_path).slice(0, MAX_VISUAL_FRAMES);
   const frames: VisualFrameAttachment[] = [];
   let totalBytes = 0;
   let skipped = 0;
   for (let index = 0; index < candidates.length; index++) {
     const row = candidates[index];
-    const framePath = path.resolve(row.frame_path!);
-    const relative = path.relative(frameRoot, framePath);
+    let framePath: string;
+    try { framePath = await fs.promises.realpath(path.resolve(row.frame_path!)); }
+    catch { skipped++; continue; }
+    const relative = path.relative(realFrameRoot, framePath);
     if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
       skipped++;
       continue;
@@ -97,6 +102,7 @@ async function loadVisualFrames(
       }
       const bytes = await fs.promises.readFile(framePath);
       const extension = path.extname(framePath).toLowerCase();
+      if (![".jpg", ".jpeg", ".png", ".webp"].includes(extension)) { skipped++; continue; }
       const mime = extension === ".png" ? "image/png" : extension === ".webp" ? "image/webp" : "image/jpeg";
       totalBytes += bytes.byteLength;
       frames.push({
