@@ -1,0 +1,250 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { getDatabase } from "../database/connection";
+import { computeVariantSimilarity, type VariantComposition } from "./variant-similarity";
+import { validateVariant } from "./variant-validator";
+import { isAutoRenderEligible } from "../ai/evidence-logic";
+
+interface StoryCandidate {
+  candidate_id: string;
+  asset_id: string;
+  start_ms: number;
+  end_ms: number;
+  reason: string;
+  evidence_status: string;
+  candidate_review_status: string;
+  event_id: string;
+  episode_order: number;
+  source_start_ms: number;
+  event_order: number;
+  event_title: string;
+  event_review_status: string;
+  thread_id: string;
+  thread_title: string;
+  thread_type: "conflict" | "emotion" | "suspense";
+  thread_order: number;
+  link_role: "hook" | "body" | "ending" | "supporting";
+  link_confidence: string;
+}
+
+interface StoryThreadPool {
+  id: string;
+  title: string;
+  type: string;
+  hooks: StoryCandidate[];
+  bodies: StoryCandidate[];
+  endings: StoryCandidate[];
+}
+
+interface PlannedStoryVariant {
+  thread: StoryThreadPool;
+  hook: StoryCandidate;
+  body: StoryCandidate[];
+  ending: StoryCandidate;
+  totalMs: number;
+  score: number;
+}
+
+export interface StoryBatchPlanResult {
+  ok: boolean;
+  errorSummary?: string;
+  warning?: string;
+  variantCount?: number;
+  requestedCount?: number;
+  hookReuse?: Record<string, number>;
+  endingReuse?: Record<string, number>;
+}
+
+function hasTimeOverlap(a: StoryCandidate, b: StoryCandidate): boolean {
+  if (a.asset_id !== b.asset_id) return false;
+  return Math.min(a.end_ms, b.end_ms) - Math.max(a.start_ms, b.start_ms) > 500;
+}
+
+function combinationsForThread(thread: StoryThreadPool, minMs: number, maxMs: number): Array<Omit<PlannedStoryVariant, "score">> {
+  const plans: Array<Omit<PlannedStoryVariant, "score">> = [];
+  const bodies = thread.bodies;
+  for (let start = 0; start < bodies.length; start++) {
+    for (let end = start; end < Math.min(bodies.length, start + 6); end++) {
+      const body = bodies.slice(start, end + 1);
+      const bodyMs = body.reduce((sum, item) => sum + item.end_ms - item.start_ms, 0);
+      for (const hook of thread.hooks) {
+        if (body.some((item) => item.candidate_id === hook.candidate_id || hasTimeOverlap(item, hook))) continue;
+        for (const ending of thread.endings) {
+          if (ending.candidate_id === hook.candidate_id || body.some((item) =>
+            item.candidate_id === ending.candidate_id || hasTimeOverlap(item, ending)
+          )) continue;
+          if (hook.candidate_id === ending.candidate_id || hasTimeOverlap(hook, ending)) continue;
+          if (ending.thread_order <= body[body.length - 1].thread_order) continue;
+          const totalMs = bodyMs + (hook.end_ms - hook.start_ms) + (ending.end_ms - ending.start_ms);
+          if (totalMs < minMs || totalMs > maxMs) continue;
+          plans.push({ thread, hook, body, ending, totalMs });
+        }
+      }
+    }
+  }
+  return plans;
+}
+
+export function generateStoryBatchPlan(
+  batchId: string,
+  options: { onlyIfEmpty?: boolean; maxHookReuse?: number; maxEndingReuse?: number } = {},
+  db: DatabaseSync = getDatabase()
+): StoryBatchPlanResult {
+  const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(batchId) as
+    | { id: string; project_id: string; name: string; target_count: number; min_count: number; max_count: number; duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; dedupe_threshold: number }
+    | undefined;
+  if (!batch) return { ok: false, errorSummary: "批次不存在" };
+
+  const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+  if (options.onlyIfEmpty && existing.count > 0) {
+    return { ok: false, errorSummary: "该批次已存在方案，故事策划不会覆盖已有编排" };
+  }
+
+  const rows = db.prepare(`SELECT
+      c.id AS candidate_id, c.asset_id, c.start_ms, c.end_ms, c.reason,
+      c.evidence_status, c.review_status AS candidate_review_status,
+      e.id AS event_id, e.episode_order, e.source_start_ms, e.event_order, e.title AS event_title,
+      e.review_status AS event_review_status,
+      t.id AS thread_id, t.title AS thread_title, t.thread_type, te.order_index AS thread_order,
+      l.link_role, l.confidence AS link_confidence
+    FROM candidate_story_links l
+    JOIN candidates c ON c.id = l.candidate_id
+    JOIN story_events e ON e.id = l.event_id
+    JOIN story_threads t ON t.id = l.thread_id
+    JOIN story_thread_events te ON te.thread_id = t.id AND te.event_id = e.id
+    WHERE l.project_id = ?
+      AND l.review_status = 'human_confirmed'
+      AND c.review_status = 'approved'
+      AND e.review_status = 'human_confirmed'
+      AND t.review_status = 'human_confirmed'
+    ORDER BY t.id, te.order_index, e.episode_order, e.source_start_ms, c.start_ms`).all(batch.project_id) as unknown as StoryCandidate[];
+
+  const eligible = rows.filter((row) => isAutoRenderEligible(row.evidence_status));
+  if (eligible.length === 0) {
+    return {
+      ok: false,
+      errorSummary: "没有同时通过人工确认、审核且具备可追溯证据的剧情关联高光；请先确认人物/事件/剧情线及高光关联",
+    };
+  }
+
+  const pools = new Map<string, StoryThreadPool>();
+  for (const row of eligible) {
+    let pool = pools.get(row.thread_id);
+    if (!pool) {
+      pool = { id: row.thread_id, title: row.thread_title, type: row.thread_type, hooks: [], bodies: [], endings: [] };
+      pools.set(row.thread_id, pool);
+    }
+    const target = row.link_role === "hook" ? pool.hooks : row.link_role === "body" ? pool.bodies : row.link_role === "ending" ? pool.endings : null;
+    if (target && !target.some((item) => item.candidate_id === row.candidate_id)) target.push(row);
+  }
+  const minMs = batch.duration_min_sec * 1000;
+  const maxMs = (batch.duration_max_sec + batch.duration_tolerance_sec) * 1000;
+  const midpoint = (minMs + maxMs) / 2;
+  const threadPools = [...pools.values()].filter((pool) => pool.hooks.length && pool.bodies.length && pool.endings.length);
+  const hookLimit = options.maxHookReuse ?? 3;
+  const endingLimit = options.maxEndingReuse ?? 3;
+  const hookUse = new Map<string, number>();
+  const endingUse = new Map<string, number>();
+  const bodyUse = new Map<string, number>();
+  const threadUse = new Map<string, number>();
+  const accepted: PlannedStoryVariant[] = [];
+  const signatures = new Set<string>();
+
+  for (let index = 0; index < Math.min(batch.target_count, batch.max_count); index++) {
+    const optionsForIndex: PlannedStoryVariant[] = [];
+    for (const pool of threadPools) {
+      const poolPlans = combinationsForThread(pool, minMs, maxMs);
+      for (const plan of poolPlans) {
+        if ((hookUse.get(plan.hook.candidate_id) ?? 0) >= hookLimit) continue;
+        if ((endingUse.get(plan.ending.candidate_id) ?? 0) >= endingLimit) continue;
+        const ids = [plan.hook.candidate_id, ...plan.body.map((item) => item.candidate_id), plan.ending.candidate_id];
+        const signature = ids.join("|");
+        if (signatures.has(signature)) continue;
+        const reusePenalty = ids.reduce((sum, id) => sum + (bodyUse.get(id) ?? 0), 0) * 1500;
+        const score = Math.abs(plan.totalMs - midpoint) + reusePenalty +
+          (hookUse.get(plan.hook.candidate_id) ?? 0) * 5000 +
+          (endingUse.get(plan.ending.candidate_id) ?? 0) * 5000 +
+          (threadUse.get(pool.id) ?? 0) * 1000;
+        optionsForIndex.push({ ...plan, score });
+      }
+    }
+    optionsForIndex.sort((a, b) => a.score - b.score);
+    const chosen = optionsForIndex[0];
+    if (!chosen) break;
+    accepted.push(chosen);
+    signatures.add([chosen.hook.candidate_id, ...chosen.body.map((item) => item.candidate_id), chosen.ending.candidate_id].join("|"));
+    hookUse.set(chosen.hook.candidate_id, (hookUse.get(chosen.hook.candidate_id) ?? 0) + 1);
+    endingUse.set(chosen.ending.candidate_id, (endingUse.get(chosen.ending.candidate_id) ?? 0) + 1);
+    threadUse.set(chosen.thread.id, (threadUse.get(chosen.thread.id) ?? 0) + 1);
+    for (const item of chosen.body) bodyUse.set(item.candidate_id, (bodyUse.get(item.candidate_id) ?? 0) + 1);
+  }
+
+  if (accepted.length < batch.min_count) {
+    return {
+      ok: false,
+      errorSummary: `当前已人工确认的剧情线仅能组成 ${accepted.length} 条完整方案，低于批次最低数量 ${batch.min_count}；不会随机拼接或伪造开头/主体/结尾`,
+      variantCount: accepted.length,
+      requestedCount: batch.target_count,
+    };
+  }
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (!options.onlyIfEmpty) db.prepare("DELETE FROM variants WHERE batch_id = ?").run(batchId);
+    const compositions: VariantComposition[] = [];
+    for (const [index, plan] of accepted.entries()) {
+      const variantId = randomUUID();
+      const segments = [
+        { item: plan.hook, role: "hook" },
+        ...plan.body.map((item) => ({ item, role: "body" })),
+        { item: plan.ending, role: "ending" },
+      ];
+      db.prepare(`INSERT INTO variants
+        (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status)
+        VALUES (?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')`).run(
+        variantId, batchId, "story-aware", `${plan.thread.title} · ${index + 1}`,
+        plan.hook.reason, segments.map((segment) => segment.item.event_title).join(" → ")
+      );
+      const insertSegment = db.prepare(
+        "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      );
+      segments.forEach((segment, orderIndex) => insertSegment.run(
+        randomUUID(), variantId, segment.item.candidate_id, orderIndex, segment.role,
+        segment.item.start_ms, segment.item.end_ms
+      ));
+      compositions.push({
+        id: variantId,
+        segments: segments.map((segment, orderIndex) => ({
+          candidateId: segment.item.candidate_id, assetId: segment.item.asset_id,
+          startMs: segment.item.start_ms, endMs: segment.item.end_ms, orderIndex,
+        })),
+      });
+    }
+    for (let i = 0; i < compositions.length; i++) {
+      for (let j = i + 1; j < compositions.length; j++) {
+        if (computeVariantSimilarity(compositions[i], compositions[j], batch.dedupe_threshold).duplicate) {
+          throw new Error("整组故事策划出现重复度过高的方案；请补充不同剧情线或高光素材后重试");
+        }
+      }
+    }
+    const validationResults = accepted.map((_, index) => validateVariant(
+      db.prepare("SELECT id FROM variants WHERE batch_id = ? ORDER BY created_at, rowid LIMIT 1 OFFSET ?").get(batchId, index) as { id: string }
+    ));
+    if (validationResults.some((result) => !result.ok)) throw new Error("故事策划未通过成片时长或素材边界校验，已回滚整组方案");
+    db.prepare("UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(accepted.length, accepted.length, `基于已确认剧情线生成 ${accepted.length}/${batch.target_count} 条方案；开头/结尾各自最多复用 ${hookLimit} 次`, batchId);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+
+  return {
+    ok: true,
+    variantCount: accepted.length,
+    requestedCount: batch.target_count,
+    warning: accepted.length < batch.target_count ? `仅生成 ${accepted.length}/${batch.target_count} 条；素材和已确认剧情线不足，未用随机内容补齐` : undefined,
+    hookReuse: Object.fromEntries(hookUse),
+    endingReuse: Object.fromEntries(endingUse),
+  };
+}
