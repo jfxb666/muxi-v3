@@ -26,6 +26,7 @@ function inferAssetKind(path: string): "image" | "video" {
 
 export function PackagingPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const fieldStyle = { background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" };
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   const [outros, setOutros] = useState<OutroRow[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -148,15 +149,15 @@ export function PackagingPage() {
         <Panel>
           <PanelHead title={templateEditing ? "编辑模板" : "添加模板"} meta="支持图片/动态视频；剪映叠加轨道后续接入" />
           <div className="space-y-3 p-4">
-            <label className="block text-xs">模板名称<input className="mui-input mt-1 w-full" value={templateForm.name} onChange={(e) => setTemplateForm((v) => ({ ...v, name: e.target.value }))} placeholder="例如：热播短剧全程包装" /></label>
-            <label className="block text-xs">说明<input className="mui-input mt-1 w-full" value={templateForm.description} onChange={(e) => setTemplateForm((v) => ({ ...v, description: e.target.value }))} placeholder="模板用途或品牌说明" /></label>
+            <label className="block text-xs">模板名称<input className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={templateForm.name} onChange={(e) => setTemplateForm((v) => ({ ...v, name: e.target.value }))} placeholder="例如：热播短剧全程包装" /></label>
+            <label className="block text-xs">说明<input className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={templateForm.description} onChange={(e) => setTemplateForm((v) => ({ ...v, description: e.target.value }))} placeholder="模板用途或品牌说明" /></label>
             <div className="flex gap-2 items-center">
-              <input className="mui-input flex-1 min-w-0" value={templateForm.assetPath} readOnly placeholder="请选择模板图片/视频文件" />
+              <input className="flex-1 min-w-0 px-3 py-2 rounded text-sm" style={fieldStyle} value={templateForm.assetPath} readOnly placeholder="请选择模板图片/视频文件" />
               <button className="mui-btn" onClick={() => void chooseAsset("template")}><Upload size={14} /> 选择素材</button>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <label className="block text-xs">素材类型<select className="mui-input mt-1 w-full" value={templateForm.assetKind} onChange={(e) => setTemplateForm((v) => ({ ...v, assetKind: e.target.value as "image" | "video" }))}><option value="image">图片</option><option value="video">动态视频</option></select></label>
-              <label className="block text-xs">内容标签<input className="mui-input mt-1 w-full" value={templateForm.tags} onChange={(e) => setTemplateForm((v) => ({ ...v, tags: e.target.value }))} placeholder="冲突、情感、热播" /></label>
+              <label className="block text-xs">素材类型<select className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={templateForm.assetKind} onChange={(e) => setTemplateForm((v) => ({ ...v, assetKind: e.target.value as "image" | "video" }))}><option value="image">图片</option><option value="video">动态视频</option></select></label>
+              <label className="block text-xs">内容标签<input className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={templateForm.tags} onChange={(e) => setTemplateForm((v) => ({ ...v, tags: e.target.value }))} placeholder="冲突、情感、热播" /></label>
             </div>
             <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>展示方式：全程展示 · 变量：项目名称自动绑定</div>
             <div className="flex gap-2">
@@ -183,15 +184,15 @@ export function PackagingPage() {
         <Panel>
           <PanelHead title={outroEditing ? "编辑片尾" : "添加片尾"} meta="支持文案/图片/动态素材，批量生产时可轮换分配" />
           <div className="space-y-3 p-4">
-            <label className="block text-xs">片尾名称<input className="mui-input mt-1 w-full" value={outroForm.name} onChange={(e) => setOutroForm((v) => ({ ...v, name: e.target.value }))} placeholder="例如：完整版引导" /></label>
-            <label className="block text-xs">片尾文案<textarea className="mui-input mt-1 w-full" rows={3} value={outroForm.contentText} onChange={(e) => setOutroForm((v) => ({ ...v, contentText: e.target.value }))} placeholder="点击下方链接，观看完整版剧情" /></label>
+            <label className="block text-xs">片尾名称<input className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={outroForm.name} onChange={(e) => setOutroForm((v) => ({ ...v, name: e.target.value }))} placeholder="例如：完整版引导" /></label>
+            <label className="block text-xs">片尾文案<textarea className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} rows={3} value={outroForm.contentText} onChange={(e) => setOutroForm((v) => ({ ...v, contentText: e.target.value }))} placeholder="点击下方链接，观看完整版剧情" /></label>
             <div className="flex gap-2 items-center">
-              <input className="mui-input flex-1 min-w-0" value={outroForm.assetPath} readOnly placeholder="可选：选择片尾图片/视频文件" />
+              <input className="flex-1 min-w-0 px-3 py-2 rounded text-sm" style={fieldStyle} value={outroForm.assetPath} readOnly placeholder="可选：选择片尾图片/视频文件" />
               <button className="mui-btn" onClick={() => void chooseAsset("outro")}><Upload size={14} /> 选择素材</button>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <label className="block text-xs">素材类型<select className="mui-input mt-1 w-full" value={outroForm.assetKind} onChange={(e) => setOutroForm((v) => ({ ...v, assetKind: e.target.value as "text" | "image" | "video" }))}><option value="text">仅文案</option><option value="image">图片</option><option value="video">动态视频</option></select></label>
-              <label className="block text-xs">内容标签<input className="mui-input mt-1 w-full" value={outroForm.tags} onChange={(e) => setOutroForm((v) => ({ ...v, tags: e.target.value }))} placeholder="悬念、情感、追更" /></label>
+              <label className="block text-xs">素材类型<select className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={outroForm.assetKind} onChange={(e) => setOutroForm((v) => ({ ...v, assetKind: e.target.value as "text" | "image" | "video" }))}><option value="text">仅文案</option><option value="image">图片</option><option value="video">动态视频</option></select></label>
+              <label className="block text-xs">内容标签<input className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={outroForm.tags} onChange={(e) => setOutroForm((v) => ({ ...v, tags: e.target.value }))} placeholder="悬念、情感、追更" /></label>
             </div>
             <div className="flex gap-2">
               <button className="mui-btn mui-btn-primary" disabled={busy} onClick={() => void submitOutro()}><Plus size={14} /> {outroEditing ? "保存修改" : "添加片尾"}</button>
