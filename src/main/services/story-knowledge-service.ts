@@ -566,3 +566,26 @@ export function listCandidateStoryLinks(projectId: string, db = getDatabase()) {
     WHERE l.project_id = ?
     ORDER BY e.episode_order, e.source_start_ms, c.start_ms`).all(projectId);
 }
+
+export function updateStoryReviewStatus(input: {
+  projectId: string;
+  itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link";
+  itemId: string;
+  reviewStatus: "needs_review" | "human_confirmed" | "rejected";
+}, db = getDatabase()) {
+  const tables: Record<typeof input.itemType, { table: string; idColumn: string }> = {
+    entity: { table: "story_entities", idColumn: "id" },
+    relation: { table: "story_relations", idColumn: "id" },
+    event: { table: "story_events", idColumn: "id" },
+    event_link: { table: "story_event_links", idColumn: "id" },
+    thread: { table: "story_threads", idColumn: "id" },
+    candidate_link: { table: "candidate_story_links", idColumn: "id" },
+  };
+  const target = tables[input.itemType];
+  const result = db.prepare(
+    `UPDATE ${target.table} SET review_status = ? WHERE ${target.idColumn} = ? AND project_id = ?`
+  ).run(input.reviewStatus, input.itemId, input.projectId);
+  if (result.changes !== 1) throw new Error("待审核记录不存在或不属于当前项目");
+  return { itemId: input.itemId, reviewStatus: input.reviewStatus };
+}
+
