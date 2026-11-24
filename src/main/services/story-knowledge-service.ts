@@ -393,6 +393,10 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
           return left.episode_order - right.episode_order || left.source_start_ms - right.source_start_ms;
         });
       if (!thread.title.trim() || members.length === 0) continue;
+      const existingThread = db.prepare(
+        "SELECT id FROM story_threads WHERE project_id = ? AND thread_type = ? AND title = ? ORDER BY created_at LIMIT 1"
+      ).get(input.projectId, thread.threadType, thread.title.trim()) as { id: string } | undefined;
+      if (existingThread) continue;
       const id = randomUUID();
       db.prepare(`INSERT INTO story_threads
         (id, project_id, thread_type, title, description, confidence, review_status)
