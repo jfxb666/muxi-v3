@@ -39,7 +39,7 @@ export interface CapcutCompileSpec {
   fps: number;
   ratio: string;
   tracks: Array<{
-    type: "video" | "text";
+    type: "video";
     name: string;
     items: Array<{ path?: string; text?: string; start: number; duration: number; sourceStart?: number; type?: "video" }>;
   }>;
@@ -58,9 +58,9 @@ export function buildCapcutTimelineSpec(input: NativeTimelineSpecInput): CapcutC
     throw new Error("剪映画布尺寸或帧率无效");
   }
   if (input.segments.length === 0) throw new Error("没有可构建的剪映时间线片段");
+
   let cursorMs = 0;
   const videoItems: CapcutCompileSpec["tracks"][number]["items"] = [];
-  const textItems: CapcutCompileSpec["tracks"][number]["items"] = [];
   for (const segment of input.segments) {
     if (!path.isAbsolute(segment.sourcePath) || !Number.isSafeInteger(segment.startMs) ||
         !Number.isSafeInteger(segment.endMs) || !Number.isSafeInteger(segment.durationMs) ||
@@ -75,30 +75,20 @@ export function buildCapcutTimelineSpec(input: NativeTimelineSpecInput): CapcutC
       sourceStart: segment.startMs / 1000,
       type: "video",
     });
-    for (const caption of segment.captions ?? []) {
-      const startMs = Math.max(segment.startMs, caption.startMs);
-      const endMs = Math.min(segment.endMs, caption.endMs);
-      const text = caption.text.replace(/[\t\r\n]+/g, " ").trim();
-      if (!text || endMs - startMs < 120) continue;
-      textItems.push({
-        text,
-        start: (cursorMs + startMs - segment.startMs) / 1000,
-        duration: (endMs - startMs) / 1000,
-      });
-    }
+    // ASR/transcript evidence is retained for story analysis, but subtitles are
+    // intentionally not emitted into Jianying drafts in the current product phase.
     cursorMs += segment.durationMs;
   }
-  const tracks: CapcutCompileSpec["tracks"] = [
-    { type: "video", name: `MUXI 主视频轨 · ${input.displayName}`, items: videoItems },
-  ];
-  if (textItems.length > 0) tracks.push({ type: "text", name: "MUXI 中文字幕", items: textItems });
+
   return {
     name: input.displayName,
     width: input.width,
     height: input.height,
     fps: input.fps,
     ratio: "original",
-    tracks,
+    tracks: [
+      { type: "video", name: `MUXI 主视频轨 · ${input.displayName}`, items: videoItems },
+    ],
   };
 }
 
