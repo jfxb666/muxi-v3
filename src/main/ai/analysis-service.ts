@@ -79,7 +79,11 @@ async function loadVisualFrames(
   let realFrameRoot: string;
   try { realFrameRoot = await fs.promises.realpath(frameRoot); }
   catch { return { frames: [], warning: "本地关键帧目录不存在，请先完成场景切分" }; }
-  const candidates = rows.filter((row) => row.frame_path).slice(0, MAX_VISUAL_FRAMES);
+  const availableFrames = rows.filter((row) => row.frame_path);
+  const selectedIndices = availableFrames.length <= MAX_VISUAL_FRAMES
+    ? availableFrames.map((_, index) => index)
+    : Array.from({ length: MAX_VISUAL_FRAMES }, (_, index) => Math.round(index * (availableFrames.length - 1) / (MAX_VISUAL_FRAMES - 1)));
+  const candidates = selectedIndices.map((index) => availableFrames[index]);
   const frames: VisualFrameAttachment[] = [];
   let totalBytes = 0;
   let skipped = 0;
