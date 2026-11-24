@@ -114,6 +114,14 @@ declare global {
         transcripts: (input: { assetId: string }) => Promise<unknown>;
         forCandidate: (input: { candidateId: string }) => Promise<unknown>;
       };
+      storyKnowledge: {
+        list: (input: { projectId: string }) => Promise<unknown>;
+        createEntity: (input: { projectId: string; entityType: "person" | "place" | "organization" | "object" | "unknown"; name: string; canonicalName?: string; aliases?: string[]; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
+        createEvent: (input: { projectId: string; sourceAssetId: string; episodeOrder: number; sourceStartMs: number; sourceEndMs: number; eventOrder: number; eventType?: string; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; participantIds?: Array<{ entityId: string; role?: string }>; evidenceIds?: string[] }) => Promise<unknown>;
+        createRelation: (input: { projectId: string; subjectEntityId: string; objectEntityId: string; relationType: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
+        createEventLink: (input: { projectId: string; fromEventId: string; toEventId: string; linkType: "causes" | "precedes" | "enables" | "reveals" | "contradicts" | "related"; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
+        createThread: (input: { projectId: string; threadType: "conflict" | "emotion" | "suspense"; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; events?: Array<{ eventId: string; role?: string }>; evidenceIds?: string[] }) => Promise<unknown>;
+      };
       batches: {
         create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<unknown>;
         updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => Promise<unknown>;
