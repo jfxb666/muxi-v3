@@ -74,6 +74,21 @@ describe("story knowledge graph", () => {
     expect(links[0]).toMatchObject({ candidate_id: "c1", event_id: event, thread_id: thread, link_role: "hook", evidence_ids: '["ev1"]' });
   });
 
+  it("rejects story thread event orders that reverse the source timeline", () => {
+    const early = createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 1000, sourceEndMs: 3000,
+      eventOrder: 1, title: "先发生的事件",
+    }, db);
+    const late = createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 7000, sourceEndMs: 9000,
+      eventOrder: 2, title: "后发生的事件",
+    }, db);
+    expect(() => createStoryThread({
+      projectId: "p1", threadType: "conflict", title: "倒序剧情线",
+      events: [{ eventId: late }, { eventId: early }],
+    }, db)).toThrow(/遵循原剧集数和原视频时间码/);
+  });
+
   it("rejects causal links that reverse the original story timeline", () => {
     const early = createStoryEvent({
       projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 1000, sourceEndMs: 3000,
