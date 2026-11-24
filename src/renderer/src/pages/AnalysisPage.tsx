@@ -35,6 +35,7 @@ interface PreviewData {
   estimatedCostUsdMin: number | null;
   estimatedCostUsdMax: number | null;
   costNote: string;
+  visualFrameCount?: number;
 }
 
 interface AsrStatus {
@@ -385,6 +386,10 @@ export function AnalysisPage() {
   };
 
   const handleAnalyze = async () => {
+    if (options.visual && (preview?.visualFrameCount ?? 0) <= 0) {
+      setError("视觉分析没有可发送的关键帧。请先执行本地场景切分，再重新生成请求预览。");
+      return;
+    }
     if (!consent) {
       setError("请先确认云端请求预览");
       return;
@@ -411,7 +416,11 @@ export function AnalysisPage() {
     }
     if (options.visual && ids.length > 1) {\n      setError("视觉关键帧分析当前按单个素材逐一确认发送范围；请一次选择一个素材，完成预览和确认后再分析。");
       return;
-    }\n    if (options.analyze && !consent) {
+    }\n    if (options.visual && (preview?.visualFrameCount ?? 0) <= 0) {
+      setError("视觉分析没有可发送的关键帧。请先执行本地场景切分，再重新生成请求预览。");
+      return;
+    }
+    if (options.analyze && !consent) {
       setError("已勾选云端剧情分析。请先点击「请求预览」并确认发送范围，或取消该选项只跑本地预处理。");
       return;
     }
@@ -776,7 +785,7 @@ export function AnalysisPage() {
                 </div>
                 <div className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{preview.costNote}</div>
                 <label className="flex items-center gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
-                  <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+                  <input type="checkbox" checked={consent} disabled={options.visual && (preview.visualFrameCount ?? 0) <= 0} onChange={(event) => setConsent(event.target.checked)} />
                   我确认按上述范围发送数据，仅用于本次剧情与高光分析
                 </label>
               </div>
