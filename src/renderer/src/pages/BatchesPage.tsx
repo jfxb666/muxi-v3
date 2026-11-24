@@ -230,7 +230,9 @@ export function BatchesPage() {
     if (!group) {
       const plannerLabel = variant.planner_type === "story-aware" ? "剧情线策划" : variant.planner_type === "standard" ? "常规策划" : "历史方案";
       const timeLabel = variant.plan_run_created_at ? ` · ${variant.plan_run_created_at}` : "";
-      group = { key, label: `${plannerLabel}${timeLabel}`, items: [] };
+      const roundNumber = groups.filter((item) => item.key !== "legacy").length + 1;
+      const label = key === "legacy" ? "历史方案（未记录轮次）" : `第 ${roundNumber} 轮 · ${plannerLabel}${timeLabel}`;
+      group = { key, label, items: [] };
       groups.push(group);
     }
     group.items.push(variant);
