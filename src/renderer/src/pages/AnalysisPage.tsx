@@ -709,7 +709,7 @@ export function AnalysisPage() {
                     className="mui-input !min-h-[58px]"
                     rows={2}
                     value={userHint}
-                    onChange={(event) => setUserHint(event.target.value)}
+                    onChange={(event) => { setUserHint(event.target.value); setPreview(null); setConsent(false); }}
                     placeholder="描述题材、节奏或需要保留的情绪点"
                   />
                 </Field>
@@ -719,7 +719,7 @@ export function AnalysisPage() {
                     min={1}
                     max={20}
                     value={targetCount}
-                    onChange={(event) => setTargetCount(Number(event.target.value))}
+                    onChange={(event) => { setTargetCount(Number(event.target.value)); setPreview(null); setConsent(false); }}
                     className="w-full"
                   />
                 </Field>
