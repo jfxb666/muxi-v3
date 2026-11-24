@@ -4892,3 +4892,60 @@ body {
     transition: none;
   }
 }
+
+
+/* Production workspace v2 — editorial tools, not generic admin cards. */
+.mui-asset-command{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(0,1.5fr);align-items:center;gap:22px;margin:0 0 17px;padding:17px 20px;border:1px solid rgba(220,185,126,.16);border-radius:14px;background:radial-gradient(500px 160px at 0% 0%,rgba(194,139,65,.12),transparent 70%),linear-gradient(120deg,rgba(40,33,23,.9),rgba(23,20,15,.84));box-shadow:inset 0 1px 0 rgba(255,244,224,.055),0 16px 36px rgba(0,0,0,.15)}
+.mui-asset-command-copy{display:grid;gap:5px;min-width:0}
+.mui-asset-overline,.mui-edit-bay-overline{color:rgba(226,177,104,.72);font-size:8px;font-weight:800;letter-spacing:.17em}
+.mui-asset-command-copy strong{color:#f0e9db;font-size:17px;letter-spacing:-.035em}
+.mui-asset-command-copy>span:last-child{color:rgba(196,185,164,.63);font-size:10px;line-height:1.6}
+.mui-asset-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.mui-asset-metrics>div{display:grid;gap:6px;padding:2px 15px;border-left:1px solid rgba(240,233,219,.09)}
+.mui-asset-metrics span{color:rgba(190,178,155,.62);font-size:9px}
+.mui-asset-metrics strong{color:#f3ecdf;font-size:23px;line-height:1;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.045em}
+.mui-asset-metrics .is-warning strong{color:#e8b96b}
+.mui-assets-page .group{border-radius:13px;box-shadow:0 10px 25px rgba(0,0,0,.14)}
+.mui-assets-page .group:focus-within{outline:1px solid rgba(231,181,103,.6);outline-offset:2px}
+.mui-assets-page .mui-thumb{overflow:hidden;background:#17140f}
+.mui-assets-page .mui-thumb img{filter:saturate(.9) contrast(1.03)}
+.mui-assets-page .mui-asset-card-foot{display:flex;justify-content:space-between;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid rgba(240,233,219,.07);color:rgba(180,169,148,.54);font-size:8px}
+.mui-assets-page .mui-table-wrap{box-shadow:inset 0 1px 0 rgba(255,244,224,.035)}
+.mui-assets-page .mui-table-wrap tbody tr{transition:background 140ms ease}
+.mui-assets-page .mui-table-wrap tbody tr:hover{background:rgba(230,177,92,.055)}
+.mui-edit-bay{display:grid;grid-template-columns:minmax(220px,1fr) minmax(340px,1.2fr);align-items:center;gap:18px;margin:0 0 15px;padding:16px 19px;border:1px solid rgba(225,181,111,.18);border-radius:14px;background:radial-gradient(420px 150px at 0% 0%,rgba(202,145,67,.12),transparent 70%),linear-gradient(115deg,rgba(38,32,23,.94),rgba(20,18,14,.9));box-shadow:inset 0 1px 0 rgba(255,244,224,.055),0 15px 38px rgba(0,0,0,.18)}
+.mui-edit-bay-heading{display:grid;gap:5px;min-width:0}
+.mui-edit-bay-heading strong{overflow:hidden;color:#f2ebdf;font-size:18px;font-weight:680;letter-spacing:-.04em;text-overflow:ellipsis;white-space:nowrap}
+.mui-edit-bay-heading>span:last-child{color:rgba(190,179,157,.65);font-size:10px}
+.mui-edit-bay-readouts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.mui-edit-bay-readouts>div{display:grid;gap:5px;padding:2px 12px;border-left:1px solid rgba(240,233,219,.09)}
+.mui-edit-bay-readouts>div>span{color:rgba(190,179,157,.58);font-size:8px;letter-spacing:.08em}
+.mui-edit-bay-readouts strong{color:#f0e9db;font-size:17px;line-height:1;font-weight:650;font-variant-numeric:tabular-nums}
+.mui-edit-bay-readouts small{color:rgba(190,179,157,.5);font-size:7px;font-weight:700}
+.mui-edit-bay-readouts .is-dirty strong{color:#e8b96b}
+.mui-edit-bay-readouts .is-valid strong{color:#9dbca6}
+.mui-composition-page>.grid{gap:13px}
+.mui-composition-page .mui-panel{border-radius:13px;box-shadow:inset 0 1px 0 rgba(255,244,224,.035),0 12px 30px rgba(0,0,0,.14)}
+.mui-composition-page .mui-timeline-toolbar{display:flex;align-items:center;gap:12px;padding:8px 10px;border:1px solid rgba(240,233,219,.07);border-radius:9px 9px 0 0;background:rgba(9,8,6,.38);color:rgba(195,184,161,.58);font-size:8px;letter-spacing:.04em}
+.mui-composition-page .mui-timeline-toolbar span:first-child{display:flex;align-items:center;gap:7px;color:rgba(224,204,169,.82);font-weight:700}
+.mui-composition-page .mui-timeline-toolbar i{display:inline-block;width:7px;height:7px;border-radius:2px;background:#d59b4c;box-shadow:0 0 10px rgba(213,155,76,.35)}
+.mui-composition-page .mui-timeline-toolbar span:last-child{margin-left:auto;font-variant-numeric:tabular-nums}
+.mui-composition-page .mui-timeline{border-radius:0 0 10px 10px;border-top:0}
+.mui-composition-page .mui-timeline-ruler{display:flex;justify-content:space-between;gap:8px;margin-top:7px;padding:0 3px;color:rgba(172,162,142,.42);font-size:7px;font-weight:700;letter-spacing:.13em;font-variant-numeric:tabular-nums}
+.mui-composition-page .mui-timeline-seg{position:relative;overflow:hidden;border:1px solid rgba(238,190,113,.18)}
+.mui-composition-page .mui-timeline-seg::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(255,239,209,.09),transparent 48%,rgba(0,0,0,.24))}
+.mui-composition-page .mui-timeline-seg.is-active{border-color:rgba(240,181,92,.72)}
+.mui-composition-page .mui-player{background:radial-gradient(ellipse at center,#25221d,#080807 78%)}
+.mui-composition-page .mui-player video{object-fit:contain}
+.mui-composition-page .mui-select{background-color:rgba(20,17,12,.78)}
+.mui-composition-page .mui-eyebrow{color:rgba(218,173,105,.76)}
+.mui-workflow-page .mui-workflow-overview{position:relative;overflow:hidden}
+.mui-workflow-page .mui-workflow-overview::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(#e7b76d,rgba(231,183,109,0))}
+.mui-task-page .mui-task-queue-tools{padding:13px;border:1px solid rgba(240,233,219,.09);background:linear-gradient(140deg,rgba(37,32,24,.82),rgba(20,18,14,.76));box-shadow:inset 0 1px 0 rgba(255,244,224,.04),0 12px 30px rgba(0,0,0,.12)}
+.mui-task-page .mui-task-row{position:relative;border-color:rgba(240,233,219,.08)!important;transition:transform 150ms ease,border-color 150ms ease,background 150ms ease}
+.mui-task-page .mui-task-row:hover{transform:translateY(-1px);border-color:rgba(231,181,103,.28)!important}
+.mui-task-page .mui-task-row[aria-pressed="true"],.mui-task-page .mui-task-row[aria-selected="true"]{border-color:rgba(231,181,103,.52)!important}
+.mui-task-page .mui-task-detail{box-shadow:inset 0 1px 0 rgba(255,244,224,.045),0 18px 40px rgba(0,0,0,.18)}
+@media(max-width:900px){.mui-asset-command,.mui-edit-bay{grid-template-columns:minmax(0,1fr)}.mui-asset-metrics>div:first-child,.mui-edit-bay-readouts>div:first-child{border-left:0;padding-left:0}.mui-edit-bay-readouts>div{padding-inline:8px}}
+@media(max-width:560px){.mui-asset-command{padding:14px;gap:14px}.mui-asset-metrics strong{font-size:18px}.mui-asset-metrics>div{padding-inline:8px}.mui-edit-bay{padding:14px}.mui-edit-bay-readouts strong{font-size:14px}}
+@media(prefers-reduced-motion:reduce){.mui-assets-page .group,.mui-task-page .mui-task-row{transition:none}}
