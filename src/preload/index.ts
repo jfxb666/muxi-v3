@@ -136,6 +136,16 @@ const api = {
     linkCandidate: (input: { projectId: string; candidateId: string; eventId: string; threadId?: string; role: "hook" | "body" | "ending" | "supporting"; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; rationale?: string }) => invoke("muxi:storyKnowledge:linkCandidate", input),
     candidateLinks: (input: { projectId: string }) => invoke("muxi:storyKnowledge:candidateLinks", input),
   },
+  templates: {
+    list: (input?: { projectId?: string }) => invoke("muxi:templates:list", input ?? {}),
+    create: (input: { projectId?: string | null; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown> }) => invoke("muxi:templates:create", input),
+    update: (input: { templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown>; enabled?: boolean }) => invoke("muxi:templates:update", input),
+  },
+  outros: {
+    list: (input?: { projectId?: string }) => invoke("muxi:outros:list", input ?? {}),
+    create: (input: { projectId?: string | null; name: string; contentText?: string; assetPath?: string | null; assetKind?: "text" | "image" | "video"; contentTags?: string[] }) => invoke("muxi:outros:create", input),
+    update: (input: { outroId: string; name: string; contentText?: string; assetPath?: string | null; assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean }) => invoke("muxi:outros:update", input),
+  },
   batches: {
     create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => invoke("muxi:batches:create", input),
     updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => invoke("muxi:batches:updateBudget", input),
@@ -143,6 +153,9 @@ const api = {
     estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => invoke("muxi:batches:estimate", input),
     generatePlan: (input: { batchId: string }) => invoke("muxi:batches:generatePlan", input),
     generateStoryPlan: (input: { batchId: string }) => invoke("muxi:batches:generateStoryPlan", input),
+    assignTemplates: (input: { batchId: string; templateIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => invoke("muxi:batches:assignTemplates", input),
+    assignOutros: (input: { batchId: string; outroIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => invoke("muxi:batches:assignOutros", input),
+    packagingAssignments: (input: { batchId: string }) => invoke("muxi:batches:packagingAssignments", input),
     variants: (input: { batchId: string }) => invoke("muxi:batches:variants", input),
     segments: (input: { variantId: string }) => invoke("muxi:batches:segments", input),
     validate: (input: { variantId: string }) => invoke("muxi:batches:validate", input),
