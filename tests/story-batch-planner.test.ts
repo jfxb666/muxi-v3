@@ -9,7 +9,7 @@ beforeEach(() => {
   runMigrations(db);
   db.prepare("INSERT INTO projects (id, name, root_path) VALUES ('p1', '故事规划', 'C:\\tmp')").run();
   db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms) VALUES ('a1', 'p1', 'C:\\tmp\\ep01.mp4', 60000)").run();
-  db.prepare("INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, dedupe_threshold) VALUES ('b1', 'p1', '测试批次', 2, 2, 2, 20, 60, 30, 0.82)").run();
+  db.prepare("INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, dedupe_threshold) VALUES ('b1', 'p1', '测试批次', 2, 2, 2, 9, 10, 0, 0.82)").run();
 });
 afterEach(() => db.close());
 
