@@ -22,6 +22,7 @@ const OLD_VARIANT_ID = "a1000000-4444-4444-8444-444444444444";
 const OLD_SEGMENT_ID = "a1000000-5555-4555-8555-555555555555";
 const CANDIDATE_ID = "a1000000-6666-4666-8666-666666666666";
 const OLD_CANDIDATE_ID = "a1000000-7777-4777-8777-777777777777";
+const OLD_ASSET_ID = "a1000000-8888-4888-8888-888888888888";
 
 let db: DatabaseSync;
 
@@ -43,13 +44,14 @@ beforeEach(() => {
   db.prepare(
     "INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec) VALUES (?, ?, 'C05 批次', 1, 30, 60)"
   ).run(BATCH_ID, PROJECT_ID);
-  // 旧方案使用另一段独立素材区间，验证新策划可以追加不同内容而不误判重复。
-  db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, review_status, evidence_status) VALUES (?, ?, ?, 35000, 60000, 'approved', 'verified')").run(OLD_CANDIDATE_ID, ASSET_ID, PROJECT_ID);
+  // 旧方案来自另一素材，且已退出候选池；新轮次只基于当前可用候选生成。
+  db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms, width, height, fps, has_audio, availability_status) VALUES (?, ?, ?, 60000, 640, 360, 25, 1, 'available')").run(OLD_ASSET_ID, PROJECT_ID, "C:\\tmp\\c05\\old.mp4");
+  db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, review_status, evidence_status) VALUES (?, ?, ?, 0, 25000, 'rejected', 'verified')").run(OLD_CANDIDATE_ID, OLD_ASSET_ID, PROJECT_ID);
   db.prepare(
     "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, 'auto', '旧方案', '', '', 'ready', 'valid')"
   ).run(OLD_VARIANT_ID, BATCH_ID);
   db.prepare(
-    "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, 0, 'body', 35000, 60000)"
+    "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, 0, 'body', 0, 25000)"
   ).run(OLD_SEGMENT_ID, OLD_VARIANT_ID, OLD_CANDIDATE_ID);
 });
 
@@ -92,7 +94,7 @@ describe("C-05 batch plan generation transaction", () => {
     const oldVariant = db.prepare("SELECT id, plan_status FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { id: string; plan_status: string };
     expect(oldVariant).toEqual({ id: OLD_VARIANT_ID, plan_status: "valid" });
     const oldSegment = db.prepare("SELECT candidate_id, start_ms, end_ms FROM variant_segments WHERE id = ?").get(OLD_SEGMENT_ID) as { candidate_id: string; start_ms: number; end_ms: number };
-    expect(oldSegment).toEqual({ candidate_id: OLD_CANDIDATE_ID, start_ms: 35000, end_ms: 60000 });
+    expect(oldSegment).toEqual({ candidate_id: OLD_CANDIDATE_ID, start_ms: 0, end_ms: 25000 });
     const newVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
     expect(newVariants.c).toBeGreaterThanOrEqual(2);
     const listed = listVariants(BATCH_ID);
