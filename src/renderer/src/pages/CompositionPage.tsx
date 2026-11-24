@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, ArrowDown, ArrowUp, Check, ChevronRight, Clock, Film,
   FolderOpen, GripVertical, History, Layers, Loader2, Play, Plus, RefreshCw,
@@ -10,6 +10,7 @@ import {
   PanelHead, ProgressBar, Segmented, StatCard, timecode, fileNameOf, cx,
 } from "../components/ui";
 
+import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
 interface Batch {
   id: string;
   name: string;
@@ -171,6 +172,8 @@ function SegPlayer({
 export function CompositionPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const handoffCandidateId = searchParams.get("candidateId") || "";
   const [batches, setBatches] = useState<Batch[]>([]);
   const [batchId, setBatchId] = useState("");
   const [variants, setVariants] = useState<Variant[]>([]);
@@ -191,13 +194,20 @@ export function CompositionPage() {
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [poolQuery, setPoolQuery] = useState("");
+  const batchLoadRef = useRef(0);
+  const poolLoadRef = useRef(0);
+  const jobsLoadRef = useRef(0);
+  const variantsLoadRef = useRef(0);
+  const detailLoadRef = useRef(0);
 
   const currentBatch = batches.find((batch) => batch.id === batchId);
   const currentVariant = variants.find((variant) => variant.id === variantId);
 
   const loadBatches = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++batchLoadRef.current;
     const result = (await window.muxi.batches.list({ projectId })) as IpcResult;
+    if (requestId !== batchLoadRef.current) return;
     if (!result.ok) { setError(result.error || "加载批次失败"); return; }
     const list = (result.data as Batch[]) || [];
     setBatches(list);
@@ -206,10 +216,12 @@ export function CompositionPage() {
 
   const loadPool = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++poolLoadRef.current;
     const [candidateResult, assetResult] = await Promise.all([
       window.muxi.candidates.list({ projectId }) as Promise<IpcResult>,
       window.muxi.assets.list({ projectId }) as Promise<IpcResult>,
     ]);
+    if (requestId !== poolLoadRef.current) return;
     if (candidateResult.ok) {
       const list = ((candidateResult.data as Candidate[]) || []).filter(
         (candidate) => candidate.evidence_status !== "inferred" && candidate.review_status === "approved"
@@ -230,15 +242,40 @@ export function CompositionPage() {
 
   const loadJobs = useCallback(async () => {
     if (!projectId) return;
+    const requestId = ++jobsLoadRef.current;
     const [jobsResult, approvalsResult] = await Promise.all([
       window.muxi.render.list({ projectId }) as Promise<IpcResult>,
       window.muxi.approvals.list({ projectId }) as Promise<IpcResult>,
     ]);
+    if (requestId !== jobsLoadRef.current) return;
     if (jobsResult.ok) setJobs(((jobsResult.data as RenderJob[]) || []).filter((job) => job.variant_id));
     if (approvalsResult.ok) setApprovals((approvalsResult.data as Approval[]) || []);
   }, [projectId]);
 
-  useEffect(() => { void loadBatches(); void loadPool(); void loadJobs(); }, [loadBatches, loadPool, loadJobs]);
+  useEffect(() => {
+    setBatches([]);
+    setBatchId("");
+    setVariants([]);
+    setVariantId("");
+    setPool([]);
+    setAssets({});
+    setSegments([]);
+    setSavedSegments([]);
+    setValidation(null);
+    setVersions([]);
+    setJobs([]);
+    setApprovals([]);
+    void loadBatches();
+    void loadPool();
+    void loadJobs();
+    return () => {
+      batchLoadRef.current += 1;
+      poolLoadRef.current += 1;
+      jobsLoadRef.current += 1;
+      variantsLoadRef.current += 1;
+      detailLoadRef.current += 1;
+    };
+  }, [loadBatches, loadPool, loadJobs]);
 
   useEffect(() => {
     if (!jobs.some((job) => ["queued", "running", "rendering", "qa_checking"].includes(job.status))) return;
@@ -247,17 +284,24 @@ export function CompositionPage() {
   }, [jobs, loadJobs]);
 
   const loadVariants = useCallback(async (id: string) => {
-    if (!id) { setVariants([]); return; }
+    const requestId = ++variantsLoadRef.current;
+    if (!id) {
+      setVariants([]);
+      setVariantId("");
+      return;
+    }
     const result = (await window.muxi.batches.variants({ batchId: id })) as IpcResult;
+    if (requestId !== variantsLoadRef.current) return;
     if (!result.ok) { setError(result.error || "加载方案失败"); return; }
     const list = (result.data as Variant[]) || [];
     setVariants(list);
     setVariantId((current) => list.some((variant) => variant.id === current) ? current : (list[0]?.id || ""));
   }, []);
 
-  useEffect(() => { if (batchId) void loadVariants(batchId); }, [batchId, loadVariants]);
+  useEffect(() => { void loadVariants(batchId); }, [batchId, loadVariants]);
 
   const loadVariantDetail = useCallback(async (id: string) => {
+    const requestId = ++detailLoadRef.current;
     if (!id) {
       setSegments([]);
       setSavedSegments([]);
@@ -271,6 +315,7 @@ export function CompositionPage() {
       window.muxi.batches.validate({ variantId: id }) as Promise<IpcResult>,
       window.muxi.batches.versions({ variantId: id }) as Promise<IpcResult>,
     ]);
+    if (requestId !== detailLoadRef.current) return;
     if (segmentsResult.ok) {
       const rows = (segmentsResult.data as SegmentRow[]) || [];
       const editable = rows.map((row) => ({
@@ -287,13 +332,15 @@ export function CompositionPage() {
     if (versionsResult.ok) setVersions((versionsResult.data as VersionRow[]) || []);
   }, []);
 
-  useEffect(() => { if (variantId) void loadVariantDetail(variantId); }, [variantId, loadVariantDetail]);
+  useEffect(() => { void loadVariantDetail(variantId); }, [variantId, loadVariantDetail]);
 
   const poolMap = useMemo(() => new Map(pool.map((candidate) => [candidate.id, candidate])), [pool]);
+  const handoffCandidate = handoffCandidateId ? poolMap.get(handoffCandidateId) || null : null;
   const filteredPool = useMemo(() => pool.filter((candidate) => {
+    if (candidate.id === handoffCandidateId) return true;
     if (!poolQuery.trim()) return true;
     return candidate.reason.toLowerCase().includes(poolQuery.trim().toLowerCase());
-  }), [pool, poolQuery]);
+  }), [pool, poolQuery, handoffCandidateId]);
 
   const dirty = JSON.stringify(segments) !== JSON.stringify(savedSegments);
   const currentSegment = segments[selectedIndex] || null;
@@ -448,13 +495,16 @@ export function CompositionPage() {
       setError("方案尚未通过校验，不能进入导出。");
       return;
     }
-    navigate(`/project/${projectId}/export`);
+    const completedJob = jobs.find((job) => job.variant_id === variantId && job.status === "completed");
+    const handoff = completedJob ? `?renderJobId=${encodeURIComponent(completedJob.id)}` : "";
+    navigate(`/project/${projectId}/export${handoff}`);
   };
 
   const approvalMap = new Map(approvals.map((approval) => [approval.render_job_id, approval]));
 
   return (
-    <div className="mui-page mui-page-tight">
+    <WorkflowStageFrame stageKey="render">
+    <div className="mui-page mui-page-tight mui-composition-page">
       <PageHeader
         helpArticleId="composition-validation"
         eyebrow="方案工作台"
@@ -480,6 +530,20 @@ export function CompositionPage() {
           </>
         )}
       />
+
+      <section className="mui-edit-bay" aria-label="剪辑会话状态">
+        <div className="mui-edit-bay-heading">
+          <span className="mui-edit-bay-overline">MUXI / EDIT SUITE / SEQUENCE</span>
+          <strong>{currentVariant?.title || "未选择剪辑方案"}</strong>
+          <span>{currentBatch?.name || "选择一个批次"} · {currentVariant ? `${currentVariant.segment_count} 个已编排片段` : "等待方案载入"}</span>
+        </div>
+        <div className="mui-edit-bay-readouts">
+          <div><span>片段</span><strong>{segments.length.toString().padStart(2, "0")}</strong></div>
+          <div><span>序列时长</span><strong>{(totalDuration / 1000).toFixed(1)}<small> SEC</small></strong></div>
+          <div><span>版本</span><strong>{versions.length.toString().padStart(2, "0")}</strong></div>
+          <div className={dirty ? "is-dirty" : validation?.ok ? "is-valid" : ""}><span>状态</span><strong>{dirty ? "未保存" : validation?.ok ? "已校验" : "编辑中"}</strong></div>
+        </div>
+      </section>
 
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="composition-validation">{error}</ErrorBanner>}
       {message && <NoticeBanner>{message}</NoticeBanner>}
@@ -516,6 +580,18 @@ export function CompositionPage() {
       <div className="grid grid-cols-1 xl:grid-cols-[252px_minmax(0,1fr)_300px] gap-3 items-start">
         <Panel className="xl:sticky xl:top-3">
           <PanelHead title="可用片段池" icon={Sparkles} meta={`${filteredPool.length}`} />
+          {handoffCandidate && (
+            <div className="mx-2 mt-2 rounded-lg border border-sky-400/40 bg-sky-400/10 px-2.5 py-2 text-[10px] text-sky-100">
+              <div className="font-semibold">来自高光审核的已批准候选</div>
+              <div className="mt-1 text-sky-100/75">{timecode(handoffCandidate.start_ms)} → {timecode(handoffCandidate.end_ms)} · {handoffCandidate.reason || evidenceLabel[handoffCandidate.evidence_status]}</div>
+              <div className="mt-1 text-sky-100/70">候选已定位，但不会自动加入时间线；请核对后手动加入。</div>
+            </div>
+          )}
+          {handoffCandidateId && !handoffCandidate && (
+            <div className="mx-2 mt-2 rounded-lg border border-amber-400/30 bg-amber-400/5 px-2.5 py-2 text-[10px] text-amber-200">
+              传入的候选不在当前项目的已批准片段池中，可能已被撤回或不具备证据；请在审核页重新确认。
+            </div>
+          )}
           <div className="p-2.5">
             <input className="mui-input !py-1.5 !text-[11px]" placeholder="搜索片段理由" value={poolQuery} onChange={(event) => setPoolQuery(event.target.value)} />
           </div>
@@ -526,7 +602,7 @@ export function CompositionPage() {
               const asset = assets[candidate.asset_id];
               return (
                 <div key={candidate.id} className="rounded-lg p-1.5"
-                  style={{ background: "rgba(8,8,25,0.4)", border: "1px solid rgba(55,49,95,0.5)" }}>
+                  style={{ background: candidate.id === handoffCandidateId ? "rgba(232,178,92,0.14)" : "rgba(20,17,12,0.4)", border: candidate.id === handoffCandidateId ? "1px solid rgba(240,166,60,0.65)" : "1px solid rgba(72,78,92,0.5)" }}>
                   <div className="flex gap-2">
                     <span className="w-[58px] h-[34px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
                       {asset?.thumbnail_path
@@ -554,7 +630,7 @@ export function CompositionPage() {
               );
             })}
           </div>
-          <div className="border-t px-3 py-2.5" style={{ borderColor: "rgba(55,49,95,0.55)" }}>
+          <div className="border-t px-3 py-2.5" style={{ borderColor: "rgba(72,78,92,0.55)" }}>
             <div className="flex items-center justify-between text-[9.5px] mb-1" style={{ color: "var(--color-text-dim)" }}>
               <span>方案时长</span><span>{(totalDuration / 1000).toFixed(1)}s</span>
             </div>
@@ -592,6 +668,11 @@ export function CompositionPage() {
                 <EmptyState icon={Play} title="时间线还是空的" hint="从左侧片段池加入片段，或选择一个已有方案。" />
               )}
 
+              <div className="mui-timeline-toolbar">
+                <span><i /> V1 · 主视频轨</span>
+                <span>{segments.length} 个剪辑块</span>
+                <span>{timecode(totalDuration)}</span>
+              </div>
               <div className="mui-timeline mt-2.5">
                 {segments.length === 0 ? (
                   <div className="w-full flex items-center justify-center text-[10px]" style={{ color: "var(--color-text-dim)" }}>
@@ -625,6 +706,9 @@ export function CompositionPage() {
                     </button>
                   );
                 })}
+              </div>
+              <div className="mui-timeline-ruler" aria-hidden="true">
+                <span>00:00</span><span>SEQUENCE</span><span>{timecode(totalDuration)}</span>
               </div>
               <div className="flex items-center justify-between mt-1.5 text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
                 <span>{segments.length} 段 · 总时长 {(totalDuration / 1000).toFixed(1)}s</span>
@@ -683,12 +767,12 @@ export function CompositionPage() {
             ) : (
               <div className="p-3 space-y-2.5">
                 <div className="relative aspect-video rounded-lg overflow-hidden"
-                  style={{ background: "var(--color-surface-raised)", border: "1px solid rgba(55,49,95,0.6)" }}>
+                  style={{ background: "var(--color-surface-raised)", border: "1px solid rgba(72,78,92,0.6)" }}>
                   {currentAsset?.thumbnail_path
                     ? <img src={`muxi-media://thumbnail/${currentAsset.id}`} alt="" className="w-full h-full object-cover" />
                     : <Film size={20} className="absolute inset-0 m-auto" style={{ color: "var(--color-text-dim)" }} />}
                   <div className="absolute inset-x-0 bottom-0 p-2 text-[9.5px] truncate"
-                    style={{ background: "linear-gradient(0deg,rgba(5,5,16,0.9),transparent)" }}>
+                    style={{ background: "linear-gradient(0deg,rgba(14,12,9,0.9),transparent)" }}>
                     {fileNameOf(currentAsset?.source_path)}
                   </div>
                 </div>
@@ -732,7 +816,7 @@ export function CompositionPage() {
                 </div>
                 {currentCandidate?.reason && (
                   <div className="text-[10px] leading-relaxed rounded-lg px-2.5 py-2"
-                    style={{ background: "rgba(8,8,25,0.44)", border: "1px solid rgba(55,49,95,0.55)", color: "var(--color-text-muted)" }}>
+                    style={{ background: "rgba(20,17,12,0.44)", border: "1px solid rgba(72,78,92,0.55)", color: "var(--color-text-muted)" }}>
                     {currentCandidate.reason}
                   </div>
                 )}
@@ -759,7 +843,7 @@ export function CompositionPage() {
                 <div className="text-[10px] py-1" style={{ color: "var(--color-text-dim)" }}>还没有保存版本。</div>
               ) : versions.map((version) => (
                 <div key={version.id} className="flex items-center justify-between text-[9.5px] px-2 py-1.5 rounded-md"
-                  style={{ background: "rgba(8,8,25,0.4)" }}>
+                  style={{ background: "rgba(20,17,12,0.4)" }}>
                   <span className="truncate">v{version.version} · {version.label} · {formatDateTime(version.created_at)}</span>
                   <button className="text-[9px] ml-2 flex-shrink-0" style={{ color: "var(--color-primary-soft)" }} onClick={() => requestRestore(version.id)}>
                     恢复
@@ -787,7 +871,7 @@ export function CompositionPage() {
               const canApprove = job.status === "completed" && !approval;
               return (
                 <div key={job.id} className="rounded-lg px-3 py-2"
-                  style={{ background: "rgba(8,8,25,0.42)", border: "1px solid rgba(55,49,95,0.55)" }}>
+                  style={{ background: "rgba(20,17,12,0.42)", border: "1px solid rgba(72,78,92,0.55)" }}>
                   <div className="flex items-center gap-2">
                     <div className="text-[10.5px] font-medium truncate flex-1">{fileNameOf(job.output_path)}</div>
                     <Chip tone={job.status === "completed" ? "mint" : job.status === "failed" ? "danger" : "primary"}>{job.status}</Chip>
@@ -832,5 +916,6 @@ export function CompositionPage() {
         />
       )}
     </div>
+    </WorkflowStageFrame>
   );
 }

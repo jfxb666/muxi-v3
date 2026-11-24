@@ -15,10 +15,19 @@ import { assertDiskSpace, estimateRenderBytes } from "../media/disk";
 import { assertBatchBudgetAllowsStart } from "./budget-service";
 import { invalidateApprovals } from "./approval-service";
 import { quarantineRenderArtifacts } from "../media/render-artifacts";
+import { inImmediateTransaction } from "../database/transaction";
+import {
+  findIdempotentRenderJob,
+  linkRenderJobInTransaction,
+  resolveWorkflowRenderContext,
+  type WorkflowRenderContext,
+} from "./workflow-render-link";
 
 export interface StartRenderInput {
   clipId: string;
   outputDir?: string;
+  /** 可选工作流来源：写入持久化 stage↔render job 关联（严格校验同项目）。 */
+  workflow?: WorkflowRenderContext;
 }
 
 export interface RenderJobRow {
@@ -182,8 +191,19 @@ export function startVariantRender(input: {
   batchId: string;
   variantId: string;
   outputDir?: string;
+  /** 可选工作流来源：写入持久化 stage↔render job 关联（严格校验同项目）。 */
+  workflow?: WorkflowRenderContext;
 }): RenderJobRow {
   const db = getDatabase();
+
+  // 幂等提交：同 run+stage+idempotencyKey 已有关联任务时直接返回，不重复创建。
+  if (input.workflow) {
+    const existing = findIdempotentRenderJob(input.projectId, input.workflow);
+    if (existing) return existing;
+    // 先校验工作流上下文（run/stage 存在且同项目），失败时不得创建任何任务。
+    resolveWorkflowRenderContext(input.projectId, input.workflow);
+  }
+
   const variant = db.prepare("SELECT * FROM variants WHERE id = ?").get(input.variantId) as
     | { id: string; batch_id: string; title: string }
     | undefined;
@@ -233,24 +253,45 @@ export function startVariantRender(input: {
     counter++;
   }
 
-  let clipId = `clip_${segments[0].candidateId}`;
-  const existingClip = db.prepare("SELECT id FROM clips WHERE id = ?").get(clipId);
-  if (!existingClip) {
-    db.prepare(
-      "INSERT INTO clips (id, asset_id, project_id, name, start_ms, end_ms, status) VALUES (?, ?, ?, ?, ?, ?, 'derived')"
-    ).run(clipId, segments[0].assetId, input.projectId, `variant_${input.variantId.slice(0, 8)}`, segments[0].startMs, segments[0].endMs);
-  }
-
   const jobId = newTaskId();
   const presetJson = JSON.stringify(preset);
-  db.prepare(
-    `INSERT INTO render_jobs (id, clip_id, project_id, output_path, preset, status, progress_stage, variant_id, batch_id)
-     VALUES (?, ?, ?, ?, ?, 'queued', 'queued', ?, ?)`
-  ).run(jobId, clipId, input.projectId, outputPath, presetJson, input.variantId, input.batchId);
-  appendTaskEvent({ taskId: jobId, eventType: "queued", stage: "queued", message: `批量渲染任务已排队（${segments.length} 段）` });
+  const workflowContext = input.workflow
+    ? resolveWorkflowRenderContext(input.projectId, input.workflow)
+    : null;
 
-  enqueueRender(buildQueueItem(jobId, clipId, outputPath, segments, preset));
+  // render job、clip 派生、workflow 关联与首个事件在同一事务中落库，
+  // 任一失败整体回滚，避免出现"有关联无任务"或"有任务无关联"的半状态。
+  inImmediateTransaction(db, () => {
+    let clipId = `clip_${segments[0].candidateId}`;
+    const existingClip = db.prepare("SELECT id FROM clips WHERE id = ?").get(clipId);
+    if (!existingClip) {
+      db.prepare(
+        "INSERT INTO clips (id, asset_id, project_id, name, start_ms, end_ms, status) VALUES (?, ?, ?, ?, ?, ?, 'derived')"
+      ).run(clipId, segments[0].assetId, input.projectId, `variant_${input.variantId.slice(0, 8)}`, segments[0].startMs, segments[0].endMs);
+    }
+
+    db.prepare(
+      `INSERT INTO render_jobs (id, clip_id, project_id, output_path, preset, status, progress_stage, variant_id, batch_id)
+       VALUES (?, ?, ?, ?, ?, 'queued', 'queued', ?, ?)`
+    ).run(jobId, clipId, input.projectId, outputPath, presetJson, input.variantId, input.batchId);
+
+    if (workflowContext) {
+      linkRenderJobInTransaction(db, {
+        projectId: input.projectId,
+        context: { ...workflowContext, idempotencyKey: input.workflow?.idempotencyKey },
+        renderJobId: jobId,
+      });
+    }
+
+    appendTaskEvent({ taskId: jobId, eventType: "queued", stage: "queued", message: `批量渲染任务已排队（${segments.length} 段）` });
+  });
+
+  enqueueRender(buildQueueItem(jobId, clipIdForSegments(segments), outputPath, segments, preset));
   return getRenderJobById(jobId)!;
+}
+
+function clipIdForSegments(segments: ResolvedSegment[]): string {
+  return `clip_${segments[0].candidateId}`;
 }
 
 function enqueueRender(item: QueueItem): void {
@@ -370,8 +411,21 @@ async function executeVariantRender(item: QueueItem, signal: AbortSignal): Promi
 
 export function startRender(input: StartRenderInput): RenderJobRow {
   const db = getDatabase();
+
+  // 幂等提交：同 run+stage+idempotencyKey 已有关联任务时直接返回，不重复创建。
+  if (input.workflow) {
+    const existing = findIdempotentRenderJob(clipProjectId(input.clipId), input.workflow);
+    if (existing) return existing;
+  }
+
   const clip = getClipById(input.clipId);
   if (!clip) throw new Error(`片段不存在: ${input.clipId}`);
+
+  if (input.workflow) {
+    // 先校验工作流上下文（run/stage 存在且同项目），失败时不得创建任何任务。
+    resolveWorkflowRenderContext(clip.project_id, input.workflow);
+  }
+
   if (clip.status === "rendering") throw new Error("该片段正在渲染中");
 
   const asset = getAssetById(clip.asset_id);
@@ -408,13 +462,26 @@ export function startRender(input: StartRenderInput): RenderJobRow {
 
   const jobId = newTaskId();
   const ffmpegCmd = `ffmpeg -ss ${(clip.start_ms / 1000).toFixed(3)} -i "${asset.source_path}" -t ${((clip.end_ms - clip.start_ms) / 1000).toFixed(3)} ...`;
-  db.prepare(
-    `INSERT INTO render_jobs (id, clip_id, project_id, output_path, preset, status, progress_stage, ffmpeg_command)
-     VALUES (?, ?, ?, ?, '{}', 'queued', 'queued', ?)`
-  ).run(jobId, clip.id, clip.project_id, outputPath, ffmpegCmd);
+  const workflowContext = input.workflow ? resolveWorkflowRenderContext(clip.project_id, input.workflow) : null;
 
-  db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ?").run(clip.id);
-  appendTaskEvent({ taskId: jobId, eventType: "queued", stage: "queued", message: "渲染任务已排队" });
+  // render job、clip 状态、workflow 关联与首个事件在同一事务中落库。
+  inImmediateTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO render_jobs (id, clip_id, project_id, output_path, preset, status, progress_stage, ffmpeg_command)
+       VALUES (?, ?, ?, ?, '{}', 'queued', 'queued', ?)`
+    ).run(jobId, clip.id, clip.project_id, outputPath, ffmpegCmd);
+
+    if (workflowContext) {
+      linkRenderJobInTransaction(db, {
+        projectId: clip.project_id,
+        context: { ...workflowContext, idempotencyKey: input.workflow?.idempotencyKey },
+        renderJobId: jobId,
+      });
+    }
+
+    db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ?").run(clip.id);
+    appendTaskEvent({ taskId: jobId, eventType: "queued", stage: "queued", message: "渲染任务已排队" });
+  });
 
   const controller = new AbortController();
   activeRenders.set(jobId, controller);
@@ -424,6 +491,16 @@ export function startRender(input: StartRenderInput): RenderJobRow {
   });
 
   return getRenderJobById(jobId)!;
+}
+
+/** 读取 clip 所属项目（用于幂等预检，clip 不存在时返回占位符让后续校验报错）。 */
+function clipProjectId(clipId: string): string {
+  try {
+    const clip = getClipById(clipId);
+    return clip?.project_id ?? "";
+  } catch {
+    return "";
+  }
 }
 
 async function executeRender(

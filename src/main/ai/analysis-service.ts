@@ -15,6 +15,9 @@ export interface AnalysisRequest {
   provider: ProviderConfig;
   userHint?: string;
   targetCount: number;
+  workflowRunId?: string;
+  workflowSourceFingerprint?: string;
+  workflowConfigHash?: string;
 }
 
 export interface AnalysisResult {
@@ -34,6 +37,7 @@ export interface AnalysisResult {
   outputTokens?: number;
   usageEstimated?: boolean;
   estimatedCostUsd?: number;
+  analysisRunId?: string;
 }
 
 const PROMPT_VERSION = "analysis-v2-scene-evidence";
@@ -137,11 +141,54 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
     text: row.text,
   }));
 
+  if (request.workflowRunId) {
+    if (!request.workflowSourceFingerprint || !/^[a-f0-9]{64}$/.test(request.workflowSourceFingerprint) ||
+        !request.workflowConfigHash || !/^[a-f0-9]{64}$/.test(request.workflowConfigHash)) {
+      return { ok: false, errorSummary: "工作流分析缺少有效的素材来源或配置指纹" };
+    }
+    const workflow = db.prepare("SELECT project_id FROM workflow_runs WHERE id=?").get(request.workflowRunId) as { project_id: string } | undefined;
+    if (!workflow || workflow.project_id !== request.projectId) {
+      return { ok: false, errorSummary: "工作流分析记录与当前项目不匹配" };
+    }
+    const cached = db.prepare(
+      `SELECT id,summary,input_tokens,output_tokens,estimated_cost_usd
+         FROM analysis_runs
+        WHERE workflow_run_id=? AND project_id=? AND asset_id=?
+          AND workflow_source_fingerprint=? AND workflow_config_hash=?
+          AND provider_id=? AND model=? AND prompt_version=? AND status='completed'
+        ORDER BY created_at DESC LIMIT 1`
+    ).get(request.workflowRunId,request.projectId,request.assetId,request.workflowSourceFingerprint,request.workflowConfigHash,request.provider.id,request.provider.defaultModel,PROMPT_VERSION) as
+      {id:string;summary:string|null;input_tokens:number|null;output_tokens:number|null;estimated_cost_usd:number|null}|undefined;
+    if (cached) {
+      const candidates = db.prepare("SELECT evidence_status FROM candidates WHERE analysis_run_id=? ORDER BY created_at ASC").all(cached.id) as Array<{evidence_status:string}>;
+      if (candidates.length > 0) {
+        return {
+          ok: true,
+          analysisRunId: cached.id,
+          summary: cached.summary || "",
+          candidatesCreated: candidates.length,
+          evidencedCount: candidates.filter((candidate) => candidate.evidence_status === "verified").length,
+          inferredCount: candidates.filter((candidate) => candidate.evidence_status !== "verified").length,
+          sceneCount: scenes.length,
+          transcriptCount: transcripts.length,
+          warning: sceneWarning,
+          inputTokens: cached.input_tokens ?? undefined,
+          outputTokens: cached.output_tokens ?? undefined,
+          estimatedCostUsd: cached.estimated_cost_usd ?? undefined,
+        };
+      }
+    }
+  }
+
   const analysisRunId = randomUUID();
   db.prepare(
-    `INSERT INTO analysis_runs (id, project_id, asset_id, provider_id, model, prompt_version, status)
-     VALUES (?, ?, ?, ?, ?, ?, 'running')`
-  ).run(analysisRunId, request.projectId, request.assetId, request.provider.id, request.provider.defaultModel, PROMPT_VERSION);
+    `INSERT INTO analysis_runs
+       (id, project_id, asset_id, provider_id, model, prompt_version, status, workflow_run_id, workflow_source_fingerprint, workflow_config_hash)
+     VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)`
+  ).run(
+    analysisRunId,request.projectId,request.assetId,request.provider.id,request.provider.defaultModel,PROMPT_VERSION,
+    request.workflowRunId ?? null,request.workflowSourceFingerprint ?? null,request.workflowConfigHash ?? null
+  );
 
   let transactionOpen = false;
   try {
@@ -266,6 +313,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
 
     return {
       ok: true,
+      analysisRunId,
       summary: validated.data.summary,
       candidatesCreated: created,
       evidencedCount: evidenced,

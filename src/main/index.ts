@@ -7,6 +7,13 @@ import { registerMediaProtocol } from "./media/media-protocol";
 import { recoverInterruptedJobs } from "./services/recovery-service";
 import { recoverInterruptedScans } from "./services/scan-service";
 import { recoverInterruptedAnalysisRuns } from "./ai/analysis-service";
+import { recoverInterruptedWorkflowRuns } from "./workflows/workflow-service";
+import { registerShortDramaWorkflowExecutors } from "./workflows/short-drama-batch/executors";
+import { dispatchWorkflowRun } from "./workflows/executor-registry";
+import * as projectService from "./services/project-service";
+import { listWorkflowRuns } from "./workflows/workflow-service";
+import { cleanupWorkflowArtifactTemps } from "./workflows/artifact-store";
+import { recoverInterruptedAgentRuns } from "./ai/agent-run-store";
 import { log } from "./services/logger";
 import { scheduleAutoUpdateCheck } from "./services/update-service";
 
@@ -21,6 +28,10 @@ if (userDataOverride) {
   app.setPath("userData", path.resolve(userDataOverride));
 }
 
+// Artifact locking is process-local, so one main process must own this userData.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+
+if (hasSingleInstanceLock) {
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "muxi-media",
@@ -28,8 +39,27 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+let mainWindow: BrowserWindow | null = null;
+let pendingSecondInstanceFocus = false;
+let startupComplete = false;
+
+function focusMainWindow(): void {
+  if (!mainWindow) {
+    if (startupComplete) createMainWindow();
+    else {
+      pendingSecondInstanceFocus = true;
+      return;
+    }
+  }
+  const window = mainWindow;
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.focus();
+  pendingSecondInstanceFocus = false;
+}
+
 function createMainWindow(): void {
-  const mainWindow = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1120,
@@ -44,20 +74,24 @@ function createMainWindow(): void {
     },
   });
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow = window;
+  window.on("closed", () => { mainWindow = null; });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const guardNavigation = (event: Electron.Event, url: string): void => {
     if (!isTrustedRendererUrl(url)) event.preventDefault();
   };
-  mainWindow.webContents.on("will-navigate", guardNavigation);
-  mainWindow.webContents.on("will-redirect", guardNavigation);
+  window.webContents.on("will-navigate", guardNavigation);
+  window.webContents.on("will-redirect", guardNavigation);
 
   if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-    mainWindow.webContents.openDevTools({ mode: "detach" });
+    window.loadURL(process.env.VITE_DEV_SERVER_URL);
+    window.webContents.openDevTools({ mode: "detach" });
   } else {
-    mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+    window.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
 }
+
+app.on("second-instance", focusMainWindow);
 
 process.on("uncaughtException", (err) => {
   log.error(`未捕获异常: ${err.message}`);
@@ -67,23 +101,41 @@ process.on("unhandledRejection", (reason) => {
   log.error(`未处理的 Promise 拒绝: ${reason instanceof Error ? reason.message : String(reason)}`);
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   getDatabase();
+  registerShortDramaWorkflowExecutors();
+  const orphanedArtifactTemps = await cleanupWorkflowArtifactTemps();
+  if (orphanedArtifactTemps > 0) log.info(`工作流产物临时文件清理: ${orphanedArtifactTemps} 个`);
   registerMediaProtocol();
   registerIpcHandlers();
   const recovery = recoverInterruptedJobs();
   const interruptedScans = recoverInterruptedScans();
   const interruptedAnalyses = recoverInterruptedAnalysisRuns();
+  const interruptedWorkflows = recoverInterruptedWorkflowRuns();
+  for (const project of projectService.listProjects()) {
+    for (const run of listWorkflowRuns(project.id)) {
+      if (run.status === "queued" || run.status === "paused") void dispatchWorkflowRun({ runId: run.id }).catch(() => undefined);
+    }
+  }
+  const interruptedAgentRuns = recoverInterruptedAgentRuns();
   if (recovery.markedFailed > 0 || recovery.orphanPartials > 0 || recovery.preservedOutputs > 0) {
     log.info(`重启恢复完成: failed=${recovery.markedFailed} orphans=${recovery.orphanPartials} preserved=${recovery.preservedOutputs}`);
   }
   if (interruptedScans > 0) {
     log.info(`扫描任务重启恢复: ${interruptedScans} 个中断扫描标记为可重试`);
   }
+  if (interruptedAgentRuns > 0) {
+    log.info(`Agent 任务重启恢复: ${interruptedAgentRuns} 个中断任务已保留历史并标记失败`);
+  }
+  if (interruptedWorkflows > 0) {
+    log.info(`工作流重启恢复: ${interruptedWorkflows} 个中断工作流已暂停并保留阶段产物`);
+  }
   if (interruptedAnalyses > 0) {
     log.info(`识别任务重启恢复: ${interruptedAnalyses} 个中断识别标记为可重试`);
   }
   createMainWindow();
+  startupComplete = true;
+  if (pendingSecondInstanceFocus) focusMainWindow();
   scheduleAutoUpdateCheck();
 
   app.on("activate", () => {
@@ -103,4 +155,6 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   closeDatabase();
 });
-
+} else {
+  app.quit();
+}

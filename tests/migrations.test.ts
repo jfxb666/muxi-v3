@@ -20,13 +20,35 @@ describe("migrations", () => {
     expect(names).toContain("task_events");
     expect(names).toContain("qa_reports");
     expect(names).toContain("schema_migrations");
+    expect(names).toEqual(expect.arrayContaining(["workflow_runs", "workflow_stages", "workflow_artifacts", "workflow_events", "agent_runs", "agent_run_events"]));
+    const analysisColumns = db.prepare("PRAGMA table_info(analysis_runs)").all() as { name: string }[];
+    expect(analysisColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      "workflow_run_id", "workflow_source_fingerprint", "workflow_config_hash",
+    ]));
+    const artifactColumns = db.prepare("PRAGMA table_info(workflow_artifacts)").all() as { name: string }[];
+    expect(artifactColumns.map((column) => column.name)).toEqual(expect.arrayContaining(["stage_config_hash", "producer_version", "size_bytes", "verified_at"]));
+    const artifactIndexes = db.prepare("PRAGMA index_list(workflow_artifacts)").all() as { name: string; unique: number }[];
+    expect(artifactIndexes.some((index) => index.name === "idx_workflow_artifacts_unique_key" && index.unique === 1)).toBe(true);
+    db.prepare("INSERT INTO projects (id,name,root_path) VALUES ('artifact-project','test','C:\\\\tmp')").run();
+    db.prepare("INSERT INTO workflow_runs (id,project_id,workflow_id,workflow_version,title,definition_json) VALUES ('artifact-run','artifact-project','test.workflow','1','test','{}')").run();
+    db.prepare("INSERT INTO workflow_stages (id,run_id,stage_id,title,stage_order,definition_json) VALUES ('artifact-stage-row','artifact-run','stage-a','A',0,'{}')").run();
+    db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type) VALUES ('artifact-one','artifact-run','stage-a','output','muxi-artifact://sha256/test','application/json')").run();
+    expect(() => db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type) VALUES ('artifact-two','artifact-run','stage-a','output','muxi-artifact://sha256/test','application/json')").run()).toThrow();
+    const agentRunColumns = db.prepare("PRAGMA table_info(agent_runs)").all() as { name: string }[];
+    expect(agentRunColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      "project_id", "tool", "status", "progress", "result_json", "linked_scan_id",
+    ]));
+    const agentEventColumns = db.prepare("PRAGMA table_info(agent_run_events)").all() as { name: string }[];
+    expect(agentEventColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      "run_id", "sequence", "event_type", "message", "progress",
+    ]));
   });
 
   it("is idempotent on re-run", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(11);
+    expect(count.c).toBe(16);
   });
 
   it("adds scan, provider model and export records schema", () => {
@@ -82,8 +104,8 @@ describe("migrations", () => {
     ).toThrow();
   });
 
-  it("applies only v11 when upgrading from a v10 database (C-06)", () => {
-    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 只应用 v11。
+  it("applies v11-v14 when upgrading from a v10 database (C-06)", () => {
+    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用 v11-v15。
     for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
       db.exec(migration.sql);
       db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)").run(migration.version, migration.name);
@@ -91,10 +113,26 @@ describe("migrations", () => {
     runMigrations(db);
     const versions = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
     const columns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
     expect(columns.some((c) => c.name === "qa_report_id")).toBe(true);
     expect(columns.some((c) => c.name === "invalidated_at")).toBe(true);
+  });
+
+  it("deduplicates legacy artifact keys before applying the v14 unique index", () => {
+    db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (datetime('now')))");
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 13)) {
+      db.exec(migration.sql);
+      db.prepare("INSERT INTO schema_migrations (version,name) VALUES (?,?)").run(migration.version,migration.name);
+    }
+    db.prepare("INSERT INTO projects (id,name,root_path) VALUES ('legacy-artifact-project','legacy','C:\\\\tmp')").run();
+    db.prepare("INSERT INTO workflow_runs (id,project_id,workflow_id,workflow_version,title,definition_json) VALUES ('legacy-artifact-run','legacy-artifact-project','test.workflow','1','test','{}')").run();
+    db.prepare("INSERT INTO workflow_stages (id,run_id,stage_id,title,stage_order,definition_json) VALUES ('legacy-artifact-stage','legacy-artifact-run','stage-a','A',0,'{}')").run();
+    db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type,created_at) VALUES ('legacy-old','legacy-artifact-run','stage-a','out','old','application/json','2026-01-01')").run();
+    db.prepare("INSERT INTO workflow_artifacts (id,run_id,stage_id,artifact_key,uri,media_type,created_at) VALUES ('legacy-new','legacy-artifact-run','stage-a','out','new','application/json','2026-01-02')").run();
+    runMigrations(db);
+    const rows = db.prepare("SELECT id,uri FROM workflow_artifacts WHERE run_id='legacy-artifact-run'").all() as {id:string;uri:string}[];
+    expect(rows).toEqual([{id:"legacy-new",uri:"new"}]);
   });
 
   it("rolls back a failing migration atomically and can retry (C-06)", () => {
@@ -123,7 +161,7 @@ describe("migrations", () => {
     expect(columnsAfter.some((c) => c.name === "qa_report_id")).toBe(true);
     const versionsAfter = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
   });
 });
 

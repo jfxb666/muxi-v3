@@ -412,6 +412,164 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         ON approvals(render_job_id, invalidated_at, created_at DESC);
     `,
   },
+  {
+    version: 12,
+    name: "agent-workflow-persistence",
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        workflow_id TEXT NOT NULL,
+        workflow_version TEXT NOT NULL,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        definition_json TEXT NOT NULL,
+        current_stage_id TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_runs_project ON workflow_runs(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_workflow_runs_status ON workflow_runs(status, updated_at);
+      CREATE TABLE IF NOT EXISTS workflow_stages (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        stage_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        stage_order INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        definition_json TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT,
+        finished_at TEXT,
+        error TEXT,
+        validation_json TEXT,
+        UNIQUE(run_id, stage_id),
+        UNIQUE(run_id, stage_order)
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_stages_status ON workflow_stages(run_id, status, stage_order);
+      CREATE TABLE IF NOT EXISTS workflow_artifacts (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        stage_id TEXT NOT NULL,
+        artifact_key TEXT NOT NULL,
+        uri TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        sha256 TEXT,
+        source_fingerprint TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY(run_id, stage_id) REFERENCES workflow_stages(run_id, stage_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_artifacts_stage ON workflow_artifacts(run_id, stage_id);
+      CREATE TABLE IF NOT EXISTS workflow_events (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        stage_id TEXT,
+        message TEXT NOT NULL,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(run_id, sequence)
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_events_run_sequence ON workflow_events(run_id, sequence);
+    `,
+  },
+  {
+    version: 13,
+    name: "agent-run-persistence",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        tool TEXT NOT NULL,
+        status TEXT NOT NULL,
+        progress REAL NOT NULL DEFAULT 0,
+        current_step TEXT NOT NULL,
+        result_json TEXT,
+        error TEXT,
+        linked_scan_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_runs_project ON agent_runs(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_agent_runs_status ON agent_runs(status, updated_at);
+      CREATE TABLE IF NOT EXISTS agent_run_events (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        message TEXT NOT NULL,
+        progress REAL,
+        created_at TEXT NOT NULL,
+        UNIQUE(run_id, sequence)
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_run_events_run_sequence ON agent_run_events(run_id, sequence);
+    `,
+  },
+  {
+    version: 14,
+    name: "workflow-artifact-integrity-cache",
+    sql: `
+      ALTER TABLE workflow_artifacts ADD COLUMN stage_config_hash TEXT;
+      ALTER TABLE workflow_artifacts ADD COLUMN producer_version TEXT;
+      ALTER TABLE workflow_artifacts ADD COLUMN size_bytes INTEGER;
+      ALTER TABLE workflow_artifacts ADD COLUMN verified_at TEXT;
+      DELETE FROM workflow_artifacts
+       WHERE id IN (
+         SELECT older.id
+           FROM workflow_artifacts older
+           JOIN workflow_artifacts newer
+             ON newer.run_id = older.run_id
+            AND newer.stage_id = older.stage_id
+            AND newer.artifact_key = older.artifact_key
+            AND (newer.created_at > older.created_at OR (newer.created_at = older.created_at AND newer.id > older.id))
+       );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_artifacts_unique_key
+        ON workflow_artifacts(run_id, stage_id, artifact_key);
+      CREATE INDEX IF NOT EXISTS idx_workflow_artifacts_cache
+        ON workflow_artifacts(run_id, stage_id, artifact_key, source_fingerprint, stage_config_hash, producer_version);
+    `,
+  },
+
+  {
+    version: 15,
+    name: "workflow-analysis-idempotency",
+    sql: `
+      ALTER TABLE analysis_runs ADD COLUMN workflow_run_id TEXT REFERENCES workflow_runs(id) ON DELETE SET NULL;
+      ALTER TABLE analysis_runs ADD COLUMN workflow_source_fingerprint TEXT;
+      ALTER TABLE analysis_runs ADD COLUMN workflow_config_hash TEXT;
+      CREATE INDEX IF NOT EXISTS idx_analysis_runs_workflow_reuse
+        ON analysis_runs(workflow_run_id, asset_id, workflow_source_fingerprint, workflow_config_hash, status);
+    `,
+  },
+
+  {
+    version: 16,
+    name: "workflow-render-job-links",
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_render_jobs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        workflow_run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        workflow_stage_id TEXT NOT NULL REFERENCES workflow_stages(id) ON DELETE CASCADE,
+        stage_key TEXT NOT NULL,
+        render_job_id TEXT NOT NULL UNIQUE REFERENCES render_jobs(id) ON DELETE CASCADE,
+        idempotency_key TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_render_jobs_stage
+        ON workflow_render_jobs(workflow_run_id, workflow_stage_id);
+      CREATE INDEX IF NOT EXISTS idx_workflow_render_jobs_project
+        ON workflow_render_jobs(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_workflow_render_jobs_job
+        ON workflow_render_jobs(render_job_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_render_jobs_idempotency
+        ON workflow_render_jobs(workflow_run_id, workflow_stage_id, idempotency_key)
+        WHERE idempotency_key IS NOT NULL;
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

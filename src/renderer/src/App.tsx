@@ -13,13 +13,19 @@ import { ExportPage } from "./pages/ExportPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { TasksPage } from "./pages/TasksPage";
 import { HelpCenterPage } from "./pages/HelpCenterPage";
+import { AgentPage } from "./pages/AgentPage";
+import { HomePage } from "./pages/HomePage";
+import { WorkflowPage } from "./pages/WorkflowPage";
 
 export function App() {
   return (
     <Routes>
       <Route element={<AppShell />}>
+        <Route path="/" element={<HomePage />} />
         <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/project/:projectId/workflow" element={<WorkflowPage />} />
         <Route path="/project/:projectId/assets" element={<AssetsPage />} />
+        <Route path="/project/:projectId/agent" element={<AgentPage />} />
         <Route path="/project/:projectId/clips" element={<ClipsPage />} />
         <Route path="/project/:projectId/renders" element={<RendersPage />} />
         <Route path="/project/:projectId/tasks" element={<TasksPage />} />
@@ -32,7 +38,7 @@ export function App() {
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/help" element={<HelpCenterPage />} />
         <Route path="/help/:articleId" element={<HelpCenterPage />} />
-        <Route path="/" element={<Navigate to="/projects" replace />} />
+
         <Route path="*" element={<Navigate to="/projects" replace />} />
       </Route>
     </Routes>

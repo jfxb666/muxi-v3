@@ -187,7 +187,7 @@ export function PageHeader({
                 )}
                 {section.notes?.map((note, index) => (
                   <div key={index} className="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
-                    style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
+                    style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#E8C97A" }}>
                     {note}
                   </div>
                 ))}
@@ -311,9 +311,9 @@ export function ProgressBar({
   ariaLabel?: string;
 }) {
   const background =
-    tone === "mint" ? "linear-gradient(90deg,#149e7b,#27d7aa)" :
-    tone === "warning" ? "linear-gradient(90deg,#b77627,#f3b75e)" :
-    tone === "danger" ? "linear-gradient(90deg,#b33250,#f16a86)" :
+    tone === "mint" ? "linear-gradient(90deg,#6E8A3A,#A3C255)" :
+    tone === "warning" ? "linear-gradient(90deg,#8A5E1A,#D9B25E)" :
+    tone === "danger" ? "linear-gradient(90deg,#8A2F22,#E4604E)" :
     undefined;
   // C-03：progressbar 语义。确定态提供 clamp 后的 aria-valuenow；
   // indeterminate 不提供任何数值，避免屏幕阅读器播报假进度。
@@ -417,7 +417,7 @@ export function InlineNote({
   return (
     <div
       className="flex items-start gap-2 rounded-lg px-3 py-2.5 text-[11px] leading-relaxed"
-      style={{ color, border: `1px solid ${border}`, background: "rgba(9, 9, 27, 0.42)" }}
+      style={{ color, border: `1px solid ${border}`, background: "rgba(21,18,13, 0.42)" }}
     >
       {Icon && <Icon size={13} className="mt-0.5 flex-shrink-0" />}
       <div className="min-w-0">{children}</div>
@@ -430,7 +430,7 @@ export function ErrorBanner({ children, onClose, helpArticleId }: { children: Re
   return (
     <div
       className="flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4"
-      style={{ background: "var(--notice-bg-danger)", border: "1px solid var(--notice-border-danger-strong)", color: "#ffd6df" }}
+      style={{ background: "var(--notice-bg-danger)", border: "1px solid var(--notice-border-danger-strong)", color: "#F8D8C4" }}
     >
       <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
       <div className="flex-1 min-w-0">
@@ -439,7 +439,7 @@ export function ErrorBanner({ children, onClose, helpArticleId }: { children: Re
           <div className="mt-1.5" data-testid="error-help-link">
             <button
               className="text-[11px] underline underline-offset-2"
-              style={{ color: "#ffd6df" }}
+              style={{ color: "#F8D8C4" }}
               onClick={() => { window.location.hash = `/help/${helpArticle.id}`; }}
             >
               可能的原因与处理：{helpArticle.title} →
@@ -459,7 +459,7 @@ export function NoticeBanner({ children, tone = "mint" }: { children: ReactNode;
       style={{
         background: tone === "warning" ? "var(--notice-bg-warning)" : "var(--notice-bg-mint)",
         border: `1px solid ${tone === "warning" ? "var(--notice-border-warning-strong)" : "var(--notice-border-mint-strong)"}`,
-        color: tone === "warning" ? "#f7cf96" : "#8ff0d6",
+        color: tone === "warning" ? "#E8C97A" : "#C6DB8F",
       }}
     >
       {children}
@@ -522,8 +522,8 @@ export function Toggle({
           width: 30,
           height: 17,
           marginTop: 1,
-          background: checked ? "linear-gradient(90deg,#7d3ff0,#b876ff)" : "rgba(55,49,95,0.85)",
-          boxShadow: checked ? "0 0 12px rgba(163,91,255,0.4)" : undefined,
+          background: checked ? "linear-gradient(90deg,#5E6E82,#A9B6C4)" : "rgba(72,78,92,0.85)",
+          boxShadow: checked ? "0 0 12px rgba(169,182,196,0.4)" : undefined,
         }}
       >
         <span

@@ -195,3 +195,45 @@ export function buildGuideSteps(overview: StageOverview): GuideStep[] {
     return { ...step, state: "pending" as const };
   });
 }
+
+
+export type StageReadiness = { level: "ready" | "attention" | "blocked"; message: string };
+
+// Readiness is guidance from persisted project aggregates, not a replacement for
+// the authoritative page-level validation, QA, or human approval gates.
+export function stageReadiness(overview: StageOverview & {
+  root_status?: string;
+  rights_confirmed_at?: string | null;
+}, key: StageKey): StageReadiness {
+  if (key === "assets") {
+    if (!overview.rights_confirmed_at) return { level: "blocked", message: "扫描前先记录素材授权。" };
+    if (overview.root_status && !["available", "empty"].includes(overview.root_status)) return { level: "blocked", message: "项目目录不可用；先修复目录或权限。" };
+    return { level: "ready", message: "可登记本地素材；扫描不会上传媒体文件。" };
+  }
+  if (key === "analysis") {
+    return overview.asset_count > 0
+      ? { level: "ready", message: "已有素材，可执行本地识别；云端分析仍需单独预览并确认。" }
+      : { level: "blocked", message: "尚无已登记素材；先完成素材准备。" };
+  }
+  if (key === "review") {
+    if (overview.pending_candidates > 0) return { level: "ready", message: `有 ${overview.pending_candidates} 个候选待人工核对。` };
+    if (overview.approved_candidates > 0) return { level: "ready", message: `已有 ${overview.approved_candidates} 个已批准候选。` };
+    return { level: "attention", message: "暂无候选；先运行内容理解，也可从剪辑片段页建立手工片段。" };
+  }
+  if (key === "render") {
+    return overview.approved_candidates > 0
+      ? { level: "ready", message: "已有已批准候选；仍需检查时间线并通过组合校验。" }
+      : { level: "attention", message: "尚无已批准候选；可先审核候选，或建立有效手工片段。" };
+  }
+  if (overview.completed_renders === 0) return { level: "blocked", message: "尚无已完成渲染；先完成组合编排和渲染。" };
+  return { level: "attention", message: "导出前仍须核对该成片的 QA 结果与人工批准记录。" };
+}
+
+export function workflowProgress(overview: StageOverview): { completed: number; total: number; next: StageKey | null } {
+  const stages = productionStages(overview);
+  return {
+    completed: stages.filter((stage) => stage.state === "done").length,
+    total: stages.length,
+    next: stages.find((stage) => stage.state !== "done")?.key || null,
+  };
+}

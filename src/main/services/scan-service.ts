@@ -46,6 +46,7 @@ interface WalkResult {
   files: string[];
   truncated: boolean;
   errors: number;
+  cancelled: boolean;
 }
 
 const activeScans = new Set<string>();
@@ -128,13 +129,15 @@ export function recoverInterruptedScans(): number {
   return rows.length;
 }
 
-async function walkVideos(rootPath: string): Promise<WalkResult> {
+async function walkVideos(rootPath: string, shouldCancel: () => boolean = () => false): Promise<WalkResult> {
   const files: string[] = [];
   let errors = 0;
   let truncated = false;
+  let cancelled = false;
   const queue: Array<{ dir: string; depth: number }> = [{ dir: rootPath, depth: 0 }];
 
   while (queue.length > 0) {
+    if (shouldCancel()) { cancelled = true; break; }
     const { dir, depth } = queue.shift()!;
     if (depth > MAX_DEPTH) { truncated = true; continue; }
     let entries: fs.Dirent[];
@@ -146,6 +149,7 @@ async function walkVideos(rootPath: string): Promise<WalkResult> {
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
+      if (shouldCancel()) { cancelled = true; break; }
       if (files.length >= MAX_FILES) { truncated = true; break; }
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
@@ -155,9 +159,9 @@ async function walkVideos(rootPath: string): Promise<WalkResult> {
         files.push(fullPath);
       }
     }
-    if (truncated) break;
+    if (truncated || cancelled) break;
   }
-  return { files, truncated, errors };
+  return { files, truncated, errors, cancelled };
 }
 
 function isInsideProjectRoot(filePath: string, rootPath: string): boolean {
@@ -204,8 +208,12 @@ async function runScan(scanId: string): Promise<void> {
     ).run(scanId);
     appendTaskEvent({ taskId: scanId, eventType: "scan_started", stage: "walking", message: "开始递归扫描项目目录" });
 
-    const walk = await walkVideos(scan.root_path);
-    const missingAssets = walk.errors === 0 ? reconcileMissingAssets(scan.project_id, scan.root_path) : 0;
+    const walk = await walkVideos(scan.root_path, () => Boolean(getScanRun(scanId)?.cancel_requested));
+    const cancelledDuringWalk = walk.cancelled || Boolean(getScanRun(scanId)?.cancel_requested);
+    // Never reconcile missing assets from a partial/cancelled directory walk.
+    const missingAssets = !cancelledDuringWalk && !walk.truncated && walk.errors === 0
+      ? reconcileMissingAssets(scan.project_id, scan.root_path)
+      : 0;
     db.prepare(
       "UPDATE project_scan_runs SET discovered_count = ?, failed_count = ?, error_message = ?, updated_at = datetime('now') WHERE id = ?"
     ).run(
@@ -228,7 +236,7 @@ async function runScan(scanId: string): Promise<void> {
     let updated = 0;
     let skipped = 0;
     let failed = walk.errors + missingAssets;
-    let cancelled = false;
+    let cancelled = cancelledDuringWalk;
 
     const processOne = async (filePath: string) => {
       const current = getScanRun(scanId);
@@ -261,7 +269,7 @@ async function runScan(scanId: string): Promise<void> {
       ).run(imported, updated, skipped, failed, processed, filePath, scanId);
     };
 
-    const queue = [...walk.files];
+    const queue = cancelled ? [] : [...walk.files];
     const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, queue.length)) }, async () => {
       while (queue.length > 0 && !cancelled) {
         const next = queue.shift();

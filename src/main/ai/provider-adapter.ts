@@ -13,9 +13,18 @@ export interface ProviderConfig {
   maxRetries: number;
 }
 
+export interface ChatToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
 export interface ChatMessage {
-  role: "system" | "user";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
+  name?: string;
+  tool_call_id?: string;
+  tool_calls?: ChatToolCall[];
 }
 
 export interface ChatResult {
@@ -25,6 +34,7 @@ export interface ChatResult {
   errorCode?: string;
   errorSummary?: string;
   usage?: { promptTokens?: number; completionTokens?: number };
+  toolCalls?: ChatToolCall[];
 }
 
 export interface ProviderModelInfo {
@@ -459,10 +469,53 @@ export async function listModels(provider: ProviderConfig): Promise<ListModelsRe
   };
 }
 
+export function parseChatCompletionPayload(body: string, httpStatus: number): ChatResult {
+  let data: {
+    choices?: Array<{ message?: { content?: string; tool_calls?: ChatToolCall[] } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
+  try {
+    data = JSON.parse(body) as typeof data;
+  } catch {
+    return { ok: false, content: "", httpStatus, errorCode: "invalid_response", errorSummary: "Provider 响应不是有效 JSON" };
+  }
+  if (!data || typeof data !== "object") {
+    return { ok: false, content: "", httpStatus, errorCode: "invalid_response", errorSummary: "Provider 响应结构无效" };
+  }
+  const message = data.choices?.[0]?.message;
+  const rawToolCalls: unknown = message?.tool_calls;
+  const toolCalls: ChatToolCall[] = Array.isArray(rawToolCalls)
+    ? rawToolCalls.filter((item): item is ChatToolCall => {
+        if (!item || typeof item !== "object") return false;
+        const call = item as Record<string, unknown>;
+        const fn = call.function;
+        return typeof call.id === "string" && call.type === "function" &&
+          Boolean(fn) && typeof fn === "object" &&
+          typeof (fn as Record<string, unknown>).name === "string" &&
+          typeof (fn as Record<string, unknown>).arguments === "string";
+      })
+    : [];
+  return {
+    ok: true,
+    content: typeof message?.content === "string" ? message.content : "",
+    toolCalls,
+    httpStatus,
+    usage: { promptTokens: data.usage?.prompt_tokens, completionTokens: data.usage?.completion_tokens },
+  };
+}
+
 export async function chatCompletion(
   provider: ProviderConfig,
   messages: ChatMessage[],
-  options: { temperature?: number; maxTokens?: number; jsonMode?: boolean } = {}
+  options: {
+    temperature?: number;
+    maxTokens?: number;
+    jsonMode?: boolean;
+    tools?: Array<{
+      type: "function";
+      function: { name: string; description: string; parameters: Record<string, unknown> };
+    }>;
+  } = {}
 ): Promise<ChatResult> {
   const urlCheck = validateBaseUrl(provider.baseUrl);
   if (!urlCheck.ok) return { ok: false, content: "", httpStatus: 0, errorCode: "invalid_url", errorSummary: urlCheck.error };
@@ -478,7 +531,12 @@ export async function chatCompletion(
     temperature: options.temperature ?? 0.7,
   };
   if (options.maxTokens) body.max_tokens = options.maxTokens;
-  if (options.jsonMode) body.response_format = { type: "json_object" };
+  if (options.tools?.length) {
+    body.tools = options.tools;
+    body.tool_choice = "auto";
+  } else if (options.jsonMode) {
+    body.response_format = { type: "json_object" };
+  }
 
   const timeoutMs = normalizeTimeout(provider.timeoutMs);
   const maxRetries = normalizeRetries(provider.maxRetries);
@@ -509,21 +567,7 @@ export async function chatCompletion(
         continue;
       }
 
-      let data: {
-        choices?: Array<{ message?: { content?: string } }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
-      };
-      try {
-        data = JSON.parse(response.body) as typeof data;
-      } catch {
-        return { ok: false, content: "", httpStatus: response.status, errorCode: "invalid_response", errorSummary: "Provider 响应不是有效 JSON" };
-      }
-      return {
-        ok: true,
-        content: data.choices?.[0]?.message?.content ?? "",
-        httpStatus: response.status,
-        usage: { promptTokens: data.usage?.prompt_tokens, completionTokens: data.usage?.completion_tokens },
-      };
+      return parseChatCompletionPayload(response.body, response.status);
     } catch (error) {
       lastFailure = failureMessage(error, timeoutMs);
       if (lastFailure.code === "blocked_address" || lastFailure.code === "redirect_blocked" ||

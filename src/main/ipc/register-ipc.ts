@@ -23,6 +23,13 @@ import * as updateService from "../services/update-service";
 import { generateAssetThumbnail } from "../services/thumbnail-service";
 import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
+import { replyToAgent } from "../ai/agent-service";
+import * as workflowService from "../workflows/workflow-service";
+import { dispatchWorkflowRun } from "../workflows/executor-registry";
+import * as workflowMaintenance from "../workflows/maintenance";
+import { listWorkflowRenderJobs } from "../services/workflow-render-link";
+import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
+import * as agentRuntime from "../ai/agent-runtime";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -30,7 +37,7 @@ import { getWhisperStatus } from "../media/whisper";
 import {
   createProjectSchema, renameProjectSchema, relinkProjectRootSchema, projectIdSchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
-  taskListSchema, taskDetailSchema,
+  taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema,
 } from "../../shared/schemas/ipc";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -541,6 +548,179 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:ai:agentChat", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        message: z.string().trim().min(1).max(2000),
+        history: z.array(z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.string().max(1200),
+        })).max(8).optional(),
+      }), raw);
+      const reply = await replyToAgent(input);
+      let run: agentRuntime.AgentRunSnapshot | null = null;
+      let runStartError: string | undefined;
+      try {
+        if (reply.suggestedAction === "scan_assets") {
+          run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "scan_project", approved: true });
+        } else if (reply.suggestedAction === "prepare_local_evidence") {
+          run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "prepare_local_evidence", approved: true });
+        }
+      } catch (error) {
+        runStartError = error instanceof Error ? error.message : "Agent 本地任务启动失败";
+      }
+      if (reply.suggestedAction !== "none") {
+        reply.reply = run
+          ? reply.suggestedAction === "scan_assets"
+            ? "收到，你明确要求扫描素材库。本地增量扫描已启动；当前显示的是实际任务状态，完成后我会汇报扫描统计。"
+            : "收到，你明确要求进行本地场景切分或语音转写。任务已启动；处理过程与结果会显示在下方，素材内容不会上传到聊天模型。"
+          : `我没有启动本地任务：${runStartError || "当前项目条件不满足执行要求"}。请检查项目授权、素材目录和已有任务状态后重试。`;
+      }
+      return ok({ ...reply, run, runStartError });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentRunStart", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        tool: z.enum(["scan_project", "prepare_local_evidence"]),
+        approved: z.literal(true),
+      }), raw);
+      return ok(agentRuntime.startAgentRun(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentRunGet", (_event, raw: unknown) => {
+    try {
+      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      const run = agentRuntime.getAgentRun(runId);
+      if (!run) throw new Error("Agent 任务不存在或已过期");
+      return ok(run);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentRunList", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      return ok(agentRuntime.listAgentRuns(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:agentRunCancel", (_event, raw: unknown) => {
+    try {
+      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      return ok(agentRuntime.cancelAgentRun(runId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:create", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ projectId: z.string().uuid(), workflowId: z.literal("short-drama.batch-edit") }), raw);
+      const project = projectService.getProjectById(input.projectId);
+      if (!project) throw new Error("项目不存在");
+      if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动短剧批量剪辑工作流");
+      const run = workflowService.createWorkflowRun({ projectId: input.projectId, definition: SHORT_DRAMA_BATCH_WORKFLOW });
+      void dispatchWorkflowRun({ runId: run.id }).catch(() => undefined);
+      return ok(run);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      return ok(workflowService.listWorkflowRuns(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:get", (_event, raw: unknown) => {
+    try {
+      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      const run = workflowService.getWorkflowRun(runId);
+      if (!run) throw new Error("工作流不存在");
+      return ok(run);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:dispatch", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        runId: z.string().uuid(),
+        approvedStageId: z.string().min(2).max(64).optional(),
+      }), raw);
+      const run = workflowService.getWorkflowRun(input.runId);
+      if (!run) throw new Error("工作流不存在");
+      if (run.projectId !== input.projectId) throw new Error("工作流不属于当前项目");
+      return ok(await dispatchWorkflowRun({ runId: input.runId, approvedStageId: input.approvedStageId }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:events", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ runId: z.string().uuid(), afterSequence: z.number().int().min(0).optional() }), raw);
+      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
+      return ok(workflowService.getWorkflowEvents(input.runId, input.afterSequence));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:stageRenderJobs", (_event, raw: unknown) => {
+    try {
+      const input = validate(workflowStageRenderJobsSchema, raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
+      return ok(listWorkflowRenderJobs(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:retryStage", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64) }), raw);
+      const run = workflowService.retryFailedWorkflowStage(input.runId, input.stageId);
+      void dispatchWorkflowRun({ runId: input.runId }).catch(() => undefined);
+      return ok(run);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:previewInvalidateStage", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64) }), raw);
+      return ok(workflowMaintenance.previewWorkflowStageInvalidation(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:invalidateStage", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64), reason: z.string().trim().min(1).max(1000), previewToken: z.string().uuid() }), raw);
+      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
+      const invalidated = workflowMaintenance.invalidateWorkflowStageAndDependents(input);
+      void dispatchWorkflowRun({ runId: input.runId }).catch(() => undefined);
+      return ok(invalidated);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:maintenanceSummary", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
+      const summary = workflowMaintenance.getWorkflowMaintenanceSummary(projectId);
+      return ok(summary);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:artifactGcPreview", async () => {
+    try { return ok(await workflowMaintenance.previewWorkflowArtifactGc()); }
+    catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflows:artifactGcRun", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ confirm: z.literal(true), token: z.string().uuid() }), raw);
+      return ok(await workflowMaintenance.executeWorkflowArtifactGc({ token: input.token }));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:candidates:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(projectIdSchema, raw);
@@ -762,6 +942,11 @@ function registerIpcHandlersGuarded(): void {
         batchId: z.string().uuid(),
         variantId: z.string().uuid(),
         outputDir: z.string().max(1000).optional(),
+        workflow: z.object({
+          runId: z.string().uuid(),
+          stageId: z.string().min(1).max(64),
+          idempotencyKey: z.string().min(1).max(128).optional(),
+        }).optional(),
       }), raw);
       return ok(renderService.startVariantRender(input));
     } catch (err) { return fail(err); }

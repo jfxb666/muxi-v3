@@ -27,6 +27,8 @@ export interface EnsureEvidenceResult {
   sceneCount: number;
   frameCount: number;
   warning?: string;
+  fallback?: boolean;
+  frameWarnings?: number;
 }
 
 const MAX_KEYFRAMES = 30;
@@ -47,6 +49,18 @@ export function listEvidenceForAsset(assetId: string, kind?: string): EvidenceRo
 export function listEvidenceForProject(projectId: string): EvidenceRow[] {
   const db = getDatabase();
   return db.prepare("SELECT * FROM evidence WHERE project_id = ? ORDER BY asset_id ASC, start_ms ASC").all(projectId) as unknown as EvidenceRow[];
+}
+
+export function getProjectEvidenceCounts(projectId: string): { sceneCount: number; sceneAssetCount: number; transcriptSegmentCount: number } {
+  const db = getDatabase();
+  const rows = db.prepare(
+    "SELECT e.kind, count(*) as count, count(DISTINCT e.asset_id) as asset_count FROM evidence e INNER JOIN assets a ON a.id = e.asset_id AND a.availability_status = 'available' WHERE e.project_id = ? AND e.kind IN ('scene', 'transcript') GROUP BY e.kind"
+  ).all(projectId) as Array<{ kind: string; count: number; asset_count: number }>;
+  return {
+    sceneCount: rows.find((row) => row.kind === "scene")?.count ?? 0,
+    sceneAssetCount: rows.find((row) => row.kind === "scene")?.asset_count ?? 0,
+    transcriptSegmentCount: rows.find((row) => row.kind === "transcript")?.count ?? 0,
+  };
 }
 
 export function getEvidenceByIds(ids: string[]): EvidenceRow[] {
@@ -98,12 +112,15 @@ export async function ensureSceneEvidence(
 
   let boundaries: number[] = [];
   let warning: string | undefined;
+  let fallback = false;
+  let frameWarnings = 0;
   try {
     const detected = await detectScenes(asset.source_path, { signal: options.signal });
     boundaries = detected.map((item) => item.timeMs);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (message === "SCENE_DETECT_CANCELLED") throw err;
+    fallback = true;
     warning = `场景检测失败，已回退为单一场景: ${sanitizeLogMessage(message)}`;
     log.warn(`场景检测失败 ${assetId}: ${sanitizeLogMessage(message)}`);
   }
@@ -143,10 +160,12 @@ export async function ensureSceneEvidence(
     if (!row.frame_path) continue;
     const seekMs = row.start_ms + Math.min(400, Math.max(0, Math.floor((row.end_ms - row.start_ms) / 3)));
     try {
-      await extractKeyframe(asset.source_path, seekMs, row.frame_path);
+      await extractKeyframe(asset.source_path, seekMs, row.frame_path, 320, options.signal);
       frameCount++;
     } catch (err) {
+      if (options.signal?.aborted) throw new Error("SCENE_DETECT_CANCELLED");
       row.frame_path = null;
+      frameWarnings += 1;
       log.warn(`关键帧提取失败 ${assetId} 场景 ${row.sceneIndex}: ${sanitizeLogMessage(err instanceof Error ? err.message : String(err))}`);
     }
   }
@@ -169,7 +188,10 @@ export async function ensureSceneEvidence(
     throw err;
   }
 
-  return { created: rows.length, sceneCount: rows.length, frameCount, warning };
+  if (frameWarnings > 0) {
+    warning = [warning, `关键帧提取失败 ${frameWarnings} 张`].filter(Boolean).join("；");
+  }
+  return { created: rows.length, sceneCount: rows.length, frameCount, warning, fallback, frameWarnings };
 }
 
 function countFrames(assetId: string): number {

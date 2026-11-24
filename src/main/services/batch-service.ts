@@ -246,7 +246,7 @@ function buildComposition(
   };
 }
 
-export function generateBatchPlan(batchId: string): GeneratePlanResult {
+export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: boolean } = {}): GeneratePlanResult {
   const db = getDatabase();
   const batch = getBatchById(batchId);
   if (!batch) return { ok: false, errorSummary: "批次不存在" };
@@ -281,6 +281,10 @@ export function generateBatchPlan(batchId: string): GeneratePlanResult {
   // 任一失败（含校验异常）整体回滚，保证旧的已验证方案不会被半成品覆盖。
   db.exec("BEGIN IMMEDIATE");
   try {
+    if (options.onlyIfEmpty) {
+      const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+      if (existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
+    }
     db.prepare("DELETE FROM variants WHERE batch_id = ?").run(batchId);
 
     const targetCount = Math.min(batch.target_count, batch.max_count);

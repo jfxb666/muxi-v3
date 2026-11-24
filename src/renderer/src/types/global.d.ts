@@ -33,7 +33,7 @@ declare global {
         delete: (input: { clipId: string }) => Promise<unknown>;
       };
       render: {
-        start: (input: { clipId: string; outputDir?: string }) => Promise<unknown>;
+        start: (input: { clipId: string; outputDir?: string; workflow?: { runId: string; stageId: string; idempotencyKey?: string } }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
         get: (input: { jobId: string }) => Promise<unknown>;
         cancel: (input: { jobId: string }) => Promise<unknown>;
@@ -76,6 +76,29 @@ declare global {
       ai: {
         analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number }) => Promise<unknown>;
         requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number }) => Promise<unknown>;
+        agentChat: (input: {
+          projectId: string;
+          message: string;
+          history?: Array<{ role: "user" | "assistant"; content: string }>;
+        }) => Promise<unknown>;
+        startRun: (input: { projectId: string; tool: "scan_project" | "prepare_local_evidence"; approved: true }) => Promise<unknown>;
+        getRun: (input: { runId: string }) => Promise<unknown>;
+        listRuns: (input: { projectId: string }) => Promise<unknown>;
+        cancelRun: (input: { runId: string }) => Promise<unknown>;
+      };
+      workflows: {
+        create: (input: { projectId: string; workflowId: "short-drama.batch-edit" }) => Promise<unknown>;
+        list: (input: { projectId: string }) => Promise<unknown>;
+        get: (input: { runId: string }) => Promise<unknown>;
+        events: (input: { runId: string; afterSequence?: number }) => Promise<unknown>;
+        dispatch: (input: { projectId: string; runId: string; approvedStageId?: string }) => Promise<unknown>;
+        retryStage: (input: { runId: string; stageId: string }) => Promise<unknown>;
+        previewInvalidateStage: (input: { runId: string; stageId: string }) => Promise<unknown>;
+        maintenanceSummary: (input: { projectId: string }) => Promise<unknown>;
+        invalidateStage: (input: { runId: string; stageId: string; reason: string; previewToken: string }) => Promise<unknown>;
+        artifactGcPreview: () => Promise<unknown>;
+        artifactGcRun: (input: { confirm: true; token: string }) => Promise<unknown>;
+        stageRenderJobs: (input: { projectId: string; runId: string; stageId?: string }) => Promise<unknown>;
       };
       candidates: {
         list: (input: { projectId: string }) => Promise<unknown>;
@@ -104,7 +127,7 @@ declare global {
         savePlan: (input: { variantId: string; segments: Array<{ candidateId: string; startMs: number; endMs: number; role?: string }>; label?: string }) => Promise<unknown>;
         versions: (input: { variantId: string }) => Promise<unknown>;
         restoreVersion: (input: { variantId: string; versionId: string }) => Promise<unknown>;
-        startRender: (input: { projectId: string; batchId: string; variantId: string; outputDir?: string }) => Promise<unknown>;
+        startRender: (input: { projectId: string; batchId: string; variantId: string; outputDir?: string; workflow?: { runId: string; stageId: string; idempotencyKey?: string } }) => Promise<unknown>;
       };
       approvals: {
         create: (input: { renderJobId: string; decision: string; reason?: string; reviewerLabel?: string }) => Promise<unknown>;

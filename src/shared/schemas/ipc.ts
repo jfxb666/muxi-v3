@@ -53,4 +53,17 @@ export const updateClipRangeSchema = z.object({
 export const startRenderSchema = z.object({
   clipId: z.string().uuid(),
   outputDir: z.string().max(1000).optional(),
+  workflow: z
+    .object({
+      runId: z.string().uuid(),
+      stageId: z.string().min(1).max(64),
+      idempotencyKey: z.string().min(1).max(128).optional(),
+    })
+    .optional(),
+});
+
+export const workflowStageRenderJobsSchema = z.object({
+  projectId: z.string().uuid(),
+  runId: z.string().uuid(),
+  stageId: z.string().min(1).max(64).optional(),
 });

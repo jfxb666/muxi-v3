@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   BarChart3, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
-  HelpCircle, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, X,
+  HelpCircle, Home, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, Workflow, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { assistantMessage, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
@@ -11,12 +11,17 @@ import { countRunningTasks } from "../lib/task-status";
 import { Button, Chip, IconButton } from "./ui";
 
 const primaryNav = [
-  { to: "/projects", label: "项目总览", icon: FolderOpen },
-  { to: "/project/:projectId/assets", label: "素材管理", icon: Film },
-  { to: "/project/:projectId/analysis", label: "AI 识别", icon: Sparkles },
+  { to: "/", label: "首页", icon: Home },
+  { to: "/project/:projectId/workflow", label: "生产工作流", icon: Workflow },
+  { to: "/project/:projectId/agent", label: "AI 智能体", icon: Sparkles },
+];
+
+const stageNav = [
+  { to: "/project/:projectId/assets", label: "素材准备", icon: Film },
+  { to: "/project/:projectId/analysis", label: "内容理解", icon: Sparkles },
   { to: "/project/:projectId/candidates", label: "高光审核", icon: Star },
   { to: "/project/:projectId/composition", label: "组合编排", icon: Layers },
-  { to: "/project/:projectId/export", label: "导出成片", icon: Download },
+  { to: "/project/:projectId/export", label: "交付导出", icon: Download },
 ];
 
 const secondaryNav = [
@@ -37,9 +42,11 @@ interface Overview extends AssistantOverview {
 function NavItem({
   item,
   projectId,
+  activeOverride = false,
 }: {
   item: { to: string; label: string; icon: typeof FolderOpen };
   projectId?: string;
+  activeOverride?: boolean;
 }) {
   const to = item.to.replace(":projectId", projectId || "_");
   const needsProject = item.to.includes(":projectId");
@@ -53,7 +60,7 @@ function NavItem({
       aria-label={item.label}
       aria-disabled={disabled || undefined}
       title={item.label}
-      className={({ isActive }) => `mui-nav-item ${isActive && !disabled ? "is-active" : ""} ${disabled ? "is-disabled" : ""}`}
+      className={({ isActive }) => `mui-nav-item ${(isActive || activeOverride) && !disabled ? "is-active" : ""} ${disabled ? "is-disabled" : ""}`}
     >
       <item.icon size={16} strokeWidth={1.8} className="flex-shrink-0" />
       <span className="nav-text truncate">{item.label}</span>
@@ -76,6 +83,10 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   const assistantPanelRef = useRef<HTMLElement>(null);
   const projectId = params.projectId;
+  const isWorkflowActive = !!projectId && (
+    location.pathname === `/project/${projectId}/workflow`
+    || stageNav.some((item) => location.pathname === item.to.replace(":projectId", projectId))
+  );
 
   useEffect(() => {
     if (projectId) setLastProjectId(projectId);
@@ -140,6 +151,10 @@ export function AppShell() {
       return;
     }
     let cancelled = false;
+    setProjectName("");
+    setRootPath("");
+    setRightsMissing(false);
+    setOverview(null);
     void (async () => {
       const result = (await window.muxi.projects.get({ projectId })) as {
         ok: boolean;
@@ -164,7 +179,7 @@ export function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [projectId, location.pathname]);
+  }, [projectId]);
 
   const message = useMemo(() => assistantMessage(location.pathname, overview), [location.pathname, overview]);
 
@@ -174,10 +189,8 @@ export function AppShell() {
   // 失败保留上次真实值并以非侵入方式提示；首次加载未知时不显示 0 冒充真实值。
   const [runningTasks, setRunningTasks] = useState<{ count: number | null; stale: boolean }>({ count: null, stale: false });
   useEffect(() => {
-    if (!projectId) {
-      setRunningTasks({ count: null, stale: false });
-      return;
-    }
+    setRunningTasks({ count: null, stale: false });
+    if (!projectId) return;
     let cancelled = false;
     let inFlight = false;
     const fetchCount = async (): Promise<void> => {
@@ -188,11 +201,12 @@ export function AppShell() {
       try {
         const result = (await window.muxi.tasks.list({ projectId, filter: "active", limit: 500 })) as {
           ok: boolean;
-          data?: Array<{ status: string }>;
+          data?: Array<{ status: string; project_id?: string }>;
         };
         if (cancelled) return;
         if (result.ok) {
-          setRunningTasks({ count: countRunningTasks(result.data), stale: false });
+          const scopedTasks = (result.data || []).filter((task) => !task.project_id || task.project_id === projectId);
+          setRunningTasks({ count: countRunningTasks(scopedTasks), stale: false });
         } else {
           setRunningTasks((current) => ({ count: current.count, stale: true }));
         }
@@ -253,14 +267,23 @@ export function AppShell() {
         </div>
 
         <div className="mui-sidebar-section px-3 pb-1">
-          <div className="nav-section mui-eyebrow px-2 mb-1.5">制作流程</div>
+          <div className="nav-section mui-eyebrow px-2 mb-1.5">工作空间</div>
           <nav className="space-y-0.5">
-            {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+            {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
           </nav>
         </div>
 
+        {projectId && (
+          <div className="mui-sidebar-section px-3 py-2">
+            <div className="nav-section mui-eyebrow px-2 mb-1.5">五阶段生产链</div>
+            <nav className="space-y-0.5">
+              {stageNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+            </nav>
+          </div>
+        )}
+
         <div className="mui-sidebar-section px-3 py-2">
-          <div className="nav-section mui-eyebrow px-2 mb-1.5">生产工具</div>
+          <div className="nav-section mui-eyebrow px-2 mb-1.5">辅助工具</div>
           <nav className="space-y-0.5">
             {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
           </nav>
@@ -279,7 +302,7 @@ export function AppShell() {
 
         <div className="mui-sidebar-section px-3 pb-3 space-y-1 relative z-10">
           <div className="sidebar-footnote rounded-lg px-2.5 py-2 text-[10px] flex items-center gap-1.5"
-            style={{ background: "rgba(23,23,53,0.65)", border: "1px solid rgba(55,49,95,0.6)", color: "var(--color-text-dim)" }}>
+            style={{ background: "rgba(35,31,22,0.65)", border: "1px solid rgba(72,78,92,0.6)", color: "var(--color-text-dim)" }}>
             <HardDrive size={11} style={{ color: "var(--color-mint)" }} />
             本机运行 · 素材不出本机
           </div>
@@ -307,7 +330,7 @@ export function AppShell() {
           <div className="mui-topbar-context flex items-center gap-2 min-w-0">
             <FolderOpen size={14} style={{ color: "var(--color-primary)" }} />
             <span className="text-[13px] font-semibold truncate max-w-[240px]" title={projectName || undefined}>
-              {projectName || "项目总览"}
+              {projectName || "MUXI 工作台"}
             </span>
             {rootPath && (
               <span className="mui-topbar-path text-[10px] truncate max-w-[300px] hidden 2xl:block" style={{ color: "var(--color-text-dim)" }} title={rootPath}>
@@ -398,6 +421,17 @@ export function AppShell() {
         </footer>
       </div>
 
+      <nav className="mui-mobile-nav" aria-label="主要工作空间">
+        {primaryNav.map((item) => (
+          <NavItem
+            key={`mobile-${item.to}`}
+            item={item}
+            projectId={projectId}
+            activeOverride={item.to.includes("/workflow") && isWorkflowActive}
+          />
+        ))}
+      </nav>
+
       {assistantOpen && (
         <>
           <button
@@ -428,7 +462,7 @@ export function AppShell() {
             </IconButton>
           </div>
           <div className="mui-assistant-content space-y-3">
-            <div className="mui-bubble" style={{ background: "rgba(163,91,255,0.12)", border: "1px solid rgba(163,91,255,0.22)" }}>
+            <div className="mui-bubble" style={{ background: "rgba(240,166,60,0.12)", border: "1px solid rgba(240,166,60,0.22)" }}>
               {message}
             </div>
             <div className="mui-card-flat p-3 space-y-2">
@@ -449,6 +483,12 @@ export function AppShell() {
             </div>
             <div className="mui-card-flat p-3 space-y-1.5" style={{ color: "var(--color-text-muted)" }}>
               <div className="mui-eyebrow">下一步</div>
+              <button
+                className="flex items-center justify-between w-full text-left"
+                onClick={() => { if (projectId) navigate("/project/" + projectId + "/agent"); setAssistantOpen(false); }}
+              >
+                <span>进入小幕智能体工作台</span><ChevronRight size={12} />
+              </button>
               <button className="flex items-center justify-between w-full text-left" onClick={() => navigate("/projects")}>
                 <span>回到项目总览</span><ChevronRight size={12} />
               </button>
