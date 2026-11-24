@@ -36,4 +36,15 @@ describe("visual evidence request preview", () => {
     expect(preview.estimatedCostUsdMax).toBeNull();
     expect(preview.costNote).toContain("以 Provider 返回的实际用量为准");
   });
+  it("makes an enabled visual request with no local keyframes explicitly non-sendable", () => {
+    const preview = buildRequestPreview(provider, "", 0, {
+      includeVisualEvidence: true,
+      visualFrameCount: 0,
+    });
+    const visual = preview.fields.find((field) => field.name === "本地关键帧图片");
+    expect(preview.visualFrameCount).toBe(0);
+    expect(visual?.included).toBe(false);
+    expect(visual?.note).toContain("不会发送图片");
+  });
+
 });
