@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   BarChart3, BookOpen, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
-  HelpCircle, Home, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, Workflow, X,
+  HelpCircle, Home, Layers, ListChecks, MonitorPlay, Moon, Scissors, Settings, Sparkles, Star, Sun, Workflow, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { assistantMessage, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
@@ -90,6 +90,17 @@ export function AppShell() {
     setWorkflowMode(mode);
     try { window.localStorage.setItem("muxi:workflow-mode", mode); } catch { /* preference is optional */ }
   };
+  const [themeMode, setThemeMode] = useState<"system" | "light" | "dark">(() => {
+    try {
+      const saved = window.localStorage.getItem("muxi:theme-mode");
+      return saved === "light" || saved === "dark" ? saved : "system";
+    } catch { return "system"; }
+  });
+  useEffect(() => {
+    document.documentElement.dataset.muxiTheme = themeMode;
+    try { window.localStorage.setItem("muxi:theme-mode", themeMode); } catch { /* preference is optional */ }
+    return () => { delete document.documentElement.dataset.muxiTheme; };
+  }, [themeMode]);
   const [rootPath, setRootPath] = useState("");
   const [rightsMissing, setRightsMissing] = useState(false);
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -390,6 +401,13 @@ export function AppShell() {
           </div>
 
           <div className="mui-topbar-actions ml-auto">
+            <button type="button" className="mui-theme-toggle" data-testid="theme-toggle"
+              aria-label={themeMode === "light" ? "切换到深色外观" : themeMode === "dark" ? "跟随系统外观" : "切换到浅色外观"}
+              title={themeMode === "system" ? "外观：跟随系统" : themeMode === "light" ? "外观：浅色" : "外观：深色"}
+              onClick={() => setThemeMode((mode) => mode === "system" ? "light" : mode === "light" ? "dark" : "system")}>
+              {themeMode === "light" ? <Sun size={15}/> : <Moon size={15}/>}
+              <span>{themeMode === "system" ? "系统" : themeMode === "light" ? "浅色" : "深色"}</span>
+            </button>
             <div className="mui-mode-switch" role="group" aria-label="工作模式">
               <button type="button" data-testid="mode-quick" aria-pressed={workflowMode === "quick"}
                 className={workflowMode === "quick" ? "is-active" : ""}
