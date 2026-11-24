@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { FileImage, Film, Plus, Save, Trash2, Upload, X } from "lucide-react";
+import { FileImage, Film, Layers, Plus, Save, Trash2, Upload, X } from "lucide-react";
 import { PageHeader, Panel, PanelHead, NoticeBanner, ErrorBanner } from "../components/ui";
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
@@ -138,20 +138,21 @@ export function PackagingPage() {
   return (
     <div className="space-y-5">
       <PageHeader
+        icon={Layers}
         title="模板与片尾库"
-        description="管理本机可复用的包装模板与片尾文案。模板默认全程展示，剧名变量会绑定当前项目名称。"
+        subtitle="管理本机可复用的包装模板与片尾文案。模板默认全程展示，剧名变量会绑定当前项目名称。"
       />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {notice && <NoticeBanner>{notice}</NoticeBanner>}
       <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
         <Panel>
-          <PanelHead title={templateEditing ? "编辑模板" : "添加模板"} description="支持图片或动态视频素材；实际剪映叠加轨道将在后续适配阶段接入。" />
+          <PanelHead title={templateEditing ? "编辑模板" : "添加模板"} meta="支持图片/动态视频；剪映叠加轨道后续接入" />
           <div className="space-y-3 p-4">
             <label className="block text-xs">模板名称<input className="mui-input mt-1 w-full" value={templateForm.name} onChange={(e) => setTemplateForm((v) => ({ ...v, name: e.target.value }))} placeholder="例如：热播短剧全程包装" /></label>
             <label className="block text-xs">说明<input className="mui-input mt-1 w-full" value={templateForm.description} onChange={(e) => setTemplateForm((v) => ({ ...v, description: e.target.value }))} placeholder="模板用途或品牌说明" /></label>
             <div className="flex gap-2 items-center">
               <input className="mui-input flex-1 min-w-0" value={templateForm.assetPath} readOnly placeholder="请选择模板图片/视频文件" />
-              <button className="mui-button" onClick={() => void chooseAsset("template")}><Upload size={14} /> 选择素材</button>
+              <button className="mui-btn" onClick={() => void chooseAsset("template")}><Upload size={14} /> 选择素材</button>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="block text-xs">素材类型<select className="mui-input mt-1 w-full" value={templateForm.assetKind} onChange={(e) => setTemplateForm((v) => ({ ...v, assetKind: e.target.value as "image" | "video" }))}><option value="image">图片</option><option value="video">动态视频</option></select></label>
@@ -159,7 +160,7 @@ export function PackagingPage() {
             </div>
             <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>展示方式：全程展示 · 变量：项目名称自动绑定</div>
             <div className="flex gap-2">
-              <button className="mui-button mui-button-primary" disabled={busy} onClick={() => void submitTemplate()}><Save size={14} /> {templateEditing ? "保存修改" : "添加模板"}</button>
+              <button className="mui-btn mui-btn-primary" disabled={busy} onClick={() => void submitTemplate()}><Save size={14} /> {templateEditing ? "保存修改" : "添加模板"}</button>
               {templateEditing && <button className="mui-button" onClick={() => { setTemplateEditing(null); setTemplateForm({ name: "", description: "", assetPath: "", assetKind: "image", tags: "" }); }}><X size={14} /> 取消</button>}
             </div>
           </div>
@@ -180,7 +181,7 @@ export function PackagingPage() {
         </Panel>
 
         <Panel>
-          <PanelHead title={outroEditing ? "编辑片尾" : "添加片尾"} description="可保存片尾文案，也可附带图片或动态素材；批量生产时会为不同成片轮换分配。" />
+          <PanelHead title={outroEditing ? "编辑片尾" : "添加片尾"} meta="支持文案/图片/动态素材，批量生产时可轮换分配" />
           <div className="space-y-3 p-4">
             <label className="block text-xs">片尾名称<input className="mui-input mt-1 w-full" value={outroForm.name} onChange={(e) => setOutroForm((v) => ({ ...v, name: e.target.value }))} placeholder="例如：完整版引导" /></label>
             <label className="block text-xs">片尾文案<textarea className="mui-input mt-1 w-full" rows={3} value={outroForm.contentText} onChange={(e) => setOutroForm((v) => ({ ...v, contentText: e.target.value }))} placeholder="点击下方链接，观看完整版剧情" /></label>
