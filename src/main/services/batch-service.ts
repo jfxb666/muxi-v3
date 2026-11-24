@@ -282,15 +282,13 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     return { ok: false, errorSummary: `候选片段过短或超出可用范围（批次 ${batch.duration_min_sec}-${batch.duration_max_sec}s）` };
   }
 
-  // C-05：删除旧方案、写入新方案/片段、校验与批次状态更新在同一个 SQLite 事务中；
-  // 任一失败（含校验异常）整体回滚，保证旧的已验证方案不会被半成品覆盖。
+  // C-05：新一轮策划只追加新方案；已有方案及其版本快照不得因重新策划而被删除。
   db.exec("BEGIN IMMEDIATE");
   try {
     if (options.onlyIfEmpty) {
       const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
       if (existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
     }
-    db.prepare("DELETE FROM variants WHERE batch_id = ?").run(batchId);
 
     const targetCount = Math.min(batch.target_count, batch.max_count);
     const accepted: VariantComposition[] = [];
