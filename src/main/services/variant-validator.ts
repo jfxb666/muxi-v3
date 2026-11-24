@@ -52,9 +52,9 @@ export function loadVariantComposition(variantId: string): VariantComposition | 
 export function validateVariant(variantId: string): VariantValidation {
   const db = getDatabase();
   const variant = db.prepare(
-    "SELECT v.id, v.batch_id, b.duration_min_sec, b.duration_max_sec, b.project_id FROM variants v JOIN batches b ON b.id = v.batch_id WHERE v.id = ?"
+    "SELECT v.id, v.batch_id, b.duration_min_sec, b.duration_max_sec, b.duration_tolerance_sec, b.project_id FROM variants v JOIN batches b ON b.id = v.batch_id WHERE v.id = ?"
   ).get(variantId) as
-    | { id: string; batch_id: string; duration_min_sec: number; duration_max_sec: number; project_id: string }
+    | { id: string; batch_id: string; duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; project_id: string }
     | undefined;
 
   const errors: string[] = [];
@@ -116,8 +116,12 @@ export function validateVariant(variantId: string): VariantValidation {
 
   const minMs = variant.duration_min_sec * 1000;
   const maxMs = variant.duration_max_sec * 1000;
+  const toleratedMaxMs = (variant.duration_max_sec + variant.duration_tolerance_sec) * 1000;
   if (totalDurationMs < minMs) errors.push(`总时长 ${(totalDurationMs / 1000).toFixed(1)}s 低于下限 ${variant.duration_min_sec}s`);
-  if (totalDurationMs > maxMs) errors.push(`总时长 ${(totalDurationMs / 1000).toFixed(1)}s 超过上限 ${variant.duration_max_sec}s`);
+  if (totalDurationMs > maxMs && totalDurationMs <= toleratedMaxMs) {
+    warnings.push(`总时长 ${(totalDurationMs / 1000).toFixed(1)}s 超出目标上限 ${variant.duration_max_sec}s，但在容忍范围内（+${variant.duration_tolerance_sec}s）`);
+  }
+  if (totalDurationMs > toleratedMaxMs) errors.push(`总时长 ${(totalDurationMs / 1000).toFixed(1)}s 超过上限及容忍值 ${(variant.duration_max_sec + variant.duration_tolerance_sec)}s`);
 
   for (let i = 0; i < segments.length; i++) {
     for (let j = i + 1; j < segments.length; j++) {
