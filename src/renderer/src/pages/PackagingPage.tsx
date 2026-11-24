@@ -161,7 +161,7 @@ export function PackagingPage() {
             <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>展示方式：全程展示 · 变量：项目名称自动绑定</div>
             <div className="flex gap-2">
               <button className="mui-btn mui-btn-primary" disabled={busy} onClick={() => void submitTemplate()}><Save size={14} /> {templateEditing ? "保存修改" : "添加模板"}</button>
-              {templateEditing && <button className="mui-button" onClick={() => { setTemplateEditing(null); setTemplateForm({ name: "", description: "", assetPath: "", assetKind: "image", tags: "" }); }}><X size={14} /> 取消</button>}
+              {templateEditing && <button className="mui-btn" onClick={() => { setTemplateEditing(null); setTemplateForm({ name: "", description: "", assetPath: "", assetKind: "image", tags: "" }); }}><X size={14} /> 取消</button>}
             </div>
           </div>
           <div className="border-t p-4 space-y-2" style={{ borderColor: "var(--color-border)" }}>
@@ -173,8 +173,8 @@ export function PackagingPage() {
                   <div className="text-sm font-medium">{item.name} <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>v{item.version} · 全程展示</span></div>
                   <div className="text-xs truncate" style={{ color: "var(--color-text-muted)" }}>{item.asset_path}</div>
                 </div>
-                <button className="mui-button" onClick={() => editTemplate(item)}>编辑</button>
-                <button className="mui-button" onClick={() => void disableTemplate(item)}><Trash2 size={13} /> 停用</button>
+                <button className="mui-btn" onClick={() => editTemplate(item)}>编辑</button>
+                <button className="mui-btn" onClick={() => void disableTemplate(item)}><Trash2 size={13} /> 停用</button>
               </div>
             ))}
           </div>
@@ -187,15 +187,15 @@ export function PackagingPage() {
             <label className="block text-xs">片尾文案<textarea className="mui-input mt-1 w-full" rows={3} value={outroForm.contentText} onChange={(e) => setOutroForm((v) => ({ ...v, contentText: e.target.value }))} placeholder="点击下方链接，观看完整版剧情" /></label>
             <div className="flex gap-2 items-center">
               <input className="mui-input flex-1 min-w-0" value={outroForm.assetPath} readOnly placeholder="可选：选择片尾图片/视频文件" />
-              <button className="mui-button" onClick={() => void chooseAsset("outro")}><Upload size={14} /> 选择素材</button>
+              <button className="mui-btn" onClick={() => void chooseAsset("outro")}><Upload size={14} /> 选择素材</button>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="block text-xs">素材类型<select className="mui-input mt-1 w-full" value={outroForm.assetKind} onChange={(e) => setOutroForm((v) => ({ ...v, assetKind: e.target.value as "text" | "image" | "video" }))}><option value="text">仅文案</option><option value="image">图片</option><option value="video">动态视频</option></select></label>
               <label className="block text-xs">内容标签<input className="mui-input mt-1 w-full" value={outroForm.tags} onChange={(e) => setOutroForm((v) => ({ ...v, tags: e.target.value }))} placeholder="悬念、情感、追更" /></label>
             </div>
             <div className="flex gap-2">
-              <button className="mui-button mui-button-primary" disabled={busy} onClick={() => void submitOutro()}><Plus size={14} /> {outroEditing ? "保存修改" : "添加片尾"}</button>
-              {outroEditing && <button className="mui-button" onClick={() => { setOutroEditing(null); setOutroForm({ name: "", contentText: "", assetPath: "", assetKind: "text", tags: "" }); }}><X size={14} /> 取消</button>}
+              <button className="mui-btn mui-btn-primary" disabled={busy} onClick={() => void submitOutro()}><Plus size={14} /> {outroEditing ? "保存修改" : "添加片尾"}</button>
+              {outroEditing && <button className="mui-btn" onClick={() => { setOutroEditing(null); setOutroForm({ name: "", contentText: "", assetPath: "", assetKind: "text", tags: "" }); }}><X size={14} /> 取消</button>}
             </div>
           </div>
           <div className="border-t p-4 space-y-2" style={{ borderColor: "var(--color-border)" }}>
@@ -206,8 +206,8 @@ export function PackagingPage() {
                   <div className="text-sm font-medium">{item.name} <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>v{item.version}</span></div>
                   <div className="text-xs truncate" style={{ color: "var(--color-text-muted)" }}>{item.content_text || item.asset_path}</div>
                 </div>
-                <button className="mui-button" onClick={() => editOutro(item)}>编辑</button>
-                <button className="mui-button" onClick={() => void disableOutro(item)}><Trash2 size={13} /> 停用</button>
+                <button className="mui-btn" onClick={() => editOutro(item)}>编辑</button>
+                <button className="mui-btn" onClick={() => void disableOutro(item)}><Trash2 size={13} /> 停用</button>
               </div>
             ))}
           </div>
