@@ -83,11 +83,14 @@ export function createTemplate(input: {
 }
 
 export function updateTemplate(input: {
-  templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video";
+  projectId: string; templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video";
   contentTags?: string[]; definition?: Record<string, unknown>; enabled?: boolean;
 }, db = getDatabase()) {
   if (!input.name.trim()) throw new Error("模板名称不能为空");
   assertLocalFile(input.assetPath);
+  const current = db.prepare("SELECT project_id FROM presentation_templates WHERE id = ?").get(input.templateId) as { project_id: string | null } | undefined;
+  if (!current) throw new Error("模板不存在");
+  assertProjectScope(db, input.projectId, current.project_id);
   const result = db.prepare(`UPDATE presentation_templates SET
     name = ?, description = ?, asset_path = ?, asset_kind = ?, content_tags_json = ?, definition_json = ?,
     version = version + 1, enabled = ?, updated_at = datetime('now') WHERE id = ?`).run(
@@ -128,7 +131,7 @@ export function createOutro(input: {
 }
 
 export function updateOutro(input: {
-  outroId: string; name: string; contentText?: string; assetPath?: string | null;
+  projectId: string; outroId: string; name: string; contentText?: string; assetPath?: string | null;
   assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean;
 }, db = getDatabase()) {
   if (!input.name.trim()) throw new Error("片尾名称不能为空");
@@ -136,6 +139,9 @@ export function updateOutro(input: {
   const assetPath = input.assetPath?.trim() || null;
   if (!contentText && !assetPath) throw new Error("片尾至少需要文案或一个素材文件");
   if (assetPath) assertLocalFile(assetPath);
+  const current = db.prepare("SELECT project_id FROM outro_library WHERE id = ?").get(input.outroId) as { project_id: string | null } | undefined;
+  if (!current) throw new Error("片尾不存在");
+  assertProjectScope(db, input.projectId, current.project_id);
   const result = db.prepare(`UPDATE outro_library SET
     name = ?, content_text = ?, asset_path = ?, asset_kind = ?, content_tags_json = ?,
     version = version + 1, enabled = ?, updated_at = datetime('now') WHERE id = ?`).run(
