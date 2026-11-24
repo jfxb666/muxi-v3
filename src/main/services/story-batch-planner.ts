@@ -186,6 +186,7 @@ export function generateStoryBatchPlan(
 
   const createdHookUse = new Map<string, number>();
   const createdEndingUse = new Map<string, number>();
+  let plansToCreate: PlannedStoryVariant[] = [];
   db.exec("BEGIN IMMEDIATE");
   try {
     // Re-check only-if-empty workflows under the write lock to close the race.
@@ -206,7 +207,7 @@ export function generateStoryBatchPlan(
       priorByVariant.set(row.variant_id, ids);
     }
     const priorSignatures = new Set([...priorByVariant.values()].map((ids) => ids.join("|")));
-    const plansToCreate = accepted.filter((plan) => !priorSignatures.has([plan.hook.candidate_id, ...plan.body.map((item) => item.candidate_id), plan.ending.candidate_id].join("|")));
+    plansToCreate = accepted.filter((plan) => !priorSignatures.has([plan.hook.candidate_id, ...plan.body.map((item) => item.candidate_id), plan.ending.candidate_id].join("|")));
     if (plansToCreate.length < batch.min_count) throw new Error(`排除与历史策划重复的组合后，只剩 ${plansToCreate.length} 条新方案，低于最低数量 ${batch.min_count}；请补充不同高光或调整剧情关联`);
     const priorHookUse = new Map<string, number>();
     const priorEndingUse = new Map<string, number>();
