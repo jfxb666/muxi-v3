@@ -106,8 +106,8 @@ describe("migrations", () => {
     ).toThrow();
   });
 
-  it("applies v11-v20 when upgrading from a v10 database (C-06)", () => {
-    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用 v11-v17。
+  it("applies v11-v21 when upgrading from a v10 database (C-06)", () => {
+    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用后续所有迁移。
     for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
       db.exec(migration.sql);
       db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)").run(migration.version, migration.name);
@@ -115,10 +115,14 @@ describe("migrations", () => {
     runMigrations(db);
     const versions = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
     const columns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
     expect(columns.some((c) => c.name === "qa_report_id")).toBe(true);
     expect(columns.some((c) => c.name === "invalidated_at")).toBe(true);
+    const variantColumns = db.prepare("PRAGMA table_info(variants)").all() as { name: string }[];
+    expect(variantColumns.some((column) => column.name === "plan_run_id")).toBe(true);
+    const runTable = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'variant_plan_runs'").get() as { name: string } | undefined;
+    expect(runTable?.name).toBe("variant_plan_runs");
   });
 
   it("deduplicates legacy artifact keys before applying the v14 unique index", () => {
@@ -163,7 +167,7 @@ describe("migrations", () => {
     expect(columnsAfter.some((c) => c.name === "qa_report_id")).toBe(true);
     const versionsAfter = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
   });
 });
 
