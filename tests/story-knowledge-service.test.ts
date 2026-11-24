@@ -72,6 +72,9 @@ describe("story knowledge graph", () => {
     const links = listCandidateStoryLinks("p1", db) as Array<{ candidate_id: string; event_id: string; thread_id: string; link_role: string; evidence_ids: string }>;
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({ candidate_id: "c1", event_id: event, thread_id: thread, link_role: "hook", evidence_ids: '["ev1"]' });
+    updateStoryReviewStatus({ projectId: "p1", itemType: "candidate_link", itemId: links[0].id, reviewStatus: "human_confirmed" }, db);
+    expect(db.prepare("SELECT review_status FROM candidate_story_links WHERE id = ?").get(links[0].id))
+      .toMatchObject({ review_status: "human_confirmed" });
   });
 
   it("rejects story thread event orders that reverse the source timeline", () => {
