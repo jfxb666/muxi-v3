@@ -142,12 +142,12 @@ const api = {
   templates: {
     list: (input?: { projectId?: string }) => invoke("muxi:templates:list", input ?? {}),
     create: (input: { projectId?: string | null; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown> }) => invoke("muxi:templates:create", input),
-    update: (input: { templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown>; enabled?: boolean }) => invoke("muxi:templates:update", input),
+    update: (input: { projectId: string; templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown>; enabled?: boolean }) => invoke("muxi:templates:update", input),
   },
   outros: {
     list: (input?: { projectId?: string }) => invoke("muxi:outros:list", input ?? {}),
     create: (input: { projectId?: string | null; name: string; contentText?: string; assetPath?: string | null; assetKind?: "text" | "image" | "video"; contentTags?: string[] }) => invoke("muxi:outros:create", input),
-    update: (input: { outroId: string; name: string; contentText?: string; assetPath?: string | null; assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean }) => invoke("muxi:outros:update", input),
+    update: (input: { projectId: string; outroId: string; name: string; contentText?: string; assetPath?: string | null; assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean }) => invoke("muxi:outros:update", input),
   },
   batches: {
     create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => invoke("muxi:batches:create", input),
