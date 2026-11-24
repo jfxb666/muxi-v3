@@ -121,6 +121,7 @@ describe("story knowledge graph", () => {
   });
   it("persists model story graph with source evidence and review status", () => {
     db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene1', 'p1', 'a1', 'scene', 1000, 5000, '')").run();
+    db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene2', 'p1', 'a1', 'scene', 6000, 9000, '')").run();
     const result = persistModelStoryGraph({
       projectId: "p1",
       sourceAssetId: "a1",
@@ -134,7 +135,7 @@ describe("story knowledge graph", () => {
       }],
       events: [
         { key: "v1", title: "当面对质", startMs: 1000, endMs: 5000, confidence: "high", sceneIds: [1], participantKeys: [{ entityKey: "p1", role: "confronts" }] },
-        { key: "v2", title: "揭露秘密", startMs: 6000, endMs: 9000, confidence: "medium", sceneIds: [] },
+        { key: "v2", title: "揭露秘密", startMs: 6000, endMs: 9000, confidence: "medium", sceneIds: [2] },
       ],
       eventLinks: [{
         fromKey: "v1", toKey: "v2", linkType: "reveals", description: "对质引出秘密",
@@ -145,7 +146,7 @@ describe("story knowledge graph", () => {
         eventKeys: [{ eventKey: "v2" }, { eventKey: "v1" }],
         confidence: "medium", sceneIds: [1],
       }],
-      scenes: [{ index: 1, id: "scene1", startMs: 1000, endMs: 5000 }],
+      scenes: [{ index: 1, id: "scene1", startMs: 1000, endMs: 5000 }, { index: 2, id: "scene2", startMs: 6000, endMs: 9000 }],
       transcripts: [{ id: "ev1", startMs: 1000, endMs: 5000 }],
     }, db);
 
@@ -165,14 +166,15 @@ describe("story knowledge graph", () => {
     const input = {
       projectId: "p1",
       sourceAssetId: "a1",
-      entities: [{ key: "p1", entityType: "person" as const, name: "重复人物", confidence: "medium" as const, sceneIds: [] }],
+      entities: [{ key: "p1", entityType: "person" as const, name: "重复人物", confidence: "medium" as const, sceneIds: [1] }],
       relations: [],
       events: [{ key: "v1", title: "重复事件", startMs: 1000, endMs: 5000, confidence: "medium" as const, sceneIds: [] }],
       eventLinks: [],
       threads: [],
-      scenes: [],
+      scenes: [{ index: 1, id: "scene1", startMs: 1000, endMs: 5000 }],
       transcripts: [],
     };
+    db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene1', 'p1', 'a1', 'scene', 1000, 5000, '')").run();
     const first = persistModelStoryGraph(input, db);
     const second = persistModelStoryGraph(input, db);
     expect(first.entitiesCreated).toBe(1);
@@ -190,9 +192,11 @@ describe("story knowledge graph", () => {
       entities: [],
       relations: [],
       eventLinks: [],
-      scenes: [],
+      scenes: [{ index: 1, id: "scene1", startMs: 1000, endMs: 5000 }],
       transcripts: [],
     };
+    db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene1', 'p1', 'a1', 'scene', 1000, 5000, '')").run();
+    db.prepare("INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text) VALUES ('scene2', 'p1', 'a2', 'scene', 2000, 6000, '')").run();
     persistModelStoryGraph({
       ...base,
       sourceAssetId: "a1",
@@ -202,6 +206,7 @@ describe("story knowledge graph", () => {
     persistModelStoryGraph({
       ...base,
       sourceAssetId: "a2",
+      scenes: [{ index: 1, id: "scene2", startMs: 2000, endMs: 6000 }],
       events: [{ key: "v2", title: "第二次冲突", startMs: 2000, endMs: 6000, confidence: "medium" }],
       threads: [{ threadType: "conflict", title: "跨集矛盾", eventKeys: [{ eventKey: "v2" }], confidence: "medium" }],
     }, db);
