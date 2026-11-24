@@ -292,7 +292,8 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
   try {
     for (const entity of input.entities) {
       const name = entity.name.trim();
-      if (!name) continue;
+      const entityEvidenceIds = sceneEvidence(entity.sceneIds);
+      if (!name || entityEvidenceIds.length === 0) continue;
       const existing = db.prepare(
         "SELECT id FROM story_entities WHERE project_id = ? AND entity_type = ? AND canonical_name = ? ORDER BY created_at LIMIT 1"
       ).get(input.projectId, entity.entityType, name) as { id: string } | undefined;
@@ -307,7 +308,7 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
         entitiesCreated++;
       }
       entityIds.set(entity.key, id);
-      attachEvidence(db, input.projectId, "entity", id, sceneEvidence(entity.sceneIds), "identifies", confidence(entity.confidence));
+      attachEvidence(db, input.projectId, "entity", id, entityEvidenceIds, "identifies", confidence(entity.confidence));
     }
 
     const existingEventOrder = db.prepare(
@@ -317,6 +318,8 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
     for (const [index, event] of orderedEvents.entries()) {
       if (!event.title.trim() || event.startMs < 0 || event.endMs <= event.startMs ||
           (asset.duration_ms !== null && event.endMs > asset.duration_ms)) continue;
+      const eventEvidenceIds = rangeEvidence(event.startMs, event.endMs, event.sceneIds);
+      if (eventEvidenceIds.length === 0) continue;
       const existing = db.prepare(
         "SELECT id FROM story_events WHERE project_id = ? AND source_asset_id = ? AND source_start_ms = ? AND source_end_ms = ? AND title = ? ORDER BY created_at LIMIT 1"
       ).get(input.projectId, input.sourceAssetId, event.startMs, event.endMs, event.title.trim()) as { id: string } | undefined;
@@ -339,13 +342,14 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
         const entityId = entityIds.get(participant.entityKey);
         if (entityId) participantInsert.run(id, entityId, participant.role?.trim() || "participant");
       }
-      attachEvidence(db, input.projectId, "event", id, rangeEvidence(event.startMs, event.endMs, event.sceneIds), "describes", confidence(event.confidence));
+      attachEvidence(db, input.projectId, "event", id, eventEvidenceIds, "describes", confidence(event.confidence));
     }
 
     for (const relation of input.relations) {
       const subjectId = entityIds.get(relation.subjectKey);
       const objectId = entityIds.get(relation.objectKey);
-      if (!subjectId || !objectId || subjectId === objectId) continue;
+      const relationEvidenceIds = sceneEvidence(relation.sceneIds);
+      if (!subjectId || !objectId || subjectId === objectId || relationEvidenceIds.length === 0) continue;
       const exists = db.prepare(
         "SELECT id FROM story_relations WHERE project_id = ? AND subject_entity_id = ? AND object_entity_id = ? AND relation_type = ? LIMIT 1"
       ).get(input.projectId, subjectId, objectId, relation.relationType.trim());
@@ -357,7 +361,7 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
         id, input.projectId, subjectId, objectId, relation.relationType.trim(),
         relation.description?.trim() ?? "", confidence(relation.confidence)
       );
-      attachEvidence(db, input.projectId, "relation", id, sceneEvidence(relation.sceneIds), "supports", confidence(relation.confidence));
+      attachEvidence(db, input.projectId, "relation", id, relationEvidenceIds, "supports", confidence(relation.confidence));
       relationsCreated++;
     }
 
@@ -365,6 +369,11 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
       const fromId = eventIds.get(link.fromKey);
       const toId = eventIds.get(link.toKey);
       if (!fromId || !toId || fromId === toId) continue;
+      const linkEvidenceIds = [...new Set([
+        ...sceneEvidence(link.sceneIds),
+        ...(db.prepare("SELECT evidence_id FROM story_evidence_links WHERE owner_type = 'event' AND owner_id IN (?, ?)").all(fromId, toId) as Array<{ evidence_id: string }>).map((row) => row.evidence_id),
+      ])];
+      if (linkEvidenceIds.length === 0) continue;
       const from = db.prepare("SELECT episode_order, source_start_ms FROM story_events WHERE id = ?").get(fromId) as { episode_order: number; source_start_ms: number };
       const to = db.prepare("SELECT episode_order, source_start_ms FROM story_events WHERE id = ?").get(toId) as { episode_order: number; source_start_ms: number };
       if (["causes", "precedes", "enables"].includes(link.linkType) &&
@@ -379,7 +388,7 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
         VALUES (?, ?, ?, ?, ?, ?, ?, 'needs_review')`).run(
         id, input.projectId, fromId, toId, link.linkType, link.description?.trim() ?? "", confidence(link.confidence)
       );
-      attachEvidence(db, input.projectId, "event_link", id, sceneEvidence(link.sceneIds), "supports", confidence(link.confidence));
+      attachEvidence(db, input.projectId, "event_link", id, linkEvidenceIds, "supports", confidence(link.confidence));
       eventLinksCreated++;
     }
 
