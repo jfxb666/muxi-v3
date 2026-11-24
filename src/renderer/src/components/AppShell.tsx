@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  BarChart3, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
+  BarChart3, BookOpen, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
   HelpCircle, Home, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, Workflow, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -19,6 +19,7 @@ const primaryNav = [
 const stageNav = [
   { to: "/project/:projectId/assets", label: "素材准备", icon: Film },
   { to: "/project/:projectId/analysis", label: "内容理解", icon: Sparkles },
+  { to: "/project/:projectId/story", label: "剧情校正", icon: BookOpen },
   { to: "/project/:projectId/candidates", label: "高光审核", icon: Star },
   { to: "/project/:projectId/composition", label: "组合编排", icon: Layers },
   { to: "/project/:projectId/export", label: "交付导出", icon: Download },
