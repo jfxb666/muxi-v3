@@ -14,7 +14,7 @@ function reviewStatus(value: ReviewStatus | undefined): ReviewStatus {
 }
 
 function normalizeEntityLabel(value: string): string {
-  return value.normalize("NFKC").trim().toLocaleLowerCase().replace(/\\s+/g, "");
+  return value.normalize("NFKC").trim().toLocaleLowerCase().replace(/\s+/g, "");
 }
 
 function parseEntityAliases(value: string): string[] {
