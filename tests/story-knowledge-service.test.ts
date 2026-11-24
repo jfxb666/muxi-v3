@@ -64,7 +64,7 @@ describe("story knowledge graph", () => {
       eventOrder: 1, title: "当面对质", participantIds: [{ entityId: entity }],
     }, db);
     const thread = createStoryThread({ projectId: "p1", threadType: "conflict", title: "信任危机", events: [{ eventId: event }] }, db);
-    db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason, evidence_ids, review_status) VALUES ('c1', 'a1', 'p1', 2000, 6000, '情绪爆发', '[\\"ev1\\"]', 'approved')").run();
+    db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason, evidence_ids, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("c1", "a1", "p1", 2000, 6000, "情绪爆发", JSON.stringify(["ev1"]), "approved");
     linkCandidateToStoryEvent({
       projectId: "p1", candidateId: "c1", eventId: event, threadId: thread, role: "hook",
       rationale: "该片段呈现冲突爆发，可作为开头钩子",
