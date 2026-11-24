@@ -16,7 +16,6 @@ declare global {
       assets: {
         import: (input: { projectId: string; filePath: string }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
-        review: (input: { projectId: string; itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link"; itemId: string; reviewStatus: "needs_review" | "human_confirmed" | "rejected" }) => Promise<unknown>;
         remove: (input: { assetId: string }) => Promise<unknown>;
         recheck: (input: { assetId: string }) => Promise<unknown>;
       };
@@ -117,6 +116,7 @@ declare global {
       };
       storyKnowledge: {
         list: (input: { projectId: string }) => Promise<unknown>;
+        review: (input: { projectId: string; itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link"; itemId: string; reviewStatus: "needs_review" | "human_confirmed" | "rejected" }) => Promise<unknown>;
         createEntity: (input: { projectId: string; entityType: "person" | "place" | "organization" | "object" | "unknown"; name: string; canonicalName?: string; aliases?: string[]; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
         createEvent: (input: { projectId: string; sourceAssetId: string; episodeOrder: number; sourceStartMs: number; sourceEndMs: number; eventOrder: number; eventType?: string; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; participantIds?: Array<{ entityId: string; role?: string }>; evidenceIds?: string[] }) => Promise<unknown>;
         createRelation: (input: { projectId: string; subjectEntityId: string; objectEntityId: string; relationType: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
