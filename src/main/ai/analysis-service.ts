@@ -47,7 +47,7 @@ export interface AnalysisResult {
   storyGraphCounts?: { entities: number; events: number; relations: number; eventLinks: number; threads: number };
 }
 
-const PROMPT_VERSION = "analysis-v3-multimodal-keyframes";
+const PROMPT_VERSION = "analysis-v4-story-graph-multimodal";
 const MAX_VISUAL_FRAMES = 8;
 const MAX_VISUAL_FRAME_BYTES = 512 * 1024;
 const MAX_VISUAL_TOTAL_BYTES = 3 * 1024 * 1024;
