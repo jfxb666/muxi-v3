@@ -833,6 +833,19 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:storyKnowledge:review", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        itemType: z.enum(["entity", "relation", "event", "event_link", "thread", "candidate_link"]),
+        itemId: z.string().uuid(),
+        reviewStatus: z.enum(["needs_review", "human_confirmed", "rejected"]),
+      }), raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.updateStoryReviewStatus(input));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:storyKnowledge:createEntity", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
