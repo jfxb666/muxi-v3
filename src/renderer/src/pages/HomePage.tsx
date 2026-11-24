@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Bot, FolderOpen, Layers3, Plus, Sparkles, Workflow,
-  Clock3, HardDrive, RefreshCw,
+  ArrowUpRight, Bot, CheckCircle2, Clock3, Film, FolderOpen, HardDrive,
+  Layers3, Plus, RefreshCw, Sparkles, Workflow,
 } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorBanner, Skeleton } from "../components/ui";
 
@@ -25,6 +25,8 @@ interface ProjectOverview extends Project {
   root_status: "available" | "empty" | "missing" | "not_directory" | "unreadable";
 }
 type IpcResult<T> = { ok: boolean; data?: T; error?: string };
+
+const pipeline = ["素材准备", "内容理解", "高光审核", "组合编排", "交付导出"];
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -79,83 +81,143 @@ export function HomePage() {
     : focusOverview.export_count === 0 ? "检查成片并导出"
     : "继续生产或查看交付记录";
 
+  const openWorkflow = () => navigate(focus ? `/project/${focus.project.id}/workflow` : "/projects");
+  const openAgent = () => navigate(focus ? `/project/${focus.project.id}/agent` : "/projects");
+
   return (
-    <div className="mui-home-page mx-auto w-full max-w-[1440px] space-y-6">
-      <section className="mui-home-hero relative overflow-hidden rounded-2xl border border-slate-700/70 bg-gradient-to-br from-[#1C1812] via-[#241F16] to-[#33291A] p-6 md:p-8">
-        <div className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full bg-sky-400/10 blur-3xl" />
-        <div className="relative grid gap-8 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)] lg:items-end">
-          <div className="max-w-3xl space-y-4">
-            <div className="flex items-center gap-2 text-sm font-medium text-sky-200">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              本机创作工作台
+    <div className="mui-home-page">
+      <section className="mui-home-hero" aria-labelledby="home-hero-title">
+        <div className="mui-home-hero-grain" aria-hidden="true" />
+        <div className="mui-home-hero-grid">
+          <div className="mui-home-hero-copy">
+            <div className="mui-home-kicker">
+              <span className="mui-home-kicker-mark"><Film size={13} /></span>
+              <span>MUXI</span>
+              <span className="mui-home-kicker-divider" />
+              <span>LOCAL FILM STUDIO</span>
+              <span className="mui-home-live"><i /> 本机创作环境</span>
             </div>
-            <h1 className="text-3xl font-semibold tracking-tight text-white md:text-4xl">让每一条创作链路，都清晰可控。</h1>
-            <p className="max-w-2xl text-sm leading-7 text-slate-300">
-              从素材准备到成片交付，在工作流中稳步推进；需要帮助时，随时切换到 AI 智能体，让计划、执行与确认过程透明可见。
+            <h1 id="home-hero-title">
+              把创作流程，
+              <span>变成可控的作品。</span>
+            </h1>
+            <p className="mui-home-hero-description">
+              从素材准备到成片交付，把每一步放进清晰的生产链路。
+              让 AI 负责理解与执行，让你始终掌握审核、决策和最终交付。
             </p>
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Button variant="primary" icon={FolderOpen} onClick={() => navigate(focus ? `/project/${focus.project.id}/workflow` : "/projects")}>
+            <div className="mui-home-hero-actions">
+              <Button variant="primary" icon={focus ? Workflow : FolderOpen} onClick={openWorkflow}>
                 {focus ? "继续最近项目" : "选择或创建项目"}
               </Button>
               <Button variant="default" icon={Plus} onClick={() => navigate("/projects")}>项目管理</Button>
             </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-              <Workflow size={18} className="mb-3 text-sky-300" />
-              <div className="text-sm font-semibold text-white">生产工作流</div>
-              <div className="mt-1 text-xs leading-5 text-slate-300">五阶段生产、审核与交付</div>
-              <button className="mt-3 min-h-11 text-left text-xs font-medium text-sky-300 hover:text-white" onClick={() => navigate(focus ? `/project/${focus.project.id}/workflow` : "/projects")}>进入工作流</button>
+            <div className="mui-home-hero-assurance">
+              <span><HardDrive size={13} /> 素材留在本机</span>
+              <span className="mui-home-assurance-dot" />
+              <span><CheckCircle2 size={13} /> 关键节点由你确认</span>
             </div>
-            <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-              <Bot size={18} className="mb-3 text-cyan-300" />
-              <div className="text-sm font-semibold text-white">AI 智能体</div>
-              <div className="mt-1 text-xs leading-5 text-slate-300">理解目标、制定计划、执行工具</div>
-              <button className="mt-3 min-h-11 text-left text-xs font-medium text-cyan-300 hover:text-white" onClick={() => navigate(focus ? `/project/${focus.project.id}/agent` : "/projects")}>与小幕协作</button>
+          </div>
+
+          <div className="mui-home-console" aria-label="本机工作室概览">
+            <div className="mui-home-console-head">
+              <div className="mui-home-window-dots" aria-hidden="true"><i /><i /><i /></div>
+              <span>STUDIO / OVERVIEW</span>
+              <span className="mui-home-console-live"><i /> LIVE</span>
+            </div>
+            <div className="mui-home-console-focus">
+              <div className="mui-home-console-label">PROJECT IN FOCUS</div>
+              <div className="mui-home-console-project">
+                <div className="mui-home-project-emblem"><Film size={20} /></div>
+                <div className="mui-home-console-project-copy">
+                  <strong>{focus?.project.name || (loading ? "正在读取项目…" : "等待选择项目")}</strong>
+                  <span>{focus ? "最近更新 · 本机项目" : "创建项目，开始你的第一条创作链路"}</span>
+                </div>
+                <button type="button" className="mui-home-console-open" onClick={openWorkflow} aria-label="打开当前项目工作流">
+                  <ArrowUpRight size={17} />
+                </button>
+              </div>
+            </div>
+            <div className="mui-home-console-stats">
+              <div><span>PROJECTS</span><strong>{loading ? "—" : projects.length}</strong><small>项目</small></div>
+              <div><span>ASSETS</span><strong>{focusOverview?.asset_count ?? "—"}</strong><small>当前项目素材</small></div>
+              <div><span>ANALYZED</span><strong>{focusOverview?.analyzed_count ?? "—"}</strong><small>已完成识别</small></div>
+              <div><span>DELIVERIES</span><strong>{focusOverview?.export_count ?? "—"}</strong><small>导出记录</small></div>
+            </div>
+            <div className="mui-home-console-pipeline">
+              <div className="mui-home-console-pipeline-head">
+                <span>PRODUCTION PIPELINE</span>
+                <span>05 STAGES</span>
+              </div>
+              <div className="mui-home-pipeline-track" aria-label="五阶段生产链">
+                {pipeline.map((label, index) => (
+                  <div className="mui-home-pipeline-step" key={label}>
+                    <span>{String(index + 1).padStart(2, "0")}</span>
+                    <i />
+                    <small>{label}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="mui-home-console-foot">
+              <span>LOCAL-FIRST WORKSPACE</span>
+              <span>DESIGNED FOR CREATION</span>
             </div>
           </div>
         </div>
+        <div className="mui-home-hero-index" aria-hidden="true">01 / 05</div>
       </section>
 
       {error && <ErrorBanner>{error}</ErrorBanner>}
-      {overviewUnavailable && !loading && <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">项目列表已加载，但项目统计暂时不可用。请刷新重试；当前不会将未知统计显示为 0。</div>}
+      {overviewUnavailable && !loading && (
+        <div className="mui-home-warning">
+          项目列表已加载，但项目统计暂时不可用。请刷新重试；当前不会将未知统计显示为 0。
+        </div>
+      )}
 
-      <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,0.7fr)]">
-        <div className="mui-home-panel rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
+      <section className="mui-home-main-grid">
+        <div className="mui-home-panel mui-home-focus-panel">
+          <div className="mui-home-section-head">
             <div>
-              <h2 className="mt-1 text-lg font-semibold text-slate-100">继续上次创作</h2>
-              <p className="mt-1 text-xs text-slate-400">项目列表与统计分别读取；统计不可用时不会用零值代替。</p>
+              <div className="mui-home-eyebrow">PICK UP WHERE YOU LEFT OFF</div>
+              <h2>继续上次创作</h2>
+              <p>回到最近的项目，接着推进下一步。</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="mui-home-section-actions">
               {focus && <Chip tone="mint">最近更新</Chip>}
               <Button size="sm" variant="ghost" icon={RefreshCw} disabled={loading} onClick={() => setRefreshKey((value) => value + 1)}>刷新</Button>
             </div>
           </div>
+
           {loading ? (
-            <div className="space-y-3"><Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-10 w-full" /></div>
+            <div className="mui-home-focus-loading"><Skeleton className="h-7 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-16 w-full" /></div>
           ) : focus ? (
-            <div className="rounded-lg border border-slate-700 bg-slate-950/40 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="truncate text-base font-semibold text-white">{focus.project.name}</div>
-                  <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400"><HardDrive size={12} />本机项目 · 数据来自本地项目记录</div>
+            <div className="mui-home-featured-project">
+              <div className="mui-home-featured-topline">
+                <div className="mui-home-featured-mark"><Film size={22} /></div>
+                <div className="mui-home-featured-name">
+                  <strong>{focus.project.name}</strong>
+                  <span><HardDrive size={12} /> 本机项目 · 数据来自本地项目记录</span>
                 </div>
                 <Chip tone={focusOverview && ["available", "empty"].includes(focusOverview.root_status) ? "mint" : "warning"}>
                   {!focusOverview ? "统计暂不可用" : ["available", "empty"].includes(focusOverview.root_status) ? "目录可用" : "需要检查目录"}
                 </Chip>
               </div>
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="mui-home-featured-metrics">
                 {[
                   ["素材", focusOverview?.asset_count ?? "—"],
                   ["已识别", focusOverview?.analyzed_count ?? "—"],
                   ["待审核", focusOverview?.pending_candidates ?? "—"],
                   ["已导出", focusOverview?.export_count ?? "—"],
-                ].map(([label, value]) => <div key={label} className="rounded-lg bg-white/[0.04] px-3 py-2"><div className="text-[11px] text-slate-400">{label}</div><div className="mt-1 text-lg font-semibold tabular-nums text-slate-100">{value}</div></div>)}
+                ].map(([label, value]) => (
+                  <div className="mui-home-featured-metric" key={label}>
+                    <span>{label}</span><strong>{value}</strong>
+                  </div>
+                ))}
               </div>
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs text-slate-300"><Clock3 size={13} className="text-sky-300" />建议下一步：{focusNext}</div>
-                <Button variant="primary" size="sm" onClick={() => navigate(`/project/${focus.project.id}/workflow`)}>继续项目</Button>
+              <div className="mui-home-next-step">
+                <div className="mui-home-next-icon"><Clock3 size={15} /></div>
+                <div><span>建议下一步</span><strong>{focusNext}</strong></div>
+                <Button variant="primary" size="sm" icon={ArrowUpRight} onClick={openWorkflow}>进入工作流</Button>
               </div>
             </div>
           ) : (
@@ -163,36 +225,65 @@ export function HomePage() {
           )}
         </div>
 
-        <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
-          <h2 className="mt-1 text-lg font-semibold text-slate-100">两种工作方式，一个项目上下文</h2>
-          <div className="mt-4 space-y-3">
-            <button className="group flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-950/40 p-3 text-left hover:border-sky-500/60" onClick={() => navigate(focus ? `/project/${focus.project.id}/workflow` : "/projects")}>
-              <Layers3 size={18} className="mt-0.5 text-sky-300" />
-              <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-100">确定性生产</span><span className="mt-1 block text-xs leading-5 text-slate-400">按阶段推进，关键节点由你审核和确认。</span></span>
-            </button>
-            <button className="group flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-950/40 p-3 text-left hover:border-cyan-500/60" onClick={() => navigate(focus ? `/project/${focus.project.id}/agent` : "/projects")}>
-              <Sparkles size={18} className="mt-0.5 text-cyan-300" />
-              <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-slate-100">智能协作</span><span className="mt-1 block text-xs leading-5 text-slate-400">让小幕理解目标、展示计划，并在授权边界内执行。</span></span>
-            </button>
+        <div className="mui-home-engines">
+          <button className="mui-home-engine mui-home-engine-workflow" onClick={openWorkflow}>
+            <span className="mui-home-engine-icon"><Layers3 size={19} /></span>
+            <span className="mui-home-engine-copy">
+              <small>01 / STRUCTURED PRODUCTION</small>
+              <strong>生产工作流</strong>
+              <span>按阶段推进，审核节点清晰可追溯。</span>
+            </span>
+            <ArrowUpRight size={17} className="mui-home-engine-arrow" />
+          </button>
+          <button className="mui-home-engine mui-home-engine-agent" onClick={openAgent}>
+            <span className="mui-home-engine-icon"><Sparkles size={19} /></span>
+            <span className="mui-home-engine-copy">
+              <small>02 / AI COLLABORATION</small>
+              <strong>AI 智能体 · 小幕</strong>
+              <span>理解目标、制定计划，在授权边界内执行。</span>
+            </span>
+            <ArrowUpRight size={17} className="mui-home-engine-arrow" />
+          </button>
+          <div className="mui-home-engine-note">
+            <Bot size={14} />
+            <span>双引擎共用同一项目上下文，执行状态保持透明。</span>
           </div>
         </div>
       </section>
 
-      <section className="space-y-3">
-        <div className="flex items-end justify-between gap-3">
-          <div><h2 className="mt-1 text-lg font-semibold text-slate-100">最近项目</h2></div>
-          <button className="min-h-11 text-xs text-sky-300 hover:text-white" onClick={() => navigate("/projects")}>管理全部项目</button>
+      <section className="mui-home-recent-section">
+        <div className="mui-home-section-head mui-home-recent-head">
+          <div>
+            <div className="mui-home-eyebrow">YOUR RECENT WORKSPACES</div>
+            <h2>最近项目</h2>
+          </div>
+          <button className="mui-home-text-link" onClick={() => navigate("/projects")}>
+            管理全部项目 <ArrowUpRight size={14} />
+          </button>
         </div>
-        {loading ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">{[0,1,2,3].map((item) => <Skeleton key={item} className="h-28 rounded-xl" />)}</div>
-          : recentProjects.length > 0 ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {recentProjects.map(({ project, overview }) => <button key={project.id} className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4 text-left transition hover:-translate-y-0.5 hover:border-sky-500/60 hover:bg-slate-900" onClick={() => navigate(`/project/${project.id}/workflow`)}>
-              <div className="flex items-center justify-between gap-2"><FolderOpen size={16} className="text-sky-300" /></div>
-              <div className="mt-3 truncate text-sm font-semibold text-slate-100">{project.name}</div>
-              <div className="mt-1 text-xs text-slate-400">{overview ? `${overview.asset_count} 个素材 · ${overview.export_count} 次导出` : "项目统计暂不可用"}</div>
-            </button>)}
-          </div> : null}
+        {loading ? (
+          <div className="mui-home-recent-grid">{[0, 1, 2, 3].map((item) => <Skeleton key={item} className="h-32 rounded-xl" />)}</div>
+        ) : recentProjects.length > 0 ? (
+          <div className="mui-home-recent-grid">
+            {recentProjects.map(({ project, overview }, index) => (
+              <button key={project.id} className="mui-home-project-card" onClick={() => navigate(`/project/${project.id}/workflow`)}>
+                <div className="mui-home-project-card-top">
+                  <span className="mui-home-project-number">{String(index + 1).padStart(2, "0")}</span>
+                  <FolderOpen size={16} />
+                  <ArrowUpRight size={15} className="mui-home-project-card-arrow" />
+                </div>
+                <strong>{project.name}</strong>
+                <span>{overview ? `${overview.asset_count} 个素材 · ${overview.export_count} 次导出` : "项目统计暂不可用"}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
       </section>
-      <div className="border-t border-slate-800 pt-4 text-xs text-slate-500">本地优先。项目数据来自本机数据库；首页不会自动启动任务。</div>
+
+      <footer className="mui-home-footer">
+        <span>MUXI / SCREENING ROOM</span>
+        <span>本地优先。项目数据来自本机数据库；首页不会自动启动任务。</span>
+      </footer>
     </div>
   );
 }
