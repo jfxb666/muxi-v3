@@ -13,6 +13,19 @@ function reviewStatus(value: ReviewStatus | undefined): ReviewStatus {
   return value ?? "needs_review";
 }
 
+function normalizeEntityLabel(value: string): string {
+  return value.normalize("NFKC").trim().toLocaleLowerCase().replace(/\\s+/g, "");
+}
+
+function parseEntityAliases(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function assertProjectAsset(db: DatabaseSync, projectId: string, assetId: string) {
   const row = db.prepare("SELECT id, duration_ms FROM assets WHERE id = ? AND project_id = ?").get(assetId, projectId) as
     | { id: string; duration_ms: number | null }
@@ -294,18 +307,41 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
       const name = entity.name.trim();
       const entityEvidenceIds = sceneEvidence(entity.sceneIds);
       if (!name || entityEvidenceIds.length === 0) continue;
-      const existing = db.prepare(
-        "SELECT id FROM story_entities WHERE project_id = ? AND entity_type = ? AND canonical_name = ? ORDER BY created_at LIMIT 1"
-      ).get(input.projectId, entity.entityType, name) as { id: string } | undefined;
+      const existingRows = db.prepare(
+        "SELECT id, name, canonical_name, aliases_json FROM story_entities WHERE project_id = ? AND entity_type = ? ORDER BY created_at"
+      ).all(input.projectId, entity.entityType) as Array<{ id: string; name: string; canonical_name: string; aliases_json: string }>;
+      const incomingLabels = new Set([name, ...(entity.aliases ?? [])].map(normalizeEntityLabel).filter(Boolean));
+      const exactMatches = existingRows.filter((row) =>
+        normalizeEntityLabel(row.name) === normalizeEntityLabel(name) ||
+        normalizeEntityLabel(row.canonical_name) === normalizeEntityLabel(name)
+      );
+      const aliasMatches = existingRows.filter((row) => {
+        const existingLabels = [row.name, row.canonical_name, ...parseEntityAliases(row.aliases_json)]
+          .map(normalizeEntityLabel).filter(Boolean);
+        return existingLabels.some((label) => incomingLabels.has(label));
+      });
+      // Canonical-name equality wins. Alias-based resolution is allowed only when
+      // exactly one existing entity matches; collisions remain separate for review.
+      const matches = exactMatches.length === 1 ? exactMatches : exactMatches.length > 1 ? exactMatches : aliasMatches;
+      const existing = matches.length === 1 ? matches[0] : undefined;
       const id = existing?.id ?? randomUUID();
       if (!existing) {
         db.prepare(`INSERT INTO story_entities
           (id, project_id, entity_type, name, canonical_name, aliases_json, description, confidence, review_status)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'needs_review')`).run(
-          id, input.projectId, entity.entityType, name, name, JSON.stringify(entity.aliases ?? []),
+          id, input.projectId, entity.entityType, name, name,
+          JSON.stringify([...new Set(entity.aliases ?? [])]),
           entity.description?.trim() ?? "", confidence(entity.confidence)
         );
         entitiesCreated++;
+      } else {
+        const mergedAliases = [...new Set([
+          ...parseEntityAliases(existing.aliases_json),
+          ...(normalizeEntityLabel(name) === normalizeEntityLabel(existing.canonical_name) ? [] : [name]),
+          ...(entity.aliases ?? []),
+        ].map((alias) => alias.trim()).filter(Boolean))];
+        db.prepare("UPDATE story_entities SET aliases_json = ?, updated_at = datetime('now') WHERE id = ?")
+          .run(JSON.stringify(mergedAliases), id);
       }
       entityIds.set(entity.key, id);
       attachEvidence(db, input.projectId, "entity", id, entityEvidenceIds, "identifies", confidence(entity.confidence));
