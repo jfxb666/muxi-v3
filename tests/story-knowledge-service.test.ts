@@ -74,6 +74,20 @@ describe("story knowledge graph", () => {
     expect(links[0]).toMatchObject({ candidate_id: "c1", event_id: event, thread_id: thread, link_role: "hook", evidence_ids: '["ev1"]' });
   });
 
+  it("rejects causal links that reverse the original story timeline", () => {
+    const early = createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 1000, sourceEndMs: 3000,
+      eventOrder: 1, title: "先发生的事件",
+    }, db);
+    const late = createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 7000, sourceEndMs: 9000,
+      eventOrder: 2, title: "后发生的事件",
+    }, db);
+    expect(() => createStoryEventLink({
+      projectId: "p1", fromEventId: late, toEventId: early, linkType: "causes",
+    }, db)).toThrow(/原剧时间线从早到晚/);
+  });
+
   it("rejects candidate-to-event links without same-source time overlap", () => {
     const event = createStoryEvent({
       projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 10000, sourceEndMs: 15000,
