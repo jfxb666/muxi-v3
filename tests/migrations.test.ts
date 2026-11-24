@@ -106,8 +106,8 @@ describe("migrations", () => {
     ).toThrow();
   });
 
-  it("applies v11-v14 when upgrading from a v10 database (C-06)", () => {
-    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用 v11-v15。
+  it("applies v11-v17 when upgrading from a v10 database (C-06)", () => {
+    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用 v11-v17。
     for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
       db.exec(migration.sql);
       db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)").run(migration.version, migration.name);
