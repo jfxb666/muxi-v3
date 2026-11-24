@@ -233,3 +233,64 @@ export function listStoryKnowledge(projectId: string, db = getDatabase()) {
   const evidenceLinks = db.prepare("SELECT * FROM story_evidence_links WHERE project_id = ? ORDER BY created_at").all(projectId);
   return { entities, relations, events, eventParticipants, eventLinks, threads, threadEvents, evidenceLinks };
 }
+
+export function linkCandidateToStoryEvent(input: {
+  projectId: string;
+  candidateId: string;
+  eventId: string;
+  threadId?: string;
+  role: "hook" | "body" | "ending" | "supporting";
+  confidence?: Confidence;
+  reviewStatus?: ReviewStatus;
+  rationale?: string;
+}, db = getDatabase()) {
+  const candidate = db.prepare(
+    "SELECT id, asset_id, start_ms, end_ms FROM candidates WHERE id = ? AND project_id = ?"
+  ).get(input.candidateId, input.projectId) as
+    | { id: string; asset_id: string; start_ms: number; end_ms: number }
+    | undefined;
+  if (!candidate) throw new Error("高光候选不存在或不属于当前项目");
+  const event = db.prepare(
+    "SELECT id, source_asset_id, source_start_ms, source_end_ms FROM story_events WHERE id = ? AND project_id = ?"
+  ).get(input.eventId, input.projectId) as
+    | { id: string; source_asset_id: string; source_start_ms: number; source_end_ms: number }
+    | undefined;
+  if (!event) throw new Error("关联剧情事件不存在或不属于当前项目");
+  if (candidate.asset_id !== event.source_asset_id) throw new Error("高光候选与剧情事件必须来自同一原视频");
+  if (Math.min(candidate.end_ms, event.source_end_ms) <= Math.max(candidate.start_ms, event.source_start_ms)) {
+    throw new Error("高光候选时间段与剧情事件没有重叠，不能建立证据关联");
+  }
+  if (input.threadId) {
+    const thread = db.prepare("SELECT id FROM story_threads WHERE id = ? AND project_id = ?").get(input.threadId, input.projectId);
+    if (!thread) throw new Error("剧情线不存在或不属于当前项目");
+    const membership = db.prepare(
+      "SELECT 1 FROM story_thread_events WHERE thread_id = ? AND event_id = ?"
+    ).get(input.threadId, input.eventId);
+    if (!membership) throw new Error("所选剧情事件尚未关联到该剧情线");
+  }
+  const id = randomUUID();
+  db.prepare(`INSERT INTO candidate_story_links
+    (id, project_id, candidate_id, event_id, thread_id, link_role, confidence, review_status, rationale)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    id, input.projectId, input.candidateId, input.eventId, input.threadId ?? null, input.role,
+    confidence(input.confidence), reviewStatus(input.reviewStatus), input.rationale?.trim() ?? ""
+  );
+  return id;
+}
+
+export function listCandidateStoryLinks(projectId: string, db = getDatabase()) {
+  return db.prepare(`SELECT
+      l.id, l.project_id, l.candidate_id, l.event_id, l.thread_id, l.link_role, l.confidence,
+      l.review_status, l.rationale, l.created_at,
+      c.asset_id, c.start_ms AS candidate_start_ms, c.end_ms AS candidate_end_ms,
+      c.reason AS candidate_reason, c.evidence_ids, c.evidence_status,
+      e.episode_order, e.source_start_ms AS event_start_ms, e.source_end_ms AS event_end_ms,
+      e.event_order, e.event_type, e.title AS event_title, e.description AS event_description,
+      t.thread_type, t.title AS thread_title
+    FROM candidate_story_links l
+    JOIN candidates c ON c.id = l.candidate_id
+    JOIN story_events e ON e.id = l.event_id
+    LEFT JOIN story_threads t ON t.id = l.thread_id
+    WHERE l.project_id = ?
+    ORDER BY e.episode_order, e.source_start_ms, c.start_ms`).all(projectId);
+}
