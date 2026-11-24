@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ok 1 e2e\workflow-render-link.spec.ts:148:1 › workflow stage links to real render jobs across IPC, task center and UI (2.2s)
+
+  1 passed (4.4s)

@@ -93,7 +93,7 @@ export function generateStoryBatchPlan(
   const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(batchId) as
     | { id: string; project_id: string; name: string; target_count: number; min_count: number; max_count: number; duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; dedupe_threshold: number }
     | undefined;
-  if (!batch) return { ok: false, errorSummary: "批次不存在" };
+  if (!batch) return { ok: false, variantCount: 0, errorSummary: "批次不存在" };
 
   if (options.onlyIfEmpty) {
     const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
@@ -123,6 +123,7 @@ export function generateStoryBatchPlan(
   if (eligible.length === 0) {
     return {
       ok: false,
+      variantCount: 0,
       errorSummary: "没有同时通过人工确认、审核且具备可追溯证据的剧情关联高光；请先确认人物/事件/剧情线及高光关联",
     };
   }

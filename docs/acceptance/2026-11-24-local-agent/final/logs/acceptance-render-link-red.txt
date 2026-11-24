@@ -1,0 +1,40 @@
+
+Running 1 test using 1 worker
+
+  x  1 e2e\workflow-render-link.spec.ts:139:1 › workflow stage links to real render jobs across IPC, task center and UI(334ms)
+
+
+  1) e2e\workflow-render-link.spec.ts:139:1 › workflow stage links to real render jobs across IPC, task center and UI
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "completed"
+    Received: "failed"
+
+      201 |   const firstRender = await waitForRenderResult(created.firstId!);
+      202 |   const secondRender = await waitForRenderResult(created.secondId!);
+    > 203 |   expect(firstRender.status).toBe("completed");
+          |                              ^
+      204 |   expect(firstRender.qaStatus).toBe("passed");
+      205 |   expect(firstRender.clipStatus).toBe("rendered");
+      206 |   expect(secondRender.status).toBe("completed");
+        at D:\zcode workspace\muxi -v3\muxi-v3\e2e\workflow-render-link.spec.ts:203:30
+
+    Error Context: test-results\workflow-render-link-workf-367c3-ross-IPC-task-center-and-UI\error-context.md
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\workflow-render-link-workf-367c3-ross-IPC-task-center-and-UI\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\workflow-render-link-workf-367c3-ross-IPC-task-center-and-UI\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results\workflow-render-link-workf-367c3-ross-IPC-task-center-and-UI\trace.zip
+    Usage:
+
+        npx playwright show-trace test-results\workflow-render-link-workf-367c3-ross-IPC-task-center-and-UI\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    e2e\workflow-render-link.spec.ts:139:1 › workflow stage links to real render jobs across IPC, task center and UI

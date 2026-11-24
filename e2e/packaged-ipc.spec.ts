@@ -4,12 +4,13 @@ import os from "node:os";
 import path from "node:path";
 
 const root = path.resolve(__dirname, "..");
-const exe = path.join(root, "out", "win-unpacked", "MUXI.exe");
-const asar = path.join(root, "out", "win-unpacked", "resources", "app.asar");
+const outputDir = process.env.MUXI_PACKAGED_DIR ? path.resolve(root, process.env.MUXI_PACKAGED_DIR) : path.join(root, "out");
+const exe = path.join(outputDir, "win-unpacked", "MUXI.exe");
+const asar = path.join(outputDir, "win-unpacked", "resources", "app.asar");
 const builtMain = path.join(root, "dist", "main", "index.js");
 
 test.describe("packaged Windows build", () => {
-  test.skip(!fs.existsSync(exe), "run `npm run dist` first to produce out/win-unpacked/MUXI.exe");
+  test.skip(!fs.existsSync(exe), "run `npm run pack` first to produce the packaged MUXI.exe");
 
   let app: ElectronApplication | null = null;
   let tempRoot = "";
@@ -18,10 +19,10 @@ test.describe("packaged Windows build", () => {
   test.beforeAll(() => {
     if (!fs.existsSync(exe)) return;
     if (!fs.existsSync(asar) || !fs.existsSync(builtMain)) {
-      throw new Error("缺少打包产物，请运行 `npm run pack`");
+      throw new Error("缺少打包产物，请运行 `npm run pack` 并设置 MUXI_PACKAGED_DIR（如使用自定义输出目录）");
     }
     if (fs.statSync(asar).mtimeMs + 1000 < fs.statSync(builtMain).mtimeMs) {
-      throw new Error("out/win-unpacked 早于 dist/main，打包产物已过期；请运行 `npm run pack`");
+      throw new Error("打包产物早于 dist/main，请重新运行 `npm run pack`");
     }
   });
 
@@ -75,7 +76,7 @@ test.describe("packaged Windows build", () => {
     expect(String(dbPath.data)).toContain(userData);
     const providers = await page.evaluate(async () => (window as any).muxi.providers.list());
     expect(providers.ok).toBe(true);
-    await expect(page.getByRole("button", { name: /下一步/ })).toBeEnabled({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "选择或创建项目", exact: true })).toBeEnabled({ timeout: 30_000 });
 
     const rejected = await app!.evaluate(async ({ BrowserWindow }, payload) => {
       const win = new BrowserWindow({

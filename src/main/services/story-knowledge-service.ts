@@ -430,8 +430,10 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
 
     for (const thread of input.threads) {
       const members = (thread.eventKeys ?? [])
-        .map((member) => ({ eventId: eventIds.get(member.eventKey), role: member.role }))
-        .filter((member): member is { eventId: string; role?: string } => !!member.eventId)
+        .flatMap((member) => {
+          const eventId = eventIds.get(member.eventKey);
+          return eventId ? [{ eventId, role: member.role }] : [];
+        })
         .sort((a, b) => {
           const left = db.prepare("SELECT episode_order, source_start_ms FROM story_events WHERE id = ?").get(a.eventId) as { episode_order: number; source_start_ms: number };
           const right = db.prepare("SELECT episode_order, source_start_ms FROM story_events WHERE id = ?").get(b.eventId) as { episode_order: number; source_start_ms: number };

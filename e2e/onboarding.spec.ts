@@ -18,6 +18,7 @@ test.beforeAll(async () => {
   });
   page = await app.firstWindow();
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 });
 
 test.afterAll(async () => {
@@ -45,6 +46,7 @@ test("first-run onboarding creates a real sample project with clips", async () =
   await expect(page).toHaveURL(/\/project\/[^/]+\/assets/, { timeout: 90_000 });
   await expect(page.getByText("sample.mp4", { exact: true })).toBeVisible();
 
+  await page.getByTestId("mode-pro").click();
   await page.getByRole("link", { name: "剪辑片段" }).click();
   await expect(page.getByText("开场")).toBeVisible();
   await expect(page.getByText("中段")).toBeVisible();

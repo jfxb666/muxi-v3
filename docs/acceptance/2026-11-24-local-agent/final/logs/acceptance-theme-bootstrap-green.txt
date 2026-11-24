@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ok 1 e2e\appshell-mode-theme.spec.ts:116:1 › saved appearance and workflow mode are applied before the body renders (313ms)
+
+  1 passed (3.4s)

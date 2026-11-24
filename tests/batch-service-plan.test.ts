@@ -42,7 +42,7 @@ beforeEach(() => {
     "INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, review_status, evidence_status) VALUES (?, ?, ?, 0, 35000, 'approved', 'verified')"
   ).run(CANDIDATE_ID, ASSET_ID, PROJECT_ID);
   db.prepare(
-    "INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec) VALUES (?, ?, 'C05 批次', 1, 30, 60)"
+    "INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec, duration_tolerance_sec) VALUES (?, ?, 'C05 批次', 1, 30, 60, 30)"
   ).run(BATCH_ID, PROJECT_ID);
   // 旧方案来自另一素材，且已退出候选池；新轮次只基于当前可用候选生成。
   db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms, width, height, fps, has_audio, availability_status) VALUES (?, ?, ?, 60000, 640, 360, 25, 1, 'available')").run(OLD_ASSET_ID, PROJECT_ID, "C:\\tmp\\c05\\old.mp4");
@@ -74,11 +74,12 @@ function seedShortCandidate(): void {
 describe("C-05 batch plan generation transaction", () => {
 
   it("accepts a configured duration overshoot with a warning and rejects beyond tolerance", () => {
-    db.prepare("UPDATE assets SET duration_ms = 120000 WHERE id = ?").run(ASSET_ID);
+    db.prepare("UPDATE assets SET duration_ms = 120000 WHERE id = ?").run(OLD_ASSET_ID);
     db.prepare("UPDATE variant_segments SET start_ms = 0, end_ms = 65000 WHERE id = ?").run(OLD_SEGMENT_ID);
+    db.prepare("UPDATE candidates SET review_status = 'approved' WHERE id = ?").run(OLD_CANDIDATE_ID);
 
     const withinTolerance = validateVariant(OLD_VARIANT_ID);
-    expect(withinTolerance.ok).toBe(true);
+    expect(withinTolerance.ok, withinTolerance.errors.join("；")).toBe(true);
     expect(withinTolerance.warnings.some((warning) => warning.includes("容忍范围内"))).toBe(true);
 
     db.prepare("UPDATE variant_segments SET end_ms = 95000 WHERE id = ?").run(OLD_SEGMENT_ID);

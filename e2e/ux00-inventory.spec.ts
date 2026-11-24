@@ -38,14 +38,37 @@ function fileHash(filePath: string): string {
 }
 
 const AREAS = [
+  { name: "home", hash: "#/", title: "把创作流程， 变成可控的作品。" },
   { name: "projects", hash: "#/projects", title: "项目总览" },
+  { name: "workflow", hash: `#/project/${PROJECT_ID}/workflow`, title: "生产工作流" },
+  { name: "assets", hash: `#/project/${PROJECT_ID}/assets`, title: "素材管理" },
+  { name: "clips", hash: `#/project/${PROJECT_ID}/clips`, title: "剪辑片段" },
+  { name: "renders", hash: `#/project/${PROJECT_ID}/renders`, title: "渲染任务" },
   { name: "analysis", hash: `#/project/${PROJECT_ID}/analysis`, title: "AI 识别" },
-  { name: "composition", hash: `#/project/${PROJECT_ID}/composition`, title: "组合编排" },
+  { name: "story", hash: `#/project/${PROJECT_ID}/story`, title: "剧情知识校正" },
   { name: "candidates", hash: `#/project/${PROJECT_ID}/candidates`, title: "高光审核" },
+  { name: "batches", hash: `#/project/${PROJECT_ID}/batches`, title: "批量生产" },
+  { name: "composition", hash: `#/project/${PROJECT_ID}/composition`, title: "组合编排" },
+  { name: "packaging", hash: `#/project/${PROJECT_ID}/packaging`, title: "模板与片尾库" },
+  { name: "export", hash: `#/project/${PROJECT_ID}/export`, title: "导出成片" },
+  { name: "agent", hash: `#/project/${PROJECT_ID}/agent`, title: "和小幕一起完成创作" },
   { name: "tasks", hash: `#/project/${PROJECT_ID}/tasks`, title: "任务中心" },
+  { name: "reports", hash: `#/project/${PROJECT_ID}/reports`, title: "批次报告" },
   { name: "settings", hash: "#/settings", title: "设置" },
   { name: "help", hash: "#/help", title: "帮助中心" },
 ];
+const LIGHT_CONTENT_SURFACES: Record<string, string> = {
+  projects: ".mui-hero",
+  workflow: ".mui-workflow-overview",
+  assets: ".mui-asset-command",
+  agent: ".mui-agent-chat-panel",
+  tasks: ".mui-task-command",
+};
+const LIGHT_NESTED_SURFACES: Record<string, string> = {
+  projects: '[data-testid="first-run-guide"] [data-guide-steps] li',
+  tasks: ".mui-task-page .mui-empty",
+};
+const PRIMARY_AREAS = new Set(["home", "workflow", "assets", "analysis", "batches", "packaging", "settings", "help"]);
 const SIZES = [
   { w: 1440, h: 900, tag: "1440x900" },
   { w: 1280, h: 800, tag: "1280x800" },
@@ -148,7 +171,15 @@ test.afterAll(async () => {
   if (tempRoot) fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
-test("captures 7 areas x 2 desktop sizes as the UX-00 visual baseline", async () => {
+test("captures all product areas at desktop sizes with the cool dark palette", async () => {
+  for (let index = 0; index < 3 && await page.locator("html").getAttribute("data-muxi-theme") !== "dark"; index += 1) {
+    await page.getByTestId("theme-toggle").click();
+  }
+  await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
+  expect(
+    await page.locator(".mui-app").evaluate((app) => getComputedStyle(app).getPropertyValue("--color-bg").trim()),
+    "dark canvas token",
+  ).toBe("#0d131e");
   const findings: Array<{ area: string; size: string; kind: string; detail: string }> = [];
 
   for (const size of SIZES) {
@@ -161,6 +192,7 @@ test("captures 7 areas x 2 desktop sizes as the UX-00 visual baseline", async ()
       await page.evaluate((hash) => { window.location.hash = hash; }, area.hash);
       await expect(page.getByRole("heading", { name: area.title })).toBeVisible();
       await page.waitForTimeout(350);
+      if (PRIMARY_AREAS.has(area.name)) await expect(page.locator(".mui-nav-item.is-active:visible").first()).toBeVisible();
 
       const issues = await page.evaluate(() => {
         const results: Array<{ kind: string; detail: string }> = [];
@@ -187,7 +219,7 @@ test("captures 7 areas x 2 desktop sizes as the UX-00 visual baseline", async ()
       for (const issue of issues) findings.push({ area: area.name, size: size.tag, ...issue });
 
       await page.screenshot({
-        path: path.join(screenshotDir, `${area.name}-${size.tag}-dark-before.png`),
+        path: path.join(screenshotDir, `${area.name}-${size.tag}-palette-dark.png`),
         animations: "disabled",
       });
     }
@@ -195,4 +227,70 @@ test("captures 7 areas x 2 desktop sizes as the UX-00 visual baseline", async ()
 
   console.log("UX00_FINDINGS", JSON.stringify(findings));
   expect(findings.filter((f) => f.kind === "h-overflow" || f.kind === "no-content-shell")).toEqual([]);
+});
+
+test("light theme preserves readable contrast across every product area", async () => {
+  for (let index = 0; index < 3 && await page.locator("html").getAttribute("data-muxi-theme") !== "light"; index += 1) {
+    await page.getByTestId("theme-toggle").click();
+  }
+  await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+  expect(
+    await page.locator(".mui-app").evaluate((app) => getComputedStyle(app).getPropertyValue("--color-bg").trim()),
+    "light canvas token",
+  ).toBe("#f1f4f8");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900));
+
+  for (const area of AREAS) {
+    await page.evaluate((hash) => { window.location.hash = hash; }, area.hash);
+    await expect(page.getByRole("heading", { name: area.title })).toBeVisible();
+    await page.waitForTimeout(150);
+    const contrast = await page.evaluate(() => {
+      const app = document.querySelector<HTMLElement>(".mui-app");
+      if (!app) throw new Error("missing .mui-app theme root");
+      const style = getComputedStyle(app);
+      const parse = (value: string) => {
+        const normalized = value.trim();
+        const rgb = normalized.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+        if (rgb) return rgb.slice(1, 4).map(Number).map((channel) => channel / 255);
+        const hex = normalized.replace("#", "");
+        if (/^[\da-f]{3}$/i.test(hex)) return hex.split("").map((channel) => parseInt(channel + channel, 16) / 255);
+        if (!/^[\da-f]{6}$/i.test(hex)) throw new Error(`unsupported theme color: ${normalized}`);
+        return [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+      };
+      const luminance = (value: string) => parse(value).map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+      const ratio = (foreground: string, background: string) => {
+        const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+        return (values[0] + 0.05) / (values[1] + 0.05);
+      };
+      const surface = style.getPropertyValue("--color-surface").trim();
+      return {
+        text: ratio(style.getPropertyValue("--color-text").trim(), style.getPropertyValue("--color-bg").trim()),
+        muted: ratio(style.getPropertyValue("--color-text-muted").trim(), surface),
+        production: ratio(style.getPropertyValue("--color-primary-soft").trim(), surface),
+        agent: ratio(style.getPropertyValue("--color-agent-soft").trim(), surface),
+      };
+    });
+    for (const [role, value] of Object.entries(contrast)) expect(value, `${area.name} ${role} contrast`).toBeGreaterThanOrEqual(4.5);
+    const surfaceSelector = LIGHT_CONTENT_SURFACES[area.name];
+    if (surfaceSelector) {
+      await expect.poll(
+        () => page.locator(surfaceSelector).first().evaluate((element) => getComputedStyle(element).backgroundImage),
+        { message: `${area.name} light content surface` },
+      ).toContain("rgb(245, 247, 251)");
+    }
+    const nestedSelector = LIGHT_NESTED_SURFACES[area.name];
+    if (nestedSelector) {
+      await expect.poll(
+        () => page.locator(nestedSelector).first().evaluate((element) => getComputedStyle(element).backgroundColor),
+        { message: `${area.name} light nested surface` },
+      ).toBe("rgba(241, 245, 250, 0.86)");
+    }
+    if (area.name === "candidates") {
+      await expect.poll(
+        () => page.locator(".mui-player-shade + div").evaluate((element) => getComputedStyle(element).color),
+        { message: "candidate timecode remains readable on the dark media overlay" },
+      ).toBe("rgb(180, 192, 204)");
+    }
+    await page.screenshot({ path: path.join(screenshotDir, `${area.name}-1440x900-palette-light.png`), animations: "disabled" });
+  }
 });

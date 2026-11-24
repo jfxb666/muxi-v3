@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
-import { Boxes, ChevronDown, ChevronUp, Plus, Play, RefreshCw, AlertTriangle, Wallet } from "lucide-react";
+import { Boxes, Plus, Play, RefreshCw, AlertTriangle, Wallet } from "lucide-react";
 import { PageHeader, ErrorBanner, NoticeBanner } from "../components/ui";
+import { WorkflowModeDetail } from "../components/WorkflowModeDetail";
 
 interface BudgetStatus {
   scope: "project_ai_spend";
@@ -80,8 +81,7 @@ export function BatchesPage() {
   const [estimate, setEstimate] = useState<{ minCapacity: number; maxCapacity: number; usableCount: number; assumptions: string[] } | null>(null);
   const [editingBudget, setEditingBudget] = useState<string | null>(null);
   const [budgetDraft, setBudgetDraft] = useState("");
-  // 高级输出设置（分辨率/帧率/质量）默认折叠；展开与收起不会清空任何已填字段。
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // 高级输出设置（分辨率/帧率/质量）由工作模式控制默认展开状态。
 
   const [form, setForm] = useState({
     name: "", targetCount: 10, minCount: 1, maxCount: 20,
@@ -326,18 +326,8 @@ export function BatchesPage() {
             </div>
           </div>
 
-          <div className="rounded-lg" style={{ border: "1px solid var(--color-border)" }}>
-            <button
-              type="button"
-              className="flex items-center justify-between w-full px-3 py-2 text-xs"
-              aria-expanded={advancedOpen}
-              onClick={() => setAdvancedOpen((value) => !value)}
-            >
-              <span style={{ color: "var(--color-text-muted)" }}>高级输出设置（分辨率 / 帧率 / 质量）</span>
-              {advancedOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
-            {advancedOpen && (
-              <div className="grid grid-cols-2 gap-3 px-3 pb-3">
+          <WorkflowModeDetail testId="batch-advanced-output-detail">
+            <div className="grid grid-cols-2 gap-3 pb-3">
                 <div>
                   <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>输出分辨率</label>
                   <select className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
@@ -367,8 +357,7 @@ export function BatchesPage() {
                   保持原始画幅时无法选择分辨率；输出预设会随批次一起保存。
                 </div>
               </div>
-            )}
-          </div>
+          </WorkflowModeDetail>
 
           {estimate && (
             <div className="p-3 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-primary)" }}>

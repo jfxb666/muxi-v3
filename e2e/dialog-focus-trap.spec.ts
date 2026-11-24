@@ -62,6 +62,7 @@ test.beforeAll(async () => {
   page = await app.firstWindow();
   page.on("pageerror", (error) => console.error("[renderer pageerror]", error));
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目总览" })).toBeVisible();
   await expect(page.getByTestId("project-card")).toHaveCount(1);
 });

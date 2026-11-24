@@ -64,6 +64,7 @@ test.beforeAll(async () => {
   page = await app.firstWindow();
   page.on("pageerror", (error) => console.error("[renderer pageerror]", error));
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 });
 
 test.afterAll(async () => {
@@ -79,7 +80,7 @@ async function stubFileDialog(filePath: string): Promise<void> {
 
 test("imports real media through the file picker, flags duplicates and missing files", async () => {
   await expect(page.getByText("MUXI").first()).toBeVisible();
-  await page.getByText("E2E 导入项目").click();
+  await page.getByTestId("project-card").filter({ hasText: "E2E 导入项目" }).click();
   await expect(page).toHaveURL(/\/project\/[^/]+\/assets/);
   await expect(page.getByText("素材库为空")).toBeVisible();
   await page.getByTitle("列表视图").click();

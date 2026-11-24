@@ -9,6 +9,7 @@ import { getArticleById } from "../lib/help-search";
 import { pageHelpMap } from "../lib/help-content";
 import { countRunningTasks } from "../lib/task-status";
 import { Button, Chip, IconButton } from "./ui";
+import type { WorkflowMode } from "./WorkflowModeDetail";
 
 const primaryNav = [
   { to: "/", label: "首页", icon: Home },
@@ -31,6 +32,21 @@ const quickNav = [
   { to: "/project/:projectId/batches", label: "成片策划", icon: Layers },
   { to: "/project/:projectId/packaging", label: "包装与交付", icon: Download },
 ];
+
+const QUICK_NAV_BY_PAGE: Record<string, string> = {
+  workflow: "workflow",
+  assets: "workflow",
+  analysis: "analysis",
+  story: "analysis",
+  candidates: "analysis",
+  batches: "batches",
+  composition: "batches",
+  clips: "batches",
+  renders: "batches",
+  packaging: "packaging",
+  export: "packaging",
+  reports: "packaging",
+};
 
 const secondaryNav = [
   { to: "/project/:projectId/batches", label: "批量生产", icon: Boxes },
@@ -82,11 +98,11 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [projectName, setProjectName] = useState("");
-  const [workflowMode, setWorkflowMode] = useState<"quick" | "pro">(() => {
+  const [workflowMode, setWorkflowMode] = useState<WorkflowMode>(() => {
     try { return window.localStorage.getItem("muxi:workflow-mode") === "pro" ? "pro" : "quick"; }
     catch { return "quick"; }
   });
-  const changeWorkflowMode = (mode: "quick" | "pro") => {
+  const changeWorkflowMode = (mode: WorkflowMode) => {
     setWorkflowMode(mode);
     try { window.localStorage.setItem("muxi:workflow-mode", mode); } catch { /* preference is optional */ }
   };
@@ -96,11 +112,24 @@ export function AppShell() {
       return saved === "light" || saved === "dark" ? saved : "system";
     } catch { return "system"; }
   });
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() =>
+    window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
   useEffect(() => {
     document.documentElement.dataset.muxiTheme = themeMode;
+    document.documentElement.dataset.workflowMode = workflowMode;
+    try { window.localStorage.setItem("muxi:workflow-mode", workflowMode); } catch { /* preference is optional */ }
     try { window.localStorage.setItem("muxi:theme-mode", themeMode); } catch { /* preference is optional */ }
-    return () => { delete document.documentElement.dataset.muxiTheme; };
-  }, [themeMode]);
+  }, [themeMode, workflowMode]);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const update = () => setResolvedTheme(media.matches ? "light" : "dark");
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.resolvedTheme = themeMode === "system" ? resolvedTheme : themeMode;
+  }, [themeMode, resolvedTheme]);
   const [rootPath, setRootPath] = useState("");
   const [rightsMissing, setRightsMissing] = useState(false);
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -111,6 +140,8 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   const assistantPanelRef = useRef<HTMLElement>(null);
   const projectId = params.projectId;
+  const currentPage = location.pathname.match(/^\/project\/[^/]+\/([^/]+)/)?.[1] || "";
+  const activeQuickNavPage = QUICK_NAV_BY_PAGE[currentPage] || "";
   const isWorkflowActive = !!projectId && (
     location.pathname === `/project/${projectId}/workflow`
     || stageNav.some((item) => location.pathname === item.to.replace(":projectId", projectId))
@@ -274,7 +305,7 @@ export function AppShell() {
   const pageHelpArticle = pageHelpArticleId ? getArticleById(pageHelpArticleId) : null;
 
   return (
-    <div className="mui-app" data-workflow-mode={workflowMode}>
+    <div className="mui-app" data-workflow-mode={workflowMode} data-workspace={location.pathname.endsWith("/agent") ? "agent" : "workflow"}>
       <a
         className="mui-skip-link"
         href="#mui-main-content"
@@ -296,7 +327,7 @@ export function AppShell() {
 
         <div className="mui-sidebar-section px-3 pb-1">
           <div className="nav-section mui-eyebrow px-2 mb-1.5">工作空间</div>
-          <nav className="space-y-0.5">
+          <nav className="space-y-0.5" aria-label="主导航">
             {(workflowMode === "quick" ? primaryNav.filter((item) => item.to === "/") : primaryNav).map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
           </nav>
         </div>
@@ -308,7 +339,7 @@ export function AppShell() {
             </div>
             <nav className="space-y-0.5">
               {(workflowMode === "quick" ? quickNav : stageNav).map((item) => (
-                <NavItem key={item.to} item={item} projectId={projectId} />
+                <NavItem key={item.to} item={item} projectId={projectId} activeOverride={workflowMode === "quick" && item.to.endsWith(`/${activeQuickNavPage}`)} />
               ))}
             </nav>
           </div>
@@ -336,7 +367,7 @@ export function AppShell() {
 
         <div className="mui-sidebar-section px-3 pb-3 space-y-1 relative z-10">
           <div className="sidebar-footnote rounded-lg px-2.5 py-2 text-[10px] flex items-center gap-1.5"
-            style={{ background: "rgba(35,31,22,0.65)", border: "1px solid rgba(72,78,92,0.6)", color: "var(--color-text-dim)" }}>
+            style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text-dim)" }}>
             <HardDrive size={11} style={{ color: "var(--color-mint)" }} />
             本机运行 · 素材不出本机
           </div>
@@ -449,7 +480,7 @@ export function AppShell() {
         </header>
 
         <main ref={mainRef} id="mui-main-content" className="mui-content" tabIndex={-1} aria-label="主要内容">
-          <Outlet context={{ projectId: lastProjectId }} />
+          <Outlet context={{ projectId: lastProjectId, workflowMode }} />
         </main>
 
         <footer className="mui-statusbar">

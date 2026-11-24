@@ -68,6 +68,7 @@ test.beforeAll(async () => {
   page = await app.firstWindow();
   page.on("pageerror", (error) => console.error("[renderer pageerror]", error));
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 });
 
 test.afterAll(async () => {

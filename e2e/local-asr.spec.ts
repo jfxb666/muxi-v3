@@ -85,6 +85,7 @@ test.beforeAll(async () => {
   page.on("pageerror", (error) => console.error("[renderer pageerror]", error));
   ready = true;
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 });
 
 test.afterAll(async () => {
@@ -96,8 +97,9 @@ test("transcribes real Chinese speech locally and persists timed evidence", asyn
   test.skip(!ready, "本机缺少 whisper.cpp、base 模型或中文 TTS，跳过真实 ASR E2E");
 
   await expect(page.getByText("MUXI").first()).toBeVisible();
-  await page.getByText("E2E 本地ASR项目").click();
-  await page.getByRole("link", { name: "AI 识别" }).click();
+  await page.getByTestId("project-card").filter({ hasText: "E2E 本地ASR项目" }).click();
+  await page.getByTestId("mode-pro").click();
+  await page.getByRole("link", { name: "内容理解" }).click();
 
   const transcribeButton = page.getByRole("button", { name: "本地转写" });
   await expect(transcribeButton).toBeEnabled({ timeout: 15_000 });

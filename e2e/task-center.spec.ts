@@ -99,6 +99,7 @@ test.beforeAll(async () => {
     if (message.type() === "error") console.error("[renderer console]", message.text());
   });
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 });
 
 test.afterAll(async () => {
@@ -108,7 +109,8 @@ test.afterAll(async () => {
 
 test("task center lists single and batch tasks with QA and event detail", async () => {
   await expect(page.getByText("MUXI").first()).toBeVisible();
-  if (!page.url().includes("/project/")) await page.getByText("E2E 项目").click();
+  if (!page.url().includes("/project/")) await page.getByTestId("project-card").filter({ hasText: "E2E 项目" }).click();
+  await page.getByTestId("mode-pro").click();
   await expect(page).toHaveURL(/\/project\/[^/]+\/assets/);
 
   await page.getByRole("link", { name: "任务中心" }).click();
@@ -140,7 +142,8 @@ test("task center lists single and batch tasks with QA and event detail", async 
 });
 
 test("renders a real clip and reports QA through the task center", async () => {
-  if (!page.url().includes("/project/")) await page.getByText("E2E 项目").click();
+  if (!page.url().includes("/project/")) await page.getByTestId("project-card").filter({ hasText: "E2E 项目" }).click();
+  await page.getByTestId("mode-pro").click();
   await page.getByRole("link", { name: "渲染任务" }).click();
   const renderButton = page.getByRole("button", { name: /手工片段/ });
   await expect(renderButton).toBeVisible();

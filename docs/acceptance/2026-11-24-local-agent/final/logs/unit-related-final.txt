@@ -1,0 +1,46 @@
+
+> muxi-v3@0.2.2 test
+> vitest run --reporter=verbose tests/jianying-adapter.test.ts tests/export-service.test.ts tests/plan-service.test.ts tests/short-drama-executors.test.ts tests/workflow-contracts.test.ts tests/workflow-executor-registry.test.ts
+
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mD:/zcode workspace/muxi -v3/muxi-v3[39m
+
+ [32m✓[39m tests/workflow-executor-registry.test.ts[2m > [22mworkflow executor registry[2m > [22mresolves only explicitly registered workflow-stage handlers[32m 4[2mms[22m[39m
+ [32m✓[39m tests/workflow-executor-registry.test.ts[2m > [22mworkflow executor registry[2m > [22mrejects duplicate registrations and mismatched permission declarations[32m 1[2mms[22m[39m
+ [32m✓[39m tests/workflow-executor-registry.test.ts[2m > [22mworkflow executor registry[2m > [22mnever allows arbitrary shell execution capability[32m 0[2mms[22m[39m
+ [32m✓[39m tests/jianying-adapter.test.ts[2m > [22mnative Jianying timeline spec[2m > [22mbuilds a video-only Jianying timeline and does not emit ASR captions as subtitle tracks[32m 4[2mms[22m[39m
+ [32m✓[39m tests/jianying-adapter.test.ts[2m > [22mnative Jianying timeline spec[2m > [22mrejects unsafe draft names, invalid dimensions and invalid source ranges[32m 2[2mms[22m[39m
+ [32m✓[39m tests/jianying-adapter.test.ts[2m > [22mnative Jianying timeline spec[2m > [22mpins the adapter to the audited package release[32m 0[2mms[22m[39m
+ [32m✓[39m tests/plan-service.test.ts[2m > [22mmanual composition review gate[2m > [22mrejects pending candidates without replacing an existing plan[32m 34[2mms[22m[39m
+ [32m✓[39m tests/plan-service.test.ts[2m > [22mmanual composition review gate[2m > [22mrejects rejected candidates[32m 35[2mms[22m[39m
+ [32m✓[39m tests/workflow-contracts.test.ts[2m > [22mworkflow contracts[2m > [22mkeeps short-drama stages in a domain module[32m 3[2mms[22m[39m
+ [32m✓[39m tests/workflow-contracts.test.ts[2m > [22mworkflow contracts[2m > [22mrejects duplicate IDs and dependency cycles[32m 3[2mms[22m[39m
+ [32m✓[39m tests/workflow-contracts.test.ts[2m > [22mworkflow contracts[2m > [22mrequires explicit approval on mutating stages[32m 1[2mms[22m[39m
+ [32m✓[39m tests/plan-service.test.ts[2m > [22mmanual composition review gate[2m > [22msaves an approved evidence-backed candidate and snapshots the version[32m 35[2mms[22m[39m
+ [32m✓[39m tests/plan-service.test.ts[2m > [22mmanual composition review gate[2m > [22minvalidates a saved plan after its candidate is no longer approved[32m 42[2mms[22m[39m
+ [32m✓[39m tests/plan-service.test.ts[2m > [22mmanual composition review gate[2m > [22mrefuses to restore a historical version whose candidate was later rejected[32m 37[2mms[22m[39m
+ [32m✓[39m tests/export-service.test.ts[2m > [22mfinal export[2m > [22mcopies an approved render, verifies it and records the export[32m 48[2mms[22m[39m
+ [32m✓[39m tests/export-service.test.ts[2m > [22mfinal export[2m > [22mblocks export without approval[32m 37[2mms[22m[39m
+ [32m✓[39m tests/export-service.test.ts[2m > [22mfinal export[2m > [22mblocks export when QA failed[32m 45[2mms[22m[39m
+ [32m✓[39m tests/export-service.test.ts[2m > [22mfinal export[2m > [22mrefuses to overwrite an existing file unless explicitly allowed[32m 58[2mms[22m[39m
+[90mstderr[2m | tests/export-service.test.ts[2m > [22m[2mfinal export[2m > [22m[2mpreserves the existing target when overwrite verification fails
+[22m[39m18:24:52.502 > 导出失败: decode failed
+
+ [32m✓[39m tests/export-service.test.ts[2m > [22mfinal export[2m > [22mrequires the approval to reference the latest QA report[32m 51[2mms[22m[39m
+ [32m✓[39m tests/export-service.test.ts[2m > [22mfinal export[2m > [22mblocks export after a retry invalidates the prior approval[32m 48[2mms[22m[39m
+ [32m✓[39m tests/export-service.test.ts[2m > [22mfinal export[2m > [22mpreserves the existing target when overwrite verification fails[32m 60[2mms[22m[39m
+ [32m✓[39m tests/export-service.test.ts[2m > [22mfinal export[2m > [22mrejects exporting over the render source itself[32m 34[2mms[22m[39m
+ [32m✓[39m tests/short-drama-executors.test.ts[2m > [22mshort-drama production executor manifest[2m > [22mregisters one permission- and risk-matched business executor for every declared stage[32m 2[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m6 passed[39m[22m[90m (6)[39m
+[2m      Tests [22m [1m[32m23 passed[39m[22m[90m (23)[39m
+[2m   Start at [22m 18:24:51
+[2m   Duration [22m 1.54s[2m (transform 1.13s, setup 0ms, collect 2.46s, tests 597ms, environment 2ms, prepare 1.57s)[22m
+
+npm notice
+npm notice New major version of npm available! 11.19.0 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+
+EXIT_CODE=0

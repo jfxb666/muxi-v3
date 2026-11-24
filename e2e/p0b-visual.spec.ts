@@ -448,6 +448,7 @@ test.beforeAll(async () => {
     if (message.type() === "error") console.error("[renderer console]", message.text());
   });
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
   const keySeeded = await page.evaluate(async ({ providerId }) =>
     (window as any).muxi.providers.update({
       providerId,
@@ -471,12 +472,13 @@ test("captures the six P0-B pages with real media and seeded workflow state", as
   await capture("01-projects.png");
 
   await page.getByTestId("project-card").first().click();
+  await page.getByTestId("mode-pro").click();
   await expect(page).toHaveURL(/\/project\/[^/]+\/assets$/);
   await expect(page.getByRole("heading", { name: "素材管理" })).toBeVisible();
   await expect(page.getByText("扫描完成")).toBeVisible();
   await capture("02-assets.png");
 
-  await page.getByRole("link", { name: "AI 识别" }).click();
+  await page.getByRole("link", { name: "内容理解" }).click();
   await expect(page.getByRole("heading", { name: "AI 识别" })).toBeVisible();
   await expect(page.getByText("你终于来了。")).toBeVisible();
   await page.getByRole("button", { name: "请求预览" }).click();
@@ -497,7 +499,7 @@ test("captures the six P0-B pages with real media and seeded workflow state", as
   await expect(page.getByText("方案已校验").first()).toBeVisible();
   await capture("05-composition.png");
 
-  await page.getByRole("link", { name: "导出成片" }).click();
+  await page.getByRole("link", { name: "交付导出" }).click();
   await expect(page.getByRole("heading", { name: "导出成片" })).toBeVisible();
   await expect(page.getByText("已渲染成片", { exact: true })).toBeVisible();
   await expect(page.getByText("雨夜反转版-成片.mp4").first()).toBeVisible();
@@ -556,7 +558,8 @@ test("keeps the shell accessible and turns the assistant into a narrow-window dr
 
   await page.evaluate(() => { window.location.hash = "#/projects"; });
   await expect(page.getByRole("heading", { name: "项目总览" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "项目总览" })).toHaveAttribute("aria-label", "项目总览");
+  await expect(page.getByRole("navigation", { name: "主导航", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "首页", exact: true })).toHaveAttribute("aria-label", "首页");
 
   const skipLink = page.getByRole("link", { name: "跳到主要内容" });
   await skipLink.focus();
@@ -632,10 +635,14 @@ test("audits all twelve workspaces across five desktop sizes", async () => {
   const dimContrast = await page.evaluate(() => {
     const style = getComputedStyle(document.documentElement);
     const parse = (value: string) => {
-      const match = /^#([0-9a-f]{6})$/i.exec(value.trim());
-      if (!match) return null;
-      const raw = match[1];
-      return [0, 2, 4].map((offset) => Number.parseInt(raw.slice(offset, offset + 2), 16) / 255);
+      const normalized = value.trim();
+      const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(normalized);
+      if (hex) {
+        const raw = hex[1].length === 3 ? hex[1].split("").map((channel) => channel + channel).join("") : hex[1];
+        return [0, 2, 4].map((offset) => Number.parseInt(raw.slice(offset, offset + 2), 16) / 255);
+      }
+      const rgb = /^rgb\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)\s*\)$/i.exec(normalized);
+      return rgb ? rgb.slice(1, 4).map((channel) => Number(channel) / 255) : null;
     };
     const luminance = (rgb: number[]) => {
       const linear = rgb.map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
@@ -750,9 +757,9 @@ test("audits all twelve workspaces across five desktop sizes", async () => {
           pageScrollWidth: pageElement?.scrollWidth ?? 0,
           blurredElements: Array.from(document.querySelectorAll("body *")).filter((element) => {
             const style = getComputedStyle(element);
-            return style.backdropFilter !== "none" && style.backdropFilter !== "";
+            return visible(element) && style.backdropFilter !== "none" && style.backdropFilter !== "";
           }).length,
-          maxBlurPx: Math.max(0, ...Array.from(document.querySelectorAll("body *")).map((element) => {
+          maxBlurPx: Math.max(0, ...Array.from(document.querySelectorAll("body *")).filter(visible).map((element) => {
             const match = /blur\(([\d.]+)px\)/.exec(getComputedStyle(element).backdropFilter);
             return match ? Number(match[1]) : 0;
           })),

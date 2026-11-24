@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ok 1 e2e\p0b-visual.spec.ts:553:1 › keeps the shell accessible and turns the assistant into a narrow-window drawer (764ms)
+
+  1 passed (12.3s)

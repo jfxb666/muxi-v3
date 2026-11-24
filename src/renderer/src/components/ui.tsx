@@ -417,7 +417,7 @@ export function InlineNote({
   return (
     <div
       className="flex items-start gap-2 rounded-lg px-3 py-2.5 text-[11px] leading-relaxed"
-      style={{ color, border: `1px solid ${border}`, background: "rgba(21,18,13, 0.42)" }}
+      style={{ color, border: `1px solid ${border}`, background: "var(--glass-bg-soft)" }}
     >
       {Icon && <Icon size={13} className="mt-0.5 flex-shrink-0" />}
       <div className="min-w-0">{children}</div>
@@ -429,8 +429,9 @@ export function ErrorBanner({ children, onClose, helpArticleId }: { children: Re
   const helpArticle = helpArticleId ? getArticleById(helpArticleId) : null;
   return (
     <div
+      role="alert"
       className="flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4"
-      style={{ background: "var(--notice-bg-danger)", border: "1px solid var(--notice-border-danger-strong)", color: "#F8D8C4" }}
+      style={{ background: "var(--notice-bg-danger)", border: "1px solid var(--notice-border-danger-strong)", color: "var(--color-error)" }}
     >
       <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
       <div className="flex-1 min-w-0">
@@ -439,7 +440,7 @@ export function ErrorBanner({ children, onClose, helpArticleId }: { children: Re
           <div className="mt-1.5" data-testid="error-help-link">
             <button
               className="text-[11px] underline underline-offset-2"
-              style={{ color: "#F8D8C4" }}
+              style={{ color: "inherit" }}
               onClick={() => { window.location.hash = `/help/${helpArticle.id}`; }}
             >
               可能的原因与处理：{helpArticle.title} →
@@ -455,11 +456,12 @@ export function ErrorBanner({ children, onClose, helpArticleId }: { children: Re
 export function NoticeBanner({ children, tone = "mint" }: { children: ReactNode; tone?: "mint" | "warning" }) {
   return (
     <div
+      role={tone === "warning" ? "alert" : "status"}
       className="rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4 break-words"
       style={{
         background: tone === "warning" ? "var(--notice-bg-warning)" : "var(--notice-bg-mint)",
         border: `1px solid ${tone === "warning" ? "var(--notice-border-warning-strong)" : "var(--notice-border-mint-strong)"}`,
-        color: tone === "warning" ? "#E8C97A" : "#C6DB8F",
+        color: tone === "warning" ? "var(--color-warning)" : "var(--color-mint)",
       }}
     >
       {children}
@@ -471,18 +473,21 @@ export function Segmented<T extends string>({
   value,
   options,
   onChange,
+  ariaLabel = "选项",
 }: {
   value: T;
   options: Array<{ value: T; label: ReactNode; title?: string }>;
   onChange: (value: T) => void;
+  ariaLabel?: string;
 }) {
   return (
-    <div className="mui-seg-switch">
+    <div className="mui-seg-switch" role="group" aria-label={ariaLabel}>
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           title={option.title}
+          aria-pressed={option.value === value}
           className={option.value === value ? "is-active" : undefined}
           onClick={() => onChange(option.value)}
         >
@@ -508,12 +513,16 @@ export function Toggle({
   disabled?: boolean;
   ariaLabel?: string;
 }) {
+  const toggleId = useId();
+  const labelId = useId();
   return (
-    <label className={cx("flex items-start gap-2.5 cursor-pointer", disabled && "opacity-45 cursor-not-allowed")}>
+    <div className={cx("flex items-start gap-2.5 cursor-pointer", disabled && "opacity-45 cursor-not-allowed")}>
       <button
+        id={toggleId}
         type="button"
         role="switch"
         aria-label={ariaLabel}
+        aria-labelledby={ariaLabel ? undefined : labelId}
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
@@ -532,10 +541,10 @@ export function Toggle({
         />
       </button>
       <span className="min-w-0">
-        <span className="block text-[11.5px]" style={{ color: "var(--color-text)" }}>{label}</span>
+        <label id={labelId} htmlFor={toggleId} className="block text-[11.5px]" style={{ color: "var(--color-text)" }}>{label}</label>
         {hint && <span className="mui-hint block mt-0.5">{hint}</span>}
       </span>
-    </label>
+    </div>
   );
 }
 

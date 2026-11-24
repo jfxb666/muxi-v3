@@ -512,8 +512,8 @@ export function AssetsPage() {
                       active && "ring-1 ring-[var(--color-primary)] shadow-[0_0_22px_rgba(169,182,196,0.14)]",
                     )}
                     style={{
-                      background: "linear-gradient(165deg, rgba(40,35,25,0.9), rgba(26,23,16,0.96))",
-                      border: `1px solid ${active ? "rgba(169,182,196,0.55)" : "rgba(72,78,92,0.75)"}`,
+                      background: "linear-gradient(155deg, var(--color-surface-raised), var(--color-surface))",
+                      border: "1px solid var(--color-border)",
                     }}
                     onClick={() => setSelectedId(asset.id)}
                     onDoubleClick={() => {
@@ -703,7 +703,7 @@ export function AssetsPage() {
                 ))}
               </div>
               <div className="rounded-lg px-2.5 py-2 text-[9.5px] break-all"
-                style={{ background: "rgba(20,17,12,0.46)", border: "1px solid rgba(72,78,92,0.55)", color: "var(--color-text-dim)" }}>
+                style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text-dim)" }}>
                 {selected.source_path.replace(/[\\/][^\\/]+$/, "") || selected.source_path}
               </div>
               <div className="flex gap-1.5">
@@ -733,7 +733,7 @@ export function AssetsPage() {
 
       {selectedIds.size > 0 && (
         <div data-testid="asset-bulk-bar" className="fixed bottom-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl"
-          style={{ background: "rgba(34,30,21,0.96)", border: "1px solid rgba(169,182,196,0.4)", boxShadow: "0 18px 40px rgba(0,0,0,0.42)" }}>
+          style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", boxShadow: "0 18px 40px rgba(0,0,0,0.42)" }}>
           <span className="text-[11px]">已选择 {selectedIds.size} 个素材 · 操作仅作用于选中素材</span>
           <button className="mui-btn !px-2.5 !py-1 !text-[10.5px]" onClick={() => setSelectedIds(new Set())}>清除</button>
           <button className="mui-btn mui-btn-danger !px-2.5 !py-1 !text-[10.5px]" onClick={handleRemoveSelected} data-testid="asset-remove-selected">

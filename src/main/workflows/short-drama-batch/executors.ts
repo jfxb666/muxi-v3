@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../../database/connection";
-import { analyzeAsset } from "../../ai/analysis-service";
+import { analyzeAsset, type AnalysisResult } from "../../ai/analysis-service";
 import { isAutoRenderEligible } from "../../ai/evidence-logic";
 import { resolveFfmpegPath } from "../../media/ffmpeg";
 import { ensureSceneEvidence, listEvidenceForAsset } from "../../services/evidence-service";
@@ -290,7 +290,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
     parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v4-story-graph-multimodal" },
   });
   const analysisRunIds: string[] = [];
-  const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number; analysisRunId: string }> = [];
+  const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number; storyGraphCounts: AnalysisResult["storyGraphCounts"] | null; analysisRunId: string }> = [];
   for (const source of sources) {
     assertNotAborted(context.signal);
     const result = await analyzeAsset({

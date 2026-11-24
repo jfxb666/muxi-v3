@@ -1,0 +1,158 @@
+
+Running 105 tests using 1 worker
+
+saved 01-error-banner-close-1440x900.png
+  ok   1 e2e\a11y-semantics.spec.ts:97:1 › ErrorBanner close button has a stable accessible name (1.5s)
+saved 02-progressbar-semantics-1440x900.png
+  ok   2 e2e\a11y-semantics.spec.ts:122:1 › determinate ProgressBar exposes clamped progressbar semantics (480ms)
+  ok   3 e2e\a11y-semantics.spec.ts:138:1 › Field binds its label to the contained input (rename dialog) (462ms)
+saved 03-page-help-modal-1440x900.png
+  ok   4 e2e\a11y-semantics.spec.ts:152:1 › page help modal reuses shared Dialog semantics (ESC + focus restore) (551ms)
+  ok   5 e2e\appshell-mode-theme.spec.ts:47:1 › mode and appearance persist without changing the current project route (637ms)
+  ok   6 e2e\appshell-mode-theme.spec.ts:62:1 › system appearance follows OS changes and exposes the resolved theme (277ms)
+  ok   7 e2e\appshell-mode-theme.spec.ts:69:1 › explicit light and system-resolved light share the same workspace styling (2.2s)
+  ok   8 e2e\appshell-mode-theme.spec.ts:116:1 › saved appearance and workflow mode are applied before the body renders (269ms)
+  ok   9 e2e\appshell-mode-theme.spec.ts:142:1 › workspace accents are distinct and the neutral canvas stays cool (247ms)
+  ok  10 e2e\appshell-mode-theme.spec.ts:159:1 › quick/pro changes Analysis detail density without navigating or losing input (734ms)
+  ok  11 e2e\appshell-mode-theme.spec.ts:202:1 › mode changes preserve batch planning inputs and advanced output choices (710ms)
+  ok  12 e2e\appshell-mode-theme.spec.ts:229:1 › the product map exposes four stages while keeping detailed production checkpoints (278ms)
+  ok  13 e2e\appshell-mode-theme.spec.ts:250:1 › storage failures do not prevent using appearance and mode controls (376ms)
+  ok  14 e2e\appshell-running-tasks.spec.ts:109:1 › shows the real count of active tasks for the current project (444ms)
+  ok  15 e2e\appshell-running-tasks.spec.ts:117:1 › clicking the count opens the task center (373ms)
+  ok  16 e2e\appshell-running-tasks.spec.ts:124:1 › switching projects switches the counting scope (74ms)
+  ok  17 e2e\appshell-running-tasks.spec.ts:131:1 › count refreshes in place within one poll cycle after tasks finish (24.3s)
+  ok  18 e2e\appshell-running-tasks.spec.ts:144:1 › count entry stays visible and clickable at 640x800 (12.3s)
+  ok  19 e2e\appshell-running-tasks.spec.ts:165:1 › keeps the last real value and hints instead of faking zero when refresh fails (11.5s)
+  ok  20 e2e\appshell-running-tasks.spec.ts:178:1 › no fake count is shown before the first successful load (91ms)
+  ok  21 e2e\asset-filter-scope.spec.ts:92:1 › select-all scope is explicit: only the filtered result is selected (1.1s)
+  ok  22 e2e\asset-filter-scope.spec.ts:118:1 › clear-filters button restores default state in one click (450ms)
+  ok  23 e2e\asset-filter-scope.spec.ts:133:1 › search and status filter combine with AND logic (394ms)
+  ok  24 e2e\asset-filter-scope.spec.ts:145:1 › assets toolbar stays usable at 640x800 (177ms)
+  ok  25 e2e\asset-import.spec.ts:81:1 › imports real media through the file picker, flags duplicates and missing files (2.0s)
+  ok  26 e2e\backup.spec.ts:65:1 › creates a default-location backup and restores it as a new project (1.0s)
+  ok  27 e2e\budget.spec.ts:106:1 › blocks over-budget production in the main process and recovers after a real budget edit (1.4s)
+  ok  28 e2e\candidates-shortcuts.spec.ts:121:1 › arrow keys move through candidates within bounds (461ms)
+  ok  29 e2e\candidates-shortcuts.spec.ts:142:1 › space toggles playback of the real video element (16ms)
+  ok  30 e2e\candidates-shortcuts.spec.ts:151:1 › typing spaces in inputs is not intercepted (140ms)
+  ok  31 e2e\candidates-shortcuts.spec.ts:166:1 › space on a focused button keeps native activation instead of toggling play (44ms)
+  ok  32 e2e\candidates-shortcuts.spec.ts:175:1 › shortcuts stop working after leaving the candidates page (134ms)
+  ok  33 e2e\candidates-shortcuts.spec.ts:186:1 › candidates page stays usable at 640x800 with the shortcut hint (306ms)
+  ok  34 e2e\danger-confirm.spec.ts:79:1 › project deletion uses the shared confirm dialog: cancel, ESC and focus rules (795ms)
+  ok  35 e2e\danger-confirm.spec.ts:106:1 › bulk asset removal confirm shows the real selection count and supports cancel (1.3s)
+  ok  36 e2e\danger-confirm.spec.ts:136:1 › single asset removal uses the same confirm dialog (707ms)
+  ok  37 e2e\danger-confirm.spec.ts:161:1 › project deletion executes exactly once on confirm (558ms)
+  ok  38 e2e\danger-confirm.spec.ts:175:1 › confirm dialog stays usable at 640x800 (588ms)
+saved 01-tab-cycle-1440x900.png
+  ok  39 e2e\dialog-focus-trap.spec.ts:75:1 › Tab cycles forward through dialog elements without leaving the dialog (603ms)
+  ok  40 e2e\dialog-focus-trap.spec.ts:94:1 › Shift+Tab cycles backward inside the dialog (31ms)
+  ok  41 e2e\dialog-focus-trap.spec.ts:107:1 › Escape closes the dialog and restores focus to the opener (16ms)
+  ok  42 e2e\dialog-focus-trap.spec.ts:113:1 › ESC no longer closes after the dialog is gone (no residual listener) (344ms)
+  ok  43 e2e\dialog-focus-trap.spec.ts:123:1 › confirm dialog keeps default focus on cancel inside the trap (609ms)
+  ok  44 e2e\dialog-focus-trap.spec.ts:141:1 › rename dialog stays usable at 640x800 with focus trap (302ms)
+  ok  45 e2e\dialog-focus-trap.spec.ts:162:1 › focus moved outside the dialog programmatically is recaptured on Tab (330ms)
+  ok  46 e2e\dialog-focus-trap.spec.ts:180:1 › hidden and disabled dialog controls are skipped by the focus cycle (263ms)
+  ok  47 e2e\error-help-links.spec.ts:80:1 › candidates page error links to the evidence review article (550ms)
+  ok  48 e2e\error-help-links.spec.ts:91:1 › batches page error links to the batches overview article (251ms)
+  ok  49 e2e\error-help-links.spec.ts:102:1 › clips page error links to the composition article (261ms)
+  ok  50 e2e\error-help-links.spec.ts:113:1 › settings backup failure links to the settings guide (812ms)
+  ok  51 e2e\first-run-guide.spec.ts:31:1 › first-run guide reflects real project state, collapses and dismisses persistently (1.9s)
+  ok  52 e2e\help-center.spec.ts:30:1 › opens the help center from the shell, searches, browses and deep-links articles (1.4s)
+  ok  53 e2e\help-center.spec.ts:83:1 › keeps the help center usable at 640x800 without horizontal overflow (441ms)
+  ok  54 e2e\help-v02-content.spec.ts:38:1 › help center exposes the v0.2.0 features via search and deep links (2.2s)
+  ok  55 e2e\help-v02-content.spec.ts:70:1 › updated articles declare 0.2.0 verification (16ms)
+  ok  56 e2e\local-asr.spec.ts:96:1 › transcribes real Chinese speech locally and persists timed evidence (3.6s)
+  ok  57 e2e\narrow-float-overlap.spec.ts:101:1 › assistant FAB is keyboard operable and the narrow drawer traps focus with ESC exit (517ms)
+  ok  58 e2e\narrow-float-overlap.spec.ts:120:1 › assets bulk bar and assistant FAB coexist without overlap at 640x800 (612ms)
+  ok  59 e2e\narrow-float-overlap.spec.ts:143:1 › candidates busy indicator no longer covers the assistant FAB (4.6s)
+saved 01-clip-deleted-1440x900.png
+  ok  60 e2e\native-confirm-migration.spec.ts:145:1 › clips page: delete-clip confirm dialog supports cancel and confirm (818ms)
+saved 02-human-verify-dialog-1440x900.png
+  ok  61 e2e\native-confirm-migration.spec.ts:166:1 › candidates page: human-verify dialog uses primary tone and records evidence (991ms)
+saved 03-candidate-deleted-1440x900.png
+  ok  62 e2e\native-confirm-migration.spec.ts:193:1 › candidates page: delete-candidate dialog supports cancel and confirm (596ms)
+saved 04-render-cancelled-1440x900.png
+  ok  63 e2e\native-confirm-migration.spec.ts:209:1 › renders page: cancel-render dialog supports cancel and confirm (681ms)
+  ok  64 e2e\native-confirm-migration.spec.ts:228:1 › task center: cancel-task dialog supports cancel and confirm (732ms)
+saved 05-provider-deleted-1440x900.png
+  ok  65 e2e\native-confirm-migration.spec.ts:247:1 › settings page: delete-provider dialog supports cancel and confirm (905ms)
+saved 06-version-restored-1440x900.png
+  ok  66 e2e\native-confirm-migration.spec.ts:268:1 › composition page: restore-version dialog supports cancel and confirm (892ms)
+saved 07-provider-confirm-640x800.png
+  ok  67 e2e\native-confirm-migration.spec.ts:292:1 › confirm dialog stays usable at 640x800 (564ms)
+  ok  68 e2e\onboarding-skip.spec.ts:38:1 › skipping the wizard persists and can be reopened (1.3s)
+  ok  69 e2e\onboarding.spec.ts:29:1 › first-run onboarding creates a real sample project with clips (1.5s)
+  ok  70 e2e\p0-business.spec.ts:116:1 › creates a project, auto-scans the directory and restores state after restart (4.5s)
+  ok  71 e2e\p0-business.spec.ts:150:1 › discovers models, tests connection and runs real inference with the selected model (878ms)
+  ok  72 e2e\p0-business.spec.ts:182:1 › exports an approved render to a chosen directory with a real export record (2.6s)
+  ok  73 e2e\p0b-visual.spec.ts:471:1 › captures the six P0-B pages with real media and seeded workflow state (5.0s)
+  ok  74 e2e\p0b-visual.spec.ts:516:1 › keeps all six pages free of horizontal overflow at 1120x720 (2.3s)
+  ok  75 e2e\p0b-visual.spec.ts:553:1 › keeps the shell accessible and turns the assistant into a narrow-window drawer (676ms)
+UI_CONTRAST {"textDimOnPanel":4.7}
+UI_AUDIT_SUMMARY {
+  "total": 0,
+  "info": 60,
+  "byKind": {},
+  "missingNames": [],
+  "backdropFilters": {
+    "1440x900": {
+      "max": 3,
+      "pages": 12
+    },
+    "1280x800": {
+      "max": 3,
+      "pages": 12
+    },
+    "1024x768": {
+      "max": 3,
+      "pages": 12
+    },
+    "768x900": {
+      "max": 3,
+      "pages": 12
+    },
+    "640x800": {
+      "max": 3,
+      "pages": 12
+    }
+  }
+}
+  ok  76 e2e\p0b-visual.spec.ts:612:1 › audits all twelve workspaces across five desktop sizes (20.6s)
+  ok  77 e2e\packaged-ipc.spec.ts:52:3 › packaged Windows build › trusts the packaged renderer and rejects foreign pages (2.0s)
+  ok  78 e2e\packaged-ipc.spec.ts:108:3 › packaged Windows build › blocks main-window navigation to an untrusted URL (2.3s)
+  ok  79 e2e\packaged-ipc.spec.ts:122:3 › packaged Windows build › persists encrypted provider keys and model roles across restarts (3.7s)
+  ok  80 e2e\project-relink.spec.ts:90:1 › relinks a missing project root without deleting historical assets (830ms)
+saved D:\zcode workspace\muxi -v3\muxi-v3\docs\b01-screenshots\01-projects-list-1440x900.png
+saved D:\zcode workspace\muxi -v3\muxi-v3\docs\b01-screenshots\02-rename-dialog-1440x900.png
+  ok  81 e2e\project-rename.spec.ts:102:1 › cancel rename keeps the project name unchanged without side effects (873ms)
+saved D:\zcode workspace\muxi -v3\muxi-v3\docs\b01-screenshots\03-rename-success-1440x900.png
+  ok  82 e2e\project-rename.spec.ts:122:1 › renames a project via the rename IPC and keeps the new name after reload (617ms)
+  ok  83 e2e\project-rename.spec.ts:141:1 › rejects an empty project name with a real error and keeps the dialog open (368ms)
+saved D:\zcode workspace\muxi -v3\muxi-v3\docs\b01-screenshots\04-rename-error-1440x900.png
+  ok  84 e2e\project-rename.spec.ts:157:1 › shows the real IPC error and keeps user input when rename fails (873ms)
+saved D:\zcode workspace\muxi -v3\muxi-v3\docs\b01-screenshots\05-rename-dialog-640x800.png
+  ok  85 e2e\project-rename.spec.ts:181:1 › keeps the rename dialog usable at 640x800 without blocking the list (250ms)
+  ok  86 e2e\task-center-refresh.spec.ts:94:1 › ?task= deep link still positions on the requested task (229ms)
+  ok  87 e2e\task-center-refresh.spec.ts:102:1 › approval input and event-log scroll survive multiple auto-refresh cycles (6.5s)
+  ok  88 e2e\task-center-refresh.spec.ts:132:1 › rapid filter switching settles on the last selected filter without stale rows (3.6s)
+  ok  89 e2e\task-center-refresh.spec.ts:151:1 › no renderer errors after navigating away during active refresh (6.1s)
+  ok  90 e2e\task-center-refresh.spec.ts:161:1 › task detail stays usable at 640x800 during refresh (3.2s)
+  ok  91 e2e\task-center.spec.ts:110:1 › task center lists single and batch tasks with QA and event detail (1.4s)
+  ok  92 e2e\task-center.spec.ts:144:1 › renders a real clip and reports QA through the task center (3.7s)
+  ok  93 e2e\ui-semantics.spec.ts:91:1 › ErrorBanner exposes an alert role (1.6s)
+  ok  94 e2e\ui-semantics.spec.ts:104:1 › Segmented exposes group and pressed semantics and switches once (96ms)
+  ok  95 e2e\ui-semantics.spec.ts:117:1 › Toggle label is separate from its switch and text click toggles once (524ms)
+  ok  96 e2e\ui-semantics.spec.ts:130:1 › warning NoticeBanner exposes an alert role (37ms)
+  ok  97 e2e\ui-semantics.spec.ts:168:1 › mint NoticeBanner exposes a status role (425ms)
+  ok  98 e2e\ui-semantics.spec.ts:175:1 › light-theme notice banners preserve readable text contrast (896ms)
+  ok  99 e2e\update-settings.spec.ts:29:1 › update settings render real status and stay offline in development (948ms)
+UX00_FINDINGS [{"area":"projects","size":"1440x900","kind":"no-active-nav","detail":"no .is-active nav item"},{"area":"agent","size":"1440x900","kind":"no-active-nav","detail":"no .is-active nav item"},{"area":"tasks","size":"1440x900","kind":"no-active-nav","detail":"no .is-active nav item"},{"area":"projects","size":"1280x800","kind":"no-active-nav","detail":"no .is-active nav item"},{"area":"agent","size":"1280x800","kind":"no-active-nav","detail":"no .is-active nav item"},{"area":"tasks","size":"1280x800","kind":"no-active-nav","detail":"no .is-active nav item"}]
+  ok 100 e2e\ux00-inventory.spec.ts:174:1 › captures all product areas at desktop sizes with the cool dark palette (20.8s)
+  ok 101 e2e\ux00-inventory.spec.ts:232:1 › light theme preserves readable contrast across every product area (7.0s)
+UX08_FINDINGS []
+  ok 102 e2e\ux08-a11y.spec.ts:104:1 › keyboard Tab order stays inside visible focusable controls at minimum width (3.3s)
+  ok 103 e2e\ux08-a11y.spec.ts:154:1 › minimum supported window 1120x720 keeps every area free of horizontal overflow (3.2s)
+UX08_REDUCED_MOTION 1e-05s
+  ok 104 e2e\ux08-a11y.spec.ts:180:1 › prefers-reduced-motion suppresses skeleton and spinner animations (53ms)
+  ok 105 e2e\workflow-render-link.spec.ts:148:1 › workflow stage links to real render jobs across IPC, task center and UI (3.7s)
+
+  105 passed (4.7m)
