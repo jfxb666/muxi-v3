@@ -578,6 +578,119 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         CHECK (duration_tolerance_sec >= 0 AND duration_tolerance_sec <= 600);
     `,
   },
+  {
+    version: 18,
+    name: "story-knowledge-graph",
+    sql: `
+      CREATE TABLE IF NOT EXISTS story_entities (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        entity_type TEXT NOT NULL CHECK (entity_type IN ('person', 'place', 'organization', 'object', 'unknown')),
+        name TEXT NOT NULL,
+        canonical_name TEXT NOT NULL,
+        aliases_json TEXT NOT NULL DEFAULT '[]',
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_entities_project ON story_entities(project_id, entity_type, canonical_name);
+
+      CREATE TABLE IF NOT EXISTS story_events (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        source_asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        episode_order INTEGER NOT NULL CHECK (episode_order >= 0),
+        source_start_ms INTEGER NOT NULL CHECK (source_start_ms >= 0),
+        source_end_ms INTEGER NOT NULL CHECK (source_end_ms > source_start_ms),
+        event_order INTEGER NOT NULL CHECK (event_order >= 0),
+        event_type TEXT NOT NULL DEFAULT 'plot',
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_events_timeline ON story_events(project_id, episode_order, source_start_ms, event_order);
+      CREATE INDEX IF NOT EXISTS idx_story_events_asset ON story_events(source_asset_id, source_start_ms);
+
+      CREATE TABLE IF NOT EXISTS story_relations (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        subject_entity_id TEXT NOT NULL REFERENCES story_entities(id) ON DELETE CASCADE,
+        object_entity_id TEXT NOT NULL REFERENCES story_entities(id) ON DELETE CASCADE,
+        relation_type TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (subject_entity_id <> object_entity_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_relations_project ON story_relations(project_id, relation_type);
+
+      CREATE TABLE IF NOT EXISTS story_event_participants (
+        event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        entity_id TEXT NOT NULL REFERENCES story_entities(id) ON DELETE CASCADE,
+        participant_role TEXT NOT NULL DEFAULT 'participant',
+        PRIMARY KEY(event_id, entity_id, participant_role)
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_event_participants_entity ON story_event_participants(entity_id);
+
+      CREATE TABLE IF NOT EXISTS story_event_links (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        from_event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        to_event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        link_type TEXT NOT NULL CHECK (link_type IN ('causes', 'precedes', 'enables', 'reveals', 'contradicts', 'related')),
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (from_event_id <> to_event_id),
+        UNIQUE(from_event_id, to_event_id, link_type)
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_event_links_project ON story_event_links(project_id, link_type);
+
+      CREATE TABLE IF NOT EXISTS story_threads (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        thread_type TEXT NOT NULL CHECK (thread_type IN ('conflict', 'emotion', 'suspense')),
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_threads_project ON story_threads(project_id, thread_type);
+
+      CREATE TABLE IF NOT EXISTS story_thread_events (
+        thread_id TEXT NOT NULL REFERENCES story_threads(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        order_index INTEGER NOT NULL CHECK (order_index >= 0),
+        event_role TEXT NOT NULL DEFAULT 'develops',
+        PRIMARY KEY(thread_id, event_id),
+        UNIQUE(thread_id, order_index)
+      );
+
+      CREATE TABLE IF NOT EXISTS story_evidence_links (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        owner_type TEXT NOT NULL CHECK (owner_type IN ('entity', 'relation', 'event', 'event_link', 'thread')),
+        owner_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+        evidence_role TEXT NOT NULL DEFAULT 'supports',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(owner_type, owner_id, evidence_id, evidence_role)
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_evidence_owner ON story_evidence_links(owner_type, owner_id);
+      CREATE INDEX IF NOT EXISTS idx_story_evidence_project ON story_evidence_links(project_id, evidence_id);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
