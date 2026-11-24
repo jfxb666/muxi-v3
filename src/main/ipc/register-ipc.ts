@@ -1052,8 +1052,8 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:batches:packagingAssignments", (_event, raw: unknown) => {
     try {
-      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
-      return ok(templateLibraryService.listBatchPackagingAssignments(batchId));
+      const { batchId, projectId } = validate(z.object({ batchId: z.string().uuid(), projectId: z.string().uuid() }), raw);
+      return ok(templateLibraryService.listBatchPackagingAssignments(batchId, projectId));
     } catch (err) { return fail(err); }
   });
 
