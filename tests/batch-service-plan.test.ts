@@ -156,7 +156,7 @@ describe("C-05 batch plan generation transaction", () => {
     const oldVariant = db.prepare("SELECT id, plan_status FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { id: string; plan_status: string };
     expect(oldVariant).toEqual({ id: OLD_VARIANT_ID, plan_status: "valid" });
     const oldSegment = db.prepare("SELECT candidate_id, start_ms, end_ms FROM variant_segments WHERE id = ?").get(OLD_SEGMENT_ID) as { candidate_id: string; start_ms: number; end_ms: number };
-    expect(oldSegment).toEqual({ candidate_id: CANDIDATE_ID, start_ms: 1000, end_ms: 31000 });
+    expect(oldSegment).toEqual({ candidate_id: OLD_CANDIDATE_ID, start_ms: 0, end_ms: 25000 });
     const count = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
     expect(count.c).toBe(1);
   });
@@ -181,10 +181,10 @@ describe("C-05 batch plan generation transaction", () => {
     const oldSegments = db.prepare(
       "SELECT candidate_id, order_index, start_ms, end_ms FROM variant_segments WHERE id = ?"
     ).get(OLD_SEGMENT_ID) as { candidate_id: string; order_index: number; start_ms: number; end_ms: number };
-    expect(oldSegments.candidate_id).toBe(CANDIDATE_ID);
+    expect(oldSegments.candidate_id).toBe(OLD_CANDIDATE_ID);
     expect(oldSegments.order_index).toBe(0);
-    expect(oldSegments.start_ms).toBe(1000);
-    expect(oldSegments.end_ms).toBe(31000);
+    expect(oldSegments.start_ms).toBe(0);
+    expect(oldSegments.end_ms).toBe(25000);
     const batch = db.prepare("SELECT status FROM batches WHERE id = ?").get(BATCH_ID) as { status: string };
     expect(batch.status).toBe("planning");
     const newVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
