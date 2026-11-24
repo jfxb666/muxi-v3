@@ -372,11 +372,12 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
       throw new Error(`新方案未通过成片校验，已回滚本轮生成：${details}`);
     }
 
+    const totalVariantCount = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
     db.prepare(
       "UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?"
     ).run(
-      Math.max(0, Math.floor(variantCount * 0.8)),
-      variantCount,
+      Math.max(0, Math.floor(totalVariantCount.count * 0.8)),
+      totalVariantCount.count,
       `可用候选 ${usable.length} 条；生成 ${variantCount} 条差异方案；因相似度过高跳过 ${dedupeMerged} 条；排除无证据候选 ${excludedNoEvidence} 条`,
       batchId
     );
