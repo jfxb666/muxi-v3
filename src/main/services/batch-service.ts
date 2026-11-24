@@ -15,6 +15,7 @@ export interface CreateBatchInput {
   maxCount: number;
   durationMinSec: number;
   durationMaxSec: number;
+  durationToleranceSec?: number;
   qualityThreshold: string;
   dedupeThreshold: number;
   strategy: string;
@@ -32,6 +33,10 @@ export function createBatch(input: CreateBatchInput) {
   if (input.minCount > input.targetCount) throw new Error("minCount 不能大于 targetCount");
   if (input.targetCount > input.maxCount) throw new Error("targetCount 不能大于 maxCount");
   if (input.durationMinSec >= input.durationMaxSec) throw new Error("时长下限必须小于上限");
+  const durationToleranceSec = input.durationToleranceSec ?? 30;
+  if (!Number.isInteger(durationToleranceSec) || durationToleranceSec < 0 || durationToleranceSec > 600) {
+    throw new Error("时长超出容忍值必须是 0-600 秒之间的整数");
+  }
   if (input.dedupeThreshold < 0 || input.dedupeThreshold > 1) throw new Error("去重阈值必须在 0-1 之间");
   const platform = input.platform || "generic";
   const aspectRatio = input.aspectRatio || "original";
@@ -41,11 +46,11 @@ export function createBatch(input: CreateBatchInput) {
 
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, quality_threshold, dedupe_threshold, strategy, api_budget_usd, status, platform, aspect_ratio, render_preset)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
+    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, quality_threshold, dedupe_threshold, strategy, api_budget_usd, status, platform, aspect_ratio, render_preset)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
   ).run(
     id, input.projectId, input.name?.trim() || "", input.targetCount, input.minCount, input.maxCount,
-    input.durationMinSec, input.durationMaxSec, input.qualityThreshold, input.dedupeThreshold, input.strategy,
+    input.durationMinSec, input.durationMaxSec, durationToleranceSec, input.qualityThreshold, input.dedupeThreshold, input.strategy,
     apiBudgetUsd, platform, aspectRatio, JSON.stringify(input.renderPreset || {})
   );
   touchProject(input.projectId);
@@ -59,7 +64,7 @@ export function getBatchById(id: string) {
   return db.prepare("SELECT * FROM batches WHERE id = ?").get(id) as
     | {
         id: string; project_id: string; name: string; target_count: number; min_count: number; max_count: number;
-        duration_min_sec: number; duration_max_sec: number; quality_threshold: string; dedupe_threshold: number;
+        duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; quality_threshold: string; dedupe_threshold: number;
         strategy: string; status: string; estimated_capacity_min: number | null; estimated_capacity_max: number | null;
         estimated_reason: string | null; platform: string; aspect_ratio: string; render_preset: string;
         api_budget_usd: number | null;
@@ -166,7 +171,7 @@ interface PlannedSegment {
 function buildComposition(
   seed: number,
   usable: UsableCandidate[],
-  batch: { duration_min_sec: number; duration_max_sec: number; strategy: string }
+  batch: { duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec?: number; strategy: string }
 ): { strategyName: string; segments: PlannedSegment[]; title: string; hook: string; synopsis: string } | null {
   const strategyNames = Object.keys(STRATEGY_OPENERS);
   const strategyName = batch.strategy === "auto" ? strategyNames[seed % strategyNames.length] : batch.strategy;
@@ -174,7 +179,7 @@ function buildComposition(
   const companion = usable.length > 1 ? usable[(seed + 1) % usable.length] : null;
 
   const minMs = batch.duration_min_sec * 1000;
-  const maxMs = batch.duration_max_sec * 1000;
+  const maxMs = (batch.duration_max_sec + (batch.duration_tolerance_sec ?? 30)) * 1000;
   const span = Math.max(0, maxMs - minMs);
   const desiredMs = Math.round(minMs + ((seed % 5) / 4) * span);
 
