@@ -790,6 +790,21 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_variant_outro_assignments_outro ON variant_outro_assignments(outro_id);
     `,
   },
+  {
+    version: 21,
+    name: "variant-planning-runs",
+    sql: `
+      CREATE TABLE IF NOT EXISTS variant_plan_runs (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+        planner_type TEXT NOT NULL CHECK (planner_type IN ('standard', 'story-aware')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_variant_plan_runs_batch ON variant_plan_runs(batch_id, created_at);
+      ALTER TABLE variants ADD COLUMN plan_run_id TEXT REFERENCES variant_plan_runs(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_variants_plan_run ON variants(plan_run_id);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
