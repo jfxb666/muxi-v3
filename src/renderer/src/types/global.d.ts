@@ -146,7 +146,7 @@ declare global {
         generateStoryPlan: (input: { batchId: string }) => Promise<unknown>;
         assignTemplates: (input: { batchId: string; templateIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => Promise<unknown>;
         assignOutros: (input: { batchId: string; outroIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => Promise<unknown>;
-        packagingAssignments: (input: { batchId: string }) => Promise<unknown>;
+        packagingAssignments: (input: { batchId: string; projectId: string }) => Promise<unknown>;
         variants: (input: { batchId: string }) => Promise<unknown>;
         segments: (input: { variantId: string }) => Promise<unknown>;
         validate: (input: { variantId: string }) => Promise<unknown>;
