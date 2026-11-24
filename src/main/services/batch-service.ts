@@ -288,6 +288,20 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
     if (options.onlyIfEmpty && existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
     const titleOffset = existing.count;
+    const priorRows = db.prepare(`SELECT v.id AS variant_id, vs.candidate_id, c.asset_id,
+        COALESCE(vs.start_ms, c.start_ms) AS start_ms, COALESCE(vs.end_ms, c.end_ms) AS end_ms, vs.order_index
+      FROM variants v JOIN variant_segments vs ON vs.variant_id = v.id
+      JOIN candidates c ON c.id = vs.candidate_id
+      WHERE v.batch_id = ? ORDER BY v.id, vs.order_index`).all(batchId) as Array<{
+        variant_id: string; candidate_id: string; asset_id: string; start_ms: number; end_ms: number; order_index: number;
+      }>;
+    const priorByVariant = new Map<string, VariantComposition>();
+    for (const row of priorRows) {
+      const composition = priorByVariant.get(row.variant_id) ?? { id: row.variant_id, segments: [] };
+      composition.segments.push({ candidateId: row.candidate_id, assetId: row.asset_id, startMs: row.start_ms, endMs: row.end_ms, orderIndex: row.order_index });
+      priorByVariant.set(row.variant_id, composition);
+    }
+    const priorCompositions = [...priorByVariant.values()];
     const planRunId = randomUUID();
     db.prepare("INSERT INTO variant_plan_runs (id, batch_id, planner_type) VALUES (?, ?, ?)").run(planRunId, batchId, "standard");
 
@@ -315,7 +329,9 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
           })),
         };
 
-        const duplicate = accepted.some(
+        const duplicate = priorCompositions.some(
+          (item) => computeVariantSimilarity(item, composition, batch.dedupe_threshold).duplicate
+        ) || accepted.some(
           (item) => computeVariantSimilarity(item, composition, batch.dedupe_threshold).duplicate
         );
         if (duplicate) continue;
