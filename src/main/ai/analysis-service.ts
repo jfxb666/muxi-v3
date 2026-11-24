@@ -6,6 +6,7 @@ import { analysisResponseSchema } from "./schema";
 import { getDatabase } from "../database/connection";
 import { randomUUID } from "node:crypto";
 import { getAssetById } from "../services/asset-service";
+import { persistModelStoryGraph } from "../services/story-knowledge-service";
 import { getProjectById } from "../services/project-service";
 import { ensureSceneEvidence, listEvidenceForAsset, type EvidenceRow } from "../services/evidence-service";
 import { classifyCandidateEvidence, type SceneRef } from "./evidence-logic";
@@ -43,6 +44,7 @@ export interface AnalysisResult {
   estimatedCostUsd?: number;
   analysisRunId?: string;
   visualFrameCount?: number;
+  storyGraphCounts?: { entities: number; events: number; relations: number; eventLinks: number; threads: number };
 }
 
 const PROMPT_VERSION = "analysis-v3-multimodal-keyframes";
@@ -160,7 +162,8 @@ function buildPrompt(
 
   const system = [
     "你是一名短剧剪辑分析师。根据本地场景切分、ASR 对白、用户提示以及本次明确授权提供的视觉关键帧，提出有证据支持的高光片段建议。",
-    '你必须只返回 JSON，格式：{"summary": "剧情摘要（不超过200字）", "candidates": [{"startMs": 数字, "endMs": 数字, "sceneIds": [场景编号], "reason": "推荐理由", "confidence": "high|medium|low", "riskFlags": ["风险标签"]}]}',
+    '你必须只返回 JSON，包含 summary、candidates、storyGraph 三个字段。storyGraph 包含 entities（key/entityType/name/aliases/description/confidence/sceneIds）、relations（subjectKey/objectKey/relationType/description/confidence/sceneIds）、events（key/title/eventType/description/startMs/endMs/participantKeys/confidence/sceneIds）、eventLinks（fromKey/toKey/linkType/description/confidence/sceneIds）、threads（threadType/title/description/eventKeys/confidence/sceneIds）。字段必须符合当前 Schema。',
+    "只输出当前素材有证据支持的内容；不要跨集猜测人物关系或因果。实体 key 和事件 key 在本次响应内唯一。事件时间码必须覆盖原片事件范围，并引用场景编号；事件按原片时间顺序组织。因果/先后关系只能从更早事件指向更晚事件。证据不足时省略，不得编造。",
     `候选数量建议 ${targetCount} 条，不超过 20 条。片段时长应在 30-90 秒。`,
     "每条候选必须引用至少一个与其时间范围重叠的场景编号（sceneIds，整数数组）。无法确定时返回空数组，系统会把它标记为“模型推断”，且禁止进入自动批量生产。",
     visualFrames.length > 0 ? "你会收到按原片时间码标注的本地关键帧图片。请结合画面中的人物、地点、动作、道具、屏幕文字与对白理解剧情；只描述图片真实可见内容，不推断身份或画外事件。" : "你无法直接观看画面；场景切分只提供镜头边界，本地 ASR 可能有错字、漏字或说话人合并，不能把转写当成绝对事实。",
@@ -177,7 +180,7 @@ function buildPrompt(
       : "本地 ASR 对白：无（尚未运行本地转写）",
     visualFrames.length > 0 ? `本次附带 ${visualFrames.length} 张按场景和时间码标注的关键帧图片，请逐张结合画面理解人物、动作、场景和可见文字。` : "本次没有附带图片。",
     userHint ? `用户补充说明：${userHint}` : "",
-    `请提出 ${targetCount} 个高光候选片段。`,
+    `请提出 ${targetCount} 个高光候选片段，并尽可能提取本素材可验证的 storyGraph。候选和剧情事件的时间码必须对应原片。`,
   ].filter(Boolean);
 
   return {
