@@ -124,6 +124,16 @@ declare global {
         linkCandidate: (input: { projectId: string; candidateId: string; eventId: string; threadId?: string; role: "hook" | "body" | "ending" | "supporting"; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; rationale?: string }) => Promise<unknown>;
         candidateLinks: (input: { projectId: string }) => Promise<unknown>;
       };
+      templates: {
+        list: (input?: { projectId?: string }) => Promise<unknown>;
+        create: (input: { projectId?: string | null; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown> }) => Promise<unknown>;
+        update: (input: { templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown>; enabled?: boolean }) => Promise<unknown>;
+      };
+      outros: {
+        list: (input?: { projectId?: string }) => Promise<unknown>;
+        create: (input: { projectId?: string | null; name: string; contentText?: string; assetPath?: string | null; assetKind?: "text" | "image" | "video"; contentTags?: string[] }) => Promise<unknown>;
+        update: (input: { outroId: string; name: string; contentText?: string; assetPath?: string | null; assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean }) => Promise<unknown>;
+      };
       batches: {
         create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<unknown>;
         updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => Promise<unknown>;
@@ -131,6 +141,9 @@ declare global {
         estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => Promise<unknown>;
         generatePlan: (input: { batchId: string }) => Promise<unknown>;
         generateStoryPlan: (input: { batchId: string }) => Promise<unknown>;
+        assignTemplates: (input: { batchId: string; templateIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => Promise<unknown>;
+        assignOutros: (input: { batchId: string; outroIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => Promise<unknown>;
+        packagingAssignments: (input: { batchId: string }) => Promise<unknown>;
         variants: (input: { batchId: string }) => Promise<unknown>;
         segments: (input: { variantId: string }) => Promise<unknown>;
         validate: (input: { variantId: string }) => Promise<unknown>;
