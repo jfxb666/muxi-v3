@@ -396,20 +396,36 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
       const existingThread = db.prepare(
         "SELECT id FROM story_threads WHERE project_id = ? AND thread_type = ? AND title = ? ORDER BY created_at LIMIT 1"
       ).get(input.projectId, thread.threadType, thread.title.trim()) as { id: string } | undefined;
-      if (existingThread) continue;
-      const id = randomUUID();
-      db.prepare(`INSERT INTO story_threads
-        (id, project_id, thread_type, title, description, confidence, review_status)
-        VALUES (?, ?, ?, ?, ?, ?, 'needs_review')`).run(
-        id, input.projectId, thread.threadType, thread.title.trim(), thread.description?.trim() ?? "",
-        confidence(thread.confidence)
-      );
-      const insertMember = db.prepare(
-        "INSERT OR IGNORE INTO story_thread_events (thread_id, event_id, order_index, event_role) VALUES (?, ?, ?, ?)"
-      );
-      members.forEach((member, index) => insertMember.run(id, member.eventId, index, member.role?.trim() || "develops"));
+      const id = existingThread?.id ?? randomUUID();
+      if (!existingThread) {
+        db.prepare(`INSERT INTO story_threads
+          (id, project_id, thread_type, title, description, confidence, review_status)
+          VALUES (?, ?, ?, ?, ?, ?, 'needs_review')`).run(
+          id, input.projectId, thread.threadType, thread.title.trim(), thread.description?.trim() ?? "",
+          confidence(thread.confidence)
+        );
+        threadsCreated++;
+      }
+      const roleByEvent = new Map<string, string>();
+      const existingMembers = db.prepare(
+        "SELECT event_id, event_role FROM story_thread_events WHERE thread_id = ?"
+      ).all(id) as Array<{ event_id: string; event_role: string }>;
+      for (const member of existingMembers) roleByEvent.set(member.event_id, member.event_role);
+      for (const member of members) roleByEvent.set(member.eventId, member.role?.trim() || "develops");
+      const memberIds = [...roleByEvent.keys()];
+      if (memberIds.length > 0) {
+        const placeholders = memberIds.map(() => "?").join(",");
+        const timeline = db.prepare(
+          `SELECT id FROM story_events WHERE id IN (${placeholders})
+            ORDER BY episode_order, source_start_ms, event_order`
+        ).all(...memberIds) as Array<{ id: string }>;
+        db.prepare("DELETE FROM story_thread_events WHERE thread_id = ?").run(id);
+        const insertMember = db.prepare(
+          "INSERT INTO story_thread_events (thread_id, event_id, order_index, event_role) VALUES (?, ?, ?, ?)"
+        );
+        timeline.forEach((event, index) => insertMember.run(id, event.id, index, roleByEvent.get(event.id) || "develops"));
+      }
       attachEvidence(db, input.projectId, "thread", id, sceneEvidence(thread.sceneIds), "supports", confidence(thread.confidence));
-      threadsCreated++;
     }
     db.exec("COMMIT");
   } catch (error) {
