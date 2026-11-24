@@ -939,6 +939,17 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:packaging:chooseAsset", async (_event, raw: unknown) => {
+    try {
+      validate(z.object({ kind: z.enum(["template", "outro"]) }), raw);
+      const result = await dialog.showOpenDialog({
+        properties: ["openFile"],
+        filters: [{ name: "图片与视频素材", extensions: ["png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "m4v"] }],
+      });
+      return ok(result.canceled ? null : result.filePaths[0] ?? null);
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:templates:list", (_event, raw: unknown) => {
     try {
       const { projectId } = validate(z.object({ projectId: z.string().uuid().optional() }), raw ?? {});
