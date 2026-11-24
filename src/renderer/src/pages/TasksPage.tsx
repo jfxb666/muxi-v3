@@ -316,7 +316,7 @@ export function TasksPage() {
         )}
       />
 
-      <section className="mui-task-queue-tools mb-4 space-y-3">
+      <section className="mui-task-queue-tools mui-task-command mb-4 space-y-3">
         <div className="grid grid-cols-3 gap-2">
           <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>进行中</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.active}</div></div>
           <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>失败 / 取消</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.failed}</div></div>
@@ -389,7 +389,7 @@ export function TasksPage() {
             })}
           </div>
 
-          <div className="mui-task-detail p-4 min-w-0" data-testid="task-detail" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+          <div className="mui-task-detail mui-task-inspector p-4 min-w-0" data-testid="task-detail" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
             {!current ? (
               <p className="text-sm" style={{ color: "var(--color-text-muted)" }}>选择左侧任务查看详情。</p>
             ) : (
