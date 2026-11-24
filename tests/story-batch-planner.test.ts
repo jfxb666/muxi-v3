@@ -111,6 +111,8 @@ describe("story-aware batch planner", () => {
     expect(count.count).toBe(3);
     const rounds = db.prepare("SELECT COUNT(*) AS count FROM variant_plan_runs WHERE batch_id = ?").get("b1") as { count: number };
     expect(rounds.count).toBe(1);
+    const batch = db.prepare("SELECT estimated_capacity_max FROM batches WHERE id = ?").get("b1") as { estimated_capacity_max: number };
+    expect(batch.estimated_capacity_max).toBe(3);
   });
   it("does not fabricate plans when confirmed hook/body/ending coverage is missing", () => {
     const result = generateStoryBatchPlan("b1", {}, db);
