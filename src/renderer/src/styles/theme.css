@@ -4949,3 +4949,141 @@ body {
 @media(max-width:900px){.mui-asset-command,.mui-edit-bay{grid-template-columns:minmax(0,1fr)}.mui-asset-metrics>div:first-child,.mui-edit-bay-readouts>div:first-child{border-left:0;padding-left:0}.mui-edit-bay-readouts>div{padding-inline:8px}}
 @media(max-width:560px){.mui-asset-command{padding:14px;gap:14px}.mui-asset-metrics strong{font-size:18px}.mui-asset-metrics>div{padding-inline:8px}.mui-edit-bay{padding:14px}.mui-edit-bay-readouts strong{font-size:14px}}
 @media(prefers-reduced-motion:reduce){.mui-assets-page .group,.mui-task-page .mui-task-row{transition:none}}
+
+
+/* MUXI production suite — collaboration, orchestration and execution surfaces. */
+.mui-agent-page { background: radial-gradient(900px 420px at 42% -180px,rgba(218,164,82,.075),transparent 72%); }
+.mui-agent-context {
+  position:relative; overflow:hidden;
+  box-shadow:inset 0 1px 0 rgba(255,244,224,.07),0 18px 42px rgba(0,0,0,.16);
+}
+.mui-agent-context::before { content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#e6b66d,rgba(230,182,109,.08)); }
+.mui-agent-context > * { position:relative; }
+.mui-agent-chat-panel {
+  position:relative; overflow:hidden;
+  border-color:rgba(224,183,117,.18);
+  background:linear-gradient(155deg,rgba(38,32,23,.96),rgba(20,18,14,.96));
+  box-shadow:inset 0 1px 0 rgba(255,244,224,.055),0 24px 58px rgba(0,0,0,.2);
+}
+.mui-agent-chat-panel::before {
+  content:"";position:absolute;inset:0 0 auto;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(235,190,120,.4),transparent);
+}
+.mui-agent-privacy { border-color:rgba(153,177,143,.18)!important;background:rgba(105,132,91,.055)!important; }
+.mui-agent-transcript {
+  min-height:380px!important;max-height:58vh!important;
+  background:
+    radial-gradient(ellipse at 15% 0%,rgba(213,158,82,.07),transparent 55%),
+    linear-gradient(180deg,rgba(10,9,7,.72),rgba(18,15,11,.58))!important;
+  border-color:rgba(226,183,117,.13)!important;
+  scrollbar-gutter:stable;
+}
+.mui-agent-bubble { box-shadow:0 7px 18px rgba(0,0,0,.12); }
+.mui-agent-bubble-assistant { border-color:rgba(223,185,126,.15)!important;background:linear-gradient(145deg,rgba(54,45,31,.94),rgba(35,30,22,.94))!important; }
+.mui-agent-bubble-user { box-shadow:0 8px 22px rgba(181,112,32,.16); }
+.mui-agent-action-card { border-color:rgba(224,179,109,.2)!important;background:linear-gradient(135deg,rgba(47,39,26,.88),rgba(26,23,17,.96))!important; }
+.mui-agent-run-console {
+  border-color:rgba(224,179,109,.26)!important;
+  background:linear-gradient(135deg,rgba(45,37,24,.88),rgba(20,18,14,.96))!important;
+  box-shadow:inset 0 1px 0 rgba(255,244,224,.05),0 14px 32px rgba(0,0,0,.16);
+}
+.mui-agent-composer {
+  position:relative;align-items:stretch!important;padding:9px;
+  border:1px solid rgba(224,179,109,.22);border-radius:13px;
+  background:linear-gradient(145deg,rgba(44,37,26,.92),rgba(21,19,15,.98));
+  box-shadow:0 12px 28px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,244,224,.055);
+}
+.mui-agent-composer .mui-input {
+  min-height:68px!important;border:0!important;background:transparent!important;box-shadow:none!important;
+}
+.mui-agent-composer .mui-input:focus { outline:none; }
+.mui-agent-composer button { align-self:flex-end;min-width:84px; }
+.mui-agent-side-card {
+  border-color:rgba(224,183,117,.14);
+  background:linear-gradient(155deg,rgba(37,32,24,.92),rgba(21,19,15,.96));
+  box-shadow:inset 0 1px 0 rgba(255,244,224,.04),0 14px 34px rgba(0,0,0,.14);
+}
+.mui-agent-side-card .mui-card-flat { border-color:rgba(224,183,117,.11); }
+.mui-agent-side-card button:not(:disabled) { transition:background 140ms ease,border-color 140ms ease,transform 140ms ease; }
+.mui-agent-side-card button:not(:disabled):hover { border-color:rgba(225,178,104,.3)!important; }
+@media(min-width:1280px) {
+  .mui-agent-layout > aside { align-self:start; }
+  .mui-agent-side-card:first-child { position:sticky;top:14px; }
+}
+@media(max-width:720px) {
+  .mui-agent-transcript { min-height:300px!important;max-height:52vh!important; }
+  .mui-agent-composer { flex-direction:column; }
+  .mui-agent-composer button { align-self:stretch; }
+}
+
+/* Workflow pages use the same warm editorial language as the studio. */
+.mui-workflow-page { color:var(--color-text); }
+.mui-workflow-page header h1 { color:var(--color-text)!important;letter-spacing:-.045em; }
+.mui-workflow-page header p,.mui-workflow-page .text-slate-400 { color:rgba(196,185,164,.68)!important; }
+.mui-workflow-page .text-slate-100,.mui-workflow-page .text-slate-200 { color:#eee7d9!important; }
+.mui-workflow-page .border-slate-700,.mui-workflow-page .border-slate-700\/70 { border-color:rgba(225,184,120,.15)!important; }
+.mui-workflow-page .bg-slate-900\/60,.mui-workflow-page .bg-slate-900\/70 {
+  background:linear-gradient(145deg,rgba(39,33,24,.9),rgba(21,19,15,.94))!important;
+}
+.mui-workflow-page .bg-slate-950\/40,.mui-workflow-page .bg-slate-950\/35 {
+  background:rgba(11,10,8,.36)!important;
+}
+.mui-workflow-project-context,.mui-workflow-overview,.mui-workflow-runs {
+  box-shadow:inset 0 1px 0 rgba(255,244,224,.045),0 16px 38px rgba(0,0,0,.14);
+}
+.mui-workflow-overview { border-color:rgba(224,181,112,.2)!important;background:linear-gradient(120deg,rgba(51,40,24,.68),rgba(23,22,17,.84))!important; }
+.mui-workflow-stage-card {
+  border-color:rgba(225,184,120,.13)!important;
+  background:linear-gradient(145deg,rgba(37,32,24,.86),rgba(16,15,12,.88))!important;
+  transition:border-color 150ms ease,transform 150ms ease,background 150ms ease;
+}
+.mui-workflow-stage-card:hover { border-color:rgba(230,182,109,.32)!important;transform:translateY(-1px); }
+.mui-workflow-stage-card .bg-slate-800\/80 { background:rgba(53,43,29,.58)!important; }
+.mui-workflow-stage-card .bg-slate-900\/50 { background:rgba(9,8,6,.4)!important; }
+.mui-workflow-stage-summary {
+  border-color:rgba(225,184,120,.13)!important;
+  background:linear-gradient(145deg,rgba(37,32,24,.86),rgba(16,15,12,.88))!important;
+}
+.mui-workflow-page .text-sky-300,.mui-workflow-page .text-sky-400 { color:#d8b778!important; }
+.mui-workflow-page .bg-sky-950\/20,.mui-workflow-page .bg-sky-950\/30 { background:rgba(186,139,66,.09)!important; }
+.mui-workflow-page .border-sky-900\/60,.mui-workflow-page .border-sky-900\/70 { border-color:rgba(225,184,120,.19)!important; }
+.mui-workflow-page .text-emerald-400 { color:#a9c09a!important; }
+.mui-workflow-page .text-rose-300,.mui-workflow-page .text-rose-200 { color:#e5a18c!important; }
+.mui-workflow-page .bg-rose-950\/20 { background:rgba(158,69,52,.11)!important; }
+.mui-workflow-page .border-rose-900\/60 { border-color:rgba(190,94,72,.22)!important; }
+
+/* Execution queue: make the selected job feel like an operator's inspector. */
+.mui-task-page .mui-task-command {
+  border-color:rgba(224,183,117,.16);
+  background:radial-gradient(620px 180px at 0% 0%,rgba(201,145,69,.09),transparent 72%),linear-gradient(140deg,rgba(37,32,24,.9),rgba(20,18,14,.94));
+}
+.mui-task-page .mui-task-command .mui-card-flat {
+  border-color:rgba(225,184,120,.13);
+  background:linear-gradient(145deg,rgba(49,40,27,.62),rgba(20,18,14,.7));
+}
+.mui-task-page .mui-task-row {
+  min-height:76px;border-radius:11px!important;
+  background:linear-gradient(135deg,rgba(37,32,24,.88),rgba(20,18,14,.94))!important;
+  box-shadow:inset 0 1px 0 rgba(255,244,224,.035),0 8px 22px rgba(0,0,0,.1);
+}
+.mui-task-page .mui-task-row[aria-pressed="true"],.mui-task-page .mui-task-row:focus-visible {
+  background:linear-gradient(135deg,rgba(62,48,28,.94),rgba(25,21,15,.98))!important;
+  box-shadow:inset 0 1px 0 rgba(255,244,224,.08),0 12px 28px rgba(0,0,0,.18);
+}
+.mui-task-page .mui-task-row > div:nth-child(2) { flex-wrap:wrap;row-gap:5px; }
+.mui-task-page .mui-task-row > div:nth-child(2) span { color:rgba(194,182,159,.67); }
+.mui-task-page .mui-task-row > div:nth-child(3) { height:3px!important;background:rgba(225,184,120,.1)!important; }
+.mui-task-page .mui-task-row > div:nth-child(3)>div { background:linear-gradient(90deg,#b87b35,#e5bd78)!important; }
+.mui-task-page .mui-task-inspector {
+  border-color:rgba(224,183,117,.19)!important;border-radius:13px;
+  background:linear-gradient(155deg,rgba(36,31,23,.97),rgba(17,16,13,.98))!important;
+}
+.mui-task-page .mui-task-provenance,.mui-task-page .mui-task-resources {
+  border-color:rgba(224,183,117,.13)!important;background:rgba(9,8,6,.28)!important;
+}
+@media(min-width:1024px) {
+  .mui-task-page .mui-task-inspector { position:sticky;top:14px;align-self:start;max-height:calc(100vh - 110px);overflow:auto; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .mui-workflow-stage-card,.mui-task-page .mui-task-row,.mui-agent-side-card button { transition:none!important; }
+}
