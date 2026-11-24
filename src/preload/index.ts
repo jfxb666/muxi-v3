@@ -85,8 +85,8 @@ const api = {
     getRole: (input: { role: string }) => invoke("muxi:providers:getRole", input),
   },
   ai: {
-    analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number }) => invoke("muxi:ai:analyze", input),
-    requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number }) => invoke("muxi:ai:requestPreview", input),
+    analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number; includeVisualEvidence?: boolean }) => invoke("muxi:ai:analyze", input),
+    requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number; includeVisualEvidence?: boolean }) => invoke("muxi:ai:requestPreview", input),
     agentChat: (input: {
       projectId: string;
       message: string;
