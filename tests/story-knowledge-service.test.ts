@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../src/main/database/migrations";
 import {
-  createStoryEntity, createStoryEvent, createStoryEventLink, createStoryRelation, createStoryThread, listStoryKnowledge,
+  createStoryEntity, createStoryEvent, createStoryEventLink, createStoryRelation, createStoryThread, listStoryKnowledge, linkCandidateToStoryEvent, listCandidateStoryLinks,
 } from "../src/main/services/story-knowledge-service";
 
 let db: InstanceType<typeof DatabaseSync>;
@@ -54,6 +54,35 @@ describe("story knowledge graph", () => {
       projectId: "other", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 1000, sourceEndMs: 2000,
       eventOrder: 1, title: "跨项目引用",
     }, db)).toThrow(/素材不存在/);
+  });
+
+
+  it("links a highlight candidate to a source-timed event and its story thread", () => {
+    const entity = createStoryEntity({ projectId: "p1", entityType: "person", name: "女主" }, db);
+    const event = createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 1000, sourceEndMs: 8000,
+      eventOrder: 1, title: "当面对质", participantIds: [{ entityId: entity }],
+    }, db);
+    const thread = createStoryThread({ projectId: "p1", threadType: "conflict", title: "信任危机", events: [{ eventId: event }] }, db);
+    db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason, evidence_ids, review_status) VALUES ('c1', 'a1', 'p1', 2000, 6000, '情绪爆发', '[\\"ev1\\"]', 'approved')").run();
+    linkCandidateToStoryEvent({
+      projectId: "p1", candidateId: "c1", eventId: event, threadId: thread, role: "hook",
+      rationale: "该片段呈现冲突爆发，可作为开头钩子",
+    }, db);
+    const links = listCandidateStoryLinks("p1", db) as Array<{ candidate_id: string; event_id: string; thread_id: string; link_role: string; evidence_ids: string }>;
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ candidate_id: "c1", event_id: event, thread_id: thread, link_role: "hook", evidence_ids: '["ev1"]' });
+  });
+
+  it("rejects candidate-to-event links without same-source time overlap", () => {
+    const event = createStoryEvent({
+      projectId: "p1", sourceAssetId: "a1", episodeOrder: 1, sourceStartMs: 10000, sourceEndMs: 15000,
+      eventOrder: 1, title: "另一段事件",
+    }, db);
+    db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason) VALUES ('c2', 'a1', 'p1', 2000, 6000, '无关片段')").run();
+    expect(() => linkCandidateToStoryEvent({
+      projectId: "p1", candidateId: "c2", eventId: event, role: "body",
+    }, db)).toThrow(/没有重叠/);
   });
 
   it("keeps uncertain AI inferences marked for review by default", () => {
