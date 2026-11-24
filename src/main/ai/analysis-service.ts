@@ -398,6 +398,31 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
     db.exec("COMMIT");
     transactionOpen = false;
 
+    let storyGraphCounts: AnalysisResult["storyGraphCounts"];
+    let storyGraphWarning: string | undefined;
+    try {
+      const persisted = persistModelStoryGraph({
+        projectId: request.projectId,
+        sourceAssetId: request.assetId,
+        entities: validated.data.storyGraph.entities,
+        relations: validated.data.storyGraph.relations,
+        events: validated.data.storyGraph.events,
+        eventLinks: validated.data.storyGraph.eventLinks,
+        threads: validated.data.storyGraph.threads,
+        scenes: scenes.map((scene) => ({ index: scene.index, id: scene.id, startMs: scene.startMs, endMs: scene.endMs })),
+        transcripts: transcripts.map((transcript) => ({ id: transcript.id, startMs: transcript.startMs, endMs: transcript.endMs })),
+      });
+      storyGraphCounts = {
+        entities: persisted.entitiesCreated,
+        events: persisted.eventsCreated,
+        relations: persisted.relationsCreated,
+        eventLinks: persisted.eventLinksCreated,
+        threads: persisted.threadsCreated,
+      };
+    } catch (error) {
+      storyGraphWarning = `剧情知识结构保存失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+
     return {
       ok: true,
       analysisRunId,
@@ -409,7 +434,9 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
       transcriptCount: transcripts.length,
       transcriptTruncated: prompt.transcriptTruncated,
       rejectedCount: rejected,
-      warning: sceneWarning,
+      warning: [sceneWarning, visualResult.warning, storyGraphWarning].filter(Boolean).join("；") || undefined,
+      storyGraphCounts,
+      visualFrameCount: visualResult.frames.length,
       httpStatus: result.httpStatus,
       inputTokens: usage.inputTokens ?? undefined,
       outputTokens: usage.outputTokens ?? undefined,
