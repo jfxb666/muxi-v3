@@ -386,7 +386,7 @@ export function AnalysisPage() {
   };
 
   const handleAnalyze = async () => {
-    if (options.visual && (preview?.visualFrameCount ?? 0) <= 0) {
+    if (options.analyze && options.visual && (preview?.visualFrameCount ?? 0) <= 0) {
       setError("视觉分析没有可发送的关键帧。请先执行本地场景切分，再重新生成请求预览。");
       return;
     }
