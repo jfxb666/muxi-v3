@@ -453,7 +453,7 @@ export function AppShell() {
       </div>
 
       <nav className="mui-mobile-nav" aria-label="主要工作空间">
-        {primaryNav.map((item) => (
+        {(workflowMode === "quick" ? primaryNav.filter((item) => item.to === "/") : primaryNav).map((item) => (
           <NavItem
             key={`mobile-${item.to}`}
             item={item}
