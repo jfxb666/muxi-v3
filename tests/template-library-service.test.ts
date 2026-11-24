@@ -6,7 +6,7 @@ import path from "node:path";
 import { runMigrations } from "../src/main/database/migrations";
 import {
   assignOutrosToBatch, assignTemplatesToBatch, createOutro, createTemplate, listBatchPackagingAssignments,
-  updateTemplate,
+  updateTemplate, updateOutro,
 } from "../src/main/services/template-library-service";
 
 let db: InstanceType<typeof DatabaseSync>;
@@ -40,7 +40,7 @@ describe("local template and outro library", () => {
     expect(JSON.parse(assignments[0].snapshot_json)).toMatchObject({
       templateVersion: 1, displayMode: "persistent", variableBindings: { project_name: "短剧甲" },
     });
-    updateTemplate({ templateId: first, name: "模板A新版", assetPath, assetKind: "image" }, db);
+    updateTemplate({ projectId: "p1", templateId: first, name: "模板A新版", assetPath, assetKind: "image" }, db);
     const snapshot = db.prepare("SELECT template_version, snapshot_json FROM variant_template_assignments WHERE template_id = ?").get(first) as { template_version: number; snapshot_json: string };
     expect(snapshot.template_version).toBe(1);
     expect(JSON.parse(snapshot.snapshot_json).templateVersion).toBe(1);
@@ -63,6 +63,9 @@ describe("local template and outro library", () => {
   it("rejects cross-project templates and missing local media files", () => {
     const foreign = createTemplate({ projectId: "p2", name: "外部模板", assetPath, assetKind: "image" }, db);
     expect(() => assignTemplatesToBatch("b1", [foreign], "balanced_rotation", db)).toThrow(/不属于当前项目/);
+    expect(() => updateTemplate({ projectId: "p1", templateId: foreign, name: "越权修改", assetPath, assetKind: "image" }, db)).toThrow(/不属于当前项目/);
+    const foreignOutro = createOutro({ projectId: "p2", name: "外部片尾", contentText: "外部项目" }, db);
+    expect(() => updateOutro({ projectId: "p1", outroId: foreignOutro, name: "越权片尾", contentText: "修改" , assetKind: "text" }, db)).toThrow(/不属于当前项目/);
     expect(() => createTemplate({ name: "缺失素材", assetPath: path.join(tempDir, "missing.png"), assetKind: "image" }, db)).toThrow(/文件不存在/);
   });
 
