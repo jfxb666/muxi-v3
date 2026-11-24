@@ -74,7 +74,7 @@ describe("local template and outro library", () => {
     const outro = createOutro({ name: "全局片尾", contentText: "完整版见链接" }, db);
     assignTemplatesToBatch("b1", [template], "brand_consistency", db);
     assignOutrosToBatch("b1", [outro], "brand_consistency", db);
-    const assignments = listBatchPackagingAssignments("b1", db);
+    const assignments = listBatchPackagingAssignments("b1", "p1", db);
     expect(assignments.templates).toHaveLength(2);
     expect(assignments.outros).toHaveLength(2);
   });
