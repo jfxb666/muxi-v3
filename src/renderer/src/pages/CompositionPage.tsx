@@ -535,7 +535,7 @@ export function CompositionPage() {
         <div className="mui-edit-bay-heading">
           <span className="mui-edit-bay-overline">MUXI / EDIT SUITE / SEQUENCE</span>
           <strong>{currentVariant?.title || "未选择剪辑方案"}</strong>
-          <span>{currentBatch?.name || "选择一个批次"} · {currentVariant ? currentVariant.strategy_type : "等待方案载入"}</span>
+          <span>{currentBatch?.name || "选择一个批次"} · {currentVariant ? `${currentVariant.segment_count} 个已编排片段` : "等待方案载入"}</span>
         </div>
         <div className="mui-edit-bay-readouts">
           <div><span>片段</span><strong>{segments.length.toString().padStart(2, "0")}</strong></div>
