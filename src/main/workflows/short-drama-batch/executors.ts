@@ -6,6 +6,7 @@ import { analyzeAsset } from "../../ai/analysis-service";
 import { isAutoRenderEligible } from "../../ai/evidence-logic";
 import { resolveFfmpegPath } from "../../media/ffmpeg";
 import { ensureSceneEvidence, listEvidenceForAsset } from "../../services/evidence-service";
+import { listStoryKnowledge } from "../../services/story-knowledge-service";
 import { ensureTranscriptEvidence } from "../../services/transcription-service";
 import * as assetService from "../../services/asset-service";
 import * as projectService from "../../services/project-service";
@@ -311,6 +312,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
       candidatesCreated: result.candidatesCreated || 0,
       evidencedCount: result.evidencedCount || 0,
       inferredCount: result.inferredCount || 0,
+      storyGraphCounts: result.storyGraphCounts ?? null,
       analysisRunId: result.analysisRunId,
     });
   }
@@ -331,13 +333,14 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
     reviewStatus:item.review_status, analysisRunId:item.analysis_run_id,
   }));
   if (candidates.length === 0) throw new Error("剧情理解没有生成可复用的高光候选；请检查模型输出和素材对白证据");
-  const storyConfig = { ...context.stage.config, providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" };
+  const storyConfig = { ...context.stage.config, providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v3-multimodal-keyframes-story-graph" };
+  const knowledgeGraph = listStoryKnowledge(context.run.projectId);
   const artifacts = [
-    await persistJson(context, "story_map", { schemaVersion:1, assets:summaries }, "application/json", fingerprint, inputs, storyConfig),
+    await persistJson(context, "story_map", { schemaVersion:2, assets:summaries, knowledgeGraph }, "application/json", fingerprint, inputs, storyConfig),
     await persistJson(context, "hook_pool", { schemaVersion:1, candidates }, "application/json", fingerprint, inputs, storyConfig),
   ];
   return { artifacts, validation: validation("short-drama.story-understanding", "剧情理解与候选池已生成；候选仍需人工审核", [
-    { id:"asset-analysis", passed:summaries.length>0, message:`完成 ${summaries.length} 个素材的剧情分析；相同工作流来源和配置的重试会复用已完成分析` },
+    { id:"asset-analysis", passed:summaries.length>0, message:`完成 ${summaries.length} 个素材的剧情分析；已提取人物/实体 ${summaries.reduce((sum,item)=>sum+(item.storyGraphCounts?.entities??0),0)}、事件 ${summaries.reduce((sum,item)=>sum+(item.storyGraphCounts?.events??0),0)}；相同工作流来源和配置的重试会复用已完成分析` },
     { id:"hook-candidates", passed:candidates.length>0, message:`复用/生成 ${candidates.length} 条候选，其中 ${candidates.filter((item)=>item.evidenceStatus==="verified").length} 条具备可追溯证据；全部候选仍需审核` },
   ]) };
 }
