@@ -570,6 +570,14 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         WHERE idempotency_key IS NOT NULL;
     `,
   },
+  {
+    version: 17,
+    name: "batch-duration-tolerance",
+    sql: `
+      ALTER TABLE batches ADD COLUMN duration_tolerance_sec INTEGER NOT NULL DEFAULT 30
+        CHECK (duration_tolerance_sec >= 0 AND duration_tolerance_sec <= 600);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
