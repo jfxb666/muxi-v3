@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+/* Theme maintenance: legacy :root blocks are retained for safe incremental migration. The final Screening Room token layer at the end of this file is authoritative. */
+
 :root {
   --app-bg: #14110C;
   --app-bg-2: #191510;
@@ -3372,4 +3374,306 @@ button:disabled,
   --color-slate-300: #B0A48D; --color-slate-400: #8F8570; --color-slate-500: #7D7360;
   --color-slate-600: #5C5443; --color-slate-700: #3A3226; --color-slate-800: #2A241A;
   --color-slate-900: #1C1812; --color-slate-950: #14110C;
+}
+
+
+/* ==========================================================================
+   MUXI · Warm Glass / Screening Room
+   Authoritative finishing layer — keep glass and layout tokens here.
+   ========================================================================== */
+:root {
+  --glass-bg: rgba(30, 25, 18, 0.62);
+  --glass-bg-strong: rgba(24, 20, 14, 0.78);
+  --glass-bg-soft: rgba(42, 36, 26, 0.45);
+  --glass-border: rgba(240, 233, 219, 0.09);
+  --glass-highlight: rgba(255, 244, 224, 0.06);
+  --glass-blur: 16px;
+  --glass-blur-strong: 22px;
+  --layout-page-max: 1600px;
+  --layout-page-gutter: clamp(20px, 2.6vw, 40px);
+  --layout-section-gap: 24px;
+  --layout-control-gap: 12px;
+}
+
+/* Ambient light stays fixed behind the scrolling workspace. */
+body {
+  background-attachment: fixed;
+}
+
+.mui-app {
+  background:
+    radial-gradient(900px 620px at 72% 8%, rgba(240, 166, 60, 0.055), transparent 68%),
+    radial-gradient(760px 540px at 8% 88%, rgba(163, 194, 85, 0.035), transparent 70%),
+    transparent;
+}
+
+.mui-sidebar {
+  background: var(--glass-bg-strong);
+  border-right: 1px solid var(--glass-border);
+  box-shadow: 12px 0 40px rgba(8, 6, 3, 0.18);
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(1.15);
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(1.15);
+}
+
+.mui-topbar {
+  position: relative;
+  z-index: 20;
+  background: var(--glass-bg-strong);
+  border-bottom: 1px solid var(--glass-border);
+  box-shadow: 0 8px 28px rgba(8, 6, 3, 0.14), inset 0 1px 0 var(--glass-highlight);
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(1.15);
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(1.15);
+}
+
+.mui-main {
+  background: transparent;
+}
+
+.mui-content {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.mui-standalone-page,
+.mui-page {
+  width: 100%;
+  max-width: var(--layout-page-max);
+  margin-inline: auto;
+  padding: clamp(20px, 2.2vw, 32px) var(--layout-page-gutter) 36px;
+}
+
+.mui-page-head {
+  align-items: center;
+  gap: 16px 24px;
+  margin-bottom: 24px;
+}
+
+.mui-page-title {
+  letter-spacing: -0.025em;
+}
+
+.mui-page-head > :last-child {
+  flex-shrink: 0;
+}
+
+.mui-page > section + section,
+.mui-standalone-page > section + section {
+  margin-top: var(--layout-section-gap);
+}
+
+/* Glass surfaces: translucent but not every nested panel gets an expensive blur. */
+.mui-panel,
+.mui-panel-flat,
+.mui-card,
+.mui-card-flat {
+  border-color: var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 12px 34px rgba(10, 8, 4, 0.22);
+}
+
+.mui-panel,
+.mui-card {
+  background: linear-gradient(145deg, rgba(42, 36, 26, 0.76), rgba(24, 20, 14, 0.72));
+}
+
+.mui-panel-flat,
+.mui-card-flat {
+  background: rgba(30, 25, 18, 0.54);
+}
+
+.mui-raised {
+  background: rgba(42, 36, 26, 0.68);
+  border-color: rgba(240, 233, 219, 0.075);
+}
+
+.mui-home-page {
+  width: 100%;
+  max-width: 1640px;
+  margin-inline: auto;
+  padding: clamp(20px, 2.2vw, 32px) var(--layout-page-gutter) 40px;
+  gap: 24px;
+}
+
+.mui-home-hero {
+  border-color: rgba(240, 166, 60, 0.2) !important;
+  background:
+    radial-gradient(520px 280px at 88% 4%, rgba(240, 166, 60, 0.16), transparent 72%),
+    linear-gradient(135deg, rgba(48, 39, 25, 0.84), rgba(24, 20, 14, 0.78)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 244, 224, 0.09), 0 22px 56px rgba(8, 6, 3, 0.34);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.15);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.15);
+}
+
+.mui-home-panel {
+  border-color: var(--glass-border) !important;
+  background: var(--glass-bg) !important;
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 16px 44px rgba(10, 8, 4, 0.28);
+}
+
+.mui-workflow-page {
+  width: 100%;
+  max-width: var(--layout-page-max);
+  margin-inline: auto;
+}
+
+.mui-workflow-overview {
+  border-color: rgba(240, 166, 60, 0.2) !important;
+  background: linear-gradient(135deg, rgba(58, 43, 24, 0.68), rgba(30, 25, 18, 0.72)) !important;
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 14px 36px rgba(10, 8, 4, 0.22);
+}
+
+.mui-workflow-runs {
+  border-color: var(--glass-border) !important;
+  background: rgba(30, 25, 18, 0.68) !important;
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 16px 40px rgba(10, 8, 4, 0.24);
+}
+
+.mui-workflow-runs > * + * {
+  margin-top: 16px;
+}
+
+.mui-workflow-runs .rounded-lg.border,
+.mui-workflow-runs .rounded-md.border {
+  border-color: rgba(240, 233, 219, 0.09);
+  background-color: rgba(24, 20, 14, 0.52);
+}
+
+.mui-task-page {
+  max-width: 1680px;
+}
+
+.mui-task-queue-tools {
+  padding: 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: rgba(30, 25, 18, 0.48);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+.mui-task-row {
+  border-color: rgba(240, 233, 219, 0.075) !important;
+  background: rgba(42, 36, 26, 0.42) !important;
+}
+
+.mui-task-row:hover {
+  border-color: rgba(240, 166, 60, 0.28) !important;
+  background: rgba(58, 45, 27, 0.58) !important;
+}
+
+.mui-task-detail {
+  border-color: var(--glass-border) !important;
+  background: var(--glass-bg) !important;
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 18px 48px rgba(8, 6, 3, 0.3);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.12);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.12);
+}
+
+.mui-task-provenance,
+.mui-task-resources {
+  border-color: rgba(240, 233, 219, 0.085) !important;
+  background: rgba(42, 36, 26, 0.42) !important;
+}
+
+.mui-thumb,
+.mui-player,
+.mui-timeline {
+  border-color: rgba(240, 233, 219, 0.1);
+}
+
+.mui-table-wrap {
+  border-color: var(--glass-border);
+  border-radius: 10px;
+  overflow: auto;
+}
+
+.mui-input,
+.mui-select {
+  background: rgba(20, 17, 12, 0.76);
+  border-color: rgba(240, 233, 219, 0.13);
+}
+
+.mui-btn {
+  min-height: 36px;
+  border-color: rgba(240, 233, 219, 0.12);
+}
+
+.mui-btn-primary {
+  box-shadow: 0 8px 24px rgba(198, 126, 30, 0.22), inset 0 1px 0 rgba(255, 244, 224, 0.18);
+}
+
+.mui-chip {
+  border-color: rgba(240, 233, 219, 0.11);
+}
+
+/* No per-row blur: long queues and asset grids use translucent fills only. */
+.mui-task-row,
+.mui-workflow-runs .rounded-lg.border,
+.mui-workflow-runs .rounded-md.border,
+.mui-home-page .rounded-lg.border {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mui-sidebar,
+  .mui-topbar,
+  .mui-home-hero,
+  .mui-task-detail {
+    background: #1C1812 !important;
+  }
+}
+
+/* Balanced density: keep operational controls compact without shrinking readable text. */
+@media (min-width: 1500px) {
+  .mui-page,
+  .mui-standalone-page {
+    padding-inline: 40px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .mui-page-head {
+    align-items: flex-start;
+  }
+  .mui-page-head > :last-child {
+    flex-shrink: 1;
+  }
+}
+
+@media (max-width: 900px) {
+  .mui-page,
+  .mui-standalone-page,
+  .mui-home-page {
+    padding: 18px 16px calc(92px + env(safe-area-inset-bottom));
+  }
+  .mui-page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .mui-task-queue-tools {
+    padding: 12px;
+  }
+}
+
+@media (max-width: 560px) {
+  .mui-page,
+  .mui-standalone-page,
+  .mui-home-page {
+    padding: 14px 12px calc(92px + env(safe-area-inset-bottom));
+  }
+  .mui-home-hero {
+    border-radius: 14px;
+  }
+  .mui-workflow-runs {
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mui-nav-item,
+  .mui-btn,
+  .mui-task-row {
+    transition-duration: 0.01ms;
+  }
 }
