@@ -243,7 +243,7 @@ export function WorkflowPage() {
         </div>
       ) : (
       <>
-      {overview && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
+      {overview && <section className="mui-workflow-project-context rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold text-slate-200">项目共享上下文</div><div className="mt-1 text-xs text-slate-400">素材 {overview.asset_count} · 已识别 {overview.analyzed_count} · 待审核 {overview.pending_candidates} · 已批准 {overview.approved_candidates} · 已渲染 {overview.completed_renders} · 已导出 {overview.export_count}</div></div><div className="flex flex-wrap gap-2"><Chip tone={["available","empty"].includes(overview.root_status)?"mint":"warning"}>{["available","empty"].includes(overview.root_status)?"项目目录可用":"项目目录需检查"}</Chip><Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"授权已记录":"授权未记录"}</Chip></div></div>
       </section>}
       {overview && progress && <section className="mui-workflow-overview rounded-xl border border-sky-900/60 bg-sky-950/20 p-4">
@@ -306,7 +306,7 @@ export function WorkflowPage() {
             {selectedRun.stages.map((stage) => {
               const stageEvents = workflowEvents.filter((event) => event.stageId === stage.id);
               const linkedJobs = stageRenderJobs.filter((view) => view.link.stageKey === stage.id);
-              return <div key={stage.id} className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
+              return <div key={stage.id} className="mui-workflow-stage-card rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex flex-wrap items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" || stage.status === "blocked" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "blocked" && stage.error === "该阶段需要用户明确批准后才能执行" && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id,stage.id)}>批准并执行</Button>}{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}{["completed","failed","blocked","skipped"].includes(stage.status) && <Button size="sm" variant="ghost" disabled={workflowActionBusy || selectedRun.stages.some((item) => item.status === "running")} onClick={() => void invalidateWorkflowStage(selectedRun.id,stage.id)}>失效此阶段及下游</Button>}</div></div>
               <div className="mt-1 text-[10px] text-slate-400">阶段任务 ID：{selectedRun.id.slice(0,8)}/{stage.id} · 第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}</div>
               {stage.id === "duration-solver" && <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-800/50 bg-amber-950/15 px-2.5 py-2 text-[10px] text-amber-100/90"><span>先到高光审核批准至少一条具备可追溯证据的候选，再批准组合求解；模型生成的候选默认仍是待审核。</span><Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/candidates`)}>打开高光审核</Button></div>}
@@ -352,7 +352,7 @@ export function WorkflowPage() {
       </section>
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
-          : routes.map((stage) => <div key={stage.key} className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
+          : routes.map((stage) => <div key={stage.key} className="mui-workflow-stage-summary rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
             <div className="flex items-center justify-between"><span className="text-xs font-medium text-slate-400">{stage.title}</span>{stage.state === "done" ? <CheckCircle2 size={16} className="text-emerald-400" /> : stage.state === "active" ? <span className="h-2 w-2 rounded-full bg-sky-400" /> : <Circle size={15} className="text-slate-600" />}</div>
             <div className="mt-1 text-xs text-slate-400">{stage.state === "done" ? "已有真实产出" : stage.state === "active" ? "当前建议推进" : "等待前序阶段"}</div>
           </div>)}
