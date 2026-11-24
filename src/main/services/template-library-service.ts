@@ -261,7 +261,9 @@ export function assignOutrosToBatch(
   return { variantCount: variants.length, selectedOutroCount: outros.length, strategy };
 }
 
-export function listBatchPackagingAssignments(batchId: string, db = getDatabase()) {
+export function listBatchPackagingAssignments(batchId: string, projectId: string, db = getDatabase()) {
+  const batch = db.prepare("SELECT project_id FROM batches WHERE id = ?").get(batchId) as { project_id: string } | undefined;
+  if (!batch || batch.project_id !== projectId) throw new Error("批次不存在或不属于当前项目");
   return {
     templates: db.prepare(`SELECT a.*, v.title AS variant_title FROM variant_template_assignments a
       JOIN variants v ON v.id = a.variant_id WHERE v.batch_id = ? ORDER BY v.created_at, a.assignment_order`).all(batchId),
