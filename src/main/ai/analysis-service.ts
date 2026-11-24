@@ -248,6 +248,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
           inferredCount: candidates.filter((candidate) => candidate.evidence_status !== "verified").length,
           sceneCount: scenes.length,
           transcriptCount: transcripts.length,
+          visualFrameCount: request.includeVisualEvidence ? Math.min(MAX_VISUAL_FRAMES, evidenceRows.filter((row) => !!row.frame_path).length) : 0,
           warning: sceneWarning,
           inputTokens: cached.input_tokens ?? undefined,
           outputTokens: cached.output_tokens ?? undefined,
