@@ -392,9 +392,11 @@ export function listVariants(batchId: string) {
             (SELECT COALESCE(SUM(COALESCE(vs.end_ms, c.end_ms) - COALESCE(vs.start_ms, c.start_ms)), 0)
                FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id
               WHERE vs.variant_id = v.id) AS total_duration_ms
-       FROM variants v WHERE v.batch_id = ? ORDER BY v.created_at ASC`
+       FROM variants v LEFT JOIN variant_plan_runs r ON r.id = v.plan_run_id
+      WHERE v.batch_id = ? ORDER BY COALESCE(r.created_at, v.created_at) ASC, v.created_at ASC`
   ).all(batchId) as unknown as Array<{
-    id: string; batch_id: string; strategy_type: string; title: string; hook: string; synopsis: string;
+    id: string; batch_id: string; plan_run_id: string | null; planner_type: string | null;
+    plan_run_created_at: string | null; strategy_type: string; title: string; hook: string; synopsis: string;
     status: string; plan_status: string; segment_count: number; total_duration_ms: number;
     created_at: string; updated_at: string;
   }>;
