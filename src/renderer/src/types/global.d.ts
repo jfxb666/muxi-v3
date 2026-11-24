@@ -124,6 +124,9 @@ declare global {
         linkCandidate: (input: { projectId: string; candidateId: string; eventId: string; threadId?: string; role: "hook" | "body" | "ending" | "supporting"; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; rationale?: string }) => Promise<unknown>;
         candidateLinks: (input: { projectId: string }) => Promise<unknown>;
       };
+      packaging: {
+        chooseAsset: (input: { kind: "template" | "outro" }) => Promise<unknown>;
+      };
       templates: {
         list: (input?: { projectId?: string }) => Promise<unknown>;
         create: (input: { projectId?: string | null; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown> }) => Promise<unknown>;
