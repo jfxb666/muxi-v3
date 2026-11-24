@@ -242,6 +242,19 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
     if (cached) {
       const candidates = db.prepare("SELECT evidence_status FROM candidates WHERE analysis_run_id=? ORDER BY created_at ASC").all(cached.id) as Array<{evidence_status:string}>;
       if (candidates.length > 0) {
+        const countEvidenceOwners = (ownerType: string) => {
+          const row = db.prepare(`SELECT COUNT(DISTINCT l.owner_id) AS count
+            FROM story_evidence_links l JOIN evidence e ON e.id = l.evidence_id
+            WHERE l.project_id = ? AND l.owner_type = ? AND e.asset_id = ?`).get(request.projectId, ownerType, request.assetId) as { count: number };
+          return row.count;
+        };
+        const storyGraphCounts = {
+          entities: countEvidenceOwners("entity"),
+          events: Number((db.prepare("SELECT COUNT(*) AS count FROM story_events WHERE project_id = ? AND source_asset_id = ?").get(request.projectId, request.assetId) as { count: number }).count),
+          relations: countEvidenceOwners("relation"),
+          eventLinks: countEvidenceOwners("event_link"),
+          threads: countEvidenceOwners("thread"),
+        };
         return {
           ok: true,
           analysisRunId: cached.id,
@@ -252,6 +265,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
           sceneCount: scenes.length,
           transcriptCount: transcripts.length,
           visualFrameCount: request.includeVisualEvidence ? Math.min(MAX_VISUAL_FRAMES, evidenceRows.filter((row) => !!row.frame_path).length) : 0,
+          storyGraphCounts,
           warning: sceneWarning,
           inputTokens: cached.input_tokens ?? undefined,
           outputTokens: cached.output_tokens ?? undefined,
