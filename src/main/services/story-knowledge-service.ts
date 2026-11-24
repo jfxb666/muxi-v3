@@ -223,8 +223,23 @@ export function createStoryThread(input: {
     const insert = db.prepare(
       "INSERT INTO story_thread_events (thread_id, event_id, order_index, event_role) VALUES (?, ?, ?, ?)"
     );
+    let previousTimelineKey: number[] | null = null;
     for (const [index, event] of (input.events ?? []).entries()) {
-      assertProjectEvent(db, input.projectId, event.eventId);
+      const timelineRow = db.prepare(
+        "SELECT episode_order, source_start_ms, event_order FROM story_events WHERE id = ? AND project_id = ?"
+      ).get(event.eventId, input.projectId) as
+        | { episode_order: number; source_start_ms: number; event_order: number }
+        | undefined;
+      if (!timelineRow) throw new Error("剧情事件不存在或不属于当前项目");
+      const timelineKey = [timelineRow.episode_order, timelineRow.source_start_ms, timelineRow.event_order];
+      if (previousTimelineKey) {
+        let comparison = 0;
+        for (let keyIndex = 0; keyIndex < timelineKey.length && comparison === 0; keyIndex++) {
+          comparison = previousTimelineKey[keyIndex] - timelineKey[keyIndex];
+        }
+        if (comparison >= 0) throw new Error("剧情线事件顺序必须遵循原剧集数和原视频时间码");
+      }
+      previousTimelineKey = timelineKey;
       insert.run(id, event.eventId, index, event.role?.trim() || "develops");
     }
     attachEvidence(db, input.projectId, "thread", id, input.evidenceIds, "supports", confidence(input.confidence));
