@@ -327,6 +327,20 @@ export function AssetsPage() {
         )}
       />
 
+      <section className="mui-asset-command" aria-label="素材库概览">
+        <div className="mui-asset-command-copy">
+          <span className="mui-asset-overline">MEDIA LIBRARY / PROJECT INDEX</span>
+          <strong>素材资产总览</strong>
+          <span>本地索引 · 原始文件保持在项目目录，不复制、不移动、不上传</span>
+        </div>
+        <div className="mui-asset-metrics">
+          <div><span>全部素材</span><strong>{assets.length}</strong></div>
+          <div><span>可用媒体</span><strong>{assets.filter((asset) => asset.availability_status === "available").length}</strong></div>
+          <div><span>已完成识别</span><strong>{assets.filter((asset) => asset.analysis_status === "completed").length}</strong></div>
+          <div className={problemAssets.length > 0 ? "is-warning" : ""}><span>需要检查</span><strong>{problemAssets.length}</strong></div>
+        </div>
+      </section>
+
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-scan-failed">{error}</ErrorBanner>}
       {notice && <NoticeBanner tone="warning">{notice}</NoticeBanner>}
 
@@ -550,8 +564,13 @@ export function AssetsPage() {
                       <div className="flex items-center gap-2 mt-1 text-[9.5px]" style={{ color: "var(--color-text-muted)" }}>
                         <span>{resolution(asset)}</span>
                         <span>{asset.fps ? `${asset.fps.toFixed(1)} fps` : "—"}</span>
+                        <span>{asset.video_codec || "编码未知"}</span>
                         <span>{asset.has_audio ? "有声" : "无声"}</span>
                         <span className="ml-auto" style={{ color: analysis.color }}>{analysis.text}</span>
+                      </div>
+                      <div className="mui-asset-card-foot">
+                        <span>{formatBytes(asset.file_size_bytes)}</span>
+                        <span>{asset.pending_candidates > 0 ? `待审核 ${asset.pending_candidates}` : asset.approved_candidates > 0 ? `已批准 ${asset.approved_candidates}` : "暂无候选"}</span>
                       </div>
                     </div>
                   </article>
