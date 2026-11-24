@@ -511,6 +511,7 @@ function registerIpcHandlersGuarded(): void {
         assetId: z.string().uuid(),
         userHint: z.string().max(2000).optional(),
         targetCount: z.number().int().min(1).max(20).default(5),
+        includeVisualEvidence: z.boolean().default(false),
       }), raw);
       const roleStatus = providerService.getRoleStatus("story_analysis");
       if (!roleStatus?.ready) {
@@ -529,6 +530,7 @@ function registerIpcHandlersGuarded(): void {
         userHint: z.string().max(2000).optional(),
         assetId: z.string().uuid().optional(),
         targetCount: z.number().int().min(1).max(20).optional(),
+        includeVisualEvidence: z.boolean().default(false),
       }), raw);
       const roleStatus = providerService.getRoleStatus("story_analysis");
       if (!roleStatus?.ready) throw new Error(roleStatus?.reason || "未配置 story_analysis 角色");
@@ -545,6 +547,10 @@ function registerIpcHandlersGuarded(): void {
         targetCount: input.targetCount ?? 5,
         transcriptCount: transcriptRows.length,
         transcriptChars: transcriptRows.reduce((sum, row) => sum + row.text.length, 0),
+        includeVisualEvidence: input.includeVisualEvidence,
+        visualFrameCount: input.includeVisualEvidence && input.assetId
+          ? Math.min(8, evidenceService.listEvidenceForAsset(input.assetId, "scene").filter((row) => !!row.frame_path).length)
+          : 0,
         inputPricePerMillion: providerRow?.input_price_per_million ?? null,
         outputPricePerMillion: providerRow?.output_price_per_million ?? null,
       }));
