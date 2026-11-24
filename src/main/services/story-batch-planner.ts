@@ -96,10 +96,10 @@ export function generateStoryBatchPlan(
   if (!batch) return { ok: false, errorSummary: "批次不存在" };
 
   const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
-  if (existing.count > 0) {
+  if (options.onlyIfEmpty && existing.count > 0) {
     return {
       ok: false,
-      errorSummary: `该批次已有 ${existing.count} 条方案。为保护已调整的片段与顺序，故事策划不会覆盖或删除现有方案；请创建新批次再生成`,
+      errorSummary: `该批次已有 ${existing.count} 条方案；当前工作流配置为仅空批次生成，为保护已有编排，本次策划已取消`,
     };
   }
 
@@ -193,11 +193,11 @@ export function generateStoryBatchPlan(
 
   db.exec("BEGIN IMMEDIATE");
   try {
-    // Re-check under the write lock: another planner may have created variants
-    // after the initial read. Never delete or replace user-adjusted plans.
-    const concurrentExisting = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
-    if (concurrentExisting.count > 0) {
-      throw new Error("批次在策划过程中已生成方案；为保护现有编排，本次生成已取消");
+    // Re-check only-if-empty workflows under the write lock to close the race.
+    // Default regeneration appends a new result set; it never deletes prior variants.
+    if (options.onlyIfEmpty) {
+      const concurrentExisting = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+      if (concurrentExisting.count > 0) throw new Error("批次在策划过程中已生成方案；仅空批次工作流已取消");
     }
     const compositions: VariantComposition[] = [];
     const variantIds: string[] = [];
