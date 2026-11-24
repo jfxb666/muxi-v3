@@ -16,6 +16,7 @@ declare global {
       assets: {
         import: (input: { projectId: string; filePath: string }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
+        review: (input: { projectId: string; itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link"; itemId: string; reviewStatus: "needs_review" | "human_confirmed" | "rejected" }) => Promise<unknown>;
         remove: (input: { assetId: string }) => Promise<unknown>;
         recheck: (input: { assetId: string }) => Promise<unknown>;
       };
