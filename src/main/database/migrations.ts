@@ -712,6 +712,84 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_candidate_story_event ON candidate_story_links(event_id, link_role);
     `,
   },
+  {
+    version: 20,
+    name: "template-and-outro-library",
+    sql: `
+      CREATE TABLE IF NOT EXISTS presentation_templates (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        asset_path TEXT NOT NULL,
+        asset_kind TEXT NOT NULL CHECK (asset_kind IN ('image', 'video')),
+        content_tags_json TEXT NOT NULL DEFAULT '[]',
+        definition_json TEXT NOT NULL DEFAULT '{}',
+        variables_json TEXT NOT NULL DEFAULT '[{"key":"project_name","source":"project.name"}]',
+        display_mode TEXT NOT NULL DEFAULT 'persistent' CHECK (display_mode = 'persistent'),
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_presentation_templates_scope ON presentation_templates(project_id, enabled, name);
+
+      CREATE TABLE IF NOT EXISTS outro_library (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        content_text TEXT NOT NULL DEFAULT '',
+        asset_path TEXT,
+        asset_kind TEXT NOT NULL DEFAULT 'text' CHECK (asset_kind IN ('text', 'image', 'video')),
+        content_tags_json TEXT NOT NULL DEFAULT '[]',
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (length(trim(content_text)) > 0 OR asset_path IS NOT NULL)
+      );
+      CREATE INDEX IF NOT EXISTS idx_outro_library_scope ON outro_library(project_id, enabled, name);
+
+      CREATE TABLE IF NOT EXISTS batch_template_selections (
+        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+        template_id TEXT NOT NULL REFERENCES presentation_templates(id) ON DELETE RESTRICT,
+        assignment_strategy TEXT NOT NULL DEFAULT 'balanced_rotation',
+        selection_order INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(batch_id, template_id)
+      );
+      CREATE TABLE IF NOT EXISTS batch_outro_selections (
+        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+        outro_id TEXT NOT NULL REFERENCES outro_library(id) ON DELETE RESTRICT,
+        assignment_strategy TEXT NOT NULL DEFAULT 'balanced_rotation',
+        selection_order INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(batch_id, outro_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS variant_template_assignments (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL REFERENCES variants(id) ON DELETE CASCADE,
+        template_id TEXT NOT NULL REFERENCES presentation_templates(id) ON DELETE RESTRICT,
+        assignment_strategy TEXT NOT NULL,
+        assignment_order INTEGER NOT NULL DEFAULT 0,
+        template_version INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(variant_id, template_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_variant_template_assignments_variant ON variant_template_assignments(variant_id, assignment_order);
+
+      CREATE TABLE IF NOT EXISTS variant_outro_assignments (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL UNIQUE REFERENCES variants(id) ON DELETE CASCADE,
+        outro_id TEXT NOT NULL REFERENCES outro_library(id) ON DELETE RESTRICT,
+        assignment_strategy TEXT NOT NULL,
+        outro_version INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_variant_outro_assignments_outro ON variant_outro_assignments(outro_id);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
