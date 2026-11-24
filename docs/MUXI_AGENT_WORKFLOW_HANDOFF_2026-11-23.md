@@ -51,43 +51,42 @@
 - 展示阶段任务标识：`<runId 前缀>/<stageId>`。
 - 沿用已有 retry、dispatch、approval 等工作流操作。
 
-## 3. 重要架构边界：不要伪造 Task Center 关联
+## 3. 架构边界：Workflow stage task 与 Render job 的关联（已建立）
 
 目前有两种不同的任务概念：
 
 - **Workflow stage task**：由持久化 workflow run 与 stage 组成，阶段拥有自己的状态、attempt、事件和 artifacts；当前可用 `runId + stageId` 追踪。
 - **Render job（Task Center）**：独立的渲染任务记录，属于另一套任务实体。
 
-当前实现没有为二者建立数据库外键或可靠的显式关联。因此：
+**2026-11-23 更新：二者已通过 migration 16 的 `workflow_render_jobs` 表建立显式双向关联**（见 §9.1）。此前“无外键、不得推测关联”的限制已解除，但以下纪律继续有效：
 
-- 不得把 `runId/stageId` 标签描述成已经关联了真实 render job。
-- 不得通过名称、时间戳、最近任务或 UI 位置推测关联关系。
-- 下一阶段应设计并实现明确的关系字段/关联表，例如 workflow stage 的产物或执行上下文记录 `renderJobId`，并在创建 render job 时以事务或可靠补偿方式写入关联。
-- 关联应能双向查询：从 workflow stage 找到 render job，也能从 render job 回溯 workflow run/stage。
-- 需要定义删除、重试、重复提交、失败补偿和项目隔离规则。
+- 关联只能通过 `workflow_render_jobs` 表与 `workflow-render-link.ts` 的查询 API 读取；不得通过名称、时间戳、最近任务或 UI 位置推测关联关系。
+- 创建 render job 时若携带 `workflow` 上下文，必须在同一事务内写入关联（现有 `startVariantRender`/`startRender` 已实现）；未来新的创建入口必须沿用该模式。
+- 关联支持双向查询：`listWorkflowRenderJobs`（stage→jobs）、`getWorkflowLinkForRenderJob`（job→run/stage），全部按 `project_id` 隔离。
+- 删除、重试、重复提交、失败补偿规则：run/stage/job 删除级联清理；重试/取消/暂停复用同一 render_jobs 行，关联保留；幂等键防止重复提交。
 
 ## 4. 五项目标状态
 
 | 目标 | 当前状态 | 说明 |
 |---|---|---|
-| Agent 显示真实工作流运行 | 已实现，待本地验证 | runs、阶段状态、事件、轮询与调度入口已接入 |
-| 阶段关联任务/事件/产物 | 部分实现 | 阶段任务 ID、阶段事件、产物已关联到 stage；与 render_jobs 的显式外键关联仍缺 |
-| 失败恢复 | 已接入主要入口，待验证 | Agent 工具重跑、stage retry、queued/paused dispatch；人工审批仍需人工处理 |
-| 项目隔离 | 已加防护，待并发验证 | 清理状态、projectId 过滤、异步响应身份检查 |
-| 结果回传与后续入口 | 已实现基础路径，待验证 | 终态写回对话，并按工具类型跳转 Assets/Analysis |
+| Agent 显示真实工作流运行 | 已实现，本地验证通过 | runs、阶段状态、事件、轮询与调度入口已接入 |
+| 阶段关联任务/事件/产物 | 已实现（2026-11-23） | stage→render job 经 `workflow_render_jobs` 表显式关联，双向查询 + 项目隔离 + 幂等；详见 §9.1 |
+| 失败恢复 | 已接入主要入口，待并发验证 | Agent 工具重跑、stage retry、queued/paused dispatch；人工审批仍需人工处理 |
+| 项目隔离 | 已加防护，待并发验证 | 清理状态、projectId 过滤、异步响应身份检查；关联查询同样按项目隔离并已测 |
+| 结果回传与后续入口 | 已实现基础路径，待边界验证 | 终态写回对话，并按工具类型跳转 Assets/Analysis |
 
 “已实现”仅表示代码已提交，不代表已通过本地测试或生产验收。
 
 ## 5. 关键验收风险与待办
 
-### P0 — 本地静态检查和回归
+### P0 — 本地静态检查和回归（2026-11-23 本地 Agent 已完成）
 
-- [ ] TypeScript 类型检查通过。
-- [ ] 全量 Vitest 通过。
-- [ ] Production build 通过。
-- [ ] Electron 能正常启动，Agent 与 Workflow 页面无运行时错误。
-- [ ] 对本轮新增 effect、轮询、异步竞态和状态清理做针对性 review。
-- [ ] 确认 workflow events API、dispatch/retry API 的返回结构与 renderer 类型完全一致。
+- [x] TypeScript 类型检查通过（`npm run typecheck`，exit 0）。
+- [x] 全量 Vitest 通过（60 文件 / 362 用例，exit 0）。
+- [x] Production build 通过（`npm run build`，exit 0）。
+- [x] Electron 能正常启动，Agent 与 Workflow 页面无运行时错误（CDP 冒烟 16/16，含 UI 深链验证）。
+- [x] 对本轮新增 effect、轮询、异步竞态和状态清理做针对性 review（含 `render-service` 事务写入 review）。
+- [x] 确认 workflow events API、dispatch/retry API、stageRenderJobs API 的返回结构与 renderer 类型完全一致（typecheck + 冒烟）。
 
 ### P0 — 项目隔离与竞态
 
@@ -137,7 +136,7 @@
 4. 运行类型检查、相关定向测试、全量测试、production build。
 5. 修复本轮引入的问题，并补测试。
 6. Electron 实测项目切换、真实 workflow、失败恢复、结果回传。
-7. 单独设计并实现 workflow stage ↔ render job 显式关联。
+7. ~~单独设计并实现 workflow stage ↔ render job 显式关联~~（已完成，见 §9.1；后续仅剩“组合编排/导出阶段真正接入渲染创建入口”的接线工作）。
 8. 更新本文件的状态与测试证据，提交到当前功能分支。
 
 ## 7. 分支与 PR 纪律
@@ -198,3 +197,22 @@ Electron 冒烟覆盖：带工作流上下文创建任务、同幂等键去重�
 - 当前工作流（short-drama.batch-edit）本身仍不创建 render job；关联机制已就绪，待后续把"组合编排/导出"阶段真正接入渲染时，在创建入口传入 `workflow` 上下文即可自动建立关联。
 - 冒烟中渲染任务因种子素材文件不存在而进入 failed 状态，属预期（冒烟只验证关联与 UI，不验证 FFmpeg 本身）。
 - 人工验收：启动应用后，从首页"最近项目"进入工作流页，查看阶段卡片的"关联渲染任务"小节；点击"查看任务"应落到任务中心详情并显示"来源工作流"入口；对无关联的历史任务应显示"历史任务（无工作流阶段关联）"。
+
+## 10. UI 换肤：放映室暖色主题（2026-11-24，commit `3c400d0`）
+
+按 huashu-design 流程完成三方向设计门（A 精密工作台 / B 放映室 / C 墨韵朱砂），用户选定 **B 放映室** 后落地：
+
+- **调色板**：暖炭底（`#14110C`→`#241F16` 分层）+ 放映琥珀 `#F0A63C`（主操作/进行中）+ 月光银蓝 `#A9B6C4`（AI/理解）+ 橄榄 `#A3C255`（成功）+ 朱陶 `#E4604E`（错误/失败）+ 钨丝金 `#D9B25E`（警告）。
+- **实施范围**：
+  - `src/renderer/src/styles/theme.css`：全量 token 换肤（71 个 hex + 164 处 rgba 覆盖层），圆角 16/14/12/10px→8/6/6/5px，琥珀色 shadow，body 放映暖光背景；并覆盖 Tailwind v4 调色板变量（sky→琥珀、cyan→银蓝、emerald→橄榄、rose→朱陶、amber→钨丝金、slate→暖炭灰），使所有 utility class 跟随新调色板。
+  - 14 个 tsx/组件文件的硬编码色重映射（AgentPage、AssetsPage、CandidatesPage、AnalysisPage、CompositionPage、ExportPage、HomePage hero 渐变、ProjectsPage、HelpCenter、FirstRunGuide、AppShell、OnboardingWizard、WorkflowStageFrame、ui.tsx）。
+- **设计偏好存档**：`C:\Users\Administrator\.huashu-design\preferences.json`（方向 B + 完整调色板），后续会话可直接沿用。
+- **验证**：typecheck exit 0；vitest 60 文件/362 用例全过；build 成功；6 个核心页面（首页/素材库/工作流/任务中心/批量生产/组合编排）实机截图逐一目检通过。
+- **纪律**：仅换肤不改布局与交互逻辑；旧方向原型 `docs/design-demos/dir-*.html` 保留；未动任何业务代码。
+
+### 下一阶段候选工作（供后续会话规划）
+
+1. **渲染接线**：把"组合编排/导出"阶段真正接入 render job 创建入口，传入 `workflow` 上下文，让关联从"机制就绪"变为"默认产生"。
+2. **并发与边界验证**：双项目快速切换的 stale response、项目删除/run 不存在/请求失败边界、Agent 终态消息不重复追加。
+3. **审批流完善**：blocked approval 阶段的人工确认体验与不可绕过性复测。
+4. **性能观察**：任务中心 2.5s 轮询与工作流 3s 轮询在多项目多任务下的开销。
