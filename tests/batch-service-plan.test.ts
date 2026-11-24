@@ -107,8 +107,9 @@ describe("C-05 batch plan generation transaction", () => {
       "SELECT COUNT(*) AS c FROM variant_segments vs JOIN variants v ON v.id = vs.variant_id WHERE v.batch_id = ?"
     ).get(BATCH_ID) as { c: number };
     expect(segments.c).toBeGreaterThanOrEqual(1);
-    const batch = db.prepare("SELECT status FROM batches WHERE id = ?").get(BATCH_ID) as { status: string };
+    const batch = db.prepare("SELECT status, estimated_capacity_max FROM batches WHERE id = ?").get(BATCH_ID) as { status: string; estimated_capacity_max: number };
     expect(batch.status).toBe("ready_to_render");
+    expect(batch.estimated_capacity_max).toBe(2);
   });
 
   it("does not regenerate a duplicate composition in a later planning round", () => {
