@@ -583,7 +583,7 @@ export function AgentPage() {
       />
 
       {overview && (
-        <section className="rounded-xl border p-4 lg:p-5 space-y-3" style={{borderColor:"var(--color-border)",background:"linear-gradient(120deg,rgba(52,44,30,0.72),rgba(32,27,19,0.82))"}}>
+        <section className="mui-agent-context rounded-xl border p-4 lg:p-5 space-y-3" style={{borderColor:"var(--color-border)",background:"linear-gradient(120deg,rgba(52,44,30,0.72),rgba(32,27,19,0.82))"}}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="text-[10px] font-semibold tracking-[0.12em]" style={{color:"var(--color-cyan)"}}>共享项目上下文</div>
@@ -609,7 +609,7 @@ export function AgentPage() {
       )}
 
       <div className="mui-agent-layout grid grid-cols-1 xl:grid-cols-[minmax(0,1.55fr)_minmax(270px,0.85fr)] gap-4">
-        <section className="mui-panel p-4 lg:p-5 space-y-4 min-w-0">
+        <section className="mui-panel mui-agent-chat-panel p-4 lg:p-5 space-y-4 min-w-0">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl grid place-items-center flex-shrink-0"
@@ -628,7 +628,7 @@ export function AgentPage() {
             </Button>
           </div>
 
-          <div className="rounded-xl border p-3 flex items-start gap-2.5"
+          <div className="mui-agent-privacy rounded-xl border p-3 flex items-start gap-2.5"
             style={{ borderColor: "rgba(232,201,122,0.22)", background: "rgba(232,201,122,0.06)" }}>
             <ShieldCheck size={15} className="mt-0.5 flex-shrink-0" style={{ color: "var(--color-cyan)" }} />
             <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
@@ -636,21 +636,21 @@ export function AgentPage() {
             </p>
           </div>
 
-          <div className="min-h-[320px] max-h-[48vh] overflow-y-auto rounded-xl p-3 space-y-3"
+          <div className="mui-agent-transcript min-h-[320px] max-h-[48vh] overflow-y-auto rounded-xl p-3 space-y-3"
             style={{ background: "rgba(18,16,11,0.48)", border: "1px solid var(--color-border)" }}
             aria-live="polite" aria-label="与小幕的对话记录">
             {messages.map((message) => (
               <div key={message.id} className={"flex " + (message.role === "user" ? "justify-end" : "justify-start")}>
                 <div className="max-w-[92%] min-w-0 space-y-2">
-                  <div className={"rounded-2xl px-3.5 py-3 text-xs leading-relaxed whitespace-pre-wrap " +
-                    (message.role === "user" ? "rounded-br-sm" : "rounded-bl-sm")}
+                  <div className={"mui-agent-bubble rounded-2xl px-3.5 py-3 text-xs leading-relaxed whitespace-pre-wrap " +
+                    (message.role === "user" ? "mui-agent-bubble-user rounded-br-sm" : "mui-agent-bubble-assistant rounded-bl-sm")}
                     style={message.role === "user"
                       ? { background: "linear-gradient(135deg, var(--color-primary-strong), var(--color-primary))", color: "#fff" }
                       : { background: "rgba(48,41,28,0.85)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}>
                     {message.text}
                   </div>
                   {message.suggestion && (
-                    <div className="mui-card-flat p-3 space-y-2">
+                    <div className="mui-card-flat mui-agent-action-card p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2"><span className="mui-eyebrow">行动计划</span><Chip tone={message.suggestion.suggestedAction==="none"?"neutral":"warning"}>{message.suggestion.suggestedAction==="none"?"建议与导航":"等待你的确认"}</Chip></div>
                       {message.suggestion.suggestedAction === "scan_assets" && !message.suggestion.run && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -710,7 +710,7 @@ export function AgentPage() {
             </div>
           )}
           {agentRun && (
-            <div className="mui-card-flat p-3 space-y-2" aria-live="polite">
+            <div className="mui-card-flat mui-agent-run-console p-3 space-y-2" aria-live="polite">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold">Agent 执行过程</div>
                 <div className="flex items-center gap-2">
@@ -766,7 +766,7 @@ export function AgentPage() {
           </div>
 
           <form
-            className="flex items-end gap-2"
+            className="mui-agent-composer flex items-end gap-2"
             onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}
           >
             <textarea
@@ -790,7 +790,7 @@ export function AgentPage() {
         </section>
 
         <aside className="space-y-4 min-w-0">
-          <section className="mui-panel p-4 space-y-3">
+          <section className="mui-panel mui-agent-side-card p-4 space-y-3">
             <div className="flex items-center gap-2">
               <Workflow size={16} style={{ color: "var(--color-primary-soft)" }} />
               <h2 className="text-sm font-semibold">当前制作进度</h2>
@@ -844,7 +844,7 @@ export function AgentPage() {
             )}
           </section>
 
-          <section className="mui-panel p-4 space-y-3">
+          <section className="mui-panel mui-agent-side-card p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2"><Workflow size={16} style={{color:"var(--color-primary-soft)"}}/><h2 className="text-sm font-semibold">真实工作流运行</h2></div>
               <Button size="sm" variant="ghost" disabled={maintenanceBusy} onClick={()=>void loadWorkflowMaintenance()}><RefreshCw size={12}/>刷新</Button>
@@ -921,7 +921,7 @@ export function AgentPage() {
             )}
           </section>
 
-          <section className="mui-panel p-4 space-y-3">
+          <section className="mui-panel mui-agent-side-card p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2"><Workflow size={16} style={{color:"var(--color-primary-soft)"}}/><h2 className="text-sm font-semibold">工作流维护中心</h2></div>
               <Button size="sm" variant="ghost" disabled={maintenanceBusy} onClick={()=>void loadWorkflowMaintenance()}><RefreshCw size={12}/>刷新</Button>
@@ -963,7 +963,7 @@ export function AgentPage() {
             </> : <p className="text-xs" style={{color:"var(--color-text-dim)"}}>正在读取工作流维护信息…</p>}
           </section>
 
-          <section className="mui-panel p-4 space-y-3">
+          <section className="mui-panel mui-agent-side-card p-4 space-y-3">
             <div className="flex items-center gap-2">
               <FolderOpen size={16} style={{ color: "var(--color-primary-soft)" }} />
               <h2 className="text-sm font-semibold">一键本地工作流</h2>
