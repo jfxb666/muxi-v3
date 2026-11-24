@@ -382,7 +382,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
     ).run(
       validated.data.summary,
       result.content.slice(0, 2000),
-      usage.inputTokens,
+      usage.inputTokens ?? null,
       usage.outputTokens,
       usage.costUsd,
       analysisRunId
