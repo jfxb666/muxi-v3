@@ -26,6 +26,7 @@ const stageNav = [
 
 const secondaryNav = [
   { to: "/project/:projectId/batches", label: "批量生产", icon: Boxes },
+  { to: "/project/:projectId/packaging", label: "模板与片尾", icon: Layers },
   { to: "/project/:projectId/tasks", label: "任务中心", icon: ListChecks },
   { to: "/project/:projectId/reports", label: "批次报告", icon: BarChart3 },
   { to: "/project/:projectId/clips", label: "剪辑片段", icon: Scissors },
