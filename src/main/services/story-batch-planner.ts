@@ -95,14 +95,6 @@ export function generateStoryBatchPlan(
     | undefined;
   if (!batch) return { ok: false, errorSummary: "批次不存在" };
 
-  const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
-  const titleOffset = existing.count;
-  if (options.onlyIfEmpty && existing.count > 0) {
-    return {
-      ok: false,
-      errorSummary: `该批次已有 ${existing.count} 条方案；当前工作流配置为仅空批次生成，为保护已有编排，本次策划已取消`,
-    };
-  }
 
   const rows = db.prepare(`SELECT
       c.id AS candidate_id, c.asset_id, c.start_ms, c.end_ms, c.reason,
@@ -195,11 +187,12 @@ export function generateStoryBatchPlan(
   db.exec("BEGIN IMMEDIATE");
   try {
     // Re-check only-if-empty workflows under the write lock to close the race.
-    // Default regeneration appends a new result set; it never deletes prior variants.
-    if (options.onlyIfEmpty) {
-      const concurrentExisting = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
-      if (concurrentExisting.count > 0) throw new Error("批次在策划过程中已生成方案；仅空批次工作流已取消");
-    }
+    // Allocate the round number and run record in the same transaction as its variants.
+    const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+    if (options.onlyIfEmpty && existing.count > 0) throw new Error(`该批次已有 ${existing.count} 条方案；仅空批次工作流已取消`);
+    const titleOffset = existing.count;
+    const planRunId = randomUUID();
+    db.prepare("INSERT INTO variant_plan_runs (id, batch_id, planner_type) VALUES (?, ?, ?)").run(planRunId, batchId, "story-aware");
     const compositions: VariantComposition[] = [];
     const variantIds: string[] = [];
     for (const [index, plan] of accepted.entries()) {
@@ -211,9 +204,9 @@ export function generateStoryBatchPlan(
         { item: plan.ending, role: "ending" },
       ];
       db.prepare(`INSERT INTO variants
-        (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status)
-        VALUES (?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')`).run(
-        variantId, batchId, "story-aware", `${plan.thread.title} · ${titleOffset + index + 1}`,
+        (id, batch_id, plan_run_id, strategy_type, title, hook, synopsis, status, plan_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')`).run(
+        variantId, batchId, planRunId, "story-aware", `${plan.thread.title} · ${titleOffset + index + 1}`,
         plan.hook.reason, segments.map((segment) => segment.item.event_title).join(" → ")
       );
       const insertSegment = db.prepare(
