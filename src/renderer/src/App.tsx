@@ -16,6 +16,7 @@ import { HelpCenterPage } from "./pages/HelpCenterPage";
 import { AgentPage } from "./pages/AgentPage";
 import { HomePage } from "./pages/HomePage";
 import { WorkflowPage } from "./pages/WorkflowPage";
+import { PackagingPage } from "./pages/PackagingPage";
 
 export function App() {
   return (
@@ -32,6 +33,7 @@ export function App() {
         <Route path="/project/:projectId/analysis" element={<AnalysisPage />} />
         <Route path="/project/:projectId/candidates" element={<CandidatesPage />} />
         <Route path="/project/:projectId/batches" element={<BatchesPage />} />
+        <Route path="/project/:projectId/packaging" element={<PackagingPage />} />
         <Route path="/project/:projectId/composition" element={<CompositionPage />} />
         <Route path="/project/:projectId/export" element={<ExportPage />} />
         <Route path="/project/:projectId/reports" element={<ReportsPage />} />
