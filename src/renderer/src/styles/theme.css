@@ -5335,3 +5335,63 @@ html[data-muxi-theme="light"] .mui-mode-switch,html[data-muxi-theme="light"] .mu
 html[data-muxi-theme="light"] .mui-mode-switch button.is-active { color:#242833;background:#fff;border-color:rgba(35,43,58,.13); }
 html[data-muxi-theme="light"] .mui-nav-item.is-active { color:#6e4718;background:rgba(207,139,50,.13); }
 html[data-muxi-theme="light"] .mui-statusbar { color:#424957;background:rgba(246,247,250,.92);border-top-color:rgba(35,43,58,.12); }
+
+
+/* Appearance token bridge: page-level surfaces consume the original Screening Room tokens. */
+html[data-muxi-theme="dark"] {
+  color-scheme:dark;
+  --color-bg:#14110C;--color-surface:#1C1812;--color-surface-raised:#241F16;
+  --color-border:#3A3226;--color-border-strong:#4A4030;
+  --color-text:#F2EDE3;--color-text-soft:#E8DFC8;--color-text-muted:#B9B0A1;--color-text-dim:#8D8578;
+  --glass-bg:rgba(30,25,18,.72);--glass-bg-strong:rgba(24,20,14,.9);--glass-bg-soft:rgba(42,36,26,.54);
+  --glass-border:rgba(240,233,219,.14);--glass-highlight:rgba(255,244,224,.085);
+}
+html[data-muxi-theme="light"] {
+  color-scheme:light;
+  --color-bg:#EEF0F4;--color-surface:#FFFFFF;--color-surface-raised:#F5F6F8;
+  --color-border:#D8DCE4;--color-border-strong:#C2C8D3;
+  --color-text:#20232B;--color-text-soft:#343B48;--color-text-muted:#555D6B;--color-text-dim:#687181;
+  --glass-bg:rgba(250,251,253,.82);--glass-bg-strong:rgba(250,251,253,.95);--glass-bg-soft:rgba(242,245,249,.76);
+  --glass-border:rgba(35,43,58,.14);--glass-highlight:rgba(255,255,255,.9);
+}
+html[data-muxi-theme="light"] body {
+  color:var(--color-text);
+  background:radial-gradient(1000px 500px at 50% -180px,rgba(180,125,49,.09),transparent 70%),var(--color-bg);
+}
+html[data-muxi-theme="light"] .mui-app {
+  color:var(--color-text);
+  background:linear-gradient(180deg,#F5F6F9,#ECEEF3);
+}
+html[data-muxi-theme="light"] .mui-card,
+html[data-muxi-theme="light"] .mui-panel,
+html[data-muxi-theme="light"] .mui-stat,
+html[data-muxi-theme="light"] .mui-table-wrap {
+  color:var(--color-text);
+  border-color:var(--glass-border);
+}
+html[data-muxi-theme="light"] .mui-card-head,
+html[data-muxi-theme="light"] .mui-page-head {
+  border-color:var(--glass-border);
+}
+html[data-muxi-theme="light"] .mui-nav-item { color:#596273; }
+html[data-muxi-theme="light"] .mui-nav-item:hover { color:#20232B;background:rgba(70,85,110,.07); }
+html[data-muxi-theme="light"] :where(input,select,textarea,.mui-select) {
+  color:#20232B;background-color:#FFFFFF;border-color:#C9CFD9;
+}
+html[data-muxi-theme="light"] :where(input,select,textarea)::placeholder { color:#858D9B; }
+html[data-muxi-theme="light"] .mui-btn:not(.mui-btn-primary):not(.mui-btn-danger) {
+  color:#343B48;border-color:#D0D5DE;background:rgba(255,255,255,.82);
+}
+html[data-muxi-theme="light"] .mui-empty { color:#687181; }
+html[data-muxi-theme="light"] .mui-sidebar {
+  background:rgba(246,247,250,.92);border-right-color:var(--glass-border);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-muxi-theme] .mui-theme-toggle,
+  html[data-muxi-theme] .mui-topbar,
+  html[data-muxi-theme] .mui-sidebar,
+  html[data-muxi-theme] .mui-assistant-panel {
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+    background:var(--glass-bg-strong);
+  }
+}
