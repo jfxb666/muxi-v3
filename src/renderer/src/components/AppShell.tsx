@@ -367,7 +367,7 @@ export function AppShell() {
               </Chip>
             </span>
             {/* 当前项目生产阶段导航：与项目总览的阶段条共用 productionStages 单一推导；宽屏显示。 */}
-            {overview && (
+            {overview && workflowMode === "pro" && (
               <nav className="mui-topbar-stages items-center gap-1 hidden xl:flex" aria-label="当前项目生产阶段">
                 {productionStages(overview).map((stage) => {
                   const pageKey = STAGE_PAGE_ROUTES[stage.key];
