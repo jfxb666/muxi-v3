@@ -96,6 +96,7 @@ export function generateStoryBatchPlan(
   if (!batch) return { ok: false, errorSummary: "批次不存在" };
 
   const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+  const titleOffset = existing.count;
   if (options.onlyIfEmpty && existing.count > 0) {
     return {
       ok: false,
@@ -212,7 +213,7 @@ export function generateStoryBatchPlan(
       db.prepare(`INSERT INTO variants
         (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status)
         VALUES (?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')`).run(
-        variantId, batchId, "story-aware", `${plan.thread.title} · ${index + 1}`,
+        variantId, batchId, "story-aware", `${plan.thread.title} · ${titleOffset + index + 1}`,
         plan.hook.reason, segments.map((segment) => segment.item.event_title).join(" → ")
       );
       const insertSegment = db.prepare(
