@@ -425,7 +425,16 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
         );
         timeline.forEach((event, index) => insertMember.run(id, event.id, index, roleByEvent.get(event.id) || "develops"));
       }
-      attachEvidence(db, input.projectId, "thread", id, sceneEvidence(thread.sceneIds), "supports", confidence(thread.confidence));
+      const memberEvidence = memberIds.length > 0
+        ? db.prepare(`SELECT DISTINCT evidence_id FROM story_evidence_links
+            WHERE project_id = ? AND owner_type = 'event' AND owner_id IN (${memberIds.map(() => "?").join(",")})`)
+          .all(input.projectId, ...memberIds) as Array<{ evidence_id: string }>
+        : [];
+      attachEvidence(
+        db, input.projectId, "thread", id,
+        [...sceneEvidence(thread.sceneIds), ...memberEvidence.map((row) => row.evidence_id)],
+        "supports", confidence(thread.confidence)
+      );
     }
     db.exec("COMMIT");
   } catch (error) {
