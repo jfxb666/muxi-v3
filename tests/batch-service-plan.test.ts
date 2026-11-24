@@ -1,3 +1,4 @@
+import { validateVariant } from "../src/main/services/variant-validator";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../src/main/database/migrations";
@@ -67,6 +68,21 @@ function seedShortCandidate(): void {
 }
 
 describe("C-05 batch plan generation transaction", () => {
+
+  it("accepts a configured duration overshoot with a warning and rejects beyond tolerance", () => {
+    db.prepare("UPDATE assets SET duration_ms = 120000 WHERE id = ?").run(ASSET_ID);
+    db.prepare("UPDATE variant_segments SET start_ms = 0, end_ms = 65000 WHERE id = ?").run(OLD_SEGMENT_ID);
+
+    const withinTolerance = validateVariant(OLD_VARIANT_ID);
+    expect(withinTolerance.ok).toBe(true);
+    expect(withinTolerance.warnings.some((warning) => warning.includes("容忍范围内"))).toBe(true);
+
+    db.prepare("UPDATE variant_segments SET end_ms = 95000 WHERE id = ?").run(OLD_SEGMENT_ID);
+    const beyondTolerance = validateVariant(OLD_VARIANT_ID);
+    expect(beyondTolerance.ok).toBe(false);
+    expect(beyondTolerance.errors.some((error) => error.includes("超过上限及容忍值"))).toBe(true);
+  });
+
   it("commits the full replacement on success (old variants replaced, batch marked ready)", () => {
     const result = generateBatchPlan(BATCH_ID);
     expect(result.ok).toBe(true);
