@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../src/main/database/migrations";
 import {
-  createStoryEntity, createStoryEvent, createStoryEventLink, createStoryRelation, createStoryThread, listStoryKnowledge, linkCandidateToStoryEvent, listCandidateStoryLinks, persistModelStoryGraph,
+  createStoryEntity, createStoryEvent, createStoryEventLink, createStoryRelation, createStoryThread, listStoryKnowledge, linkCandidateToStoryEvent, listCandidateStoryLinks, persistModelStoryGraph, updateStoryReviewStatus,
 } from "../src/main/services/story-knowledge-service";
 
 let db: InstanceType<typeof DatabaseSync>;
@@ -183,6 +183,18 @@ describe("story knowledge graph", () => {
     expect(second.eventsCreated).toBe(0);
     expect(db.prepare("SELECT COUNT(*) AS count FROM story_entities WHERE project_id = 'p1'").get()).toMatchObject({ count: 1 });
     expect(db.prepare("SELECT COUNT(*) AS count FROM story_events WHERE source_asset_id = 'a1'").get()).toMatchObject({ count: 1 });
+  });
+
+  it("updates review status only for records owned by the requested project", () => {
+    const entityId = createStoryEntity({ projectId: "p1", entityType: "person", name: "待确认人物" }, db);
+    expect(updateStoryReviewStatus({
+      projectId: "p1", itemType: "entity", itemId: entityId, reviewStatus: "human_confirmed",
+    }, db)).toEqual({ itemId: entityId, reviewStatus: "human_confirmed" });
+    expect(db.prepare("SELECT review_status FROM story_entities WHERE id = ?").get(entityId))
+      .toMatchObject({ review_status: "human_confirmed" });
+    expect(() => updateStoryReviewStatus({
+      projectId: "another-project", itemType: "entity", itemId: entityId, reviewStatus: "rejected",
+    }, db)).toThrow(/不存在或不属于当前项目/);
   });
 
   it("resolves a cross-episode person through a unique alias and preserves source evidence", () => {
