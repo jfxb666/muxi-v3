@@ -165,6 +165,7 @@ function buildPrompt(
     transcriptLines.length > 0
       ? `本地 ASR 对白（可能包含识别误差，仅供理解剧情；不要上传音频）：\n${transcriptLines.join("\n")}${transcriptTruncated ? "\n（对白过多，已截断）" : ""}`
       : "本地 ASR 对白：无（尚未运行本地转写）",
+    visualFrames.length > 0 ? `本次附带 ${visualFrames.length} 张按场景和时间码标注的关键帧图片，请逐张结合画面理解人物、动作、场景和可见文字。` : "本次没有附带图片。",
     userHint ? `用户补充说明：${userHint}` : "",
     `请提出 ${targetCount} 个高光候选片段。`,
   ].filter(Boolean);
@@ -430,6 +431,8 @@ export function buildRequestPreview(provider: ProviderConfig, userHint: string, 
   transcriptChars?: number;
   inputPricePerMillion?: number | null;
   outputPricePerMillion?: number | null;
+  includeVisualEvidence?: boolean;
+  visualFrameCount?: number;
 } = {}): {
   providerName: string;
   model: string;
@@ -452,14 +455,16 @@ export function buildRequestPreview(provider: ProviderConfig, userHint: string, 
     inputPricePerMillion: options.inputPricePerMillion ?? null,
     outputPricePerMillion: options.outputPricePerMillion ?? null,
   });
+  const visualEnabled = options.includeVisualEvidence === true;
   return {
     providerName: provider.displayName,
     model: provider.defaultModel,
-    purpose: options.includeVisualEvidence ? "短剧高光分析（文本与本地关键帧图片）" : "短剧高光片段分析（结构化文本元数据）",
+    purpose: visualEnabled ? "短剧高光分析（文本与本地关键帧图片）" : "短剧高光片段分析（结构化文本元数据）",
     fields: [
       { name: "素材总时长", included: true, note: "数字（秒）" },
       { name: "本地场景切分结果", included: sceneCount > 0, note: sceneCount > 0 ? `${sceneCount} 个场景的时间码` : "暂无场景证据" },
-      { name: "本地 ASR 对白", included: transcriptCount > 0, note: transcriptCount > 0 ? `${transcriptCount} 段带时间码文本` : "尚未运行本地转写" },\n      { name: "本地关键帧图片", included: options.includeVisualEvidence === true && (options.visualFrameCount ?? 0) > 0, note: options.includeVisualEvidence ? `${options.visualFrameCount ?? 0} 张关键帧；仅上传压缩图片，不上传原视频` : "未授权发送图片" },
+      { name: "本地 ASR 对白", included: transcriptCount > 0, note: transcriptCount > 0 ? `${transcriptCount} 段带时间码文本` : "尚未运行本地转写" },
+      { name: "本地关键帧图片", included: visualEnabled && (options.visualFrameCount ?? 0) > 0, note: visualEnabled ? `${options.visualFrameCount ?? 0} 张关键帧；仅上传压缩图片，不上传原视频` : "未授权发送图片" },
       { name: "用户提示词", included: !!userHint, note: userHint ? `${userHint.length} 字` : "未填写" },
       { name: "原始视频/音频", included: false, note: "始终不上传" },
       { name: "文件路径", included: false, note: "不上传" },
@@ -467,10 +472,12 @@ export function buildRequestPreview(provider: ProviderConfig, userHint: string, 
     ],
     estimatedInputTokens: tokens.inputTokens,
     estimatedOutputTokens: tokens.outputTokens,
-    estimatedCostUsdMin: cost?.minUsd ?? null,
-    estimatedCostUsdMax: cost?.maxUsd ?? null,
-    costNote: cost
-      ? `按已配置单价粗估${cost.missingPrices.length > 0 ? `（${cost.missingPrices.join("、")}，金额偏低）` : ""}，误差约 ±30%`
-      : "未设置输入/输出单价，仅估算 token，不显示金额",
+    estimatedCostUsdMin: visualEnabled ? null : cost?.minUsd ?? null,
+    estimatedCostUsdMax: visualEnabled ? null : cost?.maxUsd ?? null,
+    costNote: visualEnabled
+      ? "图片输入计费取决于模型的视觉 Token 规则；预览不估算图片成本，以 Provider 返回的实际用量为准。"
+      : cost
+        ? `按已配置单价粗估${cost.missingPrices.length > 0 ? `（${cost.missingPrices.join("、")}，金额偏低）` : ""}，误差约 ±30%`
+        : "未设置输入/输出单价，仅估算 token，不显示金额",
   };
 }
