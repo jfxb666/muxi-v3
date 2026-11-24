@@ -37,6 +37,18 @@ describe("batch capacity constraints", () => {
     ).get() as { c: number };
     expect(approved.c).toBe(1);
   });
+
+  it("adds configurable batch duration tolerance with a safe default", () => {
+    const columns = db.prepare("PRAGMA table_info(batches)").all() as Array<{ name: string; dflt_value: string | null }>;
+    const tolerance = columns.find((column) => column.name === "duration_tolerance_sec");
+    expect(tolerance).toBeDefined();
+    expect(tolerance?.dflt_value).toBe("30");
+    db.prepare("INSERT INTO projects (id, name, root_path) VALUES ('p2', 'tolerance', 'C:\\tmp')").run();
+    db.prepare("INSERT INTO batches (id, project_id, target_count) VALUES ('b2', 'p2', 10)").run();
+    const row = db.prepare("SELECT duration_tolerance_sec FROM batches WHERE id = 'b2'").get() as { duration_tolerance_sec: number };
+    expect(row.duration_tolerance_sec).toBe(30);
+  });
+
 });
 
 describe("provider endpoint security", () => {
