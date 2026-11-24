@@ -263,7 +263,7 @@ export function AppShell() {
   const pageHelpArticle = pageHelpArticleId ? getArticleById(pageHelpArticleId) : null;
 
   return (
-    <div className="mui-app">
+    <div className="mui-app" data-workflow-mode={workflowMode}>
       <a
         className="mui-skip-link"
         href="#mui-main-content"
