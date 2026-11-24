@@ -229,7 +229,7 @@ export function generateStoryBatchPlan(
         }
       }
     }
-    const validationResults = variantIds.map((variantId) => validateVariant(variantId));
+    const validationResults = variantIds.map((variantId) => validateVariant(variantId, db));
     if (validationResults.some((result) => !result.ok)) throw new Error("故事策划未通过成片时长或素材边界校验，已回滚整组方案");
     db.prepare("UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?")
       .run(accepted.length, accepted.length, `基于已确认剧情线生成 ${accepted.length}/${batch.target_count} 条方案；开头/结尾各自最多复用 ${hookLimit} 次`, batchId);
