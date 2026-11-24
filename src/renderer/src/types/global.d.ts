@@ -74,8 +74,8 @@ declare global {
         getRole: (input: { role: string }) => Promise<unknown>;
       };
       ai: {
-        analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number }) => Promise<unknown>;
-        requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number }) => Promise<unknown>;
+        analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number; includeVisualEvidence?: boolean }) => Promise<unknown>;
+        requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number; includeVisualEvidence?: boolean }) => Promise<unknown>;
         agentChat: (input: {
           projectId: string;
           message: string;
