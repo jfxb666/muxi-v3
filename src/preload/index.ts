@@ -142,6 +142,7 @@ const api = {
     list: (input: { projectId: string }) => invoke("muxi:batches:list", input),
     estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => invoke("muxi:batches:estimate", input),
     generatePlan: (input: { batchId: string }) => invoke("muxi:batches:generatePlan", input),
+    generateStoryPlan: (input: { batchId: string }) => invoke("muxi:batches:generateStoryPlan", input),
     variants: (input: { batchId: string }) => invoke("muxi:batches:variants", input),
     segments: (input: { variantId: string }) => invoke("muxi:batches:segments", input),
     validate: (input: { variantId: string }) => invoke("muxi:batches:validate", input),
