@@ -913,6 +913,30 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:storyKnowledge:linkCandidate", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        candidateId: z.string().uuid(),
+        eventId: z.string().uuid(),
+        threadId: z.string().uuid().optional(),
+        role: z.enum(["hook", "body", "ending", "supporting"]),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        rationale: z.string().max(2000).optional(),
+      }), raw);
+      return ok(storyKnowledgeService.linkCandidateToStoryEvent(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:candidateLinks", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(projectIdSchema, raw);
+      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.listCandidateStoryLinks(projectId));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:batches:create", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
