@@ -28,7 +28,8 @@ interface Batch {
 }
 
 interface Variant {
-  id: string; strategy_type: string; title: string; hook: string; status: string;
+  id: string; plan_run_id: string | null; planner_type: string | null; plan_run_created_at: string | null;
+  strategy_type: string; title: string; hook: string; status: string;
   plan_status: string; segment_count: number; total_duration_ms: number;
 }
 
@@ -222,6 +223,19 @@ export function BatchesPage() {
     }
     else setNotice("渲染任务已排队，可到「组合编排」查看进度与交付审核。");
   };
+
+  const variantGroups = variants.reduce<Array<{ key: string; label: string; items: Variant[] }>>((groups, variant) => {
+    const key = variant.plan_run_id || "legacy";
+    let group = groups.find((item) => item.key === key);
+    if (!group) {
+      const plannerLabel = variant.planner_type === "story-aware" ? "剧情线策划" : variant.planner_type === "standard" ? "常规策划" : "历史方案";
+      const timeLabel = variant.plan_run_created_at ? ` · ${variant.plan_run_created_at}` : "";
+      group = { key, label: `${plannerLabel}${timeLabel}`, items: [] };
+      groups.push(group);
+    }
+    group.items.push(variant);
+    return groups;
+  }, []);
 
   return (
     <div className="mui-page mui-page-tight mui-batches-page">
@@ -534,23 +548,31 @@ export function BatchesPage() {
                   </div>
                   {variants.length === 0 ? (
                     <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>暂无方案，请先生成。</div>
-                  ) : variants.map((v) => (
-                    <div key={v.id} className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
-                      <div>
-                        <div className="text-xs font-medium">
-                          {v.title} · {v.strategy_type} · {v.segment_count} 段 · {(v.total_duration_ms / 1000).toFixed(1)}s
-                          <span className="ml-2" style={{ color: v.plan_status === "valid" ? "var(--color-mint)" : "var(--color-error)" }}>{v.plan_status}</span>
-                        </div>
-                        <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>{v.hook}</div>
+                  ) : variantGroups.map((group) => (
+                    <div key={group.key} className="space-y-2">
+                      <div className="flex items-center gap-2 pt-2 text-[11px] font-semibold" style={{ color: "var(--color-text-muted)" }}>
+                        <span>{group.label}</span>
+                        <span className="font-normal">· {group.items.length} 条成片</span>
                       </div>
-                      <button className="text-xs px-2 py-1 rounded disabled:opacity-40"
-                        data-testid={`variant-render-${v.id}`}
-                        title={b.budget && !b.budget.allowed ? b.budget.reason : undefined}
-                        style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
-                        onClick={() => handleStartRender(v.id)}
-                        disabled={v.plan_status !== "valid" || b.budget?.allowed === false}>
-                        渲染
-                      </button>
+                      {group.items.map((v) => (
+                        <div key={v.id} className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
+                          <div>
+                            <div className="text-xs font-medium">
+                              {v.title} · {v.strategy_type} · {v.segment_count} 段 · {(v.total_duration_ms / 1000).toFixed(1)}s
+                              <span className="ml-2" style={{ color: v.plan_status === "valid" ? "var(--color-mint)" : "var(--color-error)" }}>{v.plan_status}</span>
+                            </div>
+                            <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>{v.hook}</div>
+                          </div>
+                          <button className="text-xs px-2 py-1 rounded disabled:opacity-40"
+                            data-testid={`variant-render-${v.id}`}
+                            title={b.budget && !b.budget.allowed ? b.budget.reason : undefined}
+                            style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                            onClick={() => handleStartRender(v.id)}
+                            disabled={v.plan_status !== "valid" || b.budget?.allowed === false}>
+                            渲染
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>
