@@ -27,6 +27,30 @@ export interface ChatMessage {
   tool_calls?: ChatToolCall[];
 }
 
+export interface ChatImageAttachment {
+  dataUrl: string;
+  label: string;
+  detail?: "low" | "high" | "auto";
+}
+
+/** Converts optional local keyframes to the OpenAI-compatible image_url message format. */
+export function buildProviderMessages(messages: ChatMessage[], images: ChatImageAttachment[] = []): Array<Record<string, unknown>> {
+  const lastUserIndex = messages.map((message) => message.role).lastIndexOf("user");
+  return messages.map((message, index) => {
+    if (images.length === 0 || index !== lastUserIndex) return { ...message };
+    return {
+      ...message,
+      content: [
+        { type: "text", text: message.content },
+        ...images.flatMap((image) => [
+          { type: "text", text: image.label },
+          { type: "image_url", image_url: { url: image.dataUrl, detail: image.detail ?? "low" } },
+        ]),
+      ],
+    };
+  });
+}
+
 export interface ChatResult {
   ok: boolean;
   content: string;
@@ -511,6 +535,7 @@ export async function chatCompletion(
     temperature?: number;
     maxTokens?: number;
     jsonMode?: boolean;
+    images?: ChatImageAttachment[];
     tools?: Array<{
       type: "function";
       function: { name: string; description: string; parameters: Record<string, unknown> };
@@ -527,7 +552,7 @@ export async function chatCompletion(
   const requestUrl = new URL(urlCheck.url.origin + endpoint);
   const body: Record<string, unknown> = {
     model: provider.defaultModel,
-    messages,
+    messages: buildProviderMessages(messages, options.images),
     temperature: options.temperature ?? 0.7,
   };
   if (options.maxTokens) body.max_tokens = options.maxTokens;
