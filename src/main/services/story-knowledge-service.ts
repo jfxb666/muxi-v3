@@ -276,6 +276,7 @@ export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDa
     .filter((id): id is string => !!id);
   const rangeEvidence = (startMs: number, endMs: number, ids: number[] = []) => [...new Set([
     ...sceneEvidence(ids),
+    ...input.scenes.filter((scene) => Math.min(endMs, scene.endMs) - Math.max(startMs, scene.startMs) > 0).map((scene) => scene.id),
     ...input.transcripts.filter((row) => Math.min(endMs, row.endMs) - Math.max(startMs, row.startMs) >= 200).map((row) => row.id),
   ])];
 
