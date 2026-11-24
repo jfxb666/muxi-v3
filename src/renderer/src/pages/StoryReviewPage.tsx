@@ -79,6 +79,10 @@ export function StoryReviewPage() {
     text(item.id), text(item.canonical_name, text(item.name)),
   ])), [graph]);
 
+  const eventNames = useMemo(() => new Map((graph?.events || []).map((item) => [
+    text(item.id), text(item.title),
+  ])), [graph]);
+
   const threadEvents = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const item of graph?.threadEvents || []) {
@@ -196,7 +200,7 @@ export function StoryReviewPage() {
         <div className="divide-y" style={{ borderColor: "var(--color-border)" }}>
           {graph.eventLinks.length === 0 ? <div className="p-4 text-sm" style={{ color: "var(--color-text-muted)" }}>暂无事件关联。</div> : graph.eventLinks.map((item) => (
             <div key={text(item.id)} className="p-3 flex items-start justify-between gap-3 flex-wrap">
-              <div><div className="font-medium">{text(item.link_type)} · {text(item.from_event_id)} → {text(item.to_event_id)}</div><div className="text-xs mt-1">{text(item.description)}</div></div>
+              <div><div className="font-medium">{text(item.link_type)} · {eventNames.get(text(item.from_event_id)) || "未知事件"} → {eventNames.get(text(item.to_event_id)) || "未知事件"}</div><div className="text-xs mt-1">{text(item.description)}</div></div>
               <div className="flex items-center gap-2 flex-wrap">{renderEvidence("event_link", item)}{renderReviewActions("event_link", item)}</div>
             </div>
           ))}
@@ -209,7 +213,7 @@ export function StoryReviewPage() {
           {graph.threads.length === 0 ? <div className="p-4 text-sm" style={{ color: "var(--color-text-muted)" }}>暂无剧情线。</div> : graph.threads.map((item) => {
             const ids = threadEvents.get(text(item.id)) || [];
             return <div key={text(item.id)} className="p-3 flex items-start justify-between gap-3 flex-wrap">
-              <div><div className="font-medium">{text(item.title)}</div><div className="text-xs mt-1">{text(item.thread_type)} · {ids.length} 个事件</div><p className="text-xs mt-1">{text(item.description)}</p></div>
+              <div><div className="font-medium">{text(item.title)}</div><div className="text-xs mt-1">{text(item.thread_type)} · {ids.map((id) => eventNames.get(id) || "未知事件").join(" → ") || "暂无事件"}</div><p className="text-xs mt-1">{text(item.description)}</p></div>
               <div className="flex items-center gap-2 flex-wrap">{renderEvidence("thread", item)}{renderReviewActions("thread", item)}</div>
             </div>;
           })}
