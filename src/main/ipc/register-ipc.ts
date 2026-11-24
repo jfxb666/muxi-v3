@@ -9,6 +9,7 @@ import * as taskService from "../services/task-service";
 import * as providerService from "../services/provider-service";
 import * as candidateService from "../services/candidate-service";
 import * as batchService from "../services/batch-service";
+import { generateStoryBatchPlan } from "../services/story-batch-planner";
 import * as evidenceService from "../services/evidence-service";
 import * as transcriptionService from "../services/transcription-service";
 import * as storyKnowledgeService from "../services/story-knowledge-service";
@@ -987,6 +988,13 @@ function registerIpcHandlersGuarded(): void {
     try {
       const input = validate(z.object({ projectId: z.string().uuid(), durationMinSec: z.number().int(), durationMaxSec: z.number().int() }), raw);
       return ok(batchService.estimateCapacity(input.projectId, input.durationMinSec, input.durationMaxSec));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:generateStoryPlan", (_event, raw: unknown) => {
+    try {
+      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      return ok(generateStoryBatchPlan(batchId));
     } catch (err) { return fail(err); }
   });
 
