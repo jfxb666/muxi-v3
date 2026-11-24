@@ -1,0 +1,69 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { runMigrations } from "../src/main/database/migrations";
+import { generateStoryBatchPlan } from "../src/main/services/story-batch-planner";
+
+let db: InstanceType<typeof DatabaseSync>;
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  runMigrations(db);
+  db.prepare("INSERT INTO projects (id, name, root_path) VALUES ('p1', '故事规划', 'C:\\tmp')").run();
+  db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms) VALUES ('a1', 'p1', 'C:\\tmp\\ep01.mp4', 60000)").run();
+  db.prepare("INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, dedupe_threshold) VALUES ('b1', 'p1', '测试批次', 2, 2, 2, 20, 60, 30, 0.82)").run();
+});
+afterEach(() => db.close());
+
+function seedStoryLinks() {
+  db.prepare("INSERT INTO story_threads (id, project_id, thread_type, title, review_status) VALUES ('t1', 'p1', 'conflict', '信任危机', 'human_confirmed')").run();
+  const events = [
+    ["e1", 0, 0, 10000, 1, "冲突爆发"],
+    ["e2", 1, 10000, 20000, 2, "对质过程"],
+    ["e3", 2, 20000, 30000, 3, "真相揭露"],
+  ] as const;
+  for (const [id, order, start, end, eventOrder, title] of events) {
+    db.prepare("INSERT INTO story_events (id, project_id, source_asset_id, episode_order, source_start_ms, source_end_ms, event_order, title, review_status) VALUES (?, 'p1', 'a1', 1, ?, ?, ?, ?, 'human_confirmed')")
+      .run(id, start, end, eventOrder, title);
+    db.prepare("INSERT INTO story_thread_events (thread_id, event_id, order_index, event_role) VALUES ('t1', ?, ?, 'develops')").run(id, order);
+  }
+  const candidates = [
+    ["h1", 1000, 4000, "e1", "hook"],
+    ["h2", 5000, 8000, "e1", "hook"],
+    ["b1c", 11000, 14000, "e2", "body"],
+    ["b2c", 15000, 18000, "e2", "body"],
+    ["x1", 21000, 24000, "e3", "ending"],
+    ["x2", 25000, 28000, "e3", "ending"],
+  ] as const;
+  for (const [id, start, end, eventId, role] of candidates) {
+    db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason, evidence_status, review_status) VALUES (?, 'a1', 'p1', ?, ?, ?, 'verified', 'approved')")
+      .run(id, start, end, role);
+    db.prepare("INSERT INTO candidate_story_links (id, project_id, candidate_id, event_id, thread_id, link_role, confidence, review_status) VALUES (?, 'p1', ?, ?, 't1', ?, 'high', 'human_confirmed')")
+      .run("l-" + id, id, eventId, role);
+  }
+}
+
+describe("story-aware batch planner", () => {
+  it("creates a whole group with hook, chronological body, and suspense ending", () => {
+    seedStoryLinks();
+    const result = generateStoryBatchPlan("b1", {}, db);
+    expect(result.ok).toBe(true);
+    expect(result.variantCount).toBe(2);
+    const variants = db.prepare("SELECT id FROM variants WHERE batch_id = 'b1' ORDER BY rowid").all() as Array<{ id: string }>;
+    expect(variants).toHaveLength(2);
+    for (const variant of variants) {
+      const segments = db.prepare("SELECT role, candidate_id, order_index FROM variant_segments WHERE variant_id = ? ORDER BY order_index").all(variant.id) as Array<{ role: string; candidate_id: string; order_index: number }>;
+      expect(segments.map((segment) => segment.role)).toEqual(["hook", "body", "ending"]);
+      expect(segments.map((segment) => segment.order_index)).toEqual([0, 1, 2]);
+    }
+    expect(Object.values(result.hookReuse ?? {}).every((count) => count <= 3)).toBe(true);
+    expect(Object.values(result.endingReuse ?? {}).every((count) => count <= 3)).toBe(true);
+  });
+
+  it("does not fabricate plans when confirmed hook/body/ending coverage is missing", () => {
+    const result = generateStoryBatchPlan("b1", {}, db);
+    expect(result.ok).toBe(false);
+    expect(result.variantCount).toBe(0);
+    expect(result.errorSummary).toMatch(/没有同时通过人工确认/);
+    const count = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = 'b1'").get() as { count: number };
+    expect(count.count).toBe(0);
+  });
+});
