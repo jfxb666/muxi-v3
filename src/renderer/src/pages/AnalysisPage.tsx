@@ -284,6 +284,7 @@ export function AnalysisPage() {
       userHint: userHint || undefined,
       assetId,
       targetCount,
+      includeVisualEvidence: options.visual,
     })) as IpcResult;
     if (result.ok) {
       setPreview(result.data as PreviewData);
@@ -352,6 +353,7 @@ export function AnalysisPage() {
       assetId,
       userHint: userHint || undefined,
       targetCount,
+      includeVisualEvidence: options.visual,
     })) as IpcResult;
     const data = result.data as {
       ok: boolean; errorSummary?: string; warning?: string; candidatesCreated?: number; rejectedCount?: number;
@@ -407,7 +409,9 @@ export function AnalysisPage() {
       setError("请至少选择一个素材");
       return;
     }
-    if (options.visual && ids.length > 1) {\n      setError("视觉关键帧分析当前按单个素材逐一确认发送范围；请一次选择一个素材，完成预览和确认后再分析。");\n      return;\n    }\n    if (options.analyze && !consent) {
+    if (options.visual && ids.length > 1) {\n      setError("视觉关键帧分析当前按单个素材逐一确认发送范围；请一次选择一个素材，完成预览和确认后再分析。");
+      return;
+    }\n    if (options.analyze && !consent) {
       setError("已勾选云端剧情分析。请先点击「请求预览」并确认发送范围，或取消该选项只跑本地预处理。");
       return;
     }
