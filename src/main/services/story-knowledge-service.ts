@@ -251,6 +251,170 @@ export function createStoryThread(input: {
   }
 }
 
+
+export interface PersistStoryGraphInput {
+  projectId: string;
+  sourceAssetId: string;
+  entities: Array<{ key: string; entityType: "person" | "place" | "organization" | "object" | "unknown"; name: string; aliases?: string[]; description?: string; confidence: Confidence; sceneIds?: number[] }>;
+  relations: Array<{ subjectKey: string; objectKey: string; relationType: string; description?: string; confidence: Confidence; sceneIds?: number[] }>;
+  events: Array<{ key: string; title: string; eventType?: string; description?: string; startMs: number; endMs: number; participantKeys?: Array<{ entityKey: string; role?: string }>; confidence: Confidence; sceneIds?: number[] }>;
+  eventLinks: Array<{ fromKey: string; toKey: string; linkType: "causes" | "precedes" | "enables" | "reveals" | "contradicts" | "related"; description?: string; confidence: Confidence; sceneIds?: number[] }>;
+  threads: Array<{ threadType: "conflict" | "emotion" | "suspense"; title: string; description?: string; eventKeys?: Array<{ eventKey: string; role?: string }>; confidence: Confidence; sceneIds?: number[] }>;
+  scenes: Array<{ index: number; id: string; startMs: number; endMs: number }>;
+  transcripts: Array<{ id: string; startMs: number; endMs: number }>;
+}
+
+export function persistModelStoryGraph(input: PersistStoryGraphInput, db = getDatabase()) {
+  const asset = assertProjectAsset(db, input.projectId, input.sourceAssetId);
+  const assets = db.prepare("SELECT id, source_path FROM assets WHERE project_id = ? ORDER BY source_path").all(input.projectId) as Array<{ id: string; source_path: string }>;
+  const orderedAssets = [...assets].sort((a, b) =>
+    a.source_path.localeCompare(b.source_path, "zh-CN", { numeric: true, sensitivity: "base" })
+  );
+  const episodeOrder = Math.max(0, orderedAssets.findIndex((item) => item.id === input.sourceAssetId));
+  const sceneEvidence = (ids: number[] = []) => [...new Set(ids)]
+    .map((sceneId) => input.scenes.find((scene) => scene.index === sceneId)?.id)
+    .filter((id): id is string => !!id);
+  const rangeEvidence = (startMs: number, endMs: number, ids: number[] = []) => [...new Set([
+    ...sceneEvidence(ids),
+    ...input.transcripts.filter((row) => Math.min(endMs, row.endMs) - Math.max(startMs, row.startMs) >= 200).map((row) => row.id),
+  ])];
+
+  const entityIds = new Map<string, string>();
+  const eventIds = new Map<string, string>();
+  let entitiesCreated = 0;
+  let eventsCreated = 0;
+  let relationsCreated = 0;
+  let eventLinksCreated = 0;
+  let threadsCreated = 0;
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const entity of input.entities) {
+      const name = entity.name.trim();
+      if (!name) continue;
+      const existing = db.prepare(
+        "SELECT id FROM story_entities WHERE project_id = ? AND entity_type = ? AND canonical_name = ? ORDER BY created_at LIMIT 1"
+      ).get(input.projectId, entity.entityType, name) as { id: string } | undefined;
+      const id = existing?.id ?? randomUUID();
+      if (!existing) {
+        db.prepare(`INSERT INTO story_entities
+          (id, project_id, entity_type, name, canonical_name, aliases_json, description, confidence, review_status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'needs_review')`).run(
+          id, input.projectId, entity.entityType, name, name, JSON.stringify(entity.aliases ?? []),
+          entity.description?.trim() ?? "", confidence(entity.confidence)
+        );
+        entitiesCreated++;
+      }
+      entityIds.set(entity.key, id);
+      attachEvidence(db, input.projectId, "entity", id, sceneEvidence(entity.sceneIds), "identifies", confidence(entity.confidence));
+    }
+
+    const existingEventOrder = db.prepare(
+      "SELECT COALESCE(MAX(event_order), -1) AS value FROM story_events WHERE source_asset_id = ?"
+    ).get(input.sourceAssetId) as { value: number };
+    const orderedEvents = [...input.events].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+    for (const [index, event] of orderedEvents.entries()) {
+      if (!event.title.trim() || event.startMs < 0 || event.endMs <= event.startMs ||
+          (asset.duration_ms !== null && event.endMs > asset.duration_ms)) continue;
+      const existing = db.prepare(
+        "SELECT id FROM story_events WHERE project_id = ? AND source_asset_id = ? AND source_start_ms = ? AND source_end_ms = ? AND title = ? ORDER BY created_at LIMIT 1"
+      ).get(input.projectId, input.sourceAssetId, event.startMs, event.endMs, event.title.trim()) as { id: string } | undefined;
+      const id = existing?.id ?? randomUUID();
+      if (!existing) {
+        db.prepare(`INSERT INTO story_events
+          (id, project_id, source_asset_id, episode_order, source_start_ms, source_end_ms, event_order, event_type, title, description, confidence, review_status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'needs_review')`).run(
+          id, input.projectId, input.sourceAssetId, episodeOrder, event.startMs, event.endMs,
+          existingEventOrder.value + index + 1, event.eventType?.trim() || "plot", event.title.trim(),
+          event.description?.trim() ?? "", confidence(event.confidence)
+        );
+        eventsCreated++;
+      }
+      eventIds.set(event.key, id);
+      const participantInsert = db.prepare(
+        "INSERT OR IGNORE INTO story_event_participants (event_id, entity_id, participant_role) VALUES (?, ?, ?)"
+      );
+      for (const participant of event.participantKeys ?? []) {
+        const entityId = entityIds.get(participant.entityKey);
+        if (entityId) participantInsert.run(id, entityId, participant.role?.trim() || "participant");
+      }
+      attachEvidence(db, input.projectId, "event", id, rangeEvidence(event.startMs, event.endMs, event.sceneIds), "describes", confidence(event.confidence));
+    }
+
+    for (const relation of input.relations) {
+      const subjectId = entityIds.get(relation.subjectKey);
+      const objectId = entityIds.get(relation.objectKey);
+      if (!subjectId || !objectId || subjectId === objectId) continue;
+      const exists = db.prepare(
+        "SELECT id FROM story_relations WHERE project_id = ? AND subject_entity_id = ? AND object_entity_id = ? AND relation_type = ? LIMIT 1"
+      ).get(input.projectId, subjectId, objectId, relation.relationType.trim());
+      if (exists) continue;
+      const id = randomUUID();
+      db.prepare(`INSERT INTO story_relations
+        (id, project_id, subject_entity_id, object_entity_id, relation_type, description, confidence, review_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'needs_review')`).run(
+        id, input.projectId, subjectId, objectId, relation.relationType.trim(),
+        relation.description?.trim() ?? "", confidence(relation.confidence)
+      );
+      attachEvidence(db, input.projectId, "relation", id, sceneEvidence(relation.sceneIds), "supports", confidence(relation.confidence));
+      relationsCreated++;
+    }
+
+    for (const link of input.eventLinks) {
+      const fromId = eventIds.get(link.fromKey);
+      const toId = eventIds.get(link.toKey);
+      if (!fromId || !toId || fromId === toId) continue;
+      const from = db.prepare("SELECT episode_order, source_start_ms FROM story_events WHERE id = ?").get(fromId) as { episode_order: number; source_start_ms: number };
+      const to = db.prepare("SELECT episode_order, source_start_ms FROM story_events WHERE id = ?").get(toId) as { episode_order: number; source_start_ms: number };
+      if (["causes", "precedes", "enables"].includes(link.linkType) &&
+          (from.episode_order > to.episode_order || (from.episode_order === to.episode_order && from.source_start_ms >= to.source_start_ms))) continue;
+      const exists = db.prepare(
+        "SELECT id FROM story_event_links WHERE from_event_id = ? AND to_event_id = ? AND link_type = ?"
+      ).get(fromId, toId, link.linkType);
+      if (exists) continue;
+      const id = randomUUID();
+      db.prepare(`INSERT INTO story_event_links
+        (id, project_id, from_event_id, to_event_id, link_type, description, confidence, review_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'needs_review')`).run(
+        id, input.projectId, fromId, toId, link.linkType, link.description?.trim() ?? "", confidence(link.confidence)
+      );
+      attachEvidence(db, input.projectId, "event_link", id, sceneEvidence(link.sceneIds), "supports", confidence(link.confidence));
+      eventLinksCreated++;
+    }
+
+    for (const thread of input.threads) {
+      const members = (thread.eventKeys ?? [])
+        .map((member) => ({ eventId: eventIds.get(member.eventKey), role: member.role }))
+        .filter((member): member is { eventId: string; role?: string } => !!member.eventId)
+        .sort((a, b) => {
+          const left = db.prepare("SELECT episode_order, source_start_ms FROM story_events WHERE id = ?").get(a.eventId) as { episode_order: number; source_start_ms: number };
+          const right = db.prepare("SELECT episode_order, source_start_ms FROM story_events WHERE id = ?").get(b.eventId) as { episode_order: number; source_start_ms: number };
+          return left.episode_order - right.episode_order || left.source_start_ms - right.source_start_ms;
+        });
+      if (!thread.title.trim() || members.length === 0) continue;
+      const id = randomUUID();
+      db.prepare(`INSERT INTO story_threads
+        (id, project_id, thread_type, title, description, confidence, review_status)
+        VALUES (?, ?, ?, ?, ?, ?, 'needs_review')`).run(
+        id, input.projectId, thread.threadType, thread.title.trim(), thread.description?.trim() ?? "",
+        confidence(thread.confidence)
+      );
+      const insertMember = db.prepare(
+        "INSERT OR IGNORE INTO story_thread_events (thread_id, event_id, order_index, event_role) VALUES (?, ?, ?, ?)"
+      );
+      members.forEach((member, index) => insertMember.run(id, member.eventId, index, member.role?.trim() || "develops"));
+      attachEvidence(db, input.projectId, "thread", id, sceneEvidence(thread.sceneIds), "supports", confidence(thread.confidence));
+      threadsCreated++;
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+
+  return { entitiesCreated, eventsCreated, relationsCreated, eventLinksCreated, threadsCreated };
+}
+
 export function listStoryKnowledge(projectId: string, db = getDatabase()) {
   const entities = db.prepare("SELECT * FROM story_entities WHERE project_id = ? ORDER BY entity_type, canonical_name").all(projectId);
   const relations = db.prepare("SELECT * FROM story_relations WHERE project_id = ? ORDER BY created_at").all(projectId);
