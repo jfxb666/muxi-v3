@@ -13,7 +13,7 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 
-import { generateBatchPlan } from "../src/main/services/batch-service";
+import { generateBatchPlan, listVariants } from "../src/main/services/batch-service";
 
 const PROJECT_ID = "a1000000-1111-4111-8111-111111111111";
 const ASSET_ID = "a1000000-2222-4222-8222-222222222222";
@@ -93,6 +93,12 @@ describe("C-05 batch plan generation transaction", () => {
     expect(oldSegment).toEqual({ candidate_id: CANDIDATE_ID, start_ms: 1000, end_ms: 31000 });
     const newVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
     expect(newVariants.c).toBeGreaterThanOrEqual(2);
+    const listed = listVariants(BATCH_ID);
+    const generated = listed.filter((variant) => variant.id !== OLD_VARIANT_ID);
+    expect(generated).toHaveLength(1);
+    expect(generated[0].plan_run_id).toBeTruthy();
+    expect(generated[0].planner_type).toBe("standard");
+    expect(generated[0].plan_run_created_at).toBeTruthy();
     const segments = db.prepare(
       "SELECT COUNT(*) AS c FROM variant_segments vs JOIN variants v ON v.id = vs.variant_id WHERE v.batch_id = ?"
     ).get(BATCH_ID) as { c: number };
