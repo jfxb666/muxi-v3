@@ -136,6 +136,9 @@ const api = {
     linkCandidate: (input: { projectId: string; candidateId: string; eventId: string; threadId?: string; role: "hook" | "body" | "ending" | "supporting"; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; rationale?: string }) => invoke("muxi:storyKnowledge:linkCandidate", input),
     candidateLinks: (input: { projectId: string }) => invoke("muxi:storyKnowledge:candidateLinks", input),
   },
+  packaging: {
+    chooseAsset: (input: { kind: "template" | "outro" }) => invoke("muxi:packaging:chooseAsset", input),
+  },
   templates: {
     list: (input?: { projectId?: string }) => invoke("muxi:templates:list", input ?? {}),
     create: (input: { projectId?: string | null; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown> }) => invoke("muxi:templates:create", input),
