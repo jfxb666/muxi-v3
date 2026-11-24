@@ -184,6 +184,8 @@ export function generateStoryBatchPlan(
     };
   }
 
+  const createdHookUse = new Map<string, number>();
+  const createdEndingUse = new Map<string, number>();
   db.exec("BEGIN IMMEDIATE");
   try {
     // Re-check only-if-empty workflows under the write lock to close the race.
@@ -217,6 +219,8 @@ export function generateStoryBatchPlan(
       if (hookCount > hookLimit || endingCount > endingLimit) throw new Error("新一轮策划会使同一开头或结尾的累计复用超过限制；请补充不同候选片段");
       nextHookUse.set(plan.hook.candidate_id, hookCount);
       nextEndingUse.set(plan.ending.candidate_id, endingCount);
+      createdHookUse.set(plan.hook.candidate_id, (createdHookUse.get(plan.hook.candidate_id) ?? 0) + 1);
+      createdEndingUse.set(plan.ending.candidate_id, (createdEndingUse.get(plan.ending.candidate_id) ?? 0) + 1);
     }
     const planRunId = randomUUID();
     db.prepare("INSERT INTO variant_plan_runs (id, batch_id, planner_type) VALUES (?, ?, ?)").run(planRunId, batchId, "story-aware");
@@ -273,7 +277,7 @@ export function generateStoryBatchPlan(
     variantCount: plansToCreate.length,
     requestedCount: batch.target_count,
     warning: plansToCreate.length < batch.target_count ? `仅新增 ${plansToCreate.length}/${batch.target_count} 条；重复组合已排除，素材和已确认剧情线不足时不会随机补齐` : undefined,
-    hookReuse: Object.fromEntries(hookUse),
-    endingReuse: Object.fromEntries(endingUse),
+    hookReuse: Object.fromEntries(createdHookUse),
+    endingReuse: Object.fromEntries(createdEndingUse),
   };
 }
