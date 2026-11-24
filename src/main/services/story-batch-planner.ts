@@ -191,11 +191,38 @@ export function generateStoryBatchPlan(
     const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
     if (options.onlyIfEmpty && existing.count > 0) throw new Error(`该批次已有 ${existing.count} 条方案；仅空批次工作流已取消`);
     const titleOffset = existing.count;
+    const priorSegments = db.prepare(`SELECT vs.variant_id, vs.candidate_id, vs.role, vs.order_index
+      FROM variants v JOIN variant_segments vs ON vs.variant_id = v.id
+      WHERE v.batch_id = ? ORDER BY vs.variant_id, vs.order_index`).all(batchId) as Array<{ variant_id: string; candidate_id: string; role: string; order_index: number }>;
+    const priorByVariant = new Map<string, string[]>();
+    for (const row of priorSegments) {
+      const ids = priorByVariant.get(row.variant_id) ?? [];
+      ids.push(row.candidate_id);
+      priorByVariant.set(row.variant_id, ids);
+    }
+    const priorSignatures = new Set([...priorByVariant.values()].map((ids) => ids.join("|")));
+    const plansToCreate = accepted.filter((plan) => !priorSignatures.has([plan.hook.candidate_id, ...plan.body.map((item) => item.candidate_id), plan.ending.candidate_id].join("|")));
+    if (plansToCreate.length < batch.min_count) throw new Error(`排除与历史策划重复的组合后，只剩 ${plansToCreate.length} 条新方案，低于最低数量 ${batch.min_count}；请补充不同高光或调整剧情关联`);
+    const priorHookUse = new Map<string, number>();
+    const priorEndingUse = new Map<string, number>();
+    for (const row of priorSegments) {
+      if (row.role === "hook") priorHookUse.set(row.candidate_id, (priorHookUse.get(row.candidate_id) ?? 0) + 1);
+      if (row.role === "ending") priorEndingUse.set(row.candidate_id, (priorEndingUse.get(row.candidate_id) ?? 0) + 1);
+    }
+    const nextHookUse = new Map(priorHookUse);
+    const nextEndingUse = new Map(priorEndingUse);
+    for (const plan of plansToCreate) {
+      const hookCount = (nextHookUse.get(plan.hook.candidate_id) ?? 0) + 1;
+      const endingCount = (nextEndingUse.get(plan.ending.candidate_id) ?? 0) + 1;
+      if (hookCount > hookLimit || endingCount > endingLimit) throw new Error("新一轮策划会使同一开头或结尾的累计复用超过限制；请补充不同候选片段");
+      nextHookUse.set(plan.hook.candidate_id, hookCount);
+      nextEndingUse.set(plan.ending.candidate_id, endingCount);
+    }
     const planRunId = randomUUID();
     db.prepare("INSERT INTO variant_plan_runs (id, batch_id, planner_type) VALUES (?, ?, ?)").run(planRunId, batchId, "story-aware");
     const compositions: VariantComposition[] = [];
     const variantIds: string[] = [];
-    for (const [index, plan] of accepted.entries()) {
+    for (const [index, plan] of plansToCreate.entries()) {
       const variantId = randomUUID();
       variantIds.push(variantId);
       const segments = [
@@ -234,7 +261,7 @@ export function generateStoryBatchPlan(
     const validationResults = variantIds.map((variantId) => validateVariant(variantId, db));
     if (validationResults.some((result) => !result.ok)) throw new Error("故事策划未通过成片时长或素材边界校验，已回滚整组方案");
     db.prepare("UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(accepted.length, accepted.length, `基于已确认剧情线生成 ${accepted.length}/${batch.target_count} 条方案；开头/结尾各自最多复用 ${hookLimit} 次`, batchId);
+      .run(accepted.length, accepted.length, `基于已确认剧情线新增 ${plansToCreate.length}/${batch.target_count} 条方案；开头/结尾累计最多复用 ${hookLimit} 次`, batchId);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -243,9 +270,9 @@ export function generateStoryBatchPlan(
 
   return {
     ok: true,
-    variantCount: accepted.length,
+    variantCount: plansToCreate.length,
     requestedCount: batch.target_count,
-    warning: accepted.length < batch.target_count ? `仅生成 ${accepted.length}/${batch.target_count} 条；素材和已确认剧情线不足，未用随机内容补齐` : undefined,
+    warning: plansToCreate.length < batch.target_count ? `仅新增 ${plansToCreate.length}/${batch.target_count} 条；重复组合已排除，素材和已确认剧情线不足时不会随机补齐` : undefined,
     hookReuse: Object.fromEntries(hookUse),
     endingReuse: Object.fromEntries(endingUse),
   };
