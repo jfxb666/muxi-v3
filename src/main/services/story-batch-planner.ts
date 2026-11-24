@@ -272,8 +272,9 @@ export function generateStoryBatchPlan(
     }
     const validationResults = variantIds.map((variantId) => validateVariant(variantId, db));
     if (validationResults.some((result) => !result.ok)) throw new Error("故事策划未通过成片时长或素材边界校验，已回滚整组方案");
+    const totalVariantCount = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
     db.prepare("UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(plansToCreate.length, plansToCreate.length, `基于已确认剧情线新增 ${plansToCreate.length}/${batch.target_count} 条方案；开头/结尾累计最多复用 ${hookLimit} 次`, batchId);
+      .run(totalVariantCount.count, totalVariantCount.count, `基于已确认剧情线新增 ${plansToCreate.length}/${batch.target_count} 条方案；开头/结尾累计最多复用 ${hookLimit} 次`, batchId);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
