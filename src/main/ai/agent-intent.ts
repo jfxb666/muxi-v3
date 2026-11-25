@@ -1,4 +1,4 @@
-export type AgentAction = "scan_assets" | "prepare_local_evidence" | "none";
+export type AgentAction = "scan_assets" | "prepare_local_evidence" | "start_short_drama_workflow" | "none";
 
 /**
  * Deliberately conservative command parser.
@@ -14,9 +14,11 @@ export function classifyExplicitLocalAction(message: string): AgentAction {
     return "none";
   }
 
+  const workflowIntent = /(启动|创建|开始|执行|运行).{0,16}(短剧批量剪辑|批量剪辑工作流|短剧生产工作流)/.test(text);
   const scanIntent = /(扫描并整理|重新扫描|增量扫描|更新素材库|刷新素材库|扫描(项目|素材|目录|文件夹|视频|一下|一遍))/.test(text);
   const localEvidenceIntent = /(本地场景切分|场景切分|切分场景|本地转写|语音转写|转写对白|提取关键帧|生成场景证据|准备本地分析|本地分析素材)/.test(text);
 
+  if (workflowIntent) return "start_short_drama_workflow";
   if (scanIntent) return "scan_assets";
   if (localEvidenceIntent) return "prepare_local_evidence";
   return "none";
