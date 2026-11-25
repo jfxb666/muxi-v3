@@ -791,6 +791,20 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
     `,
   },
   {
+    version: 22,
+    name: "developer-agent-audit",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_developer_audit (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL CHECK (action IN ('workspace_selected', 'file_read', 'patch_staged', 'patch_applied', 'patch_apply_partial_failure', 'check_run')),
+        workspace_path TEXT NOT NULL,
+        details_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_developer_audit_workspace ON agent_developer_audit(workspace_path, created_at);
+    `,
+  },
+  {
     version: 21,
     name: "variant-planning-runs",
     sql: `
