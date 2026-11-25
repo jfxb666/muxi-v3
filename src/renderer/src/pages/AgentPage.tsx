@@ -11,7 +11,7 @@ import { formatWorkflowStageDuration } from "../lib/workflow-duration";
 type AgentRoute =
   | "projects" | "assets" | "analysis" | "candidates"
   | "composition" | "tasks" | "export" | "settings" | "none";
-type AgentAction = "scan_assets" | "prepare_local_evidence" | "none";
+type AgentAction = "scan_assets" | "prepare_local_evidence" | "start_short_drama_workflow" | "none";
 type AgentReply = {
   reply: string;
   nextRoute: AgentRoute;
@@ -19,6 +19,7 @@ type AgentReply = {
   actionReason: string;
   providerReady: boolean;
   run?: AgentRunSnapshot | null;
+  workflowRun?: { id: string; status: string } | null;
   runStartError?: string;
 };
 type IpcResult<T = unknown> = { ok: boolean; data?: T; error?: string };
@@ -651,7 +652,7 @@ export function AgentPage() {
                   </div>
                   {message.suggestion && (
                     <div className="mui-card-flat mui-agent-action-card p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2"><span className="mui-eyebrow">行动计划</span><Chip tone={message.suggestion.suggestedAction==="none"?"neutral":"warning"}>{message.suggestion.suggestedAction==="none"?"建议与导航":"等待你的确认"}</Chip></div>
+                      <div className="flex items-center justify-between gap-2"><span className="mui-eyebrow">行动计划</span><Chip tone={message.suggestion.suggestedAction==="none"?"neutral":"warning"}>{message.suggestion.workflowRun ? "工作流已启动" : message.suggestion.suggestedAction==="none"?"建议与导航":"等待你的确认"}</Chip></div>
                       {message.suggestion.suggestedAction === "scan_assets" && !message.suggestion.run && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
@@ -661,6 +662,12 @@ export function AgentPage() {
                           <Button size="sm" icon={ScanSearch} loading={scanBusy} disabled={agentRunActive || !localToolsReady} onClick={() => void startLocalScan()}>
                             确认启动扫描
                           </Button>
+                        </div>
+                      )}
+                      {message.suggestion.suggestedAction === "start_short_drama_workflow" && message.suggestion.workflowRun && (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>工作流已创建并提交调度；阶段执行、产物和人工审批状态均可在工作流页面查看。</span>
+                          <Button size="sm" icon={Workflow} onClick={() => navigate(`/project/${projectId}/workflow`)}>查看工作流</Button>
                         </div>
                       )}
                       {message.suggestion.suggestedAction === "prepare_local_evidence" && !message.suggestion.run && (
