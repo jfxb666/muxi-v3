@@ -277,7 +277,12 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
   requireWorkspace();
   const primary = getRoleStatus("agent_developer_primary");
   const code = getRoleStatus("agent_developer_code");
-  const activeRole = code?.ready ? "agent_developer_code" : "agent_developer_primary";
+  const codeTask = /(修改|修复|实现|编写|添加|重构|补充测试|写代码|改代码|fix|implement|refactor|write code|add tests)/i.test(input.message);
+  const activeRole = codeTask && code?.ready
+    ? "agent_developer_code"
+    : primary?.ready
+      ? "agent_developer_primary"
+      : "agent_developer_code";
   const status = getRoleStatus(activeRole);
   if (!status?.ready) throw new Error(primary?.reason || "请先配置开发工程师主模型或代码模型");
   const provider = getProviderForRole(activeRole);
