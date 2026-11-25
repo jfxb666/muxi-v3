@@ -192,7 +192,7 @@ export function AgentWorkbenchPage() {
                   </label>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" className="mui-btn mui-btn" disabled={!binding.providerId || busy === binding.providerId} onClick={() => void refreshModels(binding.providerId)}><RefreshCw size={14} />刷新模型</button>
+                  <button type="button" className="mui-btn" disabled={!binding.providerId || busy === binding.providerId} onClick={() => void refreshModels(binding.providerId)}><RefreshCw size={14} />刷新模型</button>
                   <button type="button" className="mui-btn mui-btn-primary" disabled={!binding.providerId || !binding.model || busy === role.key} onClick={() => void saveRole(role)}><Save size={14} />{busy === role.key ? "保存中…" : "保存绑定"}</button>
                 </div>
               </div>;
@@ -216,7 +216,7 @@ export function AgentWorkbenchPage() {
             <textarea className="mui-input w-full min-h-24" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="告诉生产助手你要完成什么…" disabled={!selectedProjectId || chatBusy} />
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId ? "项目内上下文 · 操作仍受主进程授权约束" : "请先选择目标项目"}</span>
-              <button type="button" className="mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
+              <button type="button" className="mui-btn mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
             </div>
             {activeRun && <div className="rounded-lg p-3 space-y-2" style={{ border: "1px solid var(--color-border)" }}>
               <div className="flex items-center justify-between gap-2"><strong className="text-sm">本地任务 · {activeRun.status}</strong>{["queued", "running"].includes(activeRun.status) && <button type="button" className="mui-btn" onClick={() => void cancelActiveRun()}>取消任务</button>}</div>
