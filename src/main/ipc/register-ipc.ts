@@ -417,6 +417,11 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:developerAgent:cancelCheck", () => {
+    try { return ok({ cancelled: developerAgent.cancelDeveloperCheck() }); }
+    catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:developerAgent:audit", () => {
     try { return ok(developerAgent.listDeveloperAudit(50)); } catch (err) { return fail(err); }
   });
