@@ -330,10 +330,53 @@ export function AgentWorkbenchPage() {
               {activeRun.error && <p className="text-sm text-red-400">{activeRun.error}</p>}
             </div>}
             {projects.length === 0 && <Link className="underline text-sm" to="/projects">创建或导入项目</Link>}
-          </div> : <div className="mui-card p-5 space-y-2">
-            <h3 className="font-semibold flex items-center gap-2"><Bot size={17} />开发执行宿主状态</h3>
-            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>当前版本仅完成开发角色独立模型绑定。安全沙箱、仓库工具、命令白名单、审批、Diff 审查、执行日志和测试闭环仍需实现后才能开放代码执行。</p>
-            <div className="text-xs flex items-center gap-2" style={{ color: "var(--color-warning, var(--color-text-dim))" }}><Settings2 size={14} />尚未开放执行，不会运行未经授权的系统命令。</div>
+          </div> : <div className="mui-card p-5 space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div><h3 className="font-semibold flex items-center gap-2"><Bot size={17} />本地开发工程师</h3><p className="text-xs mt-1" style={{ color: "var(--color-text-dim)" }}>模型读取受控源码并提出补丁；应用和验证均需单独确认</p></div>
+              <button type="button" className="mui-btn mui-btn-primary" disabled={developerBusy} onClick={() => void chooseDeveloperWorkspace()}><Code2 size={15} />{developerWorkspace?.configured ? "更换工作区" : "选择代码工作区"}</button>
+            </div>
+            {developerWorkspace?.configured ? <>
+              <div className="rounded-lg p-3 space-y-1" style={{ background: "var(--glass-bg-soft)" }}>
+                <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>当前工作区 · {developerFiles.length} 个可访问文件（最多 400 个）</div>
+                <div className="text-sm break-all">{developerWorkspace.path}</div>
+                <details className="text-xs"><summary className="cursor-pointer">查看可访问文件列表</summary><div className="mt-2 max-h-36 overflow-y-auto space-y-1 font-mono">{developerFiles.map((file) => <div key={file}>{file}</div>)}</div></details>
+              </div>
+              <div className="space-y-2 max-h-64 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
+                {developerChat.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>例如：先梳理项目架构和测试方式；定位某个 Bug 并提出最小修复；为模块补充单元测试。Agent 会先读取相关源码，补丁只暂存不直接写入。</p> : developerChat.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[95%] rounded-lg px-3 py-2 text-sm text-left whitespace-pre-wrap" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
+                {developerBusy && <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>Agent 正在分析工作区…</div>}
+              </div>
+              <div className="flex gap-2 items-end">
+                <textarea className="mui-input w-full min-h-20" value={developerInput} onChange={(event) => setDeveloperInput(event.target.value)} placeholder="描述要理解、修改或排查的代码任务…" disabled={developerBusy} />
+                <button type="button" className="mui-btn mui-btn-primary" disabled={!developerInput.trim() || developerBusy} onClick={() => void sendDeveloperMessage()}>发送</button>
+              </div>
+              {developerPatch && <div className="rounded-xl p-4 space-y-3" style={{ border: "1px solid var(--color-warning, var(--color-border))" }}>
+                <div className="flex items-center justify-between flex-wrap gap-2"><strong className="text-sm">待审查补丁 · {developerPatch.files.length} 个文件</strong><span className="text-xs">尚未写入磁盘</span></div>
+                {developerPatch.files.map((file) => <details key={file.path} className="rounded-lg p-2" style={{ background: "var(--glass-bg-soft)" }} open={developerPatch.files.length === 1}>
+                  <summary className="cursor-pointer text-sm font-medium">{file.path} · {file.reason}</summary>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 mt-2">
+                    <div><div className="text-xs mb-1">修改前</div><pre className="text-xs whitespace-pre-wrap overflow-auto max-h-64 p-2 rounded" style={{ background: "var(--color-panel)" }}>{file.previousContent ?? "（新文件）"}</pre></div>
+                    <div><div className="text-xs mb-1">修改后</div><pre className="text-xs whitespace-pre-wrap overflow-auto max-h-64 p-2 rounded" style={{ background: "var(--color-panel)" }}>{file.content}</pre></div>
+                  </div>
+                </details>)}
+                <div className="flex flex-wrap gap-2"><button type="button" className="mui-btn mui-btn-primary" disabled={developerBusy} onClick={() => void applyDeveloperPatch()}>审查后应用补丁</button><button type="button" className="mui-btn" disabled={developerBusy} onClick={() => setDeveloperPatch(null)}>丢弃补丁</button></div>
+              </div>}
+              <div className="space-y-2">
+                <div className="text-sm font-medium">受控验证命令（每次点击单独启动）</div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void runDeveloperCheck("typecheck")}>运行类型检查</button>
+                  <button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void runDeveloperCheck("test")}>运行单元测试</button>
+                  <button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void runDeveloperCheck("build")}>运行构建</button>
+                </div>
+                {developerCheck && <div className="rounded-lg p-3 space-y-2" style={{ background: "var(--glass-bg-soft)" }}>
+                  <div className="flex justify-between items-center"><strong className="text-sm">npm run {developerCheck.command}</strong><span className="text-xs">{developerCheck.ok ? "通过" : "失败"} · {Math.round(developerCheck.durationMs / 1000)} 秒</span></div>
+                  <pre className="text-xs whitespace-pre-wrap overflow-auto max-h-64">{developerCheck.stdout}</pre><pre className="text-xs whitespace-pre-wrap overflow-auto max-h-64">{developerCheck.stderr}</pre>
+                </div>}
+              </div>
+              <div className="space-y-2">
+                <div className="text-sm font-medium">最近操作审计</div>
+                <div className="max-h-32 overflow-y-auto space-y-1">{developerAudit.slice(0, 12).map((entry) => <div key={entry.id} className="text-xs flex justify-between gap-2"><span>{entry.action}</span><span style={{ color: "var(--color-text-dim)" }}>{new Date(entry.createdAt).toLocaleString()}</span></div>)}{developerAudit.length === 0 && <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>暂无记录</div>}</div>
+              </div>
+            </> : <div className="rounded-lg p-5 text-sm" style={{ background: "var(--glass-bg-soft)" }}>先选择你要交给 Agent 操作的本地代码文件夹。工作区路径保存在本机；切换工作区会清除尚未应用的待审查补丁。</div>}
           </div>}
         </section>
 
