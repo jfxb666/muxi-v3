@@ -8,7 +8,7 @@ type Provider = { id: string; display_name: string; enabled: number; hasKey: boo
 type Model = { provider_id: string; model_id: string; display_name: string | null; source: string };
 type Binding = { providerId: string; model: string };
 type ProjectOption = { id: string; name: string };
-type AgentRun = { id: string; status: string; progress: number; currentStep: string; events: Array<{ id: string; type: string; message: string; at: string }>; error?: string };
+type AgentRun = { id: string; projectId?: string; tool?: string; createdAt?: string; status: string; progress: number; currentStep: string; events: Array<{ id: string; type: string; message: string; at: string }>; error?: string };
 type ChatLine = { role: "user" | "assistant"; content: string };
 type DeveloperWorkspace = { path: string | null; configured: boolean; pendingPatchCount: number; files?: string[] };
 type DeveloperPatch = { id: string; createdAt: string; files: Array<{ path: string; reason: string; content: string; previousContent: string | null }> };
@@ -41,6 +41,7 @@ export function AgentWorkbenchPage() {
   const [chatLines, setChatLines] = useState<ChatLine[]>([]);
   const [chatBusy, setChatBusy] = useState(false);
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
+  const [productionHistory, setProductionHistory] = useState<AgentRun[]>([]);
   const [developerWorkspace, setDeveloperWorkspace] = useState<DeveloperWorkspace | null>(null);
   const [developerFiles, setDeveloperFiles] = useState<string[]>([]);
   const [developerInput, setDeveloperInput] = useState("");
@@ -88,6 +89,16 @@ export function AgentWorkbenchPage() {
   }
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (mode === "development") void refreshDeveloperWorkspace();
+    else void refreshProductionHistory();
+  }, [mode]);
+
+  async function refreshProductionHistory() {
+    const result = await window.muxi.ai.listAllRuns() as Result<AgentRun[]>;
+    if (result.ok) setProductionHistory(result.data);
+  }
+
   useEffect(() => {
     if (mode === "development") void refreshDeveloperWorkspace();
   }, [mode]);
@@ -212,6 +223,7 @@ export function AgentWorkbenchPage() {
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
         if (result.data.run) setActiveRun(result.data.run);
         if (result.data.runStartError) setNotice(result.data.runStartError);
+      void refreshProductionHistory();
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Agent 请求失败");
@@ -389,6 +401,14 @@ export function AgentWorkbenchPage() {
         </section>
 
         <aside className="space-y-4">
+          {mode === "production" && <div className="mui-card p-4 space-y-3">
+            <div className="flex justify-between items-center"><h3 className="font-semibold">跨项目任务历史</h3><button type="button" className="mui-btn" onClick={() => void refreshProductionHistory()}>刷新</button></div>
+            {productionHistory.length === 0 ? <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>尚无 Agent 生产任务记录</p> : productionHistory.slice(0, 12).map((run) => <div key={run.id} className="py-2 space-y-1" style={{ borderBottom: "1px solid var(--color-border)" }}>
+              <div className="flex justify-between gap-2 text-xs"><strong>{projects.find((project) => project.id === run.projectId)?.name || "项目"}</strong><span>{run.status}</span></div>
+              <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>{run.currentStep}</div>
+              <div className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>{run.createdAt ? new Date(run.createdAt).toLocaleString() : ""}</div>
+            </div>)}
+          </div>}
           <div className="mui-card p-4 space-y-3">
             <h3 className="font-semibold">模型配置概览</h3>
             <div className="text-sm flex justify-between"><span>已连接 Provider</span><strong>{providers.filter((provider) => provider.enabled && provider.hasKey).length}</strong></div>
