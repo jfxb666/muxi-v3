@@ -178,7 +178,7 @@ async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Arr
   };
 }
 
-export function getPendingDeveloperPatch(patchId: string): { id: string; files: Array<{ path: string; reason: string; content: string }>; createdAt: string } | null {
+export function getPendingDeveloperPatch(patchId: string): { id: string; files: Array<{ path: string; reason: string; content: string; previousContent: string | null }>; createdAt: string } | null {
   const patch = pendingPatches.get(patchId);
   return patch ? { id: patch.id, files: patch.files.map(({ path: filePath, reason, content, previousContent }) => ({ path: filePath, reason, content, previousContent })), createdAt: patch.createdAt } : null;
 }
