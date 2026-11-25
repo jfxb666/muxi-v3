@@ -394,6 +394,7 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
     let timedOut = false;
     let settled = false;
     let child: ReturnType<typeof spawn>;
+    let timeout: ReturnType<typeof setTimeout>;
     const finish = (exitCode: number | null): void => {
       if (settled) return;
       settled = true;
@@ -426,7 +427,7 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
     child.stderr?.on("data", (chunk: Buffer | string) => { stderr = (stderr + chunk.toString()).slice(-120_000); });
     child.on("error", (error) => { spawnError = error; });
     child.on("close", (code) => finish(code));
-    const timeout = setTimeout(() => {
+    timeout = setTimeout(() => {
       timedOut = true;
       terminateDeveloperProcessTree(active);
     }, 10 * 60 * 1000);
