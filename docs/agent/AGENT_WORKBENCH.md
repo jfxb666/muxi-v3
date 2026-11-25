@@ -1,32 +1,34 @@
 # MUXI Agent Workbench
 
-The global Agent Workbench is available at `/agent`. It is intentionally separate from the project-bound Agent page.
+The global Agent Workbench is available at `/agent`. It is a first-level app destination, separate from the project-bound Agent page. Provider creation, API-key management, pricing and connection tests reuse **Settings → AI Providers**; the workbench binds role-specific models.
 
 ## Production assistant
 
-- **All projects** is a read-only portfolio context. It sends at most 50 recently updated project summaries (project ID/name, root availability, rights confirmation, and aggregate counts) to the configured production primary model. It never sends local paths, media names, transcripts, thumbnails, or video bytes.
-- **A specific project** uses the existing project Agent context. The production primary model is preferred for chat; legacy `story_analysis` remains a compatibility fallback. Visual-evidence analysis prefers `agent_production_vision` when configured and uses the same role for preview and execution.
-- Deterministic explicit commands can start local incremental scan, local evidence preparation, or the short-drama batch workflow. A workflow launch requires an imperative request, a project with confirmed media rights, and no other queued/running/paused workflow in that project. Questions and how-to prompts do not launch jobs.
-- Production runs remain persisted in the existing `agent_runs` tables and are visible in the cross-project task history. Detailed media analysis, human review, render approval and export retain their existing product gates.
+- **Portfolio mode** is read-only. It sends up to 50 recently updated project summaries (project ID/name, root availability, rights confirmation and aggregate counts) to the configured production model. It does not send local paths, media names, transcripts, thumbnails or video bytes.
+- **Project mode** uses the existing project Agent context and APIs. It requires an explicit project selection before starting a production action. The production primary model handles planning; short summaries can use the production fast model. The legacy `story_analysis` role remains a compatibility fallback.
+- Visual-evidence analysis and its request preview prefer `agent_production_vision` when configured. Preview and execution resolve the same role. The separate AI recognition flow still requires a fresh cost preview and explicit consent before keyframes are sent.
+- Explicit commands can start local incremental scan, local evidence preparation, or the short-drama batch workflow. Workflow launch requires an imperative request, confirmed project media rights, and no other queued/running/paused workflow in that project. Questions and how-to prompts do not launch jobs.
+- Production runs are persisted in the existing `agent_runs` tables and appear in the workbench task history. Portfolio mode does not merge media contents, create a cross-project story graph, or execute writes across projects.
 
 ## Developer engineer
 
-1. Select a local folder in the Developer Engineer panel. The selected path is stored locally in the MUXI database and restored on next launch.
-2. The model can list ordinary source files, read bounded text files, and propose complete-file patches. It cannot access `.git`, `node_modules`, build outputs, hidden configuration, common credential filenames, symlinks, or paths outside the selected folder. Credential-like assignment lines are redacted before model context; a file containing such a line cannot be patched.
-3. Proposed patches are staged in memory. The UI displays before/after content and requires the user to click **Apply patch**. Application rechecks SHA-256 of every original file to prevent overwriting intervening edits, writes via temporary files, and attempts rollback if a multi-file application fails.
-4. The only exposed verification commands are `npm run typecheck`, `npm test`, and `npm run build`. Each starts only after a separate user click, runs in the selected folder, has a 10-minute timeout and a 2 MB process-output cap, and receives a reduced environment without arbitrary process environment secrets. These npm scripts are still project code: review the workspace and its package scripts before approving execution.
-5. Workspace selection, source reads, staged/applied patches and verification runs are recorded in the local `agent_developer_audit` table. API keys remain in the existing encrypted Provider secret store and are never returned to the renderer.
+1. Select a local folder in the Developer Engineer panel. The canonical folder path is stored locally in the MUXI database and restored on next launch.
+2. The model can list ordinary source files, read text files up to 128 KB, and propose complete-file patches (up to 12 files / 512 KB per patch). It cannot traverse outside the selected folder, follow symlinks outside it, read binary/media files, `.git`, `node_modules`, build outputs, common credential filenames, or hidden files other than `.github`. Credential-like lines are heuristically redacted before model context; files containing detected credentials cannot be patched.
+3. Proposed patches are staged in memory for at most 30 minutes (maximum 20 pending patches). The UI displays before/after content. Apply requires both a UI action and a native Electron confirmation dialog. Application rechecks SHA-256 of every original file, writes through temporary files, and attempts rollback if a multi-file application fails. Patches can be explicitly discarded.
+4. The model itself has no shell or arbitrary-command tool. The only verification commands exposed are `npm run typecheck`, `npm test`, and `npm run build`; each requires a separate UI action and native confirmation. The main process validates the exact script against a fixed command allowlist, disables implicit `pre`/`post` lifecycle scripts, limits execution to 10 minutes, truncates output to 120 KB per stream, reduces inherited environment variables, and supports process-tree cancellation.
+5. **Important execution boundary:** the selected test/build script is still project code and runs with the current Windows user account's filesystem/network permissions. This is a workspace-scoped, command-allowlisted runner, **not an OS-level sandbox**. Only run it in a code workspace you trust; inspect the script shown in the native confirmation before approving.
+6. Workspace selection, source reads, staged/applied/discarded patches and verification runs are recorded in the local `agent_developer_audit` table. Chat transcripts are not currently persisted as a unified conversation history. API keys remain in the existing encrypted Provider secret store and are never returned to the renderer.
 
 ## Model roles
 
 - Production: `agent_production_primary`, `agent_production_vision`, `agent_production_fast`.
 - Developer: `agent_developer_primary`, `agent_developer_code`, `agent_developer_fast`.
-- Architecture/explanation requests prefer the developer primary model; implementation/fix/test-writing requests prefer the developer code model. Both fall back to the other ready developer role.
+- Lightweight summaries route to the corresponding fast model when configured. Production planning uses the primary model; developer architecture/explanation uses primary and implementation/fix/test-writing requests prefer the code model.
 - Provider credentials reuse the existing Electron safeStorage-backed secret store. No new plaintext API-key storage was introduced.
 
-## Explicit non-goals and acceptance still required
+## Remaining acceptance
 
-- The developer Agent does not execute arbitrary shell commands, install dependencies, access remote GitHub APIs, or write files without approval.
-- Fast-model bindings are available for configuration but are not yet routed to dedicated task paths.
-- Portfolio mode summarizes project metadata; it does not merge media contents or create a cross-project shared story graph.
-- GitHub CI validates typecheck, unit tests and build. Windows Electron runtime, packaged app, actual Jianying handoff, and hands-on permission/rollback acceptance still require a Windows machine with the user's local workspace and Jianying installation.
+- Portfolio context is aggregate metadata for at most 50 projects; it is not a global media/story retrieval system or cross-project production scheduler.
+- Unified persisted conversation transcripts and Agent-specific token/cost reporting are not implemented; existing provider pricing remains available in Settings.
+- The developer runner is not an OS-level sandbox. A stronger isolation boundary would require an OS/container sandbox that is available and tested on the target Windows installation.
+- GitHub Actions validates typecheck, unit tests and build on Ubuntu and Windows. Packaged Electron runtime, actual Jianying handoff, and hands-on permission/rollback acceptance still require a Windows machine with the user's local workspace and Jianying installation.
