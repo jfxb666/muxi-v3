@@ -491,7 +491,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:providers:setRole", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ role: z.enum(["story_analysis", "variant_planning", "quality_review"]), providerId: z.string().uuid(), model: z.string().min(1).max(100) }), raw);
+      const input = validate(z.object({ role: z.enum(["story_analysis", "variant_planning", "quality_review", "agent_production_primary", "agent_production_vision", "agent_production_fast", "agent_developer_primary", "agent_developer_code", "agent_developer_fast"]), providerId: z.string().uuid(), model: z.string().min(1).max(100) }), raw);
       providerService.setProviderRole(input.role, input.providerId, input.model);
       return ok(null);
     } catch (err) { return fail(err); }
