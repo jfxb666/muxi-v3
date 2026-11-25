@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { runMigrations } from "../src/main/database/migrations";
 
-const state = vi.hoisted(() => ({ db: null as DatabaseSync | null, chatCompletion: vi.fn(), getRoleStatus: vi.fn(), getProviderForRole: vi.fn() }));
+const state = vi.hoisted(() => ({ db: null as DatabaseSync | null, chatCompletion: vi.fn(), getRoleStatus: vi.fn(), getProviderForRole: vi.fn(), execFile: vi.fn() }));
 vi.mock("../src/main/database/connection", () => ({
   getDatabase: () => {
     if (!state.db) throw new Error("test database not initialized");
@@ -13,6 +13,7 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 vi.mock("../src/main/ai/provider-adapter", () => ({ chatCompletion: state.chatCompletion }));
+vi.mock("node:child_process", () => ({ execFile: state.execFile }));
 vi.mock("../src/main/services/provider-service", () => ({
   getProviderForRole: state.getProviderForRole,
   getRoleStatus: state.getRoleStatus,
@@ -31,9 +32,12 @@ import {
 
 let root = "";
 let outside = "";
+let finishCheck: ((error: Error | null, stdout: string, stderr: string) => void) | null = null;
 
 beforeEach(async () => {
   state.chatCompletion.mockReset();
+  state.execFile.mockReset();
+  finishCheck = null;
   state.getRoleStatus.mockReset().mockReturnValue({ ready: true, reason: null });
   state.getProviderForRole.mockReset().mockReturnValue({ id: "provider", displayName: "test", baseUrl: "https://api.example.com/v1", defaultModel: "code", timeoutMs: 5000, maxRetries: 0 });
   state.db = new DatabaseSync(":memory:");
@@ -172,6 +176,35 @@ describe("developer agent workspace boundary", () => {
 
   it("does not report a cancellation when no validation command is running", () => {
     expect(cancelDeveloperCheck()).toBe(false);
+  });
+
+  it("runs only the selected npm script with lifecycle hooks disabled and bounded output", async () => {
+    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "echo test" } }));
+    state.execFile.mockImplementation((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
+      finishCheck = callback;
+      return { pid: undefined };
+    });
+    const pending = runDeveloperCheck("test");
+    await vi.waitFor(() => expect(state.execFile).toHaveBeenCalledTimes(1));
+    const args = state.execFile.mock.calls[0][1] as string[];
+    expect(args).toEqual(["--ignore-scripts", "run", "test"]);
+    finishCheck?.(null, "unit tests passed", "");
+    const result = await pending;
+    expect(result).toMatchObject({ ok: true, cancelled: false, exitCode: 0, stdout: "unit tests passed" });
+  });
+
+  it("cancels a running validation command and never reports it as successful", async () => {
+    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "long-running test" } }));
+    state.execFile.mockImplementation((_file: string, _args: string[], _options: { signal: AbortSignal }, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
+      finishCheck = callback;
+      return { pid: undefined };
+    });
+    const pending = runDeveloperCheck("test");
+    await vi.waitFor(() => expect(state.execFile).toHaveBeenCalledTimes(1));
+    expect(cancelDeveloperCheck()).toBe(true);
+    finishCheck?.(null, "", "");
+    const result = await pending;
+    expect(result).toMatchObject({ ok: false, cancelled: true, exitCode: 130 });
   });
 
   it("rejects symlink reads that escape the selected workspace", async () => {
