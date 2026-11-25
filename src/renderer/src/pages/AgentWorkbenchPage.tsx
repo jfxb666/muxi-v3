@@ -44,13 +44,19 @@ export function AgentWorkbenchPage() {
     setLoading(true);
     setNotice("");
     try {
-      const [providerResult, ...roleResults] = await Promise.all([
+      const [providerResult, projectResult, ...roleResults] = await Promise.all([
         window.muxi.providers.list() as Promise<Result<Provider[]>>,
+        window.muxi.projects.list() as Promise<Result<ProjectOption[]>>,
         ...[...PRODUCTION, ...DEVELOPMENT].map((role) => window.muxi.providers.getRole({ role: role.key }) as Promise<Result<{ providerId: string; model: string } | null>>),
       ]);
       if (!providerResult.ok) throw new Error(providerResult.error);
       const nextProviders = providerResult.data || [];
       setProviders(nextProviders);
+      if (projectResult.ok) {
+        const nextProjects = projectResult.data || [];
+        setProjects(nextProjects);
+        setSelectedProjectId((current) => current || nextProjects[0]?.id || "");
+      }
       const nextBindings: Partial<Record<RoleKey, Binding>> = {};
       [...PRODUCTION, ...DEVELOPMENT].forEach((role, index) => {
         const result = roleResults[index];
@@ -148,10 +154,10 @@ export function AgentWorkbenchPage() {
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-5">
         <section className="space-y-4 min-w-0">
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Agent 角色">
-            <button type="button" role="tab" aria-selected={mode === "production"} onClick={() => setMode("production")} className={`mui-button ${mode === "production" ? "mui-btn-primary" : "mui-btn"}`}>
+            <button type="button" role="tab" aria-selected={mode === "production"} onClick={() => setMode("production")} className={`mui-btn ${mode === "production" ? "mui-btn-primary" : "mui-btn"}`}>
               <Clapperboard size={16} /> 生产助手
             </button>
-            <button type="button" role="tab" aria-selected={mode === "development"} onClick={() => setMode("development")} className={`mui-button ${mode === "development" ? "mui-btn-primary" : "mui-btn"}`}>
+            <button type="button" role="tab" aria-selected={mode === "development"} onClick={() => setMode("development")} className={`mui-btn ${mode === "development" ? "mui-btn-primary" : "mui-btn"}`}>
               <Code2 size={16} /> 开发工程师
             </button>
           </div>
