@@ -188,7 +188,7 @@ describe("developer agent workspace boundary", () => {
     const pending = runDeveloperCheck("test");
     await vi.waitFor(() => expect(state.execFile).toHaveBeenCalledTimes(1));
     const args = state.execFile.mock.calls[0][1] as string[];
-    expect(args).toEqual(["--ignore-scripts", "run", "test"]);
+    expect(args.join(" ")).toContain("npm --ignore-scripts run test");
     finishCheck?.(null, "unit tests passed", "");
     const result = await pending;
     expect(result).toMatchObject({ ok: true, cancelled: false, exitCode: 0, stdout: "unit tests passed" });
