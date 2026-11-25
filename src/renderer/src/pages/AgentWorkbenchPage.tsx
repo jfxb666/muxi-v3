@@ -97,11 +97,11 @@ export function AgentWorkbenchPage() {
 
   return (
     <div className="mui-page">
-      <PageHeader title="Agent 工作台" description="独立于项目的智能体入口。生产与开发角色使用独立模型绑定和权限边界。" />
+      <PageHeader icon={Bot} title="Agent 工作台" subtitle="独立于项目的智能体入口。生产与开发角色使用独立模型绑定和权限边界。" />
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-5">
         <section className="space-y-4 min-w-0">
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Agent 角色">
-            <button type="button" role="tab" aria-selected={mode === "production"} onClick={() => setMode("production")} className={`mui-button ${mode === "production" ? "mui-button-primary" : "mui-button-secondary"}`}>
+            <button type="button" role="tab" aria-selected={mode === "production"} onClick={() => setMode("production")} className={`mui-button ${mode === "production" ? "mui-btn-primary" : "mui-btn"}`}>
               <Clapperboard size={16} /> 生产助手
             </button>
             <button type="button" role="tab" aria-selected={mode === "development"} onClick={() => setMode("development")} className={`mui-button ${mode === "development" ? "mui-button-primary" : "mui-button-secondary"}`}>
