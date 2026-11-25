@@ -39,6 +39,8 @@ describe("classifyExplicitLocalAction", () => {
   it("only launches a production workflow on an explicit imperative", () => {
     expect(classifyExplicitLocalAction("请启动短剧批量剪辑工作流")).toBe("start_short_drama_workflow");
     expect(classifyExplicitLocalAction("如何启动短剧批量剪辑工作流？")).toBe("none");
+    expect(classifyExplicitLocalAction("我想知道启动短剧批量剪辑工作流的步骤")).toBe("none");
+    expect(classifyExplicitLocalAction("短剧批量剪辑工作流需要什么准备？")).toBe("none");
     expect(classifyExplicitLocalAction("先不要启动短剧批量剪辑工作流")).toBe("none");
     expect(classifyExplicitLocalAction("短剧批量剪辑工作流需要哪些准备？")).toBe("none");
   });
