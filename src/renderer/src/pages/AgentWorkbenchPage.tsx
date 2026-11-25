@@ -311,7 +311,7 @@ export function AgentWorkbenchPage() {
                 <h2 className="text-lg font-semibold flex items-center gap-2">{mode === "production" ? <Clapperboard size={19} /> : <Code2 size={19} />}{mode === "production" ? "MUXI 智能生产助手" : "开发工程师"}</h2>
                 <p className="text-sm mt-1" style={{ color: "var(--color-text-dim)" }}>{mode === "production" ? "负责项目理解、素材分析、剧情策划和生产工作流调度。" : "独立配置代码任务模型。可读取已选工作区源码、生成待审查补丁，并通过固定验证命令执行类型检查、单元测试和构建。"}</p>
               </div>
-              <span className="text-xs rounded-full px-2 py-1" style={{ background: "var(--glass-bg-soft)", color: "var(--color-text-dim)" }}>{configuredCount}/3 已配置</span>
+              <div className="flex flex-col items-end gap-2"><span className="text-xs rounded-full px-2 py-1" style={{ background: "var(--glass-bg-soft)", color: "var(--color-text-dim)" }}>{configuredCount}/3 已配置</span><Link className="text-xs underline" to="/settings">管理 Provider 与 API Key</Link></div>
             </div>
             {loading ? <div className="py-8 text-sm" style={{ color: "var(--color-text-dim)" }}>正在读取模型配置…</div> : roles.map((role) => {
               const binding = bindings[role.key] || { providerId: "", model: "" };
@@ -346,7 +346,7 @@ export function AgentWorkbenchPage() {
 
           {mode === "production" ? <div className="mui-card p-5 space-y-3">
             <h3 className="font-semibold flex items-center gap-2"><Sparkles size={17} />生产助手</h3>
-            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>支持跨项目汇总规划与单项目任务执行。跨项目会话读取最近更新的最多 50 个项目安全统计；启动生产操作前必须切换到具体项目。</p>
+            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>支持跨项目汇总规划与单项目任务执行。跨项目会话会将最近更新的最多 50 个项目名称和汇总统计发送到当前绑定的模型，不发送本地路径或原视频；素材内容分析仍须在 AI 识别页预览并授权。启动生产操作前必须切换到具体项目。</p>
             <label className="block text-sm space-y-1">目标项目
               <select className="mui-input w-full" value={selectedProjectId} onChange={(event) => { setSelectedProjectId(event.target.value); setChatLines([]); setActiveRun(null); setActiveWorkflowRunId(null); }}>
                 <option value="__all__">跨项目统筹（最近 50 个项目）</option>
