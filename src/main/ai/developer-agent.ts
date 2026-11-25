@@ -377,22 +377,29 @@ export function cancelDeveloperCheck(): boolean {
   return true;
 }
 
-export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
+export async function getDeveloperCheckPreview(command: DeveloperCommand): Promise<{ command: DeveloperCommand; workspacePath: string; script: string; scriptCommand: string }> {
   const root = requireWorkspace();
-  if (activeCheck) throw new Error("已有验证命令正在运行，请等待结束或先取消");
   const scripts: Record<DeveloperCommand, string> = { typecheck: "typecheck", test: "test", build: "build" };
+  const script = scripts[command];
   const packagePath = path.join(root, "package.json");
   const realPackagePath = await fs.realpath(packagePath);
   if (!isInside(root, realPackagePath)) throw new Error("package.json 指向工作区外部，已拒绝执行");
   const packageStat = await fs.stat(realPackagePath);
   if (!packageStat.isFile() || packageStat.size > 256 * 1024) throw new Error("package.json 无效或超过 256 KB");
   const packageJson = JSON.parse(await fs.readFile(realPackagePath, "utf8")) as { scripts?: Record<string, unknown> };
-  const script = scripts[command];
   if (typeof packageJson.scripts?.[script] !== "string") throw new Error(`工作区未定义 npm run ${script}`);
   const scriptCommand = (packageJson.scripts[script] as string).trim();
   if (!SAFE_DEVELOPER_SCRIPTS[command].test(scriptCommand)) {
     throw new Error(`npm run ${script} 的脚本内容不在安全命令白名单中，已拒绝执行：${scriptCommand.slice(0, 180)}`);
   }
+  return { command, workspacePath: root, script, scriptCommand };
+}
+
+export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
+  if (activeCheck) throw new Error("已有验证命令正在运行，请等待结束或先取消");
+  const preview = await getDeveloperCheckPreview(command);
+  const root = preview.workspacePath;
+  const script = preview.script;
   const started = Date.now();
   const executable = process.platform === "win32" ? "cmd.exe" : "npm";
   // --ignore-scripts suppresses implicit pre/post lifecycle hooks; the explicitly selected script still runs.
