@@ -641,12 +641,21 @@ function registerIpcHandlersGuarded(): void {
       }), raw);
       const reply = await replyToAgent(input);
       let run: agentRuntime.AgentRunSnapshot | null = null;
+      let workflowRun: ReturnType<typeof workflowService.createWorkflowRun> | null = null;
       let runStartError: string | undefined;
       try {
         if (reply.suggestedAction === "scan_assets") {
           run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "scan_project", approved: true });
         } else if (reply.suggestedAction === "prepare_local_evidence") {
           run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "prepare_local_evidence", approved: true });
+        } else if (reply.suggestedAction === "start_short_drama_workflow") {
+          const project = projectService.getProjectById(input.projectId);
+          if (!project) throw new Error("项目不存在");
+          if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动短剧批量剪辑工作流");
+          const active = workflowService.listWorkflowRuns(input.projectId).find((item) => ["queued", "running", "paused"].includes(item.status));
+          if (active) throw new Error("当前项目已有活动工作流，请先在工作流页面完成或处理现有任务");
+          workflowRun = workflowService.createWorkflowRun({ projectId: input.projectId, definition: SHORT_DRAMA_BATCH_WORKFLOW });
+          void dispatchWorkflowRun({ runId: workflowRun.id }).catch(() => undefined);
         }
       } catch (error) {
         runStartError = error instanceof Error ? error.message : "Agent 本地任务启动失败";
@@ -656,9 +665,11 @@ function registerIpcHandlersGuarded(): void {
           ? reply.suggestedAction === "scan_assets"
             ? "收到，你明确要求扫描素材库。本地增量扫描已启动；当前显示的是实际任务状态，完成后我会汇报扫描统计。"
             : "收到，你明确要求进行本地场景切分或语音转写。任务已启动；处理过程与结果会显示在下方，素材内容不会上传到聊天模型。"
-          : `我没有启动本地任务：${runStartError || "当前项目条件不满足执行要求"}。请检查项目授权、素材目录和已有任务状态后重试。`;
+          : reply.suggestedAction === "start_short_drama_workflow" && workflowRun
+            ? "短剧批量剪辑工作流已创建并提交调度。你可以进入工作流页面查看每个阶段的状态、审批和产物。"
+            : `我没有启动任务：${runStartError || "当前项目条件不满足执行要求"}。请检查项目授权、素材目录和已有任务状态后重试。`;
       }
-      return ok({ ...reply, run, runStartError });
+      return ok({ ...reply, run, workflowRun, runStartError });
     } catch (err) { return fail(err); }
   });
 
