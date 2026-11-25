@@ -10,6 +10,7 @@ const MAX_FILE_BYTES = 128 * 1024;
 const MAX_PATCH_FILES = 12;
 const MAX_PATCH_BYTES = 512 * 1024;
 const MAX_LIST_FILES = 400;
+const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".mp4", ".mov", ".mkv", ".mp3", ".wav", ".flac", ".pdf", ".zip", ".7z", ".exe", ".dll", ".so", ".dylib", ".db", ".sqlite", ".bin", ".woff", ".woff2", ".ttf", ".otf"]);
 const IGNORED_NAMES = new Set([".git", "node_modules", "dist", "out", "coverage", ".next", ".vite", ".cache", ".turbo"]);
 const SECRET_NAME = /(^|[._-])(\.env|secrets?|credentials?|private|id_rsa|id_ed25519)([._-]|$)/i;
 const SECRET_LINE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)\s*[:=]/i;
@@ -61,6 +62,7 @@ function requireWorkspace(): string {
 async function resolveExistingFile(relativePath: string): Promise<string> {
   const root = requireWorkspace();
   const safe = normalizeRelativePath(relativePath);
+  if (BINARY_EXTENSIONS.has(path.extname(safe).toLowerCase())) throw new Error("Agent 不读取二进制或媒体文件");
   const target = path.resolve(root, safe);
   if (!isInside(root, target)) throw new Error("文件路径超出工作区");
   const real = await fs.realpath(target);
@@ -141,6 +143,7 @@ async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Arr
     if (!item || typeof item !== "object") throw new Error("修改文件结构无效");
     const row = item as { path?: unknown; content?: unknown; reason?: unknown };
     const relative = normalizeRelativePath(String(row.path ?? ""));
+    if (BINARY_EXTENSIONS.has(path.extname(relative).toLowerCase())) throw new Error("Agent 不修改二进制或媒体文件");
     if (typeof row.content !== "string" || row.content.length > MAX_FILE_BYTES) throw new Error("修改内容必须是 128 KB 以内的文本");
     if (row.content.includes("\0")) throw new Error("修改内容包含无效字符");
     totalBytes += Buffer.byteLength(row.content, "utf8");
