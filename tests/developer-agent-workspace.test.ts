@@ -128,4 +128,54 @@ describe("developer agent workspace boundary", () => {
     expect(state.getProviderForRole).toHaveBeenLastCalledWith("agent_developer_code");
   });
 
+  it("routes short workspace summaries to the dedicated developer fast model", async () => {
+    state.getRoleStatus.mockImplementation((role: string) => ({ ready: ["agent_developer_primary", "agent_developer_fast"].includes(role), reason: null }));
+    state.chatCompletion.mockResolvedValue({ ok: true, content: "源码结构已读取。", httpStatus: 200, toolCalls: [] });
+    await replyToDeveloperAgent({ message: "简单总结一下目录结构" });
+    expect(state.getProviderForRole).toHaveBeenLastCalledWith("agent_developer_fast");
+  });
+
+  it("rejects duplicate patch paths and proposed credential content", async () => {
+    const duplicate = {
+      id: "call-duplicate",
+      type: "function",
+      function: {
+        name: "propose_file_changes",
+        arguments: JSON.stringify({ files: [
+          { path: "src/safe.ts", content: "export const value = 2;", reason: "first" },
+          { path: "src/safe.ts", content: "export const value = 3;", reason: "second" },
+        ] }),
+      },
+    };
+    state.chatCompletion
+      .mockResolvedValueOnce({ ok: true, content: "", httpStatus: 200, toolCalls: [duplicate] })
+      .mockResolvedValueOnce({ ok: true, content: "重复路径已被拒绝。", httpStatus: 200, toolCalls: [] });
+    const result = await replyToDeveloperAgent({ message: "请修改文件" });
+    expect(result.pendingPatch).toBeNull();
+    expect(await fs.readFile(path.join(root, "src", "safe.ts"), "utf8")).toBe("export const value = 1;");
+
+    const secret = {
+      id: "call-secret",
+      type: "function",
+      function: {
+        name: "propose_file_changes",
+        arguments: JSON.stringify({ files: [{ path: "src/safe.ts", content: "const authorization = \"Bearer secret-token\";", reason: "test" }] }),
+      },
+    };
+    state.chatCompletion
+      .mockResolvedValueOnce({ ok: true, content: "", httpStatus: 200, toolCalls: [secret] })
+      .mockResolvedValueOnce({ ok: true, content: "凭据内容已被拒绝。", httpStatus: 200, toolCalls: [] });
+    const secretResult = await replyToDeveloperAgent({ message: "请添加配置" });
+    expect(secretResult.pendingPatch).toBeNull();
+  });
+
+  it("does not report a cancellation when no validation command is running", () => {
+    expect(cancelDeveloperCheck()).toBe(false);
+  });
+
+  it("rejects symlink reads that escape the selected workspace", async () => {
+    await fs.symlink(path.join(outside, "secret.ts"), path.join(root, "src", "escape.ts"));
+    await expect(readDeveloperWorkspaceFile("src/escape.ts")).rejects.toThrow(/符号链接/);
+  });
+
 });
