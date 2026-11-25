@@ -33,6 +33,7 @@ import * as workflowMaintenance from "../workflows/maintenance";
 import { listWorkflowRenderJobs } from "../services/workflow-render-link";
 import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
 import * as agentRuntime from "../ai/agent-runtime";
+import * as developerAgent from "../ai/developer-agent";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -363,6 +364,60 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:update:clearToken", () => {
     try { return ok(updateService.clearUpdateToken()); } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:selectWorkspace", async (event) => {
+    try {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win) throw new Error("无窗口上下文");
+      const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+      if (result.canceled || result.filePaths.length === 0) return ok(null);
+      return ok(await developerAgent.setDeveloperWorkspace(result.filePaths[0]));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:workspace", async () => {
+    try {
+      await developerAgent.restoreDeveloperWorkspace();
+      return ok({ ...developerAgent.getDeveloperWorkspace(), files: await developerAgent.listDeveloperWorkspaceFiles() });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:chat", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        message: z.string().trim().min(1).max(4000),
+        history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(2000) })).max(8).optional(),
+      }), raw);
+      return ok(await developerAgent.replyToDeveloperAgent(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:getPatch", (_event, raw: unknown) => {
+    try {
+      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      const patch = developerAgent.getPendingDeveloperPatch(patchId);
+      if (!patch) throw new Error("待审查补丁不存在或已过期");
+      return ok(patch);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:applyPatch", async (_event, raw: unknown) => {
+    try {
+      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      return ok(await developerAgent.applyDeveloperPatch(patchId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:runCheck", async (_event, raw: unknown) => {
+    try {
+      const { command } = validate(z.object({ command: z.enum(["typecheck", "test", "build"]) }), raw);
+      return ok(await developerAgent.runDeveloperCheck(command));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:audit", () => {
+    try { return ok(developerAgent.listDeveloperAudit(50)); } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:dialog:selectDirectory", async (event) => {
