@@ -198,7 +198,6 @@ export async function applyDeveloperPatch(patchId: string): Promise<{ applied: s
     if (currentHash !== file.previousHash) throw new Error(`文件 ${file.path} 在补丁生成后发生变化；为避免覆盖用户修改，已拒绝应用，请重新读取后生成补丁`);
   }
   const applied: string[] = [];
-  const written: Array<{ target: string; backup: string | null }> = [];
   try {
     for (const file of patch.files) {
       const target = path.resolve(root, file.path);
@@ -208,7 +207,6 @@ export async function applyDeveloperPatch(patchId: string): Promise<{ applied: s
       const temp = target + `.muxi-${randomUUID()}.tmp`;
       await fs.writeFile(temp, file.content, { encoding: "utf8", flag: "wx" });
       await fs.rename(temp, target);
-      written.push({ target, backup: null });
       applied.push(file.path);
     }
   } catch (error) {
