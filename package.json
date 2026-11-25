@@ -1,6 +1,6 @@
 {
   "name": "muxi-v3",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "author": "MUXI",
   "description": "MUXI — Local-first AI short-drama video production desktop app",
@@ -59,7 +59,9 @@
     "directories": {
       "output": "out"
     },
-    "asarUnpack": ["node_modules/capcut-cli/**"],
+    "asarUnpack": [
+      "node_modules/capcut-cli/**"
+    ],
     "files": [
       "dist/**/*",
       "package.json"
