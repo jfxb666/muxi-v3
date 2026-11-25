@@ -12,7 +12,7 @@ type AgentRun = { id: string; projectId?: string; tool?: string; createdAt?: str
 type ChatLine = { role: "user" | "assistant"; content: string };
 type DeveloperWorkspace = { path: string | null; configured: boolean; pendingPatchCount: number; files?: string[] };
 type DeveloperPatch = { id: string; createdAt: string; files: Array<{ path: string; reason: string; content: string; previousContent: string | null }> };
-type DeveloperCheck = { command: "typecheck" | "test" | "build"; ok: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number };
+type DeveloperCheck = { command: "typecheck" | "test" | "build"; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number };
 type DeveloperAudit = { id: string; action: string; workspace: string; details: unknown; createdAt: string };
 type RoleKey = "agent_production_primary" | "agent_production_vision" | "agent_production_fast" | "agent_developer_primary" | "agent_developer_code" | "agent_developer_fast";
 type RoleMeta = { key: RoleKey; label: string; description: string };
@@ -182,7 +182,7 @@ export function AgentWorkbenchPage() {
       const result = await window.muxi.developerAgent.runCheck({ command }) as Result<DeveloperCheck>;
       if (!result.ok) throw new Error(result.error);
       setDeveloperCheck(result.data);
-      setNotice(result.data.ok ? "验证通过：npm run " + command : "验证失败：npm run " + command + "，请检查输出");
+      setNotice(result.data.cancelled ? "验证命令已取消" : result.data.ok ? "验证通过：npm run " + command : "验证失败：npm run " + command + "，请检查输出");
       await refreshDeveloperWorkspace();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "验证命令执行失败");
@@ -397,7 +397,7 @@ export function AgentWorkbenchPage() {
                   {developerCheckRunning && <button type="button" className="mui-btn" onClick={() => void cancelDeveloperCheck()}>取消当前命令</button>}
                 </div>
                 {developerCheck && <div className="rounded-lg p-3 space-y-2" style={{ background: "var(--glass-bg-soft)" }}>
-                  <div className="flex justify-between items-center"><strong className="text-sm">npm run {developerCheck.command}</strong><span className="text-xs">{developerCheck.ok ? "通过" : "失败"} · {Math.round(developerCheck.durationMs / 1000)} 秒</span></div>
+                  <div className="flex justify-between items-center"><strong className="text-sm">npm run {developerCheck.command}</strong><span className="text-xs">{developerCheck.cancelled ? "已取消" : developerCheck.ok ? "通过" : "失败"} · {Math.round(developerCheck.durationMs / 1000)} 秒</span></div>
                   <pre className="text-xs whitespace-pre-wrap overflow-auto max-h-64">{developerCheck.stdout}</pre><pre className="text-xs whitespace-pre-wrap overflow-auto max-h-64">{developerCheck.stderr}</pre>
                 </div>}
               </div>
