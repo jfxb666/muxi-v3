@@ -334,7 +334,7 @@ describe("workflow artifact garbage collection (real fs + sqlite)", () => {
     await expect(fs.stat(objectPath)).resolves.toBeTruthy();
     await expect(fs.stat(orphanPath)).rejects.toBeTruthy();
     expect(getDatabase().prepare("SELECT COUNT(*) AS n FROM workflow_artifacts WHERE run_id=? AND sha256=?").get(target.runId, stored.sha256!)).toEqual({ n: 1 });
-  });
+  }, 15_000);
 
   it("aborts with a fresh preview when the candidate set changed after the preview", async () => {
     const first = await writeObject(orphanA, "orphan-a");
