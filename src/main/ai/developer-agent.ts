@@ -14,7 +14,7 @@ const IGNORED_NAMES = new Set([".git", "node_modules", "dist", "out", "coverage"
 const SECRET_NAME = /(^|[._-])(\.env|secrets?|credentials?|private|id_rsa|id_ed25519)([._-]|$)/i;
 const SECRET_LINE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)\s*[:=]/i;
 
-type PendingFile = { path: string; content: string; previousHash: string | null; reason: string };
+type PendingFile = { path: string; content: string; previousContent: string | null; previousHash: string | null; reason: string };
 type PendingPatch = { id: string; files: PendingFile[]; createdAt: string };
 type WorkspaceAudit = { id: string; action: string; workspace: string; details: unknown; createdAt: string };
 type DeveloperCommand = "typecheck" | "test" | "build";
@@ -148,6 +148,7 @@ async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Arr
     const target = path.resolve(root, relative);
     if (!isInside(root, target)) throw new Error("修改路径超出工作区");
     let previousHash: string | null = null;
+    let previousContent: string | null = null;
     try {
       const real = await fs.realpath(target);
       if (!isInside(root, real)) throw new Error("拒绝通过符号链接修改工作区外文件");
@@ -155,12 +156,13 @@ async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Arr
       if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error("仅允许修改 128 KB 以内的普通文件");
       const old = await fs.readFile(real, "utf8");
       previousHash = hash(old);
+      previousContent = redactSecrets(old);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       const parent = await fs.realpath(path.dirname(target));
       if (!isInside(root, parent)) throw new Error("新文件父目录超出工作区");
     }
-    files.push({ path: relative, content: row.content, previousHash, reason: String(row.reason ?? "Agent proposed change").slice(0, 300) });
+    files.push({ path: relative, content: row.content, previousContent, previousHash, reason: String(row.reason ?? "Agent proposed change").slice(0, 300) });
   }
   const patch: PendingPatch = { id: randomUUID(), files, createdAt: new Date().toISOString() };
   pendingPatches.set(patch.id, patch);
@@ -174,7 +176,7 @@ async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Arr
 
 export function getPendingDeveloperPatch(patchId: string): { id: string; files: Array<{ path: string; reason: string; content: string }>; createdAt: string } | null {
   const patch = pendingPatches.get(patchId);
-  return patch ? { id: patch.id, files: patch.files.map(({ path: filePath, reason, content }) => ({ path: filePath, reason, content })), createdAt: patch.createdAt } : null;
+  return patch ? { id: patch.id, files: patch.files.map(({ path: filePath, reason, content, previousContent }) => ({ path: filePath, reason, content, previousContent })), createdAt: patch.createdAt } : null;
 }
 
 export async function applyDeveloperPatch(patchId: string): Promise<{ applied: string[] }> {
