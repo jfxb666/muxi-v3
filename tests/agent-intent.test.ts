@@ -36,4 +36,11 @@ describe("classifyExplicitLocalAction", () => {
   it("starts scanning first when a single message requests both operations", () => {
     expect(classifyExplicitLocalAction("请扫描素材并进行本地场景切分")).toBe("scan_assets");
   });
+  it("only launches a production workflow on an explicit imperative", () => {
+    expect(classifyExplicitLocalAction("请启动短剧批量剪辑工作流")).toBe("start_short_drama_workflow");
+    expect(classifyExplicitLocalAction("如何启动短剧批量剪辑工作流？")).toBe("none");
+    expect(classifyExplicitLocalAction("先不要启动短剧批量剪辑工作流")).toBe("none");
+    expect(classifyExplicitLocalAction("短剧批量剪辑工作流需要哪些准备？")).toBe("none");
+  });
+
 });
