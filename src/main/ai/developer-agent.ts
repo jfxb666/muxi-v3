@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { getDatabase } from "../database/connection";
 import { chatCompletion, type ChatMessage } from "./provider-adapter";
 import { getProviderForRole, getRoleStatus } from "../services/provider-service";
@@ -333,18 +333,24 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
   return { reply: "已达到本轮工具调用上限。当前补丁如有生成仍处于待审查状态，尚未写入磁盘。", pendingPatch };
 }
 
-let activeCheck: { controller: AbortController; pid: number | undefined } | null = null;
+type ActiveDeveloperCheck = { controller: AbortController; pid: number | undefined; kill: () => void };
+let activeCheck: ActiveDeveloperCheck | null = null;
+
+function terminateDeveloperProcessTree(check: ActiveDeveloperCheck): void {
+  if (check.pid && process.platform === "win32") {
+    execFile("taskkill", ["/pid", String(check.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
+  } else if (check.pid) {
+    try { process.kill(-check.pid, "SIGTERM"); } catch { check.kill(); }
+  } else {
+    check.kill();
+  }
+}
 
 export function cancelDeveloperCheck(): boolean {
   if (!activeCheck) return false;
   const running = activeCheck;
   running.controller.abort();
-  if (running.pid && process.platform === "win32") {
-    execFile("taskkill", ["/pid", String(running.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
-  } else if (running.pid) {
-    try { process.kill(-running.pid, "SIGTERM"); } catch { /* child may have exited */ }
-  }
-  audit("check_run", { cancelled: true, pid: running.pid ?? null });
+  terminateDeveloperProcessTree(running);
   return true;
 }
 
@@ -382,28 +388,48 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
   };
   const controller = new AbortController();
   const result = await new Promise<{ exitCode: number | null; stdout: string; stderr: string; cancelled: boolean }>((resolve) => {
-    const child = execFile(executable, args, {
-      cwd: root,
-      env,
-      timeout: 10 * 60 * 1000,
-      maxBuffer: 2 * 1024 * 1024,
-      windowsHide: true,
-      signal: controller.signal,
-      detached: process.platform !== "win32",
-    }, (error, stdout, stderr) => {
+    let stdout = "";
+    let stderr = "";
+    let spawnError: Error | null = null;
+    let timedOut = false;
+    let settled = false;
+    let child: ReturnType<typeof spawn>;
+    const finish = (exitCode: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
       const cancelled = controller.signal.aborted;
-      const timedOut = Boolean(error && (error as NodeJS.ErrnoException).code === "ETIMEDOUT");
-      const code = cancelled ? 130 : !error ? 0 : timedOut ? 124 : typeof error.code === "number" ? error.code : 1;
-      const errorText = error && !stdout && !stderr ? error.message : "";
+      const code = cancelled ? 130 : timedOut ? 124 : exitCode ?? 1;
+      const errorText = spawnError && !stderr ? spawnError.message : "";
       resolve({
         exitCode: code,
-        stdout: String(stdout).slice(-120_000),
-        stderr: (String(stderr) + (errorText ? "\n" + errorText : "")).slice(-120_000),
+        stdout: stdout.slice(-120_000),
+        stderr: (stderr + (errorText ? "\n" + errorText : "")).slice(-120_000),
         cancelled,
       });
       if (activeCheck?.controller === controller) activeCheck = null;
+    };
+    child = spawn(executable, args, {
+      cwd: root,
+      env,
+      windowsHide: true,
+      detached: process.platform !== "win32",
+      signal: controller.signal,
     });
-    activeCheck = { controller, pid: child.pid };
+    const active: ActiveDeveloperCheck = {
+      controller,
+      pid: child.pid,
+      kill: () => { try { child.kill("SIGTERM"); } catch { /* process already exited */ } },
+    };
+    activeCheck = active;
+    child.stdout?.on("data", (chunk: Buffer | string) => { stdout = (stdout + chunk.toString()).slice(-120_000); });
+    child.stderr?.on("data", (chunk: Buffer | string) => { stderr = (stderr + chunk.toString()).slice(-120_000); });
+    child.on("error", (error) => { spawnError = error; });
+    child.on("close", (code) => finish(code));
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      terminateDeveloperProcessTree(active);
+    }, 10 * 60 * 1000);
   });
   audit("check_run", { command, cancelled: result.cancelled, exitCode: result.exitCode, durationMs: Date.now() - started });
   return { command, ok: result.exitCode === 0, ...result, durationMs: Date.now() - started };
