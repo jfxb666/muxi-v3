@@ -513,11 +513,14 @@ function registerIpcHandlersGuarded(): void {
         targetCount: z.number().int().min(1).max(20).default(5),
         includeVisualEvidence: z.boolean().default(false),
       }), raw);
-      const roleStatus = providerService.getRoleStatus("story_analysis");
+      const requestedRole = input.includeVisualEvidence ? "agent_production_vision" : "story_analysis";
+      const requestedStatus = providerService.getRoleStatus(requestedRole);
+      const activeRole = requestedStatus?.ready ? requestedRole : "story_analysis";
+      const roleStatus = providerService.getRoleStatus(activeRole);
       if (!roleStatus?.ready) {
-        throw new Error(roleStatus?.reason || "未配置 story_analysis 角色，请先在设置中分配");
+        throw new Error(roleStatus?.reason || "未配置剧情分析模型，请先在 Agent 工作台或设置中分配");
       }
-      const provider = providerService.getProviderForRole("story_analysis");
+      const provider = providerService.getProviderForRole(activeRole);
       if (!provider) throw new Error("剧情分析 Provider 当前不可用，请检查设置");
       const result = await analyzeAsset({ ...input, provider });
       return ok(result);
@@ -532,9 +535,12 @@ function registerIpcHandlersGuarded(): void {
         targetCount: z.number().int().min(1).max(20).optional(),
         includeVisualEvidence: z.boolean().default(false),
       }), raw);
-      const roleStatus = providerService.getRoleStatus("story_analysis");
-      if (!roleStatus?.ready) throw new Error(roleStatus?.reason || "未配置 story_analysis 角色");
-      const provider = providerService.getProviderForRole("story_analysis");
+      const requestedRole = input.includeVisualEvidence ? "agent_production_vision" : "story_analysis";
+      const requestedStatus = providerService.getRoleStatus(requestedRole);
+      const activeRole = requestedStatus?.ready ? requestedRole : "story_analysis";
+      const roleStatus = providerService.getRoleStatus(activeRole);
+      if (!roleStatus?.ready) throw new Error(roleStatus?.reason || "未配置剧情分析模型");
+      const provider = providerService.getProviderForRole(activeRole);
       if (!provider) throw new Error("剧情分析 Provider 当前不可用，请检查设置");
       const providerRow = providerService.getProviderById(provider.id);
       const sceneRows = input.assetId
