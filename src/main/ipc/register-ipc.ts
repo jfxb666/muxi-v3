@@ -410,16 +410,47 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:developerAgent:applyPatch", async (_event, raw: unknown) => {
+  ipcMain.handle("muxi:developerAgent:applyPatch", async (event, raw: unknown) => {
     try {
       const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
-      return ok(await developerAgent.applyDeveloperPatch(patchId));
+      const patch = developerAgent.getPendingDeveloperPatch(patchId);
+      if (!patch) throw new Error("待审查补丁不存在或已过期");
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win) throw new Error("无窗口上下文，无法确认补丁应用");
+      const confirmation = await dialog.showMessageBox(win, {
+        type: "warning",
+        title: "确认应用 Agent 补丁",
+        message: `即将修改本地工作区中的 ${patch.files.length} 个文件`,
+        detail: patch.files.map((file) => `• ${file.path}：${file.reason}`).join("\\n") + "\\n\\n请确认你已检查工作台中的修改前后内容。应用后会直接写入所选工作区。",
+        buttons: ["取消", "应用补丁"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) return ok({ applied: [], cancelled: true });
+      return ok({ ...(await developerAgent.applyDeveloperPatch(patchId)), cancelled: false });
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:developerAgent:runCheck", async (_event, raw: unknown) => {
+  ipcMain.handle("muxi:developerAgent:runCheck", async (event, raw: unknown) => {
     try {
       const { command } = validate(z.object({ command: z.enum(["typecheck", "test", "build"]) }), raw);
+      const preview = await developerAgent.getDeveloperCheckPreview(command);
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win) throw new Error("无窗口上下文，无法确认验证命令");
+      const confirmation = await dialog.showMessageBox(win, {
+        type: "warning",
+        title: "确认运行开发验证",
+        message: `即将运行 npm run ${command}`,
+        detail: `工作区：${preview.workspacePath}\\n实际脚本：${preview.scriptCommand}\\n\\n脚本已通过固定命令白名单检查，隐式 pre/post 生命周期脚本已禁用。选定脚本仍会以当前 Windows 用户权限运行；请确认工作区和脚本可信后继续。`,
+        buttons: ["取消", "运行验证"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) {
+        return ok({ command, ok: false, cancelled: true, exitCode: null, stdout: "", stderr: "用户取消了验证命令", durationMs: 0 });
+      }
       return ok(await developerAgent.runDeveloperCheck(command));
     } catch (err) { return fail(err); }
   });
