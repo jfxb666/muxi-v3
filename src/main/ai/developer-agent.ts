@@ -283,7 +283,7 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
       ? "agent_developer_primary"
       : "agent_developer_code";
   const status = getRoleStatus(activeRole);
-  if (!status?.ready) throw new Error(primary?.reason || "请先配置开发工程师主模型或代码模型");
+  if (!status?.ready) throw new Error(status?.reason || primary?.reason || "请先配置开发工程师主模型、代码模型或快速模型");
   const provider = getProviderForRole(activeRole);
   if (!provider) throw new Error("开发工程师模型当前不可用，请检查 Provider 和 API Key");
   const history: ChatMessage[] = (input.history || []).filter((item) => item.role === "user" || item.role === "assistant").slice(-8)
@@ -325,7 +325,7 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
   return { reply: "已达到本轮工具调用上限。当前补丁如有生成仍处于待审查状态，尚未写入磁盘。", pendingPatch };
 }
 
-export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
+let activeCheck: { controller: AbortController; pid: number | undefined } | null = null;\n\nexport function cancelDeveloperCheck(): boolean {\n  if (!activeCheck) return false;\n  const running = activeCheck;\n  running.controller.abort();\n  if (running.pid && process.platform === "win32") {\n    execFile("taskkill", ["/pid", String(running.pid), "/T", "/F"], { windowsHide: true }, () => undefined);\n  } else if (running.pid) {\n    try { process.kill(-running.pid, "SIGTERM"); } catch { /* child may have exited */ }\n  }\n  audit("check_cancelled", { pid: running.pid ?? null });\n  return true;\n}\n\nexport async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
   const root = requireWorkspace();
   const scripts: Record<DeveloperCommand, string> = { typecheck: "typecheck", test: "test", build: "build" };
   const packagePath = path.join(root, "package.json");
@@ -334,7 +334,7 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
   if (typeof packageJson.scripts?.[script] !== "string") throw new Error(`工作区未定义 npm run ${script}`);
   const started = Date.now();
   const executable = process.platform === "win32" ? "cmd.exe" : "npm";
-  const args = process.platform === "win32" ? ["/d", "/s", "/c", `npm run ${script}`] : ["run", script];
+  // --ignore-scripts suppresses implicit pre/post lifecycle hooks; the explicitly selected script still runs.\n  const args = process.platform === "win32" ? ["/d", "/s", "/c", `npm --ignore-scripts run ${script}`] : ["--ignore-scripts", "run", script];
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     SystemRoot: process.env.SystemRoot,
@@ -351,14 +351,32 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
     npm_config_audit: "false",
     npm_config_fund: "false",
   };
-  const result = await new Promise<{ exitCode: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    execFile(executable, args, { cwd: root, env, timeout: 10 * 60 * 1000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      const code = error && typeof error.code === "number" ? error.code : error ? 1 : 0;
-      if (error && typeof error.code !== "number") reject(error);
-      else resolve({ exitCode: code, stdout: String(stdout).slice(-120_000), stderr: String(stderr).slice(-120_000) });
+  const controller = new AbortController();
+  const result = await new Promise<{ exitCode: number | null; stdout: string; stderr: string; cancelled: boolean }>((resolve) => {
+    const child = execFile(executable, args, {
+      cwd: root,
+      env,
+      timeout: 10 * 60 * 1000,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+      signal: controller.signal,
+      detached: process.platform !== "win32",
+    }, (error, stdout, stderr) => {
+      const cancelled = controller.signal.aborted;
+      const timedOut = Boolean(error && (error as NodeJS.ErrnoException).code === "ETIMEDOUT");
+      const code = !error ? 0 : cancelled ? 130 : timedOut ? 124 : typeof error.code === "number" ? error.code : 1;
+      const errorText = error && !stdout && !stderr ? error.message : "";
+      resolve({
+        exitCode: code,
+        stdout: String(stdout).slice(-120_000),
+        stderr: (String(stderr) + (errorText ? "\\n" + errorText : "")).slice(-120_000),
+        cancelled,
+      });
+      if (activeCheck?.controller === controller) activeCheck = null;
     });
+    activeCheck = { controller, pid: child.pid };
   });
-  audit("check_run", { command, exitCode: result.exitCode, durationMs: Date.now() - started });
+  audit(result.cancelled ? "check_cancelled" : "check_run", { command, exitCode: result.exitCode, durationMs: Date.now() - started });
   return { command, ok: result.exitCode === 0, ...result, durationMs: Date.now() - started };
 }
 
