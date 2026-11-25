@@ -119,4 +119,13 @@ describe("developer agent workspace boundary", () => {
     expect(await fs.readFile(path.join(root, "src", "safe.ts"), "utf8")).toBe("export const value = 99;");
   });
 
+  it("uses the primary model for architecture questions and the code model for implementation tasks", async () => {
+    state.getRoleStatus.mockImplementation((role: string) => ({ ready: role === "agent_developer_primary" || role === "agent_developer_code", reason: null }));
+    state.chatCompletion.mockResolvedValue({ ok: true, content: "已分析。", httpStatus: 200, toolCalls: [] });
+    await replyToDeveloperAgent({ message: "请解释这个项目的架构" });
+    expect(state.getProviderForRole).toHaveBeenLastCalledWith("agent_developer_primary");
+    await replyToDeveloperAgent({ message: "请修复这个模块并补充测试" });
+    expect(state.getProviderForRole).toHaveBeenLastCalledWith("agent_developer_code");
+  });
+
 });
