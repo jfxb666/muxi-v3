@@ -395,9 +395,12 @@ export async function getDeveloperCheckPreview(command: DeveloperCommand): Promi
   return { command, workspacePath: root, script, scriptCommand };
 }
 
-export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
+export async function runDeveloperCheck(command: DeveloperCommand, expectedPreview?: { workspacePath: string; scriptCommand: string }): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
   if (activeCheck) throw new Error("已有验证命令正在运行，请等待结束或先取消");
   const preview = await getDeveloperCheckPreview(command);
+  if (expectedPreview && (preview.workspacePath !== expectedPreview.workspacePath || preview.scriptCommand !== expectedPreview.scriptCommand)) {
+    throw new Error("工作区或验证脚本在确认后发生变化，请重新检查并确认");
+  }
   const root = preview.workspacePath;
   const script = preview.script;
   const started = Date.now();
