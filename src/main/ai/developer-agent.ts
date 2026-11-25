@@ -52,7 +52,7 @@ function isInside(root: string, candidate: string): boolean {
 }
 
 function normalizeRelativePath(value: string): string {
-  if (typeof value !== "string" || !value.trim() || value.length > 500 || value.includes(String.fromCharCode(0))) throw new Error("文件路径无效");
+  if (typeof value !== "string" || !value.trim() || value.length > 500 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error("文件路径无效");
   const normalized = path.normalize(value.trim()).replace(/\\/g, "/");
   if (path.isAbsolute(normalized) || normalized === ".." || normalized.startsWith("../") || normalized.split("/").some((part) => part === ".." || IGNORED_NAMES.has(part) || SECRET_NAME.test(part))) {
     throw new Error("该路径超出工作区或属于受保护目录/密钥文件");
