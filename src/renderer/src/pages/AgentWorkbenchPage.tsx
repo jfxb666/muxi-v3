@@ -160,8 +160,9 @@ export function AgentWorkbenchPage() {
     if (!developerPatch || developerBusy) return;
     setDeveloperBusy(true);
     try {
-      const result = await window.muxi.developerAgent.applyPatch({ patchId: developerPatch.id }) as Result<{ applied: string[] }>;
+      const result = await window.muxi.developerAgent.applyPatch({ patchId: developerPatch.id }) as Result<{ applied: string[]; cancelled?: boolean }>;
       if (!result.ok) throw new Error(result.error);
+      if (result.data.cancelled) { setNotice("已取消应用，补丁仍保留在待审查列表中"); return; }
       setNotice("补丁已应用：" + result.data.applied.join("、"));
       setDeveloperPatch(null);
       await refreshDeveloperWorkspace();
@@ -370,7 +371,7 @@ export function AgentWorkbenchPage() {
             {projects.length === 0 && <Link className="underline text-sm" to="/projects">创建或导入项目</Link>}
           </div> : <div className="mui-card p-5 space-y-4">
             <div className="flex items-center justify-between flex-wrap gap-3">
-              <div><h3 className="font-semibold flex items-center gap-2"><Bot size={17} />本地开发工程师</h3><p className="text-xs mt-1" style={{ color: "var(--color-text-dim)" }}>模型读取受控源码并提出补丁；应用和验证均需单独确认</p></div>
+              <div><h3 className="font-semibold flex items-center gap-2"><Bot size={17} />本地开发工程师</h3><p className="text-xs mt-1" style={{ color: "var(--color-text-dim)" }}>所选工作区的源码片段会发送到当前绑定的开发模型服务商；密钥文件和隐藏配置会被排除。补丁应用与验证命令还需通过系统确认。</p></div>
               <button type="button" className="mui-btn mui-btn-primary" disabled={developerBusy} onClick={() => void chooseDeveloperWorkspace()}><Code2 size={15} />{developerWorkspace?.configured ? "更换工作区" : "选择代码工作区"}</button>
             </div>
             {developerWorkspace?.configured ? <>
