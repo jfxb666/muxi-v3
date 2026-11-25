@@ -380,7 +380,7 @@ export function AgentWorkbenchPage() {
                 <div className="flex flex-wrap gap-2"><button type="button" className="mui-btn mui-btn-primary" disabled={developerBusy} onClick={() => void applyDeveloperPatch()}>审查后应用补丁</button><button type="button" className="mui-btn" disabled={developerBusy} onClick={() => setDeveloperPatch(null)}>丢弃补丁</button></div>
               </div>}
               <div className="space-y-2">
-                <div className="text-sm font-medium">受控验证命令（每次点击单独启动）</div>
+                <div className="text-sm font-medium">固定白名单验证命令（每次点击单独启动）</div><p className="text-xs" style={{ color: "var(--color-text-dim)" }}>命令只允许类型检查、单元测试和构建；这些 npm 脚本仍以当前用户权限运行，请先检查工作区 package.json 中的 scripts，再点击执行。</p>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void runDeveloperCheck("typecheck")}>运行类型检查</button>
                   <button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void runDeveloperCheck("test")}>运行单元测试</button>
