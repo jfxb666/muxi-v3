@@ -421,7 +421,7 @@ function registerIpcHandlersGuarded(): void {
         type: "warning",
         title: "确认应用 Agent 补丁",
         message: `即将修改本地工作区中的 ${patch.files.length} 个文件`,
-        detail: patch.files.map((file) => `• ${file.path}：${file.reason}`).join("\n") + "\n\n请确认你已检查工作台中的修改前后内容。应用后会直接写入所选工作区。",
+        detail: patch.files.map((file) => `• ${file.path}：${String(file.reason).replace(/[\\r\\n\\t]/g, " ").slice(0, 160)}`).join("\n") + "\n\n请确认你已检查工作台中的修改前后内容。应用后会直接写入所选工作区。",
         buttons: ["取消", "应用补丁"],
         defaultId: 0,
         cancelId: 0,
@@ -451,7 +451,7 @@ function registerIpcHandlersGuarded(): void {
       if (confirmation.response !== 1) {
         return ok({ command, ok: false, cancelled: true, exitCode: null, stdout: "", stderr: "用户取消了验证命令", durationMs: 0 });
       }
-      return ok(await developerAgent.runDeveloperCheck(command));
+      return ok(await developerAgent.runDeveloperCheck(command, { workspacePath: preview.workspacePath, scriptCommand: preview.scriptCommand }));
     } catch (err) { return fail(err); }
   });
 
