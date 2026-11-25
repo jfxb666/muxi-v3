@@ -13,7 +13,7 @@ const MAX_LIST_FILES = 400;
 const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".mp4", ".mov", ".mkv", ".mp3", ".wav", ".flac", ".pdf", ".zip", ".7z", ".exe", ".dll", ".so", ".dylib", ".db", ".sqlite", ".bin", ".woff", ".woff2", ".ttf", ".otf"]);
 const IGNORED_NAMES = new Set([".git", "node_modules", "dist", "out", "coverage", ".next", ".vite", ".cache", ".turbo"]);
 const SECRET_NAME = /(^|[._-])(\.env|secrets?|credentials?|private|id_rsa|id_ed25519)([._-]|$)/i;
-const SECRET_LINE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)\s*[:=]/i;
+const SECRET_LINE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)\s*[:=]|authorization\s*[:=]\s*["']?bearer\s+[a-z0-9._~+/-]{12,}|(?:gh[pousr]_[a-z0-9]{12,}|sk-[a-z0-9]{12,}|AKIA[0-9A-Z]{16})/i;
 
 type PendingFile = { path: string; content: string; previousContent: string | null; previousHash: string | null; reason: string };
 type PendingPatch = { id: string; files: PendingFile[]; createdAt: string };
@@ -138,13 +138,17 @@ async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Arr
   const root = requireWorkspace();
   if (!Array.isArray(filesInput) || filesInput.length < 1 || filesInput.length > MAX_PATCH_FILES) throw new Error("一次最多提议修改 12 个文件");
   const files: PendingFile[] = [];
+  const seenPaths = new Set<string>();
   let totalBytes = 0;
   for (const item of filesInput) {
     if (!item || typeof item !== "object") throw new Error("修改文件结构无效");
     const row = item as { path?: unknown; content?: unknown; reason?: unknown };
     const relative = normalizeRelativePath(String(row.path ?? ""));
+    if (seenPaths.has(relative)) throw new Error(`补丁包含重复路径：${relative}`);
+    seenPaths.add(relative);
     if (BINARY_EXTENSIONS.has(path.extname(relative).toLowerCase())) throw new Error("Agent 不修改二进制或媒体文件");
     if (typeof row.content !== "string" || row.content.length > MAX_FILE_BYTES) throw new Error("修改内容必须是 128 KB 以内的文本");
+    if (SECRET_LINE.test(row.content)) throw new Error(`补丁文件 ${relative} 包含疑似密钥或凭据，已拒绝暂存`);
     if (row.content.includes("\0")) throw new Error("修改内容包含无效字符");
     totalBytes += Buffer.byteLength(row.content, "utf8");
     if (totalBytes > MAX_PATCH_BYTES) throw new Error("单次补丁总量不能超过 512 KB");
@@ -277,11 +281,15 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
   const primary = getRoleStatus("agent_developer_primary");
   const code = getRoleStatus("agent_developer_code");
   const codeTask = /(修改|修复|实现|编写|添加|重构|补充测试|写代码|改代码|fix|implement|refactor|write code|add tests)/i.test(input.message);
-  const activeRole = codeTask && code?.ready
-    ? "agent_developer_code"
-    : primary?.ready
-      ? "agent_developer_primary"
-      : "agent_developer_code";
+  const fast = getRoleStatus("agent_developer_fast");
+  const quickTask = !codeTask && input.message.length <= 120 && /(总结|概括|简单解释|快速看|列出|有哪些|目录结构|文件结构|summari[sz]e|overview|list files)/i.test(input.message);
+  const activeRole = codeTask
+    ? code?.ready ? "agent_developer_code" : primary?.ready ? "agent_developer_primary" : "agent_developer_code"
+    : quickTask && fast?.ready
+      ? "agent_developer_fast"
+      : primary?.ready
+        ? "agent_developer_primary"
+        : fast?.ready ? "agent_developer_fast" : "agent_developer_primary";
   const status = getRoleStatus(activeRole);
   if (!status?.ready) throw new Error(status?.reason || primary?.reason || "请先配置开发工程师主模型、代码模型或快速模型");
   const provider = getProviderForRole(activeRole);
@@ -325,16 +333,37 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
   return { reply: "已达到本轮工具调用上限。当前补丁如有生成仍处于待审查状态，尚未写入磁盘。", pendingPatch };
 }
 
-let activeCheck: { controller: AbortController; pid: number | undefined } | null = null;\n\nexport function cancelDeveloperCheck(): boolean {\n  if (!activeCheck) return false;\n  const running = activeCheck;\n  running.controller.abort();\n  if (running.pid && process.platform === "win32") {\n    execFile("taskkill", ["/pid", String(running.pid), "/T", "/F"], { windowsHide: true }, () => undefined);\n  } else if (running.pid) {\n    try { process.kill(-running.pid, "SIGTERM"); } catch { /* child may have exited */ }\n  }\n  audit("check_run", { cancelled: true, pid: running.pid ?? null });\n  return true;\n}\n\nexport async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
+let activeCheck: { controller: AbortController; pid: number | undefined } | null = null;
+
+export function cancelDeveloperCheck(): boolean {
+  if (!activeCheck) return false;
+  const running = activeCheck;
+  running.controller.abort();
+  if (running.pid && process.platform === "win32") {
+    execFile("taskkill", ["/pid", String(running.pid), "/T", "/F"], { windowsHide: true }, () => undefined);
+  } else if (running.pid) {
+    try { process.kill(-running.pid, "SIGTERM"); } catch { /* child may have exited */ }
+  }
+  audit("check_run", { cancelled: true, pid: running.pid ?? null });
+  return true;
+}
+
+export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
   const root = requireWorkspace();
+  if (activeCheck) throw new Error("已有验证命令正在运行，请等待结束或先取消");
   const scripts: Record<DeveloperCommand, string> = { typecheck: "typecheck", test: "test", build: "build" };
   const packagePath = path.join(root, "package.json");
-  const packageJson = JSON.parse(await fs.readFile(packagePath, "utf8")) as { scripts?: Record<string, unknown> };
+  const realPackagePath = await fs.realpath(packagePath);
+  if (!isInside(root, realPackagePath)) throw new Error("package.json 指向工作区外部，已拒绝执行");
+  const packageStat = await fs.stat(realPackagePath);
+  if (!packageStat.isFile() || packageStat.size > 256 * 1024) throw new Error("package.json 无效或超过 256 KB");
+  const packageJson = JSON.parse(await fs.readFile(realPackagePath, "utf8")) as { scripts?: Record<string, unknown> };
   const script = scripts[command];
   if (typeof packageJson.scripts?.[script] !== "string") throw new Error(`工作区未定义 npm run ${script}`);
   const started = Date.now();
   const executable = process.platform === "win32" ? "cmd.exe" : "npm";
-  // --ignore-scripts suppresses implicit pre/post lifecycle hooks; the explicitly selected script still runs.\n  const args = process.platform === "win32" ? ["/d", "/s", "/c", `npm --ignore-scripts run ${script}`] : ["--ignore-scripts", "run", script];
+  // --ignore-scripts suppresses implicit pre/post lifecycle hooks; the explicitly selected script still runs.
+  const args = process.platform === "win32" ? ["/d", "/s", "/c", `npm --ignore-scripts run ${script}`] : ["--ignore-scripts", "run", script];
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     SystemRoot: process.env.SystemRoot,
