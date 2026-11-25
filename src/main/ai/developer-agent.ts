@@ -242,10 +242,6 @@ export async function applyDeveloperPatch(patchId: string): Promise<{ applied: s
     throw new Error(`补丁应用失败，已自动回滚此前写入的文件；工作区未保留本次部分变更。原因：${error instanceof Error ? error.message : String(error)}`);
   }
   pendingPatches.delete(patchId);
-    audit("patch_apply_partial_failure", { patchId, applied, error: error instanceof Error ? error.message : String(error) });
-    throw new Error(`补丁未能完整应用；已写入文件：${applied.join(", ") || "无"}。原因：${error instanceof Error ? error.message : String(error)}`);
-  }
-  pendingPatches.delete(patchId);
   audit("patch_applied", { patchId, paths: applied });
   return { applied };
 }
