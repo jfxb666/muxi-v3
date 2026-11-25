@@ -26,6 +26,7 @@ import {
   readDeveloperWorkspaceFile,
   setDeveloperWorkspace,
   getPendingDeveloperPatch,
+  discardDeveloperPatch,
   replyToDeveloperAgent,
   applyDeveloperPatch,
   cancelDeveloperCheck,
@@ -107,6 +108,27 @@ describe("developer agent workspace boundary", () => {
     const applied = await applyDeveloperPatch(result.pendingPatch!.id);
     expect(applied.applied).toEqual(["src/safe.ts"]);
     expect(await fs.readFile(path.join(root, "src", "safe.ts"), "utf8")).toBe("export const value = 2;");
+  });
+
+  it("discards staged patches from the main process instead of only hiding them in the UI", async () => {
+    const proposed = {
+      id: "call-discard",
+      type: "function",
+      function: {
+        name: "propose_file_changes",
+        arguments: JSON.stringify({ files: [{ path: "src/safe.ts", content: "export const value = 4;", reason: "Change value" }] }),
+      },
+    };
+    state.chatCompletion
+      .mockResolvedValueOnce({ ok: true, content: "", httpStatus: 200, toolCalls: [proposed] })
+      .mockResolvedValueOnce({ ok: true, content: "补丁已暂存。", httpStatus: 200, toolCalls: [] });
+    const result = await replyToDeveloperAgent({ message: "请修改文件" });
+    const patchId = result.pendingPatch!.id;
+    expect(getPendingDeveloperPatch(patchId)).not.toBeNull();
+    expect(discardDeveloperPatch(patchId)).toBe(true);
+    expect(getPendingDeveloperPatch(patchId)).toBeNull();
+    expect(discardDeveloperPatch(patchId)).toBe(false);
+    expect(await fs.readFile(path.join(root, "src", "safe.ts"), "utf8")).toBe("export const value = 1;");
   });
 
   it("refuses to overwrite a file changed after the patch was staged", async () => {
