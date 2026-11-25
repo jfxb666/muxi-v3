@@ -204,7 +204,9 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     ? "你明确要求扫描或更新素材库；将启动项目目录的本地增量扫描。"
     : explicitAction === "prepare_local_evidence"
       ? "你明确要求本地场景切分或语音转写；只处理当前项目中可用的素材。"
-      : "";
+      : explicitAction === "start_short_drama_workflow"
+        ? "你明确要求启动短剧批量剪辑工作流；将先检查项目授权和是否已有活动工作流。"
+        : "";
 
   const evidenceCounts = getProjectEvidenceCounts(input.projectId);
   const configuredProductionRole = getRoleStatus("agent_production_primary");
@@ -217,8 +219,10 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     return {
       reply: explicitAction === "scan_assets"
         ? "已识别到明确的素材扫描指令，正在启动本地增量扫描。"
-        : "已识别到明确的本地证据准备指令，正在启动场景切分与可用的本地语音转写。",
-      nextRoute: explicitAction === "scan_assets" ? "assets" : "analysis",
+        : explicitAction === "prepare_local_evidence"
+          ? "已识别到明确的本地证据准备指令，正在启动场景切分与可用的本地语音转写。"
+          : "已识别到明确的工作流启动指令，正在检查项目授权与任务状态。",
+      nextRoute: explicitAction === "scan_assets" ? "assets" : explicitAction === "prepare_local_evidence" ? "analysis" : "tasks",
       suggestedAction: explicitAction,
       actionReason,
       providerReady: Boolean(roleStatus?.ready),
