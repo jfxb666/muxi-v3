@@ -93,6 +93,7 @@ declare global {
         workspace: () => Promise<unknown>;
         chat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => Promise<unknown>;
         getPatch: (input: { patchId: string }) => Promise<unknown>;
+        discardPatch: (input: { patchId: string }) => Promise<unknown>;
         applyPatch: (input: { patchId: string }) => Promise<unknown>;
         runCheck: (input: { command: "typecheck" | "test" | "build" }) => Promise<unknown>;
         cancelCheck: () => Promise<unknown>;
