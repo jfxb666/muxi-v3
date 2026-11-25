@@ -398,7 +398,7 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
       resolve({
         exitCode: code,
         stdout: String(stdout).slice(-120_000),
-        stderr: (String(stderr) + (errorText ? "\\n" + errorText : "")).slice(-120_000),
+        stderr: (String(stderr) + (errorText ? "\n" + errorText : "")).slice(-120_000),
         cancelled,
       });
       if (activeCheck?.controller === controller) activeCheck = null;
