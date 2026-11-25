@@ -791,6 +791,22 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
     `,
   },
   {
+    version: 21,
+    name: "variant-planning-runs",
+    sql: `
+      CREATE TABLE IF NOT EXISTS variant_plan_runs (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+        planner_type TEXT NOT NULL CHECK (planner_type IN ('standard', 'story-aware')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_variant_plan_runs_batch ON variant_plan_runs(batch_id, created_at);
+      ALTER TABLE variants ADD COLUMN plan_run_id TEXT REFERENCES variant_plan_runs(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_variants_plan_run ON variants(plan_run_id);
+    `,
+  },
+  {
+{
     version: 22,
     name: "developer-agent-audit",
     sql: `
@@ -807,21 +823,6 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         workspace_path TEXT NOT NULL,
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
-    `,
-  },
-  {
-    version: 21,
-    name: "variant-planning-runs",
-    sql: `
-      CREATE TABLE IF NOT EXISTS variant_plan_runs (
-        id TEXT PRIMARY KEY,
-        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
-        planner_type TEXT NOT NULL CHECK (planner_type IN ('standard', 'story-aware')),
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      );
-      CREATE INDEX IF NOT EXISTS idx_variant_plan_runs_batch ON variant_plan_runs(batch_id, created_at);
-      ALTER TABLE variants ADD COLUMN plan_run_id TEXT REFERENCES variant_plan_runs(id) ON DELETE SET NULL;
-      CREATE INDEX IF NOT EXISTS idx_variants_plan_run ON variants(plan_run_id);
     `,
   },
 ];
