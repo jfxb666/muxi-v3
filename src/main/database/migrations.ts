@@ -802,6 +802,11 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
       CREATE INDEX IF NOT EXISTS idx_agent_developer_audit_workspace ON agent_developer_audit(workspace_path, created_at);
+      CREATE TABLE IF NOT EXISTS agent_developer_workspace (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        workspace_path TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
     `,
   },
   {
