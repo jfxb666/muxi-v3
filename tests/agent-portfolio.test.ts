@@ -71,4 +71,14 @@ describe("cross-project production portfolio agent", () => {
     const messages = state.chatCompletion.mock.calls[0][1] as Array<{ content: string }>;
     expect(messages.map((message) => message.content).join("\n")).toContain("[]");
   });
+
+  it("routes lightweight portfolio summaries to the dedicated fast model", async () => {
+    await replyToPortfolioAgent({ message: "简单总结所有项目状态" });
+    expect(state.getProviderForRole).toHaveBeenCalledWith("agent_production_fast");
+  });
+
+  it("keeps planning requests on the primary production model", async () => {
+    await replyToPortfolioAgent({ message: "请制定跨项目优先级和本周生产计划" });
+    expect(state.getProviderForRole).toHaveBeenCalledWith("agent_production_primary");
+  });
 });
