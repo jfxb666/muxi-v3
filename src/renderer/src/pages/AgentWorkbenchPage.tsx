@@ -99,10 +99,6 @@ export function AgentWorkbenchPage() {
     if (result.ok) setProductionHistory(result.data);
   }
 
-  useEffect(() => {
-    if (mode === "development") void refreshDeveloperWorkspace();
-  }, [mode]);
-
   async function refreshDeveloperWorkspace() {
     const [workspaceResult, auditResult] = await Promise.all([
       window.muxi.developerAgent.workspace() as Promise<Result<DeveloperWorkspace>>,
