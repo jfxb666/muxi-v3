@@ -379,7 +379,8 @@ function registerIpcHandlersGuarded(): void {
   ipcMain.handle("muxi:developerAgent:workspace", async () => {
     try {
       await developerAgent.restoreDeveloperWorkspace();
-      return ok({ ...developerAgent.getDeveloperWorkspace(), files: await developerAgent.listDeveloperWorkspaceFiles() });
+      const workspace = developerAgent.getDeveloperWorkspace();
+      return ok({ ...workspace, files: workspace.configured ? await developerAgent.listDeveloperWorkspaceFiles() : [] });
     } catch (err) { return fail(err); }
   });
 
