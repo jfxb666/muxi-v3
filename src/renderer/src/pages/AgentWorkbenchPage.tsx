@@ -41,6 +41,7 @@ export function AgentWorkbenchPage() {
   const [chatLines, setChatLines] = useState<ChatLine[]>([]);
   const [chatBusy, setChatBusy] = useState(false);
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
+  const [activeWorkflowRunId, setActiveWorkflowRunId] = useState<string | null>(null);
   const [productionHistory, setProductionHistory] = useState<AgentRun[]>([]);
   const [developerWorkspace, setDeveloperWorkspace] = useState<DeveloperWorkspace | null>(null);
   const [developerFiles, setDeveloperFiles] = useState<string[]>([]);
@@ -214,10 +215,11 @@ export function AgentWorkbenchPage() {
         setActiveRun(null);
         setNotice("跨项目会话为只读规划，不会启动生产任务；执行时请切换到具体项目。");
       } else {
-        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: nextLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; runStartError?: string }>;
+        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: nextLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; workflowRun?: { id: string; status: string } | null; runStartError?: string }>;
         if (!result.ok) throw new Error(result.error);
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
         if (result.data.run) setActiveRun(result.data.run);
+        if (result.data.workflowRun) setActiveWorkflowRunId(result.data.workflowRun.id);
         if (result.data.runStartError) setNotice(result.data.runStartError);
       void refreshProductionHistory();
       }
@@ -339,6 +341,7 @@ export function AgentWorkbenchPage() {
               <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 不执行写入操作" : "单项目上下文 · 操作受主进程授权约束"}</span>
               <button type="button" className="mui-btn mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
             </div>
+            {activeWorkflowRunId && <Link className="text-sm underline inline-flex items-center gap-1" to={`/project/${selectedProjectId}/workflow`}>查看刚启动的短剧批量剪辑工作流 <Bot size={14} /></Link>}
             {activeRun && <div className="rounded-lg p-3 space-y-2" style={{ border: "1px solid var(--color-border)" }}>
               <div className="flex items-center justify-between gap-2"><strong className="text-sm">本地任务 · {activeRun.status}</strong>{["queued", "running"].includes(activeRun.status) && <button type="button" className="mui-btn" onClick={() => void cancelActiveRun()}>取消任务</button>}</div>
               <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--color-border)" }}><div className="h-full" style={{ width: activeRun.progress + "%", background: "var(--color-mint)" }} /></div>
