@@ -92,6 +92,7 @@ export function getDeveloperWorkspace(): { path: string | null; configured: bool
   return { path: workspaceRoot, configured: Boolean(workspaceRoot), pendingPatchCount: pendingPatches.size };
 }
 export async function restoreDeveloperWorkspace(): Promise<void> {
+  if (workspaceRoot) return;
   try {
     const row = getDatabase().prepare("SELECT workspace_path FROM agent_developer_workspace WHERE id = 1").get() as { workspace_path: string } | undefined;
     if (row?.workspace_path) await setDeveloperWorkspace(row.workspace_path);
