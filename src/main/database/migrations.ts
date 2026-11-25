@@ -806,7 +806,6 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
     `,
   },
   {
-{
     version: 22,
     name: "developer-agent-audit",
     sql: `
