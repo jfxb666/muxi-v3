@@ -91,6 +91,7 @@ const api = {
     getPatch: (input: { patchId: string }) => invoke("muxi:developerAgent:getPatch", input),
     applyPatch: (input: { patchId: string }) => invoke("muxi:developerAgent:applyPatch", input),
     runCheck: (input: { command: "typecheck" | "test" | "build" }) => invoke("muxi:developerAgent:runCheck", input),
+    cancelCheck: () => invoke("muxi:developerAgent:cancelCheck"),
     audit: () => invoke("muxi:developerAgent:audit"),
   },
   ai: {
