@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   BarChart3, BookOpen, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
-  HelpCircle, Home, Layers, ListChecks, MonitorPlay, Moon, Scissors, Settings, Sparkles, Star, Sun, Workflow, X,
+  HelpCircle, Home, Layers, ListChecks, MonitorPlay, Moon, Scissors, Settings, Sparkles, Star, Sun, Workflow, X, Bot,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { assistantMessage, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
@@ -329,6 +329,7 @@ export function AppShell() {
           <div className="nav-section mui-eyebrow px-2 mb-1.5">工作空间</div>
           <nav className="space-y-0.5" aria-label="主导航">
             {(workflowMode === "quick" ? primaryNav.filter((item) => item.to === "/") : primaryNav).map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
+            <NavLink to="/agent" className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`} aria-label="Agent 工作台" title="Agent 工作台"><Bot size={16} strokeWidth={1.8} className="flex-shrink-0" /><span className="nav-text truncate">Agent 工作台</span></NavLink>
           </nav>
         </div>
 
