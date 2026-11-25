@@ -198,6 +198,7 @@ export async function applyDeveloperPatch(patchId: string): Promise<{ applied: s
     if (currentHash !== file.previousHash) throw new Error(`文件 ${file.path} 在补丁生成后发生变化；为避免覆盖用户修改，已拒绝应用，请重新读取后生成补丁`);
   }
   const applied: string[] = [];
+  const written: Array<{ target: string; previousContent: string | null }> = [];
   try {
     for (const file of patch.files) {
       const target = path.resolve(root, file.path);
@@ -205,13 +206,42 @@ export async function applyDeveloperPatch(patchId: string): Promise<{ applied: s
       const parent = await fs.realpath(path.dirname(target));
       if (!isInside(root, parent)) throw new Error("补丁父目录超出工作区");
       const temp = target + `.muxi-${randomUUID()}.tmp`;
-      await fs.writeFile(temp, file.content, { encoding: "utf8", flag: "wx" });
-      await fs.rename(temp, target);
+      try {
+        await fs.writeFile(temp, file.content, { encoding: "utf8", flag: "wx" });
+        await fs.rename(temp, target);
+      } finally {
+        await fs.rm(temp, { force: true }).catch(() => undefined);
+      }
+      written.push({ target, previousContent: file.previousContent });
       applied.push(file.path);
     }
   } catch (error) {
-    // Atomic per-file replacement; files already replaced remain visible and are listed in the error.
+    const rollbackFailures: string[] = [];
+    for (const item of written.reverse()) {
+      try {
+        if (item.previousContent === null) {
+          await fs.rm(item.target, { force: true });
+        } else {
+          const temp = item.target + `.muxi-rollback-${randomUUID()}.tmp`;
+          try {
+            await fs.writeFile(temp, item.previousContent, { encoding: "utf8", flag: "wx" });
+            await fs.rename(temp, item.target);
+          } finally {
+            await fs.rm(temp, { force: true }).catch(() => undefined);
+          }
+        }
+      } catch {
+        rollbackFailures.push(path.relative(root, item.target).split(path.sep).join("/"));
+      }
+    }
     pendingPatches.delete(patchId);
+    audit("patch_apply_partial_failure", { patchId, applied, rollbackFailures, error: error instanceof Error ? error.message : String(error) });
+    if (rollbackFailures.length > 0) {
+      throw new Error(`补丁应用失败，且以下文件自动回滚失败：${rollbackFailures.join(", ")}。已成功写入：${applied.join(", ") || "无"}。请立即检查工作区。`);
+    }
+    throw new Error(`补丁应用失败，已自动回滚此前写入的文件；工作区未保留本次部分变更。原因：${error instanceof Error ? error.message : String(error)}`);
+  }
+  pendingPatches.delete(patchId);
     audit("patch_apply_partial_failure", { patchId, applied, error: error instanceof Error ? error.message : String(error) });
     throw new Error(`补丁未能完整应用；已写入文件：${applied.join(", ") || "无"}。原因：${error instanceof Error ? error.message : String(error)}`);
   }
