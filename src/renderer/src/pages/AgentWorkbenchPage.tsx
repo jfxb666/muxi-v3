@@ -38,7 +38,7 @@ export function AgentWorkbenchPage() {
   const [chatBusy, setChatBusy] = useState(false);
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const roles = mode === "production" ? PRODUCTION : DEVELOPMENT;
-  const configuredCount = useMemo(() => roles.filter((role) => !!bindings[role.key]).length, [roles, bindings]);
+  const configuredCount = useMemo(() => roles.filter((role) => { const binding = bindings[role.key]; const provider = providers.find((item) => item.id === binding?.providerId); return !!binding?.model && provider?.enabled === 1 && provider.hasKey; }).length, [roles, bindings, providers]);
 
   async function load() {
     setLoading(true);
@@ -193,7 +193,7 @@ export function AgentWorkbenchPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" className="mui-btn" disabled={!binding.providerId || busy === binding.providerId} onClick={() => void refreshModels(binding.providerId)}><RefreshCw size={14} />刷新模型</button>
-                  <button type="button" className="mui-btn mui-btn-primary" disabled={!binding.providerId || !binding.model || busy === role.key} onClick={() => void saveRole(role)}><Save size={14} />{busy === role.key ? "保存中…" : "保存绑定"}</button>
+                  <button type="button" className="mui-btn mui-btn-primary" disabled={!binding.providerId || !binding.model || providers.find((provider) => provider.id === binding.providerId)?.enabled !== 1 || !providers.find((provider) => provider.id === binding.providerId)?.hasKey || busy === role.key} onClick={() => void saveRole(role)}><Save size={14} />{busy === role.key ? "保存中…" : "保存绑定"}</button>
                 </div>
               </div>;
             })}
