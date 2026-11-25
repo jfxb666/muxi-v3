@@ -10,6 +10,10 @@ type Binding = { providerId: string; model: string };
 type ProjectOption = { id: string; name: string };
 type AgentRun = { id: string; status: string; progress: number; currentStep: string; events: Array<{ id: string; type: string; message: string; at: string }>; error?: string };
 type ChatLine = { role: "user" | "assistant"; content: string };
+type DeveloperWorkspace = { path: string | null; configured: boolean; pendingPatchCount: number; files?: string[] };
+type DeveloperPatch = { id: string; createdAt: string; files: Array<{ path: string; reason: string; content: string; previousContent: string | null }> };
+type DeveloperCheck = { command: "typecheck" | "test" | "build"; ok: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number };
+type DeveloperAudit = { id: string; action: string; workspace: string; details: unknown; createdAt: string };
 type RoleKey = "agent_production_primary" | "agent_production_vision" | "agent_production_fast" | "agent_developer_primary" | "agent_developer_code" | "agent_developer_fast";
 type RoleMeta = { key: RoleKey; label: string; description: string };
 const PRODUCTION: RoleMeta[] = [
@@ -37,6 +41,14 @@ export function AgentWorkbenchPage() {
   const [chatLines, setChatLines] = useState<ChatLine[]>([]);
   const [chatBusy, setChatBusy] = useState(false);
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
+  const [developerWorkspace, setDeveloperWorkspace] = useState<DeveloperWorkspace | null>(null);
+  const [developerFiles, setDeveloperFiles] = useState<string[]>([]);
+  const [developerInput, setDeveloperInput] = useState("");
+  const [developerChat, setDeveloperChat] = useState<ChatLine[]>([]);
+  const [developerBusy, setDeveloperBusy] = useState(false);
+  const [developerPatch, setDeveloperPatch] = useState<DeveloperPatch | null>(null);
+  const [developerCheck, setDeveloperCheck] = useState<DeveloperCheck | null>(null);
+  const [developerAudit, setDeveloperAudit] = useState<DeveloperAudit[]>([]);
   const roles = mode === "production" ? PRODUCTION : DEVELOPMENT;
   const configuredCount = useMemo(() => roles.filter((role) => { const binding = bindings[role.key]; const provider = providers.find((item) => item.id === binding?.providerId); return !!binding?.model && provider?.enabled === 1 && provider.hasKey; }).length, [roles, bindings, providers]);
 
@@ -76,6 +88,99 @@ export function AgentWorkbenchPage() {
   }
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (mode === "development") void refreshDeveloperWorkspace();
+  }, [mode]);
+
+  async function refreshDeveloperWorkspace() {
+    const [workspaceResult, auditResult] = await Promise.all([
+      window.muxi.developerAgent.workspace() as Promise<Result<DeveloperWorkspace>>,
+      window.muxi.developerAgent.audit() as Promise<Result<DeveloperAudit[]>>,
+    ]);
+    if (workspaceResult.ok) {
+      setDeveloperWorkspace(workspaceResult.data);
+      setDeveloperFiles(workspaceResult.data.files || []);
+    }
+    if (auditResult.ok) setDeveloperAudit(auditResult.data);
+  }
+
+  async function chooseDeveloperWorkspace() {
+    setDeveloperBusy(true);
+    setNotice("");
+    try {
+      const result = await window.muxi.developerAgent.selectWorkspace() as Result<{ path: string; fileCount: number } | null>;
+      if (!result.ok) throw new Error(result.error);
+      if (!result.data) return;
+      setDeveloperChat([]);
+      setDeveloperPatch(null);
+      setDeveloperCheck(null);
+      await refreshDeveloperWorkspace();
+      setNotice("代码工作区已连接，可开始让 Agent 理解代码库");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "选择代码工作区失败");
+    } finally {
+      setDeveloperBusy(false);
+    }
+  }
+
+  async function sendDeveloperMessage() {
+    const message = developerInput.trim();
+    if (!message || !developerWorkspace?.configured || developerBusy) return;
+    const next = [...developerChat, { role: "user" as const, content: message }];
+    setDeveloperChat(next);
+    setDeveloperInput("");
+    setDeveloperBusy(true);
+    setNotice("");
+    try {
+      const result = await window.muxi.developerAgent.chat({ message, history: next.slice(-8) }) as Result<{ reply: string; pendingPatch: { id: string } | null }>;
+      if (!result.ok) throw new Error(result.error);
+      setDeveloperChat((current) => [...current, { role: "assistant", content: result.data.reply }]);
+      if (result.data.pendingPatch?.id) {
+        const patchResult = await window.muxi.developerAgent.getPatch({ patchId: result.data.pendingPatch.id }) as Result<DeveloperPatch>;
+        if (patchResult.ok) setDeveloperPatch(patchResult.data);
+      }
+      await refreshDeveloperWorkspace();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "开发 Agent 请求失败");
+    } finally {
+      setDeveloperBusy(false);
+    }
+  }
+
+  async function applyDeveloperPatch() {
+    if (!developerPatch || developerBusy) return;
+    setDeveloperBusy(true);
+    try {
+      const result = await window.muxi.developerAgent.applyPatch({ patchId: developerPatch.id }) as Result<{ applied: string[] }>;
+      if (!result.ok) throw new Error(result.error);
+      setNotice("补丁已应用：" + result.data.applied.join("、"));
+      setDeveloperPatch(null);
+      await refreshDeveloperWorkspace();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "补丁应用失败");
+    } finally {
+      setDeveloperBusy(false);
+    }
+  }
+
+  async function runDeveloperCheck(command: "typecheck" | "test" | "build") {
+    if (!developerWorkspace?.configured || developerBusy) return;
+    setDeveloperBusy(true);
+    setDeveloperCheck(null);
+    setNotice("正在执行固定白名单命令：npm run " + command);
+    try {
+      const result = await window.muxi.developerAgent.runCheck({ command }) as Result<DeveloperCheck>;
+      if (!result.ok) throw new Error(result.error);
+      setDeveloperCheck(result.data);
+      setNotice(result.data.ok ? "验证通过：npm run " + command : "验证失败：npm run " + command + "，请检查输出");
+      await refreshDeveloperWorkspace();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "验证命令执行失败");
+    } finally {
+      setDeveloperBusy(false);
+    }
+  }
+
   useEffect(() => {
     if (mode !== "production" || !activeRun || !["queued", "running"].includes(activeRun.status)) return;
     let cancelled = false;
