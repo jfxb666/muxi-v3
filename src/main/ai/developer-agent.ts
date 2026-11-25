@@ -22,9 +22,9 @@ type PendingPatch = { id: string; files: PendingFile[]; createdAt: string };
 type WorkspaceAudit = { id: string; action: string; workspace: string; details: unknown; createdAt: string };
 type DeveloperCommand = "typecheck" | "test" | "build";
 const SAFE_DEVELOPER_SCRIPTS: Record<DeveloperCommand, RegExp> = {
-  typecheck: /^tsc(?:\\s+-[a-zA-Z][\\w-]*(?:\\s+[\\w./-]+)*)*$/,
+  typecheck: /^tsc(?:\s+-[a-zA-Z][\w-]*(?:\s+[\w./-]+)*)*$/,
   test: /^(?:vitest run|jest(?: --runInBand)?|node --test)$/,
-  build: /^(?:vite build|tsc -p [\\w./-]+(?: && tsc -p [\\w./-]+)* && vite build)$/,
+  build: /^(?:vite build|tsc -p [\w./-]+(?: && tsc -p [\w./-]+)* && vite build)$/,
 };
 
 let workspaceRoot: string | null = null;
