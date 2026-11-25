@@ -688,6 +688,9 @@ function registerIpcHandlersGuarded(): void {
       return ok(agentRuntime.listAgentRuns(projectId));
     } catch (err) { return fail(err); }
   });
+  ipcMain.handle("muxi:ai:agentRunListAll", () => {
+    try { return ok(agentRuntime.listAllAgentRuns()); } catch (err) { return fail(err); }
+  });
 
   ipcMain.handle("muxi:ai:agentRunCancel", (_event, raw: unknown) => {
     try {
