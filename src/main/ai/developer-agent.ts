@@ -82,6 +82,7 @@ export async function setDeveloperWorkspace(inputPath: string): Promise<{ path: 
   if (real === path.parse(real).root) throw new Error("不能把磁盘根目录设为代码工作区");
   workspaceRoot = real;
   pendingPatches.clear();
+  getDatabase().prepare("INSERT INTO agent_developer_workspace (id, workspace_path, updated_at) VALUES (1, ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET workspace_path = excluded.workspace_path, updated_at = datetime('now')").run(real);
   const files = await listDeveloperWorkspaceFiles();
   audit("workspace_selected", { fileCount: files.length });
   return { path: real, fileCount: files.length };
@@ -90,6 +91,16 @@ export async function setDeveloperWorkspace(inputPath: string): Promise<{ path: 
 export function getDeveloperWorkspace(): { path: string | null; configured: boolean; pendingPatchCount: number } {
   return { path: workspaceRoot, configured: Boolean(workspaceRoot), pendingPatchCount: pendingPatches.size };
 }
+export async function restoreDeveloperWorkspace(): Promise<void> {
+  try {
+    const row = getDatabase().prepare("SELECT workspace_path FROM agent_developer_workspace WHERE id = 1").get() as { workspace_path: string } | undefined;
+    if (row?.workspace_path) await setDeveloperWorkspace(row.workspace_path);
+  } catch {
+    workspaceRoot = null;
+    pendingPatches.clear();
+  }
+}
+
 
 export async function listDeveloperWorkspaceFiles(): Promise<string[]> {
   const root = requireWorkspace();
