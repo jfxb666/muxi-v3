@@ -50,6 +50,7 @@ export function AgentWorkbenchPage() {
   const [developerBusy, setDeveloperBusy] = useState(false);
   const [developerPatch, setDeveloperPatch] = useState<DeveloperPatch | null>(null);
   const [developerCheck, setDeveloperCheck] = useState<DeveloperCheck | null>(null);
+  const [developerCheckRunning, setDeveloperCheckRunning] = useState(false);
   const [developerAudit, setDeveloperAudit] = useState<DeveloperAudit[]>([]);
   const roles = mode === "production" ? PRODUCTION : DEVELOPMENT;
   const configuredCount = useMemo(() => roles.filter((role) => { const binding = bindings[role.key]; const provider = providers.find((item) => item.id === binding?.providerId); return !!binding?.model && provider?.enabled === 1 && provider.hasKey; }).length, [roles, bindings, providers]);
@@ -174,8 +175,9 @@ export function AgentWorkbenchPage() {
   async function runDeveloperCheck(command: "typecheck" | "test" | "build") {
     if (!developerWorkspace?.configured || developerBusy) return;
     setDeveloperBusy(true);
+    setDeveloperCheckRunning(true);
     setDeveloperCheck(null);
-    setNotice("正在执行固定白名单命令：npm run " + command);
+    setNotice("正在执行固定验证命令：npm run " + command + "（已禁用隐式 pre/post 生命周期脚本）");
     try {
       const result = await window.muxi.developerAgent.runCheck({ command }) as Result<DeveloperCheck>;
       if (!result.ok) throw new Error(result.error);
@@ -185,8 +187,15 @@ export function AgentWorkbenchPage() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "验证命令执行失败");
     } finally {
+      setDeveloperCheckRunning(false);
       setDeveloperBusy(false);
     }
+  }
+
+  async function cancelDeveloperCheck() {
+    const result = await window.muxi.developerAgent.cancelCheck() as Result<{ cancelled: boolean }>;
+    if (!result.ok) setNotice(result.error);
+    else setNotice(result.data.cancelled ? "已发送取消请求，正在终止验证进程树…" : "当前没有正在运行的验证命令");
   }
 
   useEffect(() => {
@@ -289,7 +298,7 @@ export function AgentWorkbenchPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold flex items-center gap-2">{mode === "production" ? <Clapperboard size={19} /> : <Code2 size={19} />}{mode === "production" ? "MUXI 智能生产助手" : "开发工程师"}</h2>
-                <p className="text-sm mt-1" style={{ color: "var(--color-text-dim)" }}>{mode === "production" ? "负责项目理解、素材分析、剧情策划和生产工作流调度。" : "独立配置代码任务模型。代码仓库读取、受控命令执行与文件变更审查执行宿主尚未接通，当前不会伪装成可执行的 Coding Agent。"}</p>
+                <p className="text-sm mt-1" style={{ color: "var(--color-text-dim)" }}>{mode === "production" ? "负责项目理解、素材分析、剧情策划和生产工作流调度。" : "独立配置代码任务模型。可读取已选工作区源码、生成待审查补丁，并通过固定验证命令执行类型检查、单元测试和构建。"}</p>
               </div>
               <span className="text-xs rounded-full px-2 py-1" style={{ background: "var(--glass-bg-soft)", color: "var(--color-text-dim)" }}>{configuredCount}/3 已配置</span>
             </div>
@@ -385,6 +394,7 @@ export function AgentWorkbenchPage() {
                   <button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void runDeveloperCheck("typecheck")}>运行类型检查</button>
                   <button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void runDeveloperCheck("test")}>运行单元测试</button>
                   <button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void runDeveloperCheck("build")}>运行构建</button>
+                  {developerCheckRunning && <button type="button" className="mui-btn" onClick={() => void cancelDeveloperCheck()}>取消当前命令</button>}
                 </div>
                 {developerCheck && <div className="rounded-lg p-3 space-y-2" style={{ background: "var(--glass-bg-soft)" }}>
                   <div className="flex justify-between items-center"><strong className="text-sm">npm run {developerCheck.command}</strong><span className="text-xs">{developerCheck.ok ? "通过" : "失败"} · {Math.round(developerCheck.durationMs / 1000)} 秒</span></div>
@@ -417,7 +427,7 @@ export function AgentWorkbenchPage() {
           </div>
           <div className="mui-card p-4 space-y-2">
             <h3 className="font-semibold">权限隔离原则</h3>
-            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>生产角色只开放 MUXI 生产业务工具；开发角色独立配置，未来仅通过受控执行宿主访问仓库和命令。两类工具不会因为共享模型服务商而共享权限。</p>
+            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>生产角色只开放 MUXI 生产业务工具；开发角色只能访问用户明确选择的本地工作区，补丁需人工审查后应用，验证命令单独点击启动并可取消。验证脚本仍以当前系统账户权限运行，执行前必须审查 package.json；当前不是操作系统级沙箱。两类角色不会因为共享 Provider 而共享工具权限。</p>
           </div>
         </aside>
       </div>
