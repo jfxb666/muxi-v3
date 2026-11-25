@@ -106,6 +106,7 @@ const api = {
       invoke("muxi:ai:agentRunStart", input),
     getRun: (input: { runId: string }) => invoke("muxi:ai:agentRunGet", input),
     listRuns: (input: { projectId: string }) => invoke("muxi:ai:agentRunList", input),
+    listAllRuns: () => invoke("muxi:ai:agentRunListAll"),
     cancelRun: (input: { runId: string }) => invoke("muxi:ai:agentRunCancel", input),
   },
   workflows: {
