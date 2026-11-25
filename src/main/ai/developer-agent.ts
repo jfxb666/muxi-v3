@@ -44,7 +44,7 @@ function isInside(root: string, candidate: string): boolean {
 }
 
 function normalizeRelativePath(value: string): string {
-  if (typeof value !== "string" || !value.trim() || value.length > 500 || value.includes("\\0")) throw new Error("文件路径无效");
+  if (typeof value !== "string" || !value.trim() || value.length > 500 || value.includes(String.fromCharCode(0))) throw new Error("文件路径无效");
   const normalized = path.normalize(value.trim()).replace(/\\/g, "/");
   if (path.isAbsolute(normalized) || normalized === ".." || normalized.startsWith("../") || normalized.split("/").some((part) => part === ".." || IGNORED_NAMES.has(part) || SECRET_NAME.test(part))) {
     throw new Error("该路径超出工作区或属于受保护目录/密钥文件");
@@ -305,9 +305,8 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
   const env = { ...process.env, CI: "1", npm_config_audit: "false", npm_config_fund: "false" };
   const result = await new Promise<{ exitCode: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     execFile(executable, args, { cwd: root, env, timeout: 10 * 60 * 1000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      const code = typeof (error as NodeJS.ErrnoException & { code?: unknown })?.code === "number"
-        ? (error as NodeJS.ErrnoException & { code: number }).code : error ? 1 : 0;
-      if (error && !("code" in error)) reject(error);
+      const code = error && typeof error.code === "number" ? error.code : error ? 1 : 0;
+      if (error && typeof error.code !== "number") reject(error);
       else resolve({ exitCode: code, stdout: String(stdout).slice(-120_000), stderr: String(stderr).slice(-120_000) });
     });
   });
