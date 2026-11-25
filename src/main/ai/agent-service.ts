@@ -152,7 +152,9 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
       : "";
 
   const evidenceCounts = getProjectEvidenceCounts(input.projectId);
-  const roleStatus = getRoleStatus("story_analysis");
+  const configuredProductionRole = getRoleStatus("agent_production_primary");
+  const activeRole = configuredProductionRole?.ready ? "agent_production_primary" : "story_analysis";
+  const roleStatus = getRoleStatus(activeRole);
   const fallbackRoute = recommendedRoute(overview, evidenceCounts.sceneAssetCount);
 
   // Explicit local commands are deterministic and do not need a chat-model round trip.
@@ -178,7 +180,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
     };
   }
 
-  const provider = getProviderForRole("story_analysis");
+  const provider = getProviderForRole(activeRole);
   if (!provider) {
     return {
       reply: "剧情分析模型当前不可用。请检查 Provider 是否启用、API Key 是否保存，再执行连接测试。",
