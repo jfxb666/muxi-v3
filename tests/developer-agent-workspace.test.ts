@@ -3,9 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 import { runMigrations } from "../src/main/database/migrations";
 
-const state = vi.hoisted(() => ({ db: null as DatabaseSync | null, chatCompletion: vi.fn(), getRoleStatus: vi.fn(), getProviderForRole: vi.fn(), execFile: vi.fn() }));
+const state = vi.hoisted(() => ({ db: null as DatabaseSync | null, chatCompletion: vi.fn(), getRoleStatus: vi.fn(), getProviderForRole: vi.fn(), execFile: vi.fn(), spawn: vi.fn() }));
 vi.mock("../src/main/database/connection", () => ({
   getDatabase: () => {
     if (!state.db) throw new Error("test database not initialized");
@@ -13,7 +14,7 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 vi.mock("../src/main/ai/provider-adapter", () => ({ chatCompletion: state.chatCompletion }));
-vi.mock("node:child_process", () => ({ execFile: state.execFile }));
+vi.mock("node:child_process", () => ({ execFile: state.execFile, spawn: state.spawn }));
 vi.mock("../src/main/services/provider-service", () => ({
   getProviderForRole: state.getProviderForRole,
   getRoleStatus: state.getRoleStatus,
@@ -33,12 +34,13 @@ import {
 
 let root = "";
 let outside = "";
-let finishCheck: ((error: Error | null, stdout: string, stderr: string) => void) | null = null;
+let checkChild: EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; pid?: number; kill: ReturnType<typeof vi.fn> } | null = null;
 
 beforeEach(async () => {
   state.chatCompletion.mockReset();
   state.execFile.mockReset();
-  finishCheck = null;
+  state.spawn.mockReset();
+  checkChild = null;
   state.getRoleStatus.mockReset().mockReturnValue({ ready: true, reason: null });
   state.getProviderForRole.mockReset().mockReturnValue({ id: "provider", displayName: "test", baseUrl: "https://api.example.com/v1", defaultModel: "code", timeoutMs: 5000, maxRetries: 0 });
   state.db = new DatabaseSync(":memory:");
@@ -181,29 +183,40 @@ describe("developer agent workspace boundary", () => {
 
   it("runs only the selected npm script with lifecycle hooks disabled and bounded output", async () => {
     await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "echo test" } }));
-    state.execFile.mockImplementation((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
-      finishCheck = callback;
-      return { pid: undefined };
+    state.spawn.mockImplementation((_file: string, _args: string[]) => {
+      const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; pid?: number; kill: ReturnType<typeof vi.fn> };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.pid = undefined;
+      child.kill = vi.fn();
+      checkChild = child;
+      return child;
     });
     const pending = runDeveloperCheck("test");
-    await vi.waitFor(() => expect(state.execFile).toHaveBeenCalledTimes(1));
-    const args = state.execFile.mock.calls[0][1] as string[];
+    await vi.waitFor(() => expect(state.spawn).toHaveBeenCalledTimes(1));
+    const args = state.spawn.mock.calls[0][1] as string[];
     expect(args.join(" ")).toContain("npm --ignore-scripts run test");
-    finishCheck?.(null, "unit tests passed", "");
+    checkChild?.stdout.emit("data", Buffer.from("unit tests passed"));
+    checkChild?.emit("close", 0, null);
     const result = await pending;
     expect(result).toMatchObject({ ok: true, cancelled: false, exitCode: 0, stdout: "unit tests passed" });
   });
 
   it("cancels a running validation command and never reports it as successful", async () => {
     await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "long-running test" } }));
-    state.execFile.mockImplementation((_file: string, _args: string[], _options: { signal: AbortSignal }, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
-      finishCheck = callback;
-      return { pid: undefined };
+    state.spawn.mockImplementation((_file: string, _args: string[], options: { signal: AbortSignal }) => {
+      const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; pid?: number; kill: ReturnType<typeof vi.fn> };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.pid = undefined;
+      child.kill = vi.fn();
+      checkChild = child;
+      options.signal.addEventListener("abort", () => child.emit("close", null, "SIGTERM"), { once: true });
+      return child;
     });
     const pending = runDeveloperCheck("test");
-    await vi.waitFor(() => expect(state.execFile).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(state.spawn).toHaveBeenCalledTimes(1));
     expect(cancelDeveloperCheck()).toBe(true);
-    finishCheck?.(null, "", "");
     const result = await pending;
     expect(result).toMatchObject({ ok: false, cancelled: true, exitCode: 130 });
   });
