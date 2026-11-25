@@ -70,9 +70,10 @@ describe("developer agent workspace boundary", () => {
     expect(await listDeveloperWorkspaceFiles()).toContain("src/index.ts");
     expect(await listDeveloperWorkspaceFiles()).not.toContain(".env");
     expect(await listDeveloperWorkspaceFiles()).not.toContain("node_modules/ignored.js");
-    expect(getDeveloperWorkspace()).toMatchObject({ path: root, configured: true });
+    const realRoot = await fs.realpath(root);
+    expect(getDeveloperWorkspace()).toMatchObject({ path: realRoot, configured: true });
     const saved = state.db!.prepare("SELECT workspace_path FROM agent_developer_workspace WHERE id = 1").get() as { workspace_path: string };
-    expect(saved.workspace_path).toBe(root);
+    expect(saved.workspace_path).toBe(realRoot);
   });
 
   it("redacts credential-like source lines before exposing content to the model", async () => {
