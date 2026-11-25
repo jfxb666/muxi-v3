@@ -67,7 +67,7 @@ export function AgentWorkbenchPage() {
       if (projectResult.ok) {
         const nextProjects = projectResult.data || [];
         setProjects(nextProjects);
-        setSelectedProjectId((current) => current || nextProjects[0]?.id || "");
+        setSelectedProjectId((current) => current || "__all__");
       }
       const nextBindings: Partial<Record<RoleKey, Binding>> = {};
       [...PRODUCTION, ...DEVELOPMENT].forEach((role, index) => {
@@ -200,11 +200,19 @@ export function AgentWorkbenchPage() {
     setChatBusy(true);
     setNotice("");
     try {
-      const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: nextLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; runStartError?: string }>;
-      if (!result.ok) throw new Error(result.error);
-      setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
-      if (result.data.run) setActiveRun(result.data.run);
-      if (result.data.runStartError) setNotice(result.data.runStartError);
+      if (selectedProjectId === "__all__") {
+        const result = await window.muxi.ai.portfolioChat({ message, history: nextLines.slice(-8) }) as Result<{ reply: string; providerReady: boolean; projectCount: number }>;
+        if (!result.ok) throw new Error(result.error);
+        setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
+        setActiveRun(null);
+        setNotice("跨项目会话为只读规划，不会启动生产任务；执行时请切换到具体项目。");
+      } else {
+        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: nextLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; runStartError?: string }>;
+        if (!result.ok) throw new Error(result.error);
+        setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
+        if (result.data.run) setActiveRun(result.data.run);
+        if (result.data.runStartError) setNotice(result.data.runStartError);
+      }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Agent 请求失败");
     } finally {
@@ -308,10 +316,10 @@ export function AgentWorkbenchPage() {
 
           {mode === "production" ? <div className="mui-card p-5 space-y-3">
             <h3 className="font-semibold flex items-center gap-2"><Sparkles size={17} />生产助手</h3>
-            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>工作台独立于项目；执行具体生产任务时，必须明确选择目标项目。当前调用既有项目 Agent 能力，尚未实现跨项目统一知识上下文。</p>
+            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>支持全部项目汇总规划与单项目任务执行。全部项目会话只读取安全统计；启动生产操作前必须切换到具体项目。</p>
             <label className="block text-sm space-y-1">目标项目
               <select className="mui-input w-full" value={selectedProjectId} onChange={(event) => { setSelectedProjectId(event.target.value); setChatLines([]); setActiveRun(null); }}>
-                <option value="">选择项目</option>
+                <option value="__all__">全部项目（跨项目统筹）</option>
                 {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             </label>
@@ -320,7 +328,7 @@ export function AgentWorkbenchPage() {
             </div>
             <textarea className="mui-input w-full min-h-24" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="告诉生产助手你要完成什么…" disabled={!selectedProjectId || chatBusy} />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId ? "项目内上下文 · 操作仍受主进程授权约束" : "请先选择目标项目"}</span>
+              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 不执行写入操作" : "单项目上下文 · 操作受主进程授权约束"}</span>
               <button type="button" className="mui-btn mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
             </div>
             {activeRun && <div className="rounded-lg p-3 space-y-2" style={{ border: "1px solid var(--color-border)" }}>
