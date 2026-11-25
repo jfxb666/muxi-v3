@@ -150,8 +150,14 @@ export async function replyToPortfolioAgent(input: {
     exportCount: project.export_count,
     updatedAt: project.updated_at,
   }));
-  const role = getRoleStatus("agent_production_primary");
-  const activeRole = role?.ready ? "agent_production_primary" : "story_analysis";
+  const fastRole = getRoleStatus("agent_production_fast");
+  const primaryRole = getRoleStatus("agent_production_primary");
+  const quickRequest = input.message.length <= 120 && /(简单总结|概括|快速看|列出|有哪些|当前状态|进度概览|summari[sz]e|quick overview)/i.test(input.message);
+  const activeRole = quickRequest && fastRole?.ready
+    ? "agent_production_fast"
+    : primaryRole?.ready
+      ? "agent_production_primary"
+      : "story_analysis";
   const status = getRoleStatus(activeRole);
   if (!status?.ready) {
     const available = safePortfolio.filter((project) => project.rootStatus === "available").length;
@@ -210,7 +216,13 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
 
   const evidenceCounts = getProjectEvidenceCounts(input.projectId);
   const configuredProductionRole = getRoleStatus("agent_production_primary");
-  const activeRole = configuredProductionRole?.ready ? "agent_production_primary" : "story_analysis";
+  const configuredFastRole = getRoleStatus("agent_production_fast");
+  const quickRequest = input.message.length <= 120 && /(简单总结|概括|快速看|列出|有哪些|当前状态|进度概览|summari[sz]e|quick overview)/i.test(input.message);
+  const activeRole = quickRequest && configuredFastRole?.ready
+    ? "agent_production_fast"
+    : configuredProductionRole?.ready
+      ? "agent_production_primary"
+      : "story_analysis";
   const roleStatus = getRoleStatus(activeRole);
   const fallbackRoute = recommendedRoute(overview, evidenceCounts.sceneAssetCount);
 
