@@ -42,6 +42,7 @@ beforeEach(async () => {
   await fs.mkdir(path.join(root, "src"));
   await fs.mkdir(path.join(root, "node_modules"));
   await fs.writeFile(path.join(root, "src", "index.ts"), 'export const apiKey = "sk-example-secret";\nexport const value = 1;');
+  await fs.writeFile(path.join(root, "src", "safe.ts"), "export const value = 1;");
   await fs.writeFile(path.join(root, ".env"), "API_KEY=do-not-read");
   await fs.writeFile(path.join(root, "node_modules", "ignored.js"), "ignored");
   await fs.writeFile(path.join(outside, "secret.ts"), "outside");
@@ -84,7 +85,7 @@ describe("developer agent workspace boundary", () => {
       type: "function",
       function: {
         name: "propose_file_changes",
-        arguments: JSON.stringify({ files: [{ path: "src/index.ts", content: "export const value = 2;", reason: "Fix value" }] }),
+        arguments: JSON.stringify({ files: [{ path: "src/safe.ts", content: "export const value = 2;", reason: "Fix value" }] }),
       },
     };
     state.chatCompletion
@@ -92,12 +93,12 @@ describe("developer agent workspace boundary", () => {
       .mockResolvedValueOnce({ ok: true, content: "已准备补丁，尚未写入。", httpStatus: 200, toolCalls: [] });
     const result = await replyToDeveloperAgent({ message: "请修改 value" });
     expect(result.pendingPatch?.id).toBeTruthy();
-    expect(await fs.readFile(path.join(root, "src", "index.ts"), "utf8")).toContain("value = 1");
+    expect(await fs.readFile(path.join(root, "src", "safe.ts"), "utf8")).toContain("value = 1");
     const staged = getPendingDeveloperPatch(result.pendingPatch!.id);
     expect(staged?.files[0].previousContent).toContain("value = 1");
     const applied = await applyDeveloperPatch(result.pendingPatch!.id);
-    expect(applied.applied).toEqual(["src/index.ts"]);
-    expect(await fs.readFile(path.join(root, "src", "index.ts"), "utf8")).toBe("export const value = 2;");
+    expect(applied.applied).toEqual(["src/safe.ts"]);
+    expect(await fs.readFile(path.join(root, "src", "safe.ts"), "utf8")).toBe("export const value = 2;");
   });
 
   it("refuses to overwrite a file changed after the patch was staged", async () => {
@@ -106,16 +107,16 @@ describe("developer agent workspace boundary", () => {
       type: "function",
       function: {
         name: "propose_file_changes",
-        arguments: JSON.stringify({ files: [{ path: "src/index.ts", content: "export const value = 3;", reason: "Update value" }] }),
+        arguments: JSON.stringify({ files: [{ path: "src/safe.ts", content: "export const value = 3;", reason: "Update value" }] }),
       },
     };
     state.chatCompletion
       .mockResolvedValueOnce({ ok: true, content: "", httpStatus: 200, toolCalls: [proposed] })
       .mockResolvedValueOnce({ ok: true, content: "补丁已暂存。", httpStatus: 200, toolCalls: [] });
     const result = await replyToDeveloperAgent({ message: "请修改 value" });
-    await fs.writeFile(path.join(root, "src", "index.ts"), "export const value = 99;");
+    await fs.writeFile(path.join(root, "src", "safe.ts"), "export const value = 99;");
     await expect(applyDeveloperPatch(result.pendingPatch!.id)).rejects.toThrow(/发生变化/);
-    expect(await fs.readFile(path.join(root, "src", "index.ts"), "utf8")).toBe("export const value = 99;");
+    expect(await fs.readFile(path.join(root, "src", "safe.ts"), "utf8")).toBe("export const value = 99;");
   });
 
 });
