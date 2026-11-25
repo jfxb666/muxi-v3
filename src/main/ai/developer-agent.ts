@@ -21,6 +21,11 @@ type PendingFile = { path: string; content: string; previousContent: string | nu
 type PendingPatch = { id: string; files: PendingFile[]; createdAt: string };
 type WorkspaceAudit = { id: string; action: string; workspace: string; details: unknown; createdAt: string };
 type DeveloperCommand = "typecheck" | "test" | "build";
+const SAFE_DEVELOPER_SCRIPTS: Record<DeveloperCommand, RegExp> = {
+  typecheck: /^tsc(?:\\s+-[a-zA-Z][\\w-]*(?:\\s+[\\w./-]+)*)*$/,
+  test: /^(?:vitest run|jest(?: --runInBand)?|node --test)$/,
+  build: /^(?:vite build|tsc -p [\\w./-]+(?: && tsc -p [\\w./-]+)* && vite build)$/,
+};
 
 let workspaceRoot: string | null = null;
 const pendingPatches = new Map<string, PendingPatch>();
@@ -384,6 +389,10 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
   const packageJson = JSON.parse(await fs.readFile(realPackagePath, "utf8")) as { scripts?: Record<string, unknown> };
   const script = scripts[command];
   if (typeof packageJson.scripts?.[script] !== "string") throw new Error(`工作区未定义 npm run ${script}`);
+  const scriptCommand = (packageJson.scripts[script] as string).trim();
+  if (!SAFE_DEVELOPER_SCRIPTS[command].test(scriptCommand)) {
+    throw new Error(`npm run ${script} 的脚本内容不在安全命令白名单中，已拒绝执行：${scriptCommand.slice(0, 180)}`);
+  }
   const started = Date.now();
   const executable = process.platform === "win32" ? "cmd.exe" : "npm";
   // --ignore-scripts suppresses implicit pre/post lifecycle hooks; the explicitly selected script still runs.
