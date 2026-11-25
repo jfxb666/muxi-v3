@@ -26,7 +26,7 @@ import * as updateService from "../services/update-service";
 import { generateAssetThumbnail } from "../services/thumbnail-service";
 import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
-import { replyToAgent } from "../ai/agent-service";
+import { replyToAgent, replyToPortfolioAgent } from "../ai/agent-service";
 import * as workflowService from "../workflows/workflow-service";
 import { dispatchWorkflowRun } from "../workflows/executor-registry";
 import * as workflowMaintenance from "../workflows/maintenance";
@@ -615,6 +615,16 @@ function registerIpcHandlersGuarded(): void {
         inputPricePerMillion: providerRow?.input_price_per_million ?? null,
         outputPricePerMillion: providerRow?.output_price_per_million ?? null,
       }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:portfolioChat", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        message: z.string().trim().min(1).max(3000),
+        history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(1600) })).max(8).optional(),
+      }), raw);
+      return ok(await replyToPortfolioAgent(input));
     } catch (err) { return fail(err); }
   });
 
