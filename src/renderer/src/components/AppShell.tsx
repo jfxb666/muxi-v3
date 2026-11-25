@@ -511,6 +511,10 @@ export function AppShell() {
             activeOverride={item.to.includes("/workflow") && isWorkflowActive}
           />
         ))}
+        <NavLink to="/agent" className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`} aria-label="Agent 工作台">
+          <Bot size={16} strokeWidth={1.8} />
+          <span className="nav-text">Agent</span>
+        </NavLink>
       </nav>
 
       {assistantOpen && (
