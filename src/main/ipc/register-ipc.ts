@@ -442,7 +442,7 @@ function registerIpcHandlersGuarded(): void {
         type: "warning",
         title: "确认运行开发验证",
         message: `即将运行 npm run ${command}`,
-        detail: `工作区：${preview.workspacePath}\\n实际脚本：${preview.scriptCommand}\\n\\n脚本已通过固定命令白名单检查，隐式 pre/post 生命周期脚本已禁用。选定脚本仍会以当前 Windows 用户权限运行；请确认工作区和脚本可信后继续。`,
+        detail: `工作区：${preview.workspacePath}\n实际脚本：${preview.scriptCommand}\n\n脚本已通过固定命令白名单检查，隐式 pre/post 生命周期脚本已禁用。选定脚本仍会以当前 Windows 用户权限运行；请确认工作区和脚本可信后继续。`,
         buttons: ["取消", "运行验证"],
         defaultId: 0,
         cancelId: 0,
