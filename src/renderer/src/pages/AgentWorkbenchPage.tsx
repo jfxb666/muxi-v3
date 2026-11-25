@@ -7,6 +7,9 @@ type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 type Provider = { id: string; display_name: string; enabled: number; hasKey: boolean; default_model: string };
 type Model = { provider_id: string; model_id: string; display_name: string | null; source: string };
 type Binding = { providerId: string; model: string };
+type ProjectOption = { id: string; name: string };
+type AgentRun = { id: string; status: string; progress: number; currentStep: string; events: Array<{ id: string; type: string; message: string; at: string }>; error?: string };
+type ChatLine = { role: "user" | "assistant"; content: string };
 type RoleKey = "agent_production_primary" | "agent_production_vision" | "agent_production_fast" | "agent_developer_primary" | "agent_developer_code" | "agent_developer_fast";
 type RoleMeta = { key: RoleKey; label: string; description: string };
 const PRODUCTION: RoleMeta[] = [
@@ -28,6 +31,12 @@ export function AgentWorkbenchPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [chatInput, setChatInput] = useState("");
+  const [chatLines, setChatLines] = useState<ChatLine[]>([]);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const roles = mode === "production" ? PRODUCTION : DEVELOPMENT;
   const configuredCount = useMemo(() => roles.filter((role) => !!bindings[role.key]).length, [roles, bindings]);
 
@@ -61,6 +70,44 @@ export function AgentWorkbenchPage() {
   }
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (mode !== "production" || !activeRun || !["queued", "running"].includes(activeRun.status)) return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      const result = await window.muxi.ai.getRun({ runId: activeRun.id }) as Result<AgentRun>;
+      if (!cancelled && result.ok) setActiveRun(result.data);
+    }, 1200);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [mode, activeRun?.id, activeRun?.status]);
+
+  async function sendProductionMessage() {
+    const message = chatInput.trim();
+    if (!message || !selectedProjectId || chatBusy) return;
+    const nextLines = [...chatLines, { role: "user" as const, content: message }];
+    setChatLines(nextLines);
+    setChatInput("");
+    setChatBusy(true);
+    setNotice("");
+    try {
+      const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: nextLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; runStartError?: string }>;
+      if (!result.ok) throw new Error(result.error);
+      setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
+      if (result.data.run) setActiveRun(result.data.run);
+      if (result.data.runStartError) setNotice(result.data.runStartError);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Agent 请求失败");
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
+  async function cancelActiveRun() {
+    if (!activeRun) return;
+    const result = await window.muxi.ai.cancelRun({ runId: activeRun.id }) as Result<AgentRun>;
+    if (result.ok) setActiveRun(result.data);
+    else setNotice(result.error);
+  }
+
 
   async function saveRole(role: RoleMeta) {
     const binding = bindings[role.key];
@@ -104,7 +151,7 @@ export function AgentWorkbenchPage() {
             <button type="button" role="tab" aria-selected={mode === "production"} onClick={() => setMode("production")} className={`mui-button ${mode === "production" ? "mui-btn-primary" : "mui-btn"}`}>
               <Clapperboard size={16} /> 生产助手
             </button>
-            <button type="button" role="tab" aria-selected={mode === "development"} onClick={() => setMode("development")} className={`mui-button ${mode === "development" ? "mui-button-primary" : "mui-button-secondary"}`}>
+            <button type="button" role="tab" aria-selected={mode === "development"} onClick={() => setMode("development")} className={`mui-button ${mode === "development" ? "mui-btn-primary" : "mui-btn"}`}>
               <Code2 size={16} /> 开发工程师
             </button>
           </div>
@@ -138,8 +185,8 @@ export function AgentWorkbenchPage() {
                   </label>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" className="mui-button mui-button-secondary" disabled={!binding.providerId || busy === binding.providerId} onClick={() => void refreshModels(binding.providerId)}><RefreshCw size={14} />刷新模型</button>
-                  <button type="button" className="mui-button mui-button-primary" disabled={!binding.providerId || !binding.model || busy === role.key} onClick={() => void saveRole(role)}><Save size={14} />{busy === role.key ? "保存中…" : "保存绑定"}</button>
+                  <button type="button" className="mui-btn mui-btn" disabled={!binding.providerId || busy === binding.providerId} onClick={() => void refreshModels(binding.providerId)}><RefreshCw size={14} />刷新模型</button>
+                  <button type="button" className="mui-btn mui-btn-primary" disabled={!binding.providerId || !binding.model || busy === role.key} onClick={() => void saveRole(role)}><Save size={14} />{busy === role.key ? "保存中…" : "保存绑定"}</button>
                 </div>
               </div>;
             })}
@@ -148,9 +195,29 @@ export function AgentWorkbenchPage() {
           </div>
 
           {mode === "production" ? <div className="mui-card p-5 space-y-3">
-            <h3 className="font-semibold flex items-center gap-2"><Sparkles size={17} />生产助手执行入口</h3>
-            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>现有生产对话仍需明确选择项目，避免全局入口误操作项目数据。选择项目后进入项目 Agent，可继续使用当前已实现的本地扫描、证据准备和工作流能力。</p>
-            <Link className="mui-button mui-button-primary inline-flex items-center gap-2" to="/projects">选择项目并开始生产任务</Link>
+            <h3 className="font-semibold flex items-center gap-2"><Sparkles size={17} />生产助手</h3>
+            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>工作台独立于项目；执行具体生产任务时，必须明确选择目标项目。当前调用既有项目 Agent 能力，尚未实现跨项目统一知识上下文。</p>
+            <label className="block text-sm space-y-1">目标项目
+              <select className="mui-input w-full" value={selectedProjectId} onChange={(event) => { setSelectedProjectId(event.target.value); setChatLines([]); setActiveRun(null); }}>
+                <option value="">选择项目</option>
+                {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+            </label>
+            <div className="space-y-2 max-h-72 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
+              {chatLines.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>可以询问项目进度，或明确要求扫描素材、准备本地证据。涉及云端分析的请求仍需在 AI 识别页面预览并授权。</p> : chatLines.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[90%] rounded-lg px-3 py-2 text-sm text-left" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
+            </div>
+            <textarea className="mui-input w-full min-h-24" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="告诉生产助手你要完成什么…" disabled={!selectedProjectId || chatBusy} />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId ? "项目内上下文 · 操作仍受主进程授权约束" : "请先选择目标项目"}</span>
+              <button type="button" className="mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
+            </div>
+            {activeRun && <div className="rounded-lg p-3 space-y-2" style={{ border: "1px solid var(--color-border)" }}>
+              <div className="flex items-center justify-between gap-2"><strong className="text-sm">本地任务 · {activeRun.status}</strong>{["queued", "running"].includes(activeRun.status) && <button type="button" className="mui-btn" onClick={() => void cancelActiveRun()}>取消任务</button>}</div>
+              <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--color-border)" }}><div className="h-full" style={{ width: activeRun.progress + "%", background: "var(--color-mint)" }} /></div>
+              <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>{activeRun.currentStep}</p>
+              {activeRun.error && <p className="text-sm text-red-400">{activeRun.error}</p>}
+            </div>}
+            {projects.length === 0 && <Link className="underline text-sm" to="/projects">创建或导入项目</Link>}
           </div> : <div className="mui-card p-5 space-y-2">
             <h3 className="font-semibold flex items-center gap-2"><Bot size={17} />开发执行宿主状态</h3>
             <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>当前版本仅完成开发角色独立模型绑定。安全沙箱、仓库工具、命令白名单、审批、Diff 审查、执行日志和测试闭环仍需实现后才能开放代码执行。</p>
