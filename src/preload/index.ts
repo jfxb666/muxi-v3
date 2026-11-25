@@ -84,6 +84,15 @@ const api = {
     setRole: (input: { role: string; providerId: string; model: string }) => invoke("muxi:providers:setRole", input),
     getRole: (input: { role: string }) => invoke("muxi:providers:getRole", input),
   },
+  developerAgent: {
+    selectWorkspace: () => invoke("muxi:developerAgent:selectWorkspace"),
+    workspace: () => invoke("muxi:developerAgent:workspace"),
+    chat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => invoke("muxi:developerAgent:chat", input),
+    getPatch: (input: { patchId: string }) => invoke("muxi:developerAgent:getPatch", input),
+    applyPatch: (input: { patchId: string }) => invoke("muxi:developerAgent:applyPatch", input),
+    runCheck: (input: { command: "typecheck" | "test" | "build" }) => invoke("muxi:developerAgent:runCheck", input),
+    audit: () => invoke("muxi:developerAgent:audit"),
+  },
   ai: {
     analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number; includeVisualEvidence?: boolean }) => invoke("muxi:ai:analyze", input),
     requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number; includeVisualEvidence?: boolean }) => invoke("muxi:ai:requestPreview", input),
