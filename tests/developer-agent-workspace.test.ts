@@ -28,6 +28,7 @@ import {
   replyToDeveloperAgent,
   applyDeveloperPatch,
   cancelDeveloperCheck,
+  runDeveloperCheck,
 } from "../src/main/ai/developer-agent";
 
 let root = "";
