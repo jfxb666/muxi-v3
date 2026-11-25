@@ -31,6 +31,7 @@ import {
   applyDeveloperPatch,
   cancelDeveloperCheck,
   runDeveloperCheck,
+  getDeveloperCheckPreview,
 } from "../src/main/ai/developer-agent";
 
 let root = "";
@@ -202,6 +203,23 @@ describe("developer agent workspace boundary", () => {
 
   it("does not report a cancellation when no validation command is running", () => {
     expect(cancelDeveloperCheck()).toBe(false);
+  });
+
+  it("validates all three MUXI scripts and binds execution to the reviewed preview", async () => {
+    const scripts = {
+      typecheck: "tsc -b --noEmit",
+      test: "vitest run",
+      build: "tsc -p tsconfig.main.json && tsc -p tsconfig.preload.json && vite build",
+    };
+    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts }));
+    for (const command of ["typecheck", "test", "build"] as const) {
+      const preview = await getDeveloperCheckPreview(command);
+      expect(preview).toMatchObject({ command, workspacePath: await fs.realpath(root), scriptCommand: scripts[command] });
+    }
+    const preview = await getDeveloperCheckPreview("test");
+    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { ...scripts, test: "jest --runInBand" } }));
+    await expect(runDeveloperCheck("test", { workspacePath: preview.workspacePath, scriptCommand: preview.scriptCommand })).rejects.toThrow(/发生变化/);
+    expect(state.spawn).not.toHaveBeenCalled();
   });
 
   it("runs only the selected npm script with lifecycle hooks disabled and bounded output", async () => {
