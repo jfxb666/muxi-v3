@@ -95,6 +95,7 @@ declare global {
         getPatch: (input: { patchId: string }) => Promise<unknown>;
         applyPatch: (input: { patchId: string }) => Promise<unknown>;
         runCheck: (input: { command: "typecheck" | "test" | "build" }) => Promise<unknown>;
+        cancelCheck: () => Promise<unknown>;
         audit: () => Promise<unknown>;
       };
       workflows: {
