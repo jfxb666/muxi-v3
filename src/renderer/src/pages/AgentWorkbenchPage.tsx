@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Bot, CheckCircle2, Code2, Clapperboard, RefreshCw, Save, Settings2, Sparkles } from "lucide-react";
+import { Bot, CheckCircle2, Code2, Clapperboard, RefreshCw, Save, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../components/ui";
 
