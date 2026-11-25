@@ -155,6 +155,7 @@ async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Arr
       const stat = await fs.stat(real);
       if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error("仅允许修改 128 KB 以内的普通文件");
       const old = await fs.readFile(real, "utf8");
+      if (SECRET_LINE.test(old)) throw new Error(`文件 ${relative} 包含疑似密钥或凭据，禁止由 Agent 修改`);
       previousHash = hash(old);
       previousContent = redactSecrets(old);
     } catch (error) {
@@ -302,7 +303,22 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
   const started = Date.now();
   const executable = process.platform === "win32" ? "cmd.exe" : "npm";
   const args = process.platform === "win32" ? ["/d", "/s", "/c", `npm run ${script}`] : ["run", script];
-  const env = { ...process.env, CI: "1", npm_config_audit: "false", npm_config_fund: "false" };
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+    WINDIR: process.env.WINDIR,
+    TEMP: process.env.TEMP,
+    TMP: process.env.TMP,
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    APPDATA: process.env.APPDATA,
+    LOCALAPPDATA: process.env.LOCALAPPDATA,
+    PATHEXT: process.env.PATHEXT,
+    ComSpec: process.env.ComSpec,
+    CI: "1",
+    npm_config_audit: "false",
+    npm_config_fund: "false",
+  };
   const result = await new Promise<{ exitCode: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     execFile(executable, args, { cwd: root, env, timeout: 10 * 60 * 1000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       const code = error && typeof error.code === "number" ? error.code : error ? 1 : 0;
