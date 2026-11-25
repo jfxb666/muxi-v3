@@ -5,17 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import { runMigrations } from "../src/main/database/migrations";
 
-const state = vi.hoisted(() => ({ db: null as DatabaseSync | null }));
+const state = vi.hoisted(() => ({ db: null as DatabaseSync | null, chatCompletion: vi.fn(), getRoleStatus: vi.fn(), getProviderForRole: vi.fn() }));
 vi.mock("../src/main/database/connection", () => ({
   getDatabase: () => {
     if (!state.db) throw new Error("test database not initialized");
     return state.db;
   },
 }));
-vi.mock("../src/main/ai/provider-adapter", () => ({ chatCompletion: vi.fn() }));
+vi.mock("../src/main/ai/provider-adapter", () => ({ chatCompletion: state.chatCompletion }));
 vi.mock("../src/main/services/provider-service", () => ({
-  getProviderForRole: vi.fn(),
-  getRoleStatus: vi.fn(),
+  getProviderForRole: state.getProviderForRole,
+  getRoleStatus: state.getRoleStatus,
 }));
 
 import {
@@ -23,12 +23,18 @@ import {
   listDeveloperWorkspaceFiles,
   readDeveloperWorkspaceFile,
   setDeveloperWorkspace,
+  getPendingDeveloperPatch,
+  replyToDeveloperAgent,
+  applyDeveloperPatch,
 } from "../src/main/ai/developer-agent";
 
 let root = "";
 let outside = "";
 
 beforeEach(async () => {
+  state.chatCompletion.mockReset();
+  state.getRoleStatus.mockReset().mockReturnValue({ ready: true, reason: null });
+  state.getProviderForRole.mockReset().mockReturnValue({ id: "provider", displayName: "test", baseUrl: "https://api.example.com/v1", defaultModel: "code", timeoutMs: 5000, maxRetries: 0 });
   state.db = new DatabaseSync(":memory:");
   runMigrations(state.db);
   root = await fs.mkdtemp(path.join(os.tmpdir(), "muxi-agent-workspace-"));
@@ -71,4 +77,45 @@ describe("developer agent workspace boundary", () => {
     await expect(readDeveloperWorkspaceFile(".env")).rejects.toThrow();
     await expect(readDeveloperWorkspaceFile(path.join(outside, "secret.ts"))).rejects.toThrow();
   });
+
+  it("stages model-proposed file changes without writing until explicit approval", async () => {
+    const proposed = {
+      id: "call-propose",
+      type: "function",
+      function: {
+        name: "propose_file_changes",
+        arguments: JSON.stringify({ files: [{ path: "src/index.ts", content: "export const value = 2;", reason: "Fix value" }] }),
+      },
+    };
+    state.chatCompletion
+      .mockResolvedValueOnce({ ok: true, content: "", httpStatus: 200, toolCalls: [proposed] })
+      .mockResolvedValueOnce({ ok: true, content: "已准备补丁，尚未写入。", httpStatus: 200, toolCalls: [] });
+    const result = await replyToDeveloperAgent({ message: "请修改 value" });
+    expect(result.pendingPatch?.id).toBeTruthy();
+    expect(await fs.readFile(path.join(root, "src", "index.ts"), "utf8")).toContain("value = 1");
+    const staged = getPendingDeveloperPatch(result.pendingPatch!.id);
+    expect(staged?.files[0].previousContent).toContain("value = 1");
+    const applied = await applyDeveloperPatch(result.pendingPatch!.id);
+    expect(applied.applied).toEqual(["src/index.ts"]);
+    expect(await fs.readFile(path.join(root, "src", "index.ts"), "utf8")).toBe("export const value = 2;");
+  });
+
+  it("refuses to overwrite a file changed after the patch was staged", async () => {
+    const proposed = {
+      id: "call-stale",
+      type: "function",
+      function: {
+        name: "propose_file_changes",
+        arguments: JSON.stringify({ files: [{ path: "src/index.ts", content: "export const value = 3;", reason: "Update value" }] }),
+      },
+    };
+    state.chatCompletion
+      .mockResolvedValueOnce({ ok: true, content: "", httpStatus: 200, toolCalls: [proposed] })
+      .mockResolvedValueOnce({ ok: true, content: "补丁已暂存。", httpStatus: 200, toolCalls: [] });
+    const result = await replyToDeveloperAgent({ message: "请修改 value" });
+    await fs.writeFile(path.join(root, "src", "index.ts"), "export const value = 99;");
+    await expect(applyDeveloperPatch(result.pendingPatch!.id)).rejects.toThrow(/发生变化/);
+    expect(await fs.readFile(path.join(root, "src", "index.ts"), "utf8")).toBe("export const value = 99;");
+  });
+
 });
