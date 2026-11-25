@@ -10,6 +10,8 @@ const MAX_FILE_BYTES = 128 * 1024;
 const MAX_PATCH_FILES = 12;
 const MAX_PATCH_BYTES = 512 * 1024;
 const MAX_LIST_FILES = 400;
+const MAX_PENDING_PATCHES = 20;
+const PATCH_TTL_MS = 30 * 60 * 1000;
 const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".mp4", ".mov", ".mkv", ".mp3", ".wav", ".flac", ".pdf", ".zip", ".7z", ".exe", ".dll", ".so", ".dylib", ".db", ".sqlite", ".bin", ".woff", ".woff2", ".ttf", ".otf"]);
 const IGNORED_NAMES = new Set([".git", "node_modules", "dist", "out", "coverage", ".next", ".vite", ".cache", ".turbo"]);
 const SECRET_NAME = /(^|[._-])(\.env|secrets?|credentials?|private|id_rsa|id_ed25519)([._-]|$)/i;
@@ -134,8 +136,22 @@ export async function readDeveloperWorkspaceFile(relativePath: string): Promise<
   return { path: normalizeRelativePath(relativePath), content, truncated: source.length > MAX_FILE_BYTES };
 }
 
+function prunePendingPatches(): void {
+  const now = Date.now();
+  for (const [id, patch] of pendingPatches) {
+    if (now - Date.parse(patch.createdAt) > PATCH_TTL_MS) pendingPatches.delete(id);
+  }
+}
+
+export function discardDeveloperPatch(patchId: string): boolean {
+  prunePendingPatches();
+  return pendingPatches.delete(patchId);
+}
+
 async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Array<{ path: string; reason: string; diffPreview: string }>; totalBytes: number }> {
   const root = requireWorkspace();
+  prunePendingPatches();
+  if (pendingPatches.size >= MAX_PENDING_PATCHES) throw new Error("待审查补丁过多，请先应用或丢弃旧补丁");
   if (!Array.isArray(filesInput) || filesInput.length < 1 || filesInput.length > MAX_PATCH_FILES) throw new Error("一次最多提议修改 12 个文件");
   const files: PendingFile[] = [];
   const seenPaths = new Set<string>();
@@ -183,12 +199,14 @@ async function stagePatch(filesInput: unknown): Promise<{ id: string; files: Arr
 }
 
 export function getPendingDeveloperPatch(patchId: string): { id: string; files: Array<{ path: string; reason: string; content: string; previousContent: string | null }>; createdAt: string } | null {
+  prunePendingPatches();
   const patch = pendingPatches.get(patchId);
   return patch ? { id: patch.id, files: patch.files.map(({ path: filePath, reason, content, previousContent }) => ({ path: filePath, reason, content, previousContent })), createdAt: patch.createdAt } : null;
 }
 
 export async function applyDeveloperPatch(patchId: string): Promise<{ applied: string[] }> {
   const root = requireWorkspace();
+  prunePendingPatches();
   const patch = pendingPatches.get(patchId);
   if (!patch) throw new Error("补丁不存在或已过期，请重新让 Agent 生成");
   for (const file of patch.files) {
