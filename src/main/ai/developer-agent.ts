@@ -393,7 +393,7 @@ export async function runDeveloperCheck(command: DeveloperCommand): Promise<{ co
     }, (error, stdout, stderr) => {
       const cancelled = controller.signal.aborted;
       const timedOut = Boolean(error && (error as NodeJS.ErrnoException).code === "ETIMEDOUT");
-      const code = !error ? 0 : cancelled ? 130 : timedOut ? 124 : typeof error.code === "number" ? error.code : 1;
+      const code = cancelled ? 130 : !error ? 0 : timedOut ? 124 : typeof error.code === "number" ? error.code : 1;
       const errorText = error && !stdout && !stderr ? error.message : "";
       resolve({
         exitCode: code,
