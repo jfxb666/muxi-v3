@@ -325,7 +325,7 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
   return { reply: "已达到本轮工具调用上限。当前补丁如有生成仍处于待审查状态，尚未写入磁盘。", pendingPatch };
 }
 
-let activeCheck: { controller: AbortController; pid: number | undefined } | null = null;\n\nexport function cancelDeveloperCheck(): boolean {\n  if (!activeCheck) return false;\n  const running = activeCheck;\n  running.controller.abort();\n  if (running.pid && process.platform === "win32") {\n    execFile("taskkill", ["/pid", String(running.pid), "/T", "/F"], { windowsHide: true }, () => undefined);\n  } else if (running.pid) {\n    try { process.kill(-running.pid, "SIGTERM"); } catch { /* child may have exited */ }\n  }\n  audit("check_cancelled", { pid: running.pid ?? null });\n  return true;\n}\n\nexport async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
+let activeCheck: { controller: AbortController; pid: number | undefined } | null = null;\n\nexport function cancelDeveloperCheck(): boolean {\n  if (!activeCheck) return false;\n  const running = activeCheck;\n  running.controller.abort();\n  if (running.pid && process.platform === "win32") {\n    execFile("taskkill", ["/pid", String(running.pid), "/T", "/F"], { windowsHide: true }, () => undefined);\n  } else if (running.pid) {\n    try { process.kill(-running.pid, "SIGTERM"); } catch { /* child may have exited */ }\n  }\n  audit("check_run", { cancelled: true, pid: running.pid ?? null });\n  return true;\n}\n\nexport async function runDeveloperCheck(command: DeveloperCommand): Promise<{ command: DeveloperCommand; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number }> {
   const root = requireWorkspace();
   const scripts: Record<DeveloperCommand, string> = { typecheck: "typecheck", test: "test", build: "build" };
   const packagePath = path.join(root, "package.json");
@@ -376,7 +376,7 @@ let activeCheck: { controller: AbortController; pid: number | undefined } | null
     });
     activeCheck = { controller, pid: child.pid };
   });
-  audit(result.cancelled ? "check_cancelled" : "check_run", { command, exitCode: result.exitCode, durationMs: Date.now() - started });
+  audit("check_run", { command, cancelled: result.cancelled, exitCode: result.exitCode, durationMs: Date.now() - started });
   return { command, ok: result.exitCode === 0, ...result, durationMs: Date.now() - started };
 }
 
