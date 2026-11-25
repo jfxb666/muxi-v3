@@ -172,6 +172,16 @@ export function AgentWorkbenchPage() {
     }
   }
 
+  async function discardDeveloperPatch() {
+    if (!developerPatch || developerBusy) return;
+    const result = await window.muxi.developerAgent.discardPatch({ patchId: developerPatch.id }) as Result<{ discarded: boolean }>;
+    if (!result.ok) setNotice(result.error);
+    else {
+      setDeveloperPatch(null);
+      setNotice(result.data.discarded ? "待审查补丁已丢弃" : "补丁已过期或不存在");
+    }
+  }
+
   async function runDeveloperCheck(command: "typecheck" | "test" | "build") {
     if (!developerWorkspace?.configured || developerBusy) return;
     setDeveloperBusy(true);
@@ -386,7 +396,7 @@ export function AgentWorkbenchPage() {
                     <div><div className="text-xs mb-1">修改后</div><pre className="text-xs whitespace-pre-wrap overflow-auto max-h-64 p-2 rounded" style={{ background: "var(--color-panel)" }}>{file.content}</pre></div>
                   </div>
                 </details>)}
-                <div className="flex flex-wrap gap-2"><button type="button" className="mui-btn mui-btn-primary" disabled={developerBusy} onClick={() => void applyDeveloperPatch()}>审查后应用补丁</button><button type="button" className="mui-btn" disabled={developerBusy} onClick={() => setDeveloperPatch(null)}>丢弃补丁</button></div>
+                <div className="flex flex-wrap gap-2"><button type="button" className="mui-btn mui-btn-primary" disabled={developerBusy} onClick={() => void applyDeveloperPatch()}>审查后应用补丁</button><button type="button" className="mui-btn" disabled={developerBusy} onClick={() => void discardDeveloperPatch()}>丢弃补丁</button></div>
               </div>}
               <div className="space-y-2">
                 <div className="text-sm font-medium">固定白名单验证命令（每次点击单独启动）</div><p className="text-xs" style={{ color: "var(--color-text-dim)" }}>命令只允许类型检查、单元测试和构建；这些 npm 脚本仍以当前用户权限运行，请先检查工作区 package.json 中的 scripts，再点击执行。</p>
