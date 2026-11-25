@@ -89,6 +89,7 @@ const api = {
     workspace: () => invoke("muxi:developerAgent:workspace"),
     chat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => invoke("muxi:developerAgent:chat", input),
     getPatch: (input: { patchId: string }) => invoke("muxi:developerAgent:getPatch", input),
+    discardPatch: (input: { patchId: string }) => invoke("muxi:developerAgent:discardPatch", input),
     applyPatch: (input: { patchId: string }) => invoke("muxi:developerAgent:applyPatch", input),
     runCheck: (input: { command: "typecheck" | "test" | "build" }) => invoke("muxi:developerAgent:runCheck", input),
     cancelCheck: () => invoke("muxi:developerAgent:cancelCheck"),
