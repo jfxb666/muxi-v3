@@ -74,6 +74,7 @@ declare global {
         getRole: (input: { role: string }) => Promise<unknown>;
       };
       ai: {
+        portfolioChat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => Promise<unknown>;
         analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number; includeVisualEvidence?: boolean }) => Promise<unknown>;
         requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number; includeVisualEvidence?: boolean }) => Promise<unknown>;
         agentChat: (input: {
@@ -84,7 +85,17 @@ declare global {
         startRun: (input: { projectId: string; tool: "scan_project" | "prepare_local_evidence"; approved: true }) => Promise<unknown>;
         getRun: (input: { runId: string }) => Promise<unknown>;
         listRuns: (input: { projectId: string }) => Promise<unknown>;
+        listAllRuns: () => Promise<unknown>;
         cancelRun: (input: { runId: string }) => Promise<unknown>;
+      };
+      developerAgent: {
+        selectWorkspace: () => Promise<unknown>;
+        workspace: () => Promise<unknown>;
+        chat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => Promise<unknown>;
+        getPatch: (input: { patchId: string }) => Promise<unknown>;
+        applyPatch: (input: { patchId: string }) => Promise<unknown>;
+        runCheck: (input: { command: "typecheck" | "test" | "build" }) => Promise<unknown>;
+        audit: () => Promise<unknown>;
       };
       workflows: {
         create: (input: { projectId: string; workflowId: "short-drama.batch-edit" }) => Promise<unknown>;
