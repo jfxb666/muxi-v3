@@ -345,10 +345,10 @@ export function AgentWorkbenchPage() {
 
           {mode === "production" ? <div className="mui-card p-5 space-y-3">
             <h3 className="font-semibold flex items-center gap-2"><Sparkles size={17} />生产助手</h3>
-            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>支持全部项目汇总规划与单项目任务执行。全部项目会话只读取安全统计；启动生产操作前必须切换到具体项目。</p>
+            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>支持跨项目汇总规划与单项目任务执行。跨项目会话读取最近更新的最多 50 个项目安全统计；启动生产操作前必须切换到具体项目。</p>
             <label className="block text-sm space-y-1">目标项目
               <select className="mui-input w-full" value={selectedProjectId} onChange={(event) => { setSelectedProjectId(event.target.value); setChatLines([]); setActiveRun(null); setActiveWorkflowRunId(null); }}>
-                <option value="__all__">全部项目（跨项目统筹）</option>
+                <option value="__all__">跨项目统筹（最近 50 个项目）</option>
                 {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             </label>
