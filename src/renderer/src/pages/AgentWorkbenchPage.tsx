@@ -185,6 +185,7 @@ export function AgentWorkbenchPage() {
                   <label className="text-sm space-y-1 block">模型
                     <select className="mui-input w-full" value={binding.model} onChange={(event) => setBindings((current) => ({ ...current, [role.key]: { ...binding, model: event.target.value } }))} disabled={!binding.providerId}>
                       <option value="">选择模型</option>
+                      {providers.find((provider) => provider.id === binding.providerId)?.default_model && !availableModels.some((model) => model.model_id === providers.find((provider) => provider.id === binding.providerId)?.default_model) && <option value={providers.find((provider) => provider.id === binding.providerId)!.default_model}>{providers.find((provider) => provider.id === binding.providerId)!.default_model}（Provider 默认）</option>}
                       {availableModels.map((model) => <option key={model.model_id} value={model.model_id}>{model.display_name || model.model_id}</option>)}
                       {binding.model && !availableModels.some((model) => model.model_id === binding.model) && <option value={binding.model}>{binding.model}（已绑定）</option>}
                     </select>
