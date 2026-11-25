@@ -403,6 +403,13 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:developerAgent:discardPatch", (_event, raw: unknown) => {
+    try {
+      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      return ok({ discarded: developerAgent.discardDeveloperPatch(patchId) });
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:developerAgent:applyPatch", async (_event, raw: unknown) => {
     try {
       const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
