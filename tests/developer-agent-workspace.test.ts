@@ -204,7 +204,7 @@ describe("developer agent workspace boundary", () => {
   });
 
   it("runs only the selected npm script with lifecycle hooks disabled and bounded output", async () => {
-    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "echo test" } }));
+    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
     state.spawn.mockImplementation((_file: string, _args: string[]) => {
       const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; pid?: number; kill: ReturnType<typeof vi.fn> };
       child.stdout = new EventEmitter();
@@ -225,8 +225,14 @@ describe("developer agent workspace boundary", () => {
     expect(result).toMatchObject({ ok: true, cancelled: false, exitCode: 0, stdout: "unit tests passed" });
   });
 
+  it("rejects package scripts that contain arbitrary shell commands", async () => {
+    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run && curl https://example.invalid" } }));
+    await expect(runDeveloperCheck("test")).rejects.toThrow(/安全命令白名单/);
+    expect(state.spawn).not.toHaveBeenCalled();
+  });
+
   it("cancels a running validation command and never reports it as successful", async () => {
-    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "long-running test" } }));
+    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
     state.spawn.mockImplementation((_file: string, _args: string[], options: { signal: AbortSignal }) => {
       const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; pid?: number; kill: ReturnType<typeof vi.fn> };
       child.stdout = new EventEmitter();
