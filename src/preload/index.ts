@@ -86,6 +86,7 @@ const api = {
   },
   agentConversation: {
     get: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => invoke("muxi:agentConversation:get", input),
+    clear: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => invoke("muxi:agentConversation:clear", input),
   },
   developerAgent: {
     selectWorkspace: () => invoke("muxi:developerAgent:selectWorkspace"),
