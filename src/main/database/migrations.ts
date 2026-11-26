@@ -570,6 +570,311 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         WHERE idempotency_key IS NOT NULL;
     `,
   },
+  {
+    version: 17,
+    name: "batch-duration-tolerance",
+    sql: `
+      ALTER TABLE batches ADD COLUMN duration_tolerance_sec INTEGER NOT NULL DEFAULT 30
+        CHECK (duration_tolerance_sec >= 0 AND duration_tolerance_sec <= 600);
+    `,
+  },
+  {
+    version: 18,
+    name: "story-knowledge-graph",
+    sql: `
+      CREATE TABLE IF NOT EXISTS story_entities (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        entity_type TEXT NOT NULL CHECK (entity_type IN ('person', 'place', 'organization', 'object', 'unknown')),
+        name TEXT NOT NULL,
+        canonical_name TEXT NOT NULL,
+        aliases_json TEXT NOT NULL DEFAULT '[]',
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_entities_project ON story_entities(project_id, entity_type, canonical_name);
+
+      CREATE TABLE IF NOT EXISTS story_events (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        source_asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        episode_order INTEGER NOT NULL CHECK (episode_order >= 0),
+        source_start_ms INTEGER NOT NULL CHECK (source_start_ms >= 0),
+        source_end_ms INTEGER NOT NULL CHECK (source_end_ms > source_start_ms),
+        event_order INTEGER NOT NULL CHECK (event_order >= 0),
+        event_type TEXT NOT NULL DEFAULT 'plot',
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_events_timeline ON story_events(project_id, episode_order, source_start_ms, event_order);
+      CREATE INDEX IF NOT EXISTS idx_story_events_asset ON story_events(source_asset_id, source_start_ms);
+
+      CREATE TABLE IF NOT EXISTS story_relations (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        subject_entity_id TEXT NOT NULL REFERENCES story_entities(id) ON DELETE CASCADE,
+        object_entity_id TEXT NOT NULL REFERENCES story_entities(id) ON DELETE CASCADE,
+        relation_type TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (subject_entity_id <> object_entity_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_relations_project ON story_relations(project_id, relation_type);
+
+      CREATE TABLE IF NOT EXISTS story_event_participants (
+        event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        entity_id TEXT NOT NULL REFERENCES story_entities(id) ON DELETE CASCADE,
+        participant_role TEXT NOT NULL DEFAULT 'participant',
+        PRIMARY KEY(event_id, entity_id, participant_role)
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_event_participants_entity ON story_event_participants(entity_id);
+
+      CREATE TABLE IF NOT EXISTS story_event_links (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        from_event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        to_event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        link_type TEXT NOT NULL CHECK (link_type IN ('causes', 'precedes', 'enables', 'reveals', 'contradicts', 'related')),
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (from_event_id <> to_event_id),
+        UNIQUE(from_event_id, to_event_id, link_type)
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_event_links_project ON story_event_links(project_id, link_type);
+
+      CREATE TABLE IF NOT EXISTS story_threads (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        thread_type TEXT NOT NULL CHECK (thread_type IN ('conflict', 'emotion', 'suspense')),
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_threads_project ON story_threads(project_id, thread_type);
+
+      CREATE TABLE IF NOT EXISTS story_thread_events (
+        thread_id TEXT NOT NULL REFERENCES story_threads(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        order_index INTEGER NOT NULL CHECK (order_index >= 0),
+        event_role TEXT NOT NULL DEFAULT 'develops',
+        PRIMARY KEY(thread_id, event_id),
+        UNIQUE(thread_id, order_index)
+      );
+
+      CREATE TABLE IF NOT EXISTS story_evidence_links (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        owner_type TEXT NOT NULL CHECK (owner_type IN ('entity', 'relation', 'event', 'event_link', 'thread')),
+        owner_id TEXT NOT NULL,
+        evidence_id TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+        evidence_role TEXT NOT NULL DEFAULT 'supports',
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(owner_type, owner_id, evidence_id, evidence_role)
+      );
+      CREATE INDEX IF NOT EXISTS idx_story_evidence_owner ON story_evidence_links(owner_type, owner_id);
+      CREATE INDEX IF NOT EXISTS idx_story_evidence_project ON story_evidence_links(project_id, evidence_id);
+    `,
+  },
+  {
+    version: 19,
+    name: "candidate-story-evidence-links",
+    sql: `
+      CREATE TABLE IF NOT EXISTS candidate_story_links (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        candidate_id TEXT NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL REFERENCES story_events(id) ON DELETE CASCADE,
+        thread_id TEXT REFERENCES story_threads(id) ON DELETE SET NULL,
+        link_role TEXT NOT NULL CHECK (link_role IN ('hook', 'body', 'ending', 'supporting')),
+        confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low', 'medium', 'high')),
+        review_status TEXT NOT NULL DEFAULT 'needs_review' CHECK (review_status IN ('inferred', 'needs_review', 'human_confirmed', 'rejected')),
+        rationale TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(candidate_id, event_id, link_role)
+      );
+      CREATE INDEX IF NOT EXISTS idx_candidate_story_project ON candidate_story_links(project_id, link_role, review_status);
+      CREATE INDEX IF NOT EXISTS idx_candidate_story_event ON candidate_story_links(event_id, link_role);
+    `,
+  },
+  {
+    version: 20,
+    name: "template-and-outro-library",
+    sql: `
+      CREATE TABLE IF NOT EXISTS presentation_templates (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        asset_path TEXT NOT NULL,
+        asset_kind TEXT NOT NULL CHECK (asset_kind IN ('image', 'video')),
+        content_tags_json TEXT NOT NULL DEFAULT '[]',
+        definition_json TEXT NOT NULL DEFAULT '{}',
+        variables_json TEXT NOT NULL DEFAULT '[{"key":"project_name","source":"project.name"}]',
+        display_mode TEXT NOT NULL DEFAULT 'persistent' CHECK (display_mode = 'persistent'),
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_presentation_templates_scope ON presentation_templates(project_id, enabled, name);
+
+      CREATE TABLE IF NOT EXISTS outro_library (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        content_text TEXT NOT NULL DEFAULT '',
+        asset_path TEXT,
+        asset_kind TEXT NOT NULL DEFAULT 'text' CHECK (asset_kind IN ('text', 'image', 'video')),
+        content_tags_json TEXT NOT NULL DEFAULT '[]',
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (length(trim(content_text)) > 0 OR asset_path IS NOT NULL)
+      );
+      CREATE INDEX IF NOT EXISTS idx_outro_library_scope ON outro_library(project_id, enabled, name);
+
+      CREATE TABLE IF NOT EXISTS batch_template_selections (
+        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+        template_id TEXT NOT NULL REFERENCES presentation_templates(id) ON DELETE RESTRICT,
+        assignment_strategy TEXT NOT NULL DEFAULT 'balanced_rotation',
+        selection_order INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(batch_id, template_id)
+      );
+      CREATE TABLE IF NOT EXISTS batch_outro_selections (
+        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+        outro_id TEXT NOT NULL REFERENCES outro_library(id) ON DELETE RESTRICT,
+        assignment_strategy TEXT NOT NULL DEFAULT 'balanced_rotation',
+        selection_order INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(batch_id, outro_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS variant_template_assignments (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL REFERENCES variants(id) ON DELETE CASCADE,
+        template_id TEXT NOT NULL REFERENCES presentation_templates(id) ON DELETE RESTRICT,
+        assignment_strategy TEXT NOT NULL,
+        assignment_order INTEGER NOT NULL DEFAULT 0,
+        template_version INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(variant_id, template_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_variant_template_assignments_variant ON variant_template_assignments(variant_id, assignment_order);
+
+      CREATE TABLE IF NOT EXISTS variant_outro_assignments (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL UNIQUE REFERENCES variants(id) ON DELETE CASCADE,
+        outro_id TEXT NOT NULL REFERENCES outro_library(id) ON DELETE RESTRICT,
+        assignment_strategy TEXT NOT NULL,
+        outro_version INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_variant_outro_assignments_outro ON variant_outro_assignments(outro_id);
+    `,
+  },
+  {
+    version: 21,
+    name: "variant-planning-runs",
+    sql: `
+      CREATE TABLE IF NOT EXISTS variant_plan_runs (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+        planner_type TEXT NOT NULL CHECK (planner_type IN ('standard', 'story-aware')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_variant_plan_runs_batch ON variant_plan_runs(batch_id, created_at);
+      ALTER TABLE variants ADD COLUMN plan_run_id TEXT REFERENCES variant_plan_runs(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_variants_plan_run ON variants(plan_run_id);
+    `,
+  },
+  {
+    version: 22,
+    name: "developer-agent-audit",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_developer_audit (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL CHECK (action IN ('workspace_selected', 'file_read', 'patch_staged', 'patch_applied', 'patch_apply_partial_failure', 'check_run')),
+        workspace_path TEXT NOT NULL,
+        details_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_developer_audit_workspace ON agent_developer_audit(workspace_path, created_at);
+      CREATE TABLE IF NOT EXISTS agent_developer_workspace (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        workspace_path TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `,
+  },
+
+  {
+    version: 23,
+    name: "agent-conversation-history",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_conversations (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('production_portfolio', 'production_project', 'developer')),
+        context_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(scope, context_hash)
+      );
+      CREATE TABLE IF NOT EXISTS agent_conversation_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(conversation_id, sequence)
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_conversation_messages_recent
+        ON agent_conversation_messages(conversation_id, sequence DESC);
+      CREATE INDEX IF NOT EXISTS idx_agent_conversations_updated
+        ON agent_conversations(scope, updated_at DESC);
+    `,
+  },
+
+  {
+    version: 24,
+    name: "agent-model-usage",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_usage_events (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('production_portfolio', 'production_project', 'developer')),
+        context_hash TEXT NOT NULL,
+        role TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        model TEXT NOT NULL,
+        prompt_tokens INTEGER CHECK (prompt_tokens IS NULL OR prompt_tokens >= 0),
+        completion_tokens INTEGER CHECK (completion_tokens IS NULL OR completion_tokens >= 0),
+        input_price_per_million REAL CHECK (input_price_per_million IS NULL OR input_price_per_million >= 0),
+        output_price_per_million REAL CHECK (output_price_per_million IS NULL OR output_price_per_million >= 0),
+        estimated_cost_usd REAL CHECK (estimated_cost_usd IS NULL OR estimated_cost_usd >= 0),
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_usage_created ON agent_usage_events(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_agent_usage_scope_role ON agent_usage_events(scope, role, created_at DESC);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

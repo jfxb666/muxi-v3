@@ -80,10 +80,10 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
 
   return (
     <div className="space-y-4">
-      <section className="rounded-xl border p-4 sm:p-5" style={{ borderColor: "var(--color-border)", background: "linear-gradient(120deg, rgba(36,30,20,0.9), rgba(28,24,17,0.94))" }}>
+      <section className="rounded-xl border p-4 sm:p-5" style={{ borderColor: "var(--color-border)", background: "linear-gradient(120deg, var(--color-surface-raised), var(--color-surface))" }}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-[10px] font-semibold tracking-[0.12em]" style={{ color: "var(--color-cyan)" }}><Workflow size={13} /> 五阶段生产链</div>
+            <div className="flex items-center gap-2 text-[10px] font-semibold tracking-[0.12em]" style={{ color: "var(--color-cyan)" }}><Workflow size={13} /> 四阶段流程 · 五个执行检查点</div>
             <h2 className="mt-1 truncate text-sm font-semibold">{project?.name || (contextUnavailable ? "项目上下文暂不可用" : "正在读取项目…")}</h2>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px]" style={{ color: "var(--color-text-muted)" }}>
               <span>素材 {project?.asset_count ?? "—"}</span><span>已识别 {project?.analyzed_count ?? "—"}</span><span>待审核 {project?.pending_candidates ?? "—"}</span><span>已批准 {project?.approved_candidates ?? "—"}</span><span>进行中任务 {activeTasks ?? "—"}</span>
@@ -93,7 +93,7 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
           </div>
           <Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/workflow`)}>工作流总览</Button>
         </div>
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="五个执行检查点">
           {ORDER.map((key, index) => {
             const state = stages.find((item) => item.key === key)?.state;
             const active = key === stageKey;
@@ -105,7 +105,7 @@ export function WorkflowStageFrame({ stageKey, children }: { stageKey: StageKey;
             </button>;
           })}
         </div>
-        <div className="mt-3 rounded-lg border px-3 py-2 text-[11px] leading-relaxed" style={{ borderColor: "rgba(240,166,60,0.22)", background: "rgba(36,30,20,0.38)", color: "var(--color-text-muted)" }}>
+        <div className="mt-3 rounded-lg border px-3 py-2 text-[11px] leading-relaxed" style={{ borderColor: "var(--workspace-border)", background: "var(--glass-bg-soft)", color: "var(--color-text-muted)" }}>
           <span className="mr-2 font-semibold" style={{ color: "var(--color-cyan)" }}>本阶段交接</span>{guidance}
         </div>
         {readiness && <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">

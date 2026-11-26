@@ -1,0 +1,6 @@
+
+> muxi-v3@0.2.2 typecheck
+> tsc -b --noEmit
+
+
+EXIT_CODE=0

@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
-import { Boxes, ChevronDown, ChevronUp, Plus, Play, RefreshCw, AlertTriangle, Wallet } from "lucide-react";
+import { Boxes, Plus, Play, RefreshCw, AlertTriangle, Wallet } from "lucide-react";
 import { PageHeader, ErrorBanner, NoticeBanner } from "../components/ui";
+import { WorkflowModeDetail } from "../components/WorkflowModeDetail";
 
 interface BudgetStatus {
   scope: "project_ai_spend";
@@ -22,15 +23,18 @@ interface BudgetStatus {
 
 interface Batch {
   id: string; name: string; target_count: number; min_count: number; max_count: number;
-  duration_min_sec: number; duration_max_sec: number; status: string;
+  duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; status: string;
   estimated_capacity_min: number | null; estimated_capacity_max: number | null; estimated_reason: string | null;
   platform: string; aspect_ratio: string; api_budget_usd: number | null; budget?: BudgetStatus;
 }
 
 interface Variant {
-  id: string; strategy_type: string; title: string; hook: string; status: string;
+  id: string; plan_run_id: string | null; planner_type: string | null; plan_run_created_at: string | null;
+  strategy_type: string; title: string; hook: string; status: string;
   plan_status: string; segment_count: number; total_duration_ms: number;
 }
+
+interface LibraryItem { id: string; name: string; asset_kind?: string; content_text?: string; version: number; }
 
 interface SimilarityPair {
   aId: string; bId: string; score: number; reasons: string[];
@@ -68,26 +72,43 @@ export function BatchesPage() {
   const [expandedBatch, setExpandedBatch] = useState<string | null>(null);
   const [variants, setVariants] = useState<Variant[]>([]);
   const [similarities, setSimilarities] = useState<SimilarityPair[]>([]);
+  const [templateLibrary, setTemplateLibrary] = useState<LibraryItem[]>([]);
+  const [outroLibrary, setOutroLibrary] = useState<LibraryItem[]>([]);
+  const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>([]);
+  const [selectedOutroIds, setSelectedOutroIds] = useState<string[]>([]);
+  const [packagingStrategy, setPackagingStrategy] = useState<"balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch">("balanced_rotation");
+  const [packagingAssignments, setPackagingAssignments] = useState<{ templates: Array<{ variant_title: string; snapshot_json: string }>; outros: Array<{ variant_title: string; snapshot_json: string }> } | null>(null);
   const [estimate, setEstimate] = useState<{ minCapacity: number; maxCapacity: number; usableCount: number; assumptions: string[] } | null>(null);
   const [editingBudget, setEditingBudget] = useState<string | null>(null);
   const [budgetDraft, setBudgetDraft] = useState("");
-  // 高级输出设置（分辨率/帧率/质量）默认折叠；展开与收起不会清空任何已填字段。
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // 高级输出设置（分辨率/帧率/质量）由工作模式控制默认展开状态。
 
   const [form, setForm] = useState({
     name: "", targetCount: 10, minCount: 1, maxCount: 20,
-    durationMinSec: 30, durationMaxSec: 60, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
+    durationMinSec: 30, durationMaxSec: 60, durationToleranceSec: 30, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
     platform: "generic", aspectRatio: "9:16", resolution: "1080p", fps: 30, crf: 23, apiBudgetUsd: "",
   });
 
   const load = useCallback(async () => {
     if (!projectId) return;
-    const res = (await window.muxi.batches.list({ projectId })) as IpcResult;
+    const [res, templateResult, outroResult] = await Promise.all([
+      window.muxi.batches.list({ projectId }) as Promise<IpcResult>,
+      window.muxi.templates.list({ projectId }) as Promise<IpcResult>,
+      window.muxi.outros.list({ projectId }) as Promise<IpcResult>,
+    ]);
     if (res.ok) setBatches((res.data as Batch[]) || []);
     else setError(res.error || "加载失败");
+    if (templateResult.ok) setTemplateLibrary((templateResult.data as LibraryItem[]) || []);
+    if (outroResult.ok) setOutroLibrary((outroResult.data as LibraryItem[]) || []);
   }, [projectId]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    setSelectedTemplateIds([]);
+    setSelectedOutroIds([]);
+    setPackagingAssignments(null);
+  }, [projectId]);
 
   const handleEstimate = async () => {
     setError(null);
@@ -147,13 +168,44 @@ export function BatchesPage() {
     }
   };
 
+  const handleGenerateStoryPlan = async (batchId: string) => {
+    setError(null); setNotice(null);
+    const res = (await window.muxi.batches.generateStoryPlan({ batchId })) as IpcResult;
+    const data = res.data as { ok: boolean; errorSummary?: string; warning?: string; variantCount?: number; requestedCount?: number } | undefined;
+    if (res.ok && data?.ok) {
+      setNotice(`剧情线策划生成 ${data.variantCount ?? 0}/${data.requestedCount ?? 0} 条。${data.warning ? ` ${data.warning}` : ""}`);
+      load();
+      loadVariants(batchId);
+    } else {
+      setError(data?.errorSummary || res.error || "剧情线策划失败");
+    }
+  };
+
   const loadVariants = async (batchId: string) => {
-    const [res, simRes] = await Promise.all([
+    const [res, simRes, packagingRes] = await Promise.all([
       window.muxi.batches.variants({ batchId }) as Promise<IpcResult>,
       window.muxi.batches.similarities({ batchId }) as Promise<IpcResult>,
+      window.muxi.batches.packagingAssignments({ batchId, projectId: projectId! }) as Promise<IpcResult>,
     ]);
     if (res.ok) { setVariants((res.data as Variant[]) || []); setExpandedBatch(batchId); }
     if (simRes.ok) setSimilarities((simRes.data as SimilarityPair[]) || []);
+    if (packagingRes.ok) setPackagingAssignments(packagingRes.data as typeof packagingAssignments);
+  };
+
+  const handleAssignTemplates = async (batchId: string) => {
+    if (selectedTemplateIds.length === 0) { setError("请先选择至少一个模板"); return; }
+    const res = (await window.muxi.batches.assignTemplates({ batchId, templateIds: selectedTemplateIds, strategy: packagingStrategy })) as IpcResult;
+    if (!res.ok) { setError(res.error || "模板分配失败"); return; }
+    setNotice("模板已按所选策略分配到批次成片；历史分配会保存版本快照。");
+    loadVariants(batchId);
+  };
+
+  const handleAssignOutros = async (batchId: string) => {
+    if (selectedOutroIds.length === 0) { setError("请先选择至少一个片尾"); return; }
+    const res = (await window.muxi.batches.assignOutros({ batchId, outroIds: selectedOutroIds, strategy: packagingStrategy })) as IpcResult;
+    if (!res.ok) { setError(res.error || "片尾分配失败"); return; }
+    setNotice("片尾已按所选策略轮换分配；每条成片默认使用一个片尾。");
+    loadVariants(batchId);
   };
 
   const handleStartRender = async (variantId: string) => {
@@ -172,6 +224,21 @@ export function BatchesPage() {
     else setNotice("渲染任务已排队，可到「组合编排」查看进度与交付审核。");
   };
 
+  const variantGroups = variants.reduce<Array<{ key: string; label: string; items: Variant[] }>>((groups, variant) => {
+    const key = variant.plan_run_id || "legacy";
+    let group = groups.find((item) => item.key === key);
+    if (!group) {
+      const plannerLabel = variant.planner_type === "story-aware" ? "剧情线策划" : variant.planner_type === "standard" ? "常规策划" : "历史方案";
+      const timeLabel = variant.plan_run_created_at ? ` · ${variant.plan_run_created_at}` : "";
+      const roundNumber = groups.filter((item) => item.key !== "legacy").length + 1;
+      const label = key === "legacy" ? "历史方案（未记录轮次）" : `第 ${roundNumber} 轮 · ${plannerLabel}${timeLabel}`;
+      group = { key, label, items: [] };
+      groups.push(group);
+    }
+    group.items.push(variant);
+    return groups;
+  }, []);
+
   return (
     <div className="mui-page mui-page-tight mui-batches-page">
       <PageHeader
@@ -179,7 +246,7 @@ export function BatchesPage() {
         eyebrow="批量流水线"
         icon={Boxes}
         title="批量生产"
-        subtitle="目标数量不是承诺：先估算可产能，再启动生产。质量优先，不凑数。核心目标设置完成后，可在高级输出设置中调整分辨率、帧率与质量。"
+        subtitle="目标数量不是承诺：先估算可产能，再启动生产。时长允许在容忍值内有限超出，优先保证剧情完整。核心目标设置完成后，可在高级输出设置中调整分辨率、帧率与质量。"
         actions={(
           <>
             <button className="mui-btn" onClick={load}>
@@ -219,6 +286,12 @@ export function BatchesPage() {
                 value={form.durationMaxSec} onChange={(e) => setForm({ ...form, durationMaxSec: Number(e.target.value) })} />
             </div>
             <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>时长超出容忍值（秒）</label>
+              <input type="number" min={0} max={600} step={1} className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                value={form.durationToleranceSec} onChange={(e) => setForm({ ...form, durationToleranceSec: Number(e.target.value) })} />
+              <div className="text-[10px] mt-1" style={{ color: "var(--color-text-dim)" }}>优先保证剧情完整；超过目标上限但未超过此容忍值时仅提示，不强行删减关键剧情。</div>
+            </div>
+            <div>
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>API 预算上限（USD，可选）</label>
               <input type="number" min={0} max={10000} step={0.01} data-testid="batch-api-budget"
                 className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
@@ -253,18 +326,8 @@ export function BatchesPage() {
             </div>
           </div>
 
-          <div className="rounded-lg" style={{ border: "1px solid var(--color-border)" }}>
-            <button
-              type="button"
-              className="flex items-center justify-between w-full px-3 py-2 text-xs"
-              aria-expanded={advancedOpen}
-              onClick={() => setAdvancedOpen((value) => !value)}
-            >
-              <span style={{ color: "var(--color-text-muted)" }}>高级输出设置（分辨率 / 帧率 / 质量）</span>
-              {advancedOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
-            {advancedOpen && (
-              <div className="grid grid-cols-2 gap-3 px-3 pb-3">
+          <WorkflowModeDetail testId="batch-advanced-output-detail">
+            <div className="grid grid-cols-2 gap-3 pb-3">
                 <div>
                   <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>输出分辨率</label>
                   <select className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
@@ -294,8 +357,7 @@ export function BatchesPage() {
                   保持原始画幅时无法选择分辨率；输出预设会随批次一起保存。
                 </div>
               </div>
-            )}
-          </div>
+          </WorkflowModeDetail>
 
           {estimate && (
             <div className="p-3 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-primary)" }}>
@@ -333,7 +395,7 @@ export function BatchesPage() {
               <div className="flex items-center justify-between mb-2">
                 <div className="font-medium text-sm">{b.name || "（未命名批次）"}</div>
                 <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  目标 {b.target_count} · 估算 {b.estimated_capacity_min ?? "?"}–{b.estimated_capacity_max ?? "?"} · {b.status} · {b.platform} · {b.aspect_ratio}
+                  目标 {b.target_count} · 时长 {b.duration_min_sec}–{b.duration_max_sec}s（可超 +{b.duration_tolerance_sec}s） · 估算 {b.estimated_capacity_min ?? "?"}–{b.estimated_capacity_max ?? "?"} · {b.status} · {b.platform} · {b.aspect_ratio}
                 </div>
               </div>
               {b.estimated_reason && <div className="text-xs mb-2" style={{ color: "var(--color-text-muted)" }}>{b.estimated_reason}</div>}
@@ -403,6 +465,11 @@ export function BatchesPage() {
                   onClick={() => handleGenerate(b.id)}>
                   <Play size={12} /> 生成方案
                 </button>
+                <button className="flex items-center gap-1 text-xs px-2 py-1 rounded" style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                  data-testid={`batch-story-plan-${b.id}`}
+                  onClick={() => handleGenerateStoryPlan(b.id)}>
+                  <Play size={12} /> 剧情线整组策划
+                </button>
                 <button className="text-xs px-2 py-1 rounded" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}
                   onClick={() => loadVariants(b.id)}>
                   {expandedBatch === b.id ? "收起方案" : "查看方案"}
@@ -420,25 +487,83 @@ export function BatchesPage() {
                       })}
                     </div>
                   )}
+                  <div className="rounded-lg p-3 space-y-3" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold">模板与片尾批量分配</div>
+                      <select className="px-2 py-1 rounded text-xs" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                        value={packagingStrategy} onChange={(event) => setPackagingStrategy(event.target.value as typeof packagingStrategy)}>
+                        <option value="balanced_rotation">均衡轮换</option>
+                        <option value="content_match">内容匹配</option>
+                        <option value="brand_consistency">品牌统一</option>
+                        <option value="grouped_batch">分组轮换</option>
+                        <option value="random">稳定随机</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                      <div className="space-y-2">
+                        <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>选择多个模板（全程展示）</div>
+                        {templateLibrary.length === 0 ? <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>模板库为空，先到「模板与片尾」添加。</div> : templateLibrary.map((item) => (
+                          <label key={item.id} className="flex items-center gap-2 text-xs">
+                            <input type="checkbox" checked={selectedTemplateIds.includes(item.id)} onChange={(event) => setSelectedTemplateIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
+                            <span>{item.name}</span><span style={{ color: "var(--color-text-dim)" }}>v{item.version}</span>
+                          </label>
+                        ))}
+                        <button className="mui-btn mui-btn-sm" disabled={selectedTemplateIds.length === 0 || variants.length === 0} onClick={() => void handleAssignTemplates(b.id)}>分配模板到本批次</button>
+                      </div>
+                      <div className="space-y-2">
+                        <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>选择多个片尾（每条成片分配一个）</div>
+                        {outroLibrary.length === 0 ? <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>片尾库为空，先到「模板与片尾」添加。</div> : outroLibrary.map((item) => (
+                          <label key={item.id} className="flex items-center gap-2 text-xs">
+                            <input type="checkbox" checked={selectedOutroIds.includes(item.id)} onChange={(event) => setSelectedOutroIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
+                            <span>{item.name}</span><span style={{ color: "var(--color-text-dim)" }}>v{item.version}</span>
+                          </label>
+                        ))}
+                        <button className="mui-btn mui-btn-sm" disabled={selectedOutroIds.length === 0 || variants.length === 0} onClick={() => void handleAssignOutros(b.id)}>轮换片尾到本批次</button>
+                      </div>
+                    </div>
+                    {packagingAssignments && (packagingAssignments.templates.length > 0 || packagingAssignments.outros.length > 0) && (
+                      <div className="text-[10px] space-y-1" style={{ color: "var(--color-text-muted)" }}>
+                        <div className="font-semibold">当前分配快照</div>
+                        {packagingAssignments.templates.map((item, index) => {
+                          let snapshot: { templateName?: string } = {};
+                          try { snapshot = JSON.parse(item.snapshot_json); } catch { /* keep safe fallback */ }
+                          return <div key={`template-${index}`}>{item.variant_title} · 模板：{snapshot.templateName || "已分配"}</div>;
+                        })}
+                        {packagingAssignments.outros.map((item, index) => {
+                          let snapshot: { outroName?: string } = {};
+                          try { snapshot = JSON.parse(item.snapshot_json); } catch { /* keep safe fallback */ }
+                          return <div key={`outro-${index}`}>{item.variant_title} · 片尾：{snapshot.outroName || "已分配"}</div>;
+                        })}
+                      </div>
+                    )}
+                  </div>
                   {variants.length === 0 ? (
                     <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>暂无方案，请先生成。</div>
-                  ) : variants.map((v) => (
-                    <div key={v.id} className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
-                      <div>
-                        <div className="text-xs font-medium">
-                          {v.title} · {v.strategy_type} · {v.segment_count} 段 · {(v.total_duration_ms / 1000).toFixed(1)}s
-                          <span className="ml-2" style={{ color: v.plan_status === "valid" ? "var(--color-mint)" : "var(--color-error)" }}>{v.plan_status}</span>
-                        </div>
-                        <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>{v.hook}</div>
+                  ) : variantGroups.map((group) => (
+                    <div key={group.key} className="space-y-2">
+                      <div className="flex items-center gap-2 pt-2 text-[11px] font-semibold" style={{ color: "var(--color-text-muted)" }}>
+                        <span>{group.label}</span>
+                        <span className="font-normal">· {group.items.length} 条成片</span>
                       </div>
-                      <button className="text-xs px-2 py-1 rounded disabled:opacity-40"
-                        data-testid={`variant-render-${v.id}`}
-                        title={b.budget && !b.budget.allowed ? b.budget.reason : undefined}
-                        style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
-                        onClick={() => handleStartRender(v.id)}
-                        disabled={v.plan_status !== "valid" || b.budget?.allowed === false}>
-                        渲染
-                      </button>
+                      {group.items.map((v) => (
+                        <div key={v.id} className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
+                          <div>
+                            <div className="text-xs font-medium">
+                              {v.title} · {v.strategy_type} · {v.segment_count} 段 · {(v.total_duration_ms / 1000).toFixed(1)}s
+                              <span className="ml-2" style={{ color: v.plan_status === "valid" ? "var(--color-mint)" : "var(--color-error)" }}>{v.plan_status}</span>
+                            </div>
+                            <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>{v.hook}</div>
+                          </div>
+                          <button className="text-xs px-2 py-1 rounded disabled:opacity-40"
+                            data-testid={`variant-render-${v.id}`}
+                            title={b.budget && !b.budget.allowed ? b.budget.reason : undefined}
+                            style={{ color: "var(--color-mint)", border: "1px solid var(--color-mint)" }}
+                            onClick={() => handleStartRender(v.id)}
+                            disabled={v.plan_status !== "valid" || b.budget?.allowed === false}>
+                            渲染
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>

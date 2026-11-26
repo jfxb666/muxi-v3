@@ -10,6 +10,7 @@ import {
 } from "../components/ui";
 
 import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
+import { WorkflowModeDetail } from "../components/WorkflowModeDetail";
 interface Asset {
   id: string;
   source_path: string;
@@ -35,6 +36,7 @@ interface PreviewData {
   estimatedCostUsdMin: number | null;
   estimatedCostUsdMax: number | null;
   costNote: string;
+  visualFrameCount?: number;
 }
 
 interface AsrStatus {
@@ -94,14 +96,14 @@ const pipelineRun: {
   running: boolean;
   runStartedAt: number | null;
   runIds: string[];
-  runOptions: { scene: boolean; asr: boolean; analyze: boolean };
+  runOptions: { scene: boolean; asr: boolean; analyze: boolean; visual: boolean };
   stages: Record<string, AssetStages>;
   logs: LogRow[];
 } = {
   running: false,
   runStartedAt: null,
   runIds: [],
-  runOptions: { scene: true, asr: true, analyze: false },
+  runOptions: { scene: true, asr: true, analyze: false, visual: false },
   stages: {},
   logs: [],
 };
@@ -130,7 +132,7 @@ export function AnalysisPage() {
   const [stages, setStages] = useState<Record<string, AssetStages>>({ ...pipelineRun.stages });
   const [logs, setLogs] = useState<LogRow[]>([...pipelineRun.logs]);
   const [runStartedAt, setRunStartedAt] = useState<number | null>(pipelineRun.runStartedAt);
-  const [options, setOptions] = useState({ scene: true, asr: true, analyze: false });
+  const [options, setOptions] = useState({ scene: true, asr: true, analyze: false, visual: false });
   const [inactiveOpen, setInactiveOpen] = useState(false);
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [, setTick] = useState(0);
@@ -284,6 +286,7 @@ export function AnalysisPage() {
       userHint: userHint || undefined,
       assetId,
       targetCount,
+      includeVisualEvidence: options.visual,
     })) as IpcResult;
     if (result.ok) {
       setPreview(result.data as PreviewData);
@@ -352,11 +355,13 @@ export function AnalysisPage() {
       assetId,
       userHint: userHint || undefined,
       targetCount,
+      includeVisualEvidence: options.visual,
     })) as IpcResult;
     const data = result.data as {
       ok: boolean; errorSummary?: string; warning?: string; candidatesCreated?: number; rejectedCount?: number;
-      summary?: string; sceneCount?: number; transcriptCount?: number; transcriptTruncated?: boolean;
+      summary?: string; sceneCount?: number; transcriptCount?: number; transcriptTruncated?: boolean; visualFrameCount?: number;
       evidencedCount?: number; inferredCount?: number; inputTokens?: number; outputTokens?: number;
+      storyGraphCounts?: { entities: number; events: number; relations: number; eventLinks: number; threads: number };
       usageEstimated?: boolean; estimatedCostUsd?: number;
     } | undefined;
     if (result.ok && data?.ok) {
@@ -364,6 +369,8 @@ export function AnalysisPage() {
         `分析完成：生成 ${data.candidatesCreated ?? 0} 条候选，越界拒绝 ${data.rejectedCount ?? 0} 条。` +
         `场景 ${data.sceneCount ?? 0} 个，对白 ${data.transcriptCount ?? 0} 段，有证据 ${data.evidencedCount ?? 0} 条，模型推断 ${data.inferredCount ?? 0} 条。` +
         `${data.transcriptTruncated ? " 对白过多，发送时已截断。" : ""}` +
+        `${data.visualFrameCount ? ` 视觉关键帧 ${data.visualFrameCount} 张。` : ""}` +
+        `${data.storyGraphCounts ? ` 剧情结构：人物/实体 ${data.storyGraphCounts.entities}，事件 ${data.storyGraphCounts.events}，关系 ${data.storyGraphCounts.relations}，事件关联 ${data.storyGraphCounts.eventLinks}，剧情线 ${data.storyGraphCounts.threads}。` : ""}` +
         `${data.inputTokens !== undefined ? ` Token ${data.inputTokens} 输入 / ${data.outputTokens ?? 0} 输出${data.usageEstimated ? "（估算）" : ""}。` : ""}` +
         `${data.estimatedCostUsd !== undefined ? ` 估算成本 $${data.estimatedCostUsd.toFixed(4)}。` : ""}` +
         `${data.warning ? ` 注意：${data.warning}` : ""}${data.summary ? ` 剧情摘要：${data.summary}` : ""}`;
@@ -382,6 +389,10 @@ export function AnalysisPage() {
   };
 
   const handleAnalyze = async () => {
+    if (options.analyze && options.visual && (preview?.visualFrameCount ?? 0) <= 0) {
+      setError("视觉分析没有可发送的关键帧。请先执行本地场景切分，再重新生成请求预览。");
+      return;
+    }
     if (!consent) {
       setError("请先确认云端请求预览");
       return;
@@ -404,6 +415,14 @@ export function AnalysisPage() {
     const ids = [...selectedIds];
     if (ids.length === 0) {
       setError("请至少选择一个素材");
+      return;
+    }
+    if (options.analyze && options.visual && ids.length > 1) {
+      setError("视觉关键帧分析当前按单个素材逐一确认发送范围；请一次选择一个素材，完成预览和确认后再分析。");
+      return;
+    }
+    if (options.visual && (preview?.visualFrameCount ?? 0) <= 0) {
+      setError("视觉分析没有可发送的关键帧。请先执行本地场景切分，再重新生成请求预览。");
       return;
     }
     if (options.analyze && !consent) {
@@ -455,7 +474,7 @@ export function AnalysisPage() {
         eyebrow="识别工作台"
         icon={Sparkles}
         title="AI 识别"
-        subtitle="本地场景切分与 ASR 先跑；只有配置并确认后的云端模型才会收到必要文本，不会上传原始视频。"
+        subtitle="本地场景切分与 ASR 先跑；云端分析可选择发送文本，或在单独授权后发送少量压缩关键帧，不上传原始视频。 "
         actions={(
           <>
             <Chip tone={asrStatus?.ready ? "mint" : "warning"}>
@@ -559,7 +578,7 @@ export function AnalysisPage() {
             })}
           </div>
           <div className="border-t px-3 py-2.5 text-[10px] flex items-center justify-between"
-            style={{ borderColor: "rgba(72,78,92,0.55)", color: "var(--color-text-dim)" }}>
+            style={{ borderColor: "var(--color-border)", color: "var(--color-text-dim)" }}>
             <span>已选择 {selectedIds.size} 个</span>
             <span>
               {assets.filter((asset) => asset.analysis_status === "completed").length} 个已识别
@@ -603,8 +622,8 @@ export function AnalysisPage() {
                     {index > 0 && <span aria-hidden="true">→</span>}
                     <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5"
                       style={{
-                        border: index === 2 ? "1px dashed rgba(169,182,196,0.4)" : "1px solid rgba(72,78,92,0.7)",
-                        background: "rgba(20,17,12,0.4)",
+                        border: index === 2 ? "1px dashed var(--color-border)" : "1px solid var(--color-border)",
+                        background: "var(--glass-bg-soft)",
                         color: "var(--color-text-muted)",
                       }}
                       title={step.hint}>
@@ -616,7 +635,7 @@ export function AnalysisPage() {
                 ))}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                <div className="rounded-xl p-3" style={{ background: "rgba(24,21,15,0.46)", border: "1px solid rgba(72,78,92,0.6)" }}>
+                <div className="rounded-xl p-3" style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}>
                   <Toggle
                     checked={options.scene}
                     onChange={(value) => setOptions((current) => ({ ...current, scene: value }))}
@@ -625,7 +644,7 @@ export function AnalysisPage() {
                     ariaLabel="场景切分"
                   />
                 </div>
-                <div className="rounded-xl p-3" style={{ background: "rgba(24,21,15,0.46)", border: "1px solid rgba(72,78,92,0.6)" }}>
+                <div className="rounded-xl p-3" style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}>
                   <Toggle
                     checked={options.asr}
                     onChange={(value) => setOptions((current) => ({ ...current, asr: value }))}
@@ -635,7 +654,7 @@ export function AnalysisPage() {
                     ariaLabel="本地语音转写"
                   />
                 </div>
-                <div className="rounded-xl p-3 md:col-span-2" style={{ background: "rgba(24,21,15,0.46)", border: "1px solid rgba(169,182,196,0.35)" }}>
+                <div className="rounded-xl p-3 md:col-span-2" style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}>
                   <Toggle
                     checked={options.analyze}
                     onChange={(value) => {
@@ -644,10 +663,24 @@ export function AnalysisPage() {
                     }}
                     label={<span className="flex items-center gap-1.5"><Cloud size={11} /> 剧情与高光分析（可选 · 云端）</span>}
                     hint={role?.ready
-                      ? `云端 ${role.model} · 仅发送文本与时间码，发送前会展示请求预览与成本估算`
+                      ? `云端 ${role.model} · ${options.visual ? "文本 + 最多 8 张本地关键帧图片" : "仅文本与时间码"}；发送前展示数据范围`
                       : role?.reason || "未配置剧情分析角色，无法启用"}
                     disabled={!role?.ready}
                     ariaLabel="剧情与高光分析"
+                  />
+                </div>
+                <div className="rounded-xl p-3 md:col-span-2" style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}>
+                  <Toggle
+                    checked={options.visual}
+                    onChange={(value) => {
+                      setOptions((current) => ({ ...current, visual: value }));
+                      setPreview(null);
+                      setConsent(false);
+                    }}
+                    label={<span className="flex items-center gap-1.5"><Eye size={11} /> 发送视觉关键帧（可选）</span>}
+                    hint="最多发送 8 张本地压缩关键帧；不上传原视频。需要模型支持图片输入；开启后必须重新预览并确认，当前一次处理一个素材。"
+                    disabled={!role?.ready || running}
+                    ariaLabel="发送视觉关键帧"
                   />
                 </div>
               </div>
@@ -660,7 +693,7 @@ export function AnalysisPage() {
                   onClick={() => setInactiveOpen((value) => !value)}
                 >
                   <span className="flex items-center gap-1.5" style={{ color: "var(--color-text-muted)" }}>
-                    <Info size={11} /> 当前不可用能力（2）
+                    <Info size={11} /> 当前不可用能力（1）
                   </span>
                   {inactiveOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                 </button>
@@ -670,11 +703,6 @@ export function AnalysisPage() {
                       <Subtitles size={11} className="mt-0.5 flex-shrink-0" />
                       <span><span className="font-medium">OCR 字幕识别</span> <Chip>未启用</Chip><br />
                         <span className="mui-hint">未安装 OCR 引擎；不会把 ASR 对白冒充画面文字。</span></span>
-                    </div>
-                    <div className="text-[11px] flex items-start gap-1.5" style={{ color: "var(--color-text-muted)" }}>
-                      <Eye size={11} className="mt-0.5 flex-shrink-0" />
-                      <span><span className="font-medium">视觉画面理解</span> <Chip>未配置</Chip><br />
-                        <span className="mui-hint">当前模型只接收文本与场景元数据，不能生成画面内容结论。</span></span>
                     </div>
                   </div>
                 )}
@@ -686,7 +714,7 @@ export function AnalysisPage() {
                     className="mui-input !min-h-[58px]"
                     rows={2}
                     value={userHint}
-                    onChange={(event) => setUserHint(event.target.value)}
+                    onChange={(event) => { setUserHint(event.target.value); setPreview(null); setConsent(false); }}
                     placeholder="描述题材、节奏或需要保留的情绪点"
                   />
                 </Field>
@@ -696,7 +724,7 @@ export function AnalysisPage() {
                     min={1}
                     max={20}
                     value={targetCount}
-                    onChange={(event) => setTargetCount(Number(event.target.value))}
+                    onChange={(event) => { setTargetCount(Number(event.target.value)); setPreview(null); setConsent(false); }}
                     className="w-full"
                   />
                 </Field>
@@ -732,15 +760,15 @@ export function AnalysisPage() {
               />
               <div className="p-3.5 space-y-2.5">
                 <div className="grid grid-cols-3 gap-2 text-[10px]">
-                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(20,17,12,0.46)" }}>
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "var(--glass-bg-soft)" }}>
                     <div style={{ color: "var(--color-text-dim)" }}>输入 Token</div>
                     <div className="text-[13px] font-semibold mt-0.5">{preview.estimatedInputTokens}</div>
                   </div>
-                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(20,17,12,0.46)" }}>
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "var(--glass-bg-soft)" }}>
                     <div style={{ color: "var(--color-text-dim)" }}>输出 Token</div>
                     <div className="text-[13px] font-semibold mt-0.5">{preview.estimatedOutputTokens}</div>
                   </div>
-                  <div className="rounded-lg px-2.5 py-2" style={{ background: "rgba(20,17,12,0.46)" }}>
+                  <div className="rounded-lg px-2.5 py-2" style={{ background: "var(--glass-bg-soft)" }}>
                     <div style={{ color: "var(--color-text-dim)" }}>预估成本</div>
                     <div className="text-[13px] font-semibold mt-0.5">
                       {preview.estimatedCostUsdMin !== null && preview.estimatedCostUsdMax !== null
@@ -762,7 +790,7 @@ export function AnalysisPage() {
                 </div>
                 <div className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{preview.costNote}</div>
                 <label className="flex items-center gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
-                  <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+                  <input type="checkbox" checked={consent} disabled={options.visual && (preview.visualFrameCount ?? 0) <= 0} onChange={(event) => setConsent(event.target.checked)} />
                   我确认按上述范围发送数据，仅用于本次剧情与高光分析
                 </label>
               </div>
@@ -790,7 +818,7 @@ export function AnalysisPage() {
                   const total = (runScopeOptions.scene ? 1 : 0) + (runScopeOptions.asr ? 1 : 0) + (runScopeOptions.analyze ? 1 : 0);
                   return (
                     <div key={id} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2"
-                      style={{ background: "rgba(21,18,13,0.42)", border: "1px solid rgba(72,78,92,0.5)" }}>
+                      style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}>
                       <span className="w-[54px] h-[31px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
                         {asset?.thumbnail_path && <img src={`muxi-media://thumbnail/${asset.id}`} alt="" className="w-full h-full object-cover" />}
                       </span>
@@ -836,6 +864,7 @@ export function AnalysisPage() {
             </div>
           </Panel>
 
+          <WorkflowModeDetail testId="analysis-evidence-detail">
           <Panel>
             <PanelHead title="本地对白" icon={Mic} meta={`${transcripts.length} 段`} />
             <div className="p-2.5 max-h-[230px] overflow-auto mui-scroll">
@@ -845,13 +874,14 @@ export function AnalysisPage() {
                   当前素材还没有本地转写。点击「本地转写」后会写入证据库。
                 </div>
               ) : transcripts.map((row) => (
-                <div key={row.id} className="px-1.5 py-1.5 border-b last:border-b-0" style={{ borderColor: "rgba(72,78,92,0.4)" }}>
+                <div key={row.id} className="px-1.5 py-1.5 border-b last:border-b-0" style={{ borderColor: "var(--color-border)" }}>
                   <div className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>{timecode(row.start_ms)} - {timecode(row.end_ms)}</div>
                   <div className="text-[10.5px] mt-0.5">{row.text}</div>
                 </div>
               ))}
             </div>
           </Panel>
+          </WorkflowModeDetail>
 
           <Panel>
             <PanelHead

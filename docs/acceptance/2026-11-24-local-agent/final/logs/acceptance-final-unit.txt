@@ -1,0 +1,132 @@
+
+> muxi-v3@0.2.2 test
+> vitest run
+
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mD:/zcode workspace/muxi -v3/muxi-v3[39m
+
+[90mstderr[2m | tests/export-service.test.ts[2m > [22m[2mfinal export[2m > [22m[2mpreserves the existing target when overwrite verification fails
+[22m[39m20:43:30.586 > 导出失败: decode failed
+
+ [32m✓[39m tests/export-service.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 268[2mms[22m[39m
+ [32m✓[39m tests/evidence.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 343[2mms[22m[39m
+ [32m✓[39m tests/story-knowledge-service.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 407[2mms[22m[39m
+ [32m✓[39m tests/workflow-render-link.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 313[2mms[22m[39m
+[90mstderr[2m | tests/scan-service.test.ts[2m > [22m[2mproject directory scan[2m > [22m[2mcounts probe failures and finishes with errors
+[22m[39m20:43:30.752 > 素材探测失败 broken.mp4: ffprobe failed
+
+[90mstderr[2m | tests/scan-service.test.ts[2m > [22m[2mproject directory scan[2m > [22m[2mmarks registered assets as missing when their source file disappears
+[22m[39m20:43:30.898 > 扫描发现素材缺失: a.mp4
+
+ [32m✓[39m tests/backup.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 668[2mms[22m[39m
+ [32m✓[39m tests/scan-service.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 777[2mms[22m[39m
+ [32m✓[39m tests/project-service.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 257[2mms[22m[39m
+ [32m✓[39m tests/migrations.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 309[2mms[22m[39m
+ [32m✓[39m tests/budget-service.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 333[2mms[22m[39m
+ [32m✓[39m tests/workflow-analysis-idempotency.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 1269[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow analysis idempotency[2m > [22mreuses completed model analysis and candidate rows for the same workflow source/config [33m 650[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow analysis idempotency[2m > [22mdoes not reuse an analysis when the source fingerprint changes [33m 617[2mms[22m[39m
+ [32m✓[39m tests/batch-service.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 315[2mms[22m[39m
+ [32m✓[39m tests/approval-service.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 243[2mms[22m[39m
+ [32m✓[39m tests/render-pause-resume.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 246[2mms[22m[39m
+ [32m✓[39m tests/batch-service-plan.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 196[2mms[22m[39m
+ [32m✓[39m tests/story-batch-planner.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 196[2mms[22m[39m
+ [32m✓[39m tests/diagnostics-service.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 201[2mms[22m[39m
+ [32m✓[39m tests/template-library-service.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 164[2mms[22m[39m
+ [32m✓[39m tests/plan-service.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 180[2mms[22m[39m
+[90mstderr[2m | tests/asset-recheck.test.ts[2m > [22m[2masset availability recheck[2m > [22m[2mrecords a probe failure instead of pretending the file is usable
+[22m[39m20:43:32.738 > 素材重检失败 bad.mp4: invalid media
+
+ [32m✓[39m tests/asset-recheck.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 153[2mms[22m[39m
+ [32m✓[39m tests/analysis-transcript.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 161[2mms[22m[39m
+ [32m✓[39m tests/secret-store.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 154[2mms[22m[39m
+ [32m✓[39m tests/transcription-service.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 96[2mms[22m[39m
+[90mstdout[2m | tests/recovery-service.test.ts[2m > [22m[2minterrupted render recovery[2m > [22m[2mnever treats a leftover output as a completed current render
+[22m[39m20:43:32.950 > 恢复任务 recovery-job: {"markedFailed":1,"orphanPartials":1,"preservedOutputs":1}
+
+ [32m✓[39m tests/qa.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 90[2mms[22m[39m
+[90mstdout[2m | tests/recovery-service.test.ts[2m > [22m[2minterrupted render recovery[2m > [22m[2mmarks an interrupted QA pass as failed instead of completed
+[22m[39m20:43:32.994 > 恢复任务 recovery-job: {"markedFailed":1,"orphanPartials":0,"preservedOutputs":1}
+
+[90mstdout[2m | tests/recovery-service.test.ts[2m > [22m[2minterrupted render recovery[2m > [22m[2mmarks interrupted jobs without output as retryable failures
+[22m[39m20:43:33.022 > 恢复任务 recovery-job: {"markedFailed":1,"orphanPartials":0,"preservedOutputs":0}
+
+ [32m✓[39m tests/recovery-service.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 107[2mms[22m[39m
+ [32m✓[39m tests/task-list.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 97[2mms[22m[39m
+ [32m✓[39m tests/task-service.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 55[2mms[22m[39m
+ [32m✓[39m tests/provider-role-status.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 75[2mms[22m[39m
+ [32m✓[39m tests/workflow-artifact-store.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m tests/report-api-usage.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 56[2mms[22m[39m
+ [32m✓[39m tests/provider-adapter.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 47[2mms[22m[39m
+ [32m✓[39m tests/asset-duplicate.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 38[2mms[22m[39m
+ [32m✓[39m tests/provider-adapter-security.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 65[2mms[22m[39m
+ [32m✓[39m tests/help-content.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/analysis-story-schema.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/render-artifacts.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/update-core.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/ipc-sender.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/logger.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/schemas.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/next-step.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/similarity.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/agent-tools.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/help-v02-content.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/cost-estimate.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/whisper.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/candidate-shortcuts.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/provider-service-security.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/workflow-artifact-lock.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/workflow-executor-registry.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/workflow-contracts.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/shared-visual-tokens.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/agent-intent.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/jianying-adapter.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/workflow-duration.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/error-help-links.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/task-status.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/resource-estimate.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/provider-adapter-multimodal.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/disk.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/diagnostics.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/short-drama-executors.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/analysis-visual-preview.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/workflow-dispatcher.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 5874[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mruns safe stages, then stops at an explicit approval gate [33m 744[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mblocks automatic recovery when a stage has exceeded its configured attempt budget [33m 550[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mwaits without claiming or failing a stage when its executor is not registered [33m 686[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mcontinues an independent branch after an executor fails during the same dispatch [33m 647[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mcontinues an independent dependency-ready branch when an earlier branch is failed [33m 3245[2mms[22m[39m
+ [32m✓[39m tests/workflow-service.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 7783[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mclaims the first stage, starts it and records the event [33m 681[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mnever hands the same stage to a second dispatcher [33m 621[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mdoes not claim a stage whose dependencies are unfinished [33m 624[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mrejects unknown and terminal runs [33m 573[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mblocks a high-risk stage until the user approves it [33m 3149[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage completion[2m > [22mrefuses to complete a stage whose artifact was never persisted [33m 666[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage completion[2m > [22mcompletes a stage once the stored object matches and marks the run completed [33m 837[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage completion[2m > [22mrejects a completion without a passing validation report when the stage requires one [33m 630[2mms[22m[39m
+ [32m✓[39m tests/workflow-artifact-store.integration.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 8125[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mpersists an object and its reference row with a deterministic uri [33m 508[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mkeeps one physical object when the same content is written from two runs [33m 720[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22moverwrites the reference in place when the same key is written twice in one stage [33m 667[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mreuses a stored object across runs and records the producing run [33m 627[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mrefuses to reuse an object whose file no longer matches the recorded hash [33m 3266[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mverifies size, uri and file existence independently [33m 678[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mserialises concurrent writes of identical content into a single object [33m 1108[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mcleans stale temp files and releases the lock after a failed import [33m 548[2mms[22m[39m
+ [32m✓[39m tests/workflow-maintenance.test.ts [2m([22m[2m26 tests[22m[2m)[22m[33m 12040[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mreturns the authoritative downstream closure from persisted definitions [33m 585[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrefuses to preview a run while any stage is running [33m 588[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrejects execution when persisted dependencies changed after preview and requires a new confirmation [33m 745[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mburns invalidation preview grants after one execution attempt [33m 635[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mresets the stage and its transitive dependants, keeps attempts and clears artifacts and validation [33m 3281[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22minvalidates the whole downstream closure from the root stage [33m 795[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrejects unknown stages without touching the run [33m 885[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrejects an invalid reason before touching the database [33m 591[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact garbage collection (real fs + sqlite)[2m > [22maborts when a new reference appears between preview and confirmation [33m 416[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact garbage collection (real fs + sqlite)[2m > [22mserialises GC against artifact writes so a live object is never reclaimed [33m 360[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m66 passed[39m[22m[90m (66)[39m
+[2m      Tests [22m [1m[32m397 passed[39m[22m[90m (397)[39m
+[2m   Start at [22m 20:43:29
+[2m   Duration [22m 13.15s[2m (transform 3.81s, setup 0ms, collect 11.24s, tests 41.97s, environment 19ms, prepare 11.04s)[22m

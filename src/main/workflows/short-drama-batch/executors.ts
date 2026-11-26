@@ -2,10 +2,11 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../../database/connection";
-import { analyzeAsset } from "../../ai/analysis-service";
+import { analyzeAsset, type AnalysisResult } from "../../ai/analysis-service";
 import { isAutoRenderEligible } from "../../ai/evidence-logic";
 import { resolveFfmpegPath } from "../../media/ffmpeg";
 import { ensureSceneEvidence, listEvidenceForAsset } from "../../services/evidence-service";
+import { listStoryKnowledge } from "../../services/story-knowledge-service";
 import { ensureTranscriptEvidence } from "../../services/transcription-service";
 import * as assetService from "../../services/asset-service";
 import * as projectService from "../../services/project-service";
@@ -286,10 +287,10 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
   const analysisConfigHash = computeWorkflowStageConfigHash({
     config: context.stage.config,
     inputs: [],
-    parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" },
+    parameters: { providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v4-story-graph-multimodal" },
   });
   const analysisRunIds: string[] = [];
-  const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number; analysisRunId: string }> = [];
+  const summaries: Array<{ assetId: string; summary: string; candidatesCreated: number; evidencedCount: number; inferredCount: number; storyGraphCounts: AnalysisResult["storyGraphCounts"] | null; analysisRunId: string }> = [];
   for (const source of sources) {
     assertNotAborted(context.signal);
     const result = await analyzeAsset({
@@ -297,6 +298,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
       assetId: source.asset.id,
       provider,
       targetCount,
+      includeVisualEvidence: context.stage.config.includeVisualEvidence === true,
       workflowRunId: context.run.id,
       workflowSourceFingerprint: source.sourceFingerprint,
       workflowConfigHash: analysisConfigHash,
@@ -310,6 +312,7 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
       candidatesCreated: result.candidatesCreated || 0,
       evidencedCount: result.evidencedCount || 0,
       inferredCount: result.inferredCount || 0,
+      storyGraphCounts: result.storyGraphCounts ?? null,
       analysisRunId: result.analysisRunId,
     });
   }
@@ -330,13 +333,14 @@ async function executeStoryUnderstanding(context: WorkflowExecutorContext): Prom
     reviewStatus:item.review_status, analysisRunId:item.analysis_run_id,
   }));
   if (candidates.length === 0) throw new Error("剧情理解没有生成可复用的高光候选；请检查模型输出和素材对白证据");
-  const storyConfig = { ...context.stage.config, providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v2-scene-evidence" };
+  const storyConfig = { ...context.stage.config, providerId: provider.id, baseUrl: provider.baseUrl, model: provider.defaultModel, targetCount, promptVersion: "analysis-v4-story-graph-multimodal" };
+  const knowledgeGraph = listStoryKnowledge(context.run.projectId);
   const artifacts = [
-    await persistJson(context, "story_map", { schemaVersion:1, assets:summaries }, "application/json", fingerprint, inputs, storyConfig),
+    await persistJson(context, "story_map", { schemaVersion:2, assets:summaries, knowledgeGraph }, "application/json", fingerprint, inputs, storyConfig),
     await persistJson(context, "hook_pool", { schemaVersion:1, candidates }, "application/json", fingerprint, inputs, storyConfig),
   ];
   return { artifacts, validation: validation("short-drama.story-understanding", "剧情理解与候选池已生成；候选仍需人工审核", [
-    { id:"asset-analysis", passed:summaries.length>0, message:`完成 ${summaries.length} 个素材的剧情分析；相同工作流来源和配置的重试会复用已完成分析` },
+    { id:"asset-analysis", passed:summaries.length>0, message:`完成 ${summaries.length} 个素材的剧情分析；已提取人物/实体 ${summaries.reduce((sum,item)=>sum+(item.storyGraphCounts?.entities??0),0)}、事件 ${summaries.reduce((sum,item)=>sum+(item.storyGraphCounts?.events??0),0)}；相同工作流来源和配置的重试会复用已完成分析` },
     { id:"hook-candidates", passed:candidates.length>0, message:`复用/生成 ${candidates.length} 条候选，其中 ${candidates.filter((item)=>item.evidenceStatus==="verified").length} 条具备可追溯证据；全部候选仍需审核` },
   ]) };
 }
@@ -354,11 +358,12 @@ async function executeDurationSolver(context: WorkflowExecutorContext): Promise<
     const workflowBatchName = `MUXI-WF-${context.run.id.slice(0, 8)}-${fingerprint.slice(0, 8)}`;
     selected = batches.find((item) => item.name === workflowBatchName);
     if (!selected) {
-      const targetCount = typeof context.stage.config.targetCount === "number" ? Math.max(1, Math.min(20, Math.floor(context.stage.config.targetCount))) : 3;
+      const targetCount = typeof context.stage.config.targetCount === "number" ? Math.max(1, Math.min(20, Math.floor(context.stage.config.targetCount))) : 10;
       const minCount = typeof context.stage.config.minCount === "number" ? Math.max(1, Math.min(targetCount, Math.floor(context.stage.config.minCount))) : 1;
       const maxCount = typeof context.stage.config.maxCount === "number" ? Math.max(targetCount, Math.min(20, Math.floor(context.stage.config.maxCount))) : targetCount;
       const durationMinSec = typeof context.stage.config.durationMinSec === "number" ? Math.max(5, Math.min(300, Math.floor(context.stage.config.durationMinSec))) : 30;
       const durationMaxSec = typeof context.stage.config.durationMaxSec === "number" ? Math.max(durationMinSec + 1, Math.min(600, Math.floor(context.stage.config.durationMaxSec))) : 60;
+      const durationToleranceSec = typeof context.stage.config.durationToleranceSec === "number" ? Math.max(0, Math.min(600, Math.floor(context.stage.config.durationToleranceSec))) : 30;
       const dedupeThreshold = typeof context.stage.config.dedupeThreshold === "number" ? Math.max(0, Math.min(1, context.stage.config.dedupeThreshold)) : 0.82;
       selected = batchService.createBatch({
         projectId: context.run.projectId,
@@ -368,6 +373,7 @@ async function executeDurationSolver(context: WorkflowExecutorContext): Promise<
         maxCount,
         durationMinSec,
         durationMaxSec,
+        durationToleranceSec,
         qualityThreshold: typeof context.stage.config.qualityThreshold === "string" ? context.stage.config.qualityThreshold : "medium",
         dedupeThreshold,
         strategy: typeof context.stage.config.strategy === "string" ? context.stage.config.strategy : "auto",

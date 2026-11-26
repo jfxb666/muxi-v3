@@ -14,6 +14,7 @@ import * as projectService from "./services/project-service";
 import { listWorkflowRuns } from "./workflows/workflow-service";
 import { cleanupWorkflowArtifactTemps } from "./workflows/artifact-store";
 import { recoverInterruptedAgentRuns } from "./ai/agent-run-store";
+import { restoreDeveloperWorkspace } from "./ai/developer-agent";
 import { log } from "./services/logger";
 import { scheduleAutoUpdateCheck } from "./services/update-service";
 
@@ -103,6 +104,7 @@ process.on("unhandledRejection", (reason) => {
 
 app.whenReady().then(async () => {
   getDatabase();
+  await restoreDeveloperWorkspace();
   registerShortDramaWorkflowExecutors();
   const orphanedArtifactTemps = await cleanupWorkflowArtifactTemps();
   if (orphanedArtifactTemps > 0) log.info(`工作流产物临时文件清理: ${orphanedArtifactTemps} 个`);

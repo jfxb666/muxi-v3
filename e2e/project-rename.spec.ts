@@ -29,6 +29,7 @@ async function launch(): Promise<void> {
   page = await app.firstWindow();
   page.on("pageerror", (error) => console.error("[renderer pageerror]", error));
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 }
 
 async function setContentSize(width: number, height: number): Promise<void> {

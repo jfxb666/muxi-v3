@@ -68,4 +68,21 @@ describe("role readiness", () => {
     expect(status?.ready).toBe(false);
     expect(status?.reason).toMatch(/停用/);
   });
+  it("stores production and developer role bindings independently without replacing legacy roles", () => {
+    setProviderRole("agent_production_primary", PROVIDER_ID, "gpt-production");
+    setProviderRole("agent_developer_code", PROVIDER_ID, "gpt-code");
+
+    expect(getRoleStatus("agent_production_primary")).toMatchObject({
+      providerId: PROVIDER_ID,
+      model: "gpt-production",
+      ready: true,
+    });
+    expect(getRoleStatus("agent_developer_code")).toMatchObject({
+      providerId: PROVIDER_ID,
+      model: "gpt-code",
+      ready: true,
+    });
+    expect(getRoleStatus("story_analysis")?.model).toBe("gpt-role");
+  });
+
 });

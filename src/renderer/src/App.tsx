@@ -16,6 +16,9 @@ import { HelpCenterPage } from "./pages/HelpCenterPage";
 import { AgentPage } from "./pages/AgentPage";
 import { HomePage } from "./pages/HomePage";
 import { WorkflowPage } from "./pages/WorkflowPage";
+import { PackagingPage } from "./pages/PackagingPage";
+import { StoryReviewPage } from "./pages/StoryReviewPage";
+import { AgentWorkbenchPage } from "./pages/AgentWorkbenchPage";
 
 export function App() {
   return (
@@ -23,6 +26,7 @@ export function App() {
       <Route element={<AppShell />}>
         <Route path="/" element={<HomePage />} />
         <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/agent" element={<AgentWorkbenchPage />} />
         <Route path="/project/:projectId/workflow" element={<WorkflowPage />} />
         <Route path="/project/:projectId/assets" element={<AssetsPage />} />
         <Route path="/project/:projectId/agent" element={<AgentPage />} />
@@ -30,8 +34,10 @@ export function App() {
         <Route path="/project/:projectId/renders" element={<RendersPage />} />
         <Route path="/project/:projectId/tasks" element={<TasksPage />} />
         <Route path="/project/:projectId/analysis" element={<AnalysisPage />} />
+        <Route path="/project/:projectId/story" element={<StoryReviewPage />} />
         <Route path="/project/:projectId/candidates" element={<CandidatesPage />} />
         <Route path="/project/:projectId/batches" element={<BatchesPage />} />
+        <Route path="/project/:projectId/packaging" element={<PackagingPage />} />
         <Route path="/project/:projectId/composition" element={<CompositionPage />} />
         <Route path="/project/:projectId/export" element={<ExportPage />} />
         <Route path="/project/:projectId/reports" element={<ReportsPage />} />

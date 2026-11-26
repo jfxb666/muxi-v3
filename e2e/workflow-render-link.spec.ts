@@ -1,5 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from "@playwright/test";
 import { DatabaseSync } from "node:sqlite";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,6 +24,50 @@ const LEGACY_JOB_B = "b9aaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 let app: ElectronApplication;
 let page: Page;
 let tempRoot = "";
+let dbPath = "";
+
+interface RenderResult {
+  status: string;
+  outputPath: string;
+  qaStatus: string | null;
+  clipStatus: string;
+}
+
+function readRenderResult(jobId: string): RenderResult | null {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const row = db.prepare(
+      `SELECT r.status, r.output_path, q.overall_status AS qa_status, c.status AS clip_status
+       FROM render_jobs r
+       JOIN clips c ON c.id = r.clip_id
+       LEFT JOIN qa_reports q ON q.render_job_id = r.id
+       WHERE r.id = ?`
+    ).get(jobId) as { status: string; output_path: string; qa_status: string | null; clip_status: string } | undefined;
+    return row ? { status: row.status, outputPath: row.output_path, qaStatus: row.qa_status, clipStatus: row.clip_status } : null;
+  } finally {
+    db.close();
+  }
+}
+
+async function waitForRenderResult(jobId: string): Promise<RenderResult> {
+  const deadline = Date.now() + 30_000;
+  let result = readRenderResult(jobId);
+  while (Date.now() < deadline) {
+    result = readRenderResult(jobId);
+    if (result && ["completed", "qa_failed", "failed", "cancelled", "paused"].includes(result.status)) return result;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`渲染任务未在期限内结束: ${JSON.stringify(result)}`);
+}
+
+function verifyDecodableOutput(outputPath: string): void {
+  expect(fs.statSync(outputPath).size).toBeGreaterThan(0);
+  const decoded = spawnSync("ffmpeg", ["-v", "error", "-i", outputPath, "-f", "null", "-"], {
+    windowsHide: true,
+    encoding: "utf8",
+  });
+  expect(decoded.status, decoded.stderr).toBe(0);
+}
 
 function seedDatabase(dbPath: string, projectRootA: string, projectRootB: string): void {
   const { runMigrations } = require(path.join(root, "dist", "main", "database", "migrations.js"));
@@ -73,7 +118,17 @@ test.beforeAll(async () => {
   fs.mkdirSync(projectRootA, { recursive: true });
   fs.mkdirSync(projectRootB, { recursive: true });
   fs.mkdirSync(dbDir, { recursive: true });
-  seedDatabase(path.join(dbDir, "muxi.db"), projectRootA, projectRootB);
+  for (const projectRoot of [projectRootA, projectRootB]) {
+    const generated = spawnSync("ffmpeg", [
+      "-y", "-v", "error",
+      "-f", "lavfi", "-i", "testsrc2=duration=4:size=320x180:rate=25",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=4:sample_rate=48000",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path.join(projectRoot, "sample.mp4"),
+    ], { windowsHide: true, encoding: "utf8" });
+    if (generated.status !== 0) throw new Error(`生成测试视频失败: ${generated.stderr}`);
+  }
+  dbPath = path.join(dbDir, "muxi.db");
+  seedDatabase(dbPath, projectRootA, projectRootB);
 
   app = await electron.launch({
     args: ["--disable-gpu", "--disable-crashpad-reporter", path.join(root, "dist", "main", "index.js")],
@@ -91,15 +146,30 @@ test.afterAll(async () => {
 });
 
 test("workflow stage links to real render jobs across IPC, task center and UI", async () => {
+  test.setTimeout(60_000);
   const created = await page.evaluate(async ({ projectId, clipId, runId }) => {
     const api = (window as unknown as { muxi: {
       batches: { startRender: (input: unknown) => Promise<{ ok: boolean; data?: { id: string }; error?: string }> };
       render: { start: (input: unknown) => Promise<{ ok: boolean; data?: { id: string }; error?: string }> };
+      clips: { list: (input: unknown) => Promise<{ ok: boolean; data?: Array<{ id: string; status: string }>; error?: string }> };
       workflows: { stageRenderJobs: (input: unknown) => Promise<{ ok: boolean; data?: unknown[]; error?: string }> };
       tasks: { detail: (input: unknown) => Promise<{ ok: boolean; data?: { workflowLink: { workflowRunId: string; stageKey: string; run: { title: string } } | null }; error?: string }> };
     } }).muxi;
     const first = await api.render.start({ clipId, workflow: { runId, stageId: "draft-build", idempotencyKey: "e2e-key-1" } });
     const duplicate = await api.render.start({ clipId, workflow: { runId, stageId: "draft-build", idempotencyKey: "e2e-key-1" } });
+    const deadline = Date.now() + 15_000;
+    let clipStatus = "";
+    let clipFound = false;
+    let clipListError: string | null = null;
+    do {
+      const current = await api.clips.list({ projectId });
+      clipListError = current.error ?? null;
+      const clip = current.data?.find((item) => item.id === clipId);
+      clipFound = Boolean(clip);
+      clipStatus = clip?.status ?? "";
+      if (clipFound && clipStatus !== "rendering") break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } while (Date.now() < deadline);
     const second = await api.render.start({ clipId, workflow: { runId, stageId: "draft-build", idempotencyKey: "e2e-key-2" } });
     const linked = await api.workflows.stageRenderJobs({ projectId, runId });
     const filtered = await api.workflows.stageRenderJobs({ projectId, runId, stageId: "draft-build" });
@@ -110,7 +180,11 @@ test("workflow stage links to real render jobs across IPC, task center and UI", 
       firstError: first.error ?? null,
       duplicateId: duplicate.data?.id ?? null,
       duplicateError: duplicate.error ?? null,
+      clipStatus,
+      clipFound,
+      clipListError,
       secondId: second.data?.id ?? null,
+      secondError: second.error ?? null,
       linkedCount: linked.data?.length ?? -1,
       linkedError: linked.error ?? null,
       filteredCount: filtered.data?.length ?? -1,
@@ -126,9 +200,27 @@ test("workflow stage links to real render jobs across IPC, task center and UI", 
   // 幂等重复提交：同 run+stage+幂等键返回同一任务，不重复创建。
   expect(created.duplicateError).toBeNull();
   expect(created.duplicateId).toBe(created.firstId);
+  expect(created.clipListError).toBeNull();
+  expect(created.clipFound).toBe(true);
+  expect(created.clipStatus).not.toBe("rendering");
   // 不同幂等键是新任务。
+  expect(created.secondError).toBeNull();
   expect(created.secondId).toBeTruthy();
   expect(created.secondId).not.toBe(created.firstId);
+  await Promise.all([
+    waitForRenderResult(created.firstId!),
+    waitForRenderResult(created.secondId!),
+  ]);
+  const firstRender = readRenderResult(created.firstId!)!;
+  const secondRender = readRenderResult(created.secondId!)!;
+  expect(firstRender.status).toBe("completed");
+  expect(firstRender.qaStatus).toBe("passed");
+  expect(firstRender.clipStatus).toBe("rendered");
+  expect(secondRender.status).toBe("completed");
+  expect(secondRender.qaStatus).toBe("passed");
+  expect(secondRender.clipStatus).toBe("rendered");
+  verifyDecodableOutput(firstRender.outputPath);
+  verifyDecodableOutput(secondRender.outputPath);
   // 双向查询：run → jobs；stage 过滤；无关节段为空。
   expect(created.linkedError).toBeNull();
   expect(created.linkedCount).toBe(2);
@@ -153,16 +245,20 @@ test("workflow stage links to real render jobs across IPC, task center and UI", 
       startError: crossProjectStart.error ?? null,
       startOk: crossProjectStart.ok,
       jobsFromBCount: jobsFromB.data?.length ?? -1,
-      legacyLink: legacyDetail.data?.workflowLink ?? "missing",
+      legacyLink: legacyDetail.data ? legacyDetail.data.workflowLink : "missing",
+      legacyError: legacyDetail.error ?? null,
     };
   }, { projectIdB: PROJECT_B, runA: RUN_A, clipB: CLIP_B });
   expect(isolated.startOk).toBe(false);
   expect(isolated.startError).toContain("工作流不属于当前项目");
   expect(isolated.jobsFromBCount).toBe(0);
+  expect(isolated.legacyError).toBeNull();
   expect(isolated.legacyLink).toBeNull();
 
   // UI：工作流页阶段卡片显示真实关联渲染任务，且可跳转到任务中心。
-  await page.getByText("项目A").first().click();
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
+  await page.getByTestId("project-card").filter({ hasText: "项目A" }).click();
+  await page.getByTestId("mode-pro").click();
   await expect(page).toHaveURL(new RegExp(`/project/${PROJECT_A}/assets`));
   await page.getByRole("link", { name: "生产工作流" }).click();
   await expect(page).toHaveURL(new RegExp(`/project/${PROJECT_A}/workflow`));

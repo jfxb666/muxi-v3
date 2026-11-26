@@ -1,3 +1,4 @@
+import { validateVariant } from "../src/main/services/variant-validator";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../src/main/database/migrations";
@@ -12,7 +13,7 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 
-import { generateBatchPlan } from "../src/main/services/batch-service";
+import { generateBatchPlan, listVariants } from "../src/main/services/batch-service";
 
 const PROJECT_ID = "a1000000-1111-4111-8111-111111111111";
 const ASSET_ID = "a1000000-2222-4222-8222-222222222222";
@@ -20,6 +21,8 @@ const BATCH_ID = "a1000000-3333-4333-8333-333333333333";
 const OLD_VARIANT_ID = "a1000000-4444-4444-8444-444444444444";
 const OLD_SEGMENT_ID = "a1000000-5555-4555-8555-555555555555";
 const CANDIDATE_ID = "a1000000-6666-4666-8666-666666666666";
+const OLD_CANDIDATE_ID = "a1000000-7777-4777-8777-777777777777";
+const OLD_ASSET_ID = "a1000000-8888-4888-8888-888888888888";
 
 let db: DatabaseSync;
 
@@ -39,15 +42,17 @@ beforeEach(() => {
     "INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, review_status, evidence_status) VALUES (?, ?, ?, 0, 35000, 'approved', 'verified')"
   ).run(CANDIDATE_ID, ASSET_ID, PROJECT_ID);
   db.prepare(
-    "INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec) VALUES (?, ?, 'C05 批次', 1, 30, 60)"
+    "INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec, duration_tolerance_sec) VALUES (?, ?, 'C05 批次', 1, 30, 60, 30)"
   ).run(BATCH_ID, PROJECT_ID);
-  // 预置一条旧方案（成功时应被替换；失败/零结果时应原样保留）。
+  // 旧方案来自另一素材，且已退出候选池；新轮次只基于当前可用候选生成。
+  db.prepare("INSERT INTO assets (id, project_id, source_path, duration_ms, width, height, fps, has_audio, availability_status) VALUES (?, ?, ?, 60000, 640, 360, 25, 1, 'available')").run(OLD_ASSET_ID, PROJECT_ID, "C:\\tmp\\c05\\old.mp4");
+  db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, review_status, evidence_status) VALUES (?, ?, ?, 0, 25000, 'rejected', 'verified')").run(OLD_CANDIDATE_ID, OLD_ASSET_ID, PROJECT_ID);
   db.prepare(
     "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, 'auto', '旧方案', '', '', 'ready', 'valid')"
   ).run(OLD_VARIANT_ID, BATCH_ID);
   db.prepare(
-    "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, 0, 'body', 1000, 31000)"
-  ).run(OLD_SEGMENT_ID, OLD_VARIANT_ID, CANDIDATE_ID);
+    "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, 0, 'body', 0, 25000)"
+  ).run(OLD_SEGMENT_ID, OLD_VARIANT_ID, OLD_CANDIDATE_ID);
 });
 
 afterEach(() => {
@@ -67,22 +72,61 @@ function seedShortCandidate(): void {
 }
 
 describe("C-05 batch plan generation transaction", () => {
-  it("commits the full replacement on success (old variants replaced, batch marked ready)", () => {
+
+  it("accepts a configured duration overshoot with a warning and rejects beyond tolerance", () => {
+    db.prepare("UPDATE assets SET duration_ms = 120000 WHERE id = ?").run(OLD_ASSET_ID);
+    db.prepare("UPDATE variant_segments SET start_ms = 0, end_ms = 65000 WHERE id = ?").run(OLD_SEGMENT_ID);
+    db.prepare("UPDATE candidates SET review_status = 'approved' WHERE id = ?").run(OLD_CANDIDATE_ID);
+
+    const withinTolerance = validateVariant(OLD_VARIANT_ID);
+    expect(withinTolerance.ok, withinTolerance.errors.join("；")).toBe(true);
+    expect(withinTolerance.warnings.some((warning) => warning.includes("容忍范围内"))).toBe(true);
+
+    db.prepare("UPDATE variant_segments SET end_ms = 95000 WHERE id = ?").run(OLD_SEGMENT_ID);
+    const beyondTolerance = validateVariant(OLD_VARIANT_ID);
+    expect(beyondTolerance.ok).toBe(false);
+    expect(beyondTolerance.errors.some((error) => error.includes("超过上限及容忍值"))).toBe(true);
+  });
+
+  it("appends a new plan on success and preserves previous variants and segments", () => {
     const result = generateBatchPlan(BATCH_ID);
     expect(result.ok).toBe(true);
 
-    const oldVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { c: number };
-    expect(oldVariants.c).toBe(0);
+    const oldVariant = db.prepare("SELECT id, plan_status FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { id: string; plan_status: string };
+    expect(oldVariant).toEqual({ id: OLD_VARIANT_ID, plan_status: "valid" });
+    const oldSegment = db.prepare("SELECT candidate_id, start_ms, end_ms FROM variant_segments WHERE id = ?").get(OLD_SEGMENT_ID) as { candidate_id: string; start_ms: number; end_ms: number };
+    expect(oldSegment).toEqual({ candidate_id: OLD_CANDIDATE_ID, start_ms: 0, end_ms: 25000 });
     const newVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
-    expect(newVariants.c).toBeGreaterThanOrEqual(1);
+    expect(newVariants.c).toBeGreaterThanOrEqual(2);
+    const listed = listVariants(BATCH_ID);
+    const generated = listed.filter((variant) => variant.id !== OLD_VARIANT_ID);
+    expect(generated).toHaveLength(1);
+    expect(generated[0].plan_run_id).toBeTruthy();
+    expect(generated[0].planner_type).toBe("standard");
+    expect(generated[0].plan_run_created_at).toBeTruthy();
     const segments = db.prepare(
       "SELECT COUNT(*) AS c FROM variant_segments vs JOIN variants v ON v.id = vs.variant_id WHERE v.batch_id = ?"
     ).get(BATCH_ID) as { c: number };
     expect(segments.c).toBeGreaterThanOrEqual(1);
-    const batch = db.prepare("SELECT status FROM batches WHERE id = ?").get(BATCH_ID) as { status: string };
+    const batch = db.prepare("SELECT status, estimated_capacity_max FROM batches WHERE id = ?").get(BATCH_ID) as { status: string; estimated_capacity_max: number };
     expect(batch.status).toBe("ready_to_render");
+    expect(batch.estimated_capacity_max).toBe(2);
   });
 
+  it("does not regenerate a duplicate composition in a later planning round", () => {
+    const first = generateBatchPlan(BATCH_ID);
+    expect(first.ok).toBe(true);
+    const afterFirst = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
+    expect(afterFirst.c).toBe(2);
+
+    const second = generateBatchPlan(BATCH_ID);
+    expect(second.ok).toBe(false);
+    expect(second.variantCount).toBe(0);
+    const afterSecond = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
+    expect(afterSecond.c).toBe(2);
+    const runs = db.prepare("SELECT COUNT(*) AS c FROM variant_plan_runs WHERE batch_id = ?").get(BATCH_ID) as { c: number };
+    expect(runs.c).toBe(1);
+  });
   it("rolls back and preserves the previous plan when zero variants are generated", () => {
     seedShortCandidate();
     const result = generateBatchPlan(BATCH_ID);
@@ -100,6 +144,23 @@ describe("C-05 batch plan generation transaction", () => {
     expect(batch.estimated_capacity_max).toBeNull();
   });
 
+  it("rolls back a generated plan when source-boundary validation fails", () => {
+    db.prepare("UPDATE assets SET duration_ms = 10000 WHERE id = ?").run(ASSET_ID);
+    let thrown: unknown = null;
+    try {
+      generateBatchPlan(BATCH_ID);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toMatch(/未通过成片校验/);
+    const oldVariant = db.prepare("SELECT id, plan_status FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { id: string; plan_status: string };
+    expect(oldVariant).toEqual({ id: OLD_VARIANT_ID, plan_status: "valid" });
+    const oldSegment = db.prepare("SELECT candidate_id, start_ms, end_ms FROM variant_segments WHERE id = ?").get(OLD_SEGMENT_ID) as { candidate_id: string; start_ms: number; end_ms: number };
+    expect(oldSegment).toEqual({ candidate_id: OLD_CANDIDATE_ID, start_ms: 0, end_ms: 25000 });
+    const count = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
+    expect(count.c).toBe(1);
+  });
   it("rolls back when segment insertion fails mid-generation (trigger fault injection)", () => {
     // 注入：variant_segments 插入一律中止（模拟写库失败）。
     db.prepare(
@@ -121,10 +182,10 @@ describe("C-05 batch plan generation transaction", () => {
     const oldSegments = db.prepare(
       "SELECT candidate_id, order_index, start_ms, end_ms FROM variant_segments WHERE id = ?"
     ).get(OLD_SEGMENT_ID) as { candidate_id: string; order_index: number; start_ms: number; end_ms: number };
-    expect(oldSegments.candidate_id).toBe(CANDIDATE_ID);
+    expect(oldSegments.candidate_id).toBe(OLD_CANDIDATE_ID);
     expect(oldSegments.order_index).toBe(0);
-    expect(oldSegments.start_ms).toBe(1000);
-    expect(oldSegments.end_ms).toBe(31000);
+    expect(oldSegments.start_ms).toBe(0);
+    expect(oldSegments.end_ms).toBe(25000);
     const batch = db.prepare("SELECT status FROM batches WHERE id = ?").get(BATCH_ID) as { status: string };
     expect(batch.status).toBe("planning");
     const newVariants = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };

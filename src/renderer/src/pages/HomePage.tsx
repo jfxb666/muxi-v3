@@ -26,7 +26,7 @@ interface ProjectOverview extends Project {
 }
 type IpcResult<T> = { ok: boolean; data?: T; error?: string };
 
-const pipeline = ["素材准备", "内容理解", "高光审核", "组合编排", "交付导出"];
+const pipeline = ["项目准备", "AI 智能选片", "成片策划", "包装与交付"];
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -146,9 +146,9 @@ export function HomePage() {
             <div className="mui-home-console-pipeline">
               <div className="mui-home-console-pipeline-head">
                 <span>PRODUCTION MAP</span>
-                <span>05 STAGES</span>
+                <span>04 STAGES</span>
               </div>
-              <div className="mui-home-pipeline-track" aria-label="五阶段生产链">
+              <div className="mui-home-pipeline-track" aria-label="四阶段生产链">
                 {pipeline.map((label, index) => (
                   <div className="mui-home-pipeline-step" key={label}>
                     <span>{String(index + 1).padStart(2, "0")}</span>
@@ -164,7 +164,7 @@ export function HomePage() {
             </div>
           </div>
         </div>
-        <div className="mui-home-hero-index" aria-hidden="true">01 / 05</div>
+        <div className="mui-home-hero-index" aria-hidden="true">01 / 04</div>
       </section>
 
       {error && <ErrorBanner>{error}</ErrorBanner>}

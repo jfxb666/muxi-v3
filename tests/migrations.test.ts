@@ -20,7 +20,8 @@ describe("migrations", () => {
     expect(names).toContain("task_events");
     expect(names).toContain("qa_reports");
     expect(names).toContain("schema_migrations");
-    expect(names).toEqual(expect.arrayContaining(["workflow_runs", "workflow_stages", "workflow_artifacts", "workflow_events", "agent_runs", "agent_run_events"]));
+    expect(names).toEqual(expect.arrayContaining(["workflow_runs", "workflow_stages", "workflow_artifacts", "workflow_events", "agent_runs", "agent_run_events", "story_entities", "story_relations", "story_events", "story_event_links", "story_threads", "story_evidence_links", "candidate_story_links", "presentation_templates", "outro_library", "batch_template_selections", "batch_outro_selections", "variant_template_assignments", "variant_outro_assignments"]));
+    expect(names).toEqual(expect.arrayContaining(["agent_developer_audit", "agent_developer_workspace", "agent_conversations", "agent_conversation_messages", "agent_usage_events"]));
     const analysisColumns = db.prepare("PRAGMA table_info(analysis_runs)").all() as { name: string }[];
     expect(analysisColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       "workflow_run_id", "workflow_source_fingerprint", "workflow_config_hash",
@@ -48,7 +49,7 @@ describe("migrations", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(16);
+    expect(count.c).toBe(24);
   });
 
   it("adds scan, provider model and export records schema", () => {
@@ -59,6 +60,8 @@ describe("migrations", () => {
     expect(names).toContain("provider_models");
     expect(names).toContain("provider_tests");
     expect(names).toContain("export_records");
+    const batchColumns = db.prepare("PRAGMA table_info(batches)").all() as { name: string }[];
+    expect(batchColumns.map((column) => column.name)).toContain("duration_tolerance_sec");
     const assetColumns = db.prepare("PRAGMA table_info(assets)").all() as { name: string }[];
     expect(assetColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       "source_mtime_ms", "thumbnail_path", "last_scanned_at", "scan_run_id",
@@ -104,8 +107,8 @@ describe("migrations", () => {
     ).toThrow();
   });
 
-  it("applies v11-v14 when upgrading from a v10 database (C-06)", () => {
-    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用 v11-v15。
+  it("applies v11-v22 when upgrading from a v10 database (C-06)", () => {
+    // 手动应用 1..10（模拟 v10 旧库），再 runMigrations 应用后续所有迁移。
     for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
       db.exec(migration.sql);
       db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)").run(migration.version, migration.name);
@@ -113,10 +116,14 @@ describe("migrations", () => {
     runMigrations(db);
     const versions = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
     const columns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
     expect(columns.some((c) => c.name === "qa_report_id")).toBe(true);
     expect(columns.some((c) => c.name === "invalidated_at")).toBe(true);
+    const variantColumns = db.prepare("PRAGMA table_info(variants)").all() as { name: string }[];
+    expect(variantColumns.some((column) => column.name === "plan_run_id")).toBe(true);
+    const runTable = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'variant_plan_runs'").get() as { name: string } | undefined;
+    expect(runTable?.name).toBe("variant_plan_runs");
   });
 
   it("deduplicates legacy artifact keys before applying the v14 unique index", () => {
@@ -161,7 +168,7 @@ describe("migrations", () => {
     expect(columnsAfter.some((c) => c.name === "qa_report_id")).toBe(true);
     const versionsAfter = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
   });
 });
 

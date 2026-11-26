@@ -49,6 +49,10 @@ export function listPersistedAgentRuns(projectId:string,limit=30):PersistedAgent
  const ids=getDatabase().prepare("SELECT id FROM agent_runs WHERE project_id=? ORDER BY created_at DESC LIMIT ?").all(projectId,Math.max(1,Math.min(100,Math.floor(limit)))) as {id:string}[];
  return ids.map(row=>readRun(row.id)).filter((run):run is PersistedAgentRun=>run!==null);
 }
+export function listAllPersistedAgentRuns(limit=50):PersistedAgentRun[] {
+ const ids=getDatabase().prepare("SELECT id FROM agent_runs ORDER BY created_at DESC LIMIT ?").all(Math.max(1,Math.min(100,Math.floor(limit)))) as {id:string}[];
+ return ids.map(row=>readRun(row.id)).filter((run):run is PersistedAgentRun=>run!==null);
+}
 export function setAgentRunScanId(runId:string,scanId:string):void {
  getDatabase().prepare("UPDATE agent_runs SET linked_scan_id=?,updated_at=? WHERE id=?").run(scanId,new Date().toISOString(),runId);
 }

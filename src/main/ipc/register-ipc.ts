@@ -9,8 +9,11 @@ import * as taskService from "../services/task-service";
 import * as providerService from "../services/provider-service";
 import * as candidateService from "../services/candidate-service";
 import * as batchService from "../services/batch-service";
+import { generateStoryBatchPlan } from "../services/story-batch-planner";
 import * as evidenceService from "../services/evidence-service";
 import * as transcriptionService from "../services/transcription-service";
+import * as storyKnowledgeService from "../services/story-knowledge-service";
+import * as templateLibraryService from "../services/template-library-service";
 import * as planService from "../services/plan-service";
 import { validateVariant, listVariantSimilarities } from "../services/variant-validator";
 import * as reportService from "../services/report-service";
@@ -23,13 +26,18 @@ import * as updateService from "../services/update-service";
 import { generateAssetThumbnail } from "../services/thumbnail-service";
 import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
-import { replyToAgent } from "../ai/agent-service";
+import { replyToAgent, replyToPortfolioAgent } from "../ai/agent-service";
 import * as workflowService from "../workflows/workflow-service";
 import { dispatchWorkflowRun } from "../workflows/executor-registry";
 import * as workflowMaintenance from "../workflows/maintenance";
 import { listWorkflowRenderJobs } from "../services/workflow-render-link";
 import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
 import * as agentRuntime from "../ai/agent-runtime";
+import * as developerAgent from "../ai/developer-agent";
+import * as agentConversationStore from "../ai/agent-conversation-store";
+import * as agentUsageStore from "../ai/agent-usage-store";
+import * as portfolioKnowledgeSearch from "../services/portfolio-knowledge-search";
+import * as agentActivityStore from "../ai/agent-activity-store";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -362,6 +370,169 @@ function registerIpcHandlersGuarded(): void {
     try { return ok(updateService.clearUpdateToken()); } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:developerAgent:selectWorkspace", async (event) => {
+    try {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win) throw new Error("无窗口上下文");
+      const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+      if (result.canceled || result.filePaths.length === 0) return ok(null);
+      return ok(await developerAgent.setDeveloperWorkspace(result.filePaths[0]));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:workspace", async () => {
+    try {
+      await developerAgent.restoreDeveloperWorkspace();
+      const workspace = developerAgent.getDeveloperWorkspace();
+      return ok({ ...workspace, files: workspace.configured ? await developerAgent.listDeveloperWorkspaceFiles() : [] });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentActivity:list", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ limit: z.number().int().min(1).max(100).optional() }), raw);
+      return ok(agentActivityStore.listAgentActivity(input.limit ?? 60));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentUsage:summary", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ days: z.number().int().min(1).max(365).optional() }), raw);
+      return ok(agentUsageStore.getAgentUsageSummary(input.days ?? 30));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentConversation:get", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        scope: z.enum(["production_portfolio", "production_project", "developer"]),
+        projectId: z.string().uuid().optional(),
+      }), raw);
+      let contextId: string;
+      if (input.scope === "production_portfolio") {
+        if (input.projectId) throw new Error("跨项目会话不接受 projectId");
+        contextId = "portfolio";
+      } else if (input.scope === "production_project") {
+        if (!input.projectId || !projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+        contextId = input.projectId;
+      } else {
+        await developerAgent.restoreDeveloperWorkspace();
+        const workspace = developerAgent.getDeveloperWorkspace();
+        if (!workspace.configured || !workspace.path) return ok([]);
+        contextId = workspace.path;
+      }
+      return ok(agentConversationStore.getAgentConversation(input.scope, contextId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentConversation:clear", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        scope: z.enum(["production_portfolio", "production_project", "developer"]),
+        projectId: z.string().uuid().optional(),
+      }), raw);
+      let contextId: string;
+      if (input.scope === "production_portfolio") {
+        if (input.projectId) throw new Error("跨项目会话不接受 projectId");
+        contextId = "portfolio";
+      } else if (input.scope === "production_project") {
+        if (!input.projectId || !projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+        contextId = input.projectId;
+      } else {
+        await developerAgent.restoreDeveloperWorkspace();
+        const workspace = developerAgent.getDeveloperWorkspace();
+        if (!workspace.configured || !workspace.path) return ok({ cleared: false });
+        contextId = workspace.path;
+      }
+      return ok({ cleared: agentConversationStore.clearAgentConversation(input.scope, contextId) });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:chat", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        message: z.string().trim().min(1).max(4000),
+        history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(2000) })).max(8).optional(),
+      }), raw);
+      const result = await developerAgent.replyToDeveloperAgent(input);
+      const workspace = developerAgent.getDeveloperWorkspace();
+      if (workspace.configured && workspace.path) {
+        agentConversationStore.appendAgentConversationTurn("developer", workspace.path, input.message, result.reply);
+      }
+      return ok(result);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:getPatch", (_event, raw: unknown) => {
+    try {
+      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      const patch = developerAgent.getPendingDeveloperPatch(patchId);
+      if (!patch) throw new Error("待审查补丁不存在或已过期");
+      return ok(patch);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:discardPatch", (_event, raw: unknown) => {
+    try {
+      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      return ok({ discarded: developerAgent.discardDeveloperPatch(patchId) });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:applyPatch", async (event, raw: unknown) => {
+    try {
+      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      const patch = developerAgent.getPendingDeveloperPatch(patchId);
+      if (!patch) throw new Error("待审查补丁不存在或已过期");
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win) throw new Error("无窗口上下文，无法确认补丁应用");
+      const confirmation = await dialog.showMessageBox(win, {
+        type: "warning",
+        title: "确认应用 Agent 补丁",
+        message: `即将修改本地工作区中的 ${patch.files.length} 个文件`,
+        detail: patch.files.map((file) => `• ${file.path}：${String(file.reason).replace(/[\r\n\t]/g, " ").slice(0, 160)}`).join("\n") + "\n\n请确认你已检查工作台中的修改前后内容。应用后会直接写入所选工作区。",
+        buttons: ["取消", "应用补丁"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) return ok({ applied: [], cancelled: true });
+      return ok({ ...(await developerAgent.applyDeveloperPatch(patchId)), cancelled: false });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:runCheck", async (event, raw: unknown) => {
+    try {
+      const { command } = validate(z.object({ command: z.enum(["typecheck", "test", "build"]) }), raw);
+      const preview = await developerAgent.getDeveloperCheckPreview(command);
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win) throw new Error("无窗口上下文，无法确认验证命令");
+      const confirmation = await dialog.showMessageBox(win, {
+        type: "warning",
+        title: "确认运行开发验证",
+        message: `即将运行 npm run ${command}`,
+        detail: `工作区：${preview.workspacePath}\n实际脚本：${preview.scriptCommand}\n\n脚本已通过固定命令白名单检查，隐式 pre/post 生命周期脚本已禁用。选定脚本仍会以当前 Windows 用户权限运行；请确认工作区和脚本可信后继续。`,
+        buttons: ["取消", "运行验证"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) {
+        return ok({ command, ok: false, cancelled: true, exitCode: null, stdout: "", stderr: "用户取消了验证命令", durationMs: 0 });
+      }
+      return ok(await developerAgent.runDeveloperCheck(command, { workspacePath: preview.workspacePath, scriptCommand: preview.scriptCommand }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:cancelCheck", () => {
+    try { return ok({ cancelled: developerAgent.cancelDeveloperCheck() }); }
+    catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:developerAgent:audit", () => {
+    try { return ok(developerAgent.listDeveloperAudit(50)); } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:dialog:selectDirectory", async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return { ok: false, error: "无窗口上下文" };
@@ -488,7 +659,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:providers:setRole", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ role: z.enum(["story_analysis", "variant_planning", "quality_review"]), providerId: z.string().uuid(), model: z.string().min(1).max(100) }), raw);
+      const input = validate(z.object({ role: z.enum(["story_analysis", "variant_planning", "quality_review", "agent_production_primary", "agent_production_vision", "agent_production_fast", "agent_developer_primary", "agent_developer_code", "agent_developer_fast"]), providerId: z.string().uuid(), model: z.string().min(1).max(100) }), raw);
       providerService.setProviderRole(input.role, input.providerId, input.model);
       return ok(null);
     } catch (err) { return fail(err); }
@@ -508,12 +679,16 @@ function registerIpcHandlersGuarded(): void {
         assetId: z.string().uuid(),
         userHint: z.string().max(2000).optional(),
         targetCount: z.number().int().min(1).max(20).default(5),
+        includeVisualEvidence: z.boolean().default(false),
       }), raw);
-      const roleStatus = providerService.getRoleStatus("story_analysis");
+      const requestedRole = input.includeVisualEvidence ? "agent_production_vision" : "story_analysis";
+      const requestedStatus = providerService.getRoleStatus(requestedRole);
+      const activeRole = requestedStatus?.ready ? requestedRole : "story_analysis";
+      const roleStatus = providerService.getRoleStatus(activeRole);
       if (!roleStatus?.ready) {
-        throw new Error(roleStatus?.reason || "未配置 story_analysis 角色，请先在设置中分配");
+        throw new Error(roleStatus?.reason || "未配置剧情分析模型，请先在 Agent 工作台或设置中分配");
       }
-      const provider = providerService.getProviderForRole("story_analysis");
+      const provider = providerService.getProviderForRole(activeRole);
       if (!provider) throw new Error("剧情分析 Provider 当前不可用，请检查设置");
       const result = await analyzeAsset({ ...input, provider });
       return ok(result);
@@ -526,10 +701,14 @@ function registerIpcHandlersGuarded(): void {
         userHint: z.string().max(2000).optional(),
         assetId: z.string().uuid().optional(),
         targetCount: z.number().int().min(1).max(20).optional(),
+        includeVisualEvidence: z.boolean().default(false),
       }), raw);
-      const roleStatus = providerService.getRoleStatus("story_analysis");
-      if (!roleStatus?.ready) throw new Error(roleStatus?.reason || "未配置 story_analysis 角色");
-      const provider = providerService.getProviderForRole("story_analysis");
+      const requestedRole = input.includeVisualEvidence ? "agent_production_vision" : "story_analysis";
+      const requestedStatus = providerService.getRoleStatus(requestedRole);
+      const activeRole = requestedStatus?.ready ? requestedRole : "story_analysis";
+      const roleStatus = providerService.getRoleStatus(activeRole);
+      if (!roleStatus?.ready) throw new Error(roleStatus?.reason || "未配置剧情分析模型");
+      const provider = providerService.getProviderForRole(activeRole);
       if (!provider) throw new Error("剧情分析 Provider 当前不可用，请检查设置");
       const providerRow = providerService.getProviderById(provider.id);
       const sceneRows = input.assetId
@@ -542,9 +721,35 @@ function registerIpcHandlersGuarded(): void {
         targetCount: input.targetCount ?? 5,
         transcriptCount: transcriptRows.length,
         transcriptChars: transcriptRows.reduce((sum, row) => sum + row.text.length, 0),
+        includeVisualEvidence: input.includeVisualEvidence,
+        visualFrameCount: input.includeVisualEvidence && input.assetId
+          ? Math.min(8, evidenceService.listEvidenceForAsset(input.assetId, "scene").filter((row) => !!row.frame_path).length)
+          : 0,
         inputPricePerMillion: providerRow?.input_price_per_million ?? null,
         outputPricePerMillion: providerRow?.output_price_per_million ?? null,
       }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:portfolioKnowledgeSearch", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        query: z.string().trim().min(1).max(80),
+        limit: z.number().int().min(1).max(50).optional(),
+      }), raw);
+      return ok(portfolioKnowledgeSearch.searchPortfolioKnowledge(input.query, input.limit));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:portfolioChat", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        message: z.string().trim().min(1).max(3000),
+        history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(1600) })).max(8).optional(),
+      }), raw);
+      const result = await replyToPortfolioAgent(input);
+      agentConversationStore.appendAgentConversationTurn("production_portfolio", "portfolio", input.message, result.reply);
+      return ok(result);
     } catch (err) { return fail(err); }
   });
 
@@ -560,12 +765,21 @@ function registerIpcHandlersGuarded(): void {
       }), raw);
       const reply = await replyToAgent(input);
       let run: agentRuntime.AgentRunSnapshot | null = null;
+      let workflowRun: ReturnType<typeof workflowService.createWorkflowRun> | null = null;
       let runStartError: string | undefined;
       try {
         if (reply.suggestedAction === "scan_assets") {
           run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "scan_project", approved: true });
         } else if (reply.suggestedAction === "prepare_local_evidence") {
           run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "prepare_local_evidence", approved: true });
+        } else if (reply.suggestedAction === "start_short_drama_workflow") {
+          const project = projectService.getProjectById(input.projectId);
+          if (!project) throw new Error("项目不存在");
+          if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动短剧批量剪辑工作流");
+          const active = workflowService.listWorkflowRuns(input.projectId).find((item) => ["queued", "running", "paused"].includes(item.status));
+          if (active) throw new Error("当前项目已有活动工作流，请先在工作流页面完成或处理现有任务");
+          workflowRun = workflowService.createWorkflowRun({ projectId: input.projectId, definition: SHORT_DRAMA_BATCH_WORKFLOW });
+          void dispatchWorkflowRun({ runId: workflowRun.id }).catch(() => undefined);
         }
       } catch (error) {
         runStartError = error instanceof Error ? error.message : "Agent 本地任务启动失败";
@@ -575,9 +789,12 @@ function registerIpcHandlersGuarded(): void {
           ? reply.suggestedAction === "scan_assets"
             ? "收到，你明确要求扫描素材库。本地增量扫描已启动；当前显示的是实际任务状态，完成后我会汇报扫描统计。"
             : "收到，你明确要求进行本地场景切分或语音转写。任务已启动；处理过程与结果会显示在下方，素材内容不会上传到聊天模型。"
-          : `我没有启动本地任务：${runStartError || "当前项目条件不满足执行要求"}。请检查项目授权、素材目录和已有任务状态后重试。`;
+          : reply.suggestedAction === "start_short_drama_workflow" && workflowRun
+            ? "短剧批量剪辑工作流已创建并提交调度。你可以进入工作流页面查看每个阶段的状态、审批和产物。"
+            : `我没有启动任务：${runStartError || "当前项目条件不满足执行要求"}。请检查项目授权、素材目录和已有任务状态后重试。`;
       }
-      return ok({ ...reply, run, runStartError });
+      agentConversationStore.appendAgentConversationTurn("production_project", input.projectId, input.message, reply.reply);
+      return ok({ ...reply, run, workflowRun, runStartError });
     } catch (err) { return fail(err); }
   });
 
@@ -606,6 +823,9 @@ function registerIpcHandlersGuarded(): void {
       const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
       return ok(agentRuntime.listAgentRuns(projectId));
     } catch (err) { return fail(err); }
+  });
+  ipcMain.handle("muxi:ai:agentRunListAll", () => {
+    try { return ok(agentRuntime.listAllAgentRuns()); } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:ai:agentRunCancel", (_event, raw: unknown) => {
@@ -816,6 +1036,257 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:storyKnowledge:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(projectIdSchema, raw);
+      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.listStoryKnowledge(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:review", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        itemType: z.enum(["entity", "relation", "event", "event_link", "thread", "candidate_link"]),
+        itemId: z.string().uuid(),
+        reviewStatus: z.enum(["needs_review", "human_confirmed", "rejected"]),
+      }), raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.updateStoryReviewStatus(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createEntity", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        entityType: z.enum(["person", "place", "organization", "object", "unknown"]),
+        name: z.string().trim().min(1).max(200),
+        canonicalName: z.string().max(200).optional(),
+        aliases: z.array(z.string().max(200)).max(50).optional(),
+        description: z.string().max(4000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.createStoryEntity(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createEvent", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        sourceAssetId: z.string().uuid(),
+        episodeOrder: z.number().int().min(0),
+        sourceStartMs: z.number().int().min(0),
+        sourceEndMs: z.number().int().min(1),
+        eventOrder: z.number().int().min(0),
+        eventType: z.string().max(80).optional(),
+        title: z.string().trim().min(1).max(300),
+        description: z.string().max(8000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        participantIds: z.array(z.object({ entityId: z.string().uuid(), role: z.string().max(100).optional() })).max(100).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.createStoryEvent(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createRelation", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        subjectEntityId: z.string().uuid(),
+        objectEntityId: z.string().uuid(),
+        relationType: z.string().trim().min(1).max(100),
+        description: z.string().max(4000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      return ok(storyKnowledgeService.createStoryRelation(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createEventLink", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        fromEventId: z.string().uuid(),
+        toEventId: z.string().uuid(),
+        linkType: z.enum(["causes", "precedes", "enables", "reveals", "contradicts", "related"]),
+        description: z.string().max(4000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      return ok(storyKnowledgeService.createStoryEventLink(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:createThread", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        threadType: z.enum(["conflict", "emotion", "suspense"]),
+        title: z.string().trim().min(1).max(300),
+        description: z.string().max(8000).optional(),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        events: z.array(z.object({ eventId: z.string().uuid(), role: z.string().max(100).optional() })).max(500).optional(),
+        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+      }), raw);
+      return ok(storyKnowledgeService.createStoryThread(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:linkCandidate", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        candidateId: z.string().uuid(),
+        eventId: z.string().uuid(),
+        threadId: z.string().uuid().optional(),
+        role: z.enum(["hook", "body", "ending", "supporting"]),
+        confidence: z.enum(["low", "medium", "high"]).optional(),
+        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
+        rationale: z.string().max(2000).optional(),
+      }), raw);
+      return ok(storyKnowledgeService.linkCandidateToStoryEvent(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:candidateLinks", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(projectIdSchema, raw);
+      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
+      return ok(storyKnowledgeService.listCandidateStoryLinks(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:packaging:chooseAsset", async (_event, raw: unknown) => {
+    try {
+      validate(z.object({ kind: z.enum(["template", "outro"]) }), raw);
+      const result = await dialog.showOpenDialog({
+        properties: ["openFile"],
+        filters: [{ name: "图片与视频素材", extensions: ["png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "m4v"] }],
+      });
+      return ok(result.canceled ? null : result.filePaths[0] ?? null);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:templates:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid().optional() }), raw ?? {});
+      return ok(templateLibraryService.listTemplates(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:templates:create", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid().nullable().optional(),
+        name: z.string().trim().min(1).max(200),
+        description: z.string().max(2000).optional(),
+        assetPath: z.string().min(1).max(2000),
+        assetKind: z.enum(["image", "video"]),
+        contentTags: z.array(z.string().max(100)).max(50).optional(),
+        definition: z.record(z.string(), z.unknown()).optional(),
+      }), raw);
+      return ok(templateLibraryService.createTemplate(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:templates:update", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        templateId: z.string().uuid(),
+        name: z.string().trim().min(1).max(200),
+        description: z.string().max(2000).optional(),
+        assetPath: z.string().min(1).max(2000),
+        assetKind: z.enum(["image", "video"]),
+        contentTags: z.array(z.string().max(100)).max(50).optional(),
+        definition: z.record(z.string(), z.unknown()).optional(),
+        enabled: z.boolean().optional(),
+      }), raw);
+      templateLibraryService.updateTemplate(input);
+      return ok(null);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:outros:list", (_event, raw: unknown) => {
+    try {
+      const { projectId } = validate(z.object({ projectId: z.string().uuid().optional() }), raw ?? {});
+      return ok(templateLibraryService.listOutros(projectId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:outros:create", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid().nullable().optional(),
+        name: z.string().trim().min(1).max(200),
+        contentText: z.string().max(2000).optional(),
+        assetPath: z.string().max(2000).nullable().optional(),
+        assetKind: z.enum(["text", "image", "video"]).optional(),
+        contentTags: z.array(z.string().max(100)).max(50).optional(),
+      }), raw);
+      return ok(templateLibraryService.createOutro(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:outros:update", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        outroId: z.string().uuid(),
+        name: z.string().trim().min(1).max(200),
+        contentText: z.string().max(2000).optional(),
+        assetPath: z.string().max(2000).nullable().optional(),
+        assetKind: z.enum(["text", "image", "video"]),
+        contentTags: z.array(z.string().max(100)).max(50).optional(),
+        enabled: z.boolean().optional(),
+      }), raw);
+      templateLibraryService.updateOutro(input);
+      return ok(null);
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:assignTemplates", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        batchId: z.string().uuid(),
+        templateIds: z.array(z.string().uuid()).min(1).max(100),
+        strategy: z.enum(["balanced_rotation", "random", "content_match", "brand_consistency", "grouped_batch"]).optional(),
+      }), raw);
+      return ok(templateLibraryService.assignTemplatesToBatch(input.batchId, input.templateIds, input.strategy));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:assignOutros", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        batchId: z.string().uuid(),
+        outroIds: z.array(z.string().uuid()).min(1).max(100),
+        strategy: z.enum(["balanced_rotation", "random", "content_match", "brand_consistency", "grouped_batch"]).optional(),
+      }), raw);
+      return ok(templateLibraryService.assignOutrosToBatch(input.batchId, input.outroIds, input.strategy));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:packagingAssignments", (_event, raw: unknown) => {
+    try {
+      const { batchId, projectId } = validate(z.object({ batchId: z.string().uuid(), projectId: z.string().uuid() }), raw);
+      return ok(templateLibraryService.listBatchPackagingAssignments(batchId, projectId));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:batches:create", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
@@ -826,6 +1297,7 @@ function registerIpcHandlersGuarded(): void {
         maxCount: z.number().int().min(1).max(100),
         durationMinSec: z.number().int().min(5).max(600),
         durationMaxSec: z.number().int().min(10).max(900),
+        durationToleranceSec: z.number().int().min(0).max(600).optional(),
         qualityThreshold: z.enum(["low", "medium", "high"]),
         dedupeThreshold: z.number().min(0).max(1),
         strategy: z.string().max(50),
@@ -865,6 +1337,13 @@ function registerIpcHandlersGuarded(): void {
     try {
       const input = validate(z.object({ projectId: z.string().uuid(), durationMinSec: z.number().int(), durationMaxSec: z.number().int() }), raw);
       return ok(batchService.estimateCapacity(input.projectId, input.durationMinSec, input.durationMaxSec));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:batches:generateStoryPlan", (_event, raw: unknown) => {
+    try {
+      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      return ok(generateStoryBatchPlan(batchId));
     } catch (err) { return fail(err); }
   });
 

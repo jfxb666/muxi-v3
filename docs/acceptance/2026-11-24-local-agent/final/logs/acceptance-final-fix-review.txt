@@ -1,0 +1,49 @@
+
+Running 2 tests using 1 worker
+
+  x  1 e2e\p0b-visual.spec.ts:553:1 › keeps the shell accessible and turns the assistant into a narrow-window drawer(15.1s)
+  ok 2 e2e\ui-semantics.spec.ts:175:1 › light-theme notice banners preserve readable text contrast (2.1s)
+
+
+  1) e2e\p0b-visual.spec.ts:553:1 › keeps the shell accessible and turns the assistant into a narrow-window drawer
+
+    Error: expect(locator).toHaveAttribute(expected) failed
+
+    Locator: getByRole('link', { name: '项目总览' })
+    Expected: "项目总览"
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveAttribute" getByRole('link', { name: '项目总览' }) with timeout 15000ms
+      - waiting for getByRole('link', { name: '项目总览' })
+
+
+      559 |   await page.evaluate(() => { window.location.hash = "#/projects"; });
+      560 |   await expect(page.getByRole("heading", { name: "项目总览" })).toBeVisible();
+    > 561 |   await expect(page.getByRole("link", { name: "项目总览" })).toHaveAttribute("aria-label", "项目总览");
+          |                                                          ^
+      562 |
+      563 |   const skipLink = page.getByRole("link", { name: "跳到主要内容" });
+      564 |   await skipLink.focus();
+        at D:\zcode workspace\muxi -v3\muxi-v3\e2e\p0b-visual.spec.ts:561:58
+
+    Error Context: test-results\p0b-visual-keeps-the-shell-af539-into-a-narrow-window-drawer\error-context.md
+
+    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results\p0b-visual-keeps-the-shell-af539-into-a-narrow-window-drawer\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\p0b-visual-keeps-the-shell-af539-into-a-narrow-window-drawer\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results\p0b-visual-keeps-the-shell-af539-into-a-narrow-window-drawer\trace.zip
+    Usage:
+
+        npx playwright show-trace test-results\p0b-visual-keeps-the-shell-af539-into-a-narrow-window-drawer\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    e2e\p0b-visual.spec.ts:553:1 › keeps the shell accessible and turns the assistant into a narrow-window drawer
+  1 passed (32.2s)

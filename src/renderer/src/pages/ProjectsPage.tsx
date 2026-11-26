@@ -107,7 +107,10 @@ export function ProjectsPage() {
   const [renameValue, setRenameValue] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
-  const [onboardingDone, setOnboardingDone] = useState(() => localStorage.getItem(ONBOARDING_KEY) === "1");
+  const [onboardingDone, setOnboardingDone] = useState(() => {
+    try { return localStorage.getItem(ONBOARDING_KEY) === "1"; }
+    catch { return false; }
+  });
   const navigate = useNavigate();
 
   const load = useCallback(async () => {
@@ -384,15 +387,17 @@ export function ProjectsPage() {
   const toolsReady = !!health && health.ffmpeg.available && health.ffprobe.available;
 
   const finishOnboarding = (action: "sample" | "project" | "skip") => {
-    localStorage.setItem(ONBOARDING_KEY, "1");
-    sessionStorage.removeItem("muxi.onboarding.step");
+    try { localStorage.setItem(ONBOARDING_KEY, "1"); }
+    catch { /* onboarding still advances for this session */ }
+    try { sessionStorage.removeItem("muxi.onboarding.step"); }
+    catch { /* session preference is optional */ }
     setOnboardingDone(true);
     if (action === "project") setShowCreate(true);
     if (action === "sample") void handleCreateSample();
   };
 
-  const showOnboarding = projects.length === 0 && !onboardingDone;
-  const showFirstRun = projects.length === 0 && onboardingDone;
+  const showOnboarding = loaded && projects.length === 0 && !onboardingDone;
+  const showFirstRun = loaded && projects.length === 0 && onboardingDone;
 
   return (
     <div className="mui-page">
@@ -445,7 +450,7 @@ export function ProjectsPage() {
         </div>
         <div className="mui-hero-orb" />
         <div className="absolute right-6 top-5 rounded-2xl px-3 py-2 text-[11px] hidden xl:block"
-          style={{ background: "rgba(20,17,12,0.62)", border: "1px solid rgba(169,182,196,0.28)", color: "var(--color-text-muted)" }}>
+          style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}>
           素材不出本机 · 云端仅发必要文本
         </div>
       </section>
@@ -723,9 +728,9 @@ export function ProjectsPage() {
                                     : stage.state === "active" ? "var(--color-primary-soft)"
                                     : "var(--color-text-dim)",
                                   border: `1px solid ${stage.state === "done" ? "rgba(163,194,85,0.3)"
-                                    : stage.state === "active" ? "rgba(169,182,196,0.4)"
-                                    : "rgba(72,78,92,0.5)"}`,
-                                  background: stage.state === "active" ? "rgba(169,182,196,0.08)" : "rgba(20,17,12,0.35)",
+                                    : stage.state === "active" ? "var(--color-border)"
+                                    : "var(--color-border)"}`,
+                                  background: stage.state === "active" ? "rgba(169,182,196,0.08)" : "var(--glass-bg-soft)",
                                 }}
                                 title={stage.state === "done" ? `${stage.label}阶段已有真实产出`
                                   : stage.state === "active" ? `${stage.label}阶段待推进`
@@ -752,7 +757,7 @@ export function ProjectsPage() {
                           ["导出", overview?.export_count ?? 0],
                         ].map(([label, value]) => (
                           <div key={String(label)} className="rounded-md px-1.5 py-1 text-center"
-                            style={{ background: "rgba(20,17,12,0.46)", border: "1px solid rgba(72,78,92,0.5)" }}>
+                            style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}>
                             <div className="text-[12px] font-semibold">{value}</div>
                             <div className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>{label}</div>
                           </div>
@@ -861,7 +866,7 @@ export function ProjectsPage() {
               </div>
             </Field>
             <div className="rounded-xl p-3 space-y-2.5"
-              style={{ background: "rgba(20,17,12,0.42)", border: "1px solid rgba(72,78,92,0.7)" }}>
+              style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}>
               <label className="flex items-start gap-2 text-[11px] cursor-pointer" style={{ color: "var(--color-text-muted)" }}>
                 <input
                   data-testid="project-rights"

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - feat/muxi-product-alignment-v1
+  pull_request:
+    branches:
+      - feat/agent-workbench-v0.3
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Package Windows app for runtime smoke test
+        if: matrix.os == 'windows-latest'
+        run: npx electron-builder --win dir --publish never --config electron-builder.ci.config.cjs
+      - name: Packaged Electron IPC and Agent Workbench smoke
+        if: matrix.os == 'windows-latest'
+        env:
+          MUXI_PACKAGED_DIR: out-ci
+        run: npx playwright test e2e/packaged-ipc.spec.ts

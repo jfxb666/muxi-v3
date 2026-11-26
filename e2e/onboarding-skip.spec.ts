@@ -18,6 +18,7 @@ test.beforeAll(async () => {
   });
   page = await app.firstWindow();
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 });
 
 test.afterAll(async () => {

@@ -42,6 +42,7 @@ async function launch(): Promise<void> {
   page = await app.firstWindow();
   page.on("pageerror", (error) => console.error("[renderer pageerror]", error));
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 }
 
 async function capture(name: string): Promise<void> {
@@ -105,6 +106,7 @@ test.afterAll(async () => {
 test("blocks over-budget production in the main process and recovers after a real budget edit", async () => {
   await expect(page.getByRole("heading", { name: "项目总览" })).toBeVisible();
   await page.getByTestId("project-card").first().click();
+  await page.getByTestId("mode-pro").click();
   await page.getByRole("link", { name: "批量生产" }).click();
   await expect(page.getByRole("heading", { name: "批量生产" })).toBeVisible();
 

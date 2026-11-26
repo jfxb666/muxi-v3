@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ok 1 e2e\appshell-mode-theme.spec.ts:69:1 › explicit light and system-resolved light share the same workspace styling (2.4s)
+
+  1 passed (5.6s)

@@ -78,7 +78,7 @@ test("creates a default-location backup and restores it as a new project", async
   await page.getByRole("button", { name: "恢复为新项目" }).click();
   await expect(page.getByText(/已恢复项目/)).toBeVisible({ timeout: 30_000 });
 
-  await page.getByRole("link", { name: "项目总览" }).click();
+  await page.evaluate(() => { window.location.hash = "#/projects"; });
   await expect(page.getByTestId("project-card")).toHaveCount(2);
   await expect(page.getByTestId("project-card").first()).toContainText("E2E 备份项目");
 });

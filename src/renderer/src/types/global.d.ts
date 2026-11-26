@@ -74,8 +74,10 @@ declare global {
         getRole: (input: { role: string }) => Promise<unknown>;
       };
       ai: {
-        analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number }) => Promise<unknown>;
-        requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number }) => Promise<unknown>;
+        portfolioKnowledgeSearch: (input: { query: string; limit?: number }) => Promise<unknown>;
+        portfolioChat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => Promise<unknown>;
+        analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number; includeVisualEvidence?: boolean }) => Promise<unknown>;
+        requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number; includeVisualEvidence?: boolean }) => Promise<unknown>;
         agentChat: (input: {
           projectId: string;
           message: string;
@@ -84,7 +86,29 @@ declare global {
         startRun: (input: { projectId: string; tool: "scan_project" | "prepare_local_evidence"; approved: true }) => Promise<unknown>;
         getRun: (input: { runId: string }) => Promise<unknown>;
         listRuns: (input: { projectId: string }) => Promise<unknown>;
+        listAllRuns: () => Promise<unknown>;
         cancelRun: (input: { runId: string }) => Promise<unknown>;
+      };
+      agentActivity: {
+        list: (input: { limit?: number }) => Promise<unknown>;
+      };
+      agentUsage: {
+        summary: (input: { days?: number }) => Promise<unknown>;
+      };
+      agentConversation: {
+        get: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => Promise<unknown>;
+        clear: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => Promise<unknown>;
+      };
+      developerAgent: {
+        selectWorkspace: () => Promise<unknown>;
+        workspace: () => Promise<unknown>;
+        chat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => Promise<unknown>;
+        getPatch: (input: { patchId: string }) => Promise<unknown>;
+        discardPatch: (input: { patchId: string }) => Promise<unknown>;
+        applyPatch: (input: { patchId: string }) => Promise<unknown>;
+        runCheck: (input: { command: "typecheck" | "test" | "build" }) => Promise<unknown>;
+        cancelCheck: () => Promise<unknown>;
+        audit: () => Promise<unknown>;
       };
       workflows: {
         create: (input: { projectId: string; workflowId: "short-drama.batch-edit" }) => Promise<unknown>;
@@ -114,12 +138,40 @@ declare global {
         transcripts: (input: { assetId: string }) => Promise<unknown>;
         forCandidate: (input: { candidateId: string }) => Promise<unknown>;
       };
+      storyKnowledge: {
+        list: (input: { projectId: string }) => Promise<unknown>;
+        review: (input: { projectId: string; itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link"; itemId: string; reviewStatus: "needs_review" | "human_confirmed" | "rejected" }) => Promise<unknown>;
+        createEntity: (input: { projectId: string; entityType: "person" | "place" | "organization" | "object" | "unknown"; name: string; canonicalName?: string; aliases?: string[]; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
+        createEvent: (input: { projectId: string; sourceAssetId: string; episodeOrder: number; sourceStartMs: number; sourceEndMs: number; eventOrder: number; eventType?: string; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; participantIds?: Array<{ entityId: string; role?: string }>; evidenceIds?: string[] }) => Promise<unknown>;
+        createRelation: (input: { projectId: string; subjectEntityId: string; objectEntityId: string; relationType: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
+        createEventLink: (input: { projectId: string; fromEventId: string; toEventId: string; linkType: "causes" | "precedes" | "enables" | "reveals" | "contradicts" | "related"; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
+        createThread: (input: { projectId: string; threadType: "conflict" | "emotion" | "suspense"; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; events?: Array<{ eventId: string; role?: string }>; evidenceIds?: string[] }) => Promise<unknown>;
+        linkCandidate: (input: { projectId: string; candidateId: string; eventId: string; threadId?: string; role: "hook" | "body" | "ending" | "supporting"; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; rationale?: string }) => Promise<unknown>;
+        candidateLinks: (input: { projectId: string }) => Promise<unknown>;
+      };
+      packaging: {
+        chooseAsset: (input: { kind: "template" | "outro" }) => Promise<unknown>;
+      };
+      templates: {
+        list: (input?: { projectId?: string }) => Promise<unknown>;
+        create: (input: { projectId?: string | null; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown> }) => Promise<unknown>;
+        update: (input: { projectId: string; templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown>; enabled?: boolean }) => Promise<unknown>;
+      };
+      outros: {
+        list: (input?: { projectId?: string }) => Promise<unknown>;
+        create: (input: { projectId?: string | null; name: string; contentText?: string; assetPath?: string | null; assetKind?: "text" | "image" | "video"; contentTags?: string[] }) => Promise<unknown>;
+        update: (input: { projectId: string; outroId: string; name: string; contentText?: string; assetPath?: string | null; assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean }) => Promise<unknown>;
+      };
       batches: {
-        create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<unknown>;
+        create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<unknown>;
         updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
         estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => Promise<unknown>;
         generatePlan: (input: { batchId: string }) => Promise<unknown>;
+        generateStoryPlan: (input: { batchId: string }) => Promise<unknown>;
+        assignTemplates: (input: { batchId: string; templateIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => Promise<unknown>;
+        assignOutros: (input: { batchId: string; outroIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => Promise<unknown>;
+        packagingAssignments: (input: { batchId: string; projectId: string }) => Promise<unknown>;
         variants: (input: { batchId: string }) => Promise<unknown>;
         segments: (input: { variantId: string }) => Promise<unknown>;
         validate: (input: { variantId: string }) => Promise<unknown>;

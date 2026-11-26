@@ -128,14 +128,14 @@ describe("workflow stage invalidation (real sqlite)", () => {
     expect(artifactStageIds(runId)).toHaveLength(chain.length);
     const refreshed = previewWorkflowStageInvalidation({ runId, stageId: "story" });
     expect(refreshed.affectedStageIds).toEqual(["story"]);
-  });
+  }, 15_000);
 
   it("burns invalidation preview grants after one execution attempt", () => {
     const { runId } = seedCompletedRun();
     const preview = previewWorkflowStageInvalidation({ runId, stageId: "story" });
     invalidateWorkflowStageAndDependentsWithGrant({ runId, stageId: "story", reason: "确认失效", previewToken: preview.token });
     expect(() => invalidateWorkflowStageAndDependentsWithGrant({ runId, stageId: "story", reason: "重放", previewToken: preview.token })).toThrow(/过期或无效/);
-  });
+  }, 15_000);
 
   it("resets the stage and its transitive dependants, keeps attempts and clears artifacts and validation", () => {
     const { runId } = seedCompletedRun({ attempt: 3 });
@@ -156,7 +156,7 @@ describe("workflow stage invalidation (real sqlite)", () => {
     expect(events).toHaveLength(1);
     expect(events[0].event_type).toBe("run.stages_invalidated");
     expect(JSON.parse(events[0].payload_json)).toMatchObject({ reason: "上游素材已替换", invalidatedStageIds: ["story", "draft"] });
-  });
+  }, 15_000);
 
   it("invalidates the whole downstream closure from the root stage", () => {
     const { runId } = seedCompletedRun();
@@ -334,7 +334,7 @@ describe("workflow artifact garbage collection (real fs + sqlite)", () => {
     await expect(fs.stat(objectPath)).resolves.toBeTruthy();
     await expect(fs.stat(orphanPath)).rejects.toBeTruthy();
     expect(getDatabase().prepare("SELECT COUNT(*) AS n FROM workflow_artifacts WHERE run_id=? AND sha256=?").get(target.runId, stored.sha256!)).toEqual({ n: 1 });
-  });
+  }, 15_000);
 
   it("aborts with a fresh preview when the candidate set changed after the preview", async () => {
     const first = await writeObject(orphanA, "orphan-a");

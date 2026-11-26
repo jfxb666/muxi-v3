@@ -5,7 +5,7 @@ import { startProjectScan, getScanRun, latestScanRun, cancelProjectScan } from "
 import { ensureSceneEvidence } from "../services/evidence-service";
 import { ensureTranscriptEvidence } from "../services/transcription-service";
 import { getWhisperStatus } from "../media/whisper";
-import { getPersistedAgentRun, insertAgentRun, listPersistedAgentRuns, persistAgentRunEvent, pruneAgentRuns, setAgentRunScanId } from "./agent-run-store";
+import { getPersistedAgentRun, insertAgentRun, listPersistedAgentRuns, listAllPersistedAgentRuns, persistAgentRunEvent, pruneAgentRuns, setAgentRunScanId } from "./agent-run-store";
 
 export type AgentRunTool = "scan_project" | "prepare_local_evidence";
 export type AgentRunStatus = "queued" | "running" | "completed" | "completed_with_errors" | "cancelled" | "failed";
@@ -67,6 +67,9 @@ export function getAgentRun(runId: string): AgentRunSnapshot | null {
 
 export function listAgentRuns(projectId: string): AgentRunSnapshot[] {
   return listPersistedAgentRuns(projectId, MAX_RUNS);
+}
+export function listAllAgentRuns(): AgentRunSnapshot[] {
+  return listAllPersistedAgentRuns(50);
 }
 
 export function startAgentRun(input: { projectId: string; tool: AgentRunTool; approved: true }): AgentRunSnapshot {

@@ -15,6 +15,7 @@ export interface CreateBatchInput {
   maxCount: number;
   durationMinSec: number;
   durationMaxSec: number;
+  durationToleranceSec?: number;
   qualityThreshold: string;
   dedupeThreshold: number;
   strategy: string;
@@ -32,6 +33,10 @@ export function createBatch(input: CreateBatchInput) {
   if (input.minCount > input.targetCount) throw new Error("minCount 不能大于 targetCount");
   if (input.targetCount > input.maxCount) throw new Error("targetCount 不能大于 maxCount");
   if (input.durationMinSec >= input.durationMaxSec) throw new Error("时长下限必须小于上限");
+  const durationToleranceSec = input.durationToleranceSec ?? 30;
+  if (!Number.isInteger(durationToleranceSec) || durationToleranceSec < 0 || durationToleranceSec > 600) {
+    throw new Error("时长超出容忍值必须是 0-600 秒之间的整数");
+  }
   if (input.dedupeThreshold < 0 || input.dedupeThreshold > 1) throw new Error("去重阈值必须在 0-1 之间");
   const platform = input.platform || "generic";
   const aspectRatio = input.aspectRatio || "original";
@@ -41,11 +46,11 @@ export function createBatch(input: CreateBatchInput) {
 
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, quality_threshold, dedupe_threshold, strategy, api_budget_usd, status, platform, aspect_ratio, render_preset)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
+    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, quality_threshold, dedupe_threshold, strategy, api_budget_usd, status, platform, aspect_ratio, render_preset)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
   ).run(
     id, input.projectId, input.name?.trim() || "", input.targetCount, input.minCount, input.maxCount,
-    input.durationMinSec, input.durationMaxSec, input.qualityThreshold, input.dedupeThreshold, input.strategy,
+    input.durationMinSec, input.durationMaxSec, durationToleranceSec, input.qualityThreshold, input.dedupeThreshold, input.strategy,
     apiBudgetUsd, platform, aspectRatio, JSON.stringify(input.renderPreset || {})
   );
   touchProject(input.projectId);
@@ -59,7 +64,7 @@ export function getBatchById(id: string) {
   return db.prepare("SELECT * FROM batches WHERE id = ?").get(id) as
     | {
         id: string; project_id: string; name: string; target_count: number; min_count: number; max_count: number;
-        duration_min_sec: number; duration_max_sec: number; quality_threshold: string; dedupe_threshold: number;
+        duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; quality_threshold: string; dedupe_threshold: number;
         strategy: string; status: string; estimated_capacity_min: number | null; estimated_capacity_max: number | null;
         estimated_reason: string | null; platform: string; aspect_ratio: string; render_preset: string;
         api_budget_usd: number | null;
@@ -166,7 +171,7 @@ interface PlannedSegment {
 function buildComposition(
   seed: number,
   usable: UsableCandidate[],
-  batch: { duration_min_sec: number; duration_max_sec: number; strategy: string }
+  batch: { duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec?: number; strategy: string }
 ): { strategyName: string; segments: PlannedSegment[]; title: string; hook: string; synopsis: string } | null {
   const strategyNames = Object.keys(STRATEGY_OPENERS);
   const strategyName = batch.strategy === "auto" ? strategyNames[seed % strategyNames.length] : batch.strategy;
@@ -174,7 +179,7 @@ function buildComposition(
   const companion = usable.length > 1 ? usable[(seed + 1) % usable.length] : null;
 
   const minMs = batch.duration_min_sec * 1000;
-  const maxMs = batch.duration_max_sec * 1000;
+  const maxMs = (batch.duration_max_sec + (batch.duration_tolerance_sec ?? 30)) * 1000;
   const span = Math.max(0, maxMs - minMs);
   const desiredMs = Math.round(minMs + ((seed % 5) / 4) * span);
 
@@ -277,15 +282,28 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     return { ok: false, errorSummary: `候选片段过短或超出可用范围（批次 ${batch.duration_min_sec}-${batch.duration_max_sec}s）` };
   }
 
-  // C-05：删除旧方案、写入新方案/片段、校验与批次状态更新在同一个 SQLite 事务中；
-  // 任一失败（含校验异常）整体回滚，保证旧的已验证方案不会被半成品覆盖。
+  // C-05：新一轮策划只追加新方案；已有方案及其版本快照不得因重新策划而被删除。
   db.exec("BEGIN IMMEDIATE");
   try {
-    if (options.onlyIfEmpty) {
-      const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
-      if (existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
+    const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+    if (options.onlyIfEmpty && existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
+    const titleOffset = existing.count;
+    const priorRows = db.prepare(`SELECT v.id AS variant_id, vs.candidate_id, c.asset_id,
+        COALESCE(vs.start_ms, c.start_ms) AS start_ms, COALESCE(vs.end_ms, c.end_ms) AS end_ms, vs.order_index
+      FROM variants v JOIN variant_segments vs ON vs.variant_id = v.id
+      JOIN candidates c ON c.id = vs.candidate_id
+      WHERE v.batch_id = ? ORDER BY v.id, vs.order_index`).all(batchId) as Array<{
+        variant_id: string; candidate_id: string; asset_id: string; start_ms: number; end_ms: number; order_index: number;
+      }>;
+    const priorByVariant = new Map<string, VariantComposition>();
+    for (const row of priorRows) {
+      const composition = priorByVariant.get(row.variant_id) ?? { id: row.variant_id, segments: [] };
+      composition.segments.push({ candidateId: row.candidate_id, assetId: row.asset_id, startMs: row.start_ms, endMs: row.end_ms, orderIndex: row.order_index });
+      priorByVariant.set(row.variant_id, composition);
     }
-    db.prepare("DELETE FROM variants WHERE batch_id = ?").run(batchId);
+    const priorCompositions = [...priorByVariant.values()];
+    const planRunId = randomUUID();
+    db.prepare("INSERT INTO variant_plan_runs (id, batch_id, planner_type) VALUES (?, ?, ?)").run(planRunId, batchId, "standard");
 
     const targetCount = Math.min(batch.target_count, batch.max_count);
     const accepted: VariantComposition[] = [];
@@ -311,19 +329,22 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
           })),
         };
 
-        const duplicate = accepted.some(
+        const duplicate = priorCompositions.some(
+          (item) => computeVariantSimilarity(item, composition, batch.dedupe_threshold).duplicate
+        ) || accepted.some(
           (item) => computeVariantSimilarity(item, composition, batch.dedupe_threshold).duplicate
         );
         if (duplicate) continue;
 
         const variantId = randomUUID();
         db.prepare(
-          "INSERT INTO variants (id, batch_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')"
+          "INSERT INTO variants (id, batch_id, plan_run_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')"
         ).run(
           variantId,
           batchId,
+          planRunId,
           plan.strategyName,
-          `${batch.name || "批次"}#${variantCount + 1}`,
+          `${batch.name || "批次"}#${titleOffset + variantCount + 1}`,
           plan.hook,
           plan.synopsis
         );
@@ -344,13 +365,19 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     }
 
     const variantIds = accepted.map((item) => item.id);
-    for (const variantId of variantIds) validateVariant(variantId);
+    const validationResults = variantIds.map((variantId) => validateVariant(variantId));
+    const invalidResults = validationResults.filter((result) => !result.ok);
+    if (invalidResults.length > 0) {
+      const details = invalidResults.flatMap((result) => result.errors).slice(0, 5).join("；");
+      throw new Error(`新方案未通过成片校验，已回滚本轮生成：${details}`);
+    }
 
+    const totalVariantCount = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
     db.prepare(
       "UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?"
     ).run(
-      Math.max(0, Math.floor(variantCount * 0.8)),
-      variantCount,
+      Math.max(0, Math.floor(totalVariantCount.count * 0.8)),
+      totalVariantCount.count,
       `可用候选 ${usable.length} 条；生成 ${variantCount} 条差异方案；因相似度过高跳过 ${dedupeMerged} 条；排除无证据候选 ${excludedNoEvidence} 条`,
       batchId
     );
@@ -377,14 +404,16 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
 export function listVariants(batchId: string) {
   const db = getDatabase();
   return db.prepare(
-    `SELECT v.*,
+    `SELECT v.*, r.planner_type AS planner_type, r.created_at AS plan_run_created_at,
             (SELECT count(*) FROM variant_segments vs WHERE vs.variant_id = v.id) AS segment_count,
             (SELECT COALESCE(SUM(COALESCE(vs.end_ms, c.end_ms) - COALESCE(vs.start_ms, c.start_ms)), 0)
                FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id
               WHERE vs.variant_id = v.id) AS total_duration_ms
-       FROM variants v WHERE v.batch_id = ? ORDER BY v.created_at ASC`
+       FROM variants v LEFT JOIN variant_plan_runs r ON r.id = v.plan_run_id
+      WHERE v.batch_id = ? ORDER BY COALESCE(r.created_at, v.created_at) ASC, v.created_at ASC`
   ).all(batchId) as unknown as Array<{
-    id: string; batch_id: string; strategy_type: string; title: string; hook: string; synopsis: string;
+    id: string; batch_id: string; plan_run_id: string | null; planner_type: string | null;
+    plan_run_created_at: string | null; strategy_type: string; title: string; hook: string; synopsis: string;
     status: string; plan_status: string; segment_count: number; total_duration_ms: number;
     created_at: string; updated_at: string;
   }>;

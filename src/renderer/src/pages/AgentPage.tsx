@@ -11,7 +11,7 @@ import { formatWorkflowStageDuration } from "../lib/workflow-duration";
 type AgentRoute =
   | "projects" | "assets" | "analysis" | "candidates"
   | "composition" | "tasks" | "export" | "settings" | "none";
-type AgentAction = "scan_assets" | "prepare_local_evidence" | "none";
+type AgentAction = "scan_assets" | "prepare_local_evidence" | "start_short_drama_workflow" | "none";
 type AgentReply = {
   reply: string;
   nextRoute: AgentRoute;
@@ -19,6 +19,7 @@ type AgentReply = {
   actionReason: string;
   providerReady: boolean;
   run?: AgentRunSnapshot | null;
+  workflowRun?: { id: string; status: string } | null;
   runStartError?: string;
 };
 type IpcResult<T = unknown> = { ok: boolean; data?: T; error?: string };
@@ -583,7 +584,7 @@ export function AgentPage() {
       />
 
       {overview && (
-        <section className="mui-agent-context rounded-xl border p-4 lg:p-5 space-y-3" style={{borderColor:"var(--color-border)",background:"linear-gradient(120deg,rgba(52,44,30,0.72),rgba(32,27,19,0.82))"}}>
+        <section className="mui-agent-context rounded-xl border p-4 lg:p-5 space-y-3" style={{borderColor:"var(--color-border)",background:"linear-gradient(120deg, var(--color-surface-raised), var(--color-surface))"}}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="text-[10px] font-semibold tracking-[0.12em]" style={{color:"var(--color-cyan)"}}>共享项目上下文</div>
@@ -600,7 +601,7 @@ export function AgentPage() {
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-            {[...projectStats.slice(0,4), ["进行中任务", activeTaskCount === null ? "—" : activeTaskCount] as [string, string | number]].map(([label,value])=><div key={label} className="rounded-lg border px-3 py-2" style={{borderColor:"rgba(232,201,122,0.16)",background:"rgba(24,20,14,0.28)"}}>
+            {[...projectStats.slice(0,4), ["进行中任务", activeTaskCount === null ? "—" : activeTaskCount] as [string, string | number]].map(([label,value])=><div key={label} className="rounded-lg border px-3 py-2" style={{borderColor:"var(--workspace-border)",background:"var(--glass-bg-soft)"}}>
               <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>{label}</div>
               <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
             </div>)}
@@ -629,7 +630,7 @@ export function AgentPage() {
           </div>
 
           <div className="mui-agent-privacy rounded-xl border p-3 flex items-start gap-2.5"
-            style={{ borderColor: "rgba(232,201,122,0.22)", background: "rgba(232,201,122,0.06)" }}>
+            style={{ borderColor: "var(--workspace-border)", background: "rgba(232,201,122,0.06)" }}>
             <ShieldCheck size={15} className="mt-0.5 flex-shrink-0" style={{ color: "var(--color-cyan)" }} />
             <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
               普通问答会调用已配置的模型服务，可能产生 API 费用；明确的本地扫描、场景切分或转写指令由主进程本地判断，不发送到聊天模型。普通问答只发送当前用户文字、最近几轮用户文字和项目安全统计，不包含本机路径、素材文件名、视频、音频、缩略图或对白。素材云端分析仍需先预览发送范围和预计费用，再由你明确确认。
@@ -637,7 +638,7 @@ export function AgentPage() {
           </div>
 
           <div className="mui-agent-transcript min-h-[320px] max-h-[48vh] overflow-y-auto rounded-xl p-3 space-y-3"
-            style={{ background: "rgba(18,16,11,0.48)", border: "1px solid var(--color-border)" }}
+            style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}
             aria-live="polite" aria-label="与小幕的对话记录">
             {messages.map((message) => (
               <div key={message.id} className={"flex " + (message.role === "user" ? "justify-end" : "justify-start")}>
@@ -646,12 +647,12 @@ export function AgentPage() {
                     (message.role === "user" ? "mui-agent-bubble-user rounded-br-sm" : "mui-agent-bubble-assistant rounded-bl-sm")}
                     style={message.role === "user"
                       ? { background: "linear-gradient(135deg, var(--color-primary-strong), var(--color-primary))", color: "#fff" }
-                      : { background: "rgba(48,41,28,0.85)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}>
+                      : { background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}>
                     {message.text}
                   </div>
                   {message.suggestion && (
                     <div className="mui-card-flat mui-agent-action-card p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2"><span className="mui-eyebrow">行动计划</span><Chip tone={message.suggestion.suggestedAction==="none"?"neutral":"warning"}>{message.suggestion.suggestedAction==="none"?"建议与导航":"等待你的确认"}</Chip></div>
+                      <div className="flex items-center justify-between gap-2"><span className="mui-eyebrow">行动计划</span><Chip tone={message.suggestion.suggestedAction==="none"?"neutral":"warning"}>{message.suggestion.workflowRun ? "工作流已启动" : message.suggestion.suggestedAction==="none"?"建议与导航":"等待你的确认"}</Chip></div>
                       {message.suggestion.suggestedAction === "scan_assets" && !message.suggestion.run && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
@@ -661,6 +662,12 @@ export function AgentPage() {
                           <Button size="sm" icon={ScanSearch} loading={scanBusy} disabled={agentRunActive || !localToolsReady} onClick={() => void startLocalScan()}>
                             确认启动扫描
                           </Button>
+                        </div>
+                      )}
+                      {message.suggestion.suggestedAction === "start_short_drama_workflow" && message.suggestion.workflowRun && (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>工作流已创建并提交调度；阶段执行、产物和人工审批状态均可在工作流页面查看。</span>
+                          <Button size="sm" icon={Workflow} onClick={() => navigate(`/project/${projectId}/workflow`)}>查看工作流</Button>
                         </div>
                       )}
                       {message.suggestion.suggestedAction === "prepare_local_evidence" && !message.suggestion.run && (
@@ -835,7 +842,7 @@ export function AgentPage() {
                   <div className="pt-2 border-t space-y-2" style={{ borderColor: "var(--color-border)" }}>
                     <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>根据当前真实统计，建议先完成这一项</div>
                     <Button variant="primary" icon={ArrowRight} onClick={() => routeTo(nextStep.route)}>{nextStep.label}</Button>
-                    <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => navigate("/project/"+projectId+"/workflow")}>查看五阶段交接</Button>
+                    <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => navigate("/project/"+projectId+"/workflow")}>查看四阶段交接</Button>
                   </div>
                 )}
               </>
@@ -973,7 +980,7 @@ export function AgentPage() {
             </p>
             <div className="rounded-lg border p-3 space-y-2" style={{borderColor:"rgba(240,166,60,0.24)",background:"rgba(240,166,60,0.07)"}}>
               <div className="text-xs font-semibold">从 Agent 交接到生产工作流</div>
-              <p className="text-[10px] leading-relaxed" style={{color:"var(--color-text-muted)"}}>创建绑定当前项目的持久化运行记录，并自动调度无需额外审批的阶段。当前已接入本地素材盘点、场景/对白时间轴、音频停顿索引、剧情分析、批次组合求解、音频落点建议、独立校验、MUXI 标准化多时间线交付包和人工验收清单；每个高风险阶段仍需单独批准。交付包不是剪映原生草稿，最终剪辑软件导入和人工验收仍需完成。</p>
+              <p className="text-[10px] leading-relaxed" style={{color:"var(--color-text-muted)"}}>创建绑定当前项目的持久化运行记录，并自动调度无需额外审批的阶段。当前已接入本地素材盘点、场景/对白时间轴、音频停顿索引、剧情分析、批次组合求解、音频落点建议、独立校验、剪映原生草稿导出（环境与门禁满足时）及人工验收清单；每个高风险阶段仍需单独批准。原生草稿兼容性和最终剪辑软件导入仍须人工验收。</p>
               <Button size="sm" variant="primary" icon={Workflow} loading={workflowCreateBusy} disabled={workflowCreateBusy||!overview?.rights_confirmed_at} onClick={()=>void createProductionWorkflow()}>创建工作流任务</Button>
               {!overview?.rights_confirmed_at && <p className="text-[10px]" style={{color:"var(--color-warning)"}}>先确认当前项目的素材授权，才能创建工作流。</p>}
             </div>

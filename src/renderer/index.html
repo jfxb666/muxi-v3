@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MUXI</title>
+    <script>
+      (() => {
+        const root = document.documentElement;
+        let theme = "system";
+        let workflowMode = "quick";
+        try {
+          const savedTheme = localStorage.getItem("muxi:theme-mode");
+          theme = savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system";
+          workflowMode = localStorage.getItem("muxi:workflow-mode") === "pro" ? "pro" : "quick";
+        } catch {}
+        const resolvedTheme = theme === "system"
+          ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+          : theme;
+        root.dataset.muxiTheme = theme;
+        root.dataset.resolvedTheme = resolvedTheme;
+        root.dataset.workflowMode = workflowMode;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -8,7 +8,11 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const requireSignature = process.argv.includes("--require-signature");
-const expectedSchemaVersion = 11;
+// 从 migrations.ts 推导最新 schema 版本，避免硬编码随迁移演进而过期。
+const migrationsSource = fs.readFileSync(path.join(root, "src", "main", "database", "migrations.ts"), "utf8");
+const expectedSchemaVersion = Math.max(
+  ...[...migrationsSource.matchAll(/version:\s*(\d+)/g)].map((match) => Number(match[1])),
+);
 const exeArgument = process.argv.slice(2).find((arg) => arg.toLowerCase().endsWith(".exe"));
 const exePath = path.resolve(exeArgument || path.join(root, "out", "win-unpacked", "MUXI.exe"));
 
@@ -80,9 +84,12 @@ function stopChild() {
 }
 
 try {
+  // 自动化/托管环境可能注入 ELECTRON_RUN_AS_NODE=1，会让打包后的应用退化为 Node 模式并报 "bad option"。
+  const childEnv = { ...process.env, MUXI_USER_DATA_DIR: userData };
+  delete childEnv.ELECTRON_RUN_AS_NODE;
   child = spawn(exePath, ["--disable-gpu", "--disable-crashpad-reporter"], {
     cwd: path.dirname(exePath),
-    env: { ...process.env, MUXI_USER_DATA_DIR: userData },
+    env: childEnv,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });

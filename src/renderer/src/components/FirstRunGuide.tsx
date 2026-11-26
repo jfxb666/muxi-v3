@@ -17,7 +17,10 @@ export function FirstRunGuide({
   const navigate = useNavigate();
   const storageKey = `muxi.first-run-guide.dismissed.${projectId}`;
   // 关闭状态按项目持久化在 localStorage，与业务进度分开存储；关闭后本卡立即消失，刷新后仍关闭。
-  const [dismissed, setDismissed] = useState(() => localStorage.getItem(storageKey) === "1");
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem(storageKey) === "1"; }
+    catch { return false; }
+  });
   const [collapsed, setCollapsed] = useState(false);
   if (dismissed) return null;
 
@@ -26,7 +29,8 @@ export function FirstRunGuide({
   const allDone = doneCount === steps.length;
 
   const dismiss = () => {
-    localStorage.setItem(storageKey, "1");
+    try { localStorage.setItem(storageKey, "1"); }
+    catch { /* dismissal still applies to this session */ }
     setDismissed(true);
   };
 
@@ -74,8 +78,8 @@ export function FirstRunGuide({
             <li key={step.key}
               className="flex items-center gap-2.5 rounded-lg px-2.5 py-2"
               style={{
-                background: step.state === "active" ? "rgba(169,182,196,0.08)" : "rgba(20,17,12,0.3)",
-                border: `1px solid ${step.state === "active" ? "rgba(169,182,196,0.35)" : "rgba(72,78,92,0.45)"}`,
+                background: step.state === "active" ? "var(--workspace-tint)" : "var(--glass-bg-soft)",
+                border: `1px solid ${step.state === "active" ? "var(--workspace-border)" : "var(--color-border)"}`,
               }}
               data-testid={`guide-step-${step.key}`}
               data-state={step.state}

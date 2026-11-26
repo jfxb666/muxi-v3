@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  BarChart3, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
-  HelpCircle, Home, Layers, ListChecks, MonitorPlay, Scissors, Settings, Sparkles, Star, Workflow, X,
+  BarChart3, BookOpen, Boxes, ChevronRight, Download, Film, FolderOpen, HardDrive,
+  HelpCircle, Home, Layers, ListChecks, MonitorPlay, Moon, Scissors, Settings, Sparkles, Star, Sun, Workflow, X, Bot,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { assistantMessage, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
@@ -9,6 +9,7 @@ import { getArticleById } from "../lib/help-search";
 import { pageHelpMap } from "../lib/help-content";
 import { countRunningTasks } from "../lib/task-status";
 import { Button, Chip, IconButton } from "./ui";
+import type { WorkflowMode } from "./WorkflowModeDetail";
 
 const primaryNav = [
   { to: "/", label: "首页", icon: Home },
@@ -19,13 +20,37 @@ const primaryNav = [
 const stageNav = [
   { to: "/project/:projectId/assets", label: "素材准备", icon: Film },
   { to: "/project/:projectId/analysis", label: "内容理解", icon: Sparkles },
+  { to: "/project/:projectId/story", label: "剧情校正", icon: BookOpen },
   { to: "/project/:projectId/candidates", label: "高光审核", icon: Star },
   { to: "/project/:projectId/composition", label: "组合编排", icon: Layers },
   { to: "/project/:projectId/export", label: "交付导出", icon: Download },
 ];
 
+const quickNav = [
+  { to: "/project/:projectId/workflow", label: "项目准备", icon: FolderOpen },
+  { to: "/project/:projectId/analysis", label: "AI 智能选片", icon: Sparkles },
+  { to: "/project/:projectId/batches", label: "成片策划", icon: Layers },
+  { to: "/project/:projectId/packaging", label: "包装与交付", icon: Download },
+];
+
+const QUICK_NAV_BY_PAGE: Record<string, string> = {
+  workflow: "workflow",
+  assets: "workflow",
+  analysis: "analysis",
+  story: "analysis",
+  candidates: "analysis",
+  batches: "batches",
+  composition: "batches",
+  clips: "batches",
+  renders: "batches",
+  packaging: "packaging",
+  export: "packaging",
+  reports: "packaging",
+};
+
 const secondaryNav = [
   { to: "/project/:projectId/batches", label: "批量生产", icon: Boxes },
+  { to: "/project/:projectId/packaging", label: "模板与片尾", icon: Layers },
   { to: "/project/:projectId/tasks", label: "任务中心", icon: ListChecks },
   { to: "/project/:projectId/reports", label: "批次报告", icon: BarChart3 },
   { to: "/project/:projectId/clips", label: "剪辑片段", icon: Scissors },
@@ -73,6 +98,38 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [projectName, setProjectName] = useState("");
+  const [workflowMode, setWorkflowMode] = useState<WorkflowMode>(() => {
+    try { return window.localStorage.getItem("muxi:workflow-mode") === "pro" ? "pro" : "quick"; }
+    catch { return "quick"; }
+  });
+  const changeWorkflowMode = (mode: WorkflowMode) => {
+    setWorkflowMode(mode);
+    try { window.localStorage.setItem("muxi:workflow-mode", mode); } catch { /* preference is optional */ }
+  };
+  const [themeMode, setThemeMode] = useState<"system" | "light" | "dark">(() => {
+    try {
+      const saved = window.localStorage.getItem("muxi:theme-mode");
+      return saved === "light" || saved === "dark" ? saved : "system";
+    } catch { return "system"; }
+  });
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() =>
+    window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  useEffect(() => {
+    document.documentElement.dataset.muxiTheme = themeMode;
+    document.documentElement.dataset.workflowMode = workflowMode;
+    try { window.localStorage.setItem("muxi:workflow-mode", workflowMode); } catch { /* preference is optional */ }
+    try { window.localStorage.setItem("muxi:theme-mode", themeMode); } catch { /* preference is optional */ }
+  }, [themeMode, workflowMode]);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const update = () => setResolvedTheme(media.matches ? "light" : "dark");
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.resolvedTheme = themeMode === "system" ? resolvedTheme : themeMode;
+  }, [themeMode, resolvedTheme]);
   const [rootPath, setRootPath] = useState("");
   const [rightsMissing, setRightsMissing] = useState(false);
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -83,6 +140,8 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   const assistantPanelRef = useRef<HTMLElement>(null);
   const projectId = params.projectId;
+  const currentPage = location.pathname.match(/^\/project\/[^/]+\/([^/]+)/)?.[1] || "";
+  const activeQuickNavPage = QUICK_NAV_BY_PAGE[currentPage] || "";
   const isWorkflowActive = !!projectId && (
     location.pathname === `/project/${projectId}/workflow`
     || stageNav.some((item) => location.pathname === item.to.replace(":projectId", projectId))
@@ -246,7 +305,7 @@ export function AppShell() {
   const pageHelpArticle = pageHelpArticleId ? getArticleById(pageHelpArticleId) : null;
 
   return (
-    <div className="mui-app">
+    <div className="mui-app" data-workflow-mode={workflowMode} data-workspace={location.pathname.endsWith("/agent") ? "agent" : "workflow"}>
       <a
         className="mui-skip-link"
         href="#mui-main-content"
@@ -268,26 +327,33 @@ export function AppShell() {
 
         <div className="mui-sidebar-section px-3 pb-1">
           <div className="nav-section mui-eyebrow px-2 mb-1.5">工作空间</div>
-          <nav className="space-y-0.5">
-            {primaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
+          <nav className="space-y-0.5" aria-label="主导航">
+            {(workflowMode === "quick" ? primaryNav.filter((item) => item.to === "/") : primaryNav).map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
+            <NavLink to="/agent" className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`} aria-label="Agent 工作台" title="Agent 工作台"><Bot size={16} strokeWidth={1.8} className="flex-shrink-0" /><span className="nav-text truncate">Agent 工作台</span></NavLink>
           </nav>
         </div>
 
         {projectId && (
           <div className="mui-sidebar-section px-3 py-2">
-            <div className="nav-section mui-eyebrow px-2 mb-1.5">五阶段生产链</div>
+            <div className="nav-section mui-eyebrow px-2 mb-1.5">
+              {workflowMode === "quick" ? "四步生产流程" : "专业工作台"}
+            </div>
             <nav className="space-y-0.5">
-              {stageNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+              {(workflowMode === "quick" ? quickNav : stageNav).map((item) => (
+                <NavItem key={item.to} item={item} projectId={projectId} activeOverride={workflowMode === "quick" && item.to.endsWith(`/${activeQuickNavPage}`)} />
+              ))}
             </nav>
           </div>
         )}
 
-        <div className="mui-sidebar-section px-3 py-2">
-          <div className="nav-section mui-eyebrow px-2 mb-1.5">辅助工具</div>
-          <nav className="space-y-0.5">
-            {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
-          </nav>
-        </div>
+        {workflowMode === "pro" && (
+          <div className="mui-sidebar-section px-3 py-2">
+            <div className="nav-section mui-eyebrow px-2 mb-1.5">专业工具</div>
+            <nav className="space-y-0.5">
+              {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
+            </nav>
+          </div>
+        )}
 
         <div className="sidebar-assistant px-3 mt-auto mb-2">
           <div className="mui-assistant">
@@ -302,7 +368,7 @@ export function AppShell() {
 
         <div className="mui-sidebar-section px-3 pb-3 space-y-1 relative z-10">
           <div className="sidebar-footnote rounded-lg px-2.5 py-2 text-[10px] flex items-center gap-1.5"
-            style={{ background: "rgba(35,31,22,0.65)", border: "1px solid rgba(72,78,92,0.6)", color: "var(--color-text-dim)" }}>
+            style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text-dim)" }}>
             <HardDrive size={11} style={{ color: "var(--color-mint)" }} />
             本机运行 · 素材不出本机
           </div>
@@ -344,7 +410,7 @@ export function AppShell() {
               </Chip>
             </span>
             {/* 当前项目生产阶段导航：与项目总览的阶段条共用 productionStages 单一推导；宽屏显示。 */}
-            {overview && (
+            {overview && workflowMode === "pro" && (
               <nav className="mui-topbar-stages items-center gap-1 hidden xl:flex" aria-label="当前项目生产阶段">
                 {productionStages(overview).map((stage) => {
                   const pageKey = STAGE_PAGE_ROUTES[stage.key];
@@ -367,6 +433,21 @@ export function AppShell() {
           </div>
 
           <div className="mui-topbar-actions ml-auto">
+            <button type="button" className="mui-theme-toggle" data-testid="theme-toggle"
+              aria-label={themeMode === "light" ? "切换到深色外观" : themeMode === "dark" ? "跟随系统外观" : "切换到浅色外观"}
+              title={themeMode === "system" ? "外观：跟随系统" : themeMode === "light" ? "外观：浅色" : "外观：深色"}
+              onClick={() => setThemeMode((mode) => mode === "system" ? "light" : mode === "light" ? "dark" : "system")}>
+              {themeMode === "light" ? <Sun size={15}/> : <Moon size={15}/>}
+              <span>{themeMode === "system" ? "系统" : themeMode === "light" ? "浅色" : "深色"}</span>
+            </button>
+            <div className="mui-mode-switch" role="group" aria-label="工作模式">
+              <button type="button" data-testid="mode-quick" aria-pressed={workflowMode === "quick"}
+                className={workflowMode === "quick" ? "is-active" : ""}
+                onClick={() => changeWorkflowMode("quick")}>快速生产</button>
+              <button type="button" data-testid="mode-pro" aria-pressed={workflowMode === "pro"}
+                className={workflowMode === "pro" ? "is-active" : ""}
+                onClick={() => changeWorkflowMode("pro")}>专业策划</button>
+            </div>
             {projectId && (
               <NavLink
                 to={`/project/${projectId}/tasks`}
@@ -400,7 +481,7 @@ export function AppShell() {
         </header>
 
         <main ref={mainRef} id="mui-main-content" className="mui-content" tabIndex={-1} aria-label="主要内容">
-          <Outlet context={{ projectId: lastProjectId }} />
+          <Outlet context={{ projectId: lastProjectId, workflowMode }} />
         </main>
 
         <footer className="mui-statusbar">
@@ -417,12 +498,12 @@ export function AppShell() {
               <span className="mui-status-secondary-optional">导出 {overview.export_count}</span>
             </span>
           )}
-          <span className="ml-auto">MUXI v0.2.2 · Local-first</span>
+          <span className="ml-auto">MUXI v0.2.3 · Local-first</span>
         </footer>
       </div>
 
       <nav className="mui-mobile-nav" aria-label="主要工作空间">
-        {primaryNav.map((item) => (
+        {(workflowMode === "quick" ? primaryNav.filter((item) => item.to === "/") : primaryNav).map((item) => (
           <NavItem
             key={`mobile-${item.to}`}
             item={item}
@@ -430,6 +511,10 @@ export function AppShell() {
             activeOverride={item.to.includes("/workflow") && isWorkflowActive}
           />
         ))}
+        <NavLink to="/agent" className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`} aria-label="Agent 工作台">
+          <Bot size={16} strokeWidth={1.8} />
+          <span className="nav-text">Agent</span>
+        </NavLink>
       </nav>
 
       {assistantOpen && (

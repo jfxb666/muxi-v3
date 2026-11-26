@@ -39,6 +39,13 @@ const STAGE_DETAILS: Record<StageKey, { title: string; description: string; inpu
   export: { title: "交付导出", description: "满足 QA 与人工批准门禁后，完成成片导出与记录核对。", input: "通过 QA 且已批准的成片", output: "本地交付文件与导出记录", gate: "必须在导出页确认 QA 通过和人工批准；阶段统计本身不代表已获批准。", recovery: "QA 未通过时返回任务中心查看报告并修复；批准或校验缺失时不要绕过门禁。", icon: Download },
 };
 
+const PRODUCTION_CHAPTERS: Array<{ title: string; stages: StageKey[]; route: string }> = [
+  { title: "项目准备", stages: ["assets"], route: "assets" },
+  { title: "AI 智能选片", stages: ["analysis", "review"], route: "analysis" },
+  { title: "成片策划", stages: ["render"], route: "batches" },
+  { title: "包装与交付", stages: ["export"], route: "export" },
+];
+
 export function WorkflowPage() {
   const { projectId = "" } = useParams<{ projectId: string }>();
   const activeProjectIdRef = useRef(projectId);
@@ -224,13 +231,17 @@ export function WorkflowPage() {
     const guide = guideByKey.get(guideKey);
     return { ...stage, guide, route: STAGE_PAGE_ROUTES[stage.key], readiness: stageReadiness(overview, stage.key), ...STAGE_DETAILS[stage.key] };
   }) : [];
+  const chapters = PRODUCTION_CHAPTERS.map((chapter) => {
+    const members = routes.filter((stage) => chapter.stages.includes(stage.key));
+    return { ...chapter, state: members.every((stage) => stage.state === "done") ? "done" : members.some((stage) => stage.state === "active") ? "active" : "pending" };
+  });
 
   return (
     <div className="mui-workflow-page mx-auto w-full max-w-[1440px] space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="mt-1 text-2xl font-semibold text-slate-100">{projectName} · 生产工作流</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">五个相互衔接的阶段，明确每一步的输入、产出和人工确认边界。阶段状态依据项目现有真实统计推导，不代表任务正在自动运行。</p>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">四个创作阶段，明确每一步的输入、产出和人工确认边界；下方保留五个执行检查点。状态依据项目现有真实统计推导，不代表任务正在自动运行。</p>
         </div>
         <div className="flex flex-wrap gap-2"><Button variant="default" icon={ListChecks} onClick={() => navigate(`/project/${projectId}/tasks`)}>任务中心</Button><Button variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>切换到 AI 智能体</Button></div>
       </header>
@@ -248,10 +259,19 @@ export function WorkflowPage() {
       </section>}
       {overview && progress && <section className="mui-workflow-overview rounded-xl border border-sky-900/60 bg-sky-950/20 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><div className="text-xs font-semibold text-slate-100">生产链总览</div><p className="mt-1 text-xs text-slate-400">已有真实产出阶段：{progress.completed}/{progress.total}。这不是任务执行百分比，也不代表 QA 或交付批准。</p></div>
-          <Chip tone={progress.completed === progress.total ? "mint" : "primary"}>{progress.completed === progress.total ? "五阶段均有产出" : "下一步：" + (routes.find((stage) => stage.key === progress.next)?.title || "查看记录")}</Chip>
+          <div><div className="text-xs font-semibold text-slate-100">四阶段流程 · 五个执行检查点</div><p className="mt-1 text-xs text-slate-400">已有真实产出检查点：{progress.completed}/{progress.total}。这不是任务执行百分比，也不代表 QA 或交付批准。</p></div>
+          <Chip tone={progress.completed === progress.total ? "mint" : "primary"}>{progress.completed === progress.total ? "五个检查点均有产出" : "下一步：" + (routes.find((stage) => stage.key === progress.next)?.title || "查看记录")}</Chip>
         </div>
-        <div className="mt-3 grid grid-cols-5 gap-1.5" aria-label="五阶段产出概览">
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="四阶段流程">
+          {chapters.map((chapter, index) => <button key={chapter.title} type="button" onClick={() => navigate(`/project/${projectId}/${chapter.route}`)}
+            className="rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            style={{ borderColor: chapter.state === "active" ? "var(--workspace-border)" : "var(--color-border)", background: chapter.state === "active" ? "var(--workspace-tint)" : "var(--glass-bg-soft)" }}>
+            <div className="flex items-center justify-between gap-2"><span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>0{index + 1}</span><span className="h-1.5 w-1.5 rounded-full" style={{ background: chapter.state === "done" ? "var(--color-mint)" : chapter.state === "active" ? "var(--color-primary)" : "var(--color-border-strong)" }} /></div>
+            <div className="mt-1 truncate text-[11px] font-medium" style={{ color: "var(--color-text)" }}>{chapter.title}</div>
+            <div className="mt-0.5 text-[9px]" style={{ color: "var(--color-text-muted)" }}>{chapter.state === "done" ? "已有产出" : chapter.state === "active" ? "当前推进" : "等待前序"}</div>
+          </button>)}
+        </div>
+        <div className="mt-3 grid grid-cols-5 gap-1.5" aria-label="五个执行检查点产出概览">
           {routes.map((stage) => <div key={stage.key} className="min-w-0">
             <div className="h-1.5 rounded-full" style={{ background: stage.state === "done" ? "var(--color-mint)" : "var(--color-border)" }} />
             <div className="mt-1 truncate text-[10px] text-slate-400">{stage.title}</div>
@@ -343,7 +363,7 @@ export function WorkflowPage() {
               </div>
             </div>;
             })}
-            {selectedRun.stages.some((stage) => stage.id === "human-review" && stage.status === "completed") && <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-[11px] leading-5 text-amber-100/90">自动处理阶段已完成，交付验收报告仍标记为“待人工验收”。生成的是 MUXI 标准化多时间线交付包，不是剪映原生草稿，也不代表已完成软件导入、视频渲染或最终导出。</div>}
+            {selectedRun.stages.some((stage) => stage.id === "human-review" && stage.status === "completed") && <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-[11px] leading-5 text-amber-100/90">自动处理阶段已完成，交付验收报告仍标记为“待人工验收”。交付物以阶段产物为准：环境与门禁满足时生成剪映原生草稿，否则保留标准化交付包；两者都不代表已完成软件导入、视频渲染或最终导出。</div>}
             <div className="border-t border-slate-700 pt-3"><div className="mb-2 text-xs font-semibold text-slate-200">运行事件</div>
               {workflowEvents.length === 0 ? <p className="text-[10px] text-slate-400">暂无事件记录。</p> : <div className="max-h-48 space-y-1 overflow-auto">{workflowEvents.slice(-30).map((event) => <div key={event.sequence} className="rounded bg-slate-950/40 px-2.5 py-2 text-[10px]"><div className="flex flex-wrap justify-between gap-2 text-slate-400"><span>#{event.sequence} · {event.type}{event.stageId ? " / " + event.stageId : ""}</span><span>{new Date(event.createdAt).toLocaleString()}</span></div><div className="mt-0.5 text-slate-300">{event.message}</div></div>)}</div>}
             </div>

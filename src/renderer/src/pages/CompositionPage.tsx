@@ -602,7 +602,7 @@ export function CompositionPage() {
               const asset = assets[candidate.asset_id];
               return (
                 <div key={candidate.id} className="rounded-lg p-1.5"
-                  style={{ background: candidate.id === handoffCandidateId ? "rgba(232,178,92,0.14)" : "rgba(20,17,12,0.4)", border: candidate.id === handoffCandidateId ? "1px solid rgba(240,166,60,0.65)" : "1px solid rgba(72,78,92,0.5)" }}>
+                  style={{ background: candidate.id === handoffCandidateId ? "rgba(232,178,92,0.14)" : "var(--glass-bg-soft)", border: candidate.id === handoffCandidateId ? "1px solid rgba(240,166,60,0.65)" : "1px solid var(--color-border)" }}>
                   <div className="flex gap-2">
                     <span className="w-[58px] h-[34px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
                       {asset?.thumbnail_path
@@ -630,7 +630,7 @@ export function CompositionPage() {
               );
             })}
           </div>
-          <div className="border-t px-3 py-2.5" style={{ borderColor: "rgba(72,78,92,0.55)" }}>
+          <div className="border-t px-3 py-2.5" style={{ borderColor: "var(--color-border)" }}>
             <div className="flex items-center justify-between text-[9.5px] mb-1" style={{ color: "var(--color-text-dim)" }}>
               <span>方案时长</span><span>{(totalDuration / 1000).toFixed(1)}s</span>
             </div>
@@ -767,7 +767,7 @@ export function CompositionPage() {
             ) : (
               <div className="p-3 space-y-2.5">
                 <div className="relative aspect-video rounded-lg overflow-hidden"
-                  style={{ background: "var(--color-surface-raised)", border: "1px solid rgba(72,78,92,0.6)" }}>
+                  style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
                   {currentAsset?.thumbnail_path
                     ? <img src={`muxi-media://thumbnail/${currentAsset.id}`} alt="" className="w-full h-full object-cover" />
                     : <Film size={20} className="absolute inset-0 m-auto" style={{ color: "var(--color-text-dim)" }} />}
@@ -816,7 +816,7 @@ export function CompositionPage() {
                 </div>
                 {currentCandidate?.reason && (
                   <div className="text-[10px] leading-relaxed rounded-lg px-2.5 py-2"
-                    style={{ background: "rgba(20,17,12,0.44)", border: "1px solid rgba(72,78,92,0.55)", color: "var(--color-text-muted)" }}>
+                    style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}>
                     {currentCandidate.reason}
                   </div>
                 )}
@@ -843,7 +843,7 @@ export function CompositionPage() {
                 <div className="text-[10px] py-1" style={{ color: "var(--color-text-dim)" }}>还没有保存版本。</div>
               ) : versions.map((version) => (
                 <div key={version.id} className="flex items-center justify-between text-[9.5px] px-2 py-1.5 rounded-md"
-                  style={{ background: "rgba(20,17,12,0.4)" }}>
+                  style={{ background: "var(--glass-bg-soft)" }}>
                   <span className="truncate">v{version.version} · {version.label} · {formatDateTime(version.created_at)}</span>
                   <button className="text-[9px] ml-2 flex-shrink-0" style={{ color: "var(--color-primary-soft)" }} onClick={() => requestRestore(version.id)}>
                     恢复
@@ -871,7 +871,7 @@ export function CompositionPage() {
               const canApprove = job.status === "completed" && !approval;
               return (
                 <div key={job.id} className="rounded-lg px-3 py-2"
-                  style={{ background: "rgba(20,17,12,0.42)", border: "1px solid rgba(72,78,92,0.55)" }}>
+                  style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}>
                   <div className="flex items-center gap-2">
                     <div className="text-[10.5px] font-medium truncate flex-1">{fileNameOf(job.output_path)}</div>
                     <Chip tone={job.status === "completed" ? "mint" : job.status === "failed" ? "danger" : "primary"}>{job.status}</Chip>

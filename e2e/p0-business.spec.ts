@@ -33,6 +33,7 @@ async function launch(): Promise<void> {
   page = await app.firstWindow();
   page.on("pageerror", (error) => console.error("[renderer pageerror]", error));
   await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("button", { name: "项目管理", exact: true }).click();
 }
 
 async function stubDirectory(target: string): Promise<void> {
@@ -140,8 +141,8 @@ test("creates a project, auto-scans the directory and restores state after resta
 
   await app.close();
   await launch();
-  await expect(page.getByText("E2E 扫描项目")).toBeVisible();
-  await page.getByText("E2E 扫描项目").click();
+  await expect(page.getByTestId("project-card").filter({ hasText: "E2E 扫描项目" })).toBeVisible();
+  await page.getByTestId("project-card").filter({ hasText: "E2E 扫描项目" }).click();
   await expect(page.getByText("扫描完成")).toBeVisible();
   await expect(page.getByText("clip-a.mp4")).toBeVisible();
 });
@@ -203,9 +204,10 @@ test("exports an approved render to a chosen directory with a real export record
   db.close();
 
   await launch();
-  await expect(page.getByText("E2E 扫描项目")).toBeVisible();
-  await page.getByText("E2E 扫描项目").click();
-  await page.getByRole("link", { name: "导出成片" }).click();
+  await expect(page.getByTestId("project-card").filter({ hasText: "E2E 扫描项目" })).toBeVisible();
+  await page.getByTestId("project-card").filter({ hasText: "E2E 扫描项目" }).click();
+  await page.getByTestId("mode-pro").click();
+  await page.getByRole("link", { name: "交付导出" }).click();
   await stubDirectory(exportDir);
   await page.getByTestId("export-choose-dir").click();
   await page.getByTestId("export-file-name").fill("e2e-export.mp4");
