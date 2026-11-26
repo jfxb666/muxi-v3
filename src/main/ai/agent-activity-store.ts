@@ -49,7 +49,7 @@ export function listAgentActivity(limit = 60): AgentActivityItem[] {
         a.action AS label, 'recorded' AS status, '' AS detail, a.created_at AS createdAt
       FROM agent_developer_audit a
     )
-    ORDER BY createdAt DESC, id DESC
+    ORDER BY datetime(createdAt) DESC, id DESC
     LIMIT ?
   `).all(boundedLimit) as AgentActivityItem[];
   return rows.map((row) => ({
