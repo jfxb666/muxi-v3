@@ -88,6 +88,10 @@ declare global {
         listAllRuns: () => Promise<unknown>;
         cancelRun: (input: { runId: string }) => Promise<unknown>;
       };
+      agentConversation: {
+        get: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => Promise<unknown>;
+        clear: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => Promise<unknown>;
+      };
       developerAgent: {
         selectWorkspace: () => Promise<unknown>;
         workspace: () => Promise<unknown>;
