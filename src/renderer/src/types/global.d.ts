@@ -89,6 +89,9 @@ declare global {
         listAllRuns: () => Promise<unknown>;
         cancelRun: (input: { runId: string }) => Promise<unknown>;
       };
+      agentActivity: {
+        list: (input: { limit?: number }) => Promise<unknown>;
+      };
       agentUsage: {
         summary: (input: { days?: number }) => Promise<unknown>;
       };
