@@ -104,7 +104,7 @@ export function AgentWorkbenchPage() {
       else setChatLines([]);
       return;
     }
-    const input = scope === "production_project"
+    const input: { scope: ConversationScope; projectId?: string } = scope === "production_project"
       ? { scope, projectId: selectedProjectId }
       : { scope };
     void (async () => {
@@ -404,7 +404,7 @@ export function AgentWorkbenchPage() {
             </div>
             <textarea className="mui-input w-full min-h-24" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="告诉生产助手你要完成什么…" disabled={!selectedProjectId || chatBusy} />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 对话保存在本机 · 不执行写入操作" : "单项目上下文 · 对话保存在本机 · 操作受主进程授权约束"}</span>
+              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 对话以普通文本保存在本机 SQLite（不加密） · 不执行写入操作" : "单项目上下文 · 对话以普通文本保存在本机 SQLite（不加密） · 操作受主进程授权约束"}</span>
               <button type="button" className="mui-btn mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
             </div>
             {activeWorkflowRunId && <Link className="text-sm underline inline-flex items-center gap-1" to={`/project/${selectedProjectId}/workflow`}>查看刚启动的短剧批量剪辑工作流 <Bot size={14} /></Link>}
@@ -417,7 +417,7 @@ export function AgentWorkbenchPage() {
             {projects.length === 0 && <Link className="underline text-sm" to="/projects">创建或导入项目</Link>}
           </div> : <div className="mui-card p-5 space-y-4">
             <div className="flex items-center justify-between flex-wrap gap-3">
-              <div><h3 className="font-semibold flex items-center gap-2"><Bot size={17} />本地开发工程师</h3><p className="text-xs mt-1" style={{ color: "var(--color-text-dim)" }}>所选工作区的源码片段会发送到当前绑定的开发模型服务商；密钥文件和隐藏配置会被排除。对话内容保存在本机数据库，可随时清空；补丁应用与验证命令还需通过系统确认。</p></div>
+              <div><h3 className="font-semibold flex items-center gap-2"><Bot size={17} />本地开发工程师</h3><p className="text-xs mt-1" style={{ color: "var(--color-text-dim)" }}>所选工作区的源码片段会发送到当前绑定的开发模型服务商；密钥文件和隐藏配置会被排除。对话内容以普通文本保存在本机 SQLite（不加密），可随时清空；补丁应用与验证命令还需通过系统确认。</p></div>
               <button type="button" className="mui-btn mui-btn-primary" disabled={developerBusy} onClick={() => void chooseDeveloperWorkspace()}><Code2 size={15} />{developerWorkspace?.configured ? "更换工作区" : "选择代码工作区"}</button>
             </div>
             {developerWorkspace?.configured ? <>
