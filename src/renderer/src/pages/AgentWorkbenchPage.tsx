@@ -399,7 +399,7 @@ export function AgentWorkbenchPage() {
                 <h2 className="text-lg font-semibold flex items-center gap-2">{mode === "production" ? <Clapperboard size={19} /> : <Code2 size={19} />}{mode === "production" ? "MUXI 智能生产助手" : "开发工程师"}</h2>
                 <p className="text-sm mt-1" style={{ color: "var(--color-text-dim)" }}>{mode === "production" ? "负责项目理解、素材分析、剧情策划和生产工作流调度。" : "独立配置代码任务模型。可读取已选工作区源码、生成待审查补丁，并通过固定验证命令执行类型检查、单元测试和构建。"}</p>
               </div>
-              <div className="flex flex-col items-end gap-2"><span className="text-xs rounded-full px-2 py-1" style={{ background: "var(--glass-bg-soft)", color: "var(--color-text-dim)" }}>{configuredCount}/3 已配置</span><Link className="text-xs underline" to="/settings">管理 Provider 与 API Key</Link></div>
+              <div className="flex flex-col items-end gap-2"><span className="text-xs rounded-full px-2 py-1" style={{ background: "var(--glass-bg-soft)", color: "var(--color-text-dim)" }}>{configuredCount}/6 已配置</span><Link className="text-xs underline" to="/settings">管理 Provider 与 API Key</Link></div>
             </div>
             {loading ? <div className="py-8 text-sm" style={{ color: "var(--color-text-dim)" }}>正在读取模型配置…</div> : roles.map((role) => {
               const binding = bindings[role.key] || { providerId: "", model: "" };
@@ -544,7 +544,7 @@ export function AgentWorkbenchPage() {
             <h3 className="font-semibold">模型配置概览</h3>
             <div className="text-sm flex justify-between"><span>已连接 Provider</span><strong>{providers.filter((provider) => provider.enabled && provider.hasKey).length}</strong></div>
             <div className="text-sm flex justify-between"><span>已登记模型</span><strong>{Object.values(models).reduce((sum, rows) => sum + rows.length, 0)}</strong></div>
-            <div className="text-sm flex justify-between"><span>当前角色模型</span><strong>{configuredCount}/3</strong></div>
+            <div className="text-sm flex justify-between"><span>当前角色模型</span><strong>{configuredCount}/6</strong></div>
             <Link to="/settings" className="text-sm underline inline-flex items-center gap-1">管理服务商和密钥 <CheckCircle2 size={14} /></Link>
           </div>
           <div className="mui-card p-4 space-y-3">
