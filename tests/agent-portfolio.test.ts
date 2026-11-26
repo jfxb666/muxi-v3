@@ -4,6 +4,8 @@ const state = vi.hoisted(() => ({
   projects: vi.fn(),
   getRoleStatus: vi.fn(),
   getProviderForRole: vi.fn(),
+  getProviderById: vi.fn(),
+  recordUsage: vi.fn(),
   chatCompletion: vi.fn(),
 }));
 
@@ -11,7 +13,9 @@ vi.mock("../src/main/services/project-service", () => ({ listProjectOverviews: s
 vi.mock("../src/main/services/provider-service", () => ({
   getRoleStatus: state.getRoleStatus,
   getProviderForRole: state.getProviderForRole,
+  getProviderById: state.getProviderById,
 }));
+vi.mock("../src/main/ai/agent-usage-store", () => ({ recordAgentUsage: state.recordUsage }));
 vi.mock("../src/main/ai/provider-adapter", () => ({ chatCompletion: state.chatCompletion }));
 vi.mock("../src/main/services/evidence-service", () => ({ getProjectEvidenceCounts: vi.fn() }));
 vi.mock("../src/main/services/scan-service", () => ({ latestScanRun: vi.fn() }));
@@ -40,7 +44,9 @@ beforeEach(() => {
   state.projects.mockReset().mockReturnValue([project]);
   state.getRoleStatus.mockReset().mockReturnValue({ ready: true, reason: null });
   state.getProviderForRole.mockReset().mockReturnValue({ id: "provider", displayName: "test", baseUrl: "https://api.example.com/v1", defaultModel: "gpt-test", timeoutMs: 5000, maxRetries: 0 });
-  state.chatCompletion.mockReset().mockResolvedValue({ ok: true, content: "建议优先完成待审核候选。", httpStatus: 200 });
+  state.getProviderById.mockReset().mockReturnValue({ input_price_per_million: 1, output_price_per_million: 2 });
+  state.recordUsage.mockReset();
+  state.chatCompletion.mockReset().mockResolvedValue({ ok: true, content: "建议优先完成待审核候选。", httpStatus: 200, usage: { promptTokens: 100, completionTokens: 50 } });
 });
 
 describe("cross-project production portfolio agent", () => {
@@ -53,6 +59,21 @@ describe("cross-project production portfolio agent", () => {
     expect(serialized).toContain("assetCount");
     expect(serialized).not.toContain("/private/user/video");
     expect(serialized).not.toContain("root_path");
+  });
+
+  it("records reported token usage against the selected role and Provider pricing", async () => {
+    await replyToPortfolioAgent({ message: "请制定跨项目优先级和本周生产计划" });
+    expect(state.recordUsage).toHaveBeenCalledWith(expect.objectContaining({
+      scope: "production_portfolio",
+      contextId: "portfolio",
+      role: "agent_production_primary",
+      providerId: "provider",
+      model: "gpt-test",
+      promptTokens: 100,
+      completionTokens: 50,
+      inputPricePerMillion: 1,
+      outputPricePerMillion: 2,
+    }));
   });
 
   it("returns factual portfolio counts without calling a model when no role is configured", async () => {
