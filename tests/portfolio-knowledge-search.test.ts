@@ -17,7 +17,8 @@ describe("local portfolio story knowledge search", () => {
     db.prepare(`INSERT INTO story_entities (id, project_id, entity_type, name, canonical_name, description, review_status)
       VALUES ('e1', 'p1', 'person', '林小满', '林小满', '女主角', 'human_confirmed'),
              ('e2', 'p1', 'person', '顾言', '顾言', '男主角', 'human_confirmed'),
-             ('e3', 'p2', 'person', '林小满', '林小满', '待确认的同名人物', 'needs_review')`).run();
+             ('e3', 'p2', 'person', '林小满', '林小满', '待确认的同名人物', 'needs_review'),
+             ('e4', 'p2', 'person', '林家长辈', '林家长辈', '跨项目已确认人物', 'human_confirmed')`).run();
     db.prepare(`INSERT INTO story_relations (id, project_id, subject_entity_id, object_entity_id, relation_type, description, review_status)
       VALUES ('r1', 'p1', 'e1', 'e2', '旧识', '两人曾经相识', 'human_confirmed')`).run();
     db.prepare(`INSERT INTO story_events (id, project_id, source_asset_id, episode_order, source_start_ms, source_end_ms, event_order, title, description, review_status)
@@ -34,6 +35,13 @@ describe("local portfolio story knowledge search", () => {
     expect(hits.some((hit) => hit.summary.includes("待确认"))).toBe(false);
   });
 
+  it("returns confirmed knowledge from multiple projects but omits same-name unreviewed records", () => {
+    const hits = searchPortfolioKnowledge("林");
+    expect(new Set(hits.map((hit) => hit.projectId))).toEqual(new Set(["p1", "p2"]));
+    expect(hits.some((hit) => hit.title === "林小满" && hit.projectId === "p2")).toBe(false);
+    expect(hits.some((hit) => hit.title === "林家长辈" && hit.projectId === "p2")).toBe(true);
+  });
+
   it("uses literal substring matching rather than treating user input as SQL wildcards", () => {
     expect(searchPortfolioKnowledge("%")).toEqual([]);
     expect(searchPortfolioKnowledge("_")).toEqual([]);
@@ -43,6 +51,6 @@ describe("local portfolio story knowledge search", () => {
     expect(() => searchPortfolioKnowledge("")).toThrow(/检索词无效/);
     expect(() => searchPortfolioKnowledge("x".repeat(81))).toThrow(/检索词无效/);
     expect(() => searchPortfolioKnowledge("林\n小满")).toThrow(/检索词无效/);
-    expect(searchPortfolioKnowledge("林小满", 1000).length).toBeLessThanOrEqual(50);
+    expect(searchPortfolioKnowledge("林小满", 1)).toHaveLength(1);
   });
 });
