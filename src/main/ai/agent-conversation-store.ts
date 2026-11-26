@@ -70,7 +70,8 @@ export function appendAgentConversationTurn(
   }
 }
 
-export function clearAgentConversation(scope: AgentConversationScope, contextId: string): void {
+export function clearAgentConversation(scope: AgentConversationScope, contextId: string): boolean {
   const id = getConversationId(scope, contextId);
-  if (id) getDatabase().prepare("DELETE FROM agent_conversations WHERE id=?").run(id);
+  if (!id) return false;
+  return getDatabase().prepare("DELETE FROM agent_conversations WHERE id=?").run(id).changes > 0;
 }
