@@ -74,6 +74,7 @@ declare global {
         getRole: (input: { role: string }) => Promise<unknown>;
       };
       ai: {
+        portfolioKnowledgeSearch: (input: { query: string; limit?: number }) => Promise<unknown>;
         portfolioChat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => Promise<unknown>;
         analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number; includeVisualEvidence?: boolean }) => Promise<unknown>;
         requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number; includeVisualEvidence?: boolean }) => Promise<unknown>;
