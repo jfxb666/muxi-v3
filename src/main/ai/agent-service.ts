@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chatCompletion, type ChatMessage } from "./provider-adapter";
-import { getProviderForRole, getRoleStatus } from "../services/provider-service";
+import { getProviderById, getProviderForRole, getRoleStatus } from "../services/provider-service";
+import { recordAgentUsage } from "./agent-usage-store";
 import { listProjectOverviews } from "../services/project-service";
 import { getProjectEvidenceCounts } from "../services/evidence-service";
 import { latestScanRun } from "../services/scan-service";
@@ -31,6 +32,23 @@ export interface AgentChatOutput {
   suggestedAction: AgentAction;
   actionReason: string;
   providerReady: boolean;
+}
+
+function recordAgentModelUsage(
+  scope: "production_portfolio" | "production_project",
+  contextId: string,
+  role: string,
+  provider: { id: string; defaultModel: string },
+  usage?: { promptTokens?: number; completionTokens?: number },
+): void {
+  if (!usage || (usage.promptTokens === undefined && usage.completionTokens === undefined)) return;
+  const providerRow = getProviderById(provider.id);
+  recordAgentUsage({
+    scope, contextId, role, providerId: provider.id, model: provider.defaultModel,
+    promptTokens: usage.promptTokens, completionTokens: usage.completionTokens,
+    inputPricePerMillion: providerRow?.input_price_per_million,
+    outputPricePerMillion: providerRow?.output_price_per_million,
+  });
 }
 
 const responseSchema = z.object({
@@ -188,6 +206,7 @@ export async function replyToPortfolioAgent(input: {
   ];
   const result = await chatCompletion(provider, messages, { temperature: 0.2, maxTokens: 1600 });
   if (!result.ok) throw new Error(result.errorSummary || "生产助手暂时无法完成跨项目分析");
+  recordAgentModelUsage("production_portfolio", "portfolio", activeRole, provider, result.usage);
   return { reply: result.content.trim().slice(0, 5000) || "模型没有返回有效内容，请重试。", providerReady: true, projectCount: projects.length };
 }
 
@@ -292,6 +311,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
       maxTokens: 1100,
       tools: AGENT_TOOL_DEFINITIONS,
     });
+    if (result.ok) recordAgentModelUsage("production_project", input.projectId, activeRole, provider, result.usage);
     if (!result.ok) {
       // Some OpenAI-compatible endpoints do not implement function calling.
       // Fall back to plain JSON chat only for request-shape errors; never execute a tool.
@@ -302,6 +322,7 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
           jsonMode: true,
         });
         if (fallback.ok && !(fallback.toolCalls?.length)) {
+          recordAgentModelUsage("production_project", input.projectId, activeRole, provider, fallback.usage);
           finalContent = fallback.content;
           break;
         }
