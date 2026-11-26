@@ -54,7 +54,10 @@ export function AgentWorkbenchPage() {
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const [activeWorkflowRunId, setActiveWorkflowRunId] = useState<string | null>(null);
   const [productionHistory, setProductionHistory] = useState<AgentRun[]>([]);
-  const [agentUsage, setAgentUsage] = useState<AgentUsageSummary | null>(null);\n  const [knowledgeQuery, setKnowledgeQuery] = useState("");\n  const [knowledgeHits, setKnowledgeHits] = useState<PortfolioKnowledgeHit[]>([]);\n  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
+  const [agentUsage, setAgentUsage] = useState<AgentUsageSummary | null>(null);
+  const [knowledgeQuery, setKnowledgeQuery] = useState("");
+  const [knowledgeHits, setKnowledgeHits] = useState<PortfolioKnowledgeHit[]>([]);
+  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [developerWorkspace, setDeveloperWorkspace] = useState<DeveloperWorkspace | null>(null);
   const [developerFiles, setDeveloperFiles] = useState<string[]>([]);
   const [developerInput, setDeveloperInput] = useState("");
