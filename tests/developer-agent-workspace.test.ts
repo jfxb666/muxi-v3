@@ -6,7 +6,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { runMigrations } from "../src/main/database/migrations";
 
-const state = vi.hoisted(() => ({ db: null as DatabaseSync | null, chatCompletion: vi.fn(), getRoleStatus: vi.fn(), getProviderForRole: vi.fn(), execFile: vi.fn(), spawn: vi.fn() }));
+const state = vi.hoisted(() => ({ db: null as DatabaseSync | null, chatCompletion: vi.fn(), getRoleStatus: vi.fn(), getProviderForRole: vi.fn(), getProviderById: vi.fn(), recordUsage: vi.fn(), execFile: vi.fn(), spawn: vi.fn() }));
 vi.mock("../src/main/database/connection", () => ({
   getDatabase: () => {
     if (!state.db) throw new Error("test database not initialized");
@@ -14,9 +14,11 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 vi.mock("../src/main/ai/provider-adapter", () => ({ chatCompletion: state.chatCompletion }));
+vi.mock("../src/main/ai/agent-usage-store", () => ({ recordAgentUsage: state.recordUsage }));
 vi.mock("node:child_process", () => ({ execFile: state.execFile, spawn: state.spawn }));
 vi.mock("../src/main/services/provider-service", () => ({
   getProviderForRole: state.getProviderForRole,
+  getProviderById: state.getProviderById,
   getRoleStatus: state.getRoleStatus,
 }));
 
@@ -45,6 +47,8 @@ beforeEach(async () => {
   checkChild = null;
   state.getRoleStatus.mockReset().mockReturnValue({ ready: true, reason: null });
   state.getProviderForRole.mockReset().mockReturnValue({ id: "provider", displayName: "test", baseUrl: "https://api.example.com/v1", defaultModel: "code", timeoutMs: 5000, maxRetries: 0 });
+  state.getProviderById.mockReset().mockReturnValue({ input_price_per_million: 1, output_price_per_million: 2 });
+  state.recordUsage.mockReset();
   state.db = new DatabaseSync(":memory:");
   runMigrations(state.db);
   root = await fs.mkdtemp(path.join(os.tmpdir(), "muxi-agent-workspace-"));
@@ -158,6 +162,22 @@ describe("developer agent workspace boundary", () => {
     expect(state.getProviderForRole).toHaveBeenLastCalledWith("agent_developer_primary");
     await replyToDeveloperAgent({ message: "请修复这个模块并补充测试" });
     expect(state.getProviderForRole).toHaveBeenLastCalledWith("agent_developer_code");
+  });
+
+  it("records reported token usage for the developer role and selected workspace", async () => {
+    state.chatCompletion.mockResolvedValue({ ok: true, content: "架构已梳理。", httpStatus: 200, toolCalls: [], usage: { promptTokens: 250, completionTokens: 80 } });
+    await replyToDeveloperAgent({ message: "请解释这个项目的架构" });
+    expect(state.recordUsage).toHaveBeenCalledWith(expect.objectContaining({
+      scope: "developer",
+      contextId: await fs.realpath(root),
+      role: "agent_developer_primary",
+      providerId: "provider",
+      model: "code",
+      promptTokens: 250,
+      completionTokens: 80,
+      inputPricePerMillion: 1,
+      outputPricePerMillion: 2,
+    }));
   });
 
   it("routes short workspace summaries to the dedicated developer fast model", async () => {
