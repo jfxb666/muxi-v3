@@ -427,8 +427,7 @@ function registerIpcHandlersGuarded(): void {
         if (!workspace.configured || !workspace.path) return ok({ cleared: false });
         contextId = workspace.path;
       }
-      agentConversationStore.clearAgentConversation(input.scope, contextId);
-      return ok({ cleared: true });
+      return ok({ cleared: agentConversationStore.clearAgentConversation(input.scope, contextId) });
     } catch (err) { return fail(err); }
   });
 
