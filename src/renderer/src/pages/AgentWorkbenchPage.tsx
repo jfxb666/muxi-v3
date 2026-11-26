@@ -224,7 +224,7 @@ export function AgentWorkbenchPage() {
     setDeveloperBusy(true);
     setNotice("");
     try {
-      const result = await window.muxi.developerAgent.chat({ message, history: next.slice(-8) }) as Result<{ reply: string; pendingPatch: { id: string } | null }>;
+      const result = await window.muxi.developerAgent.chat({ message, history: developerChat.slice(-8) }) as Result<{ reply: string; pendingPatch: { id: string } | null }>;
       if (!result.ok) throw new Error(result.error);
       setDeveloperChat((current) => [...current, { role: "assistant", content: result.data.reply }]);
       void refreshAgentUsage();
@@ -314,7 +314,7 @@ export function AgentWorkbenchPage() {
     setNotice("");
     try {
       if (selectedProjectId === "__all__") {
-        const result = await window.muxi.ai.portfolioChat({ message, history: nextLines.slice(-8) }) as Result<{ reply: string; providerReady: boolean; projectCount: number }>;
+        const result = await window.muxi.ai.portfolioChat({ message, history: chatLines.slice(-8) }) as Result<{ reply: string; providerReady: boolean; projectCount: number }>;
         if (!result.ok) throw new Error(result.error);
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
         void refreshAgentUsage();
@@ -322,7 +322,7 @@ export function AgentWorkbenchPage() {
         setActiveRun(null);
         setNotice("跨项目会话为只读规划，不会启动生产任务；执行时请切换到具体项目。");
       } else {
-        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: nextLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; workflowRun?: { id: string; status: string } | null; runStartError?: string }>;
+        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: chatLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; workflowRun?: { id: string; status: string } | null; runStartError?: string }>;
         if (!result.ok) throw new Error(result.error);
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
         void refreshAgentUsage();
