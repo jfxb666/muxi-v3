@@ -52,12 +52,12 @@ test.describe("packaged Windows build", () => {
   test("opens the independent Agent Workbench and its production/developer roles", async () => {
     const { page } = await launch();
     await page.getByRole("link", { name: "Agent 工作台" }).click();
-    await expect(page.getByRole("heading", { name: "MUXI 智能生产助手" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "MUXI 智能生产助手", exact: true })).toBeVisible();
     await expect(page.getByText("跨项目剧情知识 · 本机检索")).toBeVisible();
 
     await page.getByRole("tab", { name: "开发工程师" }).click();
-    await expect(page.getByRole("heading", { name: "开发工程师" })).toBeVisible();
-    await expect(page.getByText("本地开发工程师")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "开发工程师", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "本地开发工程师", exact: true })).toBeVisible();
 
     await page.getByRole("tab", { name: "生产助手" }).click();
     await expect(page.getByRole("heading", { name: "MUXI 智能生产助手" })).toBeVisible();
