@@ -36,6 +36,7 @@ import * as agentRuntime from "../ai/agent-runtime";
 import * as developerAgent from "../ai/developer-agent";
 import * as agentConversationStore from "../ai/agent-conversation-store";
 import * as agentUsageStore from "../ai/agent-usage-store";
+import * as portfolioKnowledgeSearch from "../services/portfolio-knowledge-search";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -719,6 +720,16 @@ function registerIpcHandlersGuarded(): void {
         inputPricePerMillion: providerRow?.input_price_per_million ?? null,
         outputPricePerMillion: providerRow?.output_price_per_million ?? null,
       }));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:ai:portfolioKnowledgeSearch", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        query: z.string().trim().min(1).max(80),
+        limit: z.number().int().min(1).max(50).optional(),
+      }), raw);
+      return ok(portfolioKnowledgeSearch.searchPortfolioKnowledge(input.query, input.limit));
     } catch (err) { return fail(err); }
   });
 
