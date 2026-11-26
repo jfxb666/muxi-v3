@@ -39,3 +39,11 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Package Windows app for runtime smoke test
+        if: matrix.os == 'windows-latest'
+        run: npx electron-builder --win dir --publish never --config electron-builder.ci.config.cjs
+      - name: Packaged Electron IPC and Agent Workbench smoke
+        if: matrix.os == 'windows-latest'
+        env:
+          MUXI_PACKAGED_DIR: out-ci
+        run: npx playwright test e2e/packaged-ipc.spec.ts
