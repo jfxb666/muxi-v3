@@ -852,6 +852,29 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         ON agent_conversations(scope, updated_at DESC);
     `,
   },
+
+  {
+    version: 24,
+    name: "agent-model-usage",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_usage_events (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('production_portfolio', 'production_project', 'developer')),
+        context_hash TEXT NOT NULL,
+        role TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        model TEXT NOT NULL,
+        prompt_tokens INTEGER CHECK (prompt_tokens IS NULL OR prompt_tokens >= 0),
+        completion_tokens INTEGER CHECK (completion_tokens IS NULL OR completion_tokens >= 0),
+        input_price_per_million REAL CHECK (input_price_per_million IS NULL OR input_price_per_million >= 0),
+        output_price_per_million REAL CHECK (output_price_per_million IS NULL OR output_price_per_million >= 0),
+        estimated_cost_usd REAL CHECK (estimated_cost_usd IS NULL OR estimated_cost_usd >= 0),
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_usage_created ON agent_usage_events(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_agent_usage_scope_role ON agent_usage_events(scope, role, created_at DESC);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
