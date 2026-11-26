@@ -4,7 +4,8 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { getDatabase } from "../database/connection";
 import { chatCompletion, type ChatMessage } from "./provider-adapter";
-import { getProviderForRole, getRoleStatus } from "../services/provider-service";
+import { getProviderById, getProviderForRole, getRoleStatus } from "../services/provider-service";
+import { recordAgentUsage } from "./agent-usage-store";
 
 const MAX_FILE_BYTES = 128 * 1024;
 const MAX_PATCH_FILES = 12;
@@ -325,6 +326,16 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
   for (let round = 0; round < 4; round += 1) {
     const result = await chatCompletion(provider, messages, { temperature: 0.1, maxTokens: 3000, tools: DEVELOPER_TOOLS });
     if (!result.ok) throw new Error(result.errorSummary || "开发工程师模型请求失败");
+    if (result.usage && (result.usage.promptTokens !== undefined || result.usage.completionTokens !== undefined)) {
+      const providerRow = getProviderById(provider.id);
+      recordAgentUsage({
+        scope: "developer", contextId: workspaceRoot!, role: activeRole,
+        providerId: provider.id, model: provider.defaultModel,
+        promptTokens: result.usage.promptTokens, completionTokens: result.usage.completionTokens,
+        inputPricePerMillion: providerRow?.input_price_per_million,
+        outputPricePerMillion: providerRow?.output_price_per_million,
+      });
+    }
     const calls = result.toolCalls || [];
     if (calls.length === 0) return { reply: result.content.trim() || "模型没有返回文本，请重试。", pendingPatch };
     if (calls.length > 3 || calls.some((call) => !call.id || call.id.length > 128 || seen.has(call.id)) || new Set(calls.map((call) => call.id)).size !== calls.length) {
