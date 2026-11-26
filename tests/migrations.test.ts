@@ -21,7 +21,7 @@ describe("migrations", () => {
     expect(names).toContain("qa_reports");
     expect(names).toContain("schema_migrations");
     expect(names).toEqual(expect.arrayContaining(["workflow_runs", "workflow_stages", "workflow_artifacts", "workflow_events", "agent_runs", "agent_run_events", "story_entities", "story_relations", "story_events", "story_event_links", "story_threads", "story_evidence_links", "candidate_story_links", "presentation_templates", "outro_library", "batch_template_selections", "batch_outro_selections", "variant_template_assignments", "variant_outro_assignments"]));
-    expect(names).toEqual(expect.arrayContaining(["agent_developer_audit", "agent_developer_workspace", "agent_conversations", "agent_conversation_messages"]));
+    expect(names).toEqual(expect.arrayContaining(["agent_developer_audit", "agent_developer_workspace", "agent_conversations", "agent_conversation_messages", "agent_usage_events"]));
     const analysisColumns = db.prepare("PRAGMA table_info(analysis_runs)").all() as { name: string }[];
     expect(analysisColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       "workflow_run_id", "workflow_source_fingerprint", "workflow_config_hash",
@@ -49,7 +49,7 @@ describe("migrations", () => {
     runMigrations(db);
     expect(() => runMigrations(db)).not.toThrow();
     const count = db.prepare("SELECT count(*) as c FROM schema_migrations").get() as { c: number };
-    expect(count.c).toBe(23);
+    expect(count.c).toBe(24);
   });
 
   it("adds scan, provider model and export records schema", () => {
@@ -116,7 +116,7 @@ describe("migrations", () => {
     runMigrations(db);
     const versions = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
     const columns = db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[];
     expect(columns.some((c) => c.name === "qa_report_id")).toBe(true);
     expect(columns.some((c) => c.name === "invalidated_at")).toBe(true);
@@ -168,7 +168,7 @@ describe("migrations", () => {
     expect(columnsAfter.some((c) => c.name === "qa_report_id")).toBe(true);
     const versionsAfter = (db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[])
       .map((v) => v.version);
-    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(versionsAfter).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
   });
 });
 
