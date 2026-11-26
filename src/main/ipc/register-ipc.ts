@@ -408,6 +408,30 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:agentConversation:clear", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        scope: z.enum(["production_portfolio", "production_project", "developer"]),
+        projectId: z.string().uuid().optional(),
+      }), raw);
+      let contextId: string;
+      if (input.scope === "production_portfolio") {
+        if (input.projectId) throw new Error("跨项目会话不接受 projectId");
+        contextId = "portfolio";
+      } else if (input.scope === "production_project") {
+        if (!input.projectId || !projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+        contextId = input.projectId;
+      } else {
+        await developerAgent.restoreDeveloperWorkspace();
+        const workspace = developerAgent.getDeveloperWorkspace();
+        if (!workspace.configured || !workspace.path) return ok({ cleared: false });
+        contextId = workspace.path;
+      }
+      agentConversationStore.clearAgentConversation(input.scope, contextId);
+      return ok({ cleared: true });
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:developerAgent:chat", async (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
