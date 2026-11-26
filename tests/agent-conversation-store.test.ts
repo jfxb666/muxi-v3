@@ -46,7 +46,8 @@ describe("Agent conversation persistence", () => {
   it("clears only the requested role and context", () => {
     appendAgentConversationTurn("production_project", "project-a", "hello", "world");
     appendAgentConversationTurn("production_project", "project-b", "hello", "world");
-    clearAgentConversation("production_project", "project-a");
+    expect(clearAgentConversation("production_project", "project-a")).toBe(true);
+    expect(clearAgentConversation("production_project", "project-a")).toBe(false);
     expect(getAgentConversation("production_project", "project-a")).toEqual([]);
     expect(getAgentConversation("production_project", "project-b")).toHaveLength(2);
   });
