@@ -35,6 +35,7 @@ import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workf
 import * as agentRuntime from "../ai/agent-runtime";
 import * as developerAgent from "../ai/developer-agent";
 import * as agentConversationStore from "../ai/agent-conversation-store";
+import * as agentUsageStore from "../ai/agent-usage-store";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -382,6 +383,13 @@ function registerIpcHandlersGuarded(): void {
       await developerAgent.restoreDeveloperWorkspace();
       const workspace = developerAgent.getDeveloperWorkspace();
       return ok({ ...workspace, files: workspace.configured ? await developerAgent.listDeveloperWorkspaceFiles() : [] });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentUsage:summary", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ days: z.number().int().min(1).max(365).optional() }), raw);
+      return ok(agentUsageStore.getAgentUsageSummary(input.days ?? 30));
     } catch (err) { return fail(err); }
   });
 
