@@ -34,6 +34,7 @@ import { listWorkflowRenderJobs } from "../services/workflow-render-link";
 import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
 import * as agentRuntime from "../ai/agent-runtime";
 import * as developerAgent from "../ai/developer-agent";
+import * as agentConversationStore from "../ai/agent-conversation-store";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -384,13 +385,41 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  ipcMain.handle("muxi:agentConversation:get", async (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        scope: z.enum(["production_portfolio", "production_project", "developer"]),
+        projectId: z.string().uuid().optional(),
+      }), raw);
+      let contextId: string;
+      if (input.scope === "production_portfolio") {
+        if (input.projectId) throw new Error("跨项目会话不接受 projectId");
+        contextId = "portfolio";
+      } else if (input.scope === "production_project") {
+        if (!input.projectId || !projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+        contextId = input.projectId;
+      } else {
+        await developerAgent.restoreDeveloperWorkspace();
+        const workspace = developerAgent.getDeveloperWorkspace();
+        if (!workspace.configured || !workspace.path) return ok([]);
+        contextId = workspace.path;
+      }
+      return ok(agentConversationStore.getAgentConversation(input.scope, contextId));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:developerAgent:chat", async (_event, raw: unknown) => {
     try {
       const input = validate(z.object({
         message: z.string().trim().min(1).max(4000),
         history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(2000) })).max(8).optional(),
       }), raw);
-      return ok(await developerAgent.replyToDeveloperAgent(input));
+      const result = await developerAgent.replyToDeveloperAgent(input);
+      const workspace = developerAgent.getDeveloperWorkspace();
+      if (workspace.configured && workspace.path) {
+        agentConversationStore.appendAgentConversationTurn("developer", workspace.path, input.message, result.reply);
+      }
+      return ok(result);
     } catch (err) { return fail(err); }
   });
 
@@ -668,7 +697,9 @@ function registerIpcHandlersGuarded(): void {
         message: z.string().trim().min(1).max(3000),
         history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(1600) })).max(8).optional(),
       }), raw);
-      return ok(await replyToPortfolioAgent(input));
+      const result = await replyToPortfolioAgent(input);
+      agentConversationStore.appendAgentConversationTurn("production_portfolio", "portfolio", input.message, result.reply);
+      return ok(result);
     } catch (err) { return fail(err); }
   });
 
@@ -712,6 +743,7 @@ function registerIpcHandlersGuarded(): void {
             ? "短剧批量剪辑工作流已创建并提交调度。你可以进入工作流页面查看每个阶段的状态、审批和产物。"
             : `我没有启动任务：${runStartError || "当前项目条件不满足执行要求"}。请检查项目授权、素材目录和已有任务状态后重试。`;
       }
+      agentConversationStore.appendAgentConversationTurn("production_project", input.projectId, input.message, reply.reply);
       return ok({ ...reply, run, workflowRun, runStartError });
     } catch (err) { return fail(err); }
   });
