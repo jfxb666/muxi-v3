@@ -10,6 +10,7 @@ type Binding = { providerId: string; model: string };
 type ProjectOption = { id: string; name: string };
 type AgentRun = { id: string; projectId?: string; tool?: string; createdAt?: string; status: string; progress: number; currentStep: string; events: Array<{ id: string; type: string; message: string; at: string }>; error?: string };
 type ChatLine = { role: "user" | "assistant"; content: string };
+type ConversationScope = "production_portfolio" | "production_project" | "developer";
 type DeveloperWorkspace = { path: string | null; configured: boolean; pendingPatchCount: number; files?: string[] };
 type DeveloperPatch = { id: string; createdAt: string; files: Array<{ path: string; reason: string; content: string; previousContent: string | null }> };
 type DeveloperCheck = { command: "typecheck" | "test" | "build"; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number };
@@ -91,6 +92,34 @@ export function AgentWorkbenchPage() {
   }
 
   useEffect(() => { void load(); }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const scope: ConversationScope | null = mode === "development"
+      ? developerWorkspace?.configured ? "developer" : null
+      : selectedProjectId === "__all__" ? "production_portfolio"
+        : selectedProjectId ? "production_project" : null;
+    if (!scope) {
+      if (mode === "development") setDeveloperChat([]);
+      else setChatLines([]);
+      return;
+    }
+    const input = scope === "production_project"
+      ? { scope, projectId: selectedProjectId }
+      : { scope };
+    void (async () => {
+      const result = await window.muxi.agentConversation.get(input) as Result<Array<ChatLine & { createdAt: string }>>;
+      if (cancelled) return;
+      if (result.ok) {
+        const lines = result.data.map(({ role, content }) => ({ role, content }));
+        if (scope === "developer") setDeveloperChat(lines);
+        else setChatLines(lines);
+      } else {
+        setNotice(result.error);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [mode, selectedProjectId, developerWorkspace?.path, developerWorkspace?.configured]);
   useEffect(() => {
     if (mode === "development") void refreshDeveloperWorkspace();
     else void refreshProductionHistory();
@@ -111,6 +140,23 @@ export function AgentWorkbenchPage() {
       setDeveloperFiles(workspaceResult.data.files || []);
     }
     if (auditResult.ok) setDeveloperAudit(auditResult.data);
+  }
+
+  async function clearCurrentConversation() {
+    const scope: ConversationScope | null = mode === "development"
+      ? developerWorkspace?.configured ? "developer" : null
+      : selectedProjectId === "__all__" ? "production_portfolio"
+        : selectedProjectId ? "production_project" : null;
+    if (!scope) return;
+    if (!window.confirm("清空当前角色与当前项目/工作区的本机对话记录？此操作不可撤销。")) return;
+    const input = scope === "production_project"
+      ? { scope, projectId: selectedProjectId }
+      : { scope };
+    const result = await window.muxi.agentConversation.clear(input) as Result<{ cleared: boolean }>;
+    if (!result.ok) { setNotice(result.error); return; }
+    if (scope === "developer") setDeveloperChat([]);
+    else setChatLines([]);
+    setNotice(result.data.cleared ? "当前对话记录已从本机数据库清空" : "当前没有可清空的对话记录");
   }
 
   async function chooseDeveloperWorkspace() {
@@ -353,12 +399,12 @@ export function AgentWorkbenchPage() {
                 {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             </label>
-            <div className="space-y-2 max-h-72 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
+            <div className="flex justify-end"><button type="button" className="text-xs underline" onClick={() => void clearCurrentConversation()} disabled={chatBusy}>清空本机对话</button></div>\n            <div className="space-y-2 max-h-72 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
               {chatLines.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>可以询问项目进度，或明确要求扫描素材、准备本地证据。涉及云端分析的请求仍需在 AI 识别页面预览并授权。</p> : chatLines.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[90%] rounded-lg px-3 py-2 text-sm text-left" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
             </div>
             <textarea className="mui-input w-full min-h-24" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="告诉生产助手你要完成什么…" disabled={!selectedProjectId || chatBusy} />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 不执行写入操作" : "单项目上下文 · 操作受主进程授权约束"}</span>
+              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 对话保存在本机 · 不执行写入操作" : "单项目上下文 · 对话保存在本机 · 操作受主进程授权约束"}</span>
               <button type="button" className="mui-btn mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
             </div>
             {activeWorkflowRunId && <Link className="text-sm underline inline-flex items-center gap-1" to={`/project/${selectedProjectId}/workflow`}>查看刚启动的短剧批量剪辑工作流 <Bot size={14} /></Link>}
@@ -371,7 +417,7 @@ export function AgentWorkbenchPage() {
             {projects.length === 0 && <Link className="underline text-sm" to="/projects">创建或导入项目</Link>}
           </div> : <div className="mui-card p-5 space-y-4">
             <div className="flex items-center justify-between flex-wrap gap-3">
-              <div><h3 className="font-semibold flex items-center gap-2"><Bot size={17} />本地开发工程师</h3><p className="text-xs mt-1" style={{ color: "var(--color-text-dim)" }}>所选工作区的源码片段会发送到当前绑定的开发模型服务商；密钥文件和隐藏配置会被排除。补丁应用与验证命令还需通过系统确认。</p></div>
+              <div><h3 className="font-semibold flex items-center gap-2"><Bot size={17} />本地开发工程师</h3><p className="text-xs mt-1" style={{ color: "var(--color-text-dim)" }}>所选工作区的源码片段会发送到当前绑定的开发模型服务商；密钥文件和隐藏配置会被排除。对话内容保存在本机数据库，可随时清空；补丁应用与验证命令还需通过系统确认。</p></div>
               <button type="button" className="mui-btn mui-btn-primary" disabled={developerBusy} onClick={() => void chooseDeveloperWorkspace()}><Code2 size={15} />{developerWorkspace?.configured ? "更换工作区" : "选择代码工作区"}</button>
             </div>
             {developerWorkspace?.configured ? <>
@@ -380,7 +426,7 @@ export function AgentWorkbenchPage() {
                 <div className="text-sm break-all">{developerWorkspace.path}</div>
                 <details className="text-xs"><summary className="cursor-pointer">查看可访问文件列表</summary><div className="mt-2 max-h-36 overflow-y-auto space-y-1 font-mono">{developerFiles.map((file) => <div key={file}>{file}</div>)}</div></details>
               </div>
-              <div className="space-y-2 max-h-64 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
+              <div className="flex justify-end"><button type="button" className="text-xs underline" onClick={() => void clearCurrentConversation()} disabled={developerBusy}>清空本机对话</button></div>\n              <div className="space-y-2 max-h-64 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
                 {developerChat.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>例如：先梳理项目架构和测试方式；定位某个 Bug 并提出最小修复；为模块补充单元测试。Agent 会先读取相关源码，补丁只暂存不直接写入。</p> : developerChat.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[95%] rounded-lg px-3 py-2 text-sm text-left whitespace-pre-wrap" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
                 {developerBusy && <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>Agent 正在分析工作区…</div>}
               </div>
