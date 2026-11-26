@@ -84,6 +84,9 @@ const api = {
     setRole: (input: { role: string; providerId: string; model: string }) => invoke("muxi:providers:setRole", input),
     getRole: (input: { role: string }) => invoke("muxi:providers:getRole", input),
   },
+  agentActivity: {
+    list: (input: { limit?: number }) => invoke("muxi:agentActivity:list", input),
+  },
   agentUsage: {
     summary: (input: { days?: number }) => invoke("muxi:agentUsage:summary", input),
   },
