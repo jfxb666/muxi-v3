@@ -11,6 +11,11 @@ type ProjectOption = { id: string; name: string };
 type AgentRun = { id: string; projectId?: string; tool?: string; createdAt?: string; status: string; progress: number; currentStep: string; events: Array<{ id: string; type: string; message: string; at: string }>; error?: string };
 type ChatLine = { role: "user" | "assistant"; content: string };
 type ConversationScope = "production_portfolio" | "production_project" | "developer";
+type PortfolioKnowledgeHit = {
+  kind: "entity" | "event" | "relation" | "thread";
+  projectId: string; projectName: string; title: string; summary: string;
+  episodeOrder: number | null; sourceStartMs: number | null; sourceEndMs: number | null; updatedAt: string;
+};
 type AgentUsageSummary = {
   days: number; calls: number; promptTokens: number; completionTokens: number;
   estimatedCostUsd: number | null; unpricedCalls: number;
@@ -49,7 +54,7 @@ export function AgentWorkbenchPage() {
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const [activeWorkflowRunId, setActiveWorkflowRunId] = useState<string | null>(null);
   const [productionHistory, setProductionHistory] = useState<AgentRun[]>([]);
-  const [agentUsage, setAgentUsage] = useState<AgentUsageSummary | null>(null);
+  const [agentUsage, setAgentUsage] = useState<AgentUsageSummary | null>(null);\n  const [knowledgeQuery, setKnowledgeQuery] = useState("");\n  const [knowledgeHits, setKnowledgeHits] = useState<PortfolioKnowledgeHit[]>([]);\n  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [developerWorkspace, setDeveloperWorkspace] = useState<DeveloperWorkspace | null>(null);
   const [developerFiles, setDeveloperFiles] = useState<string[]>([]);
   const [developerInput, setDeveloperInput] = useState("");
@@ -130,6 +135,22 @@ export function AgentWorkbenchPage() {
     if (mode === "development") void refreshDeveloperWorkspace();
     else void refreshProductionHistory();
   }, [mode]);
+
+  async function searchPortfolioKnowledge() {
+    const query = knowledgeQuery.trim();
+    if (!query || knowledgeBusy) return;
+    setKnowledgeBusy(true);
+    setNotice("");
+    try {
+      const result = await window.muxi.ai.portfolioKnowledgeSearch({ query, limit: 40 }) as Result<PortfolioKnowledgeHit[]>;
+      if (!result.ok) throw new Error(result.error);
+      setKnowledgeHits(result.data);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "跨项目剧情知识检索失败");
+    } finally {
+      setKnowledgeBusy(false);
+    }
+  }
 
   async function refreshAgentUsage() {
     const result = await window.muxi.agentUsage.summary({ days: 30 }) as Result<AgentUsageSummary>;
@@ -417,6 +438,21 @@ export function AgentWorkbenchPage() {
             <div className="space-y-2 max-h-72 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
               {chatLines.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>可以询问项目进度，或明确要求扫描素材、准备本地证据。涉及云端分析的请求仍需在 AI 识别页面预览并授权。</p> : chatLines.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[90%] rounded-lg px-3 py-2 text-sm text-left" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
             </div>
+            {selectedProjectId === "__all__" && <div className="rounded-lg p-3 space-y-2" style={{ background: "var(--glass-bg-soft)" }}>
+              <div className="font-medium text-sm">跨项目剧情知识 · 本机检索</div>
+              <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>仅检索各项目中已由人工确认的人物、关系、事件和剧情线；查询在本机 SQLite 执行，不调用模型、不上传剧情内容。</p>
+              <div className="flex gap-2">
+                <input className="mui-input min-w-0 flex-1" value={knowledgeQuery} onChange={(event) => setKnowledgeQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void searchPortfolioKnowledge(); }} placeholder="搜索人物、关系、剧情事件…" />
+                <button type="button" className="mui-btn" disabled={!knowledgeQuery.trim() || knowledgeBusy} onClick={() => void searchPortfolioKnowledge()}>{knowledgeBusy ? "搜索中…" : "本机搜索"}</button>
+              </div>
+              {knowledgeHits.length > 0 ? <div className="space-y-2 max-h-56 overflow-y-auto">
+                {knowledgeHits.map((hit, index) => <div key={hit.kind + hit.projectId + hit.title + index} className="rounded-lg p-2 text-xs" style={{ border: "1px solid var(--color-border)" }}>
+                  <div className="flex justify-between gap-2"><strong>{hit.title}</strong><span style={{ color: "var(--color-text-dim)" }}>{hit.projectName} · {({ entity: "人物/实体", event: "剧情事件", relation: "人物关系", thread: "剧情线" } as const)[hit.kind]}</span></div>
+                  {hit.summary && <p className="mt-1 whitespace-pre-wrap">{hit.summary}</p>}
+                  {hit.kind === "event" && hit.episodeOrder !== null && <p className="mt-1" style={{ color: "var(--color-text-dim)" }}>第 {hit.episodeOrder} 集 · {Math.round((hit.sourceStartMs || 0) / 1000)}–{Math.round((hit.sourceEndMs || 0) / 1000)} 秒</p>}
+                </div>)}
+              </div> : <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>输入关键词后搜索。只会返回人工确认的剧情知识，不会把模型推断内容当成事实。</p>}
+            </div>}
             <textarea className="mui-input w-full min-h-24" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="告诉生产助手你要完成什么…" disabled={!selectedProjectId || chatBusy} />
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 对话以普通文本保存在本机 SQLite（不加密） · 不执行写入操作" : "单项目上下文 · 对话以普通文本保存在本机 SQLite（不加密） · 操作受主进程授权约束"}</span>
