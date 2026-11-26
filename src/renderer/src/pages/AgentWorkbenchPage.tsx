@@ -330,7 +330,6 @@ export function AgentWorkbenchPage() {
         if (result.data.run) setActiveRun(result.data.run);
         if (result.data.workflowRun) setActiveWorkflowRunId(result.data.workflowRun.id);
         if (result.data.runStartError) setNotice(result.data.runStartError);
-      void refreshAgentActivity();
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Agent 请求失败");
