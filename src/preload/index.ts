@@ -84,6 +84,9 @@ const api = {
     setRole: (input: { role: string; providerId: string; model: string }) => invoke("muxi:providers:setRole", input),
     getRole: (input: { role: string }) => invoke("muxi:providers:getRole", input),
   },
+  agentUsage: {
+    summary: (input: { days?: number }) => invoke("muxi:agentUsage:summary", input),
+  },
   agentConversation: {
     get: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => invoke("muxi:agentConversation:get", input),
     clear: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => invoke("muxi:agentConversation:clear", input),
