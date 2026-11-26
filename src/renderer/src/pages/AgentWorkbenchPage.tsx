@@ -11,6 +11,11 @@ type ProjectOption = { id: string; name: string };
 type AgentRun = { id: string; projectId?: string; tool?: string; createdAt?: string; status: string; progress: number; currentStep: string; events: Array<{ id: string; type: string; message: string; at: string }>; error?: string };
 type ChatLine = { role: "user" | "assistant"; content: string };
 type ConversationScope = "production_portfolio" | "production_project" | "developer";
+type AgentUsageSummary = {
+  days: number; calls: number; promptTokens: number; completionTokens: number;
+  estimatedCostUsd: number | null; unpricedCalls: number;
+  byRole: Array<{ scope: ConversationScope; role: string; providerId: string; model: string; calls: number; promptTokens: number; completionTokens: number; estimatedCostUsd: number | null; unpricedCalls: number }>;
+};
 type DeveloperWorkspace = { path: string | null; configured: boolean; pendingPatchCount: number; files?: string[] };
 type DeveloperPatch = { id: string; createdAt: string; files: Array<{ path: string; reason: string; content: string; previousContent: string | null }> };
 type DeveloperCheck = { command: "typecheck" | "test" | "build"; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number };
@@ -44,6 +49,7 @@ export function AgentWorkbenchPage() {
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const [activeWorkflowRunId, setActiveWorkflowRunId] = useState<string | null>(null);
   const [productionHistory, setProductionHistory] = useState<AgentRun[]>([]);
+  const [agentUsage, setAgentUsage] = useState<AgentUsageSummary | null>(null);
   const [developerWorkspace, setDeveloperWorkspace] = useState<DeveloperWorkspace | null>(null);
   const [developerFiles, setDeveloperFiles] = useState<string[]>([]);
   const [developerInput, setDeveloperInput] = useState("");
@@ -91,7 +97,7 @@ export function AgentWorkbenchPage() {
     }
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); void refreshAgentUsage(); }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,6 +130,11 @@ export function AgentWorkbenchPage() {
     if (mode === "development") void refreshDeveloperWorkspace();
     else void refreshProductionHistory();
   }, [mode]);
+
+  async function refreshAgentUsage() {
+    const result = await window.muxi.agentUsage.summary({ days: 30 }) as Result<AgentUsageSummary>;
+    if (result.ok) setAgentUsage(result.data);
+  }
 
   async function refreshProductionHistory() {
     const result = await window.muxi.ai.listAllRuns() as Result<AgentRun[]>;
@@ -190,6 +201,7 @@ export function AgentWorkbenchPage() {
       const result = await window.muxi.developerAgent.chat({ message, history: next.slice(-8) }) as Result<{ reply: string; pendingPatch: { id: string } | null }>;
       if (!result.ok) throw new Error(result.error);
       setDeveloperChat((current) => [...current, { role: "assistant", content: result.data.reply }]);
+      void refreshAgentUsage();
       if (result.data.pendingPatch?.id) {
         const patchResult = await window.muxi.developerAgent.getPatch({ patchId: result.data.pendingPatch.id }) as Result<DeveloperPatch>;
         if (patchResult.ok) setDeveloperPatch(patchResult.data);
@@ -278,12 +290,14 @@ export function AgentWorkbenchPage() {
         const result = await window.muxi.ai.portfolioChat({ message, history: nextLines.slice(-8) }) as Result<{ reply: string; providerReady: boolean; projectCount: number }>;
         if (!result.ok) throw new Error(result.error);
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
+        void refreshAgentUsage();
         setActiveRun(null);
         setNotice("跨项目会话为只读规划，不会启动生产任务；执行时请切换到具体项目。");
       } else {
         const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: nextLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; workflowRun?: { id: string; status: string } | null; runStartError?: string }>;
         if (!result.ok) throw new Error(result.error);
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
+        void refreshAgentUsage();
         if (result.data.run) setActiveRun(result.data.run);
         if (result.data.workflowRun) setActiveWorkflowRunId(result.data.workflowRun.id);
         if (result.data.runStartError) setNotice(result.data.runStartError);
@@ -483,6 +497,23 @@ export function AgentWorkbenchPage() {
             <div className="text-sm flex justify-between"><span>已登记模型</span><strong>{Object.values(models).reduce((sum, rows) => sum + rows.length, 0)}</strong></div>
             <div className="text-sm flex justify-between"><span>当前角色模型</span><strong>{configuredCount}/3</strong></div>
             <Link to="/settings" className="text-sm underline inline-flex items-center gap-1">管理服务商和密钥 <CheckCircle2 size={14} /></Link>
+          </div>
+          <div className="mui-card p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Agent 模型用量 · 近 30 天</h3><button type="button" className="text-xs underline" onClick={() => void refreshAgentUsage()}>刷新</button></div>
+            {agentUsage ? <>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <div><div className="text-xs" style={{ color: "var(--color-text-dim)" }}>模型调用</div><strong>{agentUsage.calls.toLocaleString()}</strong></div>
+                <div><div className="text-xs" style={{ color: "var(--color-text-dim)" }}>估算费用</div><strong>{agentUsage.estimatedCostUsd === null ? "未配置完整单价" : "$" + agentUsage.estimatedCostUsd.toFixed(6)}</strong></div>
+                <div><div className="text-xs" style={{ color: "var(--color-text-dim)" }}>输入 Token</div><strong>{agentUsage.promptTokens.toLocaleString()}</strong></div>
+                <div><div className="text-xs" style={{ color: "var(--color-text-dim)" }}>输出 Token</div><strong>{agentUsage.completionTokens.toLocaleString()}</strong></div>
+              </div>
+              {agentUsage.unpricedCalls > 0 && <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>{agentUsage.unpricedCalls} 次调用缺少完整 Token 用量或 Provider 单价，未计入费用估算。</p>}
+              {agentUsage.byRole.slice(0, 6).map((item) => <div key={item.scope + item.role + item.providerId + item.model} className="flex justify-between gap-2 text-xs" style={{ borderTop: "1px solid var(--color-border)", paddingTop: 6 }}>
+                <span className="min-w-0"><strong>{item.role}</strong><span className="block truncate" style={{ color: "var(--color-text-dim)" }}>{item.model} · {item.calls} 次</span></span>
+                <span className="shrink-0">{item.estimatedCostUsd === null ? "未计价" : "$" + item.estimatedCostUsd.toFixed(6)}</span>
+              </div>)}
+              <p className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>费用按 Provider 中填写的每百万 Token 单价估算，不等同于服务商账单；未返回用量的模型调用不会被推算。</p>
+            </> : <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>正在读取用量统计…</p>}
           </div>
           <div className="mui-card p-4 space-y-2">
             <h3 className="font-semibold">权限隔离原则</h3>
