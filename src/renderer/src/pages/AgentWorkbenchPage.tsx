@@ -16,6 +16,7 @@ type PortfolioKnowledgeHit = {
   projectId: string; projectName: string; title: string; summary: string;
   episodeOrder: number | null; sourceStartMs: number | null; sourceEndMs: number | null; updatedAt: string;
 };
+type AgentActivity = { id: string; type: "production_agent" | "workflow" | "developer"; projectName: string | null; contextName: string | null; label: string; status: string; detail: string; createdAt: string };
 type AgentUsageSummary = {
   days: number; calls: number; promptTokens: number; completionTokens: number;
   estimatedCostUsd: number | null; unpricedCalls: number;
@@ -53,7 +54,7 @@ export function AgentWorkbenchPage() {
   const [chatBusy, setChatBusy] = useState(false);
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const [activeWorkflowRunId, setActiveWorkflowRunId] = useState<string | null>(null);
-  const [productionHistory, setProductionHistory] = useState<AgentRun[]>([]);
+  const [agentActivity, setAgentActivity] = useState<AgentActivity[]>([]);
   const [agentUsage, setAgentUsage] = useState<AgentUsageSummary | null>(null);
   const [knowledgeQuery, setKnowledgeQuery] = useState("");
   const [knowledgeHits, setKnowledgeHits] = useState<PortfolioKnowledgeHit[]>([]);
@@ -135,8 +136,8 @@ export function AgentWorkbenchPage() {
     return () => { cancelled = true; };
   }, [mode, selectedProjectId, developerWorkspace?.path, developerWorkspace?.configured]);
   useEffect(() => {
+    void refreshAgentActivity();
     if (mode === "development") void refreshDeveloperWorkspace();
-    else void refreshProductionHistory();
   }, [mode]);
 
   async function searchPortfolioKnowledge() {
@@ -160,9 +161,9 @@ export function AgentWorkbenchPage() {
     if (result.ok) setAgentUsage(result.data);
   }
 
-  async function refreshProductionHistory() {
-    const result = await window.muxi.ai.listAllRuns() as Result<AgentRun[]>;
-    if (result.ok) setProductionHistory(result.data);
+  async function refreshAgentActivity() {
+    const result = await window.muxi.agentActivity.list({ limit: 60 }) as Result<AgentActivity[]>;
+    if (result.ok) setAgentActivity(result.data);
   }
 
   async function refreshDeveloperWorkspace() {
@@ -175,6 +176,7 @@ export function AgentWorkbenchPage() {
       setDeveloperFiles(workspaceResult.data.files || []);
     }
     if (auditResult.ok) setDeveloperAudit(auditResult.data);
+    void refreshAgentActivity();
   }
 
   async function clearCurrentConversation() {
@@ -226,6 +228,7 @@ export function AgentWorkbenchPage() {
       if (!result.ok) throw new Error(result.error);
       setDeveloperChat((current) => [...current, { role: "assistant", content: result.data.reply }]);
       void refreshAgentUsage();
+      void refreshAgentActivity();
       if (result.data.pendingPatch?.id) {
         const patchResult = await window.muxi.developerAgent.getPatch({ patchId: result.data.pendingPatch.id }) as Result<DeveloperPatch>;
         if (patchResult.ok) setDeveloperPatch(patchResult.data);
@@ -315,6 +318,7 @@ export function AgentWorkbenchPage() {
         if (!result.ok) throw new Error(result.error);
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
         void refreshAgentUsage();
+        void refreshAgentActivity();
         setActiveRun(null);
         setNotice("跨项目会话为只读规划，不会启动生产任务；执行时请切换到具体项目。");
       } else {
@@ -322,10 +326,11 @@ export function AgentWorkbenchPage() {
         if (!result.ok) throw new Error(result.error);
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
         void refreshAgentUsage();
+        void refreshAgentActivity();
         if (result.data.run) setActiveRun(result.data.run);
         if (result.data.workflowRun) setActiveWorkflowRunId(result.data.workflowRun.id);
         if (result.data.runStartError) setNotice(result.data.runStartError);
-      void refreshProductionHistory();
+      void refreshAgentActivity();
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Agent 请求失败");
@@ -522,14 +527,14 @@ export function AgentWorkbenchPage() {
         </section>
 
         <aside className="space-y-4">
-          {mode === "production" && <div className="mui-card p-4 space-y-3">
-            <div className="flex justify-between items-center"><h3 className="font-semibold">跨项目任务历史</h3><button type="button" className="mui-btn" onClick={() => void refreshProductionHistory()}>刷新</button></div>
-            {productionHistory.length === 0 ? <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>尚无 Agent 生产任务记录</p> : productionHistory.slice(0, 12).map((run) => <div key={run.id} className="py-2 space-y-1" style={{ borderBottom: "1px solid var(--color-border)" }}>
-              <div className="flex justify-between gap-2 text-xs"><strong>{projects.find((project) => project.id === run.projectId)?.name || "项目"}</strong><span>{run.status}</span></div>
-              <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>{run.currentStep}</div>
-              <div className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>{run.createdAt ? new Date(run.createdAt).toLocaleString() : ""}</div>
+          <div className="mui-card p-4 space-y-3">
+            <div className="flex justify-between items-center gap-2"><h3 className="font-semibold">统一 Agent 活动历史</h3><button type="button" className="text-xs underline" onClick={() => void refreshAgentActivity()}>刷新</button></div>
+            {agentActivity.length === 0 ? <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>尚无生产任务、工作流或开发操作记录</p> : agentActivity.slice(0, 18).map((item) => <div key={item.type + item.id} className="py-2 space-y-1" style={{ borderBottom: "1px solid var(--color-border)" }}>
+              <div className="flex justify-between gap-2 text-xs"><strong>{item.label}</strong><span>{item.status}</span></div>
+              <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>{item.projectName || item.contextName || (item.type === "developer" ? "开发工作区" : "MUXI")}{item.detail ? " · " + item.detail : ""}</div>
+              <div className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>{new Date(item.createdAt).toLocaleString()}</div>
             </div>)}
-          </div>}
+          </div>
           <div className="mui-card p-4 space-y-3">
             <h3 className="font-semibold">模型配置概览</h3>
             <div className="text-sm flex justify-between"><span>已连接 Provider</span><strong>{providers.filter((provider) => provider.enabled && provider.hasKey).length}</strong></div>
