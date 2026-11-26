@@ -457,6 +457,12 @@ export function AgentWorkbenchPage() {
                   <div className="flex justify-between gap-2"><strong>{hit.title}</strong><span style={{ color: "var(--color-text-dim)" }}>{hit.projectName} · {({ entity: "人物/实体", event: "剧情事件", relation: "人物关系", thread: "剧情线" } as const)[hit.kind]}</span></div>
                   {hit.summary && <p className="mt-1 whitespace-pre-wrap">{hit.summary}</p>}
                   {hit.kind === "event" && hit.episodeOrder !== null && <p className="mt-1" style={{ color: "var(--color-text-dim)" }}>第 {hit.episodeOrder} 集 · {Math.round((hit.sourceStartMs || 0) / 1000)}–{Math.round((hit.sourceEndMs || 0) / 1000)} 秒</p>}
+                  <button type="button" className="mt-2 text-[11px] underline" onClick={() => {
+                    const kindLabel = ({ entity: "人物/实体", event: "剧情事件", relation: "人物关系", thread: "剧情线" } as const)[hit.kind];
+                    const snippet = `[本机检索·人工确认] 项目：${hit.projectName}；类型：${kindLabel}；标题：${hit.title}；内容：${hit.summary}${hit.kind === "event" && hit.episodeOrder !== null ? `；第 ${hit.episodeOrder} 集，${Math.round((hit.sourceStartMs || 0) / 1000)}–${Math.round((hit.sourceEndMs || 0) / 1000)} 秒` : ""}`;
+                    setChatInput((current) => current ? current + "\n\n" + snippet : snippet);
+                    setNotice("已加入聊天草稿；只有点击发送后才会发送给当前生产模型。");
+                  }}>加入聊天草稿</button>
                 </div>)}
               </div> : <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>输入关键词后搜索。只会返回人工确认的剧情知识，不会把模型推断内容当成事实。</p>}
             </div>}
