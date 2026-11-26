@@ -37,6 +37,7 @@ import * as developerAgent from "../ai/developer-agent";
 import * as agentConversationStore from "../ai/agent-conversation-store";
 import * as agentUsageStore from "../ai/agent-usage-store";
 import * as portfolioKnowledgeSearch from "../services/portfolio-knowledge-search";
+import * as agentActivityStore from "../ai/agent-activity-store";
 import type { ProviderConfig } from "../ai/provider-adapter";
 import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
@@ -384,6 +385,13 @@ function registerIpcHandlersGuarded(): void {
       await developerAgent.restoreDeveloperWorkspace();
       const workspace = developerAgent.getDeveloperWorkspace();
       return ok({ ...workspace, files: workspace.configured ? await developerAgent.listDeveloperWorkspaceFiles() : [] });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentActivity:list", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ limit: z.number().int().min(1).max(100).optional() }), raw);
+      return ok(agentActivityStore.listAgentActivity(input.limit ?? 60));
     } catch (err) { return fail(err); }
   });
 
