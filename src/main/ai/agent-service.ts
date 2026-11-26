@@ -8,6 +8,7 @@ import { latestScanRun } from "../services/scan-service";
 import { getWhisperStatus } from "../media/whisper";
 import { classifyExplicitLocalAction, type AgentAction } from "./agent-intent";
 import { AGENT_TOOL_DEFINITIONS, MAX_AGENT_TOOL_CALLS_PER_ROUND, parseAgentToolCall } from "./agent-tools";
+import { dropTrailingDuplicate } from "./chat-history";
 
 export type AgentRoute =
   | "projects"
@@ -187,8 +188,8 @@ export async function replyToPortfolioAgent(input: {
   }
   const provider = getProviderForRole(activeRole);
   if (!provider) throw new Error("生产助手模型当前不可用，请检查 Provider 配置");
-  const history: ChatMessage[] = (input.history || []).filter((item) => item.role === "user" || item.role === "assistant")
-    .slice(-6).map((item) => ({ role: item.role, content: item.content.slice(0, 1600) }));
+  const history = dropTrailingDuplicate((input.history || []).filter((item) => item.role === "user" || item.role === "assistant")
+    .slice(-6).map((item) => ({ role: item.role, content: item.content.slice(0, 1600) })), input.message);
   const messages: ChatMessage[] = [
     {
       role: "system",
@@ -285,10 +286,10 @@ export async function replyToAgent(input: AgentChatInput): Promise<AgentChatOutp
   const safeContext = buildSafeProjectContext(input.projectId);
 
   // Renderer-supplied assistant turns are not trusted; only retain recent user turns as context.
-  const history: ChatMessage[] = (input.history || [])
+  const history = dropTrailingDuplicate((input.history || [])
     .filter((item) => item.role === "user")
     .slice(-6)
-    .map((item) => ({ role: "user", content: item.content.slice(0, 1000) }));
+    .map((item) => ({ role: "user", content: item.content.slice(0, 1000) })), input.message);
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
     ...history,

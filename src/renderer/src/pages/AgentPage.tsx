@@ -4,7 +4,7 @@ import {
   ArrowRight, Bot, CheckCircle2, FolderOpen, Loader2, RefreshCw,
   ScanSearch, Send, Settings2, Sparkles, Workflow, Film, ShieldCheck,
 } from "lucide-react";
-import { Button, Chip, PageHeader } from "../components/ui";
+import { Button, Chip, PageHeader, useConfirmRequest } from "../components/ui";
 import { nextStepAction, productionStages, stageReadiness, workflowProgress, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
 import { formatWorkflowStageDuration } from "../lib/workflow-duration";
 
@@ -20,7 +20,7 @@ type AgentReply = {
   providerReady: boolean;
   run?: AgentRunSnapshot | null;
   workflowRun?: { id: string; status: string } | null;
-  runStartError?: string;
+  proposal?: { kind: "scan_assets" | "prepare_local_evidence" | "short_drama_batch_edit"; label: string; blockedReason?: string } | null;
 };
 type IpcResult<T = unknown> = { ok: boolean; data?: T; error?: string };
 type ChatMessage = {
@@ -154,6 +154,7 @@ export function AgentPage() {
   activeProjectIdRef.current = projectId;
   const activeWorkflowMaintenance = workflowMaintenance?.projectId === projectId ? workflowMaintenance : null;
   const activeGcPreview = gcPreview?.projectId === projectId ? gcPreview.preview : null;
+  const { confirm, dialog } = useConfirmRequest();
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
   const [workflowCreateBusy, setWorkflowCreateBusy] = useState(false);
   const [maintenanceNotice, setMaintenanceNotice] = useState<string | null>(null);
@@ -217,52 +218,76 @@ export function AgentPage() {
     }
     setGcPreview(preview.ok && preview.data ? { projectId: targetProjectId, preview: preview.data } : null);
   };
+  // C-01：确认弹窗改用共享 ConfirmDialog，原生 window.confirm 在深色主题下样式与可读性都不受控。
   const invalidateWorkflowStage = async (runId:string,stageId:string) => {
     const reason = window.prompt("请输入重新执行原因", "阶段输入或配置发生变化");
     if (!reason?.trim()) return;
     setMaintenanceBusy(true);
+    let preview: { affectedStageIds: string[]; token: string } | null = null;
     try {
       const previewRaw = await window.muxi.workflows.previewInvalidateStage({ runId, stageId });
-      const preview = previewRaw as IpcResult<{ affectedStageIds: string[]; token: string; expiresAt: string }>;
-      if (!preview.ok || !preview.data) throw new Error(preview.error || "无法读取阶段失效范围");
-      const affected = preview.data.affectedStageIds;
-      if (!window.confirm("将使以下阶段失效并等待重新执行：\n" + affected.join(" → ") + "\n\n原产物文件会保留到缓存回收期。确认继续？")) return;
-      const raw = await window.muxi.workflows.invalidateStage({ runId, stageId, reason: reason.trim(), previewToken: preview.data.token });
-      const result = raw as IpcResult<string[]>;
-      if (!result.ok) throw new Error(result.error || "阶段失效操作失败");
-      await loadWorkflowMaintenance();
+      const parsed = previewRaw as IpcResult<{ affectedStageIds: string[]; token: string; expiresAt: string }>;
+      if (!parsed.ok || !parsed.data) throw new Error(parsed.error || "无法读取阶段失效范围");
+      preview = { affectedStageIds: parsed.data.affectedStageIds, token: parsed.data.token };
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "阶段失效操作失败");
     } finally {
       setMaintenanceBusy(false);
     }
+    if (!preview) return;
+    const { affectedStageIds, token } = preview;
+    confirm({
+      title: "失效并重新执行阶段",
+      confirmLabel: "失效这些阶段",
+      description: <>将使以下阶段失效并等待重新执行：{affectedStageIds.join(" → ")}。原产物文件会保留到缓存回收期。</>,
+      run: async () => {
+        setMaintenanceBusy(true);
+        try {
+          const raw = await window.muxi.workflows.invalidateStage({ runId, stageId, reason: reason.trim(), previewToken: token });
+          const result = raw as IpcResult<string[]>;
+          if (!result.ok) throw new Error(result.error || "阶段失效操作失败");
+          await loadWorkflowMaintenance();
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : "阶段失效操作失败");
+        } finally {
+          setMaintenanceBusy(false);
+        }
+      },
+    });
   };
   const runArtifactGc = async () => {
     const preview = activeGcPreview;
     if (!preview || preview.orphaned === 0 || !preview.token) return;
-    if (!window.confirm("将清理 " + preview.orphaned + " 个超过 24 小时且无引用的缓存文件，预计释放 " + formatBytes(preview.bytes) + "。此操作不可撤销。继续？")) return;
-    setMaintenanceBusy(true);
-    setMaintenanceNotice(null);
-    try {
-      const raw = await window.muxi.workflows.artifactGcRun({ confirm: true, token: preview.token });
-      const result = raw as IpcResult<ArtifactGcRunResult>;
-      if (!result.ok || !result.data) throw new Error(result.error || "缓存清理失败");
-      const data = result.data;
-      if (data.status === "deleted") {
-        setMaintenanceNotice("已清理 " + data.removed + " 个对象，实际释放 " + formatBytes(data.reclaimedBytes) + "。");
-      } else if (data.status === "partial") {
-        setMaintenanceNotice("缓存清理部分完成：已删除 " + data.removed + " 个对象，另有 " + data.failed + " 个对象删除失败；实际释放 " + formatBytes(data.reclaimedBytes) + "。");
-      } else if (data.status === "stale-preview") {
-        setMaintenanceNotice("缓存对象集合在确认前发生变化（预览 " + preview.orphaned + " 个 / " + formatBytes(preview.bytes) + "，当前 " + data.orphaned + " 个 / " + formatBytes(data.bytes) + "），本次未删除任何文件，请按新预览重新确认。");
-      } else {
-        setMaintenanceNotice("预览已过期或被使用过，本次未删除任何文件，请按最新预览重新确认。");
-      }
-      await loadWorkflowMaintenance();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "缓存清理失败");
-    } finally {
-      setMaintenanceBusy(false);
-    }
+    const token = preview.token;
+    confirm({
+      title: "清理无引用缓存",
+      confirmLabel: "清理缓存",
+      description: <>将清理 {preview.orphaned} 个超过 24 小时且无引用的缓存文件，预计释放 {formatBytes(preview.bytes)}。此操作不可撤销，缓存对象需要重新生成。</>,
+      run: async () => {
+        setMaintenanceBusy(true);
+        setMaintenanceNotice(null);
+        try {
+          const raw = await window.muxi.workflows.artifactGcRun({ confirm: true, token });
+          const result = raw as IpcResult<ArtifactGcRunResult>;
+          if (!result.ok || !result.data) throw new Error(result.error || "缓存清理失败");
+          const data = result.data;
+          if (data.status === "deleted") {
+            setMaintenanceNotice("已清理 " + data.removed + " 个对象，实际释放 " + formatBytes(data.reclaimedBytes) + "。");
+          } else if (data.status === "partial") {
+            setMaintenanceNotice("缓存清理部分完成：已删除 " + data.removed + " 个对象，另有 " + data.failed + " 个对象删除失败；实际释放 " + formatBytes(data.reclaimedBytes) + "。");
+          } else if (data.status === "stale-preview") {
+            setMaintenanceNotice("缓存对象集合在确认前发生变化（预览 " + preview.orphaned + " 个 / " + formatBytes(preview.bytes) + "，当前 " + data.orphaned + " 个 / " + formatBytes(data.bytes) + "），本次未删除任何文件，请按新预览重新确认。");
+          } else {
+            setMaintenanceNotice("预览已过期或被使用过，本次未删除任何文件，请按最新预览重新确认。");
+          }
+          await loadWorkflowMaintenance();
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : "缓存清理失败");
+        } finally {
+          setMaintenanceBusy(false);
+        }
+      },
+    });
   };
 
   useEffect(() => {
@@ -445,10 +470,7 @@ export function AgentPage() {
       }
       addAssistantMessage(result.data.reply, result.data);
       if (result.data.run) setAgentRun(result.data.run);
-      if (result.data.runStartError) {
-        setError(result.data.runStartError);
-        addAssistantMessage("我已经给出执行建议，但本地任务未能启动：" + result.data.runStartError);
-      }
+      if (result.data.proposal?.blockedReason) setError(result.data.proposal.blockedReason);
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "小幕暂时无法回复。";
       setError(detail);
@@ -509,21 +531,27 @@ export function AgentPage() {
 
   const retryWorkflowStage = async (runId:string,stageId:string) => {
     if (maintenanceBusy) return;
-    if (!window.confirm("将失败阶段重新排队。调度器会自动推进无需额外审批的阶段，并在下一个高风险阶段停下等待你确认。继续？")) return;
-    setMaintenanceBusy(true);
-    try {
-      const raw = await window.muxi.workflows.retryStage({ runId, stageId });
-      const result = raw as IpcResult<{projectId:string}>;
-      if (activeProjectIdRef.current !== projectId) return;
-      if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
-      if (result.data.projectId !== projectId) throw new Error("工作流与当前项目不一致");
-      await loadWorkflowMaintenance();
-      setMaintenanceNotice("阶段已重新排队。依赖调度器会推进安全阶段；高风险阶段需要在工作流详情中逐阶段批准。");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "阶段重新排队失败");
-    } finally {
-      setMaintenanceBusy(false);
-    }
+    confirm({
+      title: "重新排队失败阶段",
+      confirmLabel: "重新排队",
+      description: "将失败阶段重新排队。调度器会自动推进无需额外审批的阶段，并在下一个高风险阶段停下等待你确认。",
+      run: async () => {
+        setMaintenanceBusy(true);
+        try {
+          const raw = await window.muxi.workflows.retryStage({ runId, stageId });
+          const result = raw as IpcResult<{projectId:string}>;
+          if (activeProjectIdRef.current !== projectId) return;
+          if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
+          if (result.data.projectId !== projectId) throw new Error("工作流与当前项目不一致");
+          await loadWorkflowMaintenance();
+          setMaintenanceNotice("阶段已重新排队。依赖调度器会推进安全阶段；高风险阶段需要在工作流详情中逐阶段批准。");
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : "阶段重新排队失败");
+        } finally {
+          setMaintenanceBusy(false);
+        }
+      },
+    });
   };
 
   const dispatchWorkflowRun = async (runId: string) => {
@@ -652,22 +680,29 @@ export function AgentPage() {
                   </div>
                   {message.suggestion && (
                     <div className="mui-card-flat mui-agent-action-card p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2"><span className="mui-eyebrow">行动计划</span><Chip tone={message.suggestion.suggestedAction==="none"?"neutral":"warning"}>{message.suggestion.workflowRun ? "工作流已启动" : message.suggestion.suggestedAction==="none"?"建议与导航":"等待你的确认"}</Chip></div>
+                      <div className="flex items-center justify-between gap-2"><span className="mui-eyebrow">行动计划</span><Chip tone={message.suggestion.suggestedAction==="none"?"neutral":"warning"}>{message.suggestion.suggestedAction==="none"?"建议与导航":message.suggestion.proposal?.blockedReason?"条件不满足，未执行":"等待你的确认"}</Chip></div>
                       {message.suggestion.suggestedAction === "scan_assets" && !message.suggestion.run && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
                             {message.suggestion.actionReason || "你确认后，将在本机对项目目录执行增量扫描。"}
                             <span className="mt-1 block text-[10px]" style={{color:"var(--color-text-dim)"}}>执行范围：读取项目目录并更新本地素材索引；不会上传媒体文件。</span>
+                            {message.suggestion.proposal?.blockedReason && <span className="mt-1 block text-[10px]" style={{color:"var(--color-danger)"}}>{message.suggestion.proposal.blockedReason}</span>}
                           </span>
-                          <Button size="sm" icon={ScanSearch} loading={scanBusy} disabled={agentRunActive || !localToolsReady} onClick={() => void startLocalScan()}>
+                          <Button size="sm" icon={ScanSearch} loading={scanBusy} disabled={agentRunActive || !localToolsReady || Boolean(message.suggestion.proposal?.blockedReason)} onClick={() => void startLocalScan()}>
                             确认启动扫描
                           </Button>
                         </div>
                       )}
-                      {message.suggestion.suggestedAction === "start_short_drama_workflow" && message.suggestion.workflowRun && (
+                      {message.suggestion.suggestedAction === "start_short_drama_workflow" && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>工作流已创建并提交调度；阶段执行、产物和人工审批状态均可在工作流页面查看。</span>
-                          <Button size="sm" icon={Workflow} onClick={() => navigate(`/project/${projectId}/workflow`)}>查看工作流</Button>
+                          <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                            {message.suggestion.actionReason || "你确认后，将创建短剧批量剪辑工作流并交给调度器执行。"}
+                            <span className="mt-1 block text-[10px]" style={{color:"var(--color-text-dim)"}}>执行范围：读取已登记素材并在本机切分、装配与导出剪映草稿；高风险阶段仍会停下等待你批准。</span>
+                            {message.suggestion.proposal?.blockedReason && <span className="mt-1 block text-[10px]" style={{color:"var(--color-danger)"}}>{message.suggestion.proposal.blockedReason}</span>}
+                          </span>
+                          <Button size="sm" icon={Workflow} loading={workflowCreateBusy} disabled={Boolean(message.suggestion.proposal?.blockedReason)} onClick={() => void createProductionWorkflow()}>
+                            确认创建并调度
+                          </Button>
                         </div>
                       )}
                       {message.suggestion.suggestedAction === "prepare_local_evidence" && !message.suggestion.run && (
@@ -675,8 +710,9 @@ export function AgentPage() {
                           <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
                             {message.suggestion.actionReason || "你确认后，在本机执行场景切分和可用的语音转写，不上传素材。"}
                             <span className="mt-1 block text-[10px]" style={{color:"var(--color-text-dim)"}}>执行范围：处理已登记且可用的素材，单次最多 500 个；不会发送到云端。</span>
+                            {message.suggestion.proposal?.blockedReason && <span className="mt-1 block text-[10px]" style={{color:"var(--color-danger)"}}>{message.suggestion.proposal.blockedReason}</span>}
                           </span>
-                          <Button size="sm" icon={Film} loading={localBusy} disabled={agentRunActive || !localToolsReady} onClick={() => void prepareLocalEvidence()}>
+                          <Button size="sm" icon={Film} loading={localBusy} disabled={agentRunActive || !localToolsReady || Boolean(message.suggestion.proposal?.blockedReason)} onClick={() => void prepareLocalEvidence()}>
                             确认本地分析
                           </Button>
                         </div>
@@ -1022,6 +1058,7 @@ export function AgentPage() {
           </section>
         </aside>
       </div>
+      {dialog}
     </div>
   );
 }

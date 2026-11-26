@@ -746,3 +746,42 @@ export function ConfirmDialog({
     </Dialog>
   );
 }
+
+export interface ConfirmRequest {
+  title: string;
+  description: ReactNode;
+  confirmLabel: string;
+  tone?: "danger" | "primary";
+  run: () => void | Promise<void>;
+}
+
+/**
+ * 把「先弹确认、确认后才执行」的流程收成一个 hook：调用方只描述请求与动作，
+ * 不再各自调用 window.confirm（原生弹窗会冻结渲染进程且样式与主题脱节）。
+ */
+export function useConfirmRequest() {
+  const [request, setRequest] = useState<ConfirmRequest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const dialog = (
+    <ConfirmDialog
+      open={Boolean(request)}
+      busy={busy}
+      tone={request?.tone ?? "danger"}
+      title={request?.title ?? ""}
+      confirmLabel={request?.confirmLabel ?? "继续"}
+      description={request?.description ?? ""}
+      onCancel={() => { if (!busy) setRequest(null); }}
+      onConfirm={() => {
+        const run = request?.run;
+        if (!run) { setRequest(null); return; }
+        setBusy(true);
+        // 具体错误由调用方自己的状态提示；这里只保证弹窗一定会关闭。
+        Promise.resolve().then(run).catch(() => undefined).finally(() => {
+          setBusy(false);
+          setRequest(null);
+        });
+      }}
+    />
+  );
+  return { confirm: setRequest, dialog };
+}

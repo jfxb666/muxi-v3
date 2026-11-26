@@ -34,6 +34,7 @@ import {
   cancelDeveloperCheck,
   runDeveloperCheck,
   getDeveloperCheckPreview,
+  describePendingPatchForConfirmation,
 } from "../src/main/ai/developer-agent";
 
 let root = "";
@@ -92,6 +93,40 @@ describe("developer agent workspace boundary", () => {
     await expect(readDeveloperWorkspaceFile("../muxi-agent-outside/secret.ts")).rejects.toThrow();
     await expect(readDeveloperWorkspaceFile(".env")).rejects.toThrow();
     await expect(readDeveloperWorkspaceFile(path.join(outside, "secret.ts"))).rejects.toThrow();
+  });
+
+  it("never lists or reads private keys and certificates in the workspace", async () => {
+    await fs.writeFile(path.join(root, "server.key"), "-----BEGIN RSA PRIVATE KEY-----\nMIIEsecret\n-----END RSA PRIVATE KEY-----");
+    await fs.writeFile(path.join(root, "cert.pem"), "-----BEGIN CERTIFICATE-----\nMIIBcert\n-----END CERTIFICATE-----");
+    await fs.mkdir(path.join(root, "tls"));
+    await fs.writeFile(path.join(root, "tls", "client.p12"), "binary-placeholder");
+    const files = await listDeveloperWorkspaceFiles();
+    expect(files).not.toContain("server.key");
+    expect(files).not.toContain("cert.pem");
+    expect(files).not.toContain("tls/client.p12");
+    await expect(readDeveloperWorkspaceFile("server.key")).rejects.toThrow("受保护目录/密钥文件");
+    await expect(readDeveloperWorkspaceFile("cert.pem")).rejects.toThrow("受保护目录/密钥文件");
+    await expect(readDeveloperWorkspaceFile("tls/client.p12")).rejects.toThrow("受保护目录/密钥文件");
+  });
+
+  it("redacts PEM private key blocks inside otherwise readable text files", async () => {
+    await fs.writeFile(path.join(root, "notes.txt"), "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nbodyline\n-----END OPENSSH PRIVATE KEY-----\nafter");
+    const file = await readDeveloperWorkspaceFile("notes.txt");
+    expect(file.content).toContain("[REDACTED: possible secret]");
+    expect(file.content).not.toContain("BEGIN OPENSSH PRIVATE KEY");
+  });
+
+  it("shows real change sizes in the patch confirmation and warns about check-loaded files", () => {
+    const detail = describePendingPatchForConfirmation({
+      files: [
+        { path: "vitest.config.ts", reason: "统一测试配置", content: "export default {}\nexport const injected = 1;", previousContent: "export default {};" },
+        { path: "src/new.ts", reason: "新增工具函数", content: "export const a = 1;", previousContent: null },
+      ],
+    });
+    expect(detail).toContain("vitest.config.ts：修改：1 行 → 2 行");
+    expect(detail).toContain("src/new.ts：新增文件（1 行）");
+    expect(detail).toContain("该文件会被验证命令加载");
+    expect(detail.match(/该文件会被验证命令加载/g)).toHaveLength(1);
   });
 
   it("stages model-proposed file changes without writing until explicit approval", async () => {
@@ -162,6 +197,21 @@ describe("developer agent workspace boundary", () => {
     expect(state.getProviderForRole).toHaveBeenLastCalledWith("agent_developer_primary");
     await replyToDeveloperAgent({ message: "请修复这个模块并补充测试" });
     expect(state.getProviderForRole).toHaveBeenLastCalledWith("agent_developer_code");
+  });
+
+  it("does not send the current user message twice when the renderer echoes it in history", async () => {
+    state.chatCompletion.mockResolvedValueOnce({ ok: true, content: "目录结构如下", httpStatus: 200, toolCalls: [] });
+    await replyToDeveloperAgent({
+      message: "请说明目录结构",
+      history: [
+        { role: "user", content: "先前的请求" },
+        { role: "assistant", content: "先前的回答" },
+        { role: "user", content: "请说明目录结构" },
+      ],
+    });
+    const messages = state.chatCompletion.mock.calls[0][1] as Array<{ role: string; content: string }>;
+    expect(messages.filter((item) => item.role === "user" && item.content === "请说明目录结构")).toHaveLength(1);
+    expect(messages.filter((item) => item.role === "user")).toHaveLength(2);
   });
 
   it("records reported token usage for the developer role and selected workspace", async () => {

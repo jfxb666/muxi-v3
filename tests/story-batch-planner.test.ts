@@ -42,6 +42,20 @@ function seedStoryLinks() {
 }
 
 describe("story-aware batch planner", () => {
+  it("counts hook reuse from earlier batches of the same project", () => {
+    seedStoryLinks();
+    db.prepare("INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, dedupe_threshold) VALUES ('b2', 'p1', '第二批次', 2, 2, 2, 9, 10, 0, 0.82)").run();
+    for (let index = 0; index < 3; index += 1) {
+      db.prepare("INSERT INTO variants (id, batch_id, strategy_type) VALUES (?, 'b1', 'story-aware')").run("v-old-" + String(index));
+      db.prepare("INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role) VALUES (?, ?, 'h1', 0, 'hook')").run("vs-old-" + String(index), "v-old-" + String(index));
+    }
+    const result = generateStoryBatchPlan("b2", {}, db);
+    expect(result.ok).toBe(true);
+    const usedHooks = db.prepare("SELECT vs.candidate_id FROM variants v JOIN variant_segments vs ON vs.variant_id = v.id WHERE v.batch_id = 'b2' AND vs.role = 'hook'").all() as Array<{ candidate_id: string }>;
+    expect(usedHooks.length).toBeGreaterThan(0);
+    expect(usedHooks.every((row) => row.candidate_id !== "h1")).toBe(true);
+  });
+
   it("creates a whole group with hook, chronological body, and suspense ending", () => {
     seedStoryLinks();
     const result = generateStoryBatchPlan("b1", {}, db);
@@ -60,6 +74,35 @@ describe("story-aware batch planner", () => {
     }
     expect(Object.values(result.hookReuse ?? {}).every((count) => count <= 3)).toBe(true);
     expect(Object.values(result.endingReuse ?? {}).every((count) => count <= 3)).toBe(true);
+  });
+
+  it("refuses to place an ending before the body in story order", () => {
+    seedStoryLinks();
+    // Shift every position out of the way first: (thread_id, order_index) is unique.
+    db.prepare("UPDATE story_thread_events SET order_index = order_index + 10").run();
+    db.prepare("UPDATE story_thread_events SET order_index = 0 WHERE event_id = 'e3'").run();
+    const result = generateStoryBatchPlan("b1", {}, db);
+    expect(result.ok).toBe(false);
+    expect(result.errorSummary).toMatch(/仅能组成 0 条完整方案/);
+    const created = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = 'b1'").get() as { count: number };
+    expect(created.count).toBe(0);
+  });
+
+  it("reads the hook reuse limit from the batch configuration instead of a hard-coded 3", () => {
+    seedStoryLinks();
+    db.prepare("INSERT INTO variants (id, batch_id, strategy_type) VALUES ('v-prior', 'b1', 'story-aware')").run();
+    db.prepare("INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role) VALUES ('vs-prior', 'v-prior', 'h1', 0, 'hook')").run();
+    db.prepare("INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, dedupe_threshold, max_hook_reuse) VALUES ('b3', 'p1', '严格复用', 2, 2, 2, 9, 10, 0, 0.82, 1)").run();
+
+    const strict = generateStoryBatchPlan("b3", {}, db);
+    expect(strict.ok).toBe(false);
+    expect(strict.errorSummary).toMatch(/仅能组成 1 条完整方案/);
+
+    db.prepare("UPDATE batches SET max_hook_reuse = 2 WHERE id = 'b3'").run();
+    const relaxed = generateStoryBatchPlan("b3", {}, db);
+    expect(relaxed.ok).toBe(true);
+    const hookUses = db.prepare("SELECT vs.candidate_id, COUNT(*) AS uses FROM variants v JOIN variant_segments vs ON vs.variant_id = v.id WHERE v.batch_id = 'b3' AND vs.role = 'hook' GROUP BY vs.candidate_id").all() as Array<{ candidate_id: string; uses: number }>;
+    expect(hookUses.every((row) => row.uses <= 2)).toBe(true);
   });
 
   it("does not append exact story compositions again in a later planning round", () => {

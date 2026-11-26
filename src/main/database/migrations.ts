@@ -875,6 +875,15 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_agent_usage_scope_role ON agent_usage_events(scope, role, created_at DESC);
     `,
   },
+  {
+    version: 25,
+    name: "batches_reuse_limits",
+    sql: `
+      -- 复用上限是产品规则（同一开头/结尾通常不超过 3 次），必须是批次配置而不是散落的硬编码。
+      ALTER TABLE batches ADD COLUMN max_hook_reuse INTEGER NOT NULL DEFAULT 3 CHECK (max_hook_reuse >= 1);
+      ALTER TABLE batches ADD COLUMN max_ending_reuse INTEGER NOT NULL DEFAULT 3 CHECK (max_ending_reuse >= 1);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

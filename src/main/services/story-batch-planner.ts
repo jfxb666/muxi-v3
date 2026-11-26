@@ -53,11 +53,34 @@ export interface StoryBatchPlanResult {
   requestedCount?: number;
   hookReuse?: Record<string, number>;
   endingReuse?: Record<string, number>;
+  hookReuseLabels?: Record<string, string>;
+  endingReuseLabels?: Record<string, string>;
+  hookLimit?: number;
+  endingLimit?: number;
 }
 
 function hasTimeOverlap(a: StoryCandidate, b: StoryCandidate): boolean {
   if (a.asset_id !== b.asset_id) return false;
   return Math.min(a.end_ms, b.end_ms) - Math.max(a.start_ms, b.start_ms) > 500;
+}
+
+/** Story order inside one thread: thread position, then episode, then source timecode. */
+function compareStoryOrder(a: StoryCandidate, b: StoryCandidate): number {
+  if (a.thread_order !== b.thread_order) return a.thread_order - b.thread_order;
+  if (a.episode_order !== b.episode_order) return a.episode_order - b.episode_order;
+  return a.source_start_ms - b.source_start_ms;
+}
+
+/**
+ * The body must stay in the original drama order and the ending must follow it, so a plan can
+ * never jump backwards for the sake of de-duplication. The hook is exempt on purpose: the product
+ * rules allow a bounded flash-forward as the opening teaser, with the body returning to order.
+ */
+function followsStoryOrder(body: StoryCandidate[], ending: StoryCandidate): boolean {
+  for (let index = 1; index < body.length; index++) {
+    if (compareStoryOrder(body[index - 1], body[index]) > 0) return false;
+  }
+  return compareStoryOrder(body[body.length - 1], ending) < 0;
 }
 
 function combinationsForThread(thread: StoryThreadPool, minMs: number, maxMs: number): Array<Omit<PlannedStoryVariant, "score">> {
@@ -74,7 +97,7 @@ function combinationsForThread(thread: StoryThreadPool, minMs: number, maxMs: nu
             item.candidate_id === ending.candidate_id || hasTimeOverlap(item, ending)
           )) continue;
           if (hook.candidate_id === ending.candidate_id || hasTimeOverlap(hook, ending)) continue;
-          if (ending.thread_order <= body[body.length - 1].thread_order) continue;
+          if (!followsStoryOrder(body, ending)) continue;
           const totalMs = bodyMs + (hook.end_ms - hook.start_ms) + (ending.end_ms - ending.start_ms);
           if (totalMs < minMs || totalMs > maxMs) continue;
           plans.push({ thread, hook, body, ending, totalMs });
@@ -85,13 +108,31 @@ function combinationsForThread(thread: StoryThreadPool, minMs: number, maxMs: nu
   return plans;
 }
 
+function loadProjectReuseCounts(db: DatabaseSync, projectId: string): { hook: Map<string, number>; ending: Map<string, number> } {
+  // Reuse limits are a project-level rule, so every earlier batch of the same project counts.
+  // Scoping this by batch_id let a fresh batch restart every hook/ending counter at zero.
+  const rows = db.prepare(`SELECT vs.candidate_id, vs.role, COUNT(*) AS uses
+      FROM variants v
+      JOIN variant_segments vs ON vs.variant_id = v.id
+      JOIN batches b ON b.id = v.batch_id
+      WHERE b.project_id = ? AND vs.role IN ('hook','ending')
+      GROUP BY vs.candidate_id, vs.role`).all(projectId) as Array<{ candidate_id: string; role: string; uses: number }>;
+  const hook = new Map<string, number>();
+  const ending = new Map<string, number>();
+  for (const row of rows) {
+    const target = row.role === "hook" ? hook : row.role === "ending" ? ending : null;
+    if (target) target.set(row.candidate_id, Number(row.uses) || 0);
+  }
+  return { hook, ending };
+}
+
 export function generateStoryBatchPlan(
   batchId: string,
   options: { onlyIfEmpty?: boolean; maxHookReuse?: number; maxEndingReuse?: number } = {},
   db: DatabaseSync = getDatabase()
 ): StoryBatchPlanResult {
   const batch = db.prepare("SELECT * FROM batches WHERE id = ?").get(batchId) as
-    | { id: string; project_id: string; name: string; target_count: number; min_count: number; max_count: number; duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; dedupe_threshold: number }
+    | { id: string; project_id: string; name: string; target_count: number; min_count: number; max_count: number; duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; dedupe_threshold: number; max_hook_reuse: number; max_ending_reuse: number }
     | undefined;
   if (!batch) return { ok: false, variantCount: 0, errorSummary: "批次不存在" };
 
@@ -142,10 +183,12 @@ export function generateStoryBatchPlan(
   const maxMs = (batch.duration_max_sec + batch.duration_tolerance_sec) * 1000;
   const midpoint = (minMs + maxMs) / 2;
   const threadPools = [...pools.values()].filter((pool) => pool.hooks.length && pool.bodies.length && pool.endings.length);
-  const hookLimit = options.maxHookReuse ?? 3;
-  const endingLimit = options.maxEndingReuse ?? 3;
-  const hookUse = new Map<string, number>();
-  const endingUse = new Map<string, number>();
+  // Batch configuration wins over the planner default; neither is a scattered magic number.
+  const hookLimit = options.maxHookReuse ?? batch.max_hook_reuse ?? 3;
+  const endingLimit = options.maxEndingReuse ?? batch.max_ending_reuse ?? 3;
+  const priorReuse = loadProjectReuseCounts(db, batch.project_id);
+  const hookUse = priorReuse.hook;
+  const endingUse = priorReuse.ending;
   const bodyUse = new Map<string, number>();
   const threadUse = new Map<string, number>();
   const accepted: PlannedStoryVariant[] = [];
@@ -191,6 +234,8 @@ export function generateStoryBatchPlan(
 
   const createdHookUse = new Map<string, number>();
   const createdEndingUse = new Map<string, number>();
+  const hookLabels = new Map<string, string>();
+  const endingLabels = new Map<string, string>();
   let plansToCreate: PlannedStoryVariant[] = [];
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -214,14 +259,10 @@ export function generateStoryBatchPlan(
     const priorSignatures = new Set([...priorByVariant.values()].map((ids) => ids.join("|")));
     plansToCreate = accepted.filter((plan) => !priorSignatures.has([plan.hook.candidate_id, ...plan.body.map((item) => item.candidate_id), plan.ending.candidate_id].join("|")));
     if (plansToCreate.length < batch.min_count) throw new Error(`排除与历史策划重复的组合后，只剩 ${plansToCreate.length} 条新方案，低于最低数量 ${batch.min_count}；请补充不同高光或调整剧情关联`);
-    const priorHookUse = new Map<string, number>();
-    const priorEndingUse = new Map<string, number>();
-    for (const row of priorSegments) {
-      if (row.role === "hook") priorHookUse.set(row.candidate_id, (priorHookUse.get(row.candidate_id) ?? 0) + 1);
-      if (row.role === "ending") priorEndingUse.set(row.candidate_id, (priorEndingUse.get(row.candidate_id) ?? 0) + 1);
-    }
-    const nextHookUse = new Map(priorHookUse);
-    const nextEndingUse = new Map(priorEndingUse);
+    // Re-read under the write lock so a concurrent batch in the same project cannot slip past the limit.
+    const lockedReuse = loadProjectReuseCounts(db, batch.project_id);
+    const nextHookUse = lockedReuse.hook;
+    const nextEndingUse = lockedReuse.ending;
     for (const plan of plansToCreate) {
       const hookCount = (nextHookUse.get(plan.hook.candidate_id) ?? 0) + 1;
       const endingCount = (nextEndingUse.get(plan.ending.candidate_id) ?? 0) + 1;
@@ -230,6 +271,8 @@ export function generateStoryBatchPlan(
       nextEndingUse.set(plan.ending.candidate_id, endingCount);
       createdHookUse.set(plan.hook.candidate_id, (createdHookUse.get(plan.hook.candidate_id) ?? 0) + 1);
       createdEndingUse.set(plan.ending.candidate_id, (createdEndingUse.get(plan.ending.candidate_id) ?? 0) + 1);
+      hookLabels.set(plan.hook.candidate_id, plan.hook.event_title);
+      endingLabels.set(plan.ending.candidate_id, plan.ending.event_title);
     }
     const planRunId = randomUUID();
     db.prepare("INSERT INTO variant_plan_runs (id, batch_id, planner_type) VALUES (?, ?, ?)").run(planRunId, batchId, "story-aware");
@@ -289,5 +332,9 @@ export function generateStoryBatchPlan(
     warning: plansToCreate.length < batch.target_count ? `仅新增 ${plansToCreate.length}/${batch.target_count} 条；重复组合已排除，素材和已确认剧情线不足时不会随机补齐` : undefined,
     hookReuse: Object.fromEntries(createdHookUse),
     endingReuse: Object.fromEntries(createdEndingUse),
+    hookReuseLabels: Object.fromEntries(hookLabels),
+    endingReuseLabels: Object.fromEntries(endingLabels),
+    hookLimit,
+    endingLimit,
   };
 }

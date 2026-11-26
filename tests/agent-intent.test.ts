@@ -25,6 +25,16 @@ describe("classifyExplicitLocalAction", () => {
     expect(classifyExplicitLocalAction("场景切分准确吗？")).toBe("none");
   });
 
+  it("treats question-shaped requests as questions instead of execution orders", () => {
+    expect(classifyExplicitLocalAction("你能扫描一下吗")).toBe("none");
+    expect(classifyExplicitLocalAction("能扫描一下吗")).toBe("none");
+    expect(classifyExplicitLocalAction("可以扫描一下吗")).toBe("none");
+    expect(classifyExplicitLocalAction("扫描素材是否必要")).toBe("none");
+    expect(classifyExplicitLocalAction("看下能不能做本地转写")).toBe("none");
+    expect(classifyExplicitLocalAction("扫描一下")).toBe("scan_assets");
+    expect(classifyExplicitLocalAction("帮我扫描一下素材")).toBe("scan_assets");
+  });
+
   it("honors explicit opt-outs and stop requests", () => {
     expect(classifyExplicitLocalAction("先不要扫描素材")).toBe("none");
     expect(classifyExplicitLocalAction("我不扫描素材")).toBe("none");

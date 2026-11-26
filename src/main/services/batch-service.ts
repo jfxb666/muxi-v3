@@ -16,6 +16,8 @@ export interface CreateBatchInput {
   durationMinSec: number;
   durationMaxSec: number;
   durationToleranceSec?: number;
+  maxHookReuse?: number;
+  maxEndingReuse?: number;
   qualityThreshold: string;
   dedupeThreshold: number;
   strategy: string;
@@ -32,10 +34,20 @@ export function createBatch(input: CreateBatchInput) {
   const db = getDatabase();
   if (input.minCount > input.targetCount) throw new Error("minCount 不能大于 targetCount");
   if (input.targetCount > input.maxCount) throw new Error("targetCount 不能大于 maxCount");
+  if (!Number.isInteger(input.durationMinSec) || input.durationMinSec < 5) throw new Error("时长下限必须是不小于 5 秒的整数");
+  if (!Number.isInteger(input.durationMaxSec) || input.durationMaxSec > 900) throw new Error("时长上限不能超过 900 秒");
+  if (![input.minCount, input.targetCount, input.maxCount].every((count) => Number.isInteger(count) && count >= 1 && count <= 100)) {
+    throw new Error("条数必须是 1-100 之间的整数");
+  }
   if (input.durationMinSec >= input.durationMaxSec) throw new Error("时长下限必须小于上限");
   const durationToleranceSec = input.durationToleranceSec ?? 30;
   if (!Number.isInteger(durationToleranceSec) || durationToleranceSec < 0 || durationToleranceSec > 600) {
     throw new Error("时长超出容忍值必须是 0-600 秒之间的整数");
+  }
+  const maxHookReuse = input.maxHookReuse ?? 3;
+  const maxEndingReuse = input.maxEndingReuse ?? 3;
+  if (![maxHookReuse, maxEndingReuse].every((limit) => Number.isInteger(limit) && limit >= 1 && limit <= 20)) {
+    throw new Error("开头/结尾复用上限必须是 1-20 之间的整数");
   }
   if (input.dedupeThreshold < 0 || input.dedupeThreshold > 1) throw new Error("去重阈值必须在 0-1 之间");
   const platform = input.platform || "generic";
@@ -46,11 +58,12 @@ export function createBatch(input: CreateBatchInput) {
 
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, quality_threshold, dedupe_threshold, strategy, api_budget_usd, status, platform, aspect_ratio, render_preset)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
+    `INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, max_hook_reuse, max_ending_reuse, quality_threshold, dedupe_threshold, strategy, api_budget_usd, status, platform, aspect_ratio, render_preset)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?)`
   ).run(
     id, input.projectId, input.name?.trim() || "", input.targetCount, input.minCount, input.maxCount,
-    input.durationMinSec, input.durationMaxSec, durationToleranceSec, input.qualityThreshold, input.dedupeThreshold, input.strategy,
+    input.durationMinSec, input.durationMaxSec, durationToleranceSec, maxHookReuse, maxEndingReuse,
+    input.qualityThreshold, input.dedupeThreshold, input.strategy,
     apiBudgetUsd, platform, aspectRatio, JSON.stringify(input.renderPreset || {})
   );
   touchProject(input.projectId);
@@ -65,6 +78,7 @@ export function getBatchById(id: string) {
     | {
         id: string; project_id: string; name: string; target_count: number; min_count: number; max_count: number;
         duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; quality_threshold: string; dedupe_threshold: number;
+        max_hook_reuse: number; max_ending_reuse: number;
         strategy: string; status: string; estimated_capacity_min: number | null; estimated_capacity_max: number | null;
         estimated_reason: string | null; platform: string; aspect_ratio: string; render_preset: string;
         api_budget_usd: number | null;

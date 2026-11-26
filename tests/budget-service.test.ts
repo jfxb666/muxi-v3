@@ -165,6 +165,22 @@ describe("API budget", () => {
     expect(created.budget?.budgetUsd).toBe(2.5);
     expect(getBatchBudgetStatus(created.id).budgetUsd).toBe(2.5);
 
+    const degenerate = {
+      projectId: PROJECT_ID, name: "非法时长", targetCount: 2, minCount: 1, maxCount: 3,
+      durationMinSec: 30, durationMaxSec: 60, qualityThreshold: "medium" as const,
+      dedupeThreshold: 0.65, strategy: "auto",
+    };
+    expect(() => createBatch({ ...degenerate, durationMinSec: 0 })).toThrow(/时长下限/);
+    expect(() => createBatch({ ...degenerate, durationMaxSec: 1200 })).toThrow(/时长上限/);
+    expect(() => createBatch({ ...degenerate, targetCount: 0, minCount: 0 })).toThrow(/条数/);
+    expect(() => createBatch({ ...degenerate, maxHookReuse: 0 })).toThrow(/复用上限/);
+    expect(() => createBatch({ ...degenerate, maxEndingReuse: 21 })).toThrow(/复用上限/);
+    const withLimits = createBatch({ ...degenerate, maxHookReuse: 2, maxEndingReuse: 5 });
+    expect(withLimits.max_hook_reuse).toBe(2);
+    expect(withLimits.max_ending_reuse).toBe(5);
+    const defaults = createBatch({ ...degenerate, name: "默认复用上限" } as never);
+    expect([defaults.max_hook_reuse, defaults.max_ending_reuse]).toEqual([3, 3]);
+
     const cleared = updateBatchBudget(created.id, null);
     expect(cleared.api_budget_usd).toBeNull();
     expect(getBatchBudgetStatus(created.id).severity).toBe("unset");

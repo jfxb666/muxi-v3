@@ -261,6 +261,78 @@ export function assignOutrosToBatch(
   return { variantCount: variants.length, selectedOutroCount: outros.length, strategy };
 }
 
+export interface VariantOutroAssignment {
+  outroId: string;
+  name: string;
+  assetPath: string | null;
+  assetKind: string;
+  contentText: string;
+  version: number;
+}
+
+/**
+ * Reads the outro assigned to each variant, scoped to one project. Batch-scoped lookups
+ * are not enough: the draft stage works from variant ids, and a variant from another
+ * project must never contribute an outro here.
+ */
+export function listOutrosForVariants(projectId: string, variantIds: string[], db = getDatabase()): Map<string, VariantOutroAssignment> {
+  const assigned = new Map<string, VariantOutroAssignment>();
+  if (variantIds.length === 0) return assigned;
+  const placeholders = variantIds.map(() => "?").join(",");
+  const rows = db.prepare(`SELECT a.variant_id, o.id AS outro_id, o.name, o.asset_path, o.asset_kind, o.content_text, o.version
+    FROM variant_outro_assignments a
+    JOIN outro_library o ON o.id = a.outro_id
+    JOIN variants v ON v.id = a.variant_id
+    JOIN batches b ON b.id = v.batch_id
+    WHERE b.project_id = ? AND v.id IN (${placeholders}) AND o.enabled = 1
+      AND (o.project_id IS NULL OR o.project_id = ?)`).all(projectId, ...variantIds, projectId) as
+    Array<{ variant_id: string; outro_id: string; name: string; asset_path: string | null; asset_kind: string; content_text: string; version: number }>;
+  for (const row of rows) {
+    assigned.set(row.variant_id, {
+      outroId: row.outro_id,
+      name: row.name,
+      assetPath: row.asset_path,
+      assetKind: row.asset_kind,
+      contentText: row.content_text,
+      version: row.version,
+    });
+  }
+  return assigned;
+}
+
+export interface VariantTemplateAssignment {
+  templateId: string;
+  name: string;
+  assetPath: string;
+  assetKind: string;
+  version: number;
+}
+
+/** Project-scoped template assignment per variant, used when building the draft overlay track. */
+export function listTemplatesForVariants(projectId: string, variantIds: string[], db = getDatabase()): Map<string, VariantTemplateAssignment> {
+  const assigned = new Map<string, VariantTemplateAssignment>();
+  if (variantIds.length === 0) return assigned;
+  const placeholders = variantIds.map(() => "?").join(",");
+  const rows = db.prepare(`SELECT a.variant_id, t.id AS template_id, t.name, t.asset_path, t.asset_kind, t.version
+    FROM variant_template_assignments a
+    JOIN presentation_templates t ON t.id = a.template_id
+    JOIN variants v ON v.id = a.variant_id
+    JOIN batches b ON b.id = v.batch_id
+    WHERE b.project_id = ? AND v.id IN (${placeholders}) AND t.enabled = 1
+      AND (t.project_id IS NULL OR t.project_id = ?)`).all(projectId, ...variantIds, projectId) as
+    Array<{ variant_id: string; template_id: string; name: string; asset_path: string; asset_kind: string; version: number }>;
+  for (const row of rows) {
+    assigned.set(row.variant_id, {
+      templateId: row.template_id,
+      name: row.name,
+      assetPath: row.asset_path,
+      assetKind: row.asset_kind,
+      version: row.version,
+    });
+  }
+  return assigned;
+}
+
 export function listBatchPackagingAssignments(batchId: string, projectId: string, db = getDatabase()) {
   const batch = db.prepare("SELECT project_id FROM batches WHERE id = ?").get(batchId) as { project_id: string } | undefined;
   if (!batch || batch.project_id !== projectId) throw new Error("批次不存在或不属于当前项目");

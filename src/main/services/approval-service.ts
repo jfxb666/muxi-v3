@@ -26,6 +26,19 @@ export interface CreateApprovalInput {
   reviewerLabel?: string;
 }
 
+/**
+ * QA states that did not pass outright: a warning is a soft anomaly and needs_review means the
+ * checks could not be automated. Neither may reach an export without a written human reason, so an
+ * unverified render can never be shipped on a silent click.
+ */
+const UNVERIFIED_QA_STATUSES = new Set(["warning", "needs_review"]);
+
+function qaStatusLabel(status: string): string {
+  if (status === "warning") return "警告";
+  if (status === "needs_review") return "待人工确认";
+  return status;
+}
+
 export function getLatestQaReport(renderJobId: string): QaSummary | undefined {
   return getDatabase().prepare(
     `SELECT id, overall_status, created_at
@@ -72,8 +85,8 @@ export function createApproval(input: CreateApprovalInput): string {
   if (qa.overall_status === "failed" && input.decision === "approved") {
     throw new Error("QA 存在阻断项，不能批准");
   }
-  if (input.decision === "approved" && qa.overall_status === "warning" && !input.reason?.trim()) {
-    throw new Error("QA 为警告状态，批准时必须填写人工确认理由");
+  if (input.decision === "approved" && UNVERIFIED_QA_STATUSES.has(qa.overall_status) && !input.reason?.trim()) {
+    throw new Error(`QA 为${qaStatusLabel(qa.overall_status)}状态，批准时必须填写人工确认理由`);
   }
 
   const id = randomUUID();
@@ -111,6 +124,10 @@ export function getExportAuthorization(renderJobId: string): { qa: QaSummary; ap
   if (approval.decision !== "approved") throw new Error("人工审核未通过（最近一次为驳回），不能导出");
   if (approval.qa_report_id !== qa.id) {
     throw new Error("人工批准未绑定当前 QA 结果，请重新审核后再导出");
+  }
+  // Old approvals written before the reason rule must not smuggle an unverified render out either.
+  if (UNVERIFIED_QA_STATUSES.has(qa.overall_status) && !approval.reason?.trim()) {
+    throw new Error(`QA 为${qaStatusLabel(qa.overall_status)}状态，导出前必须记录人工确认理由`);
   }
   return { qa, approval };
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { getDatabase } from "../database/connection";
 import { chatCompletion, type ChatMessage } from "./provider-adapter";
+import { dropTrailingDuplicate } from "./chat-history";
 import { getProviderById, getProviderForRole, getRoleStatus } from "../services/provider-service";
 import { recordAgentUsage } from "./agent-usage-store";
 
@@ -15,8 +16,9 @@ const MAX_PENDING_PATCHES = 20;
 const PATCH_TTL_MS = 30 * 60 * 1000;
 const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".mp4", ".mov", ".mkv", ".mp3", ".wav", ".flac", ".pdf", ".zip", ".7z", ".exe", ".dll", ".so", ".dylib", ".db", ".sqlite", ".bin", ".woff", ".woff2", ".ttf", ".otf"]);
 const IGNORED_NAMES = new Set([".git", "node_modules", "dist", "out", "coverage", ".next", ".vite", ".cache", ".turbo"]);
-const SECRET_NAME = /(^|[._-])(\.env|secrets?|credentials?|private|id_rsa|id_ed25519)([._-]|$)/i;
-const SECRET_LINE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)\s*[:=]|authorization\s*[:=]\s*["']?bearer\s+[a-z0-9._~+/-]{12,}|(?:gh[pousr]_[a-z0-9]{12,}|sk-[a-z0-9]{12,}|AKIA[0-9A-Z]{16})/i;
+const SECRET_NAME = /(^|[._-])(\.env|secrets?|credentials?|private|id_rsa|id_ed25519)([._-]|$)|\.(pem|key|crt|der|p12|pfx|jks|keystore|ppk)$/i;
+const SECRET_LINE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)\s*[:=]|authorization\s*[:=]\s*["']?bearer\s+[a-z0-9._~+/-]{12,}|-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----|-----BEGIN PGP PRIVATE KEY BLOCK-----|(?:gh[pousr]_[a-z0-9]{12,}|sk-[a-z0-9]{12,}|AKIA[0-9A-Z]{16})/i;
+const CHECK_LOADED_FILE = /(^|\/)(?:vitest|vite|jest|playwright)\.config\.[cm]?[jt]s$|\.(?:test|spec)\.[cm]?[jt]sx?$|(^|\/)package\.json$/;
 
 type PendingFile = { path: string; content: string; previousContent: string | null; previousHash: string | null; reason: string };
 type PendingPatch = { id: string; files: PendingFile[]; createdAt: string };
@@ -210,6 +212,22 @@ export function getPendingDeveloperPatch(patchId: string): { id: string; files: 
   return patch ? { id: patch.id, files: patch.files.map(({ path: filePath, reason, content, previousContent }) => ({ path: filePath, reason, content, previousContent })), createdAt: patch.createdAt } : null;
 }
 
+export function describePendingPatchForConfirmation(patch: { files: Array<{ path: string; reason: string; content: string; previousContent: string | null }> }): string {
+  return patch.files.map((file) => {
+    const next = file.content.split("\n");
+    const reason = String(file.reason).replace(/[\r\n\t]/g, " ").slice(0, 160);
+    const risk = CHECK_LOADED_FILE.test(file.path) ? "\n  ⚠ 该文件会被验证命令加载，其中的代码会以当前用户权限执行" : "";
+    if (file.previousContent === null) return `• ${file.path}：新增文件（${next.length} 行）${risk}\n  ${reason}`;
+    const previous = file.previousContent.split("\n");
+    const firstDiff = next.findIndex((line, index) => line !== previous[index]);
+    const diffIndex = firstDiff >= 0 ? firstDiff : Math.min(next.length, previous.length);
+    const detail = firstDiff === -1 && next.length === previous.length
+      ? "内容未变化"
+      : `修改：${previous.length} 行 → ${next.length} 行；差异起始于第 ${diffIndex + 1} 行`;
+    return `• ${file.path}：${detail}${risk}\n  ${reason}`;
+  }).join("\n");
+}
+
 export async function applyDeveloperPatch(patchId: string): Promise<{ applied: string[] }> {
   const root = requireWorkspace();
   prunePendingPatches();
@@ -318,8 +336,8 @@ export async function replyToDeveloperAgent(input: { message: string; history?: 
   if (!status?.ready) throw new Error(status?.reason || primary?.reason || "请先配置开发工程师主模型、代码模型或快速模型");
   const provider = getProviderForRole(activeRole);
   if (!provider) throw new Error("开发工程师模型当前不可用，请检查 Provider 和 API Key");
-  const history: ChatMessage[] = (input.history || []).filter((item) => item.role === "user" || item.role === "assistant").slice(-8)
-    .map((item) => ({ role: item.role, content: item.content.slice(0, 2000) }));
+  const history = dropTrailingDuplicate((input.history || []).filter((item) => item.role === "user" || item.role === "assistant").slice(-8)
+    .map((item) => ({ role: item.role, content: item.content.slice(0, 2000) })), input.message);
   const messages: ChatMessage[] = [{ role: "system", content: developerSystemPrompt }, ...history, { role: "user", content: input.message.slice(0, 4000) }];
   let pendingPatch: { id: string; files: Array<{ path: string; reason: string; diffPreview: string }>; totalBytes: number } | null = null;
   const seen = new Set<string>();

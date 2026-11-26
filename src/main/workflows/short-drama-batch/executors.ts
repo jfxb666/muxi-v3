@@ -4,7 +4,7 @@ import path from "node:path";
 import { getDatabase } from "../../database/connection";
 import { analyzeAsset, type AnalysisResult } from "../../ai/analysis-service";
 import { isAutoRenderEligible } from "../../ai/evidence-logic";
-import { resolveFfmpegPath } from "../../media/ffmpeg";
+import { ffprobeMedia, resolveFfmpegPath } from "../../media/ffmpeg";
 import { ensureSceneEvidence, listEvidenceForAsset } from "../../services/evidence-service";
 import { listStoryKnowledge } from "../../services/story-knowledge-service";
 import { ensureTranscriptEvidence } from "../../services/transcription-service";
@@ -12,6 +12,8 @@ import * as assetService from "../../services/asset-service";
 import * as projectService from "../../services/project-service";
 import * as providerService from "../../services/provider-service";
 import * as batchService from "../../services/batch-service";
+import { DEFAULT_DEDUPE_THRESHOLD } from "../../services/variant-similarity";
+import { listOutrosForVariants, listTemplatesForVariants } from "../../services/template-library-service";
 import {
   computeWorkflowSourceFingerprint,
   computeWorkflowStageConfigHash,
@@ -19,7 +21,7 @@ import {
   writeWorkflowArtifact,
 } from "../artifact-store";
 import type { WorkflowArtifactInput, WorkflowValidationReport } from "../contracts";
-import { createNativeJianyingDrafts, DEFAULT_MAX_NATIVE_COPY_BYTES } from "./jianying-adapter";
+import { createNativeJianyingDrafts, DEFAULT_MAX_NATIVE_COPY_BYTES, type NativeTimelineOutro, type NativeTimelineTemplate } from "./jianying-adapter";
 import { registerWorkflowExecutor, type WorkflowExecutorContext, type WorkflowExecutorResult } from "../executor-registry-core";
 
 const PRODUCER_VERSION = "muxi-short-drama-executors/0.2.0";
@@ -364,7 +366,7 @@ async function executeDurationSolver(context: WorkflowExecutorContext): Promise<
       const durationMinSec = typeof context.stage.config.durationMinSec === "number" ? Math.max(5, Math.min(300, Math.floor(context.stage.config.durationMinSec))) : 30;
       const durationMaxSec = typeof context.stage.config.durationMaxSec === "number" ? Math.max(durationMinSec + 1, Math.min(600, Math.floor(context.stage.config.durationMaxSec))) : 60;
       const durationToleranceSec = typeof context.stage.config.durationToleranceSec === "number" ? Math.max(0, Math.min(600, Math.floor(context.stage.config.durationToleranceSec))) : 30;
-      const dedupeThreshold = typeof context.stage.config.dedupeThreshold === "number" ? Math.max(0, Math.min(1, context.stage.config.dedupeThreshold)) : 0.82;
+      const dedupeThreshold = typeof context.stage.config.dedupeThreshold === "number" ? Math.max(0, Math.min(1, context.stage.config.dedupeThreshold)) : DEFAULT_DEDUPE_THRESHOLD;
       selected = batchService.createBatch({
         projectId: context.run.projectId,
         name: workflowBatchName,
@@ -421,7 +423,7 @@ async function executeAudioSnap(context: WorkflowExecutorContext): Promise<Workf
   const header = lines.shift();
   if (header !== "batch_id\tvariant_id\torder_index\tcandidate_id\tasset_id\tstart_ms\tend_ms\trole") throw new Error("组合计划格式不匹配，无法执行音频落点吸附");
   const output = [`${header}\tsnap_delta_ms\tsnap_applied`];
-  let snappedCount = 0;
+  let snappedCount = 0, maxAppliedDeltaMs = 0, outOfBounds = 0;
   for (const line of lines) {
     assertNotAborted(context.signal);
     const columns = line.split("\t");
@@ -432,13 +434,18 @@ async function executeAudioSnap(context: WorkflowExecutorContext): Promise<Workf
       .sort((a,b) => Math.abs(a-endMs)-Math.abs(b-endMs))[0];
     const delta = nearest === undefined ? 0 : nearest-endMs;
     const apply = nearest !== undefined && Math.abs(delta) <= 1200;
-    if (apply) { columns[6] = String(nearest); snappedCount++; }
+    if (apply) {
+      if (Math.abs(delta) > 1200 || nearest <= startMs) outOfBounds++;
+      maxAppliedDeltaMs = Math.max(maxAppliedDeltaMs, Math.abs(delta));
+      columns[6] = String(nearest);
+      snappedCount++;
+    }
     output.push([...columns,String(apply?delta:0),String(apply)].join("\t"));
   }
   const artifact = await persistText(context,"snapped_plan",output.join("\n"),"text/tab-separated-values",fingerprint,inputs);
   return { artifacts:[artifact],validation:validation("short-drama.audio-snap","基于本地 FFmpeg 静音区间生成音频落点建议",[
     {id:"plan-rows",passed:output.length>1,message:`处理 ${output.length-1} 个时间线片段`},
-    {id:"snap-bounds",passed:true,message:`吸附 ${snappedCount} 个片段终点；单次最大偏移 1200ms；未写回原方案`},
+    {id:"snap-bounds",passed:outOfBounds===0,message:`吸附 ${snappedCount} 个片段终点；实际最大偏移 ${maxAppliedDeltaMs}ms（上限 1200ms）；越界 ${outOfBounds} 处；未写回原方案`},
   ]) };
 }
 
@@ -456,7 +463,7 @@ async function executeValidateIterate(context: WorkflowExecutorContext): Promise
   }
   const db = getDatabase();
   const variants = Array.from(grouped.entries()).map(([variantId,segments]) => {
-    const variant = db.prepare("SELECT v.id,b.duration_min_sec,b.duration_max_sec FROM variants v JOIN batches b ON b.id=v.batch_id WHERE v.id=? AND b.project_id=?").get(variantId,context.run.projectId) as {id:string;duration_min_sec:number;duration_max_sec:number}|undefined;
+    const variant = db.prepare("SELECT v.id,b.duration_min_sec,b.duration_max_sec,b.duration_tolerance_sec FROM variants v JOIN batches b ON b.id=v.batch_id WHERE v.id=? AND b.project_id=?").get(variantId,context.run.projectId) as {id:string;duration_min_sec:number;duration_max_sec:number;duration_tolerance_sec:number}|undefined;
     const errors:string[]=[];
     if(!variant) errors.push("方案不存在或不属于当前项目");
     let total=0;
@@ -479,7 +486,12 @@ async function executeValidateIterate(context: WorkflowExecutorContext): Promise
       if(segments.slice(0,index).some((other)=>other.candidateId===segment.candidateId)) errors.push(`候选 ${segment.candidateId.slice(0,8)} 在同一方案中重复`);
       if(segments.slice(0,index).some((other)=>other.assetId===segment.assetId&&Math.min(other.endMs,segment.endMs)-Math.max(other.startMs,segment.startMs)>500)) errors.push(`片段 ${index+1} 与前序片段时间重叠`);
     });
-    if(variant&&(total<variant.duration_min_sec*1000||total>variant.duration_max_sec*1000)) errors.push(`方案总时长 ${(total/1000).toFixed(1)}s 不在 ${variant.duration_min_sec}-${variant.duration_max_sec}s 范围`);
+    if(variant){
+      // Same tolerance rule as variant-validator: only the upper bound is tolerated, the lower bound stays strict.
+      const minMs=variant.duration_min_sec*1000;
+      const maxMs=(variant.duration_max_sec+variant.duration_tolerance_sec)*1000;
+      if(total<minMs||total>maxMs) errors.push(`方案总时长 ${(total/1000).toFixed(1)}s 不在 ${variant.duration_min_sec}-${variant.duration_max_sec}s（含 ${variant.duration_tolerance_sec}s 容差）范围`);
+    }
     return {variantId,segmentCount:segments.length,totalDurationMs:total,errors,passed:errors.length===0};
   });
   const { fingerprint } = await collectSources(context.run.projectId,context.signal);
@@ -632,6 +644,9 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
     subtitlesByAsset.set(assetId, rows);
   }
   const assets = new Map(sources.map((source) => [source.asset.id, source]));
+  const variantIds = manifest.variants.map((variant) => variant.id);
+  const outroAssignments = listOutrosForVariants(context.run.projectId, variantIds);
+  const templateAssignments = listTemplatesForVariants(context.run.projectId, variantIds);
   const variants = manifest.variants.map((variant) => ({
     id: variant.id,
     title: variant.title,
@@ -659,7 +674,49 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
         fileSizeBytes: source.sizeBytes,
       };
     }),
+    outro: undefined as NativeTimelineOutro | undefined,
+    template: undefined as NativeTimelineTemplate | undefined,
   }));
+  // Outro assets are resolved here rather than in the adapter: only this stage may touch the
+  // project's asset records, and a broken outro must fail before any draft directory is written.
+  const outroSkipped: string[] = [];
+  for (const variant of variants) {
+    const assignment = outroAssignments.get(variant.id);
+    if (!assignment) continue;
+    if (assignment.assetKind !== "video" && assignment.assetKind !== "image") {
+      outroSkipped.push(`${variant.title}：片尾「${assignment.name}」是纯文本内容，尚未写入剪映草稿`);
+      continue;
+    }
+    const assetPath = assignment.assetPath;
+    if (!assetPath || !path.isAbsolute(assetPath)) throw new Error(`片尾「${assignment.name}」素材路径无效：${assetPath ?? "(空)"}`);
+    const stat = await fs.promises.stat(assetPath).catch(() => null);
+    if (!stat?.isFile()) throw new Error(`片尾「${assignment.name}」素材文件不存在：${assetPath}`);
+    let durationMs = 3000;
+    if (assignment.assetKind === "video") {
+      const probe = await ffprobeMedia(assetPath);
+      if (!probe.durationMs || probe.durationMs <= 0) throw new Error(`无法读取片尾视频时长：${assetPath}`);
+      durationMs = Math.round(probe.durationMs);
+    }
+    variant.outro = { sourcePath: assetPath, kind: assignment.assetKind === "video" ? "video" : "image", durationMs };
+  }
+  for (const variant of variants) {
+    const assignment = templateAssignments.get(variant.id);
+    if (!assignment) continue;
+    if (assignment.assetKind !== "video" && assignment.assetKind !== "image") {
+      throw new Error(`模板「${assignment.name}」素材类型无效：${assignment.assetKind}`);
+    }
+    if (!path.isAbsolute(assignment.assetPath)) throw new Error(`模板「${assignment.name}」素材路径无效：${assignment.assetPath}`);
+    const stat = await fs.promises.stat(assignment.assetPath).catch(() => null);
+    if (!stat?.isFile()) throw new Error(`模板「${assignment.name}」素材文件不存在：${assignment.assetPath}`);
+    if (assignment.assetKind === "image") {
+      variant.template = { sourcePath: assignment.assetPath, kind: "image" };
+      continue;
+    }
+    const probe = await ffprobeMedia(assignment.assetPath);
+    if (!probe.durationMs || probe.durationMs <= 0) throw new Error(`无法读取模板视频时长：${assignment.assetPath}`);
+    variant.template = { sourcePath: assignment.assetPath, kind: "video", durationMs: Math.round(probe.durationMs) };
+  }
+
   const maxNativeCopyBytes = typeof context.stage.config.maxNativeDraftCopyBytes === "number"
     ? Math.max(0, Math.floor(context.stage.config.maxNativeDraftCopyBytes))
     : DEFAULT_MAX_NATIVE_COPY_BYTES;
@@ -689,6 +746,17 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
       estimatedMediaCopyBytes: result.estimatedMediaCopyBytes,
       generatedAt: new Date().toISOString(),
       drafts: result.drafts,
+      outros: variants.filter((variant) => variant.outro).map((variant) => ({
+        variantId: variant.id,
+        sourcePath: variant.outro?.sourcePath,
+        kind: variant.outro?.kind,
+        durationMs: variant.outro?.durationMs,
+      })),
+      templates: variants.filter((variant) => variant.template).map((variant) => ({
+        variantId: variant.id,
+        sourcePath: variant.template?.sourcePath,
+        kind: variant.template?.kind,
+      })),
       safety: {
         forceWrite: false,
         note: "严格遵循 capcut-cli 的本机版本写入保护；不会使用 --force-write。桌面打开、播放和保存回读仍需人工验收。",
@@ -704,6 +772,18 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
       { id: "native-count", passed: result.drafts.length === manifest.variants.length, message: `为 ${result.drafts.length} 条方案生成独立原生草稿` },
       { id: "lint", passed: result.drafts.every((draft) => draft.lintExitCode < 2), message: "所有草稿通过 capcut-cli lint（可能包含需人工处理的警告）" },
       { id: "version-guard", passed: result.drafts.every((draft) => draft.writeGuard !== "refuse"), message: "生成过程没有绕过剪映版本写入保护" },
+      {
+        id: "outro-track",
+        passed: outroSkipped.length === 0,
+        message: outroSkipped.length === 0
+          ? `${variants.filter((variant) => variant.outro).length} 条方案已把片尾素材写入独立视频轨`
+          : `以下片尾尚未写入草稿：${outroSkipped.join("；")}`,
+      },
+      {
+        id: "template-track",
+        passed: variants.every((variant) => variant.template || !templateAssignments.has(variant.id)),
+        message: `${variants.filter((variant) => variant.template).length} 条方案已把模板素材铺满整条时间线（常驻叠加轨）`,
+      },
     ]),
   };
 }

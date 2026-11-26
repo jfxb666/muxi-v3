@@ -102,6 +102,25 @@ describe("approval service", () => {
     })).not.toThrow();
   });
 
+  it("requires a reason when approving a QA that could not be verified automatically", () => {
+    addQa("q1", "needs_review", "2026-01-01 00:00:00");
+    expect(() => createApproval({ renderJobId: JOB_ID, decision: "approved" }))
+      .toThrow(/QA 为待人工确认状态，批准时必须填写人工确认理由/);
+    expect(() => createApproval({
+      renderJobId: JOB_ID, decision: "approved", reason: "已逐帧看过，黑场为剧本设计",
+    })).not.toThrow();
+    expect(getExportAuthorization(JOB_ID).qa.overall_status).toBe("needs_review");
+  });
+
+  it("refuses export for a legacy approval that left an unverified QA without a reason", () => {
+    addQa("q1", "needs_review", "2026-01-01 00:00:00");
+    testState.db!.prepare(
+      "INSERT INTO approvals (id, render_job_id, decision, reason, qa_report_id) VALUES ('legacy-approval', ?, 'approved', NULL, 'q1')"
+    ).run(JOB_ID);
+    expect(() => getExportAuthorization(JOB_ID))
+      .toThrow(/QA 为待人工确认状态，导出前必须记录人工确认理由/);
+  });
+
   it("keeps invalidated approvals as audit history", () => {
     addQa("q1", "passed", "2026-01-01 00:00:00");
     const id = createApproval({ renderJobId: JOB_ID, decision: "approved" });

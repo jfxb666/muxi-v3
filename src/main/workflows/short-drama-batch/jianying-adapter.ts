@@ -23,6 +23,19 @@ export interface NativeTimelineSegment {
   captions?: NativeTimelineCaption[];
 }
 
+export interface NativeTimelineOutro {
+  sourcePath: string;
+  kind: "video" | "image";
+  durationMs: number;
+}
+
+export interface NativeTimelineTemplate {
+  sourcePath: string;
+  kind: "video" | "image";
+  /** Natural length of a video asset; looped across the timeline. Unused for a still image. */
+  durationMs?: number;
+}
+
 export interface NativeTimelineSpecInput {
   draftName: string;
   displayName: string;
@@ -30,6 +43,10 @@ export interface NativeTimelineSpecInput {
   height: number;
   fps: number;
   segments: NativeTimelineSegment[];
+  /** Appended after the last main segment on its own track; omitted when the assignment is not renderable. */
+  outro?: NativeTimelineOutro;
+  /** Persistent overlay spanning the whole timeline; omitted when no template is assigned. */
+  template?: NativeTimelineTemplate;
 }
 
 export interface CapcutCompileSpec {
@@ -37,11 +54,12 @@ export interface CapcutCompileSpec {
   width: number;
   height: number;
   fps: number;
-  ratio: string;
+  /** Left to capcut-cli: an explicit label is validated against its presets, and "original" is not one of them. */
+  ratio?: string;
   tracks: Array<{
     type: "video";
     name: string;
-    items: Array<{ path?: string; text?: string; start: number; duration: number; sourceStart?: number; type?: "video" }>;
+    items: Array<{ path?: string; text?: string; start: number; duration: number; sourceStart?: number; type?: "video" | "photo" }>;
   }>;
 }
 
@@ -80,15 +98,60 @@ export function buildCapcutTimelineSpec(input: NativeTimelineSpecInput): CapcutC
     cursorMs += segment.durationMs;
   }
 
+  const tracks: CapcutCompileSpec["tracks"] = [
+    { type: "video", name: `MUXI 主视频轨 · ${input.displayName}`, items: videoItems },
+  ];
+  if (input.outro) {
+    const outro = input.outro;
+    if (!path.isAbsolute(outro.sourcePath) || (outro.kind !== "video" && outro.kind !== "image") ||
+        !Number.isSafeInteger(outro.durationMs) || outro.durationMs <= 0) {
+      throw new Error("片尾素材路径、类型或时长无效");
+    }
+    // A separate track keeps the outro from being re-trimmed when a main segment changes.
+    tracks.push({
+      type: "video",
+      name: `MUXI 片尾 · ${input.displayName}`,
+      items: [{
+        path: outro.sourcePath,
+        start: cursorMs / 1000,
+        duration: outro.durationMs / 1000,
+        sourceStart: 0,
+        type: outro.kind === "image" ? "photo" : "video",
+      }],
+    });
+  }
+  if (input.template) {
+    const template = input.template;
+    if (!path.isAbsolute(template.sourcePath) || (template.kind !== "video" && template.kind !== "image")) {
+      throw new Error("模板素材路径或类型无效");
+    }
+    const totalMs = cursorMs + (input.outro?.durationMs ?? 0);
+    const items: CapcutCompileSpec["tracks"][number]["items"] = [];
+    if (template.kind === "image") {
+      items.push({ path: template.sourcePath, start: 0, duration: totalMs / 1000, sourceStart: 0, type: "photo" });
+    } else {
+      const loopMs = template.durationMs;
+      if (!Number.isSafeInteger(loopMs) || (loopMs ?? 0) <= 0) throw new Error("模板视频时长无效");
+      // A video template shorter than the timeline is repeated; the last copy is clipped to fit.
+      for (let startMs = 0; startMs < totalMs; startMs += loopMs as number) {
+        items.push({
+          path: template.sourcePath,
+          start: startMs / 1000,
+          duration: Math.min(loopMs as number, totalMs - startMs) / 1000,
+          sourceStart: 0,
+          type: "video",
+        });
+      }
+    }
+    // Last track = topmost overlay, so the template stays visible over the outro as well.
+    tracks.push({ type: "video", name: `MUXI 模板 · ${input.displayName}`, items });
+  }
   return {
     name: input.displayName,
     width: input.width,
     height: input.height,
     fps: input.fps,
-    ratio: "original",
-    tracks: [
-      { type: "video", name: `MUXI 主视频轨 · ${input.displayName}`, items: videoItems },
-    ],
+    tracks,
   };
 }
 
@@ -250,6 +313,27 @@ function runCapcutCli(cliPath: string, args: string[], signal: AbortSignal, time
   });
 }
 
+/**
+ * Removes a draft directory that this attempt created and failed to finish.
+ * Callers only reach it when no matching draft was registered before the attempt,
+ * so this can never delete a draft the user already had.
+ */
+export async function removeFailedDraftDirectory(draftsDir: string, draftName: string): Promise<string | null> {
+  const target = path.join(draftsDir, draftName);
+  if (!draftName || path.basename(target) !== draftName || path.dirname(path.resolve(target)) !== path.resolve(draftsDir)) {
+    return `拒绝清理非预期路径：${target}`;
+  }
+  try {
+    const stat = await fs.lstat(target);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+    await fs.rm(target, { recursive: true, force: true });
+    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return (error as Error).message;
+  }
+}
+
 async function loadSidecar(draftPath: string): Promise<DraftSidecar | null> {
   try {
     return JSON.parse(await fs.readFile(path.join(draftPath, ".muxi-workflow.json"), "utf8")) as DraftSidecar;
@@ -352,6 +436,8 @@ export async function createNativeJianyingDrafts(input: {
       fileSizeBytes: number | null;
       captions?: NativeTimelineCaption[];
     }>;
+    outro?: NativeTimelineOutro;
+    template?: NativeTimelineTemplate;
   }>;
   signal: AbortSignal;
   maxMediaCopyBytes?: number;
@@ -425,6 +511,8 @@ export async function createNativeJianyingDrafts(input: {
         sourceFingerprint: input.sourceFingerprint,
         displayName,
         segments: variant.segments,
+        outro: variant.outro ?? null,
+        template: variant.template ?? null,
       });
       const draftName = `MUXI-${input.projectId.slice(0, 8)}-${input.workflowRunId.slice(0, 8)}-${variant.id.slice(0, 8)}-${contentFingerprint.slice(0, 8)}`;
       const spec = buildCapcutTimelineSpec({
@@ -434,6 +522,8 @@ export async function createNativeJianyingDrafts(input: {
         height: first.height && first.height > 0 ? Math.round(first.height) : 1080,
         fps: first.fps && first.fps > 0 ? first.fps : 30,
         segments: variant.segments,
+        ...(variant.outro ? { outro: variant.outro } : {}),
+        ...(variant.template ? { template: variant.template } : {}),
       });
       const specFingerprint = computeWorkflowFingerprint(spec);
       const existingProjects = parseJson<CliProjectsResult>(
@@ -459,38 +549,48 @@ export async function createNativeJianyingDrafts(input: {
       } else {
         const specPath = path.join(stagingDir, `variant-${index + 1}.json`);
         await fs.writeFile(specPath, JSON.stringify(spec, null, 2), "utf8");
-        const compile = await runCapcutCli(cliPath, ["compile", specPath, "--out", path.join(jianyingDraftsDir, draftName), "--template", "auto", "--jianying"], input.signal);
-        if (compile.status !== 0) {
-          throw new Error(`剪映草稿生成失败（退出码 ${String(compile.status)}）：${compile.stderr.slice(-1500)}`);
+        try {
+          const compile = await runCapcutCli(cliPath, ["compile", specPath, "--out", path.join(jianyingDraftsDir, draftName), "--template", "auto", "--jianying"], input.signal);
+          if (compile.status !== 0) {
+            throw new Error(`剪映草稿生成失败（退出码 ${String(compile.status)}）：${compile.stderr.slice(-1500)}`);
+          }
+          const result = parseJson<CompileResult>(compile.stdout, "compile");
+          if (!result.ok || !result.draft_path || path.basename(result.draft_path) !== draftName) {
+            throw new Error("capcut-cli 返回的草稿路径或生成状态无效");
+          }
+          draftPath = path.resolve(result.draft_path);
+          if (!path.isAbsolute(result.draft_path) || path.basename(draftPath) !== draftName) {
+            throw new Error("capcut-cli 返回的草稿路径不符合预期");
+          }
+          const registered = parseJson<CliProjectsResult>(
+            (await runCapcutCli(cliPath, ["projects", draftName, "--drafts", jianyingDraftsDir], input.signal)).stdout,
+            "projects",
+          );
+          const registeredMatches = (registered.projects || []).filter(
+            (project) => project.folder === draftName && path.resolve(path.dirname(project.path)) === draftPath,
+          );
+          if (registeredMatches.length !== 1) throw new Error("剪映草稿未能在本机草稿库中唯一定位，已停止后续处理");
+          warnings = result.warnings || [];
+          await fs.writeFile(path.join(draftPath, ".muxi-workflow.json"), JSON.stringify({
+            schemaVersion: 1,
+            workflowRunId: input.workflowRunId,
+            variantId: variant.id,
+            sourceFingerprint: input.sourceFingerprint,
+            specFingerprint,
+            draftName,
+            capcutCliVersion: CAPCUT_CLI_VERSION,
+            status: "created_pending_lint",
+            generatedAt: new Date().toISOString(),
+          } satisfies DraftSidecar, null, 2), "utf8");
+        } catch (error) {
+          // A half-written draft without a sidecar permanently blocks this draftName,
+          // because the reuse check rejects any directory it cannot verify.
+          const cleanupError = await removeFailedDraftDirectory(jianyingDraftsDir, draftName);
+          const suffix = cleanupError
+            ? `；本次未完成的草稿目录清理失败，请手动删除 ${path.join(jianyingDraftsDir, draftName)}：${cleanupError}`
+            : "；已清理本次未完成的草稿目录，可直接重试同一方案";
+          throw new Error(`${(error as Error).message}${suffix}`);
         }
-        const result = parseJson<CompileResult>(compile.stdout, "compile");
-        if (!result.ok || !result.draft_path || path.basename(result.draft_path) !== draftName) {
-          throw new Error("capcut-cli 返回的草稿路径或生成状态无效");
-        }
-        draftPath = path.resolve(result.draft_path);
-        if (!path.isAbsolute(result.draft_path) || path.basename(draftPath) !== draftName) {
-          throw new Error("capcut-cli 返回的草稿路径不符合预期");
-        }
-        const registered = parseJson<CliProjectsResult>(
-          (await runCapcutCli(cliPath, ["projects", draftName, "--drafts", jianyingDraftsDir], input.signal)).stdout,
-          "projects",
-        );
-        const registeredMatches = (registered.projects || []).filter(
-          (project) => project.folder === draftName && path.resolve(path.dirname(project.path)) === draftPath,
-        );
-        if (registeredMatches.length !== 1) throw new Error("剪映草稿未能在本机草稿库中唯一定位，已停止后续处理");
-        warnings = result.warnings || [];
-        await fs.writeFile(path.join(draftPath, ".muxi-workflow.json"), JSON.stringify({
-          schemaVersion: 1,
-          workflowRunId: input.workflowRunId,
-          variantId: variant.id,
-          sourceFingerprint: input.sourceFingerprint,
-          specFingerprint,
-          draftName,
-          capcutCliVersion: CAPCUT_CLI_VERSION,
-          status: "created_pending_lint",
-          generatedAt: new Date().toISOString(),
-        } satisfies DraftSidecar, null, 2), "utf8");
       }
       results.push(await verifyAndDescribeDraft({
         cliPath,

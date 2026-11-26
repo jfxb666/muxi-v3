@@ -1,3 +1,7 @@
+// 单一去重默认值：数据库列默认值、展示/校验路径与工作流建批的兜底都读它，
+// 避免同一条产品规则在多处写出不同的数字。
+export const DEFAULT_DEDUPE_THRESHOLD = 0.65;
+
 export interface CompositionSegment {
   candidateId: string;
   assetId: string;
@@ -34,7 +38,7 @@ function intervalIou(aStart: number, aEnd: number, bStart: number, bEnd: number)
 export function computeVariantSimilarity(
   a: VariantComposition,
   b: VariantComposition,
-  threshold = 0.65
+  threshold = DEFAULT_DEDUPE_THRESHOLD
 ): SimilarityResult {
   const aCandidates = new Set(a.segments.map((segment) => segment.candidateId));
   const bCandidates = new Set(b.segments.map((segment) => segment.candidateId));
@@ -80,7 +84,7 @@ export function computeVariantSimilarity(
 
 export function findDuplicatePairs(
   variants: VariantComposition[],
-  threshold = 0.65
+  threshold = DEFAULT_DEDUPE_THRESHOLD
 ): Array<{ aId: string; bId: string; score: number; reasons: string[] }> {
   const pairs: Array<{ aId: string; bId: string; score: number; reasons: string[] }> = [];
   for (let i = 0; i < variants.length; i++) {

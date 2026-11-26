@@ -27,6 +27,7 @@ import { generateAssetThumbnail } from "../services/thumbnail-service";
 import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
 import { replyToAgent, replyToPortfolioAgent } from "../ai/agent-service";
+import { describeChatProposal, describeProposalReply, type WorkflowPrecondition } from "../ai/chat-proposal";
 import * as workflowService from "../workflows/workflow-service";
 import { dispatchWorkflowRun } from "../workflows/executor-registry";
 import * as workflowMaintenance from "../workflows/maintenance";
@@ -490,7 +491,7 @@ function registerIpcHandlersGuarded(): void {
         type: "warning",
         title: "确认应用 Agent 补丁",
         message: `即将修改本地工作区中的 ${patch.files.length} 个文件`,
-        detail: patch.files.map((file) => `• ${file.path}：${String(file.reason).replace(/[\r\n\t]/g, " ").slice(0, 160)}`).join("\n") + "\n\n请确认你已检查工作台中的修改前后内容。应用后会直接写入所选工作区。",
+        detail: developerAgent.describePendingPatchForConfirmation(patch) + "\n\n请确认你已检查工作台中的修改前后内容。应用后会直接写入所选工作区。",
         buttons: ["取消", "应用补丁"],
         defaultId: 0,
         cancelId: 0,
@@ -764,37 +765,22 @@ function registerIpcHandlersGuarded(): void {
         })).max(8).optional(),
       }), raw);
       const reply = await replyToAgent(input);
-      let run: agentRuntime.AgentRunSnapshot | null = null;
-      let workflowRun: ReturnType<typeof workflowService.createWorkflowRun> | null = null;
-      let runStartError: string | undefined;
-      try {
-        if (reply.suggestedAction === "scan_assets") {
-          run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "scan_project", approved: true });
-        } else if (reply.suggestedAction === "prepare_local_evidence") {
-          run = agentRuntime.startAgentRun({ projectId: input.projectId, tool: "prepare_local_evidence", approved: true });
-        } else if (reply.suggestedAction === "start_short_drama_workflow") {
-          const project = projectService.getProjectById(input.projectId);
-          if (!project) throw new Error("项目不存在");
-          if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动短剧批量剪辑工作流");
-          const active = workflowService.listWorkflowRuns(input.projectId).find((item) => ["queued", "running", "paused"].includes(item.status));
-          if (active) throw new Error("当前项目已有活动工作流，请先在工作流页面完成或处理现有任务");
-          workflowRun = workflowService.createWorkflowRun({ projectId: input.projectId, definition: SHORT_DRAMA_BATCH_WORKFLOW });
-          void dispatchWorkflowRun({ runId: workflowRun.id }).catch(() => undefined);
-        }
-      } catch (error) {
-        runStartError = error instanceof Error ? error.message : "Agent 本地任务启动失败";
+      // Chat never mutates local state on its own: a model verdict is a proposal until the
+      // operator presses the matching confirm control, which calls the dedicated start IPC.
+      let precondition: WorkflowPrecondition | undefined;
+      if (reply.suggestedAction === "start_short_drama_workflow") {
+        const project = projectService.getProjectById(input.projectId);
+        precondition = {
+          projectExists: Boolean(project),
+          rightsConfirmed: Boolean(project?.rights_confirmed_at),
+          activeRun: Boolean(project) && workflowService.listWorkflowRuns(input.projectId)
+            .some((item) => ["queued", "running", "paused"].includes(item.status)),
+        };
       }
-      if (reply.suggestedAction !== "none") {
-        reply.reply = run
-          ? reply.suggestedAction === "scan_assets"
-            ? "收到，你明确要求扫描素材库。本地增量扫描已启动；当前显示的是实际任务状态，完成后我会汇报扫描统计。"
-            : "收到，你明确要求进行本地场景切分或语音转写。任务已启动；处理过程与结果会显示在下方，素材内容不会上传到聊天模型。"
-          : reply.suggestedAction === "start_short_drama_workflow" && workflowRun
-            ? "短剧批量剪辑工作流已创建并提交调度。你可以进入工作流页面查看每个阶段的状态、审批和产物。"
-            : `我没有启动任务：${runStartError || "当前项目条件不满足执行要求"}。请检查项目授权、素材目录和已有任务状态后重试。`;
-      }
+      const proposal = describeChatProposal(reply.suggestedAction, precondition);
+      if (proposal) reply.reply = describeProposalReply(proposal);
       agentConversationStore.appendAgentConversationTurn("production_project", input.projectId, input.message, reply.reply);
-      return ok({ ...reply, run, workflowRun, runStartError });
+      return ok({ ...reply, proposal, run: null, workflowRun: null });
     } catch (err) { return fail(err); }
   });
 
@@ -1298,6 +1284,8 @@ function registerIpcHandlersGuarded(): void {
         durationMinSec: z.number().int().min(5).max(600),
         durationMaxSec: z.number().int().min(10).max(900),
         durationToleranceSec: z.number().int().min(0).max(600).optional(),
+        maxHookReuse: z.number().int().min(1).max(20).optional(),
+        maxEndingReuse: z.number().int().min(1).max(20).optional(),
         qualityThreshold: z.enum(["low", "medium", "high"]),
         dedupeThreshold: z.number().min(0).max(1),
         strategy: z.string().max(50),

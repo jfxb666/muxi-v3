@@ -3,7 +3,7 @@ import {
   Archive, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Cpu, Download, FlaskConical, FolderOpen,
   Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wifi, XCircle,
 } from "lucide-react";
-import { ConfirmDialog, ErrorBanner, formatDateTime, NoticeBanner, PageHeader } from "../components/ui";
+import { ConfirmDialog, ErrorBanner, formatDateTime, NoticeBanner, PageHeader, useConfirmRequest } from "../components/ui";
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
@@ -131,6 +131,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function SettingsPage() {
+  const { confirm, dialog } = useConfirmRequest();
   const [tab, setTab] = useState<"system" | "ai" | "data">("system");
   const [dbPath, setDbPath] = useState("");
   const [toolPaths, setToolPaths] = useState<{ ffmpeg: string; ffprobe: string } | null>(null);
@@ -436,12 +437,7 @@ export function SettingsPage() {
     setBackupPreview(res.data as BackupPreviewData);
   };
 
-  const handleRestoreBackup = async () => {
-    setError(null);
-    setBackupError(null);
-    setDataMessage(null);
-    if (!backupPreview?.valid) { setBackupError("请先预览并通过备份校验"); return; }
-    if (!window.confirm("将备份恢复为一个新项目，不会覆盖现有项目。继续吗？")) return;
+  const restoreBackup = async () => {
     setOperation("restore");
     const res = (await window.muxi.backup.restore({ backupPath, targetDir: restoreDir.trim() || undefined })) as IpcResult;
     setOperation(null);
@@ -449,6 +445,20 @@ export function SettingsPage() {
     const data = res.data as { projectName: string; rootPath: string; counts: Record<string, number> };
     setDataMessage(`已恢复项目「${data.projectName}」到 ${data.rootPath}；素材 ${data.counts.assets}，候选 ${data.counts.candidates}，渲染任务 ${data.counts.renderJobs}`);
     loadProjects();
+  };
+
+  // C-01：恢复备份前用共享确认弹窗（原 window.confirm），取消无副作用。
+  const handleRestoreBackup = () => {
+    setError(null);
+    setBackupError(null);
+    setDataMessage(null);
+    if (!backupPreview?.valid) { setBackupError("请先预览并通过备份校验"); return; }
+    confirm({
+      title: "恢复备份",
+      confirmLabel: "恢复为新项目",
+      description: "将备份恢复为一个新项目，不会覆盖现有项目。",
+      run: restoreBackup,
+    });
   };
 
   const handleExportDiagnostics = async () => {
@@ -513,16 +523,25 @@ export function SettingsPage() {
     if (data.phase === "error" && data.error) setUpdateError(data.error);
   };
 
-  const handleInstallUpdate = async () => {
-    setUpdateError(null);
-    setUpdateMessage(null);
-    if (!window.confirm("安装更新会关闭当前应用并启动安装程序。继续吗？")) return;
+  const installUpdate = async () => {
     setUpdateBusy("install");
     const res = (await window.muxi.update.install()) as IpcResult;
     setUpdateBusy(null);
     if (!res.ok) { setUpdateError(res.error || "启动安装失败"); return; }
     setUpdateStatus(res.data as UpdateStatusData);
     setUpdateMessage("安装程序正在启动，应用即将退出。");
+  };
+
+  const handleInstallUpdate = () => {
+    setUpdateError(null);
+    setUpdateMessage(null);
+    confirm({
+      title: "安装更新",
+      confirmLabel: "启动安装程序",
+      tone: "primary",
+      description: "安装更新会关闭当前应用并启动安装程序。",
+      run: installUpdate,
+    });
   };
 
   const renderProviderVerification = (providerId: string, testidSuffix = "") => (
@@ -1275,6 +1294,7 @@ export function SettingsPage() {
           description={<>确定删除 Provider「{providerDeleteConfirm.name}」吗？该 Provider 的配置、模型测试历史将被移除，可重新添加；已配置的角色绑定需要重新设置。该操作无法撤销。</>}
         />
       )}
+      {dialog}
     </div>
   );
 }

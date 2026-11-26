@@ -26,12 +26,20 @@ interface Batch {
   duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec: number; status: string;
   estimated_capacity_min: number | null; estimated_capacity_max: number | null; estimated_reason: string | null;
   platform: string; aspect_ratio: string; api_budget_usd: number | null; budget?: BudgetStatus;
+  max_hook_reuse?: number; max_ending_reuse?: number;
 }
 
 interface Variant {
   id: string; plan_run_id: string | null; planner_type: string | null; plan_run_created_at: string | null;
   strategy_type: string; title: string; hook: string; status: string;
   plan_status: string; segment_count: number; total_duration_ms: number;
+}
+
+interface PlanReuse {
+  batchId: string;
+  hook: Record<string, number>; ending: Record<string, number>;
+  hookLabels: Record<string, string>; endingLabels: Record<string, string>;
+  hookLimit: number; endingLimit: number;
 }
 
 interface LibraryItem { id: string; name: string; asset_kind?: string; content_text?: string; version: number; }
@@ -72,6 +80,7 @@ export function BatchesPage() {
   const [expandedBatch, setExpandedBatch] = useState<string | null>(null);
   const [variants, setVariants] = useState<Variant[]>([]);
   const [similarities, setSimilarities] = useState<SimilarityPair[]>([]);
+  const [planReuse, setPlanReuse] = useState<PlanReuse | null>(null);
   const [templateLibrary, setTemplateLibrary] = useState<LibraryItem[]>([]);
   const [outroLibrary, setOutroLibrary] = useState<LibraryItem[]>([]);
   const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>([]);
@@ -86,6 +95,7 @@ export function BatchesPage() {
   const [form, setForm] = useState({
     name: "", targetCount: 10, minCount: 1, maxCount: 20,
     durationMinSec: 30, durationMaxSec: 60, durationToleranceSec: 30, qualityThreshold: "medium", dedupeThreshold: 0.65, strategy: "auto",
+    maxHookReuse: 3, maxEndingReuse: 3,
     platform: "generic", aspectRatio: "9:16", resolution: "1080p", fps: 30, crf: 23, apiBudgetUsd: "",
   });
 
@@ -171,12 +181,24 @@ export function BatchesPage() {
   const handleGenerateStoryPlan = async (batchId: string) => {
     setError(null); setNotice(null);
     const res = (await window.muxi.batches.generateStoryPlan({ batchId })) as IpcResult;
-    const data = res.data as { ok: boolean; errorSummary?: string; warning?: string; variantCount?: number; requestedCount?: number } | undefined;
+    const data = res.data as {
+      ok: boolean; errorSummary?: string; warning?: string; variantCount?: number; requestedCount?: number;
+      hookReuse?: Record<string, number>; endingReuse?: Record<string, number>;
+      hookReuseLabels?: Record<string, string>; endingReuseLabels?: Record<string, string>;
+      hookLimit?: number; endingLimit?: number;
+    } | undefined;
     if (res.ok && data?.ok) {
+      setPlanReuse({
+        batchId,
+        hook: data.hookReuse ?? {}, ending: data.endingReuse ?? {},
+        hookLabels: data.hookReuseLabels ?? {}, endingLabels: data.endingReuseLabels ?? {},
+        hookLimit: data.hookLimit ?? 3, endingLimit: data.endingLimit ?? 3,
+      });
       setNotice(`剧情线策划生成 ${data.variantCount ?? 0}/${data.requestedCount ?? 0} 条。${data.warning ? ` ${data.warning}` : ""}`);
       load();
       loadVariants(batchId);
     } else {
+      setPlanReuse(null);
       setError(data?.errorSummary || res.error || "剧情线策划失败");
     }
   };
@@ -292,6 +314,20 @@ export function BatchesPage() {
               <div className="text-[10px] mt-1" style={{ color: "var(--color-text-dim)" }}>优先保证剧情完整；超过目标上限但未超过此容忍值时仅提示，不强行删减关键剧情。</div>
             </div>
             <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>开头复用上限（次）</label>
+              <input type="number" min={1} max={20} step={1} data-testid="batch-max-hook-reuse"
+                className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                value={form.maxHookReuse} onChange={(e) => setForm({ ...form, maxHookReuse: Number(e.target.value) })} />
+              <div className="text-[10px] mt-1" style={{ color: "var(--color-text-dim)" }}>同一开头在同项目所有批次里累计最多出现几次。</div>
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>结尾复用上限（次）</label>
+              <input type="number" min={1} max={20} step={1} data-testid="batch-max-ending-reuse"
+                className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                value={form.maxEndingReuse} onChange={(e) => setForm({ ...form, maxEndingReuse: Number(e.target.value) })} />
+              <div className="text-[10px] mt-1" style={{ color: "var(--color-text-dim)" }}>超过上限时策划会换用其他结尾，而不是重复拼接。</div>
+            </div>
+            <div>
               <label className="block text-xs mb-1" style={{ color: "var(--color-text-muted)" }}>API 预算上限（USD，可选）</label>
               <input type="number" min={0} max={10000} step={0.01} data-testid="batch-api-budget"
                 className="w-full px-3 py-2 rounded text-sm" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
@@ -395,7 +431,7 @@ export function BatchesPage() {
               <div className="flex items-center justify-between mb-2">
                 <div className="font-medium text-sm">{b.name || "（未命名批次）"}</div>
                 <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  目标 {b.target_count} · 时长 {b.duration_min_sec}–{b.duration_max_sec}s（可超 +{b.duration_tolerance_sec}s） · 估算 {b.estimated_capacity_min ?? "?"}–{b.estimated_capacity_max ?? "?"} · {b.status} · {b.platform} · {b.aspect_ratio}
+                  目标 {b.target_count} · 时长 {b.duration_min_sec}–{b.duration_max_sec}s（可超 +{b.duration_tolerance_sec}s） · 复用上限 开头 {b.max_hook_reuse ?? 3} / 结尾 {b.max_ending_reuse ?? 3} 次 · 估算 {b.estimated_capacity_min ?? "?"}–{b.estimated_capacity_max ?? "?"} · {b.status} · {b.platform} · {b.aspect_ratio}
                 </div>
               </div>
               {b.estimated_reason && <div className="text-xs mb-2" style={{ color: "var(--color-text-muted)" }}>{b.estimated_reason}</div>}
@@ -477,6 +513,17 @@ export function BatchesPage() {
               </div>
               {expandedBatch === b.id && (
                 <div className="mt-3 space-y-2">
+                  {planReuse && planReuse.batchId === b.id && (
+                    <div className="p-2 rounded text-xs space-y-1" data-testid={`batch-plan-reuse-${b.id}`} style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
+                      <div className="font-semibold">本轮开头/结尾复用（累计上限：开头 {planReuse.hookLimit} 次、结尾 {planReuse.endingLimit} 次，跨批次累计）</div>
+                      {Object.entries(planReuse.hook).map(([candidateId, count]) => (
+                        <div key={`hook-${candidateId}`}>开头 · {planReuse.hookLabels[candidateId] ?? candidateId.slice(0, 8)}：本轮 {count} 次</div>
+                      ))}
+                      {Object.entries(planReuse.ending).map(([candidateId, count]) => (
+                        <div key={`ending-${candidateId}`}>结尾 · {planReuse.endingLabels[candidateId] ?? candidateId.slice(0, 8)}：本轮 {count} 次</div>
+                      ))}
+                    </div>
+                  )}
                   {similarities.length > 0 && (
                     <div className="p-2 rounded text-xs" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-warning)", color: "var(--color-warning)" }}>
                       <div className="flex items-center gap-1 mb-1"><AlertTriangle size={12} /> 近重复方案提示</div>

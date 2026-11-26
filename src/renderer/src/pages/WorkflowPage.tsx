@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CheckCircle2, Circle, ClipboardCheck, Download, Film, Layers, ListChecks, ScanSearch } from "lucide-react";
-import { Button, Chip, ErrorBanner, Skeleton } from "../components/ui";
+import { Button, Chip, ErrorBanner, Skeleton, useConfirmRequest } from "../components/ui";
 import { buildGuideSteps, productionStages, STAGE_PAGE_ROUTES, type AssistantOverview, type StageKey, stageReadiness, workflowProgress } from "../lib/next-step";
 
 interface ProjectOverview extends AssistantOverview {
@@ -57,6 +57,7 @@ export function WorkflowPage() {
   const [selectedRunId, setSelectedRunId] = useState("");
   const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([]);
   const [stageRenderJobs, setStageRenderJobs] = useState<StageRenderJobView[]>([]);
+  const { confirm, dialog } = useConfirmRequest();
   const [workflowActionBusy, setWorkflowActionBusy] = useState(false);
   const [searchParams] = useSearchParams();
   const [activeTaskCount, setActiveTaskCount] = useState<number | null>(null);
@@ -115,7 +116,19 @@ export function WorkflowPage() {
   const selectedRun = workflowRuns.find((run) => run.id === selectedRunId) || null;
   const dispatchWorkflow = async (runId: string, approvedStageId?: string) => {
     if (workflowActionBusy) return;
-    if (approvedStageId && !window.confirm("你将明确批准并执行阶段「" + approvedStageId + "」。这可能调用本地媒体处理或已配置的外部模型。继续？")) return;
+    // C-01：确认弹窗改用共享 ConfirmDialog，与其它业务页保持一致的样式与焦点管理。
+    confirm({
+      title: approvedStageId ? "批准并执行阶段" : "继续调度工作流",
+      confirmLabel: approvedStageId ? "批准并执行" : "继续调度",
+      description: approvedStageId
+        ? <>你将明确批准并执行阶段「{approvedStageId}」。这可能调用本地媒体处理或已配置的外部模型。</>
+        : "将推进工作流中可以自动执行的阶段，遇到需要人工确认的高风险阶段会停下。",
+      run: () => runDispatch(runId, approvedStageId),
+    });
+  };
+
+  const runDispatch = async (runId: string, approvedStageId?: string) => {
+    if (workflowActionBusy) return;
     setWorkflowActionBusy(true);
     try {
       const raw = await window.muxi.workflows.dispatch({ projectId, runId, ...(approvedStageId ? { approvedStageId } : {}) });
@@ -169,13 +182,33 @@ export function WorkflowPage() {
     const reason = window.prompt("请输入阶段失效原因", "阶段输入或配置需要重新检查");
     if (!reason?.trim() || workflowActionBusy) return;
     setWorkflowActionBusy(true);
+    let preview: { affectedStageIds: string[]; token: string } | null = null;
     try {
       const previewRaw = await window.muxi.workflows.previewInvalidateStage({ runId, stageId });
       if (activeProjectIdRef.current !== projectId) return;
-      const preview = previewRaw as IpcResult<{affectedStageIds:string[];token:string;expiresAt:string}>;
-      if (!preview.ok || !preview.data) throw new Error(preview.error || "无法预览阶段失效范围");
-      if (!window.confirm("将使以下阶段及其下游失效并等待重新处理：\n" + preview.data.affectedStageIds.join(" → ") + "\n\n现有产物保留在缓存回收期内。继续？")) return;
-      const raw = await window.muxi.workflows.invalidateStage({runId,stageId,reason:reason.trim(),previewToken:preview.data.token});
+      const parsed = previewRaw as IpcResult<{affectedStageIds:string[];token:string;expiresAt:string}>;
+      if (!parsed.ok || !parsed.data) throw new Error(parsed.error || "无法预览阶段失效范围");
+      preview = { affectedStageIds: parsed.data.affectedStageIds, token: parsed.data.token };
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "阶段失效操作失败");
+    } finally {
+      setWorkflowActionBusy(false);
+    }
+    if (!preview) return;
+    const { affectedStageIds, token } = preview;
+    confirm({
+      title: "失效并重新处理阶段",
+      confirmLabel: "失效这些阶段",
+      description: <>将使以下阶段及其下游失效并等待重新处理：{affectedStageIds.join(" → ")}。现有产物保留在缓存回收期内。</>,
+      run: () => runInvalidateStage(runId, stageId, reason.trim(), token),
+    });
+  };
+
+  const runInvalidateStage = async (runId: string, stageId: string, reason: string, previewToken: string) => {
+    if (workflowActionBusy) return;
+    setWorkflowActionBusy(true);
+    try {
+      const raw = await window.muxi.workflows.invalidateStage({runId,stageId,reason,previewToken});
       if (activeProjectIdRef.current !== projectId) return;
       const result = raw as IpcResult<string[]>;
       if (!result.ok) throw new Error(result.error || "阶段失效操作失败");
@@ -200,25 +233,32 @@ export function WorkflowPage() {
 
   const retryWorkflowStage = async (runId: string, stageId: string) => {
     if (workflowActionBusy) return;
-    if (!window.confirm("将失败阶段重新排队。调度器会自动推进无需额外审批的阶段，并在下一个高风险阶段停下等待你确认。继续？")) return;
-    setWorkflowActionBusy(true);
-    try {
-      const raw = await window.muxi.workflows.retryStage({ runId, stageId });
-      if (activeProjectIdRef.current !== projectId) return;
-      const result = raw as IpcResult<WorkflowRun>;
-      if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
-      if (result.data.projectId !== projectId) throw new Error("返回的工作流不属于当前项目");
-      setWorkflowRuns((current) => current.map((run) => run.id === runId ? result.data! : run));
-      setSelectedRunId(runId);
-      const eventsRaw = await window.muxi.workflows.events({ runId });
-      if (activeProjectIdRef.current !== projectId) return;
-      const eventsResult = eventsRaw as IpcResult<WorkflowEvent[]>;
-      if (eventsResult.ok) setWorkflowEvents(eventsResult.data || []);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "阶段重新排队失败");
-    } finally {
-      setWorkflowActionBusy(false);
-    }
+    confirm({
+      title: "重新排队失败阶段",
+      confirmLabel: "重新排队",
+      description: "将失败阶段重新排队。调度器会自动推进无需额外审批的阶段，并在下一个高风险阶段停下等待你确认。",
+      run: async () => {
+        if (workflowActionBusy) return;
+        setWorkflowActionBusy(true);
+        try {
+          const raw = await window.muxi.workflows.retryStage({ runId, stageId });
+          if (activeProjectIdRef.current !== projectId) return;
+          const result = raw as IpcResult<WorkflowRun>;
+          if (!result.ok || !result.data) throw new Error(result.error || "阶段重新排队失败");
+          if (result.data.projectId !== projectId) throw new Error("返回的工作流不属于当前项目");
+          setWorkflowRuns((current) => current.map((run) => run.id === runId ? result.data! : run));
+          setSelectedRunId(runId);
+          const eventsRaw = await window.muxi.workflows.events({ runId });
+          if (activeProjectIdRef.current !== projectId) return;
+          const eventsResult = eventsRaw as IpcResult<WorkflowEvent[]>;
+          if (eventsResult.ok) setWorkflowEvents(eventsResult.data || []);
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : "阶段重新排队失败");
+        } finally {
+          setWorkflowActionBusy(false);
+        }
+      },
+    });
   };
 
   const stages = overview ? productionStages(overview) : [];
@@ -398,6 +438,7 @@ export function WorkflowPage() {
       <div className="rounded-xl border border-sky-900/70 bg-sky-950/30 p-4 text-xs leading-6 text-sky-100/80">阶段完成状态来自项目统计字段（素材数、识别数、已批准候选、渲染数、导出数）。具体任务状态、QA 结论和审批记录仍以各业务页面与任务中心的详细记录为准。</div>
       </>
       )}
+      {dialog}
     </div>
   );
 }

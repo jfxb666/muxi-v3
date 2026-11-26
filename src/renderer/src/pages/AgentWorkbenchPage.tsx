@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, CheckCircle2, Code2, Clapperboard, RefreshCw, Save, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
-import { PageHeader } from "../components/ui";
+import { PageHeader, useConfirmRequest } from "../components/ui";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 type Provider = { id: string; display_name: string; enabled: number; hasKey: boolean; default_model: string };
@@ -40,6 +40,7 @@ const DEVELOPMENT: RoleMeta[] = [
 ];
 
 export function AgentWorkbenchPage() {
+  const { confirm, dialog } = useConfirmRequest();
   const [mode, setMode] = useState<"production" | "development">("production");
   const [providers, setProviders] = useState<Provider[]>([]);
   const [models, setModels] = useState<Record<string, Model[]>>({});
@@ -53,6 +54,8 @@ export function AgentWorkbenchPage() {
   const [chatLines, setChatLines] = useState<ChatLine[]>([]);
   const [chatBusy, setChatBusy] = useState(false);
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
+  const [proposal, setProposal] = useState<{ kind: "scan_assets" | "prepare_local_evidence" | "short_drama_batch_edit"; label: string; blockedReason?: string } | null>(null);
+  const [proposalBusy, setProposalBusy] = useState(false);
   const [activeWorkflowRunId, setActiveWorkflowRunId] = useState<string | null>(null);
   const [agentActivity, setAgentActivity] = useState<AgentActivity[]>([]);
   const [agentUsage, setAgentUsage] = useState<AgentUsageSummary | null>(null);
@@ -68,6 +71,7 @@ export function AgentWorkbenchPage() {
   const [developerCheck, setDeveloperCheck] = useState<DeveloperCheck | null>(null);
   const [developerCheckRunning, setDeveloperCheckRunning] = useState(false);
   const [developerAudit, setDeveloperAudit] = useState<DeveloperAudit[]>([]);
+  const sendSequence = useRef(0);
   const roles = mode === "production" ? PRODUCTION : DEVELOPMENT;
   const configuredCount = useMemo(() => roles.filter((role) => { const binding = bindings[role.key]; const provider = providers.find((item) => item.id === binding?.providerId); return !!binding?.model && provider?.enabled === 1 && provider.hasKey; }).length, [roles, bindings, providers]);
 
@@ -110,6 +114,8 @@ export function AgentWorkbenchPage() {
 
   useEffect(() => {
     let cancelled = false;
+    // Switching project, mode or workspace must not let an in-flight reply land in another conversation.
+    sendSequence.current += 1;
     const scope: ConversationScope | null = mode === "development"
       ? developerWorkspace?.configured ? "developer" : null
       : selectedProjectId === "__all__" ? "production_portfolio"
@@ -185,15 +191,22 @@ export function AgentWorkbenchPage() {
       : selectedProjectId === "__all__" ? "production_portfolio"
         : selectedProjectId ? "production_project" : null;
     if (!scope) return;
-    if (!window.confirm("清空当前角色与当前项目/工作区的本机对话记录？此操作不可撤销。")) return;
-    const input = scope === "production_project"
-      ? { scope, projectId: selectedProjectId }
-      : { scope };
-    const result = await window.muxi.agentConversation.clear(input) as Result<{ cleared: boolean }>;
-    if (!result.ok) { setNotice(result.error); return; }
-    if (scope === "developer") setDeveloperChat([]);
-    else setChatLines([]);
-    setNotice(result.data.cleared ? "当前对话记录已从本机数据库清空" : "当前没有可清空的对话记录");
+    // C-01：确认弹窗改用共享 ConfirmDialog，原生 window.confirm 的样式与焦点管理都不可控。
+    confirm({
+      title: "清空本机对话记录",
+      confirmLabel: "清空对话",
+      description: "清空当前角色与当前项目/工作区的本机对话记录？此操作不可撤销，但不会影响项目数据与已有产物。",
+      run: async () => {
+        const input = scope === "production_project"
+          ? { scope, projectId: selectedProjectId }
+          : { scope };
+        const result = await window.muxi.agentConversation.clear(input) as Result<{ cleared: boolean }>;
+        if (!result.ok) { setNotice(result.error); return; }
+        if (scope === "developer") setDeveloperChat([]);
+        else setChatLines([]);
+        setNotice(result.data.cleared ? "当前对话记录已从本机数据库清空" : "当前没有可清空的对话记录");
+      },
+    });
   }
 
   async function chooseDeveloperWorkspace() {
@@ -219,6 +232,7 @@ export function AgentWorkbenchPage() {
     const message = developerInput.trim();
     if (!message || !developerWorkspace?.configured || developerBusy) return;
     const next = [...developerChat, { role: "user" as const, content: message }];
+    const sentAt = ++sendSequence.current;
     setDeveloperChat(next);
     setDeveloperInput("");
     setDeveloperBusy(true);
@@ -226,6 +240,7 @@ export function AgentWorkbenchPage() {
     try {
       const result = await window.muxi.developerAgent.chat({ message, history: developerChat.slice(-8) }) as Result<{ reply: string; pendingPatch: { id: string } | null }>;
       if (!result.ok) throw new Error(result.error);
+      if (sentAt !== sendSequence.current) return;
       setDeveloperChat((current) => [...current, { role: "assistant", content: result.data.reply }]);
       void refreshAgentUsage();
       void refreshAgentActivity();
@@ -235,6 +250,12 @@ export function AgentWorkbenchPage() {
       }
       await refreshDeveloperWorkspace();
     } catch (error) {
+      // The turn was never persisted on failure, so drop the optimistic line instead of leaving a
+      // message that looks sent; the text goes back to the input box so nothing is lost.
+      if (sentAt === sendSequence.current) {
+        setDeveloperChat(developerChat);
+        setDeveloperInput((current) => current || message);
+      }
       setNotice(error instanceof Error ? error.message : "开发 Agent 请求失败");
     } finally {
       setDeveloperBusy(false);
@@ -308,6 +329,7 @@ export function AgentWorkbenchPage() {
     const message = chatInput.trim();
     if (!message || !selectedProjectId || chatBusy) return;
     const nextLines = [...chatLines, { role: "user" as const, content: message }];
+    const sentAt = ++sendSequence.current;
     setChatLines(nextLines);
     setChatInput("");
     setChatBusy(true);
@@ -316,25 +338,61 @@ export function AgentWorkbenchPage() {
       if (selectedProjectId === "__all__") {
         const result = await window.muxi.ai.portfolioChat({ message, history: chatLines.slice(-8) }) as Result<{ reply: string; providerReady: boolean; projectCount: number }>;
         if (!result.ok) throw new Error(result.error);
+        if (sentAt !== sendSequence.current) return;
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
         void refreshAgentUsage();
         void refreshAgentActivity();
         setActiveRun(null);
         setNotice("跨项目会话为只读规划，不会启动生产任务；执行时请切换到具体项目。");
       } else {
-        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: chatLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; workflowRun?: { id: string; status: string } | null; runStartError?: string }>;
+        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: chatLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; workflowRun?: { id: string; status: string } | null; proposal?: { kind: "scan_assets" | "prepare_local_evidence" | "short_drama_batch_edit"; label: string; blockedReason?: string } | null }>;
         if (!result.ok) throw new Error(result.error);
+        if (sentAt !== sendSequence.current) return;
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
         void refreshAgentUsage();
         void refreshAgentActivity();
+        // Chat only proposes: the run starts when the operator confirms the card below.
+        setProposal(result.data.proposal ?? null);
         if (result.data.run) setActiveRun(result.data.run);
         if (result.data.workflowRun) setActiveWorkflowRunId(result.data.workflowRun.id);
-        if (result.data.runStartError) setNotice(result.data.runStartError);
       }
     } catch (error) {
+      if (sentAt === sendSequence.current) {
+        setChatLines(chatLines);
+        setChatInput((current) => current || message);
+      }
       setNotice(error instanceof Error ? error.message : "Agent 请求失败");
     } finally {
       setChatBusy(false);
+    }
+  }
+
+  async function confirmProposal() {
+    if (!proposal || proposalBusy || !selectedProjectId || selectedProjectId === "__all__") return;
+    const projectId = selectedProjectId;
+    setProposalBusy(true);
+    setNotice("");
+    try {
+      if (proposal.kind === "short_drama_batch_edit") {
+        const raw = await window.muxi.workflows.create({ projectId, workflowId: "short-drama.batch-edit" });
+        const result = raw as Result<{ id: string; projectId: string }>;
+        if (!result.ok) throw new Error(result.error);
+        if (result.data.projectId !== projectId) throw new Error("工作流返回的项目与当前项目不一致，已拒绝显示。");
+        setActiveWorkflowRunId(result.data.id);
+        setNotice("短剧批量剪辑工作流已创建并提交调度；高风险阶段仍会停下等待你批准。");
+      } else {
+        const raw = await window.muxi.ai.startRun({ projectId, tool: proposal.kind === "scan_assets" ? "scan_project" : "prepare_local_evidence", approved: true });
+        const result = raw as Result<AgentRun>;
+        if (!result.ok) throw new Error(result.error);
+        setActiveRun(result.data);
+        setNotice("本地任务已按你的确认启动；进度显示在下方，可随时取消。");
+      }
+      setProposal(null);
+      void refreshAgentActivity();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "任务启动失败");
+    } finally {
+      setProposalBusy(false);
     }
   }
 
@@ -399,7 +457,7 @@ export function AgentWorkbenchPage() {
                 <h2 className="text-lg font-semibold flex items-center gap-2">{mode === "production" ? <Clapperboard size={19} /> : <Code2 size={19} />}{mode === "production" ? "MUXI 智能生产助手" : "开发工程师"}</h2>
                 <p className="text-sm mt-1" style={{ color: "var(--color-text-dim)" }}>{mode === "production" ? "负责项目理解、素材分析、剧情策划和生产工作流调度。" : "独立配置代码任务模型。可读取已选工作区源码、生成待审查补丁，并通过固定验证命令执行类型检查、单元测试和构建。"}</p>
               </div>
-              <div className="flex flex-col items-end gap-2"><span className="text-xs rounded-full px-2 py-1" style={{ background: "var(--glass-bg-soft)", color: "var(--color-text-dim)" }}>{configuredCount}/6 已配置</span><Link className="text-xs underline" to="/settings">管理 Provider 与 API Key</Link></div>
+              <div className="flex flex-col items-end gap-2"><span className="text-xs rounded-full px-2 py-1" style={{ background: "var(--glass-bg-soft)", color: "var(--color-text-dim)" }}>{configuredCount}/{roles.length} 已配置</span><Link className="text-xs underline" to="/settings">管理 Provider 与 API Key</Link></div>
             </div>
             {loading ? <div className="py-8 text-sm" style={{ color: "var(--color-text-dim)" }}>正在读取模型配置…</div> : roles.map((role) => {
               const binding = bindings[role.key] || { providerId: "", model: "" };
@@ -436,7 +494,7 @@ export function AgentWorkbenchPage() {
             <h3 className="font-semibold flex items-center gap-2"><Sparkles size={17} />生产助手</h3>
             <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>支持跨项目汇总规划与单项目任务执行。跨项目会话会将最近更新的最多 50 个项目名称和汇总统计发送到当前绑定的模型，不发送本地路径或原视频；素材内容分析仍须在 AI 识别页预览并授权。启动生产操作前必须切换到具体项目。</p>
             <label className="block text-sm space-y-1">目标项目
-              <select className="mui-input w-full" value={selectedProjectId} onChange={(event) => { setSelectedProjectId(event.target.value); setChatLines([]); setActiveRun(null); setActiveWorkflowRunId(null); }}>
+              <select className="mui-input w-full" value={selectedProjectId} onChange={(event) => { setSelectedProjectId(event.target.value); setChatLines([]); setActiveRun(null); setActiveWorkflowRunId(null); setProposal(null); }}>
                 <option value="__all__">跨项目统筹（最近 50 个项目）</option>
                 {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
@@ -471,6 +529,14 @@ export function AgentWorkbenchPage() {
               <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 对话以普通文本保存在本机 SQLite（不加密） · 不执行写入操作" : "单项目上下文 · 对话以普通文本保存在本机 SQLite（不加密） · 操作受主进程授权约束"}</span>
               <button type="button" className="mui-btn mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
             </div>
+            {proposal && <div className="rounded-lg p-3 space-y-2" style={{ border: "1px solid var(--color-warning, var(--color-border))" }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs">等待你确认 · {proposal.label}</span>
+                <button type="button" className="mui-btn mui-btn-primary" disabled={proposalBusy || Boolean(proposal.blockedReason) || selectedProjectId === "__all__"} onClick={() => void confirmProposal()}>{proposalBusy ? "启动中…" : "确认执行"}</button>
+              </div>
+              <p className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>未点击确认前不会在本机执行任何操作。</p>
+              {proposal.blockedReason && <p className="text-xs text-red-400">{proposal.blockedReason}</p>}
+            </div>}
             {activeWorkflowRunId && <Link className="text-sm underline inline-flex items-center gap-1" to={`/project/${selectedProjectId}/workflow`}>查看刚启动的短剧批量剪辑工作流 <Bot size={14} /></Link>}
             {activeRun && <div className="rounded-lg p-3 space-y-2" style={{ border: "1px solid var(--color-border)" }}>
               <div className="flex items-center justify-between gap-2"><strong className="text-sm">本地任务 · {activeRun.status}</strong>{["queued", "running"].includes(activeRun.status) && <button type="button" className="mui-btn" onClick={() => void cancelActiveRun()}>取消任务</button>}</div>
@@ -544,7 +610,7 @@ export function AgentWorkbenchPage() {
             <h3 className="font-semibold">模型配置概览</h3>
             <div className="text-sm flex justify-between"><span>已连接 Provider</span><strong>{providers.filter((provider) => provider.enabled && provider.hasKey).length}</strong></div>
             <div className="text-sm flex justify-between"><span>已登记模型</span><strong>{Object.values(models).reduce((sum, rows) => sum + rows.length, 0)}</strong></div>
-            <div className="text-sm flex justify-between"><span>当前角色模型</span><strong>{configuredCount}/6</strong></div>
+            <div className="text-sm flex justify-between"><span>当前角色模型</span><strong>{configuredCount}/{roles.length}</strong></div>
             <Link to="/settings" className="text-sm underline inline-flex items-center gap-1">管理服务商和密钥 <CheckCircle2 size={14} /></Link>
           </div>
           <div className="mui-card p-4 space-y-3">
@@ -570,6 +636,7 @@ export function AgentWorkbenchPage() {
           </div>
         </aside>
       </div>
+      {dialog}
     </div>
   );
 }

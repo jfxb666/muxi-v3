@@ -6,6 +6,7 @@ import path from "node:path";
 import { runMigrations } from "../src/main/database/migrations";
 import {
   assignOutrosToBatch, assignTemplatesToBatch, createOutro, createTemplate, listBatchPackagingAssignments,
+  listOutrosForVariants, listTemplatesForVariants,
   updateTemplate, updateOutro,
 } from "../src/main/services/template-library-service";
 
@@ -77,5 +78,23 @@ describe("local template and outro library", () => {
     const assignments = listBatchPackagingAssignments("b1", "p1", db);
     expect(assignments.templates).toHaveLength(2);
     expect(assignments.outros).toHaveLength(2);
+  });
+
+  it("resolves draft-stage packaging per variant and drops cross-project assets", () => {
+    const local = createTemplate({ projectId: "p1", name: "本地模板", assetPath, assetKind: "image" }, db);
+    const otherProject = createTemplate({ projectId: "p2", name: "乙项目模板", assetPath, assetKind: "image" }, db);
+    const outro = createOutro({ projectId: "p1", name: "本地片尾", assetPath, assetKind: "image" }, db);
+    assignTemplatesToBatch("b1", [local], "brand_consistency", db);
+    assignOutrosToBatch("b1", [outro], "brand_consistency", db);
+    // A second variant whose assignment points at another project must not leak into p1.
+    db.prepare("INSERT INTO variant_template_assignments (id, variant_id, template_id, assignment_strategy, template_version, snapshot_json) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("x1", "v1", otherProject, "brand_consistency", 1, "{}");
+    const templates = listTemplatesForVariants("p1", ["v1", "v2"], db);
+    expect(templates.get("v1")?.templateId).toBe(local);
+    expect(templates.get("v2")?.name).toBe("本地模板");
+    const outros = listOutrosForVariants("p1", ["v1", "v2"], db);
+    expect(outros.get("v1")).toMatchObject({ name: "本地片尾", assetKind: "image", assetPath });
+    expect(outros.get("v2")?.outroId).toBe(outro);
+    expect(listTemplatesForVariants("p1", [], db).size).toBe(0);
   });
 });
