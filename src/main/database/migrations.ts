@@ -824,6 +824,34 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+
+  {
+    version: 23,
+    name: "agent-conversation-history",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_conversations (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('production_portfolio', 'production_project', 'developer')),
+        context_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(scope, context_hash)
+      );
+      CREATE TABLE IF NOT EXISTS agent_conversation_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(conversation_id, sequence)
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_conversation_messages_recent
+        ON agent_conversation_messages(conversation_id, sequence DESC);
+      CREATE INDEX IF NOT EXISTS idx_agent_conversations_updated
+        ON agent_conversations(scope, updated_at DESC);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {
