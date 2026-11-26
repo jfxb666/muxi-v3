@@ -399,7 +399,8 @@ export function AgentWorkbenchPage() {
                 {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             </label>
-            <div className="flex justify-end"><button type="button" className="text-xs underline" onClick={() => void clearCurrentConversation()} disabled={chatBusy}>清空本机对话</button></div>\n            <div className="space-y-2 max-h-72 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
+            <div className="flex justify-end"><button type="button" className="text-xs underline" onClick={() => void clearCurrentConversation()} disabled={chatBusy}>清空本机对话</button></div>
+            <div className="space-y-2 max-h-72 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
               {chatLines.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>可以询问项目进度，或明确要求扫描素材、准备本地证据。涉及云端分析的请求仍需在 AI 识别页面预览并授权。</p> : chatLines.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[90%] rounded-lg px-3 py-2 text-sm text-left" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
             </div>
             <textarea className="mui-input w-full min-h-24" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="告诉生产助手你要完成什么…" disabled={!selectedProjectId || chatBusy} />
@@ -426,7 +427,8 @@ export function AgentWorkbenchPage() {
                 <div className="text-sm break-all">{developerWorkspace.path}</div>
                 <details className="text-xs"><summary className="cursor-pointer">查看可访问文件列表</summary><div className="mt-2 max-h-36 overflow-y-auto space-y-1 font-mono">{developerFiles.map((file) => <div key={file}>{file}</div>)}</div></details>
               </div>
-              <div className="flex justify-end"><button type="button" className="text-xs underline" onClick={() => void clearCurrentConversation()} disabled={developerBusy}>清空本机对话</button></div>\n              <div className="space-y-2 max-h-64 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
+              <div className="flex justify-end"><button type="button" className="text-xs underline" onClick={() => void clearCurrentConversation()} disabled={developerBusy}>清空本机对话</button></div>
+              <div className="space-y-2 max-h-64 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
                 {developerChat.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>例如：先梳理项目架构和测试方式；定位某个 Bug 并提出最小修复；为模块补充单元测试。Agent 会先读取相关源码，补丁只暂存不直接写入。</p> : developerChat.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[95%] rounded-lg px-3 py-2 text-sm text-left whitespace-pre-wrap" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
                 {developerBusy && <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>Agent 正在分析工作区…</div>}
               </div>
