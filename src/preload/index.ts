@@ -103,6 +103,7 @@ const api = {
     audit: () => invoke("muxi:developerAgent:audit"),
   },
   ai: {
+    portfolioKnowledgeSearch: (input: { query: string; limit?: number }) => invoke("muxi:ai:portfolioKnowledgeSearch", input),
     portfolioChat: (input: { message: string; history?: Array<{ role: "user" | "assistant"; content: string }> }) => invoke("muxi:ai:portfolioChat", input),
     analyze: (input: { projectId: string; assetId: string; userHint?: string; targetCount?: number; includeVisualEvidence?: boolean }) => invoke("muxi:ai:analyze", input),
     requestPreview: (input: { userHint?: string; assetId?: string; targetCount?: number; includeVisualEvidence?: boolean }) => invoke("muxi:ai:requestPreview", input),
