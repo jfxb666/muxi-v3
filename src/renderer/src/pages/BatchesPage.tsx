@@ -526,7 +526,7 @@ export function BatchesPage() {
                   )}
                   {similarities.length > 0 && (
                     <div className="p-2 rounded text-xs" style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-warning)", color: "var(--color-warning)" }}>
-                      <div className="flex items-center gap-1 mb-1"><AlertTriangle size={12} /> 近重复方案提示</div>
+                      <div className="flex items-center gap-1 mb-1"><AlertTriangle size={12} /> 近重复方案提示（仅提示，不会阻止建批）</div>
                       {similarities.map((pair) => {
                         const a = variants.find((v) => v.id === pair.aId)?.title || pair.aId.slice(0, 6);
                         const c = variants.find((v) => v.id === pair.bId)?.title || pair.bId.slice(0, 6);

@@ -5,6 +5,7 @@ import path from "node:path";
 import { app } from "electron";
 import { resolveFfprobePath } from "../../media/ffmpeg";
 import { computeWorkflowFingerprint } from "../artifact-store";
+import { assembleMultiTimelineDraft, validateMultiTimelineDraft, type TimelineCheck } from "./multi-timeline-assembler";
 
 export const CAPCUT_CLI_VERSION = "0.36.0";
 export const DEFAULT_MAX_NATIVE_COPY_BYTES = 15 * 1024 * 1024 * 1024;
@@ -166,6 +167,7 @@ interface ExistingProject {
   path: string;
   root: string;
   name?: string;
+  mtime?: string;
 }
 
 interface CliProjectsResult {
@@ -207,6 +209,9 @@ export interface NativeJianyingDraftResult {
   draftName: string;
   draftPath: string;
   timelineFile: string;
+  /** Timeline this variant lives on inside the shared draft; the editor shows one tab per timeline. */
+  timelineId: string;
+  timelineName: string;
   capcutCliVersion: string;
   appVersion: string | null;
   appName: string;
@@ -219,17 +224,26 @@ export interface NativeJianyingDraftResult {
   warnings: string[];
 }
 
+export interface NativeMultiTimelineResult {
+  draftName: string;
+  draftPath: string;
+  mainTimelineId: string;
+  timelineCount: number;
+}
+
 interface DraftSidecar {
-  schemaVersion: 1;
+  schemaVersion: 2;
   workflowRunId: string;
-  variantId: string;
+  projectId: string;
   sourceFingerprint: string;
-  specFingerprint: string;
+  batchSpecFingerprint: string;
+  variantSpecFingerprints: Record<string, string>;
+  timelines: Array<{ timelineId: string; name: string; variantId: string; durationUs: number }>;
   draftName: string;
   capcutCliVersion: string;
   status: "created_pending_lint" | "ready" | "lint_failed";
   generatedAt: string;
-  result?: NativeJianyingDraftResult;
+  mediaCopyBytes?: number;
   error?: string;
 }
 
@@ -342,34 +356,64 @@ async function loadSidecar(draftPath: string): Promise<DraftSidecar | null> {
   }
 }
 
-async function verifyAndDescribeDraft(input: {
+function timelineLabel(index: number, title: string): string {
+  const cleaned = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 12).trim();
+  return `${String(index + 1).padStart(2, "0")}-${cleaned || "成片"}`;
+}
+
+async function directorySize(target: string): Promise<number> {
+  let total = 0;
+  const entries = await fs.readdir(target, { withFileTypes: true }).catch(() => null);
+  if (!entries) return 0;
+  for (const entry of entries) {
+    const child = path.join(target, entry.name);
+    if (entry.isDirectory()) total += await directorySize(child);
+    else if (entry.isFile()) total += (await fs.stat(child).catch(() => ({ size: 0 }))).size;
+  }
+  return total;
+}
+
+async function writeSidecar(draftPath: string, sidecar: DraftSidecar, flag: string): Promise<void> {
+  await fs.writeFile(path.join(draftPath, ".muxi-workflow.json"), JSON.stringify(sidecar, null, 2), { encoding: "utf8", flag });
+}
+
+async function verifyAndDescribeMultiTimelineDraft(input: {
   cliPath: string;
   packageVersion: string;
   draftPath: string;
   draftName: string;
-  variantId: string;
   workflowRunId: string;
+  projectId: string;
   sourceFingerprint: string;
-  specFingerprint: string;
-  estimatedMediaCopyBytes: number;
+  batchSpecFingerprint: string;
+  variantSpecFingerprints: Record<string, string>;
+  timelines: Array<{ timelineId: string; name: string; variantId: string; durationUs: number }>;
+  mediaCopyBytes: number;
+  mediaCopyBytesByVariant: Map<string, number>;
   reused: boolean;
   warnings: string[];
   signal: AbortSignal;
-}): Promise<NativeJianyingDraftResult> {
+}): Promise<{ results: NativeJianyingDraftResult[]; checks: TimelineCheck[] }> {
+  const baseSidecar = {
+    schemaVersion: 2 as const,
+    workflowRunId: input.workflowRunId,
+    projectId: input.projectId,
+    sourceFingerprint: input.sourceFingerprint,
+    batchSpecFingerprint: input.batchSpecFingerprint,
+    variantSpecFingerprints: input.variantSpecFingerprints,
+    timelines: input.timelines,
+    draftName: input.draftName,
+    capcutCliVersion: input.packageVersion,
+    mediaCopyBytes: input.mediaCopyBytes,
+  };
   const lintRun = await runCapcutCli(input.cliPath, ["lint", input.draftPath, "--no-probe"], input.signal);
   if (lintRun.status === null || lintRun.status >= 2) {
-    await fs.writeFile(path.join(input.draftPath, ".muxi-workflow.json"), JSON.stringify({
-      schemaVersion: 1,
-      workflowRunId: input.workflowRunId,
-      variantId: input.variantId,
-      sourceFingerprint: input.sourceFingerprint,
-      specFingerprint: input.specFingerprint,
-      draftName: input.draftName,
-      capcutCliVersion: input.packageVersion,
+    await writeSidecar(input.draftPath, {
+      ...baseSidecar,
       status: "lint_failed",
       generatedAt: new Date().toISOString(),
       error: lintRun.stderr.slice(-1200),
-    } satisfies DraftSidecar, null, 2), "utf8");
+    }, "w");
     throw new Error(`剪映草稿结构检查失败（退出码 ${String(lintRun.status)}）：${lintRun.stderr.slice(-1200)}`);
   }
   const lint = parseJson<LintResult>(lintRun.stdout, "lint");
@@ -380,41 +424,45 @@ async function verifyAndDescribeDraft(input: {
   const version = parseJson<VersionResult>(versionRun.stdout, "version");
   if (version.app_source !== "lv" || !version.app_version?.startsWith("5.9")) throw new Error("生成结果未继承可读取的剪映 5.9.x 工程模板；拒绝标记为剪映原生草稿");
   if (version.support?.write_guard === "refuse" || version.support?.status === "unsupported") throw new Error("capcut-cli 判定当前剪映版本/工程结构不支持安全写入；没有使用 --force-write 绕过保护");
-  const files = await fs.readdir(input.draftPath);
-  const timelineName = files.includes("draft_content.json") ? "draft_content.json" : files.includes("draft_info.json") ? "draft_info.json" : null;
-  if (!timelineName) throw new Error("生成目录中没有剪映原生时间线文件");
-  const timelineFile = path.join(input.draftPath, timelineName);
+
+  // Re-read the assembled layout from disk: a draft that claims N timelines but holds one is
+  // exactly the failure this check exists to catch, so the sidecar is never trusted here.
+  const checks = await validateMultiTimelineDraft(input.draftPath);
+  const failed = checks.filter((check) => !check.passed);
+  if (failed.length > 0) {
+    const detail = failed.map((check) => `${check.id}: ${check.detail}`).join("；");
+    await writeSidecar(input.draftPath, {
+      ...baseSidecar,
+      status: "lint_failed",
+      generatedAt: new Date().toISOString(),
+      error: detail.slice(-1200),
+    }, "w");
+    throw new Error(`多时间线结构自查未通过：${detail}`);
+  }
+  const timelineFile = path.join(input.draftPath, "draft_content.json");
+  if (!await fs.stat(timelineFile).then((stat) => stat.isFile()).catch(() => false)) throw new Error("生成目录中没有剪映原生时间线文件");
   const warnings = [...input.warnings, ...(Array.isArray(version.support?.notes) ? version.support!.notes! : [])];
-  const result: NativeJianyingDraftResult = {
-    variantId: input.variantId,
+  const results: NativeJianyingDraftResult[] = input.timelines.map((timeline) => ({
+    variantId: timeline.variantId,
     draftName: input.draftName,
     draftPath: input.draftPath,
     timelineFile,
+    timelineId: timeline.timelineId,
+    timelineName: timeline.name,
     capcutCliVersion: input.packageVersion,
     appVersion: version.app_version ?? null,
     appName: version.app || version.app_source || "unknown",
     supportStatus: version.support?.status || "unknown",
     writeGuard: version.support?.write_guard || "unknown",
-    lintExitCode: lintRun.status,
+    // status is non-null here: a spawn that never closed was rejected above.
+    lintExitCode: lintRun.status ?? 1,
     lintSummary: lint.summary || null,
-    estimatedMediaCopyBytes: input.estimatedMediaCopyBytes,
+    estimatedMediaCopyBytes: input.mediaCopyBytesByVariant.get(timeline.variantId) ?? 0,
     reused: input.reused,
     warnings,
-  };
-  const sidecar: DraftSidecar = {
-    schemaVersion: 1,
-    workflowRunId: input.workflowRunId,
-    variantId: input.variantId,
-    sourceFingerprint: input.sourceFingerprint,
-    specFingerprint: input.specFingerprint,
-    draftName: input.draftName,
-    capcutCliVersion: input.packageVersion,
-    status: "ready",
-    generatedAt: new Date().toISOString(),
-    result,
-  };
-  await fs.writeFile(path.join(input.draftPath, ".muxi-workflow.json"), JSON.stringify(sidecar, null, 2), { encoding: "utf8", flag: "w" });
-  return result;
+  }));
+  await writeSidecar(input.draftPath, { ...baseSidecar, status: "ready", generatedAt: new Date().toISOString() }, "w");
+  return { results, checks };
 }
 
 export async function createNativeJianyingDrafts(input: {
@@ -441,7 +489,13 @@ export async function createNativeJianyingDrafts(input: {
   }>;
   signal: AbortSignal;
   maxMediaCopyBytes?: number;
-}): Promise<{ adapterVersion: string; estimatedMediaCopyBytes: number; drafts: NativeJianyingDraftResult[] }> {
+}): Promise<{
+  adapterVersion: string;
+  estimatedMediaCopyBytes: number;
+  drafts: NativeJianyingDraftResult[];
+  multiTimeline: NativeMultiTimelineResult;
+  checks: TimelineCheck[];
+}> {
   const packageRoot = resolveCapcutPackageRoot();
   const packageJsonPath = path.join(packageRoot, "package.json");
   const cliPath = path.join(packageRoot, "dist", "index.js");
@@ -456,13 +510,12 @@ export async function createNativeJianyingDrafts(input: {
 
   const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), "muxi-capcut-"));
   const jianyingDraftsDir = resolveJianyingDraftsDir();
-  const results: NativeJianyingDraftResult[] = [];
   try {
     // Check for the user's existing managed draft store before writing any projects.
     const projectsRun = await runCapcutCli(cliPath, ["projects", "--drafts", jianyingDraftsDir], input.signal);
     if (projectsRun.status !== 0) throw new Error(`无法定位剪映草稿库：${projectsRun.stderr.slice(-1000)}`);
     const store = parseJson<CliProjectsResult>(projectsRun.stdout, "projects");
-    const compatibleSeeds: Array<{ path: string; appVersion: string }> = [];
+    const compatibleSeeds: Array<{ path: string; appVersion: string; mtime: number; own: boolean }> = [];
     for (const project of store.projects || []) {
       const versionRun = await runCapcutCli(cliPath, ["version", project.path], input.signal);
       if (versionRun.status !== 0) throw new Error("剪映草稿库包含加密或不可读取的工程，无法可靠判断当前编辑器版本；为避免写入错误版本，本次原生导出已停止");
@@ -477,11 +530,38 @@ export async function createNativeJianyingDrafts(input: {
       if (version.support?.write_guard === "refuse") {
         throw new Error("capcut-cli 对当前剪映草稿库给出 refuse 写入保护；未创建任何原生工程");
       }
-      compatibleSeeds.push({ path: project.path, appVersion: version.app_version });
+      compatibleSeeds.push({
+        path: project.path,
+        appVersion: version.app_version,
+        mtime: Date.parse(project.mtime ?? "") || 0,
+        // Never seed from a draft this adapter wrote unless it is the only option: a MUXI
+        // output is derived, and stacking derivations hides schema drift.
+        own: project.folder.startsWith(`MUXI-${input.projectId.slice(0, 8)}-`),
+      });
     }
     if (compatibleSeeds.length === 0) {
       throw new Error("未找到可读取的剪映 5.9.x 模板工程。请先在本机剪映 5.9.x 中创建并保存一个空白草稿，再重试；不会使用 CapCut 模板冒充剪映工程");
     }
+    // --template auto resolves the seed from the store around --out, and --out is a scratch
+    // directory, so auto silently falls back to capcut-cli's bundled CapCut 6.5.0 skeleton.
+    // The seed is therefore chosen here and passed by path.
+    const seedDraftPath = path.dirname(
+      [...compatibleSeeds].sort((left, right) => (left.own === right.own ? right.mtime - left.mtime : left.own ? 1 : -1) || left.path.localeCompare(right.path))[0].path,
+    );
+    // --template <dir> copies the seed's content, so the seed is rebuilt as markers only:
+    // version/settings survive, tracks and material references are dropped.
+    const seedContent = JSON.parse(await fs.readFile(path.join(seedDraftPath, "draft_content.json"), "utf8")) as Record<string, unknown>;
+    seedContent.tracks = [];
+    seedContent.duration = 0;
+    const seedMaterials = seedContent.materials;
+    if (seedMaterials && typeof seedMaterials === "object") {
+      for (const value of Object.values(seedMaterials as Record<string, unknown>)) {
+        if (Array.isArray(value)) value.length = 0;
+      }
+    }
+    const sanitizedSeedPath = path.join(stagingDir, "seed");
+    await fs.mkdir(sanitizedSeedPath, { recursive: true });
+    await fs.writeFile(path.join(sanitizedSeedPath, "draft_content.json"), JSON.stringify(seedContent), "utf8");
 
     const sourceAssetsByVariant = input.variants.map((variant) => {
       const assets = new Map<string, NativeTimelineSegment & { width: number | null; height: number | null; fps: number | null; fileSizeBytes: number | null }>();
@@ -500,23 +580,15 @@ export async function createNativeJianyingDrafts(input: {
       throw new Error(`原生剪映草稿预计复制素材 ${(estimatedTotalBytes / (1024 ** 3)).toFixed(1)} GiB，超过本次工作流上限 ${(maxMediaCopyBytes / (1024 ** 3)).toFixed(1)} GiB；本次尚未创建任何草稿，请减少方案数量或调整阶段 maxNativeDraftCopyBytes 配置`);
     }
 
-    for (const [index, variant] of input.variants.entries()) {
-      if (input.signal.aborted) throw new Error("剪映草稿生成已取消");
-      const estimatedMediaCopyBytes = sourceAssetsByVariant[index].reduce((sum, segment) => sum + (segment.fileSizeBytes ?? 0), 0);
+    const safeProjectName = input.projectName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 70) || "项目";
+    const plans = input.variants.map((variant, index) => {
       const first = variant.segments[0];
       if (!first) throw new Error(`方案没有时间线片段：${variant.id}`);
-      const safeProjectName = input.projectName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 70) || "项目";
       const displayName = `MUXI ${safeProjectName} ${index + 1}`;
-      const contentFingerprint = computeWorkflowFingerprint({
-        sourceFingerprint: input.sourceFingerprint,
-        displayName,
-        segments: variant.segments,
-        outro: variant.outro ?? null,
-        template: variant.template ?? null,
-      });
-      const draftName = `MUXI-${input.projectId.slice(0, 8)}-${input.workflowRunId.slice(0, 8)}-${variant.id.slice(0, 8)}-${contentFingerprint.slice(0, 8)}`;
       const spec = buildCapcutTimelineSpec({
-        draftName,
+        // Stage directory name only: the human-facing name goes in displayName, and the
+        // assembled timeline name comes from timelineLabel().
+        draftName: `MUXI-stage-${String(index + 1).padStart(2, "0")}`,
         displayName,
         width: first.width && first.width > 0 ? Math.round(first.width) : 1920,
         height: first.height && first.height > 0 ? Math.round(first.height) : 1080,
@@ -525,89 +597,167 @@ export async function createNativeJianyingDrafts(input: {
         ...(variant.outro ? { outro: variant.outro } : {}),
         ...(variant.template ? { template: variant.template } : {}),
       });
-      const specFingerprint = computeWorkflowFingerprint(spec);
-      const existingProjects = parseJson<CliProjectsResult>(
-        (await runCapcutCli(cliPath, ["projects", draftName, "--drafts", jianyingDraftsDir], input.signal)).stdout,
-        "projects",
-      );
-      const matchingProjects = (existingProjects.projects || []).filter((project) => project.folder === draftName);
-      if (matchingProjects.length > 1) throw new Error(`发现多个同名剪映草稿目录，拒绝自动选择：${draftName}`);
-      let draftPath: string;
-      let reused = false;
-      let warnings: string[] = [];
-      if (matchingProjects.length === 1) {
-        const existingPath = path.dirname(matchingProjects[0].path);
-        const sidecar = await loadSidecar(existingPath);
-        if (!sidecar || sidecar.workflowRunId !== input.workflowRunId || sidecar.variantId !== variant.id ||
-            sidecar.sourceFingerprint !== input.sourceFingerprint || sidecar.specFingerprint !== specFingerprint ||
-            sidecar.capcutCliVersion !== CAPCUT_CLI_VERSION || !["ready", "created_pending_lint", "lint_failed"].includes(sidecar.status)) {
-          throw new Error(`剪映草稿目录已存在但不是同一工作流的可验证产物，拒绝覆盖：${existingPath}`);
-        }
-        draftPath = existingPath;
-        reused = true;
-        warnings = sidecar.result?.warnings || [];
-      } else {
-        const specPath = path.join(stagingDir, `variant-${index + 1}.json`);
-        await fs.writeFile(specPath, JSON.stringify(spec, null, 2), "utf8");
-        try {
-          const compile = await runCapcutCli(cliPath, ["compile", specPath, "--out", path.join(jianyingDraftsDir, draftName), "--template", "auto", "--jianying"], input.signal);
-          if (compile.status !== 0) {
-            throw new Error(`剪映草稿生成失败（退出码 ${String(compile.status)}）：${compile.stderr.slice(-1500)}`);
-          }
-          const result = parseJson<CompileResult>(compile.stdout, "compile");
-          if (!result.ok || !result.draft_path || path.basename(result.draft_path) !== draftName) {
-            throw new Error("capcut-cli 返回的草稿路径或生成状态无效");
-          }
-          draftPath = path.resolve(result.draft_path);
-          if (!path.isAbsolute(result.draft_path) || path.basename(draftPath) !== draftName) {
-            throw new Error("capcut-cli 返回的草稿路径不符合预期");
-          }
-          const registered = parseJson<CliProjectsResult>(
-            (await runCapcutCli(cliPath, ["projects", draftName, "--drafts", jianyingDraftsDir], input.signal)).stdout,
-            "projects",
-          );
-          const registeredMatches = (registered.projects || []).filter(
-            (project) => project.folder === draftName && path.resolve(path.dirname(project.path)) === draftPath,
-          );
-          if (registeredMatches.length !== 1) throw new Error("剪映草稿未能在本机草稿库中唯一定位，已停止后续处理");
-          warnings = result.warnings || [];
-          await fs.writeFile(path.join(draftPath, ".muxi-workflow.json"), JSON.stringify({
-            schemaVersion: 1,
-            workflowRunId: input.workflowRunId,
-            variantId: variant.id,
-            sourceFingerprint: input.sourceFingerprint,
-            specFingerprint,
-            draftName,
-            capcutCliVersion: CAPCUT_CLI_VERSION,
-            status: "created_pending_lint",
-            generatedAt: new Date().toISOString(),
-          } satisfies DraftSidecar, null, 2), "utf8");
-        } catch (error) {
-          // A half-written draft without a sidecar permanently blocks this draftName,
-          // because the reuse check rejects any directory it cannot verify.
-          const cleanupError = await removeFailedDraftDirectory(jianyingDraftsDir, draftName);
-          const suffix = cleanupError
-            ? `；本次未完成的草稿目录清理失败，请手动删除 ${path.join(jianyingDraftsDir, draftName)}：${cleanupError}`
-            : "；已清理本次未完成的草稿目录，可直接重试同一方案";
-          throw new Error(`${(error as Error).message}${suffix}`);
-        }
-      }
-      results.push(await verifyAndDescribeDraft({
+      return {
+        variant,
+        spec,
+        specFingerprint: computeWorkflowFingerprint(spec),
+        timelineName: timelineLabel(index, variant.title),
+      };
+    });
+    const variantSpecFingerprints: Record<string, string> = {};
+    for (const plan of plans) variantSpecFingerprints[plan.variant.id] = plan.specFingerprint;
+    const batchSpecFingerprint = computeWorkflowFingerprint({
+      sourceFingerprint: input.sourceFingerprint,
+      variants: plans.map((plan) => ({ variantId: plan.variant.id, specFingerprint: plan.specFingerprint })),
+    });
+    // One draft per run: every variant becomes a timeline inside it, which is the layout the
+    // editor's tab bar reads.
+    const draftName = `MUXI-${input.projectId.slice(0, 8)}-${input.workflowRunId.slice(0, 8)}-${batchSpecFingerprint.slice(0, 8)}`;
+
+    const existingProjects = parseJson<CliProjectsResult>(
+      (await runCapcutCli(cliPath, ["projects", draftName, "--drafts", jianyingDraftsDir], input.signal)).stdout,
+      "projects",
+    );
+    const matchingProjects = (existingProjects.projects || []).filter((project) => project.folder === draftName);
+    if (matchingProjects.length > 1) throw new Error(`发现多个同名剪映草稿目录，拒绝自动选择：${draftName}`);
+    let draftPath = path.join(jianyingDraftsDir, draftName);
+    let reused = false;
+    const warnings: string[] = [];
+    let timelines = plans.map((plan) => ({ timelineId: "", name: plan.timelineName, variantId: plan.variant.id, durationUs: 0 }));
+    let mainTimelineId = "";
+    let mediaCopyBytes = 0;
+    let structuralChecks: TimelineCheck[] = [];
+
+    if (matchingProjects.length === 1) {
+      const existingPath = path.dirname(matchingProjects[0].path);
+      const sidecar = await loadSidecar(existingPath);
+      const sameRun = sidecar !== null &&
+        sidecar.schemaVersion === 2 &&
+        sidecar.workflowRunId === input.workflowRunId &&
+        sidecar.projectId === input.projectId &&
+        sidecar.sourceFingerprint === input.sourceFingerprint &&
+        sidecar.batchSpecFingerprint === batchSpecFingerprint &&
+        sidecar.capcutCliVersion === CAPCUT_CLI_VERSION &&
+        ["ready", "created_pending_lint", "lint_failed"].includes(sidecar.status) &&
+        Object.keys(variantSpecFingerprints).length === Object.keys(sidecar.variantSpecFingerprints).length &&
+        Object.entries(variantSpecFingerprints).every(([id, fingerprint]) => sidecar.variantSpecFingerprints[id] === fingerprint);
+      if (!sameRun) throw new Error(`剪映草稿目录已存在但不是同一工作流的可验证产物，拒绝覆盖：${existingPath}`);
+      draftPath = existingPath;
+      reused = true;
+      timelines = sidecar.timelines;
+      mainTimelineId = sidecar.timelines[0]?.timelineId ?? "";
+      mediaCopyBytes = sidecar.mediaCopyBytes ?? 0;
+      const verified = await verifyAndDescribeMultiTimelineDraft({
         cliPath,
         packageVersion: CAPCUT_CLI_VERSION,
         draftPath,
         draftName,
-        variantId: variant.id,
         workflowRunId: input.workflowRunId,
+        projectId: input.projectId,
         sourceFingerprint: input.sourceFingerprint,
-        specFingerprint,
-        estimatedMediaCopyBytes,
-        reused,
+        batchSpecFingerprint,
+        variantSpecFingerprints,
+        timelines,
+        mediaCopyBytes,
+        mediaCopyBytesByVariant: new Map(plans.map((plan) => [plan.variant.id, 0])),
+        reused: true,
         warnings,
         signal: input.signal,
-      }));
+      });
+      return {
+        adapterVersion: CAPCUT_CLI_VERSION,
+        estimatedMediaCopyBytes: mediaCopyBytes,
+        drafts: verified.results,
+        multiTimeline: { draftName, draftPath, mainTimelineId, timelineCount: timelines.length },
+        checks: verified.checks,
+      };
     }
-    return { adapterVersion: CAPCUT_CLI_VERSION, estimatedMediaCopyBytes: estimatedTotalBytes, drafts: results };
+
+    if (await fs.stat(draftPath).then(() => true).catch(() => false)) {
+      throw new Error(`剪映草稿目录已存在但没有本工作流的校验记录，拒绝覆盖或删除：${draftPath}`);
+    }
+    const stageDirs: string[] = [];
+    const mediaCopyBytesByVariant = new Map<string, number>();
+    let assembly: Awaited<ReturnType<typeof assembleMultiTimelineDraft>>;
+    try {
+      for (const [index, plan] of plans.entries()) {
+        if (input.signal.aborted) throw new Error("剪映草稿生成已取消");
+        const stagePath = path.join(stagingDir, `variant-${index + 1}`);
+        const specPath = path.join(stagingDir, `variant-${index + 1}.json`);
+        await fs.writeFile(specPath, JSON.stringify(plan.spec, null, 2), "utf8");
+        const compile = await runCapcutCli(
+          cliPath,
+          ["compile", specPath, "--out", stagePath, "--template", sanitizedSeedPath, "--jianying"],
+          input.signal,
+        );
+        if (compile.status !== 0) {
+          throw new Error(`剪映草稿生成失败（退出码 ${String(compile.status)}）：${compile.stderr.slice(-1500)}`);
+        }
+        const compiled = parseJson<CompileResult>(compile.stdout, "compile");
+        if (!compiled.ok || !compiled.draft_path || path.resolve(compiled.draft_path) !== path.resolve(stagePath)) {
+          throw new Error("capcut-cli 返回的草稿路径或生成状态无效");
+        }
+        if (compiled.warnings?.length) warnings.push(...compiled.warnings);
+        const resolvedStage = path.resolve(compiled.draft_path);
+        stageDirs.push(resolvedStage);
+        mediaCopyBytesByVariant.set(plan.variant.id, await directorySize(path.join(resolvedStage, "assets")));
+      }
+      assembly = await assembleMultiTimelineDraft({
+        stageDraftPaths: stageDirs,
+        outDir: draftPath,
+        names: plans.map((plan) => plan.timelineName),
+        metaFromDraftPath: stageDirs[0],
+        mediaRelocation: { sourceDirs: stageDirs },
+      });
+      timelines = assembly.timelines.map((timeline, index) => ({
+        timelineId: timeline.timelineId,
+        name: timeline.name,
+        variantId: plans[index].variant.id,
+        durationUs: timeline.durationUs,
+      }));
+      mainTimelineId = assembly.mainTimelineId;
+      mediaCopyBytes = assembly.mediaCopyBytes;
+      structuralChecks = assembly.checks;
+      const registered = parseJson<CliProjectsResult>(
+        (await runCapcutCli(cliPath, ["projects", draftName, "--drafts", jianyingDraftsDir], input.signal)).stdout,
+        "projects",
+      );
+      const registeredMatches = (registered.projects || []).filter(
+        (project) => project.folder === draftName && path.resolve(path.dirname(project.path)) === draftPath,
+      );
+      if (registeredMatches.length !== 1) throw new Error("剪映草稿未能在本机草稿库中唯一定位，已停止后续处理");
+    } catch (error) {
+      const cleanupError = await removeFailedDraftDirectory(jianyingDraftsDir, draftName);
+      const suffix = cleanupError
+        ? `；本次未完成的草稿目录清理失败，请手动删除 ${draftPath}：${cleanupError}`
+        : "；已清理本次未完成的草稿目录，可直接重试同一批次";
+      throw new Error(`${(error as Error).message}${suffix}`);
+    }
+
+    const verified = await verifyAndDescribeMultiTimelineDraft({
+      cliPath,
+      packageVersion: CAPCUT_CLI_VERSION,
+      draftPath,
+      draftName,
+      workflowRunId: input.workflowRunId,
+      projectId: input.projectId,
+      sourceFingerprint: input.sourceFingerprint,
+      batchSpecFingerprint,
+      variantSpecFingerprints,
+      timelines,
+      mediaCopyBytes,
+      mediaCopyBytesByVariant,
+      reused: false,
+      warnings,
+      signal: input.signal,
+    });
+    return {
+      adapterVersion: CAPCUT_CLI_VERSION,
+      estimatedMediaCopyBytes: mediaCopyBytes,
+      drafts: verified.results,
+      multiTimeline: { draftName, draftPath, mainTimelineId, timelineCount: timelines.length },
+      checks: structuralChecks.length > 0 ? structuralChecks : verified.checks,
+    };
   } finally {
     await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   }

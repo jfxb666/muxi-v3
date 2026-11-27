@@ -732,11 +732,14 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
   if (result.drafts.length !== manifest.variants.length || result.drafts.some((draft) => !draft.draftPath || !draft.timelineFile)) {
     throw new Error("剪映原生草稿数量或时间线文件不完整");
   }
+  if (result.multiTimeline.timelineCount !== manifest.variants.length || !result.multiTimeline.mainTimelineId) {
+    throw new Error("剪映项目内的时间线数量与方案数量不一致");
+  }
   const artifact = await persistJson(
     context,
     "jianying_projects",
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       format: "muxi.jianying-native-projects",
       projectId: context.run.projectId,
       workflowRunId: context.run.id,
@@ -745,6 +748,14 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
       adapterVersion: result.adapterVersion,
       estimatedMediaCopyBytes: result.estimatedMediaCopyBytes,
       generatedAt: new Date().toISOString(),
+      // One draft holds every timeline: the editor's tab bar reads Timelines/<uuid>/.
+      draft: {
+        draftName: result.multiTimeline.draftName,
+        draftPath: result.multiTimeline.draftPath,
+        mainTimelineId: result.multiTimeline.mainTimelineId,
+        timelineCount: result.multiTimeline.timelineCount,
+      },
+      timelineChecks: result.checks,
       drafts: result.drafts,
       outros: variants.filter((variant) => variant.outro).map((variant) => ({
         variantId: variant.id,
@@ -769,7 +780,12 @@ async function executeJianyingExport(context: WorkflowExecutorContext): Promise<
   return {
     artifacts: [artifact],
     validation: validation("short-drama.jianying-native-export", "本机剪映原生草稿已生成并通过结构检查；桌面导入仍待人工验收", [
-      { id: "native-count", passed: result.drafts.length === manifest.variants.length, message: `为 ${result.drafts.length} 条方案生成独立原生草稿` },
+      { id: "native-count", passed: result.drafts.length === manifest.variants.length, message: `为 ${result.drafts.length} 条方案各生成一条时间线` },
+      {
+        id: "multi-timeline",
+        passed: result.multiTimeline.timelineCount === manifest.variants.length && result.checks.every((check) => check.passed),
+        message: `同一剪映项目 ${result.multiTimeline.draftName} 内含 ${result.multiTimeline.timelineCount} 条时间线（主时间线 ${result.multiTimeline.mainTimelineId.slice(0, 8)}），结构自查 ${result.checks.filter((check) => check.passed).length}/${result.checks.length} 通过`,
+      },
       { id: "lint", passed: result.drafts.every((draft) => draft.lintExitCode < 2), message: "所有草稿通过 capcut-cli lint（可能包含需人工处理的警告）" },
       { id: "version-guard", passed: result.drafts.every((draft) => draft.writeGuard !== "refuse"), message: "生成过程没有绕过剪映版本写入保护" },
       {
@@ -798,7 +814,8 @@ async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promi
   const native = JSON.parse(nativeText) as {
     format: string;
     adapterVersion: string;
-    drafts: Array<{ variantId: string; draftPath: string; timelineFile: string; appVersion: string | null; supportStatus: string; lintExitCode: number; estimatedMediaCopyBytes: number; warnings: string[] }>;
+    draft?: { draftName: string; draftPath: string; mainTimelineId: string; timelineCount: number };
+    drafts: Array<{ variantId: string; draftPath: string; timelineFile: string; timelineId?: string; timelineName?: string; appVersion: string | null; supportStatus: string; lintExitCode: number; estimatedMediaCopyBytes: number; warnings: string[] }>;
   };
   if (manifest.format !== "muxi.timeline-manifest" || !Array.isArray(manifest.variants) || manifest.variants.length === 0 ||
       native.format !== "muxi.jianying-native-projects" || !Array.isArray(native.drafts) ||
@@ -822,7 +839,9 @@ async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promi
       variantCount: manifest.variants.length,
       segmentCount: manifest.variants.reduce((sum, variant) => sum + variant.segments.length, 0),
       totalTimelineDurationMs: manifest.variants.reduce((sum, variant) => sum + variant.totalDurationMs, 0),
-      nativeJianyingDraftCount: native.drafts.length,
+      nativeJianyingDraftCount: new Set(native.drafts.map((draft) => draft.draftPath)).size,
+      nativeTimelineCount: native.drafts.length,
+      nativeDraftPath: native.draft?.draftPath ?? native.drafts[0]?.draftPath ?? null,
       adapterVersion: native.adapterVersion,
       estimatedMediaCopyBytes: native.drafts.reduce((sum, draft) => sum + draft.estimatedMediaCopyBytes, 0),
     },
@@ -835,6 +854,8 @@ async function executeDeliveryChecklist(context: WorkflowExecutorContext): Promi
         totalDurationMs: variant.totalDurationMs,
         nativeDraftPath: nativeDraft.draftPath,
         nativeTimelineFile: nativeDraft.timelineFile,
+        nativeTimelineId: nativeDraft.timelineId ?? null,
+        nativeTimelineName: nativeDraft.timelineName ?? null,
         editorVersion: nativeDraft.appVersion,
         compatibilityStatus: nativeDraft.supportStatus,
         lintExitCode: nativeDraft.lintExitCode,
