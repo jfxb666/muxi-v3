@@ -81,6 +81,8 @@
 - `prefers-reduced-motion` 覆盖完整（全局 0.01ms + 局部 transition:none 多段）。
 - **仅暗色主题**（`color-scheme: dark`），仓库无亮色主题实现；按任务书“以项目实际支持为准”，本轮不新增亮色主题。
 
+> 勘误（2026-11-27）：本行"仓库无亮色主题实现"已过期——`src/renderer/src/styles/theme.css:5272`/`:5321` 与 `src/renderer/src/components/AppShell.tsx:436` 现有亮色主题与外观切换入口，原文保留不改。详见 `docs/acceptance/EVIDENCE_ERRATA.md` 第 2 节。
+
 ### 6. 七页面视觉现状矩阵（基线截图 ×2 尺寸共 14 张）
 
 截图：`ux00-baseline\ux00-inventory\<area>-<size>-dark-before.png`。自动化检查（h-overflow / no-active-nav / icon-btn-no-name / no-content-shell）在 7 区域 × 2 尺寸下**全部通过，零发现**。
