@@ -14,6 +14,7 @@ import * as projectService from "./services/project-service";
 import { listWorkflowRuns } from "./workflows/workflow-service";
 import { cleanupWorkflowArtifactTemps } from "./workflows/artifact-store";
 import { recoverInterruptedAgentRuns } from "./ai/agent-run-store";
+import { pruneAgentUsageEvents } from "./ai/agent-usage-store";
 import { restoreDeveloperWorkspace } from "./ai/developer-agent";
 import { log } from "./services/logger";
 import { scheduleAutoUpdateCheck } from "./services/update-service";
@@ -108,6 +109,12 @@ app.whenReady().then(async () => {
   registerShortDramaWorkflowExecutors();
   const orphanedArtifactTemps = await cleanupWorkflowArtifactTemps();
   if (orphanedArtifactTemps > 0) log.info(`工作流产物临时文件清理: ${orphanedArtifactTemps} 个`);
+  try {
+    const prunedUsageEvents = pruneAgentUsageEvents(getDatabase());
+    if (prunedUsageEvents.deleted > 0) log.info(`Agent 用量明细清理: ${prunedUsageEvents.deleted} 行`);
+  } catch (error) {
+    log.error(`Agent 用量明细清理失败: ${error instanceof Error ? error.message : String(error)}`);
+  }
   registerMediaProtocol();
   registerIpcHandlers();
   const recovery = recoverInterruptedJobs();

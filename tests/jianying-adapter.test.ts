@@ -13,7 +13,10 @@ vi.mock("electron", () => ({
 import {
   buildCapcutTimelineSpec,
   CAPCUT_CLI_VERSION,
+  DEFAULT_CAPCUT_STDOUT_LIMIT_BYTES,
+  DEFAULT_CAPCUT_TIMEOUT_MS,
   removeFailedDraftDirectory,
+  resolveCapcutCliLimits,
 } from "../src/main/workflows/short-drama-batch/jianying-adapter";
 
 describe("native Jianying timeline spec", () => {
@@ -219,5 +222,25 @@ describe("failed draft cleanup", () => {
     const draftsDir = await fs.mkdtemp(path.join(os.tmpdir(), "muxi-drafts-"));
     await expect(removeFailedDraftDirectory(draftsDir, "MUXI-absent")).resolves.toBeNull();
     await fs.rm(draftsDir, { recursive: true, force: true });
+  });
+});
+
+describe("capcut-cli caps", () => {
+  it("defaults to the shipped caps and accepts env overrides", () => {
+    expect(resolveCapcutCliLimits({})).toEqual({
+      timeoutMs: DEFAULT_CAPCUT_TIMEOUT_MS,
+      stdoutLimitBytes: DEFAULT_CAPCUT_STDOUT_LIMIT_BYTES,
+    });
+    expect(resolveCapcutCliLimits({ MUXI_CAPCUT_CLI_TIMEOUT_MS: "60000", MUXI_CAPCUT_CLI_STDOUT_LIMIT_BYTES: "8192" })).toEqual({
+      timeoutMs: 60000,
+      stdoutLimitBytes: 8192,
+    });
+  });
+
+  it("ignores unusable overrides instead of disabling the safety valve", () => {
+    const limits = resolveCapcutCliLimits({ MUXI_CAPCUT_CLI_TIMEOUT_MS: "0", MUXI_CAPCUT_CLI_STDOUT_LIMIT_BYTES: "-1" });
+    expect(limits.timeoutMs).toBe(DEFAULT_CAPCUT_TIMEOUT_MS);
+    expect(limits.stdoutLimitBytes).toBe(DEFAULT_CAPCUT_STDOUT_LIMIT_BYTES);
+    expect(resolveCapcutCliLimits({ MUXI_CAPCUT_CLI_TIMEOUT_MS: "abc" }).timeoutMs).toBe(DEFAULT_CAPCUT_TIMEOUT_MS);
   });
 });

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { getDatabase } from "../database/connection";
 import type { AgentConversationScope } from "./agent-conversation-store";
 
@@ -12,6 +13,13 @@ export interface AgentUsageInput {
   completionTokens?: number;
   inputPricePerMillion?: number | null;
   outputPricePerMillion?: number | null;
+}
+
+export const DEFAULT_AGENT_USAGE_RETENTION_DAYS = 90;
+
+export interface PruneAgentUsageOptions {
+  days?: number;
+  now?: Date;
 }
 
 export interface AgentUsageSummary {
@@ -94,4 +102,27 @@ export function getAgentUsageSummary(days = 30): AgentUsageSummary {
     unpricedCalls: total.unpricedCalls,
     byRole,
   };
+}
+
+/**
+ * 删除超出保留期的 Agent 用量明细。
+ *
+ * created_at 由本模块写入 ISO-8601 UTC 字符串，因此可直接按字典序比较；
+ * 使用严格小于截止时间，边界当天（created_at === cutoff）的行保留。
+ *
+ * 非法 days（<=0、非整数、NaN）直接抛错，而不是钳制：保留策略会真的删数据，
+ * 静默钳制会把配置错误变成不可见的过度删除或永不清理，调用方需要看到失败。
+ */
+export function pruneAgentUsageEvents(
+  db: DatabaseSync,
+  options: PruneAgentUsageOptions = {},
+): { deleted: number } {
+  const days = options.days ?? DEFAULT_AGENT_USAGE_RETENTION_DAYS;
+  if (!Number.isSafeInteger(days) || days <= 0) throw new Error("Agent 用量保留天数无效");
+  const now = options.now ?? new Date();
+  const cutoffMs = now.getTime() - days * 24 * 60 * 60 * 1000;
+  if (!Number.isFinite(cutoffMs)) throw new Error("Agent 用量保留天数无效");
+  const cutoff = new Date(cutoffMs).toISOString();
+  const result = db.prepare("DELETE FROM agent_usage_events WHERE created_at < ?").run(cutoff);
+  return { deleted: Number(result.changes) };
 }

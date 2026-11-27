@@ -274,8 +274,32 @@ function parseJson<T>(stdout: string, command: string): T {
   }
 }
 
-function runCapcutCli(cliPath: string, args: string[], signal: AbortSignal, timeoutMs = 20 * 60 * 1000): Promise<CliResult> {
+/** Every capcut-cli command prints one JSON document; measured runs stay far below this. */
+export const DEFAULT_CAPCUT_STDOUT_LIMIT_BYTES = 4 * 1024 * 1024;
+/** Media copies for a long batch dominate the runtime, so the wall clock is generous but bounded. */
+export const DEFAULT_CAPCUT_TIMEOUT_MS = 20 * 60 * 1000;
+
+function readPositiveIntEnv(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (!raw) return fallback;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * The CLI caps are a safety valve, not a product limit: a draft library large enough to truncate the
+ * project listing, or a batch slow enough to hit the wall clock, must be adjustable without a rebuild.
+ */
+export function resolveCapcutCliLimits(env: NodeJS.ProcessEnv = process.env): { timeoutMs: number; stdoutLimitBytes: number } {
+  return {
+    timeoutMs: readPositiveIntEnv(env, "MUXI_CAPCUT_CLI_TIMEOUT_MS", DEFAULT_CAPCUT_TIMEOUT_MS),
+    stdoutLimitBytes: readPositiveIntEnv(env, "MUXI_CAPCUT_CLI_STDOUT_LIMIT_BYTES", DEFAULT_CAPCUT_STDOUT_LIMIT_BYTES),
+  };
+}
+
+function runCapcutCli(cliPath: string, args: string[], signal: AbortSignal): Promise<CliResult> {
   if (signal.aborted) return Promise.reject(new Error("剪映草稿生成已取消"));
+  const { timeoutMs, stdoutLimitBytes } = resolveCapcutCliLimits();
   return new Promise((resolve, reject) => {
     const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
     const ffprobePath = resolveFfprobePath();
@@ -310,9 +334,9 @@ function runCapcutCli(cliPath: string, args: string[], signal: AbortSignal, time
     signal.addEventListener("abort", abort, { once: true });
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
-      if (stdout.length > 4 * 1024 * 1024) {
+      if (stdout.length > stdoutLimitBytes) {
         child.kill();
-        finish(new Error("capcut-cli 输出超过安全上限"));
+        finish(new Error("capcut-cli 输出超过安全上限 " + String(stdoutLimitBytes) + " 字节；如草稿库确实很大，可用 MUXI_CAPCUT_CLI_STDOUT_LIMIT_BYTES 调整后重试"));
       }
     });
     child.stderr.on("data", (chunk: Buffer) => {
@@ -321,7 +345,7 @@ function runCapcutCli(cliPath: string, args: string[], signal: AbortSignal, time
     child.on("error", (error) => finish(new Error(`无法启动 capcut-cli：${error.message}`)));
     child.on("close", (status) => {
       if (signal.aborted) finish(new Error("剪映草稿生成已取消"));
-      else if (timedOut) finish(new Error("capcut-cli 执行超过 20 分钟，已停止"));
+      else if (timedOut) finish(new Error("capcut-cli 执行超过 " + String(Math.round(timeoutMs / 60000)) + " 分钟，已停止；如草稿很大，可用 MUXI_CAPCUT_CLI_TIMEOUT_MS 调整后重试"));
       else finish(undefined, { status, stdout, stderr });
     });
   });
