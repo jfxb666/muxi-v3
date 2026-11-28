@@ -140,11 +140,12 @@ function resolveSegments(variantId: string): ResolvedSegment[] {
   const db = getDatabase();
   const rows = db.prepare(
     `SELECT vs.order_index, vs.role, vs.start_ms AS override_start, vs.end_ms AS override_end,
-            c.id AS candidate_id, c.asset_id, c.start_ms AS cand_start, c.end_ms AS cand_end, c.evidence_status,
+            COALESCE(c.id, '') AS candidate_id, COALESCE(vs.asset_id, c.asset_id) AS asset_id,
+            c.start_ms AS cand_start, c.end_ms AS cand_end, c.evidence_status,
             a.source_path, a.has_audio, a.width, a.height, a.fps
      FROM variant_segments vs
-     JOIN candidates c ON c.id = vs.candidate_id
-     JOIN assets a ON a.id = c.asset_id
+     LEFT JOIN candidates c ON c.id = vs.candidate_id
+     JOIN assets a ON a.id = COALESCE(vs.asset_id, c.asset_id)
      WHERE vs.variant_id = ?
      ORDER BY vs.order_index ASC`
   ).all(variantId) as unknown as Array<{
@@ -164,7 +165,7 @@ function resolveSegments(variantId: string): ResolvedSegment[] {
     assetWidth: row.width,
     assetHeight: row.height,
     assetFps: row.fps,
-    evidenceStatus: row.evidence_status,
+    evidenceStatus: row.candidate_id ? row.evidence_status : "continuous",
   }));
 }
 

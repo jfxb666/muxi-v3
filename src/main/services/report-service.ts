@@ -56,7 +56,7 @@ export function getBatchReport(batchId: string): BatchReport {
   const variantRows = db.prepare(
     `SELECT v.id, v.strategy_type, v.plan_status,
             (SELECT COALESCE(SUM(COALESCE(vs.end_ms, c.end_ms) - COALESCE(vs.start_ms, c.start_ms)), 0)
-               FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id
+               FROM variant_segments vs LEFT JOIN candidates c ON c.id = vs.candidate_id
               WHERE vs.variant_id = v.id) AS total_duration_ms
        FROM variants v WHERE v.batch_id = ?`
   ).all(batchId) as unknown as Array<{

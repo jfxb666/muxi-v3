@@ -469,7 +469,18 @@ async function executeValidateIterate(context: WorkflowExecutorContext): Promise
     let total=0;
     const sourceSegments = batchService.listVariantSegments(variantId);
     if(sourceSegments.length!==segments.length) errors.push("计划片段数量与持久化方案不一致");
-    const candidateRows = segments.map((segment) => db.prepare("SELECT c.review_status,c.evidence_status,c.start_ms,c.end_ms,a.duration_ms,a.availability_status FROM candidates c JOIN assets a ON a.id=c.asset_id WHERE c.id=? AND c.project_id=? AND c.asset_id=?").get(segment.candidateId,context.run.projectId,segment.assetId) as {review_status:string;evidence_status:string;start_ms:number;end_ms:number;duration_ms:number|null;availability_status:string}|undefined);
+    // SPEC-09：中间整集段没有候选，只能按素材本身校验可用性与时间边界。
+    type SegmentSource =
+      | { continuous: true; duration_ms: number | null; availability_status: string }
+      | { continuous: false; review_status: string; evidence_status: string; start_ms: number; end_ms: number; duration_ms: number | null; availability_status: string };
+    const candidateRows = segments.map((segment): SegmentSource | undefined => {
+      if (!segment.candidateId) {
+        const asset = db.prepare("SELECT a.duration_ms,a.availability_status FROM assets a WHERE a.id=? AND a.project_id=?").get(segment.assetId, context.run.projectId) as { duration_ms: number | null; availability_status: string } | undefined;
+        return asset ? { continuous: true, duration_ms: asset.duration_ms, availability_status: asset.availability_status } : undefined;
+      }
+      const row = db.prepare("SELECT c.review_status,c.evidence_status,c.start_ms,c.end_ms,a.duration_ms,a.availability_status FROM candidates c JOIN assets a ON a.id=c.asset_id WHERE c.id=? AND c.project_id=? AND c.asset_id=?").get(segment.candidateId, context.run.projectId, segment.assetId) as { review_status: string; evidence_status: string; start_ms: number; end_ms: number; duration_ms: number | null; availability_status: string } | undefined;
+      return row ? { continuous: false, ...row } : undefined;
+    });
     segments.forEach((segment,index) => {
       total += segment.endMs-segment.startMs;
       if(!Number.isFinite(segment.startMs)||!Number.isFinite(segment.endMs)||segment.endMs<=segment.startMs) errors.push(`片段 ${index+1} 时间码不是有效正数区间`);
@@ -477,13 +488,16 @@ async function executeValidateIterate(context: WorkflowExecutorContext): Promise
       if(!sourceSegment||sourceSegment.candidate_id!==segment.candidateId||sourceSegment.asset_id!==segment.assetId||sourceSegment.effective_start_ms!==segment.startMs||segment.endMs>sourceSegment.effective_end_ms) errors.push(`片段 ${index+1} 与原始方案不一致，或吸附后超出原候选边界`);
       const candidate = candidateRows[index];
       if(!candidate) errors.push(`片段 ${index+1} 的候选/素材关联无效`);
-      else {
+      else if(candidate.continuous) {
+        if(candidate.availability_status!=="available") errors.push(`素材 ${segment.assetId.slice(0,8)} 当前不可用`);
+        if(segment.startMs<0||segment.endMs<=segment.startMs||(candidate.duration_ms!==null&&segment.endMs>candidate.duration_ms)) errors.push(`片段 ${index+1} 时间范围无效或超出素材`);
+      } else {
         if(candidate.review_status!=="approved") errors.push(`候选 ${segment.candidateId.slice(0,8)} 尚未人工批准`);
         if(!isAutoRenderEligible(candidate.evidence_status)) errors.push(`候选 ${segment.candidateId.slice(0,8)} 缺少可追溯证据`);
         if(candidate.availability_status!=="available") errors.push(`素材 ${segment.assetId.slice(0,8)} 当前不可用`);
         if(segment.startMs<0||segment.endMs<=segment.startMs||(candidate.duration_ms!==null&&segment.endMs>candidate.duration_ms)) errors.push(`片段 ${index+1} 时间范围无效或超出素材`);
       }
-      if(segments.slice(0,index).some((other)=>other.candidateId===segment.candidateId)) errors.push(`候选 ${segment.candidateId.slice(0,8)} 在同一方案中重复`);
+      if(segment.candidateId && segments.slice(0,index).some((other)=>other.candidateId===segment.candidateId)) errors.push(`候选 ${segment.candidateId.slice(0,8)} 在同一方案中重复`);
       if(segments.slice(0,index).some((other)=>other.assetId===segment.assetId&&Math.min(other.endMs,segment.endMs)-Math.max(other.startMs,segment.startMs)>500)) errors.push(`片段 ${index+1} 与前序片段时间重叠`);
     });
     if(variant){
@@ -540,9 +554,16 @@ async function executeDraftBuild(context: WorkflowExecutorContext): Promise<Work
     if (!Number.isSafeInteger(orderIndex) || orderIndex < 0 || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs || startMs < 0 || (source.asset.duration_ms !== null && endMs > source.asset.duration_ms)) {
       throw new Error("时间线包含无效或越界的片段时间码");
     }
-    const candidate = db.prepare("SELECT review_status,evidence_status,asset_id FROM candidates WHERE id=? AND project_id=?").get(candidateId, context.run.projectId) as { review_status: string; evidence_status: string; asset_id: string } | undefined;
-    if (!candidate || candidate.asset_id !== assetId || candidate.review_status !== "approved" || !isAutoRenderEligible(candidate.evidence_status)) {
-      throw new Error("候选审核状态或证据状态已变化，已阻止生成交付包：" + candidateId);
+    // SPEC-09：中间整集段没有候选，按素材可用性放行；首尾段仍要求候选已批准且证据可用。
+    const candidate = candidateId
+      ? db.prepare("SELECT review_status,evidence_status,asset_id FROM candidates WHERE id=? AND project_id=?").get(candidateId, context.run.projectId) as { review_status: string; evidence_status: string; asset_id: string } | undefined
+      : undefined;
+    if (candidateId) {
+      if (!candidate || candidate.asset_id !== assetId || candidate.review_status !== "approved" || !isAutoRenderEligible(candidate.evidence_status)) {
+        throw new Error("候选审核状态或证据状态已变化，已阻止生成交付包：" + candidateId);
+      }
+    } else if (source.asset.availability_status !== "available") {
+      throw new Error("连续成片的中间素材当前不可用，已阻止生成交付包：" + assetId);
     }
     const variant = db.prepare("SELECT v.id,v.title,v.strategy_type,v.hook,v.synopsis,b.id AS batch_id FROM variants v JOIN batches b ON b.id=v.batch_id WHERE v.id=? AND b.project_id=?").get(variantId, context.run.projectId) as { id: string; title: string; strategy_type: string; hook: string; synopsis: string; batch_id: string } | undefined;
     if (!variant || variant.batch_id !== rowBatchId) throw new Error("方案与批次的项目关联无效：" + variantId);
@@ -553,7 +574,7 @@ async function executeDraftBuild(context: WorkflowExecutorContext): Promise<Work
       orderIndex, candidateId, assetId, sourcePath: source.asset.source_path, relativePath: source.relativePath,
       startMs, endMs, durationMs: endMs - startMs, role,
       snapDeltaMs: Number.isFinite(snapDeltaMs) ? snapDeltaMs : 0, snapApplied: appliedText === "true",
-      evidenceStatus: candidate.evidence_status,
+      evidenceStatus: candidate?.evidence_status ?? "continuous",
     });
     groups.set(variantId, group);
   }

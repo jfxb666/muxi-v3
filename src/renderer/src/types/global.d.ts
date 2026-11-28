@@ -176,7 +176,7 @@ declare global {
         segments: (input: { variantId: string }) => Promise<unknown>;
         validate: (input: { variantId: string }) => Promise<unknown>;
         similarities: (input: { batchId: string }) => Promise<unknown>;
-        savePlan: (input: { variantId: string; segments: Array<{ candidateId: string; startMs: number; endMs: number; role?: string }>; label?: string }) => Promise<unknown>;
+        savePlan: (input: { variantId: string; segments: Array<{ candidateId: string | null; assetId?: string; startMs: number; endMs: number; role?: string }>; label?: string }) => Promise<unknown>;
         versions: (input: { variantId: string }) => Promise<unknown>;
         restoreVersion: (input: { variantId: string; versionId: string }) => Promise<unknown>;
         startRender: (input: { projectId: string; batchId: string; variantId: string; outputDir?: string; workflow?: { runId: string; stageId: string; idempotencyKey?: string } }) => Promise<unknown>;

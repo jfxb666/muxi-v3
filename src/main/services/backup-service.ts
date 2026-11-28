@@ -45,7 +45,7 @@ const TABLE_COLUMNS: Record<string, string[]> = {
     "id", "batch_id", "strategy_type", "title", "hook", "synopsis", "status", "plan_status",
     "created_at", "updated_at",
   ],
-  variant_segments: ["id", "variant_id", "candidate_id", "order_index", "role", "start_ms", "end_ms"],
+  variant_segments: ["id", "variant_id", "candidate_id", "asset_id", "order_index", "role", "start_ms", "end_ms"],
   variant_plan_versions: ["id", "variant_id", "version", "segments", "label", "created_at"],
   render_jobs: [
     "id", "clip_id", "project_id", "output_path", "preset", "status", "progress_stage",

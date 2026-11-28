@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { validateVariant } from "../src/main/services/variant-validator";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
@@ -61,7 +62,10 @@ afterEach(() => {
 });
 
 function seedShortCandidate(): void {
-  // 3s 候选：低于批次 30s 下限 → 所有组合尝试失败 → 零结果路径。
+  // SPEC-09：连续模型只要求"开头 + 总时长"，3s 候选可以靠整段连续补满 30s，
+  // 所以改成"全部素材加起来也不够批次下限"来制造零结果路径。
+  db.prepare("UPDATE assets SET duration_ms = 8000").run();
+  db.prepare("UPDATE batches SET duration_min_sec = 30, duration_max_sec = 30, duration_tolerance_sec = 0 WHERE id = ?").run(BATCH_ID);
   db.prepare(
     "INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, review_status, evidence_status) VALUES ('a1000000-7777-4777-8777-777777777771', ?, ?, 0, 3000, 'approved', 'verified')"
   ).run(ASSET_ID, PROJECT_ID);
@@ -114,6 +118,8 @@ describe("C-05 batch plan generation transaction", () => {
   });
 
   it("does not regenerate a duplicate composition in a later planning round", () => {
+    // SPEC-09：连续模型下时长决定区间，固定 30s 才能让第二轮产出与第一轮同一段内容。
+    db.prepare("UPDATE batches SET duration_min_sec = 30, duration_max_sec = 30, duration_tolerance_sec = 0, strategy = '强钩子开场' WHERE id = ?").run(BATCH_ID);
     const first = generateBatchPlan(BATCH_ID);
     expect(first.ok).toBe(true);
     const afterFirst = db.prepare("SELECT COUNT(*) AS c FROM variants WHERE batch_id = ?").get(BATCH_ID) as { c: number };
@@ -144,16 +150,15 @@ describe("C-05 batch plan generation transaction", () => {
     expect(batch.estimated_capacity_max).toBeNull();
   });
 
-  it("rolls back a generated plan when source-boundary validation fails", () => {
+  it("never creates a plan whose source boundaries would be violated", () => {
+    // SPEC-09：expandToDuration 会把区间夹在素材时长内，越界片段在生成阶段就不存在了，
+    // 所以这里断言"不生成越界方案、旧方案原样保留"，而不是事后靠校验回滚。
     db.prepare("UPDATE assets SET duration_ms = 10000 WHERE id = ?").run(ASSET_ID);
-    let thrown: unknown = null;
-    try {
-      generateBatchPlan(BATCH_ID);
-    } catch (err) {
-      thrown = err;
-    }
-    expect(thrown).toBeInstanceOf(Error);
-    expect((thrown as Error).message).toMatch(/未通过成片校验/);
+    db.prepare("UPDATE assets SET availability_status = 'missing' WHERE id = ?").run(OLD_ASSET_ID);
+    db.prepare("UPDATE batches SET duration_min_sec = 30, duration_max_sec = 30, duration_tolerance_sec = 0 WHERE id = ?").run(BATCH_ID);
+    const result = generateBatchPlan(BATCH_ID);
+    expect(result.ok).toBe(false);
+    expect(result.variantCount).toBe(0);
     const oldVariant = db.prepare("SELECT id, plan_status FROM variants WHERE id = ?").get(OLD_VARIANT_ID) as { id: string; plan_status: string };
     expect(oldVariant).toEqual({ id: OLD_VARIANT_ID, plan_status: "valid" });
     const oldSegment = db.prepare("SELECT candidate_id, start_ms, end_ms FROM variant_segments WHERE id = ?").get(OLD_SEGMENT_ID) as { candidate_id: string; start_ms: number; end_ms: number };

@@ -66,7 +66,9 @@ interface SegmentRow {
 }
 
 interface EditableSegment {
+  /** SPEC-09：中间整集段没有候选，只有素材 + 区间。 */
   candidateId: string;
+  assetId: string;
   startMs: number;
   endMs: number;
   role: string;
@@ -320,6 +322,7 @@ export function CompositionPage() {
       const rows = (segmentsResult.data as SegmentRow[]) || [];
       const editable = rows.map((row) => ({
         candidateId: row.candidate_id,
+        assetId: row.asset_id,
         startMs: row.effective_start_ms,
         endMs: row.effective_end_ms,
         role: row.role,
@@ -345,7 +348,8 @@ export function CompositionPage() {
   const dirty = JSON.stringify(segments) !== JSON.stringify(savedSegments);
   const currentSegment = segments[selectedIndex] || null;
   const currentCandidate = currentSegment ? poolMap.get(currentSegment.candidateId) : null;
-  const currentAsset = currentCandidate ? assets[currentCandidate.asset_id] : null;
+  const currentAssetId = currentCandidate?.asset_id ?? currentSegment?.assetId ?? "";
+  const currentAsset = currentAssetId ? assets[currentAssetId] ?? null : null;
   const totalDuration = segments.reduce((sum, segment) => sum + Math.max(0, segment.endMs - segment.startMs), 0);
 
   const updateSegment = (index: number, patch: Partial<EditableSegment>) => {
@@ -356,7 +360,7 @@ export function CompositionPage() {
       setError("候选尚未通过人工审核，不能加入方案。请先在高光审核中保留。");
       return;
     }
-    const next = { candidateId: candidate.id, startMs: candidate.start_ms, endMs: candidate.end_ms, role: "body" };
+    const next = { candidateId: candidate.id, assetId: candidate.asset_id, startMs: candidate.start_ms, endMs: candidate.end_ms, role: "body" };
     setSegments((current) => [...current, next]);
     setSelectedIndex(segments.length);
     setMessage(null);
@@ -393,7 +397,8 @@ export function CompositionPage() {
     const result = (await window.muxi.batches.savePlan({
       variantId,
       segments: segments.map((segment) => ({
-        candidateId: segment.candidateId,
+        candidateId: segment.candidateId || null,
+        assetId: segment.assetId,
         startMs: segment.startMs,
         endMs: segment.endMs,
         role: segment.role,
@@ -641,7 +646,7 @@ export function CompositionPage() {
         <div className="space-y-3 min-w-0">
           <Panel>
             <PanelHead
-              title={currentCandidate ? `片段 #${selectedIndex + 1} · ${evidenceLabel[currentCandidate.evidence_status] || currentCandidate.evidence_status}` : "预览与时间轴"}
+              title={currentCandidate ? `片段 #${selectedIndex + 1} · ${evidenceLabel[currentCandidate.evidence_status] || currentCandidate.evidence_status}` : currentAssetId ? `片段 #${selectedIndex + 1} · 连续整集` : "预览与时间轴"}
               icon={Play}
               meta={currentCandidate ? `${fileNameOf(currentAsset?.source_path)} · ${timecode(currentMs)}` : undefined}
               actions={(
@@ -656,12 +661,12 @@ export function CompositionPage() {
               )}
             />
             <div className="p-2.5">
-              {currentCandidate && currentAsset ? (
+              {currentAssetId && currentAsset ? (
                 <SegPlayer
-                  assetId={currentCandidate.asset_id}
+                  assetId={currentAssetId}
                   startMs={currentSegment!.startMs}
                   endMs={currentSegment!.endMs}
-                  poster={currentAsset.thumbnail_path ? `muxi-media://thumbnail/${currentCandidate.asset_id}` : undefined}
+                  poster={currentAsset.thumbnail_path ? `muxi-media://thumbnail/${currentAssetId}` : undefined}
                   onTime={setCurrentMs}
                 />
               ) : (
@@ -680,7 +685,8 @@ export function CompositionPage() {
                   </div>
                 ) : segments.map((segment, index) => {
                   const candidate = poolMap.get(segment.candidateId);
-                  const asset = candidate ? assets[candidate.asset_id] : null;
+                  const segmentAssetId = candidate?.asset_id ?? segment.assetId;
+                  const asset = segmentAssetId ? assets[segmentAssetId] ?? null : null;
                   return (
                     <button
                       key={`${segment.candidateId}-${index}`}

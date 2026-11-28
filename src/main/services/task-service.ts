@@ -155,7 +155,7 @@ function estimateTaskResources(task: TaskListRow): RenderResourceEstimate | null
     const rows = db.prepare(
       `SELECT COALESCE(vs.end_ms, c.end_ms) - COALESCE(vs.start_ms, c.start_ms) AS duration_ms
          FROM variant_segments vs
-         JOIN candidates c ON c.id = vs.candidate_id
+         LEFT JOIN candidates c ON c.id = vs.candidate_id
         WHERE vs.variant_id = ?`
     ).all(task.variant_id) as Array<{ duration_ms: number }>;
     durationMs = rows.reduce((sum, row) => sum + row.duration_ms, 0);
@@ -163,8 +163,8 @@ function estimateTaskResources(task: TaskListRow): RenderResourceEstimate | null
     const first = db.prepare(
       `SELECT a.width, a.height, a.fps
          FROM variant_segments vs
-         JOIN candidates c ON c.id = vs.candidate_id
-         JOIN assets a ON a.id = c.asset_id
+         LEFT JOIN candidates c ON c.id = vs.candidate_id
+         JOIN assets a ON a.id = COALESCE(vs.asset_id, c.asset_id)
         WHERE vs.variant_id = ?
         ORDER BY vs.order_index ASC
         LIMIT 1`

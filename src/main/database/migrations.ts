@@ -884,6 +884,33 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE batches ADD COLUMN max_ending_reuse INTEGER NOT NULL DEFAULT 3 CHECK (max_ending_reuse >= 1);
     `,
   },
+  {
+    version: 26,
+    name: "variant_segment_assets",
+    sql: `
+      -- 连续成片模型（SPEC-09）：一条方案是"从 A 点连续播到 B 点"，跨集时中间各集是整集原片，
+      -- 它们不属于任何"高光候选"。因此片段必须以素材为主键（asset_id），candidate_id 只对首尾
+      -- 两段（钩子/结尾）有意义，中间整集段允许为空。
+      CREATE TABLE variant_segments_v26 (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL REFERENCES variants(id) ON DELETE CASCADE,
+        candidate_id TEXT REFERENCES candidates(id) ON DELETE SET NULL,
+        asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+        order_index INTEGER NOT NULL,
+        role TEXT NOT NULL DEFAULT 'body',
+        start_ms INTEGER,
+        end_ms INTEGER
+      );
+      INSERT INTO variant_segments_v26 (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms)
+      SELECT vs.id, vs.variant_id, vs.candidate_id,
+             (SELECT c.asset_id FROM candidates c WHERE c.id = vs.candidate_id),
+             vs.order_index, vs.role, vs.start_ms, vs.end_ms
+      FROM variant_segments vs;
+      DROP TABLE variant_segments;
+      ALTER TABLE variant_segments_v26 RENAME TO variant_segments;
+      CREATE INDEX IF NOT EXISTS idx_variant_segments_variant ON variant_segments(variant_id);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

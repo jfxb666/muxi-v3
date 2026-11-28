@@ -1377,11 +1377,13 @@ function registerIpcHandlersGuarded(): void {
       const input = validate(z.object({
         variantId: z.string().uuid(),
         segments: z.array(z.object({
-          candidateId: z.string().uuid(),
+          // SPEC-09：中间整集段没有候选，只带 assetId。
+          candidateId: z.string().uuid().nullable(),
+          assetId: z.string().uuid().optional(),
           startMs: z.number().int().min(0),
           endMs: z.number().int().min(1),
           role: z.string().max(20).optional(),
-        })).min(1).max(8),
+        })).min(1).max(40),
         label: z.string().max(100).optional(),
       }), raw);
       return ok(planService.saveVariantPlan(input.variantId, input.segments, input.label));

@@ -4,7 +4,9 @@ import { validateVariant, type VariantValidation } from "./variant-validator";
 import { isAutoRenderEligible } from "../ai/evidence-logic";
 
 export interface PlanSegmentInput {
-  candidateId: string;
+  /** 连续模型下中间整集段没有高光候选，此时为 null 并必须给出 assetId。 */
+  candidateId: string | null;
+  assetId?: string | null;
   startMs: number;
   endMs: number;
   role?: string;
@@ -26,9 +28,27 @@ function assertPlanInput(variantId: string, segments: PlanSegmentInput[]): void 
   ).get(variantId) as { id: string; project_id: string } | undefined;
   if (!variant) throw new Error("方案不存在");
   if (segments.length === 0) throw new Error("方案至少需要 1 个片段");
-  if (segments.length > 8) throw new Error("单个方案最多 8 个片段");
+  // 连续模型会跨集，片段数上限按"一次最多连播 40 集"给出，不再是拼接时代的 8。
+  if (segments.length > 40) throw new Error("单个方案最多 40 个片段");
 
   for (const segment of segments) {
+    if (!segment.candidateId) {
+      // 中间整集段：直接校验素材本身（可用性 + 时长边界 + 归属项目）。
+      const asset = db.prepare(
+        "SELECT project_id, duration_ms, availability_status FROM assets WHERE id = ?"
+      ).get(segment.assetId ?? "") as
+        | { project_id: string; duration_ms: number | null; availability_status: string }
+        | undefined;
+      if (!asset) throw new Error(`素材不存在: ${segment.assetId ?? "(空)"}`);
+      if (asset.project_id !== variant.project_id) throw new Error("素材不属于该项目");
+      if (asset.availability_status !== "available") throw new Error("素材当前不可用，不能进入方案");
+      if (segment.startMs < 0) throw new Error("片段起始时间不能为负");
+      if (segment.endMs <= segment.startMs) throw new Error("片段结束时间必须大于起始时间");
+      if (asset.duration_ms !== null && segment.endMs > asset.duration_ms) {
+        throw new Error("片段超出素材时长");
+      }
+      continue;
+    }
     const row = db.prepare(
       "SELECT c.project_id, c.review_status, c.evidence_status, c.start_ms, c.end_ms, a.duration_ms FROM candidates c JOIN assets a ON a.id = c.asset_id WHERE c.id = ?"
     ).get(segment.candidateId) as
@@ -66,10 +86,14 @@ function writeSegments(variantId: string, segments: PlanSegmentInput[]): void {
   const db = getDatabase();
   db.prepare("DELETE FROM variant_segments WHERE variant_id = ?").run(variantId);
   const insert = db.prepare(
-    "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    `INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   );
+  const resolveAsset = db.prepare("SELECT asset_id FROM candidates WHERE id = ?");
   segments.forEach((segment, index) => {
-    insert.run(randomUUID(), variantId, segment.candidateId, index, segment.role || "body", segment.startMs, segment.endMs);
+    const assetId = segment.assetId
+      ?? (segment.candidateId ? (resolveAsset.get(segment.candidateId) as { asset_id: string } | undefined)?.asset_id ?? null : null);
+    insert.run(randomUUID(), variantId, segment.candidateId, assetId, index, segment.role || "body", segment.startMs, segment.endMs);
   });
 }
 

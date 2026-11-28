@@ -5,6 +5,7 @@ import { touchProject } from "./project-service";
 import { isAutoRenderEligible } from "../ai/evidence-logic";
 import { computeVariantSimilarity, type VariantComposition } from "./variant-similarity";
 import { validateVariant } from "./variant-validator";
+import { expandToDuration, loadProjectSeries, type SeriesAsset } from "./continuous-range";
 import { getBatchBudgetStatus, normalizeApiBudget } from "./budget-service";
 
 export interface CreateBatchInput {
@@ -176,7 +177,9 @@ interface UsableCandidate {
 }
 
 interface PlannedSegment {
-  candidate: UsableCandidate;
+  candidate?: UsableCandidate;
+  /** SPEC-09 连续模型：片段以素材 + 区间为准，候选只在首尾段存在。 */
+  assetId?: string;
   startMs: number;
   endMs: number;
   role: string;
@@ -185,83 +188,43 @@ interface PlannedSegment {
 function buildComposition(
   seed: number,
   usable: UsableCandidate[],
-  batch: { duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec?: number; strategy: string }
+  batch: { duration_min_sec: number; duration_max_sec: number; duration_tolerance_sec?: number; strategy: string },
+  series: SeriesAsset[]
 ): { strategyName: string; segments: PlannedSegment[]; title: string; hook: string; synopsis: string } | null {
   const strategyNames = Object.keys(STRATEGY_OPENERS);
   const strategyName = batch.strategy === "auto" ? strategyNames[seed % strategyNames.length] : batch.strategy;
   const anchor = usable[seed % usable.length];
-  const companion = usable.length > 1 ? usable[(seed + 1) % usable.length] : null;
 
   const minMs = batch.duration_min_sec * 1000;
   const maxMs = (batch.duration_max_sec + (batch.duration_tolerance_sec ?? 30)) * 1000;
   const span = Math.max(0, maxMs - minMs);
   const desiredMs = Math.round(minMs + ((seed % 5) / 4) * span);
 
-  const anchorDuration = anchor.end_ms - anchor.start_ms;
-  const wantsCompanion = !!companion && companion.id !== anchor.id && desiredMs >= 10_000;
-
-  let anchorLen = wantsCompanion ? Math.min(anchorDuration, Math.round(desiredMs * 0.6)) : Math.min(anchorDuration, desiredMs);
-  let companionLen = wantsCompanion ? desiredMs - anchorLen : 0;
-
-  if (wantsCompanion && companion) {
-    const companionDuration = companion.end_ms - companion.start_ms;
-    companionLen = Math.min(companionLen, companionDuration);
-    anchorLen = Math.min(anchorDuration, desiredMs - companionLen);
-    if (desiredMs - anchorLen - companionLen > 0) {
-      const extra = Math.min(anchorDuration - anchorLen, desiredMs - anchorLen - companionLen);
-      anchorLen += extra;
-    }
-  }
-
+  // SPEC-09：中间一律不剪。高光候选只用来决定"从哪一秒开始"，之后按集序连续铺到目标时长。
   const lateWindow = strategyName === "结果先行" || strategyName === "反转揭示";
-  const pickStart = (candidate: UsableCandidate, length: number, late: boolean) => {
-    if (length >= candidate.end_ms - candidate.start_ms) return candidate.start_ms;
-    return late
-      ? candidate.end_ms - length
-      : candidate.start_ms;
-  };
+  const anchorSpan = Math.max(0, anchor.end_ms - anchor.start_ms);
+  const startMs = lateWindow
+    ? Math.max(anchor.start_ms, anchor.end_ms - Math.min(anchorSpan, Math.round(desiredMs * 0.35)))
+    : anchor.start_ms;
 
-  const segments: PlannedSegment[] = [];
-  const anchorStart = pickStart(anchor, anchorLen, lateWindow);
-  const anchorSegment: PlannedSegment = {
-    candidate: anchor,
-    startMs: anchorStart,
-    endMs: anchorStart + anchorLen,
-    role: wantsCompanion ? (lateWindow ? "payoff" : "body") : "body",
-  };
+  const expanded = expandToDuration(series, { assetId: anchor.asset_id, ms: startMs }, desiredMs);
+  if (!expanded.ok) return null;
+  if (expanded.totalMs < minMs || expanded.totalMs > maxMs) return null;
 
-  if (wantsCompanion && companion && companionLen >= 3000) {
-    const companionLate = strategyName === "悬念递进";
-    const companionStart = pickStart(companion, companionLen, companionLate);
-    const companionSegment: PlannedSegment = {
-      candidate: companion,
-      startMs: companionStart,
-      endMs: companionStart + companionLen,
-      role: "hook",
-    };
-    const hookFirst = strategyName === "强钩子开场" || strategyName === "结果先行";
-    if (hookFirst) {
-      segments.push(companionSegment, anchorSegment);
-      anchorSegment.role = "body";
-    } else {
-      anchorSegment.role = "body";
-      segments.push(anchorSegment, companionSegment);
-    }
-  } else {
-    segments.push(anchorSegment);
-  }
-
-  const totalMs = segments.reduce((sum, segment) => sum + (segment.endMs - segment.startMs), 0);
-  if (totalMs < minMs || totalMs > maxMs) return null;
+  const segments: PlannedSegment[] = expanded.segments.map((segment, index) => ({
+    candidate: index === 0 ? anchor : undefined,
+    assetId: segment.assetId,
+    startMs: segment.startMs,
+    endMs: segment.endMs,
+    role: index === 0 ? "hook" : "body",
+  }));
 
   return {
     strategyName,
     segments,
     title: "",
     hook: STRATEGY_OPENERS[strategyName]?.(seed) || strategyName,
-    synopsis: segments
-      .map((segment) => `${(segment.startMs / 1000).toFixed(1)}-${(segment.endMs / 1000).toFixed(1)}s`)
-      .join(" + "),
+    synopsis: `${(startMs / 1000).toFixed(1)}s 起连续 ${(expanded.totalMs / 1000).toFixed(1)}s（${segments.length} 段，中间不剪）`,
   };
 }
 
@@ -296,23 +259,37 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     return { ok: false, errorSummary: `候选片段过短或超出可用范围（批次 ${batch.duration_min_sec}-${batch.duration_max_sec}s）` };
   }
 
+  // SPEC-09：连续模型需要按集序铺开，先把项目素材序列读一次。
+  const series = loadProjectSeries(db, batch.project_id);
+  if (series.length === 0) {
+    return { ok: false, errorSummary: "项目没有可用素材，无法按连续模型生成方案" };
+  }
+
   // C-05：新一轮策划只追加新方案；已有方案及其版本快照不得因重新策划而被删除。
   db.exec("BEGIN IMMEDIATE");
   try {
     const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
     if (options.onlyIfEmpty && existing.count > 0) throw new Error("该批次已存在方案，工作流不会覆盖已有编排");
     const titleOffset = existing.count;
-    const priorRows = db.prepare(`SELECT v.id AS variant_id, vs.candidate_id, c.asset_id,
+    const priorRows = db.prepare(`SELECT v.id AS variant_id, COALESCE(vs.candidate_id, '') AS candidate_id,
+        COALESCE(vs.asset_id, c.asset_id) AS asset_id,
         COALESCE(vs.start_ms, c.start_ms) AS start_ms, COALESCE(vs.end_ms, c.end_ms) AS end_ms, vs.order_index
       FROM variants v JOIN variant_segments vs ON vs.variant_id = v.id
-      JOIN candidates c ON c.id = vs.candidate_id
+      LEFT JOIN candidates c ON c.id = vs.candidate_id
       WHERE v.batch_id = ? ORDER BY v.id, vs.order_index`).all(batchId) as Array<{
         variant_id: string; candidate_id: string; asset_id: string; start_ms: number; end_ms: number; order_index: number;
       }>;
     const priorByVariant = new Map<string, VariantComposition>();
     for (const row of priorRows) {
       const composition = priorByVariant.get(row.variant_id) ?? { id: row.variant_id, segments: [] };
-      composition.segments.push({ candidateId: row.candidate_id, assetId: row.asset_id, startMs: row.start_ms, endMs: row.end_ms, orderIndex: row.order_index });
+      composition.segments.push({
+        // 连续模型下中间整集段没有候选，去重键统一用 asset:<id>，与新建方案保持同一套身份。
+        candidateId: row.candidate_id || `asset:${row.asset_id ?? ""}`,
+        assetId: row.asset_id,
+        startMs: row.start_ms,
+        endMs: row.end_ms,
+        orderIndex: row.order_index,
+      });
       priorByVariant.set(row.variant_id, composition);
     }
     const priorCompositions = [...priorByVariant.values()];
@@ -329,14 +306,14 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
       const attempts = Math.max(6, usable.length * 4);
       for (let attempt = 0; attempt < attempts; attempt++) {
         const seed = i + attempt * Math.max(1, usable.length);
-        const plan = buildComposition(seed, usable, batch);
+        const plan = buildComposition(seed, usable, batch, series);
         if (!plan) continue;
 
         const composition: VariantComposition = {
           id: "",
           segments: plan.segments.map((segment, index) => ({
-            candidateId: segment.candidate.id,
-            assetId: segment.candidate.asset_id,
+            candidateId: segment.candidate?.id ?? `asset:${segment.assetId ?? ""}`,
+            assetId: segment.assetId ?? segment.candidate?.asset_id ?? "",
             startMs: segment.startMs,
             endMs: segment.endMs,
             orderIndex: index,
@@ -363,10 +340,10 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
           plan.synopsis
         );
         const insertSegment = db.prepare(
-          "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         );
         plan.segments.forEach((segment, index) => {
-          insertSegment.run(randomUUID(), variantId, segment.candidate.id, index, segment.role, segment.startMs, segment.endMs);
+          insertSegment.run(randomUUID(), variantId, segment.candidate?.id ?? null, segment.assetId ?? segment.candidate?.asset_id ?? null, index, segment.role, segment.startMs, segment.endMs);
         });
         composition.id = variantId;
         accepted.push(composition);
@@ -421,7 +398,7 @@ export function listVariants(batchId: string) {
     `SELECT v.*, r.planner_type AS planner_type, r.created_at AS plan_run_created_at,
             (SELECT count(*) FROM variant_segments vs WHERE vs.variant_id = v.id) AS segment_count,
             (SELECT COALESCE(SUM(COALESCE(vs.end_ms, c.end_ms) - COALESCE(vs.start_ms, c.start_ms)), 0)
-               FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id
+               FROM variant_segments vs LEFT JOIN candidates c ON c.id = vs.candidate_id
               WHERE vs.variant_id = v.id) AS total_duration_ms
        FROM variants v LEFT JOIN variant_plan_runs r ON r.id = v.plan_run_id
       WHERE v.batch_id = ? ORDER BY COALESCE(r.created_at, v.created_at) ASC, v.created_at ASC`
@@ -436,10 +413,15 @@ export function listVariants(batchId: string) {
 export function listVariantSegments(variantId: string) {
   const db = getDatabase();
   return db.prepare(
-    `SELECT vs.*, COALESCE(vs.start_ms, c.start_ms) AS effective_start_ms,
+    `SELECT vs.id, vs.variant_id, COALESCE(vs.candidate_id, '') AS candidate_id,
+            COALESCE(vs.asset_id, c.asset_id) AS asset_id,
+            vs.order_index, vs.role,
+            COALESCE(vs.start_ms, c.start_ms) AS effective_start_ms,
             COALESCE(vs.end_ms, c.end_ms) AS effective_end_ms,
-            c.start_ms, c.end_ms, c.asset_id, c.reason, c.evidence_status
-       FROM variant_segments vs JOIN candidates c ON c.id = vs.candidate_id
+            COALESCE(vs.start_ms, c.start_ms) AS start_ms,
+            COALESCE(vs.end_ms, c.end_ms) AS end_ms,
+            c.reason, c.evidence_status, c.review_status
+       FROM variant_segments vs LEFT JOIN candidates c ON c.id = vs.candidate_id
       WHERE vs.variant_id = ? ORDER BY vs.order_index ASC`
   ).all(variantId) as unknown as Array<{
     id: string; variant_id: string; candidate_id: string; order_index: number; role: string;

@@ -4,6 +4,7 @@ import { getDatabase } from "../database/connection";
 import { computeVariantSimilarity, type VariantComposition } from "./variant-similarity";
 import { validateVariant } from "./variant-validator";
 import { isAutoRenderEligible } from "../ai/evidence-logic";
+import { expandContinuousRange, loadProjectSeries, type RangeSegment, type SeriesAsset } from "./continuous-range";
 
 interface StoryCandidate {
   candidate_id: string;
@@ -41,6 +42,8 @@ interface PlannedStoryVariant {
   hook: StoryCandidate;
   body: StoryCandidate[];
   ending: StoryCandidate;
+  /** SPEC-09：展开后的连续片段序列（跨集时中间各集整集完整）。 */
+  segments: RangeSegment[];
   totalMs: number;
   score: number;
 }
@@ -59,6 +62,11 @@ export interface StoryBatchPlanResult {
   endingLimit?: number;
 }
 
+/** SPEC-09：方案指纹＝连续片段的"素材 + 区间"，取代旧的候选 id 串。 */
+function planSignature(segments: RangeSegment[]): string {
+  return segments.map((segment) => `${segment.assetId}:${segment.startMs}-${segment.endMs}`).join("|");
+}
+
 function hasTimeOverlap(a: StoryCandidate, b: StoryCandidate): boolean {
   if (a.asset_id !== b.asset_id) return false;
   return Math.min(a.end_ms, b.end_ms) - Math.max(a.start_ms, b.start_ms) > 500;
@@ -72,37 +80,33 @@ function compareStoryOrder(a: StoryCandidate, b: StoryCandidate): number {
 }
 
 /**
- * The body must stay in the original drama order and the ending must follow it, so a plan can
- * never jump backwards for the sake of de-duplication. The hook is exempt on purpose: the product
- * rules allow a bounded flash-forward as the opening teaser, with the body returning to order.
+ * SPEC-09 连续成片模型：策划只选"从哪开始、到哪结束"，中间内容一律整段保留。
+ *
+ * 一条方案由钩子候选给出起点、结尾候选给出终点，再由 `expandContinuousRange` 展开成连续片段：
+ * 首段播到该集结尾，中间各集整集，末段从该集 0 秒播到终点。不再从候选池里挑"中间几段"，
+ * 因此不存在"把原片剪碎"的可能——同一集内就是一个区间，跨集则按集序连播。
+ * 这取代了旧的 `followsStoryOrder` + 滑窗拼接：旧模型允许 body 用任意几段候选拼起来，
+ * 正是"剧情断断续续"的来源。
  */
-function followsStoryOrder(body: StoryCandidate[], ending: StoryCandidate): boolean {
-  for (let index = 1; index < body.length; index++) {
-    if (compareStoryOrder(body[index - 1], body[index]) > 0) return false;
-  }
-  return compareStoryOrder(body[body.length - 1], ending) < 0;
-}
-
-function combinationsForThread(thread: StoryThreadPool, minMs: number, maxMs: number): Array<Omit<PlannedStoryVariant, "score">> {
+function combinationsForThread(
+  thread: StoryThreadPool,
+  minMs: number,
+  maxMs: number,
+  series: SeriesAsset[]
+): Array<Omit<PlannedStoryVariant, "score">> {
   const plans: Array<Omit<PlannedStoryVariant, "score">> = [];
-  const bodies = thread.bodies;
-  for (let start = 0; start < bodies.length; start++) {
-    for (let end = start; end < Math.min(bodies.length, start + 6); end++) {
-      const body = bodies.slice(start, end + 1);
-      const bodyMs = body.reduce((sum, item) => sum + item.end_ms - item.start_ms, 0);
-      for (const hook of thread.hooks) {
-        if (body.some((item) => item.candidate_id === hook.candidate_id || hasTimeOverlap(item, hook))) continue;
-        for (const ending of thread.endings) {
-          if (ending.candidate_id === hook.candidate_id || body.some((item) =>
-            item.candidate_id === ending.candidate_id || hasTimeOverlap(item, ending)
-          )) continue;
-          if (hook.candidate_id === ending.candidate_id || hasTimeOverlap(hook, ending)) continue;
-          if (!followsStoryOrder(body, ending)) continue;
-          const totalMs = bodyMs + (hook.end_ms - hook.start_ms) + (ending.end_ms - ending.start_ms);
-          if (totalMs < minMs || totalMs > maxMs) continue;
-          plans.push({ thread, hook, body, ending, totalMs });
-        }
-      }
+  for (const hook of thread.hooks) {
+    for (const ending of thread.endings) {
+      if (hook.candidate_id === ending.candidate_id) continue;
+      if (hook.asset_id === ending.asset_id && ending.end_ms <= hook.start_ms) continue;
+      const expanded = expandContinuousRange(
+        series,
+        { assetId: hook.asset_id, ms: hook.start_ms },
+        { assetId: ending.asset_id, ms: ending.end_ms }
+      );
+      if (!expanded.ok) continue;
+      if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
+      plans.push({ thread, hook, body: [], ending, segments: expanded.segments, totalMs: expanded.totalMs });
     }
   }
   return plans;
@@ -182,14 +186,15 @@ export function generateStoryBatchPlan(
   const minMs = batch.duration_min_sec * 1000;
   const maxMs = (batch.duration_max_sec + batch.duration_tolerance_sec) * 1000;
   const midpoint = (minMs + maxMs) / 2;
-  const threadPools = [...pools.values()].filter((pool) => pool.hooks.length && pool.bodies.length && pool.endings.length);
+  // SPEC-09：中间内容由连续区间自动补齐，不再需要 body 候选池；只要有开头和结尾即可成片。
+  const series = loadProjectSeries(db, batch.project_id);
+  const threadPools = [...pools.values()].filter((pool) => pool.hooks.length && pool.endings.length);
   // Batch configuration wins over the planner default; neither is a scattered magic number.
   const hookLimit = options.maxHookReuse ?? batch.max_hook_reuse ?? 3;
   const endingLimit = options.maxEndingReuse ?? batch.max_ending_reuse ?? 3;
   const priorReuse = loadProjectReuseCounts(db, batch.project_id);
   const hookUse = priorReuse.hook;
   const endingUse = priorReuse.ending;
-  const bodyUse = new Map<string, number>();
   const threadUse = new Map<string, number>();
   const accepted: PlannedStoryVariant[] = [];
   const signatures = new Set<string>();
@@ -197,15 +202,13 @@ export function generateStoryBatchPlan(
   for (let index = 0; index < Math.min(batch.target_count, batch.max_count); index++) {
     const optionsForIndex: PlannedStoryVariant[] = [];
     for (const pool of threadPools) {
-      const poolPlans = combinationsForThread(pool, minMs, maxMs);
+      const poolPlans = combinationsForThread(pool, minMs, maxMs, series);
       for (const plan of poolPlans) {
         if ((hookUse.get(plan.hook.candidate_id) ?? 0) >= hookLimit) continue;
         if ((endingUse.get(plan.ending.candidate_id) ?? 0) >= endingLimit) continue;
-        const ids = [plan.hook.candidate_id, ...plan.body.map((item) => item.candidate_id), plan.ending.candidate_id];
-        const signature = ids.join("|");
+        const signature = planSignature(plan.segments);
         if (signatures.has(signature)) continue;
-        const reusePenalty = ids.reduce((sum, id) => sum + (bodyUse.get(id) ?? 0), 0) * 1500;
-        const score = Math.abs(plan.totalMs - midpoint) + reusePenalty +
+        const score = Math.abs(plan.totalMs - midpoint) +
           (hookUse.get(plan.hook.candidate_id) ?? 0) * 5000 +
           (endingUse.get(plan.ending.candidate_id) ?? 0) * 5000 +
           (threadUse.get(pool.id) ?? 0) * 1000;
@@ -216,11 +219,10 @@ export function generateStoryBatchPlan(
     const chosen = optionsForIndex[0];
     if (!chosen) break;
     accepted.push(chosen);
-    signatures.add([chosen.hook.candidate_id, ...chosen.body.map((item) => item.candidate_id), chosen.ending.candidate_id].join("|"));
+    signatures.add(planSignature(chosen.segments));
     hookUse.set(chosen.hook.candidate_id, (hookUse.get(chosen.hook.candidate_id) ?? 0) + 1);
     endingUse.set(chosen.ending.candidate_id, (endingUse.get(chosen.ending.candidate_id) ?? 0) + 1);
     threadUse.set(chosen.thread.id, (threadUse.get(chosen.thread.id) ?? 0) + 1);
-    for (const item of chosen.body) bodyUse.set(item.candidate_id, (bodyUse.get(item.candidate_id) ?? 0) + 1);
   }
 
   if (accepted.length < batch.min_count) {
@@ -247,17 +249,24 @@ export function generateStoryBatchPlan(
       return { ok: false, errorSummary: `该批次已有 ${existing.count} 条方案；仅空批次工作流已取消` };
     }
     const titleOffset = existing.count;
-    const priorSegments = db.prepare(`SELECT vs.variant_id, vs.candidate_id, vs.role, vs.order_index
-      FROM variants v JOIN variant_segments vs ON vs.variant_id = v.id
-      WHERE v.batch_id = ? ORDER BY vs.variant_id, vs.order_index`).all(batchId) as Array<{ variant_id: string; candidate_id: string; role: string; order_index: number }>;
+    const priorSegments = db.prepare(`SELECT vs.variant_id,
+             COALESCE(vs.asset_id, c.asset_id) AS asset_id,
+             COALESCE(vs.start_ms, c.start_ms) AS start_ms,
+             COALESCE(vs.end_ms, c.end_ms) AS end_ms
+      FROM variants v
+      JOIN variant_segments vs ON vs.variant_id = v.id
+      LEFT JOIN candidates c ON c.id = vs.candidate_id
+      WHERE v.batch_id = ? ORDER BY vs.variant_id, vs.order_index`).all(batchId) as Array<{
+      variant_id: string; asset_id: string | null; start_ms: number | null; end_ms: number | null;
+    }>;
     const priorByVariant = new Map<string, string[]>();
     for (const row of priorSegments) {
-      const ids = priorByVariant.get(row.variant_id) ?? [];
-      ids.push(row.candidate_id);
-      priorByVariant.set(row.variant_id, ids);
+      const pieces = priorByVariant.get(row.variant_id) ?? [];
+      pieces.push(`${row.asset_id}:${row.start_ms ?? 0}-${row.end_ms ?? 0}`);
+      priorByVariant.set(row.variant_id, pieces);
     }
-    const priorSignatures = new Set([...priorByVariant.values()].map((ids) => ids.join("|")));
-    plansToCreate = accepted.filter((plan) => !priorSignatures.has([plan.hook.candidate_id, ...plan.body.map((item) => item.candidate_id), plan.ending.candidate_id].join("|")));
+    const priorSignatures = new Set([...priorByVariant.values()].map((pieces) => pieces.join("|")));
+    plansToCreate = accepted.filter((plan) => !priorSignatures.has(planSignature(plan.segments)));
     if (plansToCreate.length < batch.min_count) throw new Error(`排除与历史策划重复的组合后，只剩 ${plansToCreate.length} 条新方案，低于最低数量 ${batch.min_count}；请补充不同高光或调整剧情关联`);
     // Re-read under the write lock so a concurrent batch in the same project cannot slip past the limit.
     const lockedReuse = loadProjectReuseCounts(db, batch.project_id);
@@ -281,29 +290,43 @@ export function generateStoryBatchPlan(
     for (const [index, plan] of plansToCreate.entries()) {
       const variantId = randomUUID();
       variantIds.push(variantId);
-      const segments = [
-        { item: plan.hook, role: "hook" },
-        ...plan.body.map((item) => ({ item, role: "body" })),
-        { item: plan.ending, role: "ending" },
-      ];
+      // SPEC-09：首段＝钩子起点、末段（跨集才有）＝结尾、中间整集段为 body。
+      // 中间整集段不属于任何高光候选，所以 candidate_id 留空、只记 asset_id + 区间。
+      // 同一集内的单段方案既是开头也是结尾，按 hook 记一条。
+      const lastIndex = plan.segments.length - 1;
+      const segments = plan.segments.map((segment, orderIndex) => ({
+        segment,
+        orderIndex,
+        role: orderIndex === 0 || plan.segments.length === 1 ? "hook" : orderIndex === lastIndex ? "ending" : "body",
+        candidateId: orderIndex === 0 || plan.segments.length === 1
+          ? plan.hook.candidate_id
+          : orderIndex === lastIndex ? plan.ending.candidate_id : null,
+      }));
+      const synopsis = plan.segments.length === 1
+        ? `${plan.hook.event_title}（连续单段）`
+        : `${plan.hook.event_title} → 连续 ${plan.segments.length} 段 → ${plan.ending.event_title}`;
       db.prepare(`INSERT INTO variants
         (id, batch_id, plan_run_id, strategy_type, title, hook, synopsis, status, plan_status)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')`).run(
         variantId, batchId, planRunId, "story-aware", `${plan.thread.title} · ${titleOffset + index + 1}`,
-        plan.hook.reason, segments.map((segment) => segment.item.event_title).join(" → ")
+        plan.hook.reason, synopsis
       );
       const insertSegment = db.prepare(
-        "INSERT INTO variant_segments (id, variant_id, candidate_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
       );
-      segments.forEach((segment, orderIndex) => insertSegment.run(
-        randomUUID(), variantId, segment.item.candidate_id, orderIndex, segment.role,
-        segment.item.start_ms, segment.item.end_ms
+      segments.forEach((entry) => insertSegment.run(
+        randomUUID(), variantId, entry.candidateId, entry.segment.assetId, entry.orderIndex, entry.role,
+        entry.segment.startMs, entry.segment.endMs
       ));
       compositions.push({
         id: variantId,
-        segments: segments.map((segment, orderIndex) => ({
-          candidateId: segment.item.candidate_id, assetId: segment.item.asset_id,
-          startMs: segment.item.start_ms, endMs: segment.item.end_ms, orderIndex,
+        segments: segments.map((entry) => ({
+          // 去重比较用"候选或素材"作身份：中间整集段用素材 id，避免两方案共享整集时被判成不重叠。
+          candidateId: entry.candidateId ?? `asset:${entry.segment.assetId}`,
+          assetId: entry.segment.assetId,
+          startMs: entry.segment.startMs,
+          endMs: entry.segment.endMs,
+          orderIndex: entry.orderIndex,
         })),
       });
     }

@@ -5,7 +5,9 @@ export type CandidateEvidenceStatus =
   | "visual_supported"
   | "inferred"
   | "manual"
-  | "human_verified";
+  | "human_verified"
+  // SPEC-09 连续成片：中间整集段来自原片本身，不是模型推断的高光，因此不需要候选证据。
+  | "continuous";
 
 export const AUTO_RENDER_ALLOWED_STATUSES: CandidateEvidenceStatus[] = [
   "verified",
@@ -14,6 +16,7 @@ export const AUTO_RENDER_ALLOWED_STATUSES: CandidateEvidenceStatus[] = [
   "visual_supported",
   "manual",
   "human_verified",
+  "continuous",
 ];
 
 export interface SceneRef {
