@@ -207,7 +207,7 @@ test("captures all product areas at desktop sizes with the cool dark palette", a
           return rect.width > 0 && rect.height > 0;
         });
         for (const button of iconButtons) {
-          if (!button.getAttribute("aria-label") && !button.title) {
+          if (!button.getAttribute("aria-label") && !button.getAttribute("title")) {
             results.push({ kind: "icon-btn-no-name", detail: (button.textContent || "").slice(0, 30) });
           }
         }

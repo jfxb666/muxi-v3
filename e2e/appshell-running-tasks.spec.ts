@@ -26,7 +26,10 @@ let tempRoot = "";
 let userData = "";
 let dbPath = "";
 
-function runDb(sql: string, ...params: unknown[]): void {
+// node:sqlite does not export SQLInputValue, so bound parameters are typed locally.
+type SqlParam = null | number | bigint | string | NodeJS.ArrayBufferView;
+
+function runDb(sql: string, ...params: SqlParam[]): void {
   const db = new DatabaseSync(dbPath);
   try {
     db.prepare(sql).run(...params);

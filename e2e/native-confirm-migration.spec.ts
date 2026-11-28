@@ -31,7 +31,10 @@ let userData = "";
 let projectRoot = "";
 let dbPath = "";
 
-function queryDb<T>(sql: string, ...params: unknown[]): T[] {
+// node:sqlite does not export SQLInputValue, so bound parameters are typed locally.
+type SqlParam = null | number | bigint | string | NodeJS.ArrayBufferView;
+
+function queryDb<T>(sql: string, ...params: SqlParam[]): T[] {
   const db = new DatabaseSync(dbPath);
   try {
     return db.prepare(sql).all(...params) as T[];
@@ -40,7 +43,7 @@ function queryDb<T>(sql: string, ...params: unknown[]): T[] {
   }
 }
 
-function runDb(sql: string, ...params: unknown[]): void {
+function runDb(sql: string, ...params: SqlParam[]): void {
   const db = new DatabaseSync(dbPath);
   try {
     db.prepare(sql).run(...params);

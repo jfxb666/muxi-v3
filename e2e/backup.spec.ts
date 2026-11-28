@@ -74,8 +74,11 @@ test("creates a default-location backup and restores it as a new project", async
   await page.getByRole("button", { name: "校验", exact: true }).click();
   await expect(page.getByText("校验通过")).toBeVisible({ timeout: 20_000 });
 
-  page.on("dialog", (dialog) => dialog.accept());
+  // C-01 之后恢复走应用内确认弹窗（原 window.confirm 已移除），必须再点弹窗里的确认按钮。
   await page.getByRole("button", { name: "恢复为新项目" }).click();
+  const restoreDialog = page.getByRole("dialog");
+  await expect(restoreDialog).toBeVisible();
+  await restoreDialog.getByRole("button", { name: "恢复为新项目", exact: true }).click();
   await expect(page.getByText(/已恢复项目/)).toBeVisible({ timeout: 30_000 });
 
   await page.evaluate(() => { window.location.hash = "#/projects"; });

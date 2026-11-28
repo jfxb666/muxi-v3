@@ -29,7 +29,7 @@ async function expectReadableContrast(locator: Locator, label: string): Promise<
     const surface = parse(style.backgroundColor);
     if (!foreground || !surface) return { contrast: 0, foregroundAlpha: 0, backgroundAlpha: 0 };
     const layers: number[][] = [];
-    for (let current: HTMLElement | null = element; current; current = current.parentElement) {
+    for (let current: HTMLElement | SVGElement | null = element; current; current = current.parentElement) {
       const background = parse(getComputedStyle(current).backgroundColor);
       if (background && background[3] > 0) layers.push(background);
     }

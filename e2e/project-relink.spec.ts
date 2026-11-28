@@ -39,7 +39,10 @@ async function stubDirectory(target: string): Promise<void> {
   }, target);
 }
 
-function queryDb<T>(sql: string, ...params: unknown[]): T[] {
+// node:sqlite does not export SQLInputValue, so bound parameters are typed locally.
+type SqlParam = null | number | bigint | string | NodeJS.ArrayBufferView;
+
+function queryDb<T>(sql: string, ...params: SqlParam[]): T[] {
   const db = new DatabaseSync(dbPath);
   try {
     return db.prepare(sql).all(...params) as T[];
