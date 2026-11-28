@@ -1,0 +1,56 @@
+{
+  "timelineId": "7AA4FC21-E314-4468-8E2E-7AF2FB48C087",
+  "name": "第1集开场爆点 → 第3集结尾 · 3",
+  "contentIdMatchesFolder": true,
+  "durationMs": 251825,
+  "tracks": [
+    {
+      "name": "MUXI 主视频轨 · 第1集开场爆点 → 第3集结尾 · 3",
+      "type": "video",
+      "segments": [
+        {
+          "targetStartMs": 0,
+          "targetDurationMs": 85454,
+          "sourceStartMs": 6000,
+          "sourceDurationMs": 85454
+        },
+        {
+          "targetStartMs": 85454,
+          "targetDurationMs": 97027,
+          "sourceStartMs": 0,
+          "sourceDurationMs": 97027
+        },
+        {
+          "targetStartMs": 182481,
+          "targetDurationMs": 64844,
+          "sourceStartMs": 0,
+          "sourceDurationMs": 64844
+        }
+      ]
+    },
+    {
+      "name": "MUXI 片尾 · 第1集开场爆点 → 第3集结尾 · 3",
+      "type": "video",
+      "segments": [
+        {
+          "targetStartMs": 247325,
+          "targetDurationMs": 4500,
+          "sourceStartMs": 70000,
+          "sourceDurationMs": 4500
+        }
+      ]
+    },
+    {
+      "name": "MUXI 模板 · 第1集开场爆点 → 第3集结尾 · 3",
+      "type": "video",
+      "segments": [
+        {
+          "targetStartMs": 0,
+          "targetDurationMs": 251825,
+          "sourceStartMs": 0,
+          "sourceDurationMs": 251825
+        }
+      ]
+    }
+  ]
+}

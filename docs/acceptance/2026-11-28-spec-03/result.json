@@ -1,0 +1,212 @@
+{
+  "draftName": "MUXI-ACC-20261128-v1",
+  "draftPath": "C:\\Users\\Administrator\\AppData\\Local\\JianyingPro\\User Data\\Projects\\com.lveditor.draft\\MUXI-ACC-20261128-v1",
+  "mainTimelineId": "6B7982FC-C39C-4F81-9B92-3E759FE987C5",
+  "timelines": [
+    {
+      "timelineId": "6B7982FC-C39C-4F81-9B92-3E759FE987C5",
+      "name": "变体01 侯府开场爆点",
+      "durationUs": 52500000
+    },
+    {
+      "timelineId": "B72AE1ED-13F3-49F3-ACB3-0076C15CA82B",
+      "name": "变体02 反打悬念钩",
+      "durationUs": 52500000
+    },
+    {
+      "timelineId": "7E03CA3A-E5BD-46BD-B0AB-316C875A5764",
+      "name": "变体03 身份揭晓",
+      "durationUs": 52500000
+    }
+  ],
+  "mediaCopyBytes": 234141126,
+  "assembleChecks": [
+    {
+      "id": "files_present",
+      "passed": true,
+      "detail": "根 content、Timelines/project.json、timeline_layout.json 均存在"
+    },
+    {
+      "id": "manifests_readable",
+      "passed": true,
+      "detail": "两份清单与根 content 均可解析"
+    },
+    {
+      "id": "dirs_match_manifest",
+      "passed": true,
+      "detail": "Timelines 目录 3 个 / 清单 3 条"
+    },
+    {
+      "id": "ids_uppercase",
+      "passed": true,
+      "detail": "3 个 id 均为大写 UUID v4"
+    },
+    {
+      "id": "ids_set_consistent",
+      "passed": true,
+      "detail": "project.json 与 dockItems 的 id 集合一致"
+    },
+    {
+      "id": "names_consistent",
+      "passed": true,
+      "detail": "3 个标签名一一对应且不重复"
+    },
+    {
+      "id": "main_timeline_id",
+      "passed": true,
+      "detail": "main_timeline_id=6B7982FC-C39C-4F81-9B92-3E759FE987C5，project.id=6B7982FC-C39C-4F81-9B92-3E759FE987C5"
+    },
+    {
+      "id": "active_timeline",
+      "passed": true,
+      "detail": "activeTimeline=6B7982FC-C39C-4F81-9B92-3E759FE987C5，主时间线=6B7982FC-C39C-4F81-9B92-3E759FE987C5"
+    },
+    {
+      "id": "all_plaintext",
+      "passed": true,
+      "detail": "全部时间线内容为明文"
+    },
+    {
+      "id": "content_id_eq_dirname",
+      "passed": true,
+      "detail": "content.id 与目录名逐一相等"
+    },
+    {
+      "id": "segments_contiguous",
+      "passed": true,
+      "detail": "每条时间线各轨道段间零空隙"
+    },
+    {
+      "id": "duration_matches_tracks",
+      "passed": true,
+      "detail": "content.duration 与轨道末点一致"
+    },
+    {
+      "id": "root_equals_main",
+      "passed": true,
+      "detail": "根 content 与主时间线字节一致（18675 B）"
+    },
+    {
+      "id": "root_duration_matches_main",
+      "passed": true,
+      "detail": "根内容 duration=52500000，主时间线=52500000"
+    },
+    {
+      "id": "media_relocated",
+      "passed": true,
+      "detail": "素材已迁入草稿目录（223.3 MiB，3 组）且引用已改写"
+    }
+  ],
+  "validateChecks": [
+    {
+      "id": "files_present",
+      "passed": true,
+      "detail": "根 content、Timelines/project.json、timeline_layout.json 均存在"
+    },
+    {
+      "id": "manifests_readable",
+      "passed": true,
+      "detail": "两份清单与根 content 均可解析"
+    },
+    {
+      "id": "dirs_match_manifest",
+      "passed": true,
+      "detail": "Timelines 目录 3 个 / 清单 3 条"
+    },
+    {
+      "id": "ids_uppercase",
+      "passed": true,
+      "detail": "3 个 id 均为大写 UUID v4"
+    },
+    {
+      "id": "ids_set_consistent",
+      "passed": true,
+      "detail": "project.json 与 dockItems 的 id 集合一致"
+    },
+    {
+      "id": "names_consistent",
+      "passed": true,
+      "detail": "3 个标签名一一对应且不重复"
+    },
+    {
+      "id": "main_timeline_id",
+      "passed": true,
+      "detail": "main_timeline_id=6B7982FC-C39C-4F81-9B92-3E759FE987C5，project.id=6B7982FC-C39C-4F81-9B92-3E759FE987C5"
+    },
+    {
+      "id": "active_timeline",
+      "passed": true,
+      "detail": "activeTimeline=6B7982FC-C39C-4F81-9B92-3E759FE987C5，主时间线=6B7982FC-C39C-4F81-9B92-3E759FE987C5"
+    },
+    {
+      "id": "all_plaintext",
+      "passed": true,
+      "detail": "全部时间线内容为明文"
+    },
+    {
+      "id": "content_id_eq_dirname",
+      "passed": true,
+      "detail": "content.id 与目录名逐一相等"
+    },
+    {
+      "id": "segments_contiguous",
+      "passed": true,
+      "detail": "每条时间线各轨道段间零空隙"
+    },
+    {
+      "id": "duration_matches_tracks",
+      "passed": true,
+      "detail": "content.duration 与轨道末点一致"
+    },
+    {
+      "id": "root_equals_main",
+      "passed": true,
+      "detail": "根 content 与主时间线字节一致（18675 B）"
+    },
+    {
+      "id": "root_duration_matches_main",
+      "passed": true,
+      "detail": "根内容 duration=52500000，主时间线=52500000"
+    }
+  ],
+  "compile": [
+    {
+      "variant": "v1",
+      "status": 0,
+      "tracks": 3,
+      "segments": 6,
+      "duration_us": 52500000,
+      "warnings": []
+    },
+    {
+      "variant": "v2",
+      "status": 0,
+      "tracks": 3,
+      "segments": 6,
+      "duration_us": 52500000,
+      "warnings": []
+    },
+    {
+      "variant": "v3",
+      "status": 0,
+      "tracks": 3,
+      "segments": 6,
+      "duration_us": 52500000,
+      "warnings": []
+    }
+  ],
+  "lint": {
+    "status": 0,
+    "stdout": "{\"ok\":true,\"summary\":{\"errors\":0,\"warnings\":0,\"info\":0,\"total\":0},\"issues\":[]}\n",
+    "stderr": ""
+  },
+  "version": {
+    "status": 0,
+    "stdout": "{\"app\":\"JianYing\",\"app_source\":\"lv\",\"app_version\":\"11.8.0\",\"os\":\"windows\",\"schema\":{\"mask_field\":\"none\",\"has_text_ranges\":false,\"has_audio_fades\":true,\"new_version_field\":null,\"last_modified_platform\":null,\"schema_int\":null},\"support\":{\"status\":\"known-broken\",\"notes\":[\"JianYing supported range: 5.9.x (auto-update destroys pinning — see docs/version-support.md)\",\"Version 11.8.0 listed as known-broken (>= 6.0: encrypted draft_content.json era — see `capcut decrypt`)\",\"JianYing 11.8.0 is post-5.9 — likely encrypted; pinning to 5.9 strongly recommended\",\"JianYing 11.8.0 is known-broken (>= 6.0: encrypted draft_content.json era — see `capcut decrypt`). A plaintext write may be ignored or shown as corrupted (\\\"内容已损坏\\\") by the app. See docs/version-support.md.\",\"If this project opens fine in your app, run `capcut fixture <project> --out <dir>` to build a redacted bundle and attach it to an issue so this version can move to fixture-tested; or pass --force-write to write anyway.\",\"Timelines/ directory with a nested timeline document, on CapCut >= 8.7 storage. No discard risk is claimed here and none is ruled out: the 7.x report in issue #50 and the 8.5.0 open/close round trip in issue #68 both predate this storage generation, so what the app does with the nested document on this store is unevidenced in either direction. Edit commands read and write the project-root files only; `capcut sync-timelines <project> --nested --apply` copies the root timeline into the nested documents as an explicit opt-in repair. If this project opens in your app with a CLI edit intact — or without it — that is the artifact issue #50 has been blocked on: `capcut fixture <project> --out <dir>`.\"],\"evidence\":\"reported\",\"beyond_known_range\":true,\"write_guard\":\"refuse\"},\"app_version_drift\":null}\n"
+  },
+  "projects": {
+    "status": 0,
+    "stdout": "{\"ok\":true,\"count\":1,\"projects\":[{\"folder\":\"MUXI-ACC-20261128-v1\",\"path\":\"C:\\\\Users\\\\Administrator\\\\AppData\\\\Local\\\\JianyingPro\\\\User Data\\\\Projects\\\\com.lveditor.draft\\\\MUXI-ACC-20261128-v1\\\\draft_content.json\",\"mtime\":\"2026-11-28T07:18:49.602Z\",\"root\":\"custom\"}]}\n",
+    "stderr": ""
+  }
+}

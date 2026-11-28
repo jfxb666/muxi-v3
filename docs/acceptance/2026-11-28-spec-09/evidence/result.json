@@ -1,0 +1,333 @@
+{
+  "draftName": "MUXI-ACC-20261128-v3",
+  "draftPath": "C:\\Users\\Administrator\\AppData\\Local\\JianyingPro\\User Data\\Projects\\com.lveditor.draft\\MUXI-ACC-20261128-v3",
+  "source": "src/main/services/story-batch-planner.ts（真实策划器，连续区间模型）",
+  "variants": [
+    {
+      "title": "第8集身份线推进 → 第10集结尾 · 1",
+      "plannedMs": 205725,
+      "contentMs": 205275,
+      "segments": [
+        {
+          "file": "8.mp4",
+          "startMs": 5000,
+          "endMs": 66330,
+          "durationMs": 61330
+        },
+        {
+          "file": "9.mp4",
+          "startMs": 0,
+          "endMs": 84024,
+          "durationMs": 84024
+        },
+        {
+          "file": "10.mp4",
+          "startMs": 0,
+          "endMs": 59921,
+          "durationMs": 59921
+        }
+      ],
+      "compile": {
+        "ok": true,
+        "name": "MUXI-ACC-20261128-v3-v1",
+        "draft_path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-09\\stage\\variant-1",
+        "file_path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-09\\stage\\variant-1\\draft_info.json",
+        "tracks": 3,
+        "segments": 5,
+        "duration_us": 209775000,
+        "warnings": [],
+        "refs": {},
+        "template": {
+          "source": "path",
+          "path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-03\\seed",
+          "app_version": "11.8.0",
+          "skipped": [],
+          "reset": [],
+          "store": {
+            "projects": 0,
+            "readable": 0,
+            "markerless": 0,
+            "encrypted": 0,
+            "unreadable": 0
+          }
+        }
+      }
+    },
+    {
+      "title": "第3集反转切入 → 第5集结尾 · 2",
+      "plannedMs": 217522,
+      "contentMs": 217072,
+      "segments": [
+        {
+          "file": "3.mp4",
+          "startMs": 5000,
+          "endMs": 64844,
+          "durationMs": 59844
+        },
+        {
+          "file": "4.mp4",
+          "startMs": 0,
+          "endMs": 92755,
+          "durationMs": 92755
+        },
+        {
+          "file": "5.mp4",
+          "startMs": 0,
+          "endMs": 64473,
+          "durationMs": 64473
+        }
+      ],
+      "compile": {
+        "ok": true,
+        "name": "MUXI-ACC-20261128-v3-v2",
+        "draft_path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-09\\stage\\variant-2",
+        "file_path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-09\\stage\\variant-2\\draft_info.json",
+        "tracks": 3,
+        "segments": 5,
+        "duration_us": 221572000,
+        "warnings": [],
+        "refs": {},
+        "template": {
+          "source": "path",
+          "path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-03\\seed",
+          "app_version": "11.8.0",
+          "skipped": [],
+          "reset": [],
+          "store": {
+            "projects": 1,
+            "readable": 1,
+            "markerless": 0,
+            "encrypted": 0,
+            "unreadable": 0
+          }
+        }
+      }
+    },
+    {
+      "title": "第1集开场爆点 → 第3集结尾 · 3",
+      "plannedMs": 247775,
+      "contentMs": 247325,
+      "segments": [
+        {
+          "file": "1.mp4",
+          "startMs": 6000,
+          "endMs": 91454,
+          "durationMs": 85454
+        },
+        {
+          "file": "2.mp4",
+          "startMs": 0,
+          "endMs": 97027,
+          "durationMs": 97027
+        },
+        {
+          "file": "3.mp4",
+          "startMs": 0,
+          "endMs": 64844,
+          "durationMs": 64844
+        }
+      ],
+      "compile": {
+        "ok": true,
+        "name": "MUXI-ACC-20261128-v3-v3",
+        "draft_path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-09\\stage\\variant-3",
+        "file_path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-09\\stage\\variant-3\\draft_info.json",
+        "tracks": 3,
+        "segments": 5,
+        "duration_us": 251825000,
+        "warnings": [],
+        "refs": {},
+        "template": {
+          "source": "path",
+          "path": "D:\\zcode workspace\\muxi -v3\\muxi-v3\\tmp-spec-03\\seed",
+          "app_version": "11.8.0",
+          "skipped": [],
+          "reset": [],
+          "store": {
+            "projects": 2,
+            "readable": 2,
+            "markerless": 0,
+            "encrypted": 0,
+            "unreadable": 0
+          }
+        }
+      }
+    }
+  ],
+  "mainTimelineId": "5E1BB1A9-DEC8-4404-96DE-6F59AA22353A",
+  "timelines": [
+    {
+      "timelineId": "5E1BB1A9-DEC8-4404-96DE-6F59AA22353A",
+      "name": "第8集身份线推进 → 第10集结尾 · 1",
+      "durationUs": 209775000
+    },
+    {
+      "timelineId": "930F927E-7871-4FA1-B40A-6A6A5E47629F",
+      "name": "第3集反转切入 → 第5集结尾 · 2",
+      "durationUs": 221572000
+    },
+    {
+      "timelineId": "7AA4FC21-E314-4468-8E2E-7AF2FB48C087",
+      "name": "第1集开场爆点 → 第3集结尾 · 3",
+      "durationUs": 251825000
+    }
+  ],
+  "mediaCopyBytes": 315977111,
+  "assembleChecks": [
+    {
+      "id": "files_present",
+      "passed": true,
+      "detail": "根 content、Timelines/project.json、timeline_layout.json 均存在"
+    },
+    {
+      "id": "manifests_readable",
+      "passed": true,
+      "detail": "两份清单与根 content 均可解析"
+    },
+    {
+      "id": "dirs_match_manifest",
+      "passed": true,
+      "detail": "Timelines 目录 3 个 / 清单 3 条"
+    },
+    {
+      "id": "ids_uppercase",
+      "passed": true,
+      "detail": "3 个 id 均为大写 UUID v4"
+    },
+    {
+      "id": "ids_set_consistent",
+      "passed": true,
+      "detail": "project.json 与 dockItems 的 id 集合一致"
+    },
+    {
+      "id": "names_consistent",
+      "passed": true,
+      "detail": "3 个标签名一一对应且不重复"
+    },
+    {
+      "id": "main_timeline_id",
+      "passed": true,
+      "detail": "main_timeline_id=5E1BB1A9-DEC8-4404-96DE-6F59AA22353A，project.id=5E1BB1A9-DEC8-4404-96DE-6F59AA22353A"
+    },
+    {
+      "id": "active_timeline",
+      "passed": true,
+      "detail": "activeTimeline=5E1BB1A9-DEC8-4404-96DE-6F59AA22353A，主时间线=5E1BB1A9-DEC8-4404-96DE-6F59AA22353A"
+    },
+    {
+      "id": "all_plaintext",
+      "passed": true,
+      "detail": "全部时间线内容为明文"
+    },
+    {
+      "id": "content_id_eq_dirname",
+      "passed": true,
+      "detail": "content.id 与目录名逐一相等"
+    },
+    {
+      "id": "segments_contiguous",
+      "passed": true,
+      "detail": "每条时间线各轨道段间零空隙"
+    },
+    {
+      "id": "duration_matches_tracks",
+      "passed": true,
+      "detail": "content.duration 与轨道末点一致"
+    },
+    {
+      "id": "root_equals_main",
+      "passed": true,
+      "detail": "根 content 与主时间线字节一致（15808 B）"
+    },
+    {
+      "id": "root_duration_matches_main",
+      "passed": true,
+      "detail": "根内容 duration=209775000，主时间线=209775000"
+    },
+    {
+      "id": "media_relocated",
+      "passed": true,
+      "detail": "素材已迁入草稿目录（301.3 MiB，3 组）且引用已改写"
+    }
+  ],
+  "validateChecks": [
+    {
+      "id": "files_present",
+      "passed": true,
+      "detail": "根 content、Timelines/project.json、timeline_layout.json 均存在"
+    },
+    {
+      "id": "manifests_readable",
+      "passed": true,
+      "detail": "两份清单与根 content 均可解析"
+    },
+    {
+      "id": "dirs_match_manifest",
+      "passed": true,
+      "detail": "Timelines 目录 3 个 / 清单 3 条"
+    },
+    {
+      "id": "ids_uppercase",
+      "passed": true,
+      "detail": "3 个 id 均为大写 UUID v4"
+    },
+    {
+      "id": "ids_set_consistent",
+      "passed": true,
+      "detail": "project.json 与 dockItems 的 id 集合一致"
+    },
+    {
+      "id": "names_consistent",
+      "passed": true,
+      "detail": "3 个标签名一一对应且不重复"
+    },
+    {
+      "id": "main_timeline_id",
+      "passed": true,
+      "detail": "main_timeline_id=5E1BB1A9-DEC8-4404-96DE-6F59AA22353A，project.id=5E1BB1A9-DEC8-4404-96DE-6F59AA22353A"
+    },
+    {
+      "id": "active_timeline",
+      "passed": true,
+      "detail": "activeTimeline=5E1BB1A9-DEC8-4404-96DE-6F59AA22353A，主时间线=5E1BB1A9-DEC8-4404-96DE-6F59AA22353A"
+    },
+    {
+      "id": "all_plaintext",
+      "passed": true,
+      "detail": "全部时间线内容为明文"
+    },
+    {
+      "id": "content_id_eq_dirname",
+      "passed": true,
+      "detail": "content.id 与目录名逐一相等"
+    },
+    {
+      "id": "segments_contiguous",
+      "passed": true,
+      "detail": "每条时间线各轨道段间零空隙"
+    },
+    {
+      "id": "duration_matches_tracks",
+      "passed": true,
+      "detail": "content.duration 与轨道末点一致"
+    },
+    {
+      "id": "root_equals_main",
+      "passed": true,
+      "detail": "根 content 与主时间线字节一致（15808 B）"
+    },
+    {
+      "id": "root_duration_matches_main",
+      "passed": true,
+      "detail": "根内容 duration=209775000，主时间线=209775000"
+    }
+  ],
+  "lint": {
+    "status": 0,
+    "stdout": "{\"ok\":true,\"summary\":{\"errors\":0,\"warnings\":0,\"info\":0,\"total\":0},\"issues\":[]}\n"
+  },
+  "projects": {
+    "status": 0,
+    "stdout": "{\"ok\":true,\"count\":1,\"projects\":[{\"folder\":\"MUXI-ACC-20261128-v3\",\"path\":\"C:\\\\Users\\\\Administrator\\\\AppData\\\\Local\\\\JianyingPro\\\\User Data\\\\Projects\\\\com.lveditor.draft\\\\MUXI-ACC-20261128-v3\\\\draft_content.json\",\"mtime\":\"2026-11-28T10:11:56.424Z\",\"root\":\"custom\"}]}\n"
+  }
+}

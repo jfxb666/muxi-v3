@@ -1,0 +1,56 @@
+{
+  "timelineId": "930F927E-7871-4FA1-B40A-6A6A5E47629F",
+  "name": "第3集反转切入 → 第5集结尾 · 2",
+  "contentIdMatchesFolder": true,
+  "durationMs": 221572,
+  "tracks": [
+    {
+      "name": "MUXI 主视频轨 · 第3集反转切入 → 第5集结尾 · 2",
+      "type": "video",
+      "segments": [
+        {
+          "targetStartMs": 0,
+          "targetDurationMs": 59844,
+          "sourceStartMs": 5000,
+          "sourceDurationMs": 59844
+        },
+        {
+          "targetStartMs": 59844,
+          "targetDurationMs": 92755,
+          "sourceStartMs": 0,
+          "sourceDurationMs": 92755
+        },
+        {
+          "targetStartMs": 152599,
+          "targetDurationMs": 64473,
+          "sourceStartMs": 0,
+          "sourceDurationMs": 64473
+        }
+      ]
+    },
+    {
+      "name": "MUXI 片尾 · 第3集反转切入 → 第5集结尾 · 2",
+      "type": "video",
+      "segments": [
+        {
+          "targetStartMs": 217072,
+          "targetDurationMs": 4500,
+          "sourceStartMs": 70000,
+          "sourceDurationMs": 4500
+        }
+      ]
+    },
+    {
+      "name": "MUXI 模板 · 第3集反转切入 → 第5集结尾 · 2",
+      "type": "video",
+      "segments": [
+        {
+          "targetStartMs": 0,
+          "targetDurationMs": 221572,
+          "sourceStartMs": 0,
+          "sourceDurationMs": 221572
+        }
+      ]
+    }
+  ]
+}

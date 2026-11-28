@@ -1,0 +1,72 @@
+{
+  "projectId": "c1a00000-0000-4000-8000-000000000001",
+  "batchId": "c1a00000-0000-4000-8000-000000000002",
+  "variants": [
+    {
+      "title": "第8集身份线推进 → 第10集结尾 · 1",
+      "synopsis": "第8集开场 → 连续 3 段 → 第10集结尾",
+      "totalDurationMs": 205725,
+      "segments": [
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\8.mp4",
+          "startMs": 5000,
+          "endMs": 66480
+        },
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\9.mp4",
+          "startMs": 0,
+          "endMs": 84174
+        },
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\10.mp4",
+          "startMs": 0,
+          "endMs": 60071
+        }
+      ]
+    },
+    {
+      "title": "第3集反转切入 → 第5集结尾 · 2",
+      "synopsis": "第3集开场 → 连续 3 段 → 第5集结尾",
+      "totalDurationMs": 217522,
+      "segments": [
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\3.mp4",
+          "startMs": 5000,
+          "endMs": 64994
+        },
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\4.mp4",
+          "startMs": 0,
+          "endMs": 92905
+        },
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\5.mp4",
+          "startMs": 0,
+          "endMs": 64623
+        }
+      ]
+    },
+    {
+      "title": "第1集开场爆点 → 第3集结尾 · 3",
+      "synopsis": "第1集开场 → 连续 3 段 → 第3集结尾",
+      "totalDurationMs": 247775,
+      "segments": [
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\1.mp4",
+          "startMs": 6000,
+          "endMs": 91604
+        },
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\2.mp4",
+          "startMs": 0,
+          "endMs": 97177
+        },
+        {
+          "sourcePath": "D:\\原素材\\0910\\我在侯府当甩手掌柜\\3.mp4",
+          "startMs": 0,
+          "endMs": 64994
+        }
+      ]
+    }
+  ]
+}

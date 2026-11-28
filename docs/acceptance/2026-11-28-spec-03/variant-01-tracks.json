@@ -1,0 +1,43 @@
+{
+  "draftFolder": "MUXI-ACC-20261128-v1",
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "ratio": "9:16"
+  },
+  "platform": {
+    "app_source": "lv",
+    "app_version": "11.8.0",
+    "os": "windows"
+  },
+  "durationUs": 52500000,
+  "tracks": [
+    {
+      "name": "MUXI 主视频轨 · 变体01 侯府开场爆点",
+      "type": "video",
+      "segments": 4,
+      "firstSegment": {
+        "start": 0,
+        "duration": 12000000
+      }
+    },
+    {
+      "name": "MUXI 片尾 · 变体01 侯府开场爆点",
+      "type": "video",
+      "segments": 1,
+      "firstSegment": {
+        "start": 48000000,
+        "duration": 4500000
+      }
+    },
+    {
+      "name": "MUXI 模板 · 变体01 侯府开场爆点",
+      "type": "video",
+      "segments": 1,
+      "firstSegment": {
+        "start": 0,
+        "duration": 52500000
+      }
+    }
+  ]
+}
