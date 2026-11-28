@@ -1,8 +1,18 @@
 # MUXI 实施路线图与代码差距任务清单
 
+> ## ⚠️ 已降级为历史归档（2026-11-28）
+>
+> 本文件与 `docs/product/MUXI_IMPLEMENTATION_GAP_AND_TASKS.md` 内容高度重叠（两份都是 Draft v0.2，任务框一个都没勾），**不能作为状态台账使用**。
+>
+> - **现行状态台账**：`docs/product/MUXI_PROJECT_MANAGEMENT_AND_ROADMAP_2026-11-28.md`
+> - **产品范围与任务池**：`docs/product/MUXI_IMPLEMENTATION_GAP_AND_TASKS.md`
+> - **长期规则**：根 `AGENTS.md`
+>
+> 保留本文件是为了不丢失 2026-11-24 之前的原始表述与论证。除勘误外不再更新；如需引用某条需求，先确认它在 GAP 文档中是否已被更精确的条目取代。
+
 > 文档状态：Draft v0.2（实施基线，待 P0-00 代码审计逐项校准）  
 > 目标仓库：`jfxb666/muxi-v3`  
-> 本文档所在分支：`feat/agent-workbench-v0.3`  
+> 本文档所在分支（历史）：`feat/agent-workbench-v0.3`  
 > 本文档用途：作为产品目标、工程实施顺序、验收门禁和本地 Agent 执行边界的统一依据。  
 > 重要：本文档不是“现有功能全部已实现”的声明。所有标注为待验证的能力，必须通过代码审计和真实运行测试确认。
 

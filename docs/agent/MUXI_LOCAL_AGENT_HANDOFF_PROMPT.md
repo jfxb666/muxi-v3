@@ -7,10 +7,9 @@
 ## 1. 仓库与安全边界
 
 - 仓库：`jfxb666/muxi-v3`
-- 开发分支：`feat/muxi-product-alignment-v1`
+- 分支与 HEAD：**不要照抄本文档写死的值**。本文档写于 2026-11-24，当时记录的开发分支是 `feat/muxi-product-alignment-v1`、参考 HEAD 是 `8ef16e34340bbf8d10ef84d786060b2e6109246b`；2026-11-28 实测已变为分支 `fix/muxi-review-remediations-v1`、HEAD `6d8af50e517ab69deee07aa7b583b80eb84df74c`。开工一律以 `git status -sb` / `git rev-parse HEAD` / `git fetch` 的实测值为准。
 - PR #4：`https://github.com/jfxb666/muxi-v3/pull/4`
 - PR 为 Draft，尚未合并。
-- 记录中的参考 HEAD：`8ef16e34340bbf8d10ef84d786060b2e6109246b`，仅供比对；开始前必须 fetch 并确认最新远端 HEAD。
 - 不修改 main，不 force-push，不擅自合并 PR，不覆盖用户未提交修改。
 
 开始先执行 `git status`、`git fetch`，核对当前分支、远端 HEAD、最近提交和 PR 差异。检查 package scripts、依赖、测试配置及工作区未提交文件。若工作区有改动，先保护，不得清理或覆盖。

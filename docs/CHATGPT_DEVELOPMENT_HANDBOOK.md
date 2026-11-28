@@ -1,27 +1,29 @@
 # ChatGPT 协作开发手册（MUXI Workbench v0.6.4）
 
 > 本文件写给"通过 GitHub 读取代码、与人类结对开发"的 AI 协作者（ChatGPT / Codex / Claude 等）。
-> 读完这一份就能安全改动本仓库。项目自身的长期规则见根目录 `AGENTS.md`，交付状态见 `docs/LOCAL_AGENT_V0.6.4_ACCEPTANCE_REPORT.md`。
+> 读完这一份就能安全改动本仓库。项目自身的长期规则见根目录 `AGENTS.md`；**滚动状态与里程碑台账见 `docs/product/MUXI_PROJECT_MANAGEMENT_AND_ROADMAP_2026-11-28.md`**（本文档 §5 的状态快照是 2026-11-23 的历史记录，不再更新）。
+>
+> 2026-11-28 勘误：本文 §1 的核心链路、§2 的文件行数、§3 的分支说明、§4 的测试基线曾与实际代码不符，已按当日实测更正；今后凡是数字都必须带测量日期，否则以命令实测为准。
 
 ## 1. 这是什么项目
 
 MUXI 是 **Local-first AI 短剧视频生产桌面软件**（Electron + React + TypeScript + SQLite）。
 
-核心链路：素材导入 → 媒体探测 → 内容分析 → 高光候选 → 人工审核 → 剪辑方案 → 本地渲染 → QA → 导出。
+核心链路：素材导入 → 媒体探测 → 内容分析（含压缩关键帧视觉证据）→ 剧情知识图谱 → 候选与人审 → 整组策划 → **剪映草稿交付**（capcut-cli 生成 + 多时间线装配 + 模板/片尾轨道）→ 用户在剪映里微调导出。**交付物是剪映草稿；本地渲染（FFmpeg）只用于预览、校验与兜底，不是主链路交付标准。**
 
 - 主进程：`src/main/`（Node/Electron，直接碰 fs、SQLite、FFmpeg 子进程）
 - 渲染进程：`src/renderer/`（React，**不允许**访问 Node/fs/DB/key）
 - 桥：`src/preload/index.ts`（只暴露窄 API），IPC 契约在 `src/renderer/src/types/global.d.ts`
-- 测试：`tests/`（Vitest，55 文件 / 332 用例）
+- 测试：`tests/`（Vitest，**2026-11-28 实测 76 文件 / 476 用例**；`e2e/` 为 Playwright 桌面用例，已纳入类型检查）
 - 文档：`docs/`（含验收报告与 UI 截图基线）
 
-关键文件与规模（改动前必读）：
+关键文件与规模（改动前必读；行数为 2026-11-28 实测，会漂移，以 `wc -l` 为准）：
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/main/ipc/register-ipc.ts`（~1018 行） | 所有 IPC handler，三段式：zod 校验 → 调 service → `ok()/fail()` |
+| `src/main/ipc/register-ipc.ts`（~1528 行） | 所有 IPC handler，三段式：zod 校验 → 调 service → `ok()/fail()` |
 | `src/main/database/connection.ts` | 单例 `getDatabase()`，`userData/data/muxi.db`，打开即迁移 |
-| `src/main/database/migrations.ts`（~587 行） | 全部 schema；**只许追加新版本，不许改旧 migration** |
+| `src/main/database/migrations.ts`（~940 行，最新 schema v25） | 全部 schema；**只许追加新版本，不许改旧 migration** |
 | `src/main/database/transaction.ts` | `inImmediateTransaction()`（BEGIN IMMEDIATE + 回滚） |
 | `src/main/workflows/contracts.ts` | zod 契约：workflow 定义/权限/风险/校验报告 |
 | `src/main/workflows/artifact-store.ts` | SHA-256 内容寻址产物库、跨 run 缓存复用 |
@@ -45,8 +47,8 @@ MUXI 是 **Local-first AI 短剧视频生产桌面软件**（Electron + React + 
 ## 3. 分支与 PR 纪律
 
 - `main` 落后于开发分支，**不要**从 `main` 推断当前能力。
-- 开发分支：`feat/agent-workbench-v0.3`（本手册所在分支，当前 HEAD 含 v0.6.4 硬化提交）。
-- PR #3（`feat/agent-workbench-v0.3` → `codex/provider-inline-verification`）**必须保持 Draft，禁止合并**，由人类决定何时提升。
+- **分支与 HEAD 不写死在本手册里**：开工先跑 `git status -sb` 与 `git rev-parse HEAD`，把实测值写进报告。2026-11-28 实测为分支 `fix/muxi-review-remediations-v1`、HEAD `6d8af50e517ab69deee07aa7b583b80eb84df74c`（无 upstream，领先 `feat/muxi-product-alignment-v1` 5 个提交）。
+- PR #3（`feat/agent-workbench-v0.3` → `codex/provider-inline-verification`）与 PR #4 **必须保持 Draft，禁止合并**，由人类决定何时提升。远端 head 只能通过 `git fetch` 核对；本机无网络时标 `BLOCKED`，不得用本地分支推测远端。
 - 提交前先 `git fetch` 并核对远程 HEAD；若他人已推送新提交，**停下来报告**，不要自行合并。
 - 禁止：`git reset --hard`、`git clean -fd`、`rebase`、`push --force`、自动 merge、覆盖未提交改动。
 - 提交信息用 Conventional Commits，例：`fix(agent): …`、`feat(workflow): …`、`docs: …`，一次提交一个主题。
@@ -56,8 +58,8 @@ MUXI 是 **Local-first AI 短剧视频生产桌面软件**（Electron + React + 
 Windows + Node v24.21.0 + npm 11.19.0：
 
 ```bash
-npx tsc -b --noEmit      # 类型检查，必须 exit 0
-npx vitest run           # 全量测试，当前基线 55 文件 / 332 用例通过
+npx tsc -b --noEmit      # 类型检查，必须 exit 0（已覆盖 src + tests + e2e）
+npx vitest run           # 全量单元测试，2026-11-28 基线 76 文件 / 476 用例通过
 npm run build            # tsc main + tsc preload + vite build
 ```
 
