@@ -141,13 +141,13 @@ export function PackagingPage() {
       <PageHeader
         icon={Layers}
         title="模板与片尾库"
-        subtitle="管理本机可复用的包装模板与片尾文案。模板保存全程展示策略，分配快照绑定当前项目名称；实际剪映叠加轨道仍待接入。"
+        subtitle="管理本机可复用的包装模板与片尾文案。模板保存全程展示策略，分配快照绑定当前项目名称；导出时写入剪映草稿的模板末轨与片尾独立轨（剪映内是否正常显示仍待人工验收）。"
       />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {notice && <NoticeBanner>{notice}</NoticeBanner>}
       <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
         <Panel>
-          <PanelHead title={templateEditing ? "编辑模板" : "添加模板"} meta="支持图片/动态视频；剪映叠加轨道后续接入" />
+          <PanelHead title={templateEditing ? "编辑模板" : "添加模板"} meta="支持图片/动态视频；导出时写入草稿的模板末轨" />
           <div className="space-y-3 p-4">
             <label className="block text-xs">模板名称<input className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={templateForm.name} onChange={(e) => setTemplateForm((v) => ({ ...v, name: e.target.value }))} placeholder="例如：热播短剧全程包装" /></label>
             <label className="block text-xs">说明<input className="mt-1 w-full px-3 py-2 rounded text-sm" style={fieldStyle} value={templateForm.description} onChange={(e) => setTemplateForm((v) => ({ ...v, description: e.target.value }))} placeholder="模板用途或品牌说明" /></label>
