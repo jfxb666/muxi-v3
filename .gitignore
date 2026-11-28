@@ -2,6 +2,13 @@ node_modules/
 dist/
 out/
 out-acceptance/
+out-ci/
+tmp-spec-*/
+tmp-audit-*/
+tmp-tl-probe/
+tmp-mtl-e2e/
+tmp-e2e-artifacts/
+tmp-spike-11x/
 coverage/
 test-results/
 playwright-report/
