@@ -1,12 +1,23 @@
 name: CI
 
+# Branch filters list every line of work that must be validated: the two original
+# branches plus the shared feat/fix/codex prefixes, so a repaired branch like
+# `fix/muxi-review-remediations-v1` cannot accumulate commits with zero CI coverage.
 on:
   push:
     branches:
+      - main
       - feat/muxi-product-alignment-v1
+      - "feat/**"
+      - "fix/**"
+      - "codex/**"
   pull_request:
     branches:
+      - main
       - feat/agent-workbench-v0.3
+      - "feat/**"
+      - "fix/**"
+      - "codex/**"
 
 permissions:
   contents: read
