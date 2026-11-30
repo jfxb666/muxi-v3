@@ -52,6 +52,15 @@
 - 结果 3（种子标 5.9.0 但库里有 11.8.0 工程）：写入成功但带警告——"Template declares CapCut 5.9.0, but this drafts folder holds projects from 11.8.0 (issues #67, #111) ... may list the new draft with a 00:00 duration and then refuse to open it"。→ 种子版本标记必须与草稿库现有工程一致（本机应为 11.8.0）。
 - 结论：**info-primary 产物不需要自写 JSON，只需"只含 draft_info.json 的种子" + `--force-write`**；CLI 唯一未覆盖的是 `Timelines/`（6.0+ 由应用在打开时自建，与上游记录一致）。
 
+## 3.6 真机投放（2026-11-27，已在真实草稿库执行，用户授权）
+
+- 位置：`C:\\Users\\Administrator\\AppData\\Local\\JianyingPro\\User Data\\Projects\\com.lveditor.draft\\MUXI-SPIKE-11x-20261127035703`（新建目录，未触碰既有工程 `当你抬头时第一季`）。
+- 索引已备份：`root_meta_info.json` 194,496 字节副本存于仓库外的临时目录；索引条目由 138 条变为 139 条，**新增的只有本探针这一条，无任何条目被删除或改写**（逐条按 `draft_fold_path` 比对）。
+- 投放后立刻出现的现象（重要）：**剪映 11.8 正在运行**，它自行扫描到该目录并写入了自己的 `draft_meta_info.json`（2,787 字节，含 `pippit_*`、`tm_draft_*` 等应用侧字段与 `draft_materials[0].value[0].file_Path = "./assets/video/muxi-spike-a.mp4"`、`duration = 3000000`），并用应用自己的 UUID 风格 `draft_id = 359750CB-8E1E-4d26-90A9-E4D39473C3E4` 追加了索引条目；而我们写入的 `draft_info.json` 里 `id` 仍是 `bfdf8c30-1afe-4e8f-817f-bab9e3b30eb1`。→ **应用接受了这份明文 info-primary 草稿并主动纳管**（至少到"入列表 + 读素材"这一步）。
+- `capcut register --apply` 被应用占用挡下（原文 `JianyingPro.exe is running. Close the editor before repairing this draft's registration...`），因此索引条目不是 CLI 写的，进一步佐证上一条的归属判断。
+- CLI 侧对该草稿的自检：`version` → `app_version 11.8.0`、`support.status known-broken`；`lint --no-probe` → `{"errors":0,"warnings":0,"info":1}`，唯一 info 为 `template-unverified-store`（"…whether this JianYing build opens the draft is unverified"）。
+- 尚未完成：**在剪映里实际打开并观察时间线**。这是唯一剩下的判定点。
+
 ## 5. 验证方案（需要用户在真机配合一次）
 
 1. **在真实草稿库直接生成**（不能先在别处生成再复制：`assets/` 内的素材引用写的是绝对路径，复制后指向旧位置）。步骤：备份 `root_meta_info.json` → 在 `com.lveditor.draft` 下新建 `MUXI-SPIKE-11x-<时间戳>` 目录并用 `compile --force-write` 直写该路径（种子用 11.8.0 标记）→ `capcut register <dir> --apply --materials --drafts <草稿库>` 把条目写进索引，让剪映列表能看到。
