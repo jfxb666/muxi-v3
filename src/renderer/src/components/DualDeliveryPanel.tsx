@@ -28,8 +28,20 @@ import type {
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
-type IpcFailure = { ok: false; error: string; code?: string; message?: string; retryable?: boolean };
+type IpcFailure = { ok: false; error: string; code?: string; message?: string; retryable?: boolean; details?: unknown };
 type IpcResult<T> = { ok: true; data: T } | IpcFailure;
+
+/** 从 IPC 错误的 details 里取出预检提醒条目（服务层只传 checks 数组）。 */
+function extractPreflightChecks(details: unknown): Array<{ id: string; message: string }> {
+  if (!details || typeof details !== "object") return [];
+  const checks = (details as { checks?: unknown }).checks;
+  if (!Array.isArray(checks)) return [];
+  return checks
+    .filter((item): item is { id: string; message: string } => {
+      return Boolean(item) && typeof (item as { id?: unknown }).id === "string";
+    })
+    .map((item) => ({ id: item.id, message: String(item.message ?? "") }));
+}
 
 /** 把差异折算成一行中文：只看用户关心的加减、改动、重排与时长。 */
 function describeDiff(diff: EditPlanDiffDto): string {
@@ -79,6 +91,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [aggregate, setAggregate] = useState<AggregateRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 预检提醒需要用户二次确认：这里存待确认的那一组 checks，避免“点一次就偷偷放行”。
+  const [ackNeeded, setAckNeeded] = useState<{ planId: string; mode: "ensure" | "recreate"; checks: Array<{ id: string; message: string }> } | null>(null);
   const [busy, setBusy] = useState<string>("");
   const [loading, setLoading] = useState(true);
   // 从「整组策划」结果生成 CEP：此前界面完全没有入口，面板永远是空列表。
@@ -202,6 +216,42 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       }
       setSelectedPlanId(result.data.plan.id);
       setNotice(`已从方案重新派生 v${result.data.plan.planVersion}，取代 v${row.planVersion}；本版的段级改动已丢弃（旧版保留为 superseded）`);
+      await loadPlans();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function startDeliveryFlow(mode: "ensure" | "recreate", acknowledge = false) {
+    const planId = selectedPlanId;
+    if (!planId) return;
+    setBusy("start");
+    setError(null);
+    setNotice(null);
+    try {
+      // 只调一次：失败时按 code 分流，绝不重试式地再调一遍（那会重复落库）。
+      const result = (await window.muxi.delivery.start({
+        editPlanId: planId,
+        mode,
+        acknowledgeWarnings: acknowledge,
+      })) as IpcResult<unknown>;
+      if (!result.ok) {
+        if (result.code === "preflight_needs_ack") {
+          const warnings = extractPreflightChecks(result.details);
+          setAckNeeded({ planId, mode, checks: warnings });
+          setNotice(`预检有 ${warnings.length} 项提醒，确认后才开始交付`);
+          return;
+        }
+        if (result.code === "preflight_failed") {
+          setError(result.message || "交付前预检未通过");
+          await runPreflight();
+          return;
+        }
+        setError(result.message || result.error || "开始交付失败");
+        return;
+      }
+      setAckNeeded(null);
+      await loadDelivery(planId);
       await loadPlans();
     } finally {
       setBusy("");
@@ -428,7 +478,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                 : plan.status === "draft" ? "计划还是草稿（未通过校验），先点「校验」"
                 : "按当前计划生成/刷新 MP4 与剪映草稿两条交付"
               }
-              onClick={() => void run("start", () => window.muxi.delivery.start({ editPlanId: selectedPlanId }))}
+              onClick={() => void startDeliveryFlow("ensure")}
             >
               {busy === "start" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />} 开始交付
             </button>
@@ -628,11 +678,33 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   busy={busy}
                   onRetry={() => job && void run(`retry-${job.id}`, () => window.muxi.delivery.retry({ jobId: job.id }))}
                   onCancel={() => job && void run(`cancel-${job.id}`, () => window.muxi.delivery.cancel({ jobId: job.id }))}
-                  onRecreate={() => void run("recreate", () => window.muxi.delivery.start({ editPlanId: selectedPlanId, mode: "recreate" }))}
+                  onRecreate={() => void startDeliveryFlow("recreate")}
                 />
               );
             })}
           </div>
+
+          {ackNeeded && ackNeeded.planId === selectedPlanId && (
+            <div
+              className="rounded-[5px] px-3 py-2 text-[10.5px] leading-relaxed"
+              style={{ border: "1px solid var(--color-border-strong)", color: "var(--color-warning)" }}
+            >
+              <div className="font-medium">预检有 {ackNeeded.checks.length} 项提醒，仍要开始吗？</div>
+              <ul className="mt-1 list-disc pl-4">
+                {ackNeeded.checks.map((check) => (
+                  <li key={check.id}>{check.message}</li>
+                ))}
+              </ul>
+              <div className="mt-1.5 flex gap-1.5">
+                <button className="mui-btn !px-2 !py-0.5 !text-[10px]" onClick={() => void startDeliveryFlow(ackNeeded.mode, true)}>
+                  仍要开始
+                </button>
+                <button className="mui-btn !px-2 !py-0.5 !text-[10px]" onClick={() => setAckNeeded(null)}>
+                  先处理
+                </button>
+              </div>
+            </div>
+          )}
 
           {plan?.status === "draft" && (
             <InlineNote tone="warning" icon={ShieldAlert}>

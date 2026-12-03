@@ -212,6 +212,13 @@ export interface StartDeliveryInput {
   editPlanId: string;
   targets?: DeliveryTarget[];
   mode?: DeliveryMode;
+  /**
+   * 预检快照（SPEC-10 §25.17）。由 IPC 层算好传进来：服务不该碰文件系统与剪映草稿库，
+   * 测试也就不必为了避开真实草稿库而绕路。
+   */
+  preflight?: { ready: boolean; checks: Array<{ id: string; status: string; message: string }> } | null;
+  /** 用户看到提醒后仍要开始；不传则遇到 warn 直接拒绝。 */
+  acknowledgeWarnings?: boolean;
   now?: string;
 }
 
@@ -224,6 +231,24 @@ export interface StartDeliveryResult {
  * 幂等起点：同一 (specSha256, target, profileDigest) 永远算出同一个 deliveryKey，
  * 因此重复点击只会命中已有任务行，不会产生第二条渲染。
  */
+/**
+ * 预检闸门：fail 一律不放行；warn 需要用户显式确认。
+ * 放在服务层而不是只放 UI——IPC 可被任何客户端直接调用，「只有按钮会拦」等于没拦。
+ */
+function assertPreflightGate(
+  preflight: { ready: boolean; checks: Array<{ id: string; status: string; message: string }> } | null | undefined,
+  acknowledged: boolean | undefined
+): void {
+  if (!preflight) return;
+  const failures = preflight.checks.filter((check) => check.status === "fail");
+  if (failures.length > 0) {
+    throw new DeliveryError("preflight_failed", "交付前预检未通过，先修掉上面的问题", { checks: failures });
+  }
+  const warnings = preflight.checks.filter((check) => check.status === "warn");
+  if (warnings.length > 0 && acknowledged !== true) {
+    throw new DeliveryError("preflight_needs_ack", "预检有 " + warnings.length + " 项提醒，需要确认后继续", { checks: warnings });
+  }
+}
 export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
   const plan = getEditPlan(input.editPlanId);
   if (plan.status !== "validated" && plan.status !== "locked") {
@@ -235,6 +260,7 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
   const targets = input.targets && input.targets.length > 0 ? Array.from(new Set(input.targets)) : (["mp4", "jianying"] as DeliveryTarget[]);
   const mode: DeliveryMode = input.mode === "recreate" ? "recreate" : "ensure";
   const now = input.now ?? new Date().toISOString();
+  assertPreflightGate(input.preflight, input.acknowledgeWarnings);
 
   return inImmediateTransaction(getDatabase(), () => {
     const jobs: DeliveryJobView[] = [];
@@ -283,7 +309,7 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, 0, 3, ?, ?)`
         )
         .run(id, plan.projectId, plan.id, target, key, plan.specSha256, plan.spec.delivery.profileVersion, mode, now, now);
-      recordEvent({ id, project_id: plan.projectId }, "created", { target, mode }, now);
+      recordEvent({ id, project_id: plan.projectId }, "created", { target, mode, acknowledgedWarnings: input.acknowledgeWarnings === true }, now);
       jobs.push(toView(getRow(id)!));
     }
     return { plan, jobs };

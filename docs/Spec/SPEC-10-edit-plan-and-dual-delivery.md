@@ -1411,6 +1411,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十三轮：版本链（对应 §25.14）——新增 `getPlanChain()` 与 IPC `muxi:editPlans:chain`（15 个契约 channel）；递归 CTE + `UNION` 去重，脏数据成环也终止；面板显示 `v1 → v2 → v3` 可点击 chip。明确 `planVersion` 为项目级单调计数、链关系只由 `supersedes_plan_id` 决定。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 106 文件 / 707 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十四轮：入口收敛（对应 §25.15）——新增 `regenerateEditPlanFromPlan()` 与 IPC `muxi:editPlans:regenerate`（16 个契约 channel）；表格行「改一版」改名「重生成」并改走 `regenerate`（原来误调 `createFromVariant`，会静默丢弃段级改动）；顶部入口改为「开一条新线」。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 107 文件 / 711 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十五轮：交付前预检（对应 §25.16）——新增 `src/main/services/delivery-preflight.ts` 与 IPC `muxi:delivery:preflight`（17 个契约 channel）；六项检查：计划状态 / 素材可读 / 输出目录可写 / 磁盘余量 / 草稿库可写 / capcut-cli 版本；面板加「预检」并按 pass-warn-fail 逐条展示。刻意不重算素材哈希（属 L3）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 108 文件 / 717 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第十六轮：预检成为 start 的强制闸门（`preflight_failed` / `preflight_needs_ack`，IPC 算快照、服务层判定，确认留痕）；EST 109 文件 / 722 用例 PASS |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1634,3 +1635,23 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **体积预估**：`estimateMp4Bytes` 按 8 Mbps 视频 + profile 音频码率计算，只用于「磁盘够不够」的粗判；不做精确码率控制（那取决于 ffmpeg 的实际编码结果，预检猜不准，猜了就是撒谎）。
 
 **注入点**：`preflightDelivery({ draftsDir?, capcutCliVersion? })` 允许测试覆盖草稿库与 CLI 版本，否则在 CI（Linux）上 `resolveJianyingDraftsDir()` 必然抛错，预检只能测失败路径。
+
+### 25.17 交付前预检的强制闸门（2026-12-04，第十六轮）
+
+预检（§25.16）此前只是一份「参考信息」：用户可以看完 fail 仍然点「开始交付」。这一轮把它变成**服务层闸门**，而不是只靠按钮禁用。
+
+| 规则 | 判据 | 结果 |
+| --- | --- | --- |
+| 任一 `status === "fail"` | 预检快照里存在 fail | `preflight_failed`（不可重试），`details.checks` 给出失败项，`delivery_jobs` 一行都不落 |
+| 存在 `warn` 且未确认 | 调用方没传 `acknowledgeWarnings: true` | `preflight_needs_ack`（不可重试），`details.checks` 给出提醒项 |
+| 用户确认 | `acknowledgeWarnings: true` | 放行；`delivery_events(kind='created').payload_json.acknowledgedWarnings === true` 留痕 |
+| 无快照 | 内部调用未传 `preflight` | 保持旧行为（兼容既有脚本与测试） |
+
+**快照由 IPC 层算、由服务层判**。理由：服务层不该碰文件系统与剪映草稿库（否则单测必须绕开真实草稿库）；而闸门不能只放 UI（IPC 可被任何客户端直接调用，「只有按钮会拦」等于没拦）。两条约束一起，只能把「算」放在 IPC、「判」放在服务。
+
+**刻意不重算素材哈希**：字节级校验属于 L3 校验与真机验收，预检必须秒级、可反复点。预检只看「路径是否可读」，不看「内容是否变了」。
+
+**渲染侧交互**：`startDeliveryFlow()` 只调一次 `delivery.start`。失败时按 `code` 分流——`preflight_needs_ack` 弹出带 check 列表的确认条（「仍要开始」/「先处理」），`preflight_failed` 直接把面板切回预检结果视图。**绝不「失败后再调一遍」**：那会把页面变成本地重试器，还会重复落库。
+
+验收：`tests/delivery-preflight-gate.test.ts` 5 例（通过即建、fail 拦截且零落库、warn 需确认、确认后留痕、无快照兼容）。
+

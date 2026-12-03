@@ -277,7 +277,7 @@ declare global {
       delivery: {
         preflight: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying"> }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").PreflightResultDto>>;
-        start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) =>
+        start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate"; acknowledgeWarnings?: boolean }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ jobs: import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[] }>>;
         get: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
         list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) =>

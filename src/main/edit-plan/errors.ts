@@ -25,6 +25,8 @@ export type DeliveryErrorCode =
   | "delivery_not_found"
   | "invalid_state"
   | "invalid_input"
+  | "preflight_failed"
+  | "preflight_needs_ack"
   | "project_missing"
   | "draft_name_invalid"
   | "internal_error";

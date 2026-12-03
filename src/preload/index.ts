@@ -305,7 +305,7 @@ const api = {
       invokeDelivery("muxi:editPlans:createFromVariant", input),
   },
   delivery: {
-    start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) =>
+    start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate"; acknowledgeWarnings?: boolean }) =>
       invokeDelivery("muxi:delivery:start", input),
     get: (input: { jobId: string }) => invokeDelivery("muxi:delivery:get", input),
     list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) =>

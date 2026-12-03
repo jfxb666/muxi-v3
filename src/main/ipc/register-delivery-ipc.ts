@@ -133,6 +133,8 @@ const deliveryStartSchema = z.object({
   editPlanId,
   targets: z.array(z.enum(["mp4", "jianying"])).max(2).optional(),
   mode: z.enum(["ensure", "recreate"]).optional(),
+  /** 用户看过预检提醒后仍要开始（SPEC-10 §25.17）。 */
+  acknowledgeWarnings: z.boolean().optional(),
 });
 
 const deliveryListSchema = z.object({
@@ -297,7 +299,18 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
   handle("muxi:delivery:start", (_event, raw: unknown) => {
     try {
       const input = parseInput(deliveryStartSchema, raw);
-      return ok(startDelivery({ editPlanId: input.editPlanId, targets: input.targets, mode: input.mode }));
+      // 预检在这里算、在服务里判：服务层不能只信 UI。快照同时进 created 事件，
+      // 事后能回答「这次交付是在什么环境下被批准的」。
+      const snapshot = preflightDelivery({ editPlanId: input.editPlanId, targets: input.targets });
+      return ok(
+        startDelivery({
+          editPlanId: input.editPlanId,
+          targets: input.targets,
+          mode: input.mode,
+          preflight: snapshot,
+          acknowledgeWarnings: input.acknowledgeWarnings,
+        })
+      );
     } catch (err) {
       return fail(err);
     }
