@@ -1,0 +1,4 @@
+12f9f909282a5ae6e73ee22f7b290f1f1a209617
+v24.21.0
+0.36.0
+ffmpeg version 9.0.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers

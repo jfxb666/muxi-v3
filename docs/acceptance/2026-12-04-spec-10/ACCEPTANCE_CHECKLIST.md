@@ -4,7 +4,8 @@
 - 规格：`docs/Spec/SPEC-10-edit-plan-and-dual-delivery.md`
 - 适用对象：产品负责人（你）
 - 结论口径：只有 `PASS` / `FAIL` / `BLOCKED` / `NOT RUN` 四个词，且每一项都要有**本轮**的实测输出或截图；没跑就写 `NOT RUN`。
-- 当前状态：机器可达的部分 **PASS**（`tsc` / 112 文件 734 用例 / `build`），打包态 e2e、真机剪映、真 MP4 帧级比对 **NOT RUN**——这三项只能你在真机上做，本清单就是把它们写成「照着点就行」。
+- 当前状态（2026-12-04 05:44 实测更新）：机器可达的部分 **PASS**（`tsc` / 112 文件 734 用例 / `build`）；**AC-1 打包态 e2e 已由本机跑通 → PASS**（见 §1.4 证据）；AC-2 真机剪映、AC-3 真 MP4 帧级比对仍 **NOT RUN**（需要你的素材与剪映）。
+- 分工：AC-1 我跑完了并把日志留在 `evidence/`；AC-2/AC-3 只能你做，本清单把步骤写成「照着点就行」。
 
 ---
 
@@ -72,6 +73,26 @@ git rev-parse HEAD > evidence/ac1-head.txt
 
 ---
 
+### 1.4 本轮实测结果（2026-12-04 05:41–05:44，执行者：Agent）
+
+| 步骤 | 命令 | 结果 |
+| --- | --- | --- |
+| 构建 | `npm run build` | **exit 0**（本机 `evidence/ac1-build.log`；`*.log` 被 `.gitignore` 排除，不入库） |
+| 打包 | `npx electron-builder --win dir --publish never --config electron-builder.ci.config.cjs` | **exit 0**，产物 `out-ci/win-unpacked/MUXI.exe`（本机 `evidence/ac1-builder.log`；同上不入库） |
+| 环境清理 | `env -u ELECTRON_RUN_AS_NODE -u WORKBUDDY_AI_ELECTRON_BIN` | 已清（未出现 `bad option: --remote-debugging-port=0`） |
+| 打包态 e2e | `MUXI_PACKAGED_DIR=out-ci npx playwright test e2e/packaged-ipc.spec.ts` | **exit 0，5 passed（16.8s）**（本机 `evidence/ac1-playwright.log`；摘要已抄进报告 §5，入库的是摘要） |
+
+通过的 5 个用例（原文照抄 Playwright 输出）：
+
+1. `opens the independent Agent Workbench and its production/developer roles`（3.7s）
+2. `agent workbench exposes tool metrics in the detail drawer`（3.2s）
+3. `trusts the packaged renderer and rejects foreign pages`（2.0s）
+4. `blocks main-window navigation to an untrusted URL`（2.6s）
+5. `persists encrypted provider keys and model roles across restarts`（4.4s）
+
+环境：HEAD `12f9f909282a5ae6e73ee22f7b290f1f1a209617`、node `v24.21.0`、capcut-cli `0.36.0`、ffmpeg `9.0.1-essentials`（`evidence/ac1-env.txt`）。
+
+**AC-1 判定：PASS**。注意这只证明「打包后的 Electron 里，预加载脚本与 IPC 在白名单/信任边界下按预期工作」，**不**证明 CEP 面板在真机剪映上的行为——那是 AC-2。
 ## 2. AC-2 真机剪映交付（草稿能不能在剪映里打开）
 
 为什么必须有这一步：草稿库路径、剪映版本探测、`root_meta_info.json` 备份、加密判定，这些在 CI 里全被 fake 掉。**这是整个产品的主交付链路**。
