@@ -15,6 +15,7 @@ export type DeliveryErrorCode =
   | "disk_full"
   | "capcut_spawn_failed"
   | "capcut_lint_failed"
+  | "capcut_unsupported_library"
   | "recovered_interrupted"
   | "qa_failed"
   | "qa_timeout"

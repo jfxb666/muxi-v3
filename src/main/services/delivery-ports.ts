@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../database/connection";
-import { DeliveryError } from "../edit-plan/errors";
+import { DeliveryError, type DeliveryErrorCode } from "../edit-plan/errors";
 import type { CepOverlay, CepSpec } from "../edit-plan/schemas";
 import { ffmpegRenderSegments, ffprobeMedia } from "../media/ffmpeg";
 import {
@@ -205,10 +205,27 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
       } catch (error) {
         if (error instanceof DeliveryError) throw error;
         const message = error instanceof Error ? error.message : String(error);
-        throw new DeliveryError(/lint/i.test(message) ? "capcut_lint_failed" : "capcut_spawn_failed", message);
+        throw new DeliveryError(classifyCapcutFailure(message), message);
       } finally {
         context.signal?.removeEventListener("abort", abort);
       }
     },
   };
+}
+
+/**
+ * 把适配器的报错分到正确的错误码上。
+ *
+ * 为什么值得单独一个函数：适配器的拒绝理由有三种完全不同的补救路径——
+ *   · 草稿库里有加密/不可读的工程（用户库里混了 11.x 加密草稿）→ 这是环境问题，重试无用，
+ *     用户得先整理草稿库或让适配器换个库，不给准话会让人一直点「重试」；
+ *   · 结构校验没过（lint）→ 我们的 bug，要修；
+ *   · 进程起不来 → 安装/占用问题。
+ * 以前只区分后两种，第一种被报成 `capcut_spawn_failed`，直接把人引到错误的方向。
+ */
+export function classifyCapcutFailure(message: string): DeliveryErrorCode {
+  const text = message || "";
+  if (/加密|不可读取|无法识别|非剪映|5\.9|write_guard|refuse|模板/i.test(text)) return "capcut_unsupported_library";
+  if (/lint|校验|时间线|结构/i.test(text)) return "capcut_lint_failed";
+  return "capcut_spawn_failed";
 }

@@ -1202,6 +1202,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | `disk_full` | ✗ | 预检/写入 |
 | `capcut_spawn_failed` | ✓ | `jianying-adapter.ts:300` |
 | `capcut_lint_failed` | ✓（1 次后转 ✗） | lint 非 0 |
+| `capcut_unsupported_library` | ✗ | 适配器的草稿库守卫拒绝：库里混了 11.x 加密/不可读工程、种子模板不是 5.9.x、或 `write_guard=refuse`。环境要整理，重试不会改变结果 |
 | `version_guard_refused` | ✗（除非 forceWrite） | `write_guard=refuse` |
 | `qa_failed` | ✓（重渲染） | §13.4 |
 | `precondition_failed` | ✗ | 备份/草稿库不可写 |
@@ -1410,7 +1411,30 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 
 ---
 
+
+### 25.21 真编码器与真 CLI 自检：一次被发现的产品级缺陷（2026-12-04，第二十一轮）
+
+前面二十轮的交付测试全部注入 fake 端口。这能证明状态机对，证明不了“ffmpeg 拼出来的片子对”。本轮补两条真自检，其中一条逼出了一个真实缺陷。
+
+| 自检 | 用什么 | 结论 |
+| --- | --- | --- |
+| `tests/delivery-media-reality.test.ts` | 真 FFmpeg + 真 `ffprobe`（彩条三段 2s，320x240@25，带 AAC） | **PASS**：`aggregate.overall=succeeded`；`format.duration` 与 `expected` 差 ≤ `toleranceMs(25fps,3)=162ms`；`-count_frames` 150±2；`blackdetect` 无黑场；`mp4_segment_sequence` 为 `warn`（回显不是证据）；`qa_reports.ruleset_version=2`；`specSha256` 回环一致 |
+| `tests/jianying-real-draft.test.ts` | 真 `createNativeJianyingDrafts` + 用户真实草稿库（只读） | **PASS（两结局断言）**：要么真写出草稿 + 侧车 + `Timelines/<uuid>/draft_content.json`，要么被守卫拦下且必须归类为 `capcut_unsupported_library` |
+
+**发现的缺陷（已修）**：适配器会遍历用户真实草稿库，对每个工程跑 `capcut version`，只要有一个不可读（剪映 11.x 加密）就整体停止（`jianying-adapter.ts:545`）。我们的端口把这类环境性拒绝报成 `capcut_spawn_failed`，把用户引向“安装/进程占用”的错误方向。现在 `classifyCapcutFailure(message)` 把拒绝分三类：
+
+| 消息特征 | 错误码 | 可重试 | 第一动作 |
+| --- | --- | --- | --- |
+| 加密 / 不可读取 / 无法识别 / 非剪映 / 5.9 / write_guard / refuse / 模板 | `capcut_unsupported_library` | ✗ | 整理草稿库、换库、或让种子工程可读 |
+| lint / 校验 / 时间线 / 结构 | `capcut_lint_failed` | ✓（1 次后转 ✗） | 我们的 bug，看诊断包 checks |
+| 其他 | `capcut_spawn_failed` | ✓ | 安装/路径/进程占用 |
+
+**一个未能绕过的测试事实**：`vi.mock` 替换 `resolveJianyingDraftsDir` 无效——适配器内部直调同模块函数，不走 import 边界。所以真 CLI 测试面对的就是用户真实库。这也是为什么该测试只读用户库、写临时库。
+
+实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **115 文件 / 740 用例 PASS**（连续三次）；`npm run build` PASS。
 ## 24. 变更记录
+
+| 2026-12-04 | 第二十一轮：真编码器/真 CLI 自检 + capcut 错误分类 |
 
 | 日期 | 变更 | 状态 |
 | --- | --- | --- |
@@ -1437,6 +1461,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十九轮：纵向自检（`delivery-vertical.test.ts`）+ 诊断包 `checks` 永远数组；EST 112 文件 / 734 用例 PASS |
 | 2026-12-04 | 第二十轮：人工验收清单（`docs/acceptance/2026-12-04-spec-10/ACCEPTANCE_CHECKLIST.md`）——把 AC-1/AC-2/AC-3 三项 NOT RUN 写成可照着点的步骤、判定阈值、证据文件名与「按错误码查第一动作」表 |
 | 2026-12-04 | 第二十一轮：§19 重写为「SPEC 阶段历史边界 + 实施后事实 + 当前仍不做 + 人工验收落点」——原稿只写「不写业务代码」，与仓库现状相反 |
+| 2026-12-04 | 第二十二轮：真编码器/真 CLI 自检 + capcut 错误分类（新增 `capcut_unsupported_library`，§25.21） |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
