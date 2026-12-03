@@ -1088,7 +1088,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ## 15. IPC / preload / 渲染层影响面
 
-### 15.1 新增 channel（15 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+### 15.1 新增 channel（16 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
 
 统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
 | channel | 入参（zod） | 返回 | 说明 |
@@ -1098,6 +1098,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:get` | `{ projectId, planId }` | `EditPlanView` | |
 | `muxi:editPlans:list` | `{ projectId, variantId?, batchId?, status?, limit }` | `EditPlanView[]` | `limit ≤ 200` |
 | `muxi:editPlans:lock` | `{ editPlanId }` | `EditPlanView` | `validated→locked`；锁定只锁内容，可被新版本取代（§8.2 #3 / §25.11） |
+| `muxi:editPlans:regenerate` | `{ editPlanId, createdBy }` | `{ plan, warnings }` | 丢弃段级改动、回到方案重新派生一版并取代基线；非方案派生 → `invalid_input`；基线已 superseded → `invalid_state`（§25.15） |
 | `muxi:editPlans:chain` | `{ editPlanId }` | `{ plans: PlanChainEntry[] }` | 版本链：递归 CTE 上下双向查找，`isHead` 标链尾；成环也终止（§25.14） |
 | `muxi:editPlans:diff` | `{ leftPlanId, rightPlanId }` | `EditPlanDiff` | 段级差异：按「素材 + 入点」对齐，删段不算重排；跨项目 → `spec_invalid`（§25.13） |
 | `muxi:editPlans:revise` | `{ editPlanId, segments[{ assetId, srcInMs, srcOutMs, role?, audioMode? }], createdBy }` | `EditPlanView`（新行） | 段级改版：只换段清单，其余字段沿用基线；continuity 由服务端按「同素材且首尾相接」推导；新版本照常走 L1/L2 与批次窗口（§25.12） |
@@ -1407,6 +1408,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十一轮：段级改版（对应 §25.12）——新增 `reviseEditPlan()` 与 `muxi:editPlans:revise`（13 个契约 channel）；只换段清单、continuity 由服务端推导；新增 `EditPlanSegmentEditor`（上移/下移/删除/角色/静音/保存为新版本）；SPEC §15.1 的 lock 语义与 channel 计数同步更新。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 104 文件 / 695 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十二轮：版本差异（对应 §25.13）——新增 `src/main/edit-plan/diff.ts` 与 `compareEditPlans()`、IPC `muxi:editPlans:diff`（14 个契约 channel）；面板「对比上一版」。按「素材 + 入点」对齐，删段不误报重排；跨项目比较拒绝。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 105 文件 / 702 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十三轮：版本链（对应 §25.14）——新增 `getPlanChain()` 与 IPC `muxi:editPlans:chain`（15 个契约 channel）；递归 CTE + `UNION` 去重，脏数据成环也终止；面板显示 `v1 → v2 → v3` 可点击 chip。明确 `planVersion` 为项目级单调计数、链关系只由 `supersedes_plan_id` 决定。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 106 文件 / 707 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第十四轮：入口收敛（对应 §25.15）——新增 `regenerateEditPlanFromPlan()` 与 IPC `muxi:editPlans:regenerate`（16 个契约 channel）；表格行「改一版」改名「重生成」并改走 `regenerate`（原来误调 `createFromVariant`，会静默丢弃段级改动）；顶部入口改为「开一条新线」。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 107 文件 / 711 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1597,3 +1599,17 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **版本号语义（实现事实，写清避免误读）**：`planVersion` 是**项目级**计数（同项目同 variant 下 `MAX(plan_version)+1`），不是「每条链各自从 1 开始」。因此新建一条独立链会从上一版继续（例如 v4），`plan_version` 只保证单调，不保证连续。链的成员关系只由 `supersedes_plan_id` 决定。
 
 **没做的**：链的分页（一条链通常 2–10 版，超长链罕见）；跨 variant 的「批次级版本树」（当前 `supersedes_plan_id` 是单亲指针，画不出树）。
+
+### 25.15 2026-12-04 第十四轮：三个入口收敛成两条动线（改段 / 重新派生）
+
+面板上原本有三个语义重叠的入口：`从方案生成 CEP`、表格行的 `改一版`、段编辑器的 `保存为新版本`。其中**表格行的「改一版」实际调的是 `createFromVariant`**（重新派生），而段编辑器的保存才是真正的段级改版 —— 按钮名与实际行为不符，用户点下去会丢掉自己的段级改动却以为只是「改一版」。
+
+| # | 问题 | 处理 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 「重生成」只能由 UI 自己拼 `createFromVariant(variantId, supersedesPlanId)`，没有服务端语义，也无法拒绝非法组合 | 新增 `regenerateEditPlanFromPlan({ editPlanId, createdBy })`：读基线取 `variantId` 重新派生一版并取代它；不是方案派生的计划 → `invalid_input`；在已被取代的版本上重生成 → `invalid_state`「请在链尾版本上重生成」 | `tests/edit-plan-regenerate.test.ts` 4 例 |
+| 2 | 按钮名与实际行为不符 | 表格行按钮改名 `重生成`（title 说明「丢弃本版的段级改动，回到方案重新派生」）；段编辑器保留 `保存为新版本`（真正的段级改版）；顶部入口改为 `开一条新线（从方案生成）` | `npm run build` PASS |
+| 3 | 两条动线的差别对用户不可见 | 语义分工写进 SPEC 与按钮 title：`revise`＝只换段，其余沿用（能保留手工调整）；`regenerate`＝全部重新派生（能吸收方案本身的变化，但丢弃手工调整） | 本文档 |
+
+**动线结论**：改段 → 段编辑器「保存为新版本」；方案变了 → 行内「重生成」；要一条独立的新线 → 顶部「开一条新线」。三条都能产出版本，但**意图**与**代价**各不相同，现在名字对得上行为。
+
+**没做的**：重生成前的确认弹层（当前是点一次即执行，靠 title 与 notice 交代代价）。真要做成「先预览差异再确认」，需要把 §25.13 的 diff 接到「将生成的版本」上，属于跨轮工作。

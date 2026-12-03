@@ -492,6 +492,36 @@ export function getPlanChain(input: { editPlanId: string }): { plans: PlanChainE
   };
 }
 
+/**
+ * 「从方案重新生成」（SPEC-10 §25.15）：丢弃当前版本上的段级改动，回到方案重新派生一版。
+ * 与 reviseEditPlan 的分工：revise 保留 sources/style/audio/captions/delivery 只换段；
+ * regenerate 全部重新派生，因此能吸收「方案本身变了」（改素材、改顺序、改时长）。
+ */
+export function regenerateEditPlanFromPlan(input: {
+  editPlanId: string;
+  createdBy: string;
+  now?: string;
+}): { plan: EditPlanView; warnings: string[] } {
+  const base = getEditPlan(input.editPlanId);
+  if (!base.variantId) {
+    throw new DeliveryError("invalid_input", "该计划不是从方案派生的，无法从方案重生成", {
+      editPlanId: base.id,
+      field: "editPlanId",
+    });
+  }
+  if (base.status === "superseded") {
+    throw new DeliveryError("invalid_state", "这个版本已经被取代，请在链尾版本上重生成", {
+      editPlanId: base.id,
+    });
+  }
+  return createEditPlanFromVariant({
+    variantId: base.variantId,
+    createdBy: input.createdBy,
+    supersedesPlanId: base.id,
+    now: input.now,
+  });
+}
+
 export function compareEditPlans(input: { leftPlanId: string; rightPlanId: string }): EditPlanDiff {
   const left = getEditPlan(input.leftPlanId);
   const right = getEditPlan(input.rightPlanId);

@@ -10,6 +10,7 @@ import {
   listEditPlans,
   compareEditPlans,
   getPlanChain,
+  regenerateEditPlanFromPlan,
   reviseEditPlan,
   lockEditPlan,
   supersedeEditPlan,
@@ -121,6 +122,7 @@ const reviseSchema = z.object({
 
 const diffSchema = z.object({ leftPlanId: editPlanId, rightPlanId: editPlanId });
 const chainSchema = z.object({ editPlanId });
+const regenerateSchema = z.object({ editPlanId, createdBy: z.string().min(1).max(120) });
 
 const deliveryStartSchema = z.object({
   editPlanId,
@@ -211,6 +213,18 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
           offset: input.offset,
         })
       );
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  handle("muxi:editPlans:regenerate", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(regenerateSchema, raw);
+      return ok(regenerateEditPlanFromPlan({
+        editPlanId: input.editPlanId,
+        createdBy: input.createdBy,
+      }));
     } catch (err) {
       return fail(err);
     }

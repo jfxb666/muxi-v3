@@ -185,23 +185,22 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     }
   }
 
-  async function revisePlan(row: EditPlanRow) {
+  async function regeneratePlan(row: EditPlanRow) {
     if (!row.variantId) return;
-    setBusy(`revise-${row.id}`);
+    setBusy(`regen-${row.id}`);
     setError(null);
     setNotice(null);
     try {
-      const result = (await window.muxi.editPlans.createFromVariant({
-        variantId: row.variantId,
+      const result = (await window.muxi.editPlans.regenerate({
+        editPlanId: row.id,
         createdBy: "renderer",
-        supersedesPlanId: row.id,
       })) as IpcResult<{ plan: EditPlanRow; warnings: string[] }>;
       if (!result.ok) {
-        setError(result.message || result.error || "改版失败");
+        setError(result.message || result.error || "重新生成失败");
         return;
       }
       setSelectedPlanId(result.data.plan.id);
-      setNotice(`已生成 v${result.data.plan.planVersion}，取代 v${row.planVersion}（旧版本保留为 superseded）`);
+      setNotice(`已从方案重新派生 v${result.data.plan.planVersion}，取代 v${row.planVersion}；本版的段级改动已丢弃（旧版保留为 superseded）`);
       await loadPlans();
     } finally {
       setBusy("");
@@ -457,7 +456,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       )}
 
       <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">
-        <span style={{ color: "var(--color-text-dim)" }}>从方案生成 CEP</span>
+        <span style={{ color: "var(--color-text-dim)" }}>开一条新线（从方案生成）</span>
         <select
           className="mui-input !py-1 !text-[10px]"
           value={genBatch}
@@ -487,7 +486,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           className="mui-btn !px-2.5 !py-1 !text-[10px]"
           disabled={!genVariant || busy !== ""}
           onClick={() => void createFromVariant()}
-          title="把方案里的片段、素材指纹与画布参数固化成一份不可变 CEP"
+          title="把方案里的片段、素材指纹与画布参数固化成一份不可变 CEP；与已有版本无关，会作为新的链头"
         >
           {busy === "generate" ? <Loader2 size={12} className="animate-spin" /> : <Scissors size={12} />} 生成
         </button>
@@ -536,13 +535,13 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                         <button
                           className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
                           disabled={busy !== "" || !row.variantId || row.status === "superseded"}
-                          title={row.status === "locked" ? "基于这个已批准版本改一版（旧版保留，不会被改写）" : "基于这个版本生成下一版"}
+                          title="丢弃本版的段级改动，回到方案重新派生一版（旧版保留为 superseded）"
                           onClick={(event) => {
                             event.stopPropagation();
-                            void revisePlan(row);
+                            void regeneratePlan(row);
                           }}
                         >
-                          {busy === `revise-${row.id}` ? "…" : "改一版"}
+                          {busy === `regen-${row.id}` ? "…" : "重生成"}
                         </button>
                       </td>
                     </tr>

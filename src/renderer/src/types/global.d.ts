@@ -251,6 +251,8 @@ declare global {
         get: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         list: (input: { projectId: string; variantId?: string | null; limit?: number; offset?: number }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanListDto>>;
+        regenerate: (input: { editPlanId: string; createdBy: string }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").CreateEditPlanFromVariantResultDto>>;
         chain: (input: { editPlanId: string }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").PlanChainDto>>;
         diff: (input: { leftPlanId: string; rightPlanId: string }) =>
