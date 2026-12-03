@@ -1338,6 +1338,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | **Q-10** | 是否需要"批次级 delivery 聚合父任务"（一批 N 条 CEP 的总体进度）？ | 影响 §10 是否加一层，及 workflow `human-review` 进入条件 | 不加父任务，用 `muxi:delivery:aggregate` 聚合查询 | 大批次 UI 无总进度 |
 | **Q-11** | 裁剪精度目标：帧精确（重编码成本高）还是"≤1 帧 + 关键帧友好"？ | 决定 ffmpeg 参数与验收严格度 | ≤1 帧 | 验收标准二义 |
 | **Q-12** | 失败草稿目录：改为"隔离到 `._muxi_quarantine/` 不删除"是否接受（现实现会删，`jianying-adapter.ts:359`）？ | 与 `AGENTS.md` §6 张力；影响磁盘增长 | 隔离不删除 + 提供手动清理入口 | §12.3 无法落地 |
+| **Q-13** | 是否允许把旧 `duration_match`（`Math.max(500, expected*5%)`，`src/main/media/qa.ts:459`）在新口径（§9.7）下**降级为 warn** 并标 `supersededBy`，以 `ruleset_version=2` 区分？ | 涉及历史报告语义与既有验收基线（§9.7 口径冲突） | 允许：新旧并存、规则版本号区分、历史报告不追溯 | §9.7 / §13.4 的实施口径无法定稿 |
 
 ---
 
