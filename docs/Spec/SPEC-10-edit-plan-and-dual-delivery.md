@@ -1450,6 +1450,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十八轮：交付卡片显示证据 chip（§25.27）——「没有证据」必须显式写成「未核」，不能静默 |
 | 2026-12-04 | 第二十九轮：交付场景集（`tests/delivery-scenarios.test.ts` + `docs/acceptance/2026-12-04-spec-10/SCENARIOS.md`，§25.28）——坏素材/目录不可写/草稿撞名/中途取消/崩溃恢复各一条，验的是用户看到的结论 |
 | 2026-12-04 | 第三十轮：耗时可见（§25.29）——终态事件记 `portMs`/`qaMs`，卡片显示「已用/约剩/用时」，进度 <5% 时不给估算 |
+| 2026-12-04 | 第三十一轮：画面比对的覆盖范围必须自证（§25.30）——`checked/skipped/unverified` 三分离，「没核到」降 warn 而不是判 fail |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1936,3 +1937,24 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **为什么不记更多阶段**：用户能采取的动作只有「等」和「看看素材是不是太大」。把渲染拆成读文件/解码/编码三段既不准也没有对应动作，属于观测噪音。
 
 **验收**：`tests/delivery-timings.test.ts` 8 例（单位换算、坏输入、时钟回拨、估算阈值、服务层真有量且 QA 非负、未完成时为 `null`）；全量 122 文件 / 784 用例 PASS（2026-12-04 实测）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.30 画面比对的覆盖范围必须自证；「没核到」不等于「对不上」（2026-12-04，第三十一轮）
+
+**问题一：数字会骗人。** `mp4_frame_source_match` 原来只说「N 段的成片画面都能对回声明素材」。可 `maxSegments` 是 6：一个 24 段的计划只核了 6 段，这句话读起来却像 24 段全核过。
+
+**问题二：两种失败被混成一种。** 旧实现里「素材路径缺失」和「探针读不出帧」都记 `diff = Infinity, ok = false`，于是直接判 `fail`、整个交付失败。但这两种情况的真相是**没有证据**，不是**证据相反**——一次文件句柄抖动就能把正常交付判死。
+
+**改法**：`verifySegmentFrames` 返回四个结论而不是一个布尔。
+
+| 字段 | 含义 | 处置 |
+| --- | --- | --- |
+| `checked` | 真比过的段号 | 进消息分母 |
+| `skipped` | 因 `maxSegments` 抽样跳过的段 | 消息里如实写「按抽样未核」，不算问题 |
+| `unverified` | 比了但拿不到帧（探测器失败/素材不见） | 检查降为 `warn`，消息点出「另有 N 段没核到」 |
+| `matches[].ok === false` | 真的比对不符 | 仍然 `fail`——这是交付错了 |
+
+消息因此变成「核了 6/24 段：成片画面都能对回声明素材（最大通道差 8.7）；另 18 段按抽样未核」，`evidence` 里带 `checked/skipped/unverified/total` 四个数组，事后可复算。UI 的 chip 也据此分了三档：`已核` / `部分核到`(warn) / `不符`(fail)——黄灯配「已核」会被读成「全核过了，只是有点小问题」。
+
+**连带修的原则**：`ok` 现在只表示「没有发现不符」。是否放行由 QA 层按 `unverified` 决定。这比让探测器兼任判决更清楚：探针报告事实，QA 报告结论。
+
+**验收**：`tests/mp4-frame-probe.test.ts` 6 例（含「素材缺失 → unverified 而不是 fail」、抽样覆盖 6+24=30）；`tests/delivery-media-reality.test.ts` 断言真成片消息含「核了 3/3 段」；`tests/delivery-evidence.test.ts` 9 例（warn 时标签为「画面来源部分核到」）；全量 122 文件 / 785 用例 PASS（2026-12-04 实测）；`tsc -b --noEmit` 0 error；`npm run build` PASS。

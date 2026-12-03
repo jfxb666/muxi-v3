@@ -45,7 +45,9 @@ describe("verifySegmentFrames", () => {
     expect(result.matches[0].diff).toBe(0);
   });
 
-  it("素材路径缺失时该段直接算失败，不静默跳过", async () => {
+  it("素材路径缺失时记「没核到」，不记成「对不上」", async () => {
+    // 这两件事的处置完全不同：对不上说明交付错了（fail），没核到说明证据缺失（warn）。
+    // 早先版本把两者都算失败，结果一次文件句柄抖动就能把一次正常交付判死。
     const result = await verifySegmentFrames({
       segments: [segments[0]],
       outputPath: "out.mp4",
@@ -53,11 +55,14 @@ describe("verifySegmentFrames", () => {
       sourcePaths: {},
       probe: async () => dark,
     });
-    expect(result.ok).toBe(false);
-    expect(result.matches[0].diff).toBe(Number.POSITIVE_INFINITY);
+    expect(result.matches).toHaveLength(0);
+    expect(result.unverified).toEqual([0]);
+    expect(result.checked).toEqual([]);
+    // 没有比对结果时 ok 为 true 只代表「没有发现不符」，是否放行由 QA 层按 unverified 决定。
+    expect(result.ok).toBe(true);
   });
 
-  it("探针读不出帧时判失败（没有证据不等于通过）", async () => {
+  it("探针读不出帧时记「没核到」，并在覆盖里如实回传", async () => {
     const result = await verifySegmentFrames({
       segments: [segments[0]],
       outputPath: "out.mp4",
@@ -65,7 +70,8 @@ describe("verifySegmentFrames", () => {
       sourcePaths: { a1: "a1.mp4" },
       probe: async () => null,
     });
-    expect(result.ok).toBe(false);
+    expect(result.unverified).toEqual([0]);
+    expect(result.ok).toBe(true);
   });
 
   it("段多时均匀抽样，只探测上限内那么多段", async () => {
@@ -83,6 +89,10 @@ describe("verifySegmentFrames", () => {
       },
     });
     expect(result.matches).toHaveLength(6);
+    // 覆盖必须能自证：只核了哪些段、跳过了哪些段。
+    expect(result.checked).toHaveLength(6);
+    expect(result.skipped).toHaveLength(24);
+    expect(result.checked.length + result.skipped.length).toBe(30);
     // 6 段 × 2 次探测（成片 + 素材）
     expect(probed).toHaveLength(12);
   });

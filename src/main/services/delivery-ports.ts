@@ -177,6 +177,10 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         sourcePaths,
         maxSegments: 6,
       }).catch(() => null);
+      // 抽样覆盖要如实回传：只核了 6/24 段时说「24 段都对」是谎话。
+      const frameCoverage = frames
+        ? { checked: frames.checked, skipped: frames.skipped, unverified: frames.unverified, total: timeline.length }
+        : null;
       const sizeBytes = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
       return {
         renderJobId: null,
@@ -186,6 +190,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         sequence: spec.segments.map((segment) => segment.assetId),
         sequenceSource: "spec",
         frameMatches: frames ? frames.matches : null,
+        frameCoverage,
       };
     },
 

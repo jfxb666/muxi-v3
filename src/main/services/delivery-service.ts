@@ -391,6 +391,8 @@ export interface Mp4PortResult {
   sequenceSource?: "spec" | "probed";
   /** 逐段的「成片帧 vs 素材帧」比对结果；null/缺省表示没测到（不能当通过）。 */
   frameMatches?: Array<{ index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }> | null;
+  /** 画面比对的覆盖范围：核了哪些段、跳过哪些、哪些没核到。 */
+  frameCoverage?: { checked: number[]; skipped: number[]; unverified: number[]; total: number } | null;
 }
 
 export interface JianyingPortResult {
@@ -536,6 +538,7 @@ function finishMp4(
     actualSequence: result.sequence,
     sequenceVerified: result.sequenceSource === "probed",
     frameMatches: result.frameMatches ?? null,
+    frameCoverage: result.frameCoverage ?? null,
   });
   return settle(
     row,

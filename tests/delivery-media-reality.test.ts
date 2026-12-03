@@ -249,6 +249,9 @@ describe.skipIf(!FFMPEG)("真 FFmpeg：MP4 交付的成片验证", () => {
     // 5) 画面来源：每段中点帧必须能对回声明素材（这条是 A 类 pass，不是 warn）
     const frameCheck = job.checks.find((check) => check.id === "mp4_frame_source_match");
     expect(frameCheck?.status).toBe("pass");
+    // 消息必须带覆盖范围：3 段全核过，才允许说「都能对回」。
+    expect(frameCheck?.message).toContain("核了 3/3 段");
+    expect(frameCheck?.evidence).toMatchObject({ total: 3 });
 
     // 6) 投影：qa_reports 用 v2 规则集，且真写进去了
     const qa = db

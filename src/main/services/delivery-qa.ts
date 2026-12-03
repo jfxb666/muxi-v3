@@ -48,6 +48,8 @@ export interface Mp4Facts {
   sequenceVerified?: boolean;
   /** 逐段的「成片帧 vs 素材帧」比对结果；null/缺省表示没测到（不能当通过）。 */
   frameMatches?: readonly { index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }[] | null;
+  /** 覆盖范围：没有它就只能说「核过的都对」，不能说「都对」。 */
+  frameCoverage?: { checked: number[]; skipped: number[]; unverified: number[]; total: number } | null;
 }
 
 export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
@@ -128,15 +130,33 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
   if (frameMatches.length > 0) {
     const worst = frameMatches.reduce((acc, item) => (item.diff > acc.diff ? item : acc), frameMatches[0]);
     const mismatched = frameMatches.filter((item) => !item.ok);
+    const coverage = facts.frameCoverage ?? null;
+    const unverified = coverage?.unverified ?? [];
+    const skipped = coverage?.skipped ?? [];
+    // 「没核到」不是「不符」：探测器失败或素材不见了属于证据缺失，降为 warn。
+    // 但抽样跳过不算缺失 —— 抽样是设计，不是失败，只在消息里如实说明。
+    const status = mismatched.length > 0 ? "fail" : unverified.length > 0 ? "warn" : "pass";
+    const scope = coverage ? `核了 ${coverage.checked.length}/${coverage.total} 段` : `核了 ${frameMatches.length} 段`;
+    const message =
+      mismatched.length > 0
+        ? `${scope}：${mismatched.length} 段的画面与声明素材对不上，最差第 ${worst.index + 1} 段差 ${worst.diff}`
+        : unverified.length > 0
+          ? `${scope}：核到的都对得上（最大通道差 ${worst.diff}），另有 ${unverified.length} 段没核到`
+          : `${scope}：成片画面都能对回声明素材（最大通道差 ${worst.diff}）`;
     checks.push({
       id: "mp4_frame_source_match",
       level: "A",
-      status: mismatched.length === 0 ? "pass" : "fail",
+      status,
       message:
-        mismatched.length === 0
-          ? `${frameMatches.length} 段的成片画面都能对回声明素材（最大通道差 ${worst.diff}）`
-          : `${mismatched.length} 段的画面与声明素材对不上，最差第 ${worst.index + 1} 段差 ${worst.diff}`,
-      evidence: { worstDiff: worst.diff, mismatched: mismatched.map((item) => item.index) },
+        skipped.length > 0 && status !== "fail" ? `${message}；另 ${skipped.length} 段按抽样未核` : message,
+      evidence: {
+        worstDiff: worst.diff,
+        mismatched: mismatched.map((item) => item.index),
+        checked: coverage?.checked ?? frameMatches.map((item) => item.index),
+        skipped,
+        unverified,
+        total: coverage?.total ?? null,
+      },
     });
   }
   return checks;

@@ -37,6 +37,15 @@ describe("mp4 证据", () => {
     expect(chips.map((chip) => chip.id)).toEqual(["frame-source"]);
   });
 
+  it("画面来源是 warn 时标签要说「部分核到」，不能只说「已核」", () => {
+    const chips = deliveryEvidence(
+      [{ id: "mp4_frame_source_match", status: "warn", message: "核了 2/3 段：核到的都对得上，另有 1 段没核到" }],
+      "mp4",
+    );
+    expect(chips[0]).toMatchObject({ id: "frame-source", tone: "warning", label: "画面来源部分核到" });
+    expect(chips[0].detail).toContain("核了 2/3 段");
+  });
+
   it("段序为 warn 时给出「未验证」提示", () => {
     const chips = deliveryEvidence(
       [pass("mp4_frame_source_match"), { id: "mp4_segment_sequence", status: "warn", message: "回显" }],

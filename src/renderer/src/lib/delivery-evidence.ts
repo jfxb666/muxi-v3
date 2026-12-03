@@ -54,7 +54,9 @@ export function deliveryEvidence(
     chips.push(
       chip(
         "frame-source",
-        frame?.status === "fail" ? "画面来源不符" : "画面来源已核",
+        // warn 的语义是「核到的都对，但不是全部核到」——标签必须自己说出这层，
+        // 否则黄灯配「已核」会被读成「全核过了，只是有点小问题」。
+        frame?.status === "fail" ? "画面来源不符" : frame?.status === "warn" ? "画面来源部分核到" : "画面来源已核",
         frame?.status,
         frame?.message ?? "",
         "画面来源未核",

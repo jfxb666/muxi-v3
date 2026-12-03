@@ -121,20 +121,38 @@ export async function verifySegmentFrames(input: {
   /** 采样段数上限：段多时均匀抽样，避免 30 段 spawn 60 个 ffmpeg。 */
   maxSegments?: number;
   probe?: FrameProbe;
-}): Promise<{ matches: SegmentFrameMatch[]; worstDiff: number; ok: boolean }> {
+}): Promise<{
+  matches: SegmentFrameMatch[];
+  worstDiff: number;
+  ok: boolean;
+  /** 真的比过的段号（升序）。 */
+  checked: number[];
+  /** 因为采样上限被跳过的段号。 */
+  skipped: number[];
+  /** 比过但拿不到帧（探测器失败/文件读不到）的段号——「没核到」不是「不符」。 */
+  unverified: number[];
+}> {
   const tolerance = input.tolerance ?? 18;
   const probe = input.probe ?? frameSignature;
   const matches: SegmentFrameMatch[] = [];
+  const checked: number[] = [];
+  const skipped: number[] = [];
+  const unverified: number[] = [];
 
   const limit = input.maxSegments ?? input.segments.length;
   const step = Math.max(1, Math.ceil(input.segments.length / Math.max(1, limit)));
   const sampled = input.segments.filter((_, position) => position % step === 0).slice(0, limit);
+  const sampledIndexes = new Set(sampled.map((segment) => segment.index));
+  for (const segment of input.segments) {
+    if (!sampledIndexes.has(segment.index)) skipped.push(segment.index);
+  }
 
   for (const segment of sampled) {
     const assetId = input.segmentAssetIds[segment.index];
     const sourcePath = assetId ? input.sourcePaths[assetId] : undefined;
     if (!sourcePath) {
-      matches.push({ ...segment, diff: Number.POSITIVE_INFINITY, ok: false });
+      // 素材文件都不在了：这是「没法比」，不是「比出来不一样」。
+      unverified.push(segment.index);
       continue;
     }
     const [actual, expected] = await Promise.all([
@@ -142,13 +160,14 @@ export async function verifySegmentFrames(input: {
       probe(sourcePath, segment.sourceMs),
     ]);
     if (!actual || !expected) {
-      matches.push({ ...segment, diff: Number.POSITIVE_INFINITY, ok: false });
+      unverified.push(segment.index);
       continue;
     }
+    checked.push(segment.index);
     const diff = signatureDiff(actual, expected);
     matches.push({ ...segment, diff: Math.round(diff * 10) / 10, ok: diff <= tolerance });
   }
 
   const worstDiff = matches.reduce((worst, item) => (item.diff > worst ? item.diff : worst), 0);
-  return { matches, worstDiff, ok: matches.every((item) => item.ok) };
+  return { matches, worstDiff, ok: matches.every((item) => item.ok), checked, skipped, unverified };
 }
