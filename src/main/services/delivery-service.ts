@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { join } from "node:path";
 import { getDatabase } from "../database/connection";
 import { inImmediateTransaction } from "../database/transaction";
 import { deliveryKeyOf, profileDigestOf, resolveDraftNameTemplate, sha256Hex } from "../edit-plan/canonical";
@@ -12,7 +13,7 @@ import {
 } from "../edit-plan/errors";
 import type { DeliveryTarget } from "../edit-plan/schemas";
 import type { RationalFps } from "../edit-plan/time";
-import { CAPCUT_CLI_VERSION } from "../workflows/short-drama-batch/jianying-adapter";
+import { CAPCUT_CLI_VERSION, resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { getEditPlan, type EditPlanView } from "./edit-plan-service";
 import {
   buildJianyingChecks,
@@ -450,9 +451,10 @@ function finishMp4(row: DeliveryJobRow, plan: EditPlanView, result: Mp4PortResul
     },
     now,
     () => {
-      getDatabase()
-        .prepare("UPDATE delivery_jobs SET render_job_id = ? WHERE id = ?")
-        .run(result.renderJobId, row.id);
+      // 产物行在 afterSucceed 里一次性写入（那时才知道 checks 的最终结论）。
+    },
+    (allChecks, job) => {
+      projectMp4Delivery(job, plan, result, allChecks, now);
     }
   );
 }
@@ -543,7 +545,8 @@ function settle(
   checks: DeliveryCheck[],
   facts: Record<string, unknown>,
   now: string,
-  beforeSettle: () => void
+  beforeSettle: () => void,
+  afterSucceed?: (allChecks: DeliveryCheck[], job: DeliveryJobRow) => void
 ): DeliveryJobView {
   return inImmediateTransaction(getDatabase(), () => {
     // 先 update 到 verifying，只有在 running/verifying 时才允许继续 —— 这挡住 cancel 之后的写入。
@@ -578,6 +581,7 @@ function settle(
             WHERE id = ? AND status = 'verifying'`
         )
         .run(payload, now, now, row.id);
+      afterSucceed?.(allChecks, getRow(row.id)!);
       recordEvent(row, "succeeded", { overall }, now);
     }
     return toView(getRow(row.id)!);
@@ -815,3 +819,132 @@ export function abortAllRunningDeliveries(): number {
   }
   return aborted;
 }
+
+/**
+ * 把一次 CEP 的 MP4 交付投影进既有渲染轨道（SPEC §25.2 #1）。
+ *
+ * 为什么不新造表：剪辑/审批/QA 三条既有链路都挂在 render_jobs 上（qa_reports、
+ * approvals 都以 render_job_id 为外键），另起一张并行表等于把"谁能审批"分裂成两套。
+ * 为什么不改 render_jobs.clip_id 的可空性：那是已发布的表语义，代价是每次打开旧库
+ * 都要兼容两种语义。
+ *
+ * 采用与 render-service 相同的既有做法：为"派生片段"插一条 clips 行
+ * （status='derived'，id 由 planId 决定，重复投影幂等），再挂 render_jobs。
+ */
+function projectMp4Delivery(
+  job: DeliveryJobRow,
+  plan: EditPlanView,
+  result: Mp4PortResult,
+  checks: DeliveryCheck[],
+  now: string
+): void {
+  const first = plan.spec.segments[0];
+  if (!first) return;
+  const db = getDatabase();
+  // clips.asset_id 是外键：素材行可能已被删除（CEP 是历史快照）。
+  // 投影是「让成片进入既有审批链路」的增值动作，不能因为它让交付本身失败。
+  const assetExists = db.prepare("SELECT 1 AS ok FROM assets WHERE id = ?").get(first.assetId);
+  if (!assetExists) {
+    recordEvent(job, "artifact_projection_skipped", { reason: "asset_missing", assetId: first.assetId }, now);
+    return;
+  }
+  const clipId = `clip_cep_${plan.id.replace(/^plan_/, "").slice(0, 8)}`;
+  db.prepare(
+    `INSERT OR IGNORE INTO clips (id, asset_id, project_id, name, start_ms, end_ms, status)
+     VALUES (?, ?, ?, ?, ?, ?, 'derived')`
+  ).run(clipId, first.assetId, plan.projectId, `cep_${plan.planVersion}`, first.srcInMs, first.srcOutMs);
+
+  const renderJobId = randomUUID();
+  db.prepare(
+    `INSERT INTO render_jobs (
+       id, clip_id, project_id, output_path, preset, status, progress_stage, progress_percent,
+       edit_plan_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, 'succeeded', 'done', 100, ?, ?, ?)`
+  ).run(
+    renderJobId,
+    clipId,
+    plan.projectId,
+    result.outputPath,
+    JSON.stringify({ source: "edit_plan", planId: plan.id, planVersion: plan.planVersion, profile: plan.spec.delivery.mp4 }),
+    plan.id,
+    now,
+    now
+  );
+
+  const failed = checks.filter((check) => check.status === "fail");
+  const warned = checks.filter((check) => check.status === "warn");
+  const overallStatus = failed.length > 0 ? "fail" : warned.length > 0 ? "warn" : "pass";
+  db.prepare(
+    `INSERT INTO qa_reports (id, render_job_id, overall_status, checks, ruleset_version, edit_plan_id)
+     VALUES (?, ?, ?, ?, 2, ?)`
+  ).run(randomUUID(), renderJobId, overallStatus, JSON.stringify(checks), plan.id);
+
+  db.prepare("UPDATE delivery_jobs SET render_job_id = ? WHERE id = ?").run(renderJobId, job.id);
+}
+
+/**
+ * 崩溃恢复的「草稿目录扫描」（SPEC §12.1 / §25.2 #3）。
+ *
+ * 剪映端口是先写盘、再回主进程插 `draft_exports` 行（adapter 决定目录内容，
+ * 主进程插不进去）。如果进程死在两者之间，磁盘上会留下一个**没有任何数据库行**
+ * 的草稿目录：下一次交付用同名模板会被 adapter 判"目录已存在"，用户看到的就是
+ * "每次都失败但目录一直在"。
+ *
+ * 这里只做两件保守的事：
+ * 1. 认领标志是侧车里的 `workflowRunId = "delivery:<jobId>"`（我们自己写的，不猜文件名）；
+ * 2. 只**改名隔离**，绝不删除——草稿目录里可能有用户已经在剪映里手动改过的内容。
+ */
+export function reconcileOrphanDrafts(options: {
+  draftsDir?: string;
+  now?: () => string;
+} = {}): { quarantined: string[]; skipped: string[] } {
+  const draftsDir = options.draftsDir ?? resolveJianyingDraftsDir();
+  const now = options.now ?? (() => new Date().toISOString());
+  const quarantined: string[] = [];
+  const skipped: string[] = [];
+  if (!fs.existsSync(draftsDir)) return { quarantined, skipped };
+
+  const entries = fs.readdirSync(draftsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  for (const entry of entries) {
+    const draftPath = join(draftsDir, entry.name);
+    const sidecarPath = join(draftPath, ".muxi-workflow.json");
+    if (!fs.existsSync(sidecarPath)) {
+      skipped.push(draftPath);
+      continue;
+    }
+    const sidecar = parseJson<{ workflowRunId?: string }>(fs.readFileSync(sidecarPath, "utf8"), {});
+    const runId = sidecar.workflowRunId ?? "";
+    if (!runId.startsWith("delivery:")) {
+      skipped.push(draftPath);
+      continue;
+    }
+    const jobId = runId.slice("delivery:".length);
+    const job = getDatabase().prepare("SELECT id, status FROM delivery_jobs WHERE id = ?").get(jobId) as
+      | { id: string; status: string }
+      | undefined;
+    if (!job) {
+      skipped.push(draftPath);
+      continue;
+    }
+    // 已有行指向这个目录 = 上次其实插成功了，不是孤儿。
+    const taken = getDatabase()
+      .prepare("SELECT draft_path FROM draft_exports")
+      .all()
+      .some((item) => normalizePathForCompare((item as { draft_path: string }).draft_path) === normalizePathForCompare(draftPath));
+    if (taken) {
+      skipped.push(draftPath);
+      continue;
+    }
+    if (job.status === "succeeded") {
+      // 状态成功却没有行：属于"库里被人删过"的历史库，不动文件，交给人工。
+      skipped.push(draftPath);
+      continue;
+    }
+    // quarantineDraftPath 内部就做改名（失败也不抛），这里只需要记录结果。
+    const target = quarantineDraftPath(draftPath, 0, now());
+    quarantined.push(target);
+    recordEvent(getRow(job.id)!, "orphan_draft_quarantined", { from: draftPath, to: target }, now());
+  }
+  return { quarantined, skipped };
+}
+

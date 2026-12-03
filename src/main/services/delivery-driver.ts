@@ -1,6 +1,7 @@
 import {
   claimNextDeliveryJob,
   executeDeliveryJob,
+  reconcileOrphanDrafts,
   recoverInterruptedDeliveries,
   retryDueDeliveries,
 } from "./delivery-service";
@@ -59,6 +60,12 @@ export function startDeliveryDriver(options: DeliveryDriverOptions = {}): { reco
   const recovery = recoverInterruptedDeliveries();
   if (recovery.requeued.length > 0 || recovery.exhausted.length > 0) {
     log?.info(`交付任务重启恢复：requeued=${recovery.requeued.length} exhausted=${recovery.exhausted.length}`);
+  }
+  // 上一次进程可能死在"草稿已写盘、还没插 draft_exports 行"之间：
+  // 这种目录会让下一次同名交付被判"目录已存在"，所以启动时先隔离掉（只改名不删）。
+  const drafts = reconcileOrphanDrafts();
+  if (drafts.quarantined.length > 0) {
+    log?.info(`隔离上次崩溃遗留的草稿目录：${drafts.quarantined.length} 个`);
   }
   stopDeliveryDriver();
   const intervalMs = Math.max(options.intervalMs ?? DEFAULT_DELIVERY_TICK_MS, 1_000);

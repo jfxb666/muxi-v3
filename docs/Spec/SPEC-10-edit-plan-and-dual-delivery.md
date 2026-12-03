@@ -1393,6 +1393,8 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二轮生产级补强（对应 §25.3）：`qa_failed` 变为可重试、`cancelled` 允许显式重试；剪映端口回传侧车结构字段，B 类新增 `sidecar_schema`/`sidecar_fingerprint`/`timeline_id_match`（读不到给 warn）；`draft_exports.checks_json` 真正落盘；草稿路径冲突判定改用 `normalizePathForCompare` 且跨项目比较，隔离后缀按 attempt 生成。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 96 文件 / 650 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第三轮：补上 CEP 生产入口（对应 §25.4）——新增 `src/main/edit-plan/from-variant.ts` 把方案确定性派生为 CEP（缺指纹/不可用/项目外一律拒绝）；`createEditPlanFromVariant` + `muxi:editPlans:createFromVariant` + preload 与面板入口；`createEditPlan` 补 I13 `batch_duration_window`（fail 即 rejected）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 97 文件 / 659 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第四轮：交付后的可操作性（对应 §25.5）——`facts` 带 `outputPath`/`draftPath`（隔离后真实路径）；面板成功态加「打开成片/打开草稿」；新增 `src/renderer/src/lib/delivery-copy.ts`（21 个错误码的人话 + 阶段中文）与 `canRetry()` 作为重试唯一判据；`muxi:delivery:executeNext` 从 preload 与 `global.d.ts` 移除。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 98 文件 / 670 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第五轮：MP4 交付并入 render_jobs / qa_reports（对应 §25.6，收口 §25.2 #1 与 Q-14）——沿用 `render-service` 的「派生 clip」做法：`clips(status='derived')` → `render_jobs(succeeded, edit_plan_id)` → `qa_reports(ruleset_version=2, edit_plan_id)`；投影在 `settle()` 的 `afterSucceed` 同事务内完成；素材缺失时记 `artifact_projection_skipped` 且不判交付失败。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 99 文件 / 674 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第六轮：启动期隔离崩溃遗留草稿（对应 §25.7，§25.2 #3 一半）——`reconcileOrphanDrafts()` 只认侧车 `workflowRunId=delivery:<jobId>`，只改名不删除，已登记目录跳过，并写 `orphan_draft_quarantined` 事件；`startDeliveryDriver()` 接线。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 100 文件 / 679 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1418,9 +1420,9 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 
 ### 25.2 明确未做（下一阶段，别当成已完成）
 
-1. **MP4 端口未建 `render_jobs` 行**：`delivery_jobs.render_job_id` 与 `render_jobs.edit_plan_id`、`qa_reports.edit_plan_id` 仍是空。要并入既有 render-service（任务日志、取消、孤儿产物清理）才有意义，属于独立改造。
+1. ~~**MP4 端口未建 `render_jobs` 行**~~ —— 已修（§25.6）：交付成功后由 `projectMp4Delivery()` 在同一事务内补 `clips(status='derived')` + `render_jobs(succeeded, edit_plan_id)` + `qa_reports(ruleset_version=2, edit_plan_id)`，`delivery_jobs.render_job_id` 随即指向该行；素材已被删时跳过投影并记 `artifact_projection_skipped`（交付本身仍成功）。
 2. **B 类结构性证据（部分已做，见 §25.3）**：`sidecar_schema`、`sidecar_fingerprint`、`timeline_id_match`、`draft_exports.checks_json` 已落地；`draft_meta_id_match`（目录 UUID == `content.id`）、`outro_track_present`、`template_track_present` 仍未做——剪映 11.x 加密 `draft_content`，这几项只能依赖 sidecar 或人工验收。
-3. **崩溃恢复只做"回 queued / attempts_exhausted"**：§12.1 的草稿扫描、quarantine、`.tmp` 清理未实现；`finishJianying` 仍是先写盘后插行（应改为先 INSERT 再写盘/回填）。
+3. **崩溃恢复（部分已修，见 §25.7）**：~~草稿扫描~~ 已做——`reconcileOrphanDrafts()` 在 `startDeliveryDriver()` 里识别 `workflowRunId="delivery:<jobId>"` 的遗留草稿并改名隔离（只改名不删，无侧车的用户草稿完全不碰）；仍未做：`.`tmp` 中间产物清理、`finishJianying` 的「先 INSERT 后写盘」顺序（写盘发生在 adapter 内部，需要端口协议改成分段回报）。
 4. ~~路径比较未统一过 `normalizePathForCompare`；隔离后缀仍是 `.muxi-dup-<ts>`~~ —— 已修（见 §25.3）：`finishJianying` 现在把全部 `draft_exports.draft_path` 归一化后比较（跨项目），隔离后缀按 attempt 生成。遗留：`ux_draft_exports_path` 在 Windows 上仍大小写敏感（数据库层解决不了，靠应用层比较兜底）。
 5. ~~`qa_failed` 不可重试、`cancelled` 不能显式重试~~ —— 已修（见 §25.3）：`RETRYABLE_CODES` 纳入 `qa_failed`，`retryDelivery` 接受 `failed|cancelled`。注意 `qa_failed` 重试**仍消耗 attempt**（最多 3 次），要彻底重来用 `recreate`。
 6. **素材哈希整段同步读**（`materials.ts`）：GB 级素材会冻结主线程，需 worker/异步流式；`probe()` 读的是 `assets` 表登记值而非真 ffprobe。
@@ -1469,3 +1471,29 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 5 | 渲染层不再看见宿主内部通道 | `muxi:delivery:executeNext` 从 preload 与 `global.d.ts` 移除（只给 `delivery-driver` 用）；channel 仍在主进程注册，但渲染层无法调用 | `tests/delivery-ipc.test.ts` channel 面 13 契约 + 1 宿主扩展 |
 
 **这轮仍然没做**：`render_jobs` 并线（Q-14，需产品决策）、恢复期的草稿目录扫描与 `.tmp` 清理、`materials.ts` 异步哈希、shared 包导出渲染层类型（现在仍靠 `global.d.ts` 手写）。
+### 25.6 2026-12-04 第五轮：MP4 交付并入既有渲染/审批轨道（收口 §25.2 #1）
+
+`render_jobs.clip_id` 是 `NOT NULL REFERENCES clips(id)`，而 CEP 交付天生没有片段行。这里不新造并行表（会让「谁能审批」分裂成两套），也不改已发布表的可空性（旧库要兼容两种语义），而是**沿用仓库已有的「派生 clip」做法**（`render-service.ts:270` 处理变体成片时就是这么做的）。
+
+| # | 改动 | 关键实现 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 派生片段行 | `clip_cep_<planId 前 8>`、`status='derived'`、`name='cep_<planVersion>'`、区间取首段；`INSERT OR IGNORE` 保证重复投影幂等 | `tests/delivery-projection.test.ts`「幂等」用例 |
+| 2 | 渲染任务行 | `render_jobs`：`status='succeeded'`、`progress_stage='done'`、`progress_percent=100`、`output_path`=端口真实产物、`edit_plan_id`=计划、`preset` 写 `{source:'edit_plan', planId, planVersion, profile}` 便于区分来源 | 同上「成功交付」用例 |
+| 3 | QA 报告行 | `qa_reports`：`ruleset_version=2`、`checks`=一致性检查全量、`overall_status` 由 checks 归并（fail / warn / pass）、`edit_plan_id` 挂上 | 同上「QA 结论」用例（断言 checks 含 `mp4_file_exists`） |
+| 4 | 失败不传染 | 素材行缺失（历史 CEP 的素材已被删）→ 记 `artifact_projection_skipped{reason:'asset_missing'}` 并跳过投影，交付本身仍 `succeeded` | 同上「素材行已删除」用例 |
+| 5 | 事务边界 | 投影在 `settle()` 的 `afterSucceed` 回调内执行——同一个 `BEGIN IMMEDIATE` 事务、且发生在 `succeeded` 写入之后，避免「状态成功但产物行缺失」 | `settle()` 新增第三个回调参数 |
+
+**Q-14 因此收口**：不需要再决策 schema——「派生 clip」是仓库既有模式（变体成片早就是这么写的），`render_jobs.clip_id` 保持 `NOT NULL`。剩余只是语义洁癖：`clips` 会多出 `status='derived'` 的行，既有列表页本来就按 status 区分这类行。
+### 25.7 2026-12-04 第六轮：崩溃遗留草稿的启动期隔离（§25.2 #3 的一半）
+
+剪映端口是「先写盘、再由主进程插 `draft_exports` 行」。进程死在两者之间就会留下一个**没有任何数据库行**的草稿目录；下一次用同名模板交付时 adapter 判「目录已存在」，用户看到的是「每次都失败，但目录一直在」。
+
+| # | 改动 | 关键实现 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 认领标志取自侧车，不猜文件名 | 只处理 `.muxi-workflow.json` 里 `workflowRunId` 以 `delivery:` 开头的目录（这个值是我们自己写的）；没有侧车的目录一律 `skipped` | `tests/delivery-recovery-scan.test.ts`「用户自己的草稿」「非交付草稿」 |
+| 2 | 只改名，绝不删除 | `quarantineDraftPath(dir, 0, now)` → `<dir>-dup-<stamp>`；草稿里可能有用户已在剪映里手改过的内容 | 同上「改名隔离」 |
+| 3 | 已登记的不算孤儿 | 若 `draft_exports.draft_path` 已有行指向该目录（上次其实插成功了），`skipped` | 同上「已被登记」 |
+| 4 | 可解释 | 隔离时写 `delivery_events.kind='orphan_draft_quarantined'`，payload 带 `from`/`to` | 同上断言事件存在 |
+| 5 | 启动期接线 | `startDeliveryDriver()` 在 `recoverInterruptedDeliveries()` 之后调用，命中即打日志 | `src/main/services/delivery-driver.ts` |
+
+**仍未做**：`.tmp` 中间产物清理；把「写盘 → 插行」改成端口分两段回报（需要 `createNativeJianyingDrafts` 的协议改造，属于 adapter 层变更）。

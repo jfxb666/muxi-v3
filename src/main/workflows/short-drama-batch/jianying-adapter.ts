@@ -255,7 +255,7 @@ function resolveCapcutPackageRoot(): string {
   return path.join(root, "node_modules", "capcut-cli");
 }
 
-function resolveJianyingDraftsDir(): string {
+export function resolveJianyingDraftsDir(): string {
   if (process.platform === "win32") {
     const local = process.env.LOCALAPPDATA ?? path.join(process.env.USERPROFILE ?? os.homedir(), "AppData", "Local");
     return path.join(local, "JianyingPro", "User Data", "Projects", "com.lveditor.draft");
