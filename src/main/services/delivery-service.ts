@@ -717,7 +717,8 @@ function failJob(row: DeliveryJobRow, error: unknown, now: string): DeliveryJobV
         WHERE id = ? AND status IN ('running','verifying')`
     )
     .run(finalCode, normalized.message, now, now, row.id);
-  recordEvent(row, "failed", { code: finalCode, retryable }, now);
+  // 失败事件带上 details（例如 ffmpeg_exit 的 segmentIndex），诊断包里才能指到具体段。
+  recordEvent(row, "failed", { code: finalCode, retryable, details: normalized.details ?? null }, now);
   if (!retryable && normalized.retryable) {
     recordEvent(row, "failed", { code: "attempts_exhausted" }, now);
   }

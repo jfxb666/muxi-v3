@@ -3,7 +3,7 @@ import path from "node:path";
 import { getDatabase } from "../database/connection";
 import { DeliveryError, type DeliveryErrorCode } from "../edit-plan/errors";
 import type { CepOverlay, CepSpec } from "../edit-plan/schemas";
-import { ffmpegRenderSegments, ffprobeMedia } from "../media/ffmpeg";
+import { ffmpegRenderSegments, ffprobeMedia, SegmentRenderError } from "../media/ffmpeg";
 import { verifySegmentFrames } from "./mp4-frame-probe";
 import { deriveTimeline } from "../edit-plan/time";
 import {
@@ -148,6 +148,12 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
           onProgress: (percent) => context.onProgress({ stage: "rendering", percent }),
         });
       } catch (error) {
+        if (error instanceof SegmentRenderError) {
+          throw new DeliveryError("ffmpeg_exit", error.message, {
+            segmentIndex: error.segmentIndex,
+            inputPath: error.inputPath,
+          });
+        }
         const message = error instanceof Error ? error.message : String(error);
         throw new DeliveryError("ffmpeg_exit", message);
       }

@@ -2,6 +2,28 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+/**
+ * 分段渲染失败：带上「第几段、哪段素材、素材内哪一段」。上层若只拿到
+ * 「FFmpeg 退出码非 0」，用户看到的是一串 stderr，不知道坏在哪一段。
+ */
+export class SegmentRenderError extends Error {
+  readonly segmentIndex: number;
+  readonly inputPath: string;
+  readonly startMs: number;
+  readonly endMs: number;
+
+  constructor(segmentIndex: number, inputPath: string, startMs: number, endMs: number, detail: string) {
+    super(
+      `第 ${segmentIndex + 1} 段渲染失败（${path.basename(inputPath)} ${startMs}-${endMs}ms）：${detail}`,
+    );
+    this.name = "SegmentRenderError";
+    this.segmentIndex = segmentIndex;
+    this.inputPath = inputPath;
+    this.startMs = startMs;
+    this.endMs = endMs;
+  }
+}
+
 export interface ProbeResult {
   durationMs: number | null;
   width: number | null;
@@ -329,24 +351,35 @@ export async function ffmpegRenderSegments(options: RenderSegmentsOptions): Prom
       const partPath = path.join(tempDir, `part_${String(index + 1).padStart(3, "0")}.mp4`);
       partPaths.push(partPath);
       const durationMs = durations[index];
-      await ffmpegRenderClip({
-        inputPath: segment.inputPath,
-        outputPath: partPath,
-        startMs: segment.startMs,
-        endMs: segment.endMs,
-        width: options.width,
-        height: options.height,
-        fps: options.fps,
-        hasAudio: segment.hasAudio,
-        crf: options.crf,
-        preset: options.preset,
-        signal,
-        onStderr,
-        onProgress: (percent, timemarkSec) => {
-          const overall = ((completedMs + (durationMs * percent) / 100) / totalMs) * 95;
-          onProgress?.(Math.min(95, overall), timemarkSec);
-        },
-      });
+      try {
+        await ffmpegRenderClip({
+          inputPath: segment.inputPath,
+          outputPath: partPath,
+          startMs: segment.startMs,
+          endMs: segment.endMs,
+          width: options.width,
+          height: options.height,
+          fps: options.fps,
+          hasAudio: segment.hasAudio,
+          crf: options.crf,
+          preset: options.preset,
+          signal,
+          onStderr,
+          onProgress: (percent, timemarkSec) => {
+            const overall = ((completedMs + (durationMs * percent) / 100) / totalMs) * 95;
+            onProgress?.(Math.min(95, overall), timemarkSec);
+          },
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message === "FFMPEG_CANCELLED") throw error;
+        throw new SegmentRenderError(
+          index,
+          segment.inputPath,
+          segment.startMs,
+          segment.endMs,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
       completedMs += durationMs;
       options.onSegmentComplete?.(index + 1);
     }

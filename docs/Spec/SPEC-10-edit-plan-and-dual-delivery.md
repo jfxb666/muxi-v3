@@ -1445,6 +1445,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十三轮：预检提前问「草稿库守卫」（§25.22），`preflightDelivery` 转 async |
 | 2026-12-04 | 第二十四轮：实测 5.9.x 种子缺失 → 真机剪映交付不可行（§25.23、R11、Q-15） |
 | 2026-12-04 | 第二十五轮：场景检测实测不可靠（漏测切点）→ 改为缩略帧来源比对（§25.24） |
+| 2026-12-04 | 第二十六轮：坏素材的失败指到具体段（§25.25）——`SegmentRenderError` + `failed` 事件带 details |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1843,4 +1844,21 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 - `tests/delivery-media-reality.test.ts`（真 FFmpeg、真编码器）：`mp4_frame_source_match` 必须是 `pass`；时长在 `toleranceMs(25fps, n=3)=162ms` 内；150 帧 ±2；`blackdetect` 无黑场；段序检查仍是 `warn`（回显不是证据）。
 - `tests/mp4-frame-probe.test.ts` 6 例：噪声下差异 ≤8、换素材差异 >100、部分段对不上判不 ok、素材路径缺失不静默跳过、探针读不出帧判失败、抽样上限内只探测 6 段（12 次探针）。
 - 全量 **117 文件 / 756 用例 PASS**；`npm run build` PASS。
+
+### 25.25 坏素材必须指到「第几段」（2026-12-04，第二十六轮）
+
+**问题**：`ffmpegRenderSegments` 在分段循环里直接 `await ffmpegRenderClip(...)`，任一段失败只抛出原始错误——一串 stderr 加退出码。30 段的片子里，用户看到「FFmpeg 退出码 1: ...」时无法知道坏在第几段、坏的是哪个素材。这不是我们该让对方猜的事。
+
+**改法**：
+
+- `src/main/media/ffmpeg.ts` 新增 `SegmentRenderError extends Error`，字段 `segmentIndex / inputPath / startMs / endMs`，消息形如「第 3 段渲染失败（c.mp4 4000-9000ms）：Invalid data found when processing input」；分段循环包 try/catch 后重抛（`FFMPEG_CANCELLED` 原样透传，否则取消会被误报成渲染失败）。
+- `src/main/services/delivery-ports.ts` 识别该类型 → `DeliveryError("ffmpeg_exit", message, { segmentIndex, inputPath })`。
+- `failJob` 的 `failed` 事件带上 `details`（原本只有 `{code, retryable}`），诊断包里因此能看到段号。
+
+**为什么改在 ffmpeg 层而不是端口层**：段号是渲染循环的局部知识，端口只看得到「一次渲染失败」。把它放在丢信息的地方再往上补，必然补不出来。
+
+**验收**：
+
+- `tests/delivery-render-segment-error.test.ts` 3 例（真 FFmpeg）：第三段素材被写坏 → 任务 `failed`、`error.code=ffmpeg_exit`、`retryable=true`、消息含「第 3 段渲染失败」与 `c.mp4`；`failed` 事件的 `details.segmentIndex === 2`；单段短路路径同样归类为 `ffmpeg_exit`；`SegmentRenderError` 的消息格式（1-based 段号 + 文件名 + 素材内区间）。
+- 全量 **118 文件 / 759 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
