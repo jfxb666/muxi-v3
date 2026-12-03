@@ -1399,6 +1399,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六轮：启动期隔离崩溃遗留草稿（对应 §25.7，§25.2 #3 一半）——`reconcileOrphanDrafts()` 只认侧车 `workflowRunId=delivery:<jobId>`，只改名不删除，已登记目录跳过，并写 `orphan_draft_quarantined` 事件；`startDeliveryDriver()` 接线。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 100 文件 / 679 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第七轮：审计载荷上限与幂等/并发不变量（对应 §25.8）——`delivery_events` 载荷封顶 4KiB（超出截断为 `{truncated,bytes,preview}`）；新增 `tests/delivery-idempotency.test.ts`（deliveryKey 恒定 / 逐 target profileDigest / 重复 start 不新增行 / canonicalJson 键序无关 / 并发 tick 只认领一次）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 102 文件 / 684 用例 PASS，2026-12-04） |
 | 2026-12-04 | 第八轮：主线程不冻 + 线上类型收敛（对应 §25.9）——L3 哈希改流式异步（`createReadStream` + `for await`），`validateCepDocument`/`validateEditPlan` 全链路 async；新增 `src/shared/schemas/delivery-ipc.ts` 与类型锁测试；修掉面板把 `aggregate.mp4`（状态字符串）当任务行用的真 bug，改为从 `aggregate.jobs` 取。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 102 文件 / 685 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第九轮：失败路径的脏数据窗口（对应 §25.10）——剪映端口抛错后立即按 `onlyDeliveryJobId` 扫描并隔离遗留草稿（窗口从「下次启动」缩到「同一 tick」）；新增 `cleanStaleRenderParts()` 在 MP4 渲染前清掉上一轮的 `part_*.mp4`，避免 concat 拼进旧片段。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 103 文件 / 689 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1523,3 +1524,14 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 3 | **真 bug**：面板把 `aggregate.mp4` / `aggregate.jianying` 当任务行用，但它们其实是**状态字符串**，真正的行在 `aggregate.jobs` 里 → 双卡永远拿到 `undefined`，`onRetry/onCancel` 的 `job.id` 读不到，成功态「打开成片」入口点不动 | 面板改为从 `aggregate.jobs` 按 `target` 取行；轮询节奏改用两个状态字符串判断是否 active | 类型锁测试第一次就把它顶出来了（`DeliveryAggregateView` 不可赋给旧 DTO） |
 
 **为什么类型锁用「恒等函数参数」而不是条件类型**：条件类型失败只报 `Type 'false' does not satisfy the constraint 'true'`，看不出差在哪；参数赋值会直接指出是哪个字段不兼容——第 3 条 bug 就是这么定位的。
+
+### 25.10 2026-12-04 第九轮：把「失败也会留脏」的两个窗口收掉
+
+§25.2 #3 上一轮只堵了「崩溃」（下次启动扫描）。这一轮堵的是「失败」——端口抛错时它可能已经写完盘了，而进程没崩、不会重启，窗口就一直开着。
+
+| # | 问题 | 处理 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 剪映端口是「先写盘、后回报」：`createNativeJianyingDrafts` 里目录已经落地、随后 lint 或 spawn 失败抛错 → 库里有目录、`draft_exports` 没行，用户下次在剪映里看到孤儿草稿，下次同名交付还会撞「目录已存在」 | `executeDeliveryJob` 的 catch 里，若 `target='jianying'` 立即 `reconcileOrphanDrafts({ onlyDeliveryJobId })`，把窗口从「下次启动」缩到「同一 tick」；扫描自身失败不影响交付结论（还有启动期兜底）。`reconcileOrphanDrafts` 新增 `onlyDeliveryJobId` 过滤器 | `tests/delivery-recovery-scan.test.ts`「交付失败时立刻扫本 job 的遗留目录」：端口写完盘再抛 `capcut_spawn_failed` → 任务 `failed`，目录只剩一个带 `-dup-` 的名字，`orphan_draft_quarantined` 事件带 `from` 路径 |
+| 2 | 取消/崩溃后 plan 渲染目录里留着 `part_000.mp4` 这类分段文件；ffmpeg 的 concat 顺序表按 glob 生成，旧片段混进来会拼出上一轮画面——"重新生成"可能拼出半新半旧 | 新增 `cleanStaleRenderParts(dir)`（只删 `^part_\d+\.mp4$`，目录与其他文件不动，删不掉不报错），MP4 端口在 `mkdirSync` 之后、渲染之前调用 | `tests/delivery-render-parts.test.ts` 3 例：只删分段、不碰 `cep-*.mp4`/`concat.txt`/同名目录、幂等、目录不存在返回空 |
+
+**顺手确认的两条边界**：① `executeDeliveryJob` 的 `now` 是**字符串**（`now?: string`）而不是取时间函数，测试里传 `() => stamp` 会让 `failJob` 把函数绑到 SQLite 参数 3 上并抛 `Provided value cannot be bound to SQLite parameter 3`——这个报错先前在 `recordEvent` 也出现过一次，同一类错误。② 失败路径的扫描用默认草稿库目录，所以测试必须 `vi.mock` 掉 `resolveJianyingDraftsDir` 指到临时目录，否则会在本机真实剪映草稿库上跑用例。

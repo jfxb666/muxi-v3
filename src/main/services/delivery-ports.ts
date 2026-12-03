@@ -139,6 +139,25 @@ async function readSidecar(draftPath: string): Promise<SidecarFacts> {
   }
 }
 
+/**
+ * 清理渲染目录里遗留的分段文件。只删本模块自己起的名字（part_000.mp4），其他文件不碰。
+ * 返回被清理的文件名，便于测试与日志。
+ */
+export function cleanStaleRenderParts(dir: string): string[] {
+  const removed: string[] = [];
+  if (!fs.existsSync(dir)) return removed;
+  for (const name of fs.readdirSync(dir)) {
+    if (!/^part_\d+\.mp4$/.test(name)) continue;
+    try {
+      fs.unlinkSync(path.join(dir, name));
+      removed.push(name);
+    } catch {
+      // 删不掉（被占用）不算交付失败：ffmpeg 覆盖写同名文件也能继续。
+    }
+  }
+  return removed.sort();
+}
+
 export function createDefaultDeliveryPorts(): DeliveryPorts {
   return {
     async mp4(context: DeliveryPortContext): Promise<Mp4PortResult> {
@@ -146,6 +165,8 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
       const spec: CepSpec = context.plan.spec;
       const outDir = path.join(project.root_path, "renders", "delivery", context.plan.id);
       fs.mkdirSync(outDir, { recursive: true });
+      // 上一轮崩溃/取消可能在 plan 目录里留下 part_*.mp4；不清掉会让 ffmpeg 的 concat 顺序表带上旧片段。
+      cleanStaleRenderParts(outDir);
       const outputPath = path.join(outDir, `cep-${context.job.id.slice(0, 8)}.mp4`);
 
       const byAsset = new Map(spec.sources.map((source) => [source.assetId, source]));

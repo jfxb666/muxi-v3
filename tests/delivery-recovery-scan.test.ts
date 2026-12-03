@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,8 +16,16 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 
+// 失败路径的即时扫描用的是默认草稿库目录；测试里必须把它指到临时目录，
+// 否则会去扫本机真实的剪映草稿库（只认 delivery: 侧车，但也不该在本机库上跑用例）。
+vi.mock("../src/main/workflows/short-drama-batch/jianying-adapter", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/main/workflows/short-drama-batch/jianying-adapter")>();
+  return { ...actual, resolveJianyingDraftsDir: () => draftsRoot };
+});
+
 import { createEditPlan } from "../src/main/services/edit-plan-service";
-import { reconcileOrphanDrafts, startDelivery } from "../src/main/services/delivery-service";
+import { executeDeliveryJob, reconcileOrphanDrafts, startDelivery } from "../src/main/services/delivery-service";
+import { DeliveryError } from "../src/main/edit-plan/errors";
 
 /**
  * SPEC-10 §12.1 / §25.2 #3：上次进程死在「草稿已写盘、draft_exports 行还没插」之间，
@@ -95,6 +103,34 @@ describe("reconcileOrphanDrafts（崩溃恢复的草稿目录扫描）", () => {
     expect(result).toEqual({ quarantined: [], skipped: [] });
   });
 
+  it("交付失败时立刻扫本 job 的遗留目录（不等下次启动）", async () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    const queued = startDelivery({ editPlanId: plan.id }).jobs.find((item) => item.target === "jianying")!;
+    // 认领：把队首拨成 running 并自增 attempt（等价于 driver 的认领事务）。
+    db.prepare("UPDATE delivery_jobs SET status = 'running', attempt = attempt + 1 WHERE id = ?").run(queued.id);
+    const stamp = "2026-12-04T00:20:00.000Z";
+
+    const ports = {
+      mp4: async () => { throw new Error("unused"); },
+      jianying: async () => {
+        // 真实端口的顺序是「先写盘再回报」：这里模拟写盘成功、回报失败。
+        writeSidecar("MUXI-failed-1", "delivery:" + queued.id);
+        throw new DeliveryError("capcut_spawn_failed", "capcut-cli 启动失败");
+      },
+    };
+    const done = await executeDeliveryJob({ jobId: queued.id, ports, now: stamp });
+    expect(done.status).toBe("failed");
+
+    const survivor = readdirSync(draftsRoot);
+    expect(survivor).toHaveLength(1);
+    expect(survivor[0]).toMatch(/-dup-/);
+
+    const event = db
+      .prepare("SELECT payload_json FROM delivery_events WHERE delivery_job_id = ? AND kind = 'orphan_draft_quarantined'")
+      .get(queued.id) as { payload_json: string } | undefined;
+    expect(event).toBeTruthy();
+    expect(JSON.parse(event!.payload_json).from).toContain("MUXI-failed-1");
+  });
   it("草稿目录已被 draft_exports 登记 → 不隔离（那是正常产出）", () => {
     const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
     const job = startDelivery({ editPlanId: plan.id }).jobs.find((item) => item.target === "jianying")!;

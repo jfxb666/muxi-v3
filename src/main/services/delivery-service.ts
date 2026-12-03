@@ -439,6 +439,15 @@ export async function executeDeliveryJob(input: ExecuteDeliveryInput): Promise<D
     }
     return finishJianying(row, plan, await input.ports.jianying(context), now());
   } catch (error) {
+    // 剪映端口是「先写盘再回报」：失败时可能已经落了一个半成品目录。
+    // 这里立刻按 jobId 扫一遍并隔离，别等到下次启动——否则用户在剪映里会看到孤儿草稿。
+    if (row.target === "jianying") {
+      try {
+        reconcileOrphanDrafts({ onlyDeliveryJobId: row.id, now });
+      } catch {
+        // 扫描失败不改变交付结论：孤儿目录还有启动期扫描兜底。
+      }
+    }
     return failJob(row, error, now());
   } finally {
     runningControllers.delete(row.id);
@@ -914,6 +923,8 @@ function projectMp4Delivery(
 export function reconcileOrphanDrafts(options: {
   draftsDir?: string;
   now?: () => string;
+  /** 只处理某个交付任务写的目录：交付失败时可以立刻扫一遍，把窗口从「下次启动」缩到「同一 tick」。 */
+  onlyDeliveryJobId?: string;
 } = {}): { quarantined: string[]; skipped: string[] } {
   const draftsDir = options.draftsDir ?? resolveJianyingDraftsDir();
   const now = options.now ?? (() => new Date().toISOString());
@@ -936,6 +947,10 @@ export function reconcileOrphanDrafts(options: {
       continue;
     }
     const jobId = runId.slice("delivery:".length);
+    if (options.onlyDeliveryJobId && options.onlyDeliveryJobId !== jobId) {
+      skipped.push(draftPath);
+      continue;
+    }
     const job = getDatabase().prepare("SELECT id, status FROM delivery_jobs WHERE id = ?").get(jobId) as
       | { id: string; status: string }
       | undefined;
