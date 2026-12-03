@@ -245,21 +245,27 @@ declare global {
         showItemInFolder: (path: string) => Promise<unknown>;
       };
       editPlans: {
-        create: (input: { projectId: string; batchId?: string | null; variantId?: string | null; spec: unknown; createdBy: string }) => Promise<unknown>;
-        validate: (input: { editPlanId: string }) => Promise<unknown>;
-        get: (input: { editPlanId: string }) => Promise<unknown>;
-        list: (input: { projectId: string; variantId?: string | null; limit?: number }) => Promise<unknown>;
-        lock: (input: { editPlanId: string }) => Promise<unknown>;
-        supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) => Promise<unknown>;
-        createFromVariant: (input: { variantId: string; createdBy: string }) => Promise<unknown>;
+        create: (input: { projectId: string; batchId?: string | null; variantId?: string | null; spec: unknown; createdBy: string }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        validate: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        get: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        list: (input: { projectId: string; variantId?: string | null; limit?: number }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto[]>>;
+        lock: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        createFromVariant: (input: { variantId: string; createdBy: string }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").CreateEditPlanFromVariantResultDto>>;
       };
       delivery: {
-        start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) => Promise<unknown>;
-        get: (input: { jobId: string }) => Promise<unknown>;
-        list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) => Promise<unknown>;
-        aggregate: (input: { editPlanId: string }) => Promise<unknown>;
-        cancel: (input: { jobId: string }) => Promise<unknown>;
-        retry: (input: { jobId: string }) => Promise<unknown>;
+        start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ jobs: import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[] }>>;
+        get: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
+        list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[]>>;
+        aggregate: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryAggregateDto>>;
+        cancel: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
+        retry: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
       };
       appVersion: string;
     };

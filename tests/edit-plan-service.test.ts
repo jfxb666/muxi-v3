@@ -72,9 +72,9 @@ describe("CEP 落库与版本管理（SPEC-10 §8）", () => {
     expect(() => lockEditPlan({ editPlanId: plan.id })).toThrow(DeliveryError);
   });
 
-  it("L3 素材缺失时落 draft 而不是直接拒绝", () => {
+  it("L3 素材缺失时落 draft 而不是直接拒绝", async () => {
     const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
-    const validated = validateEditPlan({
+    const validated = await validateEditPlan({
       editPlanId: plan.id,
       resolver: { resolve: () => null, sha256: () => null, probe: () => null },
     });

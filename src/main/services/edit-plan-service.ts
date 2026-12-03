@@ -265,11 +265,15 @@ function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: nu
 }
 
 /** L3/L4 需要文件系统：validate 命令在素材重新导入后可以反复调用。 */
-export function validateEditPlan(input: {
+/**
+ * L3/L4 需要读素材（流式哈希），因此这里是 async：主进程在等待 I/O 时必须能让出事件循环，
+ * 否则导出页轮询的 IPC 会一起被冻住。
+ */
+export async function validateEditPlan(input: {
   editPlanId: string;
   resolver: MaterialResolver;
   now?: string;
-}): EditPlanView {
+}): Promise<EditPlanView> {
   const row = requireRow(input.editPlanId);
   if (row.status === "locked") throw new DeliveryError("locked_plan_immutable", "已锁定的 CEP 不再重新校验");
   if (row.status === "superseded") throw new DeliveryError("invalid_state", "已被取代的 CEP 不再重新校验");
@@ -277,7 +281,7 @@ export function validateEditPlan(input: {
   const spec = parseCepSpec(parseJson<CepSpec>(row.spec_json, {} as CepSpec));
   const envelope = parseJson<CepEnvelope>(row.envelope_json, {} as CepEnvelope);
   const document = { schemaVersion: 1 as const, envelope, spec };
-  const result = validateCepDocument(document, input.resolver);
+  const result = await validateCepDocument(document, input.resolver);
   const now = input.now ?? new Date().toISOString();
 
   getDatabase()

@@ -1398,6 +1398,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五轮：MP4 交付并入 render_jobs / qa_reports（对应 §25.6，收口 §25.2 #1 与 Q-14）——沿用 `render-service` 的「派生 clip」做法：`clips(status='derived')` → `render_jobs(succeeded, edit_plan_id)` → `qa_reports(ruleset_version=2, edit_plan_id)`；投影在 `settle()` 的 `afterSucceed` 同事务内完成；素材缺失时记 `artifact_projection_skipped` 且不判交付失败。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 99 文件 / 674 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第六轮：启动期隔离崩溃遗留草稿（对应 §25.7，§25.2 #3 一半）——`reconcileOrphanDrafts()` 只认侧车 `workflowRunId=delivery:<jobId>`，只改名不删除，已登记目录跳过，并写 `orphan_draft_quarantined` 事件；`startDeliveryDriver()` 接线。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 100 文件 / 679 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第七轮：审计载荷上限与幂等/并发不变量（对应 §25.8）——`delivery_events` 载荷封顶 4KiB（超出截断为 `{truncated,bytes,preview}`）；新增 `tests/delivery-idempotency.test.ts`（deliveryKey 恒定 / 逐 target profileDigest / 重复 start 不新增行 / canonicalJson 键序无关 / 并发 tick 只认领一次）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 102 文件 / 684 用例 PASS，2026-12-04） |
+| 2026-12-04 | 第八轮：主线程不冻 + 线上类型收敛（对应 §25.9）——L3 哈希改流式异步（`createReadStream` + `for await`），`validateCepDocument`/`validateEditPlan` 全链路 async；新增 `src/shared/schemas/delivery-ipc.ts` 与类型锁测试；修掉面板把 `aggregate.mp4`（状态字符串）当任务行用的真 bug，改为从 `aggregate.jobs` 取。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 102 文件 / 685 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1511,3 +1512,14 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 3 | 调度器并发 | 并发两次 `runDeliveryTickOnce()` 只有一次真正认领（`ticking` 串行锁），`attempt` 保持 1 | 同上「并发 tick 只认领一次」 |
 
 **为什么载荷要截断而不是拒绝**：事件是诊断线索，丢一条事件比丢一次交付更糟；截断后仍保留 `bytes` 与 512 字节预览，排查时能看出「这里有个大对象」，需要细节就去查 `checks_json`。
+### 25.9 2026-12-04 第八轮：主线程不冻 + 线上类型收敛（顺带修掉一个面板真 bug）
+
+这一轮的目标是「用户点一下，界面不该死」和「改字段两边都报错」。
+
+| # | 问题 | 处理 | 证据 |
+| --- | --- | --- | --- |
+| 1 | L3 校验用 `readSync` 同步整段哈希：1GB 素材点「校验」会冻住 Electron 主进程数秒，期间所有 IPC 排队 | `MaterialResolver` 三个方法改为 `MaybePromise`；`l3Checks` / `l4Checks` / `validateCepDocument` / `validateEditPlan` 全链路 async；`materials.ts` 改 `createReadStream` + `for await`（每 64KB 让出事件循环）与 `fs.promises.stat` | `tests/edit-plan-*` 全部改为 await 后仍 685 例 PASS |
+| 2 | 渲染层手写 `interface EditPlanRow/DeliveryJobRow/AggregateRow` 并 `as` 断言，服务端改字段两边都不报错 | 新增 `src/shared/schemas/delivery-ipc.ts`（`DeliveryEnvelope` / `EditPlanViewDto` / `DeliveryJobViewDto` / `DeliveryAggregateDto` / `CreateEditPlanFromVariantResultDto`），面板直接 import，`global.d.ts` 改用真实 DTO；preload 只声明信封形状（`tsconfig.preload.json` 的 `rootDir` 不允许跨目录 import，故不引入 shared） | `tests/delivery-ipc-types.test.ts` 用恒等函数参数赋值锁住「服务类型 → DTO」可赋值 |
+| 3 | **真 bug**：面板把 `aggregate.mp4` / `aggregate.jianying` 当任务行用，但它们其实是**状态字符串**，真正的行在 `aggregate.jobs` 里 → 双卡永远拿到 `undefined`，`onRetry/onCancel` 的 `job.id` 读不到，成功态「打开成片」入口点不动 | 面板改为从 `aggregate.jobs` 按 `target` 取行；轮询节奏改用两个状态字符串判断是否 active | 类型锁测试第一次就把它顶出来了（`DeliveryAggregateView` 不可赋给旧 DTO） |
+
+**为什么类型锁用「恒等函数参数」而不是条件类型**：条件类型失败只报 `Type 'false' does not satisfy the constraint 'true'`，看不出差在哪；参数赋值会直接指出是哪个字段不兼容——第 3 条 bug 就是这么定位的。

@@ -1,4 +1,5 @@
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { getDatabase } from "../database/connection";
@@ -12,30 +13,19 @@ import type { MaterialProbe, MaterialResolver } from "./validate";
  * 交付校验只需要确认"文件还在、内容没变、登记的时长/分辨率仍可信"。
  */
 
-function streamSha256(absolutePath: string): string | null {
-  const chunk = Buffer.allocUnsafe(1024 * 1024);
-  let fd: number | null = null;
+/**
+ * 流式哈希：readSync 版本在 1GB 素材上会把主进程锁住数秒（IPC 期间窗口无响应）。
+ * 改 createReadStream + for await 之后，事件循环每 64KB 让出一次，UI 保持可交互。
+ */
+async function streamSha256(absolutePath: string): Promise<string | null> {
   try {
-    fd = openSync(absolutePath, "r");
     const hash = createHash("sha256");
-    let position = 0;
-    for (;;) {
-      const bytes = readSync(fd, chunk, 0, chunk.length, position);
-      if (bytes <= 0) break;
-      hash.update(chunk.subarray(0, bytes));
-      position += bytes;
+    for await (const chunk of createReadStream(absolutePath)) {
+      hash.update(chunk as Buffer);
     }
     return hash.digest("hex");
   } catch {
     return null;
-  } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-        /* 关闭失败不改变结论，哈希已经算完或已失败 */
-      }
-    }
   }
 }
 
@@ -53,17 +43,18 @@ export function createAssetMaterialResolver(projectId: string): MaterialResolver
   if (!project) throw new DeliveryError("project_missing", `项目不存在：${projectId}`);
 
   return {
-    resolve(relPath: string): MaterialProbe | null {
+    async resolve(relPath: string): Promise<MaterialProbe | null> {
       const absolutePath = path.isAbsolute(relPath) ? relPath : path.join(project.root_path, relPath);
-      if (!existsSync(absolutePath)) return null;
       try {
-        return { relPath, absolutePath, sizeBytes: statSync(absolutePath).size };
+        const info = await stat(absolutePath);
+        if (!info.isFile()) return null;
+        return { relPath, absolutePath, sizeBytes: info.size };
       } catch {
         return null;
       }
     },
-    sha256(absolutePath: string): string | null {
-      return existsSync(absolutePath) ? streamSha256(absolutePath) : null;
+    async sha256(absolutePath: string): Promise<string | null> {
+      return streamSha256(absolutePath);
     },
     probe(absolutePath: string) {
       // 数据库里可能存正斜杠或反斜杠，两种写法都要命中。

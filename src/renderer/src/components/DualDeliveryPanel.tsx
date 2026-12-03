@@ -16,41 +16,15 @@ import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-
  * 页面隐藏时停轮询——避免空转刷新拖慢渲染进程。
  */
 
+import type {
+  DeliveryAggregateDto,
+  DeliveryAggregateDto as AggregateRow,
+  DeliveryJobViewDto as DeliveryJobRow,
+  EditPlanViewDto as EditPlanRow,
+} from "../../../shared/schemas/delivery-ipc";
+
 type IpcFailure = { ok: false; error: string; code?: string; message?: string; retryable?: boolean };
 type IpcResult<T> = { ok: true; data: T } | IpcFailure;
-
-interface EditPlanRow {
-  id: string;
-  variantId: string | null;
-  batchId: string | null;
-  planVersion: number;
-  status: string;
-  expectedDurationMs: number;
-  specSha256: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface DeliveryJobRow {
-  id: string;
-  target: "mp4" | "jianying";
-  status: string;
-  mode: string;
-  attempt: number;
-  maxAttempts: number;
-  error: { code: string; message: string; retryable: boolean } | null;
-  progress: { stage: string; percent: number | null; at: string } | null;
-  checks: Array<{ id: string; level: string; status: string; message: string }>;
-  facts: Record<string, unknown> | null;
-  startedAt: string | null;
-  finishedAt: string | null;
-}
-
-interface AggregateRow {
-  overall: string;
-  mp4: DeliveryJobRow | null;
-  jianying: DeliveryJobRow | null;
-}
 
 const PLAN_STATUS: Record<string, { label: string; tone: "neutral" | "primary" | "mint" | "warning" | "danger" }> = {
   draft: { label: "草稿", tone: "neutral" },
@@ -208,8 +182,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       await loadDelivery(selectedPlanId);
       if (cancelled) return;
       const current = aggregateRef.current;
-      const jobs = current ? [current.mp4, current.jianying] : [];
-      const active = jobs.some((job) => job && ACTIVE.has(job.status));
+      // 状态字符串决定轮询节奏：任一轨道在跑就 2.5s，否则 10s（不做无效高频轮询）。
+      const active = current ? ["mp4", "jianying"].some((target) => ACTIVE.has(String(current[target as "mp4" | "jianying"]))) : false;
       timer = window.setTimeout(() => {
         if (document.visibilityState === "visible") void tick();
         else timer = window.setTimeout(() => void tick(), 1_000);
@@ -268,7 +242,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   }
 
   const plan = plans.find((item) => item.id === selectedPlanId) ?? null;
-  const jobs = aggregate ? [aggregate.mp4, aggregate.jianying].filter(Boolean) as DeliveryJobRow[] : [];
+  // aggregate.mp4 / .jianying 是状态字符串，任务行在 aggregate.jobs 里（按 target 取）。
+  const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
   const anyActive = jobs.some((job) => ACTIVE.has(job.status));
 
   return (
@@ -400,7 +375,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {(["mp4", "jianying"] as const).map((target) => {
-              const job = target === "mp4" ? aggregate?.mp4 : aggregate?.jianying;
+              const job = aggregate ? aggregate.jobs.find((item) => item.target === target) ?? null : null;
               return (
                 <JobCard
                   key={target}

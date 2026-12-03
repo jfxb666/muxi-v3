@@ -1,0 +1,102 @@
+/**
+ * CEP / 双交付的**跨进程线协议类型**（SPEC-10 §15）。
+ *
+ * 为什么单独一份：主进程里 `EditPlanView` / `DeliveryJobView` 是服务实现类型，渲染层看不到它；
+ * 而 preload 之前把返回值写成 `Promise<unknown>`，于是面板只能手写 `as` 断言，改一个字段
+ * 两边都不报错——这正是"能跑但脆"的典型。这里把**线上形状**集中定义，主进程侧用
+ * `tests/delivery-ipc-types.test.ts` 的类型断言锁住"服务类型可赋给 DTO"，任何一侧漂移都会编译失败。
+ *
+ * 只放 JSON 可序列化的结构：IPC 走 structured clone，函数、Date、Map 都过不来。
+ */
+
+export type DeliveryTargetDto = "mp4" | "jianying";
+export type DeliveryStatusDto = "queued" | "running" | "verifying" | "succeeded" | "failed" | "cancelled";
+export type DeliveryModeDto = "ensure" | "recreate";
+export type PlanStatusDto = "draft" | "validated" | "rejected" | "locked" | "superseded";
+
+/** 交付类 IPC 统一信封：与既有 `{ok,data}` / `{ok:false,error}` 兼容，额外带机器可读的 code。 */
+export type DeliveryEnvelope<T> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      error: string;
+      code: string;
+      message: string;
+      retryable: boolean;
+      details?: Record<string, unknown>;
+    };
+
+export interface PlanCheckDto {
+  id: string;
+  level: string;
+  status: string;
+  message: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface DeliveryCheckDto {
+  id: string;
+  level: string;
+  status: string;
+  message: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface EditPlanViewDto {
+  id: string;
+  projectId: string;
+  batchId: string | null;
+  variantId: string | null;
+  schemaVersion: number;
+  planVersion: number;
+  specSha256: string;
+  expectedDurationMs: number;
+  status: PlanStatusDto;
+  /** CEP 信封与正文原样透传，渲染层只读展示，不参与计算。 */
+  envelope: Record<string, unknown>;
+  spec: Record<string, unknown>;
+  checks: PlanCheckDto[];
+  createdAt: string;
+  updatedAt: string;
+  lockedAt: string | null;
+  supersedesPlanId: string | null;
+}
+
+export interface DeliveryJobViewDto {
+  id: string;
+  projectId: string;
+  editPlanId: string;
+  target: DeliveryTargetDto;
+  status: DeliveryStatusDto;
+  mode: DeliveryModeDto;
+  attempt: number;
+  maxAttempts: number;
+  deliveryKey: string;
+  specSha256: string;
+  profileVersion: number;
+  renderJobId: string | null;
+  draftExportId: string | null;
+  checks: DeliveryCheckDto[];
+  facts: Record<string, unknown> | null;
+  error: { code: string; message: string; retryable: boolean } | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  progress: { stage: string; percent: number | null; at: string } | null;
+}
+
+export interface DeliveryAggregateDto {
+  editPlanId: string;
+  overall: string;
+  /** 两条轨道各自的状态（aggregateDelivery 的真实返回）。 */
+  mp4: DeliveryStatusDto | null;
+  jianying: DeliveryStatusDto | null;
+  /** 真实任务行（含 checks/facts/error/进度），UI 用它画卡片。 */
+  jobs: DeliveryJobViewDto[];
+}
+
+export interface CreateEditPlanFromVariantResultDto {
+  plan: EditPlanViewDto;
+  warnings: string[];
+}

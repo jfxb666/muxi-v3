@@ -94,9 +94,9 @@ describe("L3 source_range_bound：段不能越过素材时长", () => {
     };
   }
 
-  it("段 srcOut 超过素材真实时长 → L3 fail，整体降为 draft", () => {
+  it("段 srcOut 超过素材真实时长 → L3 fail，整体降为 draft", async () => {
     const spec = buildCepSpec();
-    const result = validateCepDocument(
+    const result = await validateCepDocument(
       { schemaVersion: 1, envelope: buildEnvelope(), spec },
       // 素材真实只有 60s，但前两段已用到 70000ms。
       resolver(60000)
@@ -106,9 +106,9 @@ describe("L3 source_range_bound：段不能越过素材时长", () => {
     expect(result.status).toBe("draft");
   });
 
-  it("段都在素材时长内 → pass", () => {
+  it("段都在素材时长内 → pass", async () => {
     const spec = buildCepSpec();
-    const result = validateCepDocument({ schemaVersion: 1, envelope: buildEnvelope(), spec }, resolver(300000));
+    const result = await validateCepDocument({ schemaVersion: 1, envelope: buildEnvelope(), spec }, resolver(300000));
     expect(result.checks.find((check) => check.id === "source_range_bound")?.status).toBe("pass");
   });
 });

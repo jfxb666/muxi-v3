@@ -129,39 +129,39 @@ describe("L1 契约", () => {
 });
 
 describe("L2 语义校验", () => {
-  it("自洽 fixture → validated", () => {
-    const result = validateCepDocument(parseCepDocument(buildDoc()), GOOD_MATERIALS);
+  it("自洽 fixture → validated", async () => {
+    const result = await validateCepDocument(parseCepDocument(buildDoc()), GOOD_MATERIALS);
     expect(result.status).toBe("validated");
     const ids = result.checks.map((check) => check.id);
     expect(ids).toContain("seg_index_contiguous");
     expect(ids).toContain("expected_duration_match");
   });
 
-  it("段索引断档 → rejected（I1）", () => {
+  it("段索引断档 → rejected（I1）", async () => {
     const spec = buildCepSpec();
     (spec.segments[1] as { index: number }).index = 5;
-    expect(validateCepDocument(parseCepDocument(buildDoc(spec)), GOOD_MATERIALS).status).toBe("rejected");
+    expect((await validateCepDocument(parseCepDocument(buildDoc(spec)), GOOD_MATERIALS)).status).toBe("rejected");
   });
 
-  it("expectedDurationMs 与派生值不符 → rejected（I2）", () => {
+  it("expectedDurationMs 与派生值不符 → rejected（I2）", async () => {
     const doc = buildDoc();
     doc.envelope.expectedDurationMs = 181000;
-    expect(validateCepDocument(parseCepDocument(doc), GOOD_MATERIALS).status).toBe("rejected");
+    expect((await validateCepDocument(parseCepDocument(doc), GOOD_MATERIALS)).status).toBe("rejected");
   });
 
-  it("continuous 段与上一段不相接 → rejected（I4）", () => {
+  it("continuous 段与上一段不相接 → rejected（I4）", async () => {
     const spec = buildCepSpec();
     (spec.segments[1] as Record<string, unknown>).continuity = "continuous";
-    expect(validateCepDocument(parseCepDocument(buildDoc(spec)), GOOD_MATERIALS).status).toBe("rejected");
+    expect((await validateCepDocument(parseCepDocument(buildDoc(spec)), GOOD_MATERIALS)).status).toBe("rejected");
   });
 
-  it("speed != 1 → rejected", () => {
+  it("speed != 1 → rejected", async () => {
     const spec = buildCepSpec();
     (spec.segments[0] as Record<string, unknown>).speed = 2;
-    expect(validateCepDocument(parseCepDocument(buildDoc(spec)), GOOD_MATERIALS).status).toBe("rejected");
+    expect((await validateCepDocument(parseCepDocument(buildDoc(spec)), GOOD_MATERIALS)).status).toBe("rejected");
   });
 
-  it("片尾与非 outro 轨冲突 → rejected（H1）", () => {
+  it("片尾与非 outro 轨冲突 → rejected（H1）", async () => {
     const spec = buildCepSpec({
       outro: {
         kind: "asset",
@@ -174,16 +174,16 @@ describe("L2 语义校验", () => {
       },
     } as never);
     (spec.segments[0] as Record<string, unknown>).role = "outro";
-    expect(validateCepDocument(parseCepDocument(buildDoc(spec)), GOOD_MATERIALS).status).toBe("rejected");
+    expect((await validateCepDocument(parseCepDocument(buildDoc(spec)), GOOD_MATERIALS)).status).toBe("rejected");
   });
 
-  it("L3 素材缺失只降到 draft，不 rejected", () => {
+  it("L3 素材缺失只降到 draft，不 rejected", async () => {
     const resolver = {
       resolve: () => null,
       sha256: () => null,
       probe: () => null,
     };
-    const result = validateCepDocument(parseCepDocument(buildDoc()), resolver);
+    const result = await validateCepDocument(parseCepDocument(buildDoc()), resolver);
     expect(result.status).toBe("draft");
     expect(result.checks.some((check) => check.id === "source_material" && check.status === "fail")).toBe(true);
   });

@@ -57,11 +57,15 @@ export interface MaterialProbe {
  * L3 需要真实文件系统能力。生产实现直接走 node:fs + ffprobe；
  * 测试注入内存实现，从而既覆盖校验逻辑又不依赖磁盘上的真实视频。
  */
+type MaybePromise<T> = T | Promise<T>;
+
 export interface MaterialResolver {
-  resolve(relPath: string): MaterialProbe | null;
+  resolve(relPath: string): MaybePromise<MaterialProbe | null>;
   /** 返回文件内容 sha256；读不到返回 null（由调用方判 fail，不吞异常）。 */
-  sha256(absolutePath: string): string | null;
-  probe(absolutePath: string): { durationMs: number; width: number | null; height: number | null } | null;
+  sha256(absolutePath: string): MaybePromise<string | null>;
+  probe(
+    absolutePath: string
+  ): MaybePromise<{ durationMs: number; width: number | null; height: number | null } | null>;
 }
 
 /** L1：结构校验。失败抛 DeliveryError，调用方不得落库。 */
@@ -275,17 +279,22 @@ function l2Checks(doc: CepDocument, specBytes: number): { checks: PlanCheck[]; t
   return { checks, timeline };
 }
 
-function l3Checks(spec: CepSpec, resolver: MaterialResolver): PlanCheck[] {
+/**
+ * L3 走 async：真实素材的 sha256 是流式读取（几百 MB 的视频），同步读会把 Electron
+ * 主进程冻住，用户看到的是"点校验，窗口卡 3 秒"。resolve 之前 L2 已经把结构问题挡掉，
+ * 这里只剩文件系统 I/O，异步化不改变判定顺序。
+ */
+async function l3Checks(spec: CepSpec, resolver: MaterialResolver): Promise<PlanCheck[]> {
   const checks: PlanCheck[] = [];
   for (const source of spec.sources) {
-    const probe = resolver.resolve(source.relPath);
+    const probe = await resolver.resolve(source.relPath);
     if (!probe) {
       checks.push(
         check("source_material", "L3", "fail", `素材不存在：${source.relPath}`, { assetId: source.assetId })
       );
       continue;
     }
-    const actualSha = resolver.sha256(probe.absolutePath);
+    const actualSha = await resolver.sha256(probe.absolutePath);
     checks.push(
       actualSha === source.assetSha256
         ? check("source_hash", "L3", "pass", `素材哈希一致：${source.assetId}`)
@@ -294,7 +303,7 @@ function l3Checks(spec: CepSpec, resolver: MaterialResolver): PlanCheck[] {
             actual: actualSha,
           })
     );
-    const media = resolver.probe(probe.absolutePath);
+    const media = await resolver.probe(probe.absolutePath);
     if (!media) {
       checks.push(check("source_duration", "L3", "warn", `无法探测时长：${source.relPath}`, { assetId: source.assetId }));
       continue;
@@ -333,11 +342,11 @@ function l3Checks(spec: CepSpec, resolver: MaterialResolver): PlanCheck[] {
   return checks;
 }
 
-function l4Checks(doc: CepDocument, resolver: MaterialResolver): PlanCheck[] {
+async function l4Checks(doc: CepDocument, resolver: MaterialResolver): Promise<PlanCheck[]> {
   const { spec } = doc;
   let estimatedCopyBytes = 0;
   for (const source of spec.sources) {
-    const probe = resolver.resolve(source.relPath);
+    const probe = await resolver.resolve(source.relPath);
     estimatedCopyBytes += probe?.sizeBytes ?? 0;
   }
   const durationSec = deriveExpectedDurationMs({ segments: spec.segments, outro: spec.outro }) / 1000;
@@ -361,14 +370,17 @@ function l4Checks(doc: CepDocument, resolver: MaterialResolver): PlanCheck[] {
   ];
 }
 
-export function validateCepDocument(doc: CepDocument, resolver: MaterialResolver): PlanValidationResult {
+export async function validateCepDocument(
+  doc: CepDocument,
+  resolver: MaterialResolver
+): Promise<PlanValidationResult> {
   if (doc.schemaVersion !== CEP_SCHEMA_VERSION) {
     throw new DeliveryError("unsupported_schema", `不支持的 schemaVersion: ${String(doc.schemaVersion)}`);
   }
   const specBytes = Buffer.byteLength(canonicalJson(doc.spec), "utf8");
   const l2 = l2Checks(doc, specBytes);
-  const l3 = l3Checks(doc.spec, resolver);
-  const l4 = l4Checks(doc, resolver);
+  const l3 = await l3Checks(doc.spec, resolver);
+  const l4 = await l4Checks(doc, resolver);
   const checks = [...l2.checks, ...l3, ...l4];
 
   const l2Failed = l2.checks.some((item) => item.status === "fail");

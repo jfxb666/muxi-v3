@@ -156,11 +156,12 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
-  handle("muxi:editPlans:validate", (_event, raw: unknown) => {
+  handle("muxi:editPlans:validate", async (_event, raw: unknown) => {
     try {
       const { editPlanId } = parseInput(editPlanIdSchema, raw);
       const plan = getEditPlan(editPlanId);
-      return ok(validateEditPlan({ editPlanId, resolver: createAssetMaterialResolver(plan.projectId) }));
+      const result = await validateEditPlan({ editPlanId, resolver: createAssetMaterialResolver(plan.projectId) });
+      return ok(result);
     } catch (err) {
       return fail(err);
     }

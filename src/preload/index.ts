@@ -8,6 +8,20 @@ export interface WorkflowRenderContextInput {
   idempotencyKey?: string;
 }
 
+/**
+ * 交付类 IPC 的信封比通用 `{ok,data}` 多带 `code` / `retryable`。
+ *
+ * 这里只声明形状、不 import `src/shared`：`tsconfig.preload.json` 的 rootDir 是 `src/preload`，
+ * 跨目录 import 会让 `tsc -p tsconfig.preload.json` 直接 TS6059 失败。渲染层看到的类型来自
+ * `src/renderer/src/types/global.d.ts`（那里用 shared DTO 完整声明），preload 侧保持结构即可。
+ */
+type DeliveryEnvelope<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string; code?: string; message?: string; retryable?: boolean; details?: Record<string, unknown> };
+
+function invokeDelivery(channel: string, payload?: unknown): Promise<DeliveryEnvelope<unknown>> {
+  return ipcRenderer.invoke(channel, payload) as Promise<DeliveryEnvelope<unknown>>;
+}
 function invoke<T>(channel: string, payload?: unknown): Promise<IpcResult<T>> {
   return ipcRenderer.invoke(channel, payload);
 }
@@ -257,25 +271,30 @@ const api = {
   shell: {
     showItemInFolder: (path: string) => invoke("muxi:shell:showItemInFolder", path),
   },
+  // 交付类 IPC 的信封比其他分组更宽（带机器可读的 code），所以用专门的 invokeDelivery。
   editPlans: {
     create: (input: { projectId: string; batchId?: string | null; variantId?: string | null; spec: unknown; createdBy: string }) =>
-      invoke("muxi:editPlans:create", input),
-    validate: (input: { editPlanId: string }) => invoke("muxi:editPlans:validate", input),
-    get: (input: { editPlanId: string }) => invoke("muxi:editPlans:get", input),
-    list: (input: { projectId: string; variantId?: string | null; limit?: number }) => invoke("muxi:editPlans:list", input),
-    lock: (input: { editPlanId: string }) => invoke("muxi:editPlans:lock", input),
-    supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) => invoke("muxi:editPlans:supersede", input),
+      invokeDelivery("muxi:editPlans:create", input),
+    validate: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:validate", input),
+    get: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:get", input),
+    list: (input: { projectId: string; variantId?: string | null; limit?: number }) =>
+      invokeDelivery("muxi:editPlans:list", input),
+    lock: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:lock", input),
+    supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) =>
+      invokeDelivery("muxi:editPlans:supersede", input),
     createFromVariant: (input: { variantId: string; createdBy: string }) =>
-      invoke("muxi:editPlans:createFromVariant", input),
+      invokeDelivery("muxi:editPlans:createFromVariant", input),
   },
   delivery: {
     start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) =>
-      invoke("muxi:delivery:start", input),
-    get: (input: { jobId: string }) => invoke("muxi:delivery:get", input),
-    list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) => invoke("muxi:delivery:list", input),
-    aggregate: (input: { editPlanId: string }) => invoke("muxi:delivery:aggregate", input),
-    cancel: (input: { jobId: string }) => invoke("muxi:delivery:cancel", input),
-    retry: (input: { jobId: string }) => invoke("muxi:delivery:retry", input),
+      invokeDelivery("muxi:delivery:start", input),
+    get: (input: { jobId: string }) => invokeDelivery("muxi:delivery:get", input),
+    list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) =>
+      invokeDelivery("muxi:delivery:list", input),
+    aggregate: (input: { editPlanId: string }) =>
+      invokeDelivery("muxi:delivery:aggregate", input),
+    cancel: (input: { jobId: string }) => invokeDelivery("muxi:delivery:cancel", input),
+    retry: (input: { jobId: string }) => invokeDelivery("muxi:delivery:retry", input),
   },
   appVersion: "0.2.3",
 };
