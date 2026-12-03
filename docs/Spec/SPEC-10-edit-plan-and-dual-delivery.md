@@ -1448,6 +1448,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十六轮：坏素材的失败指到具体段（§25.25）——`SegmentRenderError` + `failed` 事件带 details |
 | 2026-12-04 | 第二十七轮：错误码单一定义源 + 文案表穷尽（§25.26）——`DELIVERY_ERROR_CODES` 派生类型、`Record<DeliveryErrorCode, …>` 让 tsc 代替人肉对表 |
 | 2026-12-04 | 第二十八轮：交付卡片显示证据 chip（§25.27）——「没有证据」必须显式写成「未核」，不能静默 |
+| 2026-12-04 | 第二十九轮：交付场景集（`tests/delivery-scenarios.test.ts` + `docs/acceptance/2026-12-04-spec-10/SCENARIOS.md`，§25.28）——坏素材/目录不可写/草稿撞名/中途取消/崩溃恢复各一条，验的是用户看到的结论 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1900,3 +1901,21 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 - 只有终态（`succeeded`/`failed`/`cancelled`）才渲染证据行。排队中的任务没有 checks，此时显示「画面来源未核」是在制造焦虑，不是在提供信息。
 
 **验收**：`tests/delivery-evidence.test.ts` 8 例（三态、缺失显式、段序 pass 不出 chip、parity 条件出现）；全量 120 文件 / 770 用例 PASS（2026-12-04 实测）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.28 场景集：把「会出什么事」变成可执行清单（2026-12-04，第二十九轮）
+
+**为什么还需要这一层。** 前面每轮都补了单测，但单测证明的是「函数在给定输入下正确」，不是「用户在出事时看到什么」。这两件事在事故里差别很大：例如端口把打包器的环境拒绝报成 `capcut_spawn_failed`，单元测试全绿，用户却被引向「重装 capcut-cli」。
+
+**五个场景与各自要证明的结论：**
+
+| 场景 | 构造方式 | 必须成立的结论 |
+| --- | --- | --- |
+| `corrupt-asset` | 端口抛 `ffmpeg_exit` + `segmentIndex` | 落 `failed`、可重试、消息点名「第 2 段」、话术的 `retryable` 与后端一致 |
+| `unwritable-output` | 项目根指向一个普通文件 | 预检 `mp4_output_writable` 为 fail；`startDelivery` 带快照启动被拒且**一条 `delivery_jobs` 都不产生** |
+| `draft-name-collision` | 两个计划共用同一草稿目录 | 第二次隔离改名（含 `dup-`/`a<N>-`）、两条 `draft_exports` 都在、有 `quarantined_draft` 事件 |
+| `cancel-mid-render` | 端口等 abort 信号，状态 running 后取消 | 落 `cancelled`、端口真的被中断、不留 `draft_exports` |
+| `crash-recovery` | 直接把行改成 `running` 模拟被杀 | `recoverInterruptedDeliveries` 退回 `queued`；再跑一次 `succeeded`；`attempt` 计为 2（重启不白送机会） |
+
+**一条关于测试写法的教训。** 第一版场景里我先手工把任务置为 `running`，再调 `runDeliveryTickOnce`——于是调度器去认领了同计划另一个目标的任务，断言全落在错误的行上。改成「只交付一个目标 + 由调度器自己认领」后，场景才真的在演那件事。这也反向说明了：**测试里出现手工改状态的步骤时，先怀疑被测流程是否被绕过。**
+
+**验收**：`npx vitest run tests/delivery-scenarios.test.ts` 6 例 PASS；全量 121 文件 / 776 用例 PASS（2026-12-04 实测）；`tsc -b --noEmit` 0 error。清单同步写在 `docs/acceptance/2026-12-04-spec-10/SCENARIOS.md`（一处可执行，一处可阅读）。
