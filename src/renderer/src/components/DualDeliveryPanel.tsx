@@ -21,12 +21,26 @@ import type {
   DeliveryAggregateDto,
   DeliveryAggregateDto as AggregateRow,
   DeliveryJobViewDto as DeliveryJobRow,
+  EditPlanDiffDto,
   EditPlanListDto as EditPlanPage,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
 type IpcFailure = { ok: false; error: string; code?: string; message?: string; retryable?: boolean };
 type IpcResult<T> = { ok: true; data: T } | IpcFailure;
+
+/** 把差异折算成一行中文：只看用户关心的加减、改动、重排与时长。 */
+function describeDiff(diff: EditPlanDiffDto): string {
+  const parts: string[] = [];
+  if (diff.segments.added.length > 0) parts.push(`+${diff.segments.added.length} 段`);
+  if (diff.segments.removed.length > 0) parts.push(`−${diff.segments.removed.length} 段`);
+  if (diff.segments.changed.length > 0) parts.push(`改 ${diff.segments.changed.length} 段`);
+  if (diff.segments.reordered) parts.push("顺序变了");
+  if (parts.length === 0) parts.push(diff.identicalContent ? "与上一版完全一致" : `内容未变段表`);
+  const seconds = (diff.duration.deltaMs / 1000).toFixed(1);
+  const delta = diff.duration.deltaMs === 0 ? "时长不变" : `时长 ${diff.duration.deltaMs > 0 ? "+" : "−"}${Math.abs(Number(seconds))}s`;
+  return `v${diff.left.planVersion} → v${diff.right.planVersion}：${parts.join(" / ")}；${delta}`;
+}
 
 const PLAN_STATUS: Record<string, { label: string; tone: "neutral" | "primary" | "mint" | "warning" | "danger" }> = {
   draft: { label: "草稿", tone: "neutral" },
@@ -315,6 +329,30 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   }
 
   const plan = plans.find((item) => item.id === selectedPlanId) ?? null;
+  const [diff, setDiff] = useState<EditPlanDiffDto | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  useEffect(() => {
+    // 切换计划后旧的差异不再对应当前版本，清掉避免误读。
+    setDiff(null);
+  }, [selectedPlanId]);
+  const showDiff = useCallback(async () => {
+    if (!plan?.supersedesPlanId) return;
+    setDiffLoading(true);
+    try {
+      const result = (await window.muxi.editPlans.diff({
+        leftPlanId: plan.supersedesPlanId,
+        rightPlanId: plan.id,
+      })) as IpcResult<EditPlanDiffDto>;
+      if (!result.ok) {
+        setError(result.message || result.error || "对比失败");
+        return;
+      }
+      setDiff(result.data);
+    } finally {
+      setDiffLoading(false);
+    }
+  }, [plan]);
+
   // aggregate.mp4 / .jianying 是状态字符串，任务行在 aggregate.jobs 里（按 target 取）。
   const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
   const anyActive = jobs.some((job) => ACTIVE.has(job.status));
@@ -350,12 +388,32 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             >
               {busy === "start" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />} 开始交付
             </button>
+            {plan?.supersedesPlanId && (
+              <button
+                className="mui-btn !px-2.5 !py-1 !text-[10px]"
+                disabled={diffLoading}
+                title="与上一版做段级对比：加减了几段、改了哪几段、顺序与时长变化"
+                onClick={() => void showDiff()}
+              >
+                {diffLoading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} 对比上一版
+              </button>
+            )}
             <button className="mui-btn !px-2.5 !py-1 !text-[10px]" onClick={() => void loadPlans()} title="刷新列表">
               <RefreshCcw size={12} /> 刷新
             </button>
           </>
         )}
       />
+
+      {diff && (
+        <InlineNote tone="neutral">
+          <div className="flex items-center gap-2">
+            <span>{describeDiff(diff)}</span>
+            {diff.styleChanged && <Chip tone="warning">画布/样式不同</Chip>}
+            {diff.deliveryChanged && <Chip tone="warning">交付参数不同</Chip>}
+          </div>
+        </InlineNote>
+      )}
 
       {error && (
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-error)" }}>{error}</div>

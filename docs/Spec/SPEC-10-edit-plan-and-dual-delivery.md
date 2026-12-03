@@ -1088,7 +1088,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ## 15. IPC / preload / 渲染层影响面
 
-### 15.1 新增 channel（13 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+### 15.1 新增 channel（14 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
 
 统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
 | channel | 入参（zod） | 返回 | 说明 |
@@ -1098,6 +1098,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:get` | `{ projectId, planId }` | `EditPlanView` | |
 | `muxi:editPlans:list` | `{ projectId, variantId?, batchId?, status?, limit }` | `EditPlanView[]` | `limit ≤ 200` |
 | `muxi:editPlans:lock` | `{ editPlanId }` | `EditPlanView` | `validated→locked`；锁定只锁内容，可被新版本取代（§8.2 #3 / §25.11） |
+| `muxi:editPlans:diff` | `{ leftPlanId, rightPlanId }` | `EditPlanDiff` | 段级差异：按「素材 + 入点」对齐，删段不算重排；跨项目 → `spec_invalid`（§25.13） |
 | `muxi:editPlans:revise` | `{ editPlanId, segments[{ assetId, srcInMs, srcOutMs, role?, audioMode? }], createdBy }` | `EditPlanView`（新行） | 段级改版：只换段清单，其余字段沿用基线；continuity 由服务端按「同素材且首尾相接」推导；新版本照常走 L1/L2 与批次窗口（§25.12） |
 | `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行已 superseded → `invalid_state`；locked 可被取代但内容不变 |
 | `muxi:delivery:start` | `{ projectId, planId, targets: ('mp4'\|'jianying')[], mode: 'ensure'\|'recreate' }` | `{ jobs: DeliveryJobView[] }` | 幂等入口 |
@@ -1403,6 +1404,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九轮：失败路径的脏数据窗口（对应 §25.10）——剪映端口抛错后立即按 `onlyDeliveryJobId` 扫描并隔离遗留草稿（窗口从「下次启动」缩到「同一 tick」）；新增 `cleanStaleRenderParts()` 在 MP4 渲染前清掉上一轮的 `part_*.mp4`，避免 concat 拼进旧片段。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 103 文件 / 689 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十轮：让「改一版」走得通（对应 §25.11）——修正 §8.2：`locked` 只锁内容、可被新版本取代（旧行保留 `locked_at`/`spec_sha256`）；`createEditPlanFromVariant` 与 IPC 支持 `supersedesPlanId`，面板每行加「改一版」；`listEditPlans` 返回 `{plans,total}` + `offset`，面板显示「已加载/总数」与「显示更多」。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 103 文件 / 690 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十一轮：段级改版（对应 §25.12）——新增 `reviseEditPlan()` 与 `muxi:editPlans:revise`（13 个契约 channel）；只换段清单、continuity 由服务端推导；新增 `EditPlanSegmentEditor`（上移/下移/删除/角色/静音/保存为新版本）；SPEC §15.1 的 lock 语义与 channel 计数同步更新。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 104 文件 / 695 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第十二轮：版本差异（对应 §25.13）——新增 `src/main/edit-plan/diff.ts` 与 `compareEditPlans()`、IPC `muxi:editPlans:diff`（14 个契约 channel）；面板「对比上一版」。按「素材 + 入点」对齐，删段不误报重排；跨项目比较拒绝。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 105 文件 / 702 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1564,3 +1566,18 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **错误口径（改版也要有边界）**：① 空段清单 → `invalid_input`，不落库；② 基线已 `superseded` → `invalid_state`（不在废线头上长枝）；③ 区间非法 → `spec_invalid` 且基线**不被取代**（失败不在版本链上留痕）；④ 段落数、区间上下界仍由 L2 的 `seg_duration_bounds` / `segment_count_budget` 把关。
 
 **没做的**：素材替换（换一个 asset 进来）需要重新取 `sources` 与画布，属于「重新派生」而不是「改段」，留给下一轮；时间轴上拖拽（UI 层）同理。
+
+### 25.13 2026-12-04 第十二轮：版本差异要能看见（否则改版等于盲改）
+
+第十一轮让用户能改段，但改完只看到新版本，**没有任何地方回答「到底改了什么」**。这一轮补上差异视图。
+
+| # | 问题 | 处理 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 没有差异信息，v1→v2 只能靠肉眼比对两张表 | 新增 `src/main/edit-plan/diff.ts`：`diffSpecs(left,right)` 返回段级增删改、是否重排、时长增减、style/delivery 是否变化；`compareEditPlans({leftPlanId,rightPlanId})` 包一层读库 | `tests/edit-plan-diff.test.ts` 7 例 |
+| 2 | 用通用 LCS 对齐会把「删一段」和「换了顺序」混成一个结论 | 先按 **素材 + 入点** 对齐（`assetId|srcInMs`），再比出点/角色/音频；顺序只在「被保留的片段」之间判定，因此**删段不会被误报成重排** | 用例断言 `removed=[1]` 且 `reordered=false` |
+| 3 | 跨项目比较会产生没有业务含义的「差异」，还可能把别项目素材名带进当前视图 | `compareEditPlans` 要求 `left.projectId === right.projectId`，否则 `spec_invalid`「只能比较同一个项目内的版本」 | 用例覆盖 |
+| 4 | 面板没有入口 | 计划有 `supersedesPlanId` 时出现「对比上一版」按钮，结果渲染为一行中文（`v1 → v2：−1 段；时长 −30.0s`）+ 画布/交付参数变化 chip；切换计划即清空 | `npm run build` PASS |
+
+**语义边界**：差异只描述 `spec`（段、画布、交付参数），不描述 envelope（`planVersion`/`createdAt` 必然不同，列进去是噪音）。`identicalContent` 用整份 spec 的 JSON 相等判断，与 `specSha256` 同源——两者不一致即为实现 bug。
+
+**没做的**：字幕轨与音轨的差异（v1 里 `captions.mode` 恒为 `none`，字段存在但无内容，等字幕轨道落地再补）；差异的持久化缓存（现在每次点按钮重算，13 段规模下耗时 <1ms，没必要缓存）。

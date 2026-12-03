@@ -104,3 +104,34 @@ export interface EditPlanListDto {
   plans: EditPlanViewDto[];
   total: number;
 }
+
+export interface DiffSegmentRefDto {
+  index: number;
+  assetId: string;
+  srcInMs: number;
+  srcOutMs: number;
+  role: string;
+  audioMode: string;
+}
+
+export interface ChangedSegmentDto {
+  leftIndex: number;
+  rightIndex: number;
+  fields: string[];
+}
+
+export interface EditPlanDiffDto {
+  left: { planId: string; planVersion: number; expectedDurationMs: number; specSha256: string };
+  right: { planId: string; planVersion: number; expectedDurationMs: number; specSha256: string };
+  identicalContent: boolean;
+  duration: { leftMs: number; rightMs: number; deltaMs: number };
+  segments: {
+    added: DiffSegmentRefDto[];
+    removed: DiffSegmentRefDto[];
+    changed: ChangedSegmentDto[];
+    reordered: boolean;
+    unchanged: number;
+  };
+  styleChanged: boolean;
+  deliveryChanged: boolean;
+}

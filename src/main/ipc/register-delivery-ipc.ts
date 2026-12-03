@@ -8,6 +8,7 @@ import {
   createEditPlan,
   getEditPlan,
   listEditPlans,
+  compareEditPlans,
   reviseEditPlan,
   lockEditPlan,
   supersedeEditPlan,
@@ -117,6 +118,8 @@ const reviseSchema = z.object({
   createdBy: z.string().min(1).max(120),
 });
 
+const diffSchema = z.object({ leftPlanId: editPlanId, rightPlanId: editPlanId });
+
 const deliveryStartSchema = z.object({
   editPlanId,
   targets: z.array(z.enum(["mp4", "jianying"])).max(2).optional(),
@@ -206,6 +209,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
           offset: input.offset,
         })
       );
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  handle("muxi:editPlans:diff", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(diffSchema, raw);
+      return ok(compareEditPlans({ leftPlanId: input.leftPlanId, rightPlanId: input.rightPlanId }));
     } catch (err) {
       return fail(err);
     }

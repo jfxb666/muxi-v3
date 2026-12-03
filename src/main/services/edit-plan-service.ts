@@ -6,6 +6,8 @@ import type { CepEnvelope, CepSpec } from "../edit-plan/schemas";
 import { deriveExpectedDurationMs } from "../edit-plan/time";
 import { parseCepSpec } from "../edit-plan/validate";
 import type { CepSegment } from "../edit-plan/schemas";
+import { diffSpecs, type EditPlanDiff } from "../edit-plan/diff";
+export type { EditPlanDiff } from "../edit-plan/diff";
 import { buildCepSpecFromVariant } from "../edit-plan/from-variant";
 import {
   validateSemanticsOnly,
@@ -417,6 +419,37 @@ export function reviseEditPlan(input: {
     supersedesPlanId: base.id,
     now: input.now,
   });
+}
+
+/**
+ * 两个版本的差异摘要（SPEC-10 §25.13）。只允许同一项目内比较：跨项目比出来的
+ * 「差异」没有业务含义，且容易把别项目的素材名带进当前视图。
+ */
+export function compareEditPlans(input: { leftPlanId: string; rightPlanId: string }): EditPlanDiff {
+  const left = getEditPlan(input.leftPlanId);
+  const right = getEditPlan(input.rightPlanId);
+  if (left.projectId !== right.projectId) {
+    throw new DeliveryError("spec_invalid", "只能比较同一个项目内的版本", {
+      leftPlanId: left.id,
+      rightPlanId: right.id,
+    });
+  }
+  const spec = diffSpecs(left.spec, right.spec);
+  return {
+    left: {
+      planId: left.id,
+      planVersion: left.planVersion,
+      expectedDurationMs: left.expectedDurationMs,
+      specSha256: left.specSha256,
+    },
+    right: {
+      planId: right.id,
+      planVersion: right.planVersion,
+      expectedDurationMs: right.expectedDurationMs,
+      specSha256: right.specSha256,
+    },
+    ...spec,
+  };
 }
 
 export function createEditPlanFromVariant(input: {
