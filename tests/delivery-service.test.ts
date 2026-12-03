@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../src/main/database/migrations";
 import { buildCepSpec, seedProject } from "./helpers/cep-fixture";
@@ -32,6 +35,9 @@ let db: DatabaseSync;
 let plan: EditPlanView;
 
 beforeEach(() => {
+  draftRoot = mkdtempSync(join(tmpdir(), "muxi-draft-"));
+  DRAFT_PATH = join(draftRoot, "muxi_batch_v1");
+  mkdirSync(DRAFT_PATH, { recursive: true });
   db = new DatabaseSync(":memory:");
   runMigrations(db);
   seedProject(db, "C:/tmp/p1");
@@ -42,9 +48,12 @@ beforeEach(() => {
 afterEach(() => {
   db.close();
   testState.db = null;
+  if (draftRoot) rmSync(draftRoot, { recursive: true, force: true });
+  draftRoot = "";
 });
 
-const DRAFT_PATH = "C:/tmp/drafts/muxi_batch_v1";
+let draftRoot = "";
+let DRAFT_PATH = "";
 
 function fakePorts(overrides: { mp4DurationMs?: number; draftPath?: string } = {}): DeliveryPorts {
   const sequence = plan.spec.segments.map((segment) => segment.assetId);

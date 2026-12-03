@@ -44,6 +44,8 @@ export interface Mp4Facts {
   rate: RationalFps;
   expectedSequence: readonly string[];
   actualSequence: readonly string[];
+  /** true 表示段序来自产物解复用；false/缺省表示只是把 CEP 段序回显了一遍（不能算证据）。 */
+  sequenceVerified?: boolean;
 }
 
 export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
@@ -89,14 +91,24 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
   const sameSequence =
     facts.expectedSequence.length === facts.actualSequence.length &&
     facts.expectedSequence.every((assetId, index) => assetId === facts.actualSequence[index]);
-  checks.push(
-    sameSequence
-      ? make("mp4_segment_sequence", "A", "pass", "MP4 段序与 CEP 一致")
-      : make("mp4_segment_sequence", "A", "fail", "MP4 段序与 CEP 不一致", {
-          expected: facts.expectedSequence,
-          actual: facts.actualSequence,
-        })
-  );
+  if (facts.sequenceVerified === false) {
+    // 端口只是把 CEP 段序原样回显时，"一致"是同义反复，不能当 PASS 证据。
+    checks.push(
+      make("mp4_segment_sequence", "A", "warn", "段序未经解复用验证：端口回显的是 CEP 段序，不是产物实测", {
+        expected: facts.expectedSequence,
+        verified: false,
+      })
+    );
+  } else {
+    checks.push(
+      sameSequence
+        ? make("mp4_segment_sequence", "A", "pass", "MP4 段序与 CEP 一致")
+        : make("mp4_segment_sequence", "A", "fail", "MP4 段序与 CEP 不一致", {
+            expected: facts.expectedSequence,
+            actual: facts.actualSequence,
+          })
+    );
+  }
 
   checks.push(
     make(
@@ -123,15 +135,20 @@ export interface JianyingFacts {
   capcutCliVersion: string;
   expectedCapcutCliVersion?: string;
   draftName: string;
-  expectedDraftName: string;
+  /** 草稿目录，仅用于报错信息。 */
+  draftPath?: string;
+  /** 期望草稿名：只在模板不含占位符时才有意义（adapter 自己命名时留空）。 */
+  expectedDraftName?: string;
 }
+
+const DRAFT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{5,79}$/;
 
 export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
   const checks: DeliveryCheck[] = [];
   checks.push(
     facts.draftPathExists
       ? make("draft_path_exists", "B", "pass", "草稿目录存在")
-      : make("draft_path_exists", "B", "fail", `草稿目录不存在：${facts.expectedDraftName}`)
+      : make("draft_path_exists", "B", "fail", `草稿目录不存在：${facts.draftPath ?? facts.draftName}`)
   );
   checks.push(
     facts.sidecarPresent
@@ -176,10 +193,22 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
       : make("draft_cli_version", "B", "fail", `capcut-cli 版本漂移：${facts.capcutCliVersion} ≠ ${facts.expectedCapcutCliVersion}`)
   );
 
+  // 草稿名：adapter 负责最终命名（MUXI-<项目>-<运行>-<指纹>），交付层只校验
+  // 它满足剪映的命名约束，不再和 draftNameTemplate 逐字比较——那个比较按构造必然失败。
+  const nameOk = DRAFT_NAME_PATTERN.test(facts.draftName);
+  const templateMatch =
+    facts.expectedDraftName === undefined || facts.expectedDraftName === facts.draftName;
   checks.push(
-    facts.draftName === facts.expectedDraftName
-      ? make("draft_name", "B", "pass", `草稿名 ${facts.draftName}`)
-      : make("draft_name", "B", "fail", `草稿名不符：${facts.draftName} ≠ ${facts.expectedDraftName}`)
+    nameOk
+      ? make(
+          "draft_name",
+          "B",
+          templateMatch ? "pass" : "warn",
+          templateMatch
+            ? `草稿名 ${facts.draftName}`
+            : `草稿名 ${facts.draftName} 与模板推导值不同（adapter 命名，属预期）`
+        )
+      : make("draft_name", "B", "fail", `草稿名不满足剪映命名约束：${facts.draftName}`)
   );
 
   return checks;

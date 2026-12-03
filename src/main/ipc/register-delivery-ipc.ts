@@ -2,7 +2,7 @@ import type { ipcMain } from "electron";
 import { z } from "zod";
 import { MAX_SPEC_BYTES } from "../edit-plan/schemas";
 import { createAssetMaterialResolver } from "../edit-plan/materials";
-import { toDeliveryError } from "../edit-plan/errors";
+import { DeliveryError, toDeliveryError } from "../edit-plan/errors";
 import {
   createEditPlan,
   getEditPlan,
@@ -90,7 +90,11 @@ const deliveryListSchema = z.object({
 function assertSpecSize(spec: unknown): void {
   const bytes = Buffer.byteLength(JSON.stringify(spec) ?? "", "utf8");
   if (bytes > MAX_SPEC_BYTES) {
-    throw new Error(`CEP spec 超过 ${MAX_SPEC_BYTES} 字节（实际 ${bytes}）`);
+    // 用 spec_invalid 而不是裸 Error：否则信封会把可控的输入问题报成 internal_error。
+    throw new DeliveryError("spec_invalid", `CEP spec 超过 ${MAX_SPEC_BYTES} 字节（实际 ${bytes}）`, {
+      limitBytes: MAX_SPEC_BYTES,
+      actualBytes: bytes,
+    });
   }
 }
 

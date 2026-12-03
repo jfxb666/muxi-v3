@@ -31,7 +31,7 @@ export interface PlanCheck {
   id: string;
   level: PlanCheckLevel;
   status: PlanCheckStatus;
-  severity: "blocking" | "warning";
+  severity: "blocking" | "warning" | "info";
   message: string;
   evidence?: Record<string, unknown>;
 }
@@ -106,7 +106,7 @@ function check(
     id,
     level,
     status,
-    severity: status === "fail" ? "blocking" : status === "warn" ? "warning" : "blocking",
+    severity: status === "fail" ? "blocking" : status === "warn" ? "warning" : "info",
     message,
     evidence,
   };
@@ -306,6 +306,18 @@ function l3Checks(spec: CepSpec, resolver: MaterialResolver): PlanCheck[] {
         : check("source_duration", "L3", "fail", `素材时长漂移 ${drift}ms：${source.assetId}`, {
             declared: source.durationMs,
             actual: media.durationMs,
+          })
+    );
+    // I3 上界：任何引用该素材的段都不得越过素材真实时长。
+    const referenced = spec.segments.filter((segment) => segment.assetId === source.assetId);
+    const overrun = referenced.find((segment) => segment.srcOutMs > media.durationMs + frameMs({ fpsNum: spec.style.canvas.fpsNum, fpsDen: spec.style.canvas.fpsDen }));
+    checks.push(
+      overrun === undefined
+        ? check("source_range_bound", "L3", "pass", `片段均落在素材时长内：${source.assetId}`)
+        : check("source_range_bound", "L3", "fail", `段 ${overrun.index} 越界：srcOut=${overrun.srcOutMs}ms > 素材 ${media.durationMs}ms`, {
+            segmentIndex: overrun.index,
+            srcOutMs: overrun.srcOutMs,
+            durationMs: media.durationMs,
           })
     );
     const canvasMatches = media.width === source.width && media.height === source.height;

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import { getDatabase } from "../database/connection";
 import { inImmediateTransaction } from "../database/transaction";
-import { deliveryKeyOf, profileDigestOf, resolveDraftNameTemplate } from "../edit-plan/canonical";
+import { deliveryKeyOf, profileDigestOf, resolveDraftNameTemplate, sha256Hex } from "../edit-plan/canonical";
 import { DeliveryError, isRetryableCode, toDeliveryError, type DeliveryErrorCode } from "../edit-plan/errors";
 import type { DeliveryTarget } from "../edit-plan/schemas";
 import type { RationalFps } from "../edit-plan/time";
@@ -73,9 +74,22 @@ export interface DeliveryJobView {
   finishedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** 最近一次进度事件（来自 delivery_events），UI 用它画进度条而不是猜。 */
+  progress: { stage: string; percent: number | null; at: string } | null;
 }
 
 const DELIVERY_STATUSES = new Set<DeliveryStatus>(["queued", "running", "verifying", "succeeded", "failed", "cancelled"]);
+
+/**
+ * 正在执行的交付（jobId → AbortController）。
+ * 取消不是"改个状态就完事"：必须真的把 ffmpeg / capcut-cli 子进程掐掉，
+ * 否则用户点了取消，CPU 还在烧，产物还会在取消之后落盘。
+ */
+const runningControllers = new Map<string, AbortController>();
+
+function abortControllerFor(jobId: string): AbortController | undefined {
+  return runningControllers.get(jobId);
+}
 
 function parseJson<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
@@ -114,7 +128,23 @@ function toView(row: DeliveryJobRow): DeliveryJobView {
     finishedAt: row.finished_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    progress: readProgress(row.id),
   };
+}
+
+/** 进度只留最近一条事件：任务表不新增列，也不需要 migration。 */
+function readProgress(jobId: string): DeliveryJobView["progress"] {
+  const row = getDatabase()
+    .prepare(
+      `SELECT payload_json, created_at FROM delivery_events
+        WHERE delivery_job_id = ? AND kind = 'progress'
+        ORDER BY created_at DESC, rowid DESC LIMIT 1`
+    )
+    .get(jobId) as { payload_json: string | null; created_at: string } | undefined;
+  if (!row) return null;
+  const payload = parseJson<{ stage?: string; percent?: number }>(row.payload_json, {});
+  const percent = typeof payload.percent === "number" && Number.isFinite(payload.percent) ? payload.percent : null;
+  return { stage: payload.stage ?? "running", percent, at: row.created_at };
 }
 
 function getRow(id: string): DeliveryJobRow | undefined {
@@ -185,10 +215,20 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
     const jobs: DeliveryJobView[] = [];
     for (const target of targets) {
       const profileDigest = profileDigestOf(plan.spec, target);
-      const key = deliveryKeyOf(plan.specSha256, target, profileDigest);
-      const existing = getDatabase().prepare("SELECT * FROM delivery_jobs WHERE delivery_key = ?").get(key) as
+      const baseKey = deliveryKeyOf(plan.specSha256, target, profileDigest);
+      // deliveryKey 不包含 planId：两个内容相同的计划会算出同一个 key。
+      // 但任务行归属于各自的计划（list/aggregate 都按 edit_plan_id 过滤），
+      // 所以命中别人的行时必须派生一个"按计划"的 key，否则会出现
+      // “start 说已在跑、aggregate 说未开始、产物挂在别的计划下”。
+      const shared = getDatabase().prepare("SELECT * FROM delivery_jobs WHERE delivery_key = ?").get(baseKey) as
         | DeliveryJobRow
         | undefined;
+      const key = shared && shared.edit_plan_id !== plan.id ? sha256Hex(baseKey + "|" + plan.id) : baseKey;
+      const existing = (
+        shared && shared.edit_plan_id === plan.id
+          ? shared
+          : getDatabase().prepare("SELECT * FROM delivery_jobs WHERE delivery_key = ?").get(key)
+      ) as DeliveryJobRow | undefined;
 
       if (existing) {
         if (mode === "recreate" && ["succeeded", "failed", "cancelled"].includes(existing.status)) {
@@ -270,6 +310,8 @@ export interface Mp4PortResult {
   sizeBytes: number;
   durationMs: number | null;
   sequence: string[];
+  /** spec = 直接回显 CEP 段序（未经容器解复用），probed = 真的从产物读出来的。 */
+  sequenceSource?: "spec" | "probed";
 }
 
 export interface JianyingPortResult {
@@ -310,13 +352,19 @@ function quarantineDraftPath(draftPath: string, now: string): string {
   const suffix = `.muxi-dup-${now.replace(/[:.]/g, "-")}`;
   const quarantine = `${draftPath}${suffix}`;
   try {
-    // 延迟 require，避免把 fs 依赖带进纯逻辑测试。
-    const fs = require("node:fs") as typeof import("node:fs");
     if (fs.existsSync(draftPath)) fs.renameSync(draftPath, quarantine);
   } catch {
     // 改名失败也不阻断：仍记录 quarantined_path，交由人工清理。
   }
   return quarantine;
+}
+
+function existsSyncSafe(target: string): boolean {
+  try {
+    return fs.existsSync(target);
+  } catch {
+    return false;
+  }
 }
 
 export interface ExecuteDeliveryInput {
@@ -334,11 +382,15 @@ export async function executeDeliveryJob(input: ExecuteDeliveryInput): Promise<D
   const plan = getEditPlan(row.edit_plan_id);
   const job = toView(row);
   const now = () => input.now ?? new Date().toISOString();
+  const controller = new AbortController();
+  runningControllers.set(row.id, controller);
   const context: DeliveryPortContext = {
     job,
     plan,
     mode: job.mode,
+    signal: controller.signal,
     onProgress: (progress) => {
+      if (controller.signal.aborted) return;
       getDatabase()
         .prepare("UPDATE delivery_jobs SET heartbeat_at = ?, updated_at = ? WHERE id = ? AND status = 'running'")
         .run(now(), now(), job.id);
@@ -347,12 +399,17 @@ export async function executeDeliveryJob(input: ExecuteDeliveryInput): Promise<D
   };
 
   try {
+    if (controller.signal.aborted) {
+      return failJob(row, new DeliveryError("ffmpeg_exit", "交付在启动前已被取消", { cancelled: true }), now());
+    }
     if (row.target === "mp4") {
       return finishMp4(row, plan, await input.ports.mp4(context), now());
     }
     return finishJianying(row, plan, await input.ports.jianying(context), now());
   } catch (error) {
     return failJob(row, error, now());
+  } finally {
+    runningControllers.delete(row.id);
   }
 }
 
@@ -365,8 +422,9 @@ function finishMp4(row: DeliveryJobRow, plan: EditPlanView, result: Mp4PortResul
     rate: rateOf(plan),
     expectedSequence: plan.spec.segments.map((segment) => segment.assetId),
     actualSequence: result.sequence,
+    sequenceVerified: result.sequenceSource === "probed",
   });
-  return settle(row, checks, { durationMs: result.durationMs, sequence: result.sequence }, now, () => {
+  return settle(row, plan, checks, { durationMs: result.durationMs, sequence: result.sequence }, now, () => {
     getDatabase()
       .prepare("UPDATE delivery_jobs SET render_job_id = ? WHERE id = ?")
       .run(result.renderJobId, row.id);
@@ -408,7 +466,8 @@ function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: Jianyin
     );
 
   const checks = buildJianyingChecks({
-    draftPathExists: result.draftPathExists,
+    // 隔离改名之后，断言必须针对最终路径，否则"目录存在"是改名前的旧事实。
+    draftPathExists: existsSyncSafe(draftPath),
     sidecarPresent: result.sidecarPresent,
     sidecarStatus: result.sidecarStatus,
     expectedTimelineCount: 1,
@@ -418,13 +477,15 @@ function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: Jianyin
     lintExitCode: result.lintExitCode,
     capcutCliVersion: result.capcutCliVersion,
     draftName: result.draftName,
-    expectedDraftName: resolveDraftNameTemplate(plan.spec.delivery.jianying.draftNameTemplate, {
-      variantId: plan.variantId,
-      planVersion: plan.planVersion,
-    }),
+    draftPath,
+    // 模板只在没有占位符时才可能等于真实草稿名；有占位符时由 adapter 命名，
+    // 这里把推导值当“参考”，不匹配只给 warn（见 delivery-qa.ts）。
+    expectedDraftName: plan.spec.delivery.jianying.draftNameTemplate.includes("$")
+      ? undefined
+      : plan.spec.delivery.jianying.draftNameTemplate,
   });
   const facts = { durationMs: result.sumDurationUs === null ? null : Math.round(result.sumDurationUs / 1000), sequence: result.sequence };
-  return settle(row, checks, facts, now, () => {
+  return settle(row, plan, checks, facts, now, () => {
     getDatabase().prepare("UPDATE delivery_jobs SET draft_export_id = ? WHERE id = ?").run(draftExportId, row.id);
     if (quarantinedPath) recordEvent(row, "quarantined_draft", { quarantinedPath }, now);
   });
@@ -432,6 +493,7 @@ function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: Jianyin
 
 function settle(
   row: DeliveryJobRow,
+  plan: EditPlanView,
   checks: DeliveryCheck[],
   facts: Record<string, unknown>,
   now: string,
@@ -448,8 +510,9 @@ function settle(
     recordEvent(row, "verifying", undefined, now);
     beforeSettle();
 
-    const overall = overallCheckStatus(checks);
-    const payload = JSON.stringify({ checks, facts });
+    const allChecks = appendParityChecks(row, plan, checks, facts);
+    const overall = overallCheckStatus(allChecks);
+    const payload = JSON.stringify({ checks: allChecks, facts });
     if (overall === "fail") {
       getDatabase()
         .prepare(
@@ -459,22 +522,59 @@ function settle(
             WHERE id = ? AND status = 'verifying'`
         )
         .run(payload, now, now, row.id);
-      recordEvent(row, "failed", { code: "qa_failed", checks: checks.filter((item) => item.status === "fail") }, now);
+      recordEvent(row, "failed", { code: "qa_failed", checks: allChecks.filter((item) => item.status === "fail") }, now);
     } else {
       getDatabase()
         .prepare(
           `UPDATE delivery_jobs
-              SET status = 'succeeded', checks_json = NULL, error_code = NULL, error_message = NULL,
+              SET status = 'succeeded', checks_json = ?, error_code = NULL, error_message = NULL,
                   finished_at = ?, updated_at = ?
             WHERE id = ? AND status = 'verifying'`
         )
-        .run(now, now, row.id);
-      // succeeded 行也要保留证据（QA 结论必须可回看）。
-      getDatabase().prepare("UPDATE delivery_jobs SET checks_json = ? WHERE id = ?").run(payload, row.id);
+        .run(payload, now, now, row.id);
       recordEvent(row, "succeeded", { overall }, now);
     }
     return toView(getRow(row.id)!);
   });
+}
+
+/**
+ * C 类（parity）只有在"另一侧已经 succeeded"时才可算：两个交付物都落盘后，
+ * 时长/段序才有可比对象。顺序无关——先完成的一方不做，后完成的一方补齐。
+ */
+function appendParityChecks(
+  row: DeliveryJobRow,
+  plan: EditPlanView,
+  checks: DeliveryCheck[],
+  facts: Record<string, unknown>
+): DeliveryCheck[] {
+  const counterpartyTarget: DeliveryTarget = row.target === "mp4" ? "jianying" : "mp4";
+  const other = getDatabase()
+    .prepare(
+      `SELECT * FROM delivery_jobs
+        WHERE edit_plan_id = ? AND target = ? AND status = 'succeeded'
+        ORDER BY created_at DESC, rowid DESC LIMIT 1`
+    )
+    .get(row.edit_plan_id, counterpartyTarget) as DeliveryJobRow | undefined;
+  if (!other) return checks;
+  const otherFacts = parseJson<{ facts?: Record<string, unknown> }>(other.checks_json, {}).facts ?? {};
+  const mp4Facts = row.target === "mp4" ? facts : otherFacts;
+  const jianyingFacts = row.target === "mp4" ? otherFacts : facts;
+  const durationOf = (value: Record<string, unknown>): number | null =>
+    typeof value.durationMs === "number" && Number.isFinite(value.durationMs) ? value.durationMs : null;
+  const sequenceOf = (value: Record<string, unknown>): string[] =>
+    Array.isArray(value.sequence) ? value.sequence.filter((item): item is string => typeof item === "string") : [];
+  const rate: RationalFps = { fpsNum: plan.spec.style.canvas.fpsNum, fpsDen: plan.spec.style.canvas.fpsDen };
+  return [
+    ...checks,
+    ...buildParityChecks({
+      rate,
+      mp4DurationMs: durationOf(mp4Facts),
+      jianyingDurationMs: durationOf(jianyingFacts),
+      mp4Sequence: sequenceOf(mp4Facts),
+      jianyingSequence: sequenceOf(jianyingFacts),
+    }),
+  ];
 }
 
 function failJob(row: DeliveryJobRow, error: unknown, now: string): DeliveryJobView {
@@ -502,6 +602,8 @@ export function cancelDelivery(input: { jobId: string; now?: string }): Delivery
     return toView(row);
   }
   const now = input.now ?? new Date().toISOString();
+  // 先掐子进程，再落状态：顺序反了会出现"已取消但 ffmpeg 还在写"，产物在 cancel 之后落盘。
+  abortControllerFor(row.id)?.abort();
   getDatabase()
     .prepare(
       `UPDATE delivery_jobs SET status = 'cancelled', finished_at = ?, updated_at = ?
@@ -648,3 +750,21 @@ export function aggregateDelivery(editPlanId: string): DeliveryAggregateView {
 }
 
 export type { DeliveryCheckStatus };
+
+/**
+ * 退出前把还在跑的交付真正掐掉。
+ *
+ * 只清定时器是不够的：FFmpeg / capcut-cli 子进程还活着，进程退出时被强杀会留下
+ * 半个产物，而任务行仍是 running——下次启动只能靠恢复逻辑兜底。这里主动 abort，
+ * 让端口走正常的取消路径收敛到 cancelled/queued。
+ */
+export function abortAllRunningDeliveries(): number {
+  let aborted = 0;
+  for (const controller of runningControllers.values()) {
+    if (!controller.signal.aborted) {
+      controller.abort();
+      aborted += 1;
+    }
+  }
+  return aborted;
+}

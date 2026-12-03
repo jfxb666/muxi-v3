@@ -6,6 +6,8 @@
  * - 帧/微秒：交付时的媒体单位。所有换算都用整数有理数，禁止浮点累积。
  */
 
+import { DeliveryError } from "./errors";
+
 export interface RationalFps {
   fpsNum: number;
   fpsDen: number;
@@ -78,8 +80,16 @@ export function deriveTimeline(segments: readonly TimelineSegmentLike[]): Derive
   return segments.map((segment, index) => {
     const speed = segment.speed ?? 1;
     const sourceDuration = segment.srcOutMs - segment.srcInMs;
-    if (sourceDuration <= 0) throw new Error(`片段 ${index} 的区间非法：${segment.srcInMs}..${segment.srcOutMs}`);
-    if (speed <= 0) throw new Error(`片段 ${index} 的 speed 非法：${speed}`);
+    if (sourceDuration <= 0) {
+      // 这里必须抛 DeliveryError：直接冒到 IPC 会被包成 internal_error，
+      // 而它其实是调用方可修复的 spec 问题（§7.9 要求落 rejected + validation_json）。
+      throw new DeliveryError("spec_invalid", `片段 ${index} 的区间非法：${segment.srcInMs}..${segment.srcOutMs}`, {
+        segmentIndex: index,
+        srcInMs: segment.srcInMs,
+        srcOutMs: segment.srcOutMs,
+      });
+    }
+    if (speed <= 0) throw new DeliveryError("spec_invalid", `片段 ${index} 的 speed 非法：${speed}`, { segmentIndex: index, speed });
     const durationMs = Math.round(sourceDuration / speed);
     const startMs = cursor;
     cursor += durationMs;

@@ -162,6 +162,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         sizeBytes,
         durationMs: probe?.durationMs ?? null,
         sequence: spec.segments.map((segment) => segment.assetId),
+        sequenceSource: "spec",
       };
     },
 

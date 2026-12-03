@@ -10,6 +10,8 @@ import { recoverInterruptedAnalysisRuns } from "./ai/analysis-service";
 import { recoverInterruptedWorkflowRuns } from "./workflows/workflow-service";
 import { registerShortDramaWorkflowExecutors } from "./workflows/short-drama-batch/executors";
 import { getAutoDriverConfig, startAutoDriver, stopAutoDriver } from "./workflows/auto-driver";
+import { startDeliveryDriver, stopDeliveryDriver } from "./services/delivery-driver";
+import { abortAllRunningDeliveries } from "./services/delivery-service";
 import * as projectService from "./services/project-service";
 import { listWorkflowRuns } from "./workflows/workflow-service";
 import { cleanupWorkflowArtifactTemps } from "./workflows/artifact-store";
