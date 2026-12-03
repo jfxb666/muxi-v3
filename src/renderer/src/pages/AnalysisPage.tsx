@@ -11,6 +11,7 @@ import {
 
 import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
 import { WorkflowModeDetail } from "../components/WorkflowModeDetail";
+import { invokeWithTimeout } from "../lib/ipc-timeout";
 interface Asset {
   id: string;
   source_path: string;
@@ -125,6 +126,10 @@ export function AnalysisPage() {
   const [sceneInfo, setSceneInfo] = useState<string | null>(null);
   const [transcriptInfo, setTranscriptInfo] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<TranscriptRow[]>([]);
+  /** 读取中 / 读取失败 / 确实没有，必须在界面上区分开，不能都渲染成"还没有转写"。 */
+  const [transcriptStatus, setTranscriptStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [transcriptError, setTranscriptError] = useState("");
+  const [transcriptReloadToken, setTranscriptReloadToken] = useState(0);
   const [asrStatus, setAsrStatus] = useState<AsrStatus | null>(null);
   const [role, setRole] = useState<RoleBinding | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -216,20 +221,41 @@ export function AnalysisPage() {
   useEffect(() => {
     if (!activeAssetId) {
       setTranscripts([]);
+      setTranscriptStatus("idle");
+      setTranscriptError("");
       return;
     }
     let cancelled = false;
+    // 先清空再请求：否则请求失败时会继续显示上一个素材的对白，等于给出错误数据。
+    setTranscripts([]);
+    setTranscriptStatus("loading");
+    setTranscriptError("");
     void (async () => {
-      const result = (await window.muxi.evidence.transcripts({ assetId: activeAssetId })) as IpcResult;
-      if (cancelled) return;
-      if (result.ok) {
+      try {
+        const result = (await invokeWithTimeout(
+          "evidence.transcripts",
+          () => window.muxi.evidence.transcripts({ assetId: activeAssetId }),
+          { timeoutMs: 8000, slowMs: 1500 }
+        )) as IpcResult;
+        if (cancelled) return;
+        if (!result.ok) {
+          // 读取失败不能伪装成"没有转写"——两者对用户的含义完全不同。
+          setTranscriptStatus("error");
+          setTranscriptError(result.error || "转写读取失败");
+          return;
+        }
         const rows = (result.data as TranscriptRow[]) || [];
         setTranscripts(rows);
+        setTranscriptStatus("ready");
         if (rows.length > 0 && !transcriptInfo) setTranscriptInfo(`已有本地转写：${rows.length} 段`);
+      } catch (cause) {
+        if (cancelled) return;
+        setTranscriptStatus("error");
+        setTranscriptError(cause instanceof Error ? cause.message : "转写读取失败");
       }
     })();
     return () => { cancelled = true; };
-  }, [activeAssetId]);
+  }, [activeAssetId, transcriptReloadToken]);
 
   const filteredAssets = useMemo(() => assets.filter((asset) => {
     if (!query.trim()) return true;
@@ -866,10 +892,29 @@ export function AnalysisPage() {
 
           <WorkflowModeDetail testId="analysis-evidence-detail">
           <Panel>
-            <PanelHead title="本地对白" icon={Mic} meta={`${transcripts.length} 段`} />
+            <PanelHead
+              title="本地对白"
+              icon={Mic}
+              meta={transcriptStatus === "error" ? "读取失败" : transcriptStatus === "loading" ? "读取中…" : `${transcripts.length} 段`}
+            />
             <div className="p-2.5 max-h-[230px] overflow-auto mui-scroll">
               {transcriptInfo && <div className="text-[10px] px-1.5 pb-2" style={{ color: "var(--color-mint)" }}>{transcriptInfo}</div>}
-              {transcripts.length === 0 ? (
+              {transcriptStatus === "loading" ? (
+                <div className="text-[10.5px] px-1.5 py-3" style={{ color: "var(--color-text-dim)" }}>
+                  正在读取本地转写…
+                </div>
+              ) : transcriptStatus === "error" ? (
+                <div className="text-[10.5px] px-1.5 py-3" role="status" data-testid="transcript-error" style={{ color: "var(--color-error)" }}>
+                  <div>本地转写读取失败：{transcriptError}</div>
+                  <button
+                    type="button"
+                    className="mui-btn !px-2 !py-1 !text-[10px] mt-1.5"
+                    onClick={() => setTranscriptReloadToken((value) => value + 1)}
+                  >
+                    重试
+                  </button>
+                </div>
+              ) : transcripts.length === 0 ? (
                 <div className="text-[10.5px] px-1.5 py-3" style={{ color: "var(--color-text-dim)" }}>
                   当前素材还没有本地转写。点击「本地转写」后会写入证据库。
                 </div>
