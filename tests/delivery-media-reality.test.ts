@@ -246,14 +246,18 @@ describe.skipIf(!FFMPEG)("真 FFmpeg：MP4 交付的成片验证", () => {
     const sequenceCheck = job.checks.find((check) => check.id === "mp4_segment_sequence");
     expect(sequenceCheck?.status).toBe("warn");
 
-    // 5) 投影：qa_reports 用 v2 规则集，且真写进去了
+    // 5) 画面来源：每段中点帧必须能对回声明素材（这条是 A 类 pass，不是 warn）
+    const frameCheck = job.checks.find((check) => check.id === "mp4_frame_source_match");
+    expect(frameCheck?.status).toBe("pass");
+
+    // 6) 投影：qa_reports 用 v2 规则集，且真写进去了
     const qa = db
       .prepare("SELECT ruleset_version, overall_status FROM qa_reports WHERE edit_plan_id = ?")
       .get(plan.id) as { ruleset_version: number; overall_status: string };
     expect(qa.ruleset_version).toBe(2);
     expect(["pass", "warn"]).toContain(qa.overall_status);
 
-    // 6) CEP 的 sha 是可复现的：同一份 spec 再算一次必须相同
+    // 7) CEP 的 sha 是可复现的：同一份 spec 再算一次必须相同
     expect(sha256Hex(canonicalJson(getEditPlan(plan.id).spec))).toBe(plan.specSha256);
   }, 60_000);
 });

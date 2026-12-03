@@ -4,6 +4,8 @@ import { getDatabase } from "../database/connection";
 import { DeliveryError, type DeliveryErrorCode } from "../edit-plan/errors";
 import type { CepOverlay, CepSpec } from "../edit-plan/schemas";
 import { ffmpegRenderSegments, ffprobeMedia } from "../media/ffmpeg";
+import { verifySegmentFrames } from "./mp4-frame-probe";
+import { deriveTimeline } from "../edit-plan/time";
 import {
   createNativeJianyingDrafts,
   type NativeTimelineOutro,
@@ -151,6 +153,24 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
       }
 
       const probe = await ffprobeMedia(outputPath).catch(() => null);
+      // 画面来源证据：逐段取「成片中点那一帧」与「声明素材对应偏移处那一帧」比对。
+      // 不用场景检测：实测 testsrc→smptebars 这类切换 scene 分数测不出来（阈值降到 0.02 仍漏），
+      // 而缩略帧平均色差异很明显。见 mp4-frame-probe.ts 顶部说明。
+      const timeline = deriveTimeline(spec.segments);
+      const sourcePaths = Object.fromEntries(
+        spec.sources.map((source) => [source.assetId, absoluteSourcePath(project.root_path, source.relPath)]),
+      );
+      const frames = await verifySegmentFrames({
+        outputPath,
+        segments: timeline.map((segment, index) => ({
+          index,
+          outputMs: Math.round(segment.startMs + segment.durationMs / 2),
+          sourceMs: Math.round(spec.segments[index].srcInMs + segment.durationMs / 2),
+        })),
+        segmentAssetIds: spec.segments.map((segment) => segment.assetId),
+        sourcePaths,
+        maxSegments: 6,
+      }).catch(() => null);
       const sizeBytes = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
       return {
         renderJobId: null,
@@ -159,6 +179,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         durationMs: probe?.durationMs ?? null,
         sequence: spec.segments.map((segment) => segment.assetId),
         sequenceSource: "spec",
+        frameMatches: frames ? frames.matches : null,
       };
     },
 

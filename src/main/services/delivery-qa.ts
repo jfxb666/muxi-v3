@@ -46,6 +46,8 @@ export interface Mp4Facts {
   actualSequence: readonly string[];
   /** true 表示段序来自产物解复用；false/缺省表示只是把 CEP 段序回显了一遍（不能算证据）。 */
   sequenceVerified?: boolean;
+  /** 逐段的「成片帧 vs 素材帧」比对结果；null/缺省表示没测到（不能当通过）。 */
+  frameMatches?: readonly { index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }[] | null;
 }
 
 export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
@@ -120,6 +122,23 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
     )
   );
 
+  // 画面来源：成片第 N 段中点那一帧，必须和声明素材在对应偏移处的帧对得上。
+  // 这条比「时长对不对」更强：时长对了但画面是别处的素材，一样算交付错了。
+  const frameMatches = facts.frameMatches ?? [];
+  if (frameMatches.length > 0) {
+    const worst = frameMatches.reduce((acc, item) => (item.diff > acc.diff ? item : acc), frameMatches[0]);
+    const mismatched = frameMatches.filter((item) => !item.ok);
+    checks.push({
+      id: "mp4_frame_source_match",
+      level: "A",
+      status: mismatched.length === 0 ? "pass" : "fail",
+      message:
+        mismatched.length === 0
+          ? `${frameMatches.length} 段的成片画面都能对回声明素材（最大通道差 ${worst.diff}）`
+          : `${mismatched.length} 段的画面与声明素材对不上，最差第 ${worst.index + 1} 段差 ${worst.diff}`,
+      evidence: { worstDiff: worst.diff, mismatched: mismatched.map((item) => item.index) },
+    });
+  }
   return checks;
 }
 
@@ -300,5 +319,6 @@ export function buildParityChecks(facts: ParityFacts): DeliveryCheck[] {
           jianyingSequence: facts.jianyingSequence,
         })
   );
+
   return checks;
 }

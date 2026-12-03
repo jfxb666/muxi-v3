@@ -12,7 +12,7 @@ import {
   type DeliveryErrorCode,
 } from "../edit-plan/errors";
 import type { DeliveryTarget } from "../edit-plan/schemas";
-import type { RationalFps } from "../edit-plan/time";
+import { deriveTimeline, type RationalFps } from "../edit-plan/time";
 import { CAPCUT_CLI_VERSION, resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { getEditPlan, type EditPlanView } from "./edit-plan-service";
 import {
@@ -381,6 +381,8 @@ export interface Mp4PortResult {
   sequence: string[];
   /** spec = 直接回显 CEP 段序（未经容器解复用），probed = 真的从产物读出来的。 */
   sequenceSource?: "spec" | "probed";
+  /** 逐段的「成片帧 vs 素材帧」比对结果；null/缺省表示没测到（不能当通过）。 */
+  frameMatches?: Array<{ index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }> | null;
 }
 
 export interface JianyingPortResult {
@@ -498,6 +500,12 @@ export async function executeDeliveryJob(input: ExecuteDeliveryInput): Promise<D
   }
 }
 
+
+/** 第 index 段在时间线上从哪儿开始（毫秒）——切点就是每段的起点。 */
+function cutTimeOf(plan: EditPlanView, index: number): number {
+  const derived = deriveTimeline(plan.spec.segments);
+  return derived[index]?.startMs ?? 0;
+}
 function finishMp4(row: DeliveryJobRow, plan: EditPlanView, result: Mp4PortResult, now: string): DeliveryJobView {
   const checks = buildMp4Checks({
     exists: result.sizeBytes > 0,
@@ -508,6 +516,7 @@ function finishMp4(row: DeliveryJobRow, plan: EditPlanView, result: Mp4PortResul
     expectedSequence: plan.spec.segments.map((segment) => segment.assetId),
     actualSequence: result.sequence,
     sequenceVerified: result.sequenceSource === "probed",
+    frameMatches: result.frameMatches ?? null,
   });
   return settle(
     row,

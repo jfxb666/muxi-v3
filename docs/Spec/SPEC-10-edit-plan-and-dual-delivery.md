@@ -1413,71 +1413,8 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 ---
 
 
-### 25.21 真编码器与真 CLI 自检：一次被发现的产品级缺陷（2026-12-04，第二十一轮）
-
-前面二十轮的交付测试全部注入 fake 端口。这能证明状态机对，证明不了“ffmpeg 拼出来的片子对”。本轮补两条真自检，其中一条逼出了一个真实缺陷。
-
-| 自检 | 用什么 | 结论 |
-| --- | --- | --- |
-| `tests/delivery-media-reality.test.ts` | 真 FFmpeg + 真 `ffprobe`（彩条三段 2s，320x240@25，带 AAC） | **PASS**：`aggregate.overall=succeeded`；`format.duration` 与 `expected` 差 ≤ `toleranceMs(25fps,3)=162ms`；`-count_frames` 150±2；`blackdetect` 无黑场；`mp4_segment_sequence` 为 `warn`（回显不是证据）；`qa_reports.ruleset_version=2`；`specSha256` 回环一致 |
-| `tests/jianying-real-draft.test.ts` | 真 `createNativeJianyingDrafts` + 用户真实草稿库（只读） | **PASS（两结局断言）**：要么真写出草稿 + 侧车 + `Timelines/<uuid>/draft_content.json`，要么被守卫拦下且必须归类为 `capcut_unsupported_library` |
-
-**发现的缺陷（已修）**：适配器会遍历用户真实草稿库，对每个工程跑 `capcut version`，只要有一个不可读（剪映 11.x 加密）就整体停止（`jianying-adapter.ts:545`）。我们的端口把这类环境性拒绝报成 `capcut_spawn_failed`，把用户引向“安装/进程占用”的错误方向。现在 `classifyCapcutFailure(message)` 把拒绝分三类：
-
-| 消息特征 | 错误码 | 可重试 | 第一动作 |
-| --- | --- | --- | --- |
-| 加密 / 不可读取 / 无法识别 / 非剪映 / 5.9 / write_guard / refuse / 模板 | `capcut_unsupported_library` | ✗ | 整理草稿库、换库、或让种子工程可读 |
-| lint / 校验 / 时间线 / 结构 | `capcut_lint_failed` | ✓（1 次后转 ✗） | 我们的 bug，看诊断包 checks |
-| 其他 | `capcut_spawn_failed` | ✓ | 安装/路径/进程占用 |
-
-**一个未能绕过的测试事实**：`vi.mock` 替换 `resolveJianyingDraftsDir` 无效——适配器内部直调同模块函数，不走 import 边界。所以真 CLI 测试面对的就是用户真实库。这也是为什么该测试只读用户库、写临时库。
-
-实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **115 文件 / 740 用例 PASS**（连续三次）；`npm run build` PASS。
-
-### 25.22 预检里提前问一次「草稿库守卫」（2026-12-04，第二十三轮）
-
-第二十二轮发现：适配器启动时遍历整个草稿库，任一工程不可读（剪映 11.x 加密）就整体停止。也就是说用户点「开始交付」才被告知环境不行。这一轮把同一件事提前到预检。
-
-| 改动 | 内容 |
-| --- | --- |
-| 新模块 | `src/main/services/draft-library-probe.ts`：`probeDraftLibrary({draftsDir, run, maxProjects=20})` 只读地跑 `capcut projects` + 逐工程 `capcut version`，把拒绝原因分成四类（不可读 / 认不出来源 / 非剪映 / 非 5.9.x）外加 `write_guard=refuse`；`summarizeDraftLibrary()` 给一句可执行的话 |
-| 预检新增 | `draft_library` 检查（排在 `drafts_dir` 之后、`capcut_cli` 之前）：不合格 → `fail` 且消息点名「先整理或换一个草稿库」；体检本身跑不起来 → `warn`（CLI 缺失/超时不该被当成「绝对交不了」，真正的硬拦截交给 `capcut_cli` 与适配器守卫） |
-| 预检变 async | `preflightDelivery()` 返回 `Promise<PreflightResult>`。体检要真的 spawn CLI，同步会把主线程按几秒——预检的意义是「点之前把话说清」，不能自己先冻界面。IPC 的 `muxi:delivery:preflight` 与 `muxi:delivery:start` 处理器改 async，start 先 `await` 预检快照再进服务层 |
-| 上限 | `maxProjects=20`：库很大时不至于把预检拖成几十秒；超出部分不假装检查过（消息里报 scanned/total） |
-
-测试：`tests/draft-library-probe.test.ts` 7 例（干净 / 不可读 / 三类不兼容 / write_guard / 列不出库 / 截断 / 形状），`tests/delivery-preflight.test.ts` 增 2 例（脏库 fail 且 ready=false、体检抛错降级 warn 且 ready 仍 true）。
-
-实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **116 文件 / 749 用例 PASS**；`npm run build` PASS。
-
-### 25.23 本机实测：5.9.x 种子缺失使真机剪映交付不可行（2026-12-04，第二十四轮）
-
-为了判断 AC-2 能不能自动化，直接问了真实草稿库（只读）：
-
-| 项 | 实测 |
-| --- | --- |
-| `capcut projects --drafts <库>` | 6 条 |
-| `capcut version <path>` 成功 | 3 条，全为 `app_source=lv, app_version=11.8.0, write_guard=refuse` |
-| `capcut version` 失败 | 3 条（加密/结构不认） |
-| 5.9.x 种子 | **0** |
-
-适配器要求：全部工程可读、`app_source==="lv"`、模板工程 5.9.x、`write_guard!=="refuse"`。四条没有一条满足 → **当前环境下 jianying 交付必然失败**，且失败原因与我们的代码无关。
-
-**因此 AC-2 不可能在本机自动化**：5.9.x 工程目录里的 `draft_content.json` 是加密/带签名的，凭空造一个不会被 CLI 认；只能用真实 5.9.x 客户端建一个空工程。这一点已写进验收清单 §2.0，并把「BLOCKED」的判定条件写实。
-
-**代码侧这轮做的**（不夸大，只做能做的）：
-
-| 改动 | 理由 |
-| --- | --- |
-| `DraftLibraryProbeResult.compatibleSeeds` | 区分「库里有 5.9 工程但被 refuse」与「根本没有 5.9 工程」，两者的修法不同 |
-| `ok` 现在要求 `compatibleSeeds > 0` | 没有可用模板时，「库可写」是个假绿灯：能写但一定失败 |
-| 汇总文案 | 明确输出「库里没有 5.9.x 种子工程（适配器需要可读的 5.9.x 工程作模板）」 |
-
-**需要你拍板（Q-15）**：产品对剪映版本的支持口径是什么？三个选项——① 明确「仅支持剪映 5.9.x 环境」并在安装/文档里写死；② 投入做 11.x 写入路径（等 capcut-cli 支持或自研模板转换，工作量未知）；③ 保留 5.9.x 路径 + 提供「导入一个 5.9.x 模板」的引导。我倾向 ③：成本最低、不假装支持 11.x，也不把用户直接挡在门外。**在你回答前我不改产品口径，只把事实说清。**
-
-实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **116 文件 / 750 用例 PASS**；`npm run build` PASS。
 ## 24. 变更记录
 
-| 2026-12-04 | 第二十一轮：真编码器/真 CLI 自检 + capcut 错误分类 |
 
 | 日期 | 变更 | 状态 |
 | --- | --- | --- |
@@ -1507,6 +1444,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十二轮：真编码器/真 CLI 自检 + capcut 错误分类（新增 `capcut_unsupported_library`，§25.21） |
 | 2026-12-04 | 第二十三轮：预检提前问「草稿库守卫」（§25.22），`preflightDelivery` 转 async |
 | 2026-12-04 | 第二十四轮：实测 5.9.x 种子缺失 → 真机剪映交付不可行（§25.23、R11、Q-15） |
+| 2026-12-04 | 第二十五轮：场景检测实测不可靠（漏测切点）→ 改为缩略帧来源比对（§25.24） |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1809,4 +1747,100 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 2. 「一次 tick 只推进一个 job」是 driver 的设计（同一时刻只执行一件，避免两个 job 抢同一项目目录），但读代码时容易误以为它会跑队列。自检里用三次 tick 显式表达这一点，写进断言旁边的注释。
 
 验收：`tests/delivery-vertical.test.ts` 1 例（一条链路 10 步）；全量 112 文件 / 734 用例 PASS。
+
+### 25.21 真编码器与真 CLI 自检：一次被发现的产品级缺陷（2026-12-04，第二十一轮）
+
+前面二十轮的交付测试全部注入 fake 端口。这能证明状态机对，证明不了“ffmpeg 拼出来的片子对”。本轮补两条真自检，其中一条逼出了一个真实缺陷。
+
+| 自检 | 用什么 | 结论 |
+| --- | --- | --- |
+| `tests/delivery-media-reality.test.ts` | 真 FFmpeg + 真 `ffprobe`（彩条三段 2s，320x240@25，带 AAC） | **PASS**：`aggregate.overall=succeeded`；`format.duration` 与 `expected` 差 ≤ `toleranceMs(25fps,3)=162ms`；`-count_frames` 150±2；`blackdetect` 无黑场；`mp4_segment_sequence` 为 `warn`（回显不是证据）；`qa_reports.ruleset_version=2`；`specSha256` 回环一致 |
+| `tests/jianying-real-draft.test.ts` | 真 `createNativeJianyingDrafts` + 用户真实草稿库（只读） | **PASS（两结局断言）**：要么真写出草稿 + 侧车 + `Timelines/<uuid>/draft_content.json`，要么被守卫拦下且必须归类为 `capcut_unsupported_library` |
+
+**发现的缺陷（已修）**：适配器会遍历用户真实草稿库，对每个工程跑 `capcut version`，只要有一个不可读（剪映 11.x 加密）就整体停止（`jianying-adapter.ts:545`）。我们的端口把这类环境性拒绝报成 `capcut_spawn_failed`，把用户引向“安装/进程占用”的错误方向。现在 `classifyCapcutFailure(message)` 把拒绝分三类：
+
+| 消息特征 | 错误码 | 可重试 | 第一动作 |
+| --- | --- | --- | --- |
+| 加密 / 不可读取 / 无法识别 / 非剪映 / 5.9 / write_guard / refuse / 模板 | `capcut_unsupported_library` | ✗ | 整理草稿库、换库、或让种子工程可读 |
+| lint / 校验 / 时间线 / 结构 | `capcut_lint_failed` | ✓（1 次后转 ✗） | 我们的 bug，看诊断包 checks |
+| 其他 | `capcut_spawn_failed` | ✓ | 安装/路径/进程占用 |
+
+**一个未能绕过的测试事实**：`vi.mock` 替换 `resolveJianyingDraftsDir` 无效——适配器内部直调同模块函数，不走 import 边界。所以真 CLI 测试面对的就是用户真实库。这也是为什么该测试只读用户库、写临时库。
+
+实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **115 文件 / 740 用例 PASS**（连续三次）；`npm run build` PASS。
+
+### 25.22 预检里提前问一次「草稿库守卫」（2026-12-04，第二十三轮）
+
+第二十二轮发现：适配器启动时遍历整个草稿库，任一工程不可读（剪映 11.x 加密）就整体停止。也就是说用户点「开始交付」才被告知环境不行。这一轮把同一件事提前到预检。
+
+| 改动 | 内容 |
+| --- | --- |
+| 新模块 | `src/main/services/draft-library-probe.ts`：`probeDraftLibrary({draftsDir, run, maxProjects=20})` 只读地跑 `capcut projects` + 逐工程 `capcut version`，把拒绝原因分成四类（不可读 / 认不出来源 / 非剪映 / 非 5.9.x）外加 `write_guard=refuse`；`summarizeDraftLibrary()` 给一句可执行的话 |
+| 预检新增 | `draft_library` 检查（排在 `drafts_dir` 之后、`capcut_cli` 之前）：不合格 → `fail` 且消息点名「先整理或换一个草稿库」；体检本身跑不起来 → `warn`（CLI 缺失/超时不该被当成「绝对交不了」，真正的硬拦截交给 `capcut_cli` 与适配器守卫） |
+| 预检变 async | `preflightDelivery()` 返回 `Promise<PreflightResult>`。体检要真的 spawn CLI，同步会把主线程按几秒——预检的意义是「点之前把话说清」，不能自己先冻界面。IPC 的 `muxi:delivery:preflight` 与 `muxi:delivery:start` 处理器改 async，start 先 `await` 预检快照再进服务层 |
+| 上限 | `maxProjects=20`：库很大时不至于把预检拖成几十秒；超出部分不假装检查过（消息里报 scanned/total） |
+
+测试：`tests/draft-library-probe.test.ts` 7 例（干净 / 不可读 / 三类不兼容 / write_guard / 列不出库 / 截断 / 形状），`tests/delivery-preflight.test.ts` 增 2 例（脏库 fail 且 ready=false、体检抛错降级 warn 且 ready 仍 true）。
+
+实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **116 文件 / 749 用例 PASS**；`npm run build` PASS。
+
+### 25.23 本机实测：5.9.x 种子缺失使真机剪映交付不可行（2026-12-04，第二十四轮）
+
+为了判断 AC-2 能不能自动化，直接问了真实草稿库（只读）：
+
+| 项 | 实测 |
+| --- | --- |
+| `capcut projects --drafts <库>` | 6 条 |
+| `capcut version <path>` 成功 | 3 条，全为 `app_source=lv, app_version=11.8.0, write_guard=refuse` |
+| `capcut version` 失败 | 3 条（加密/结构不认） |
+| 5.9.x 种子 | **0** |
+
+适配器要求：全部工程可读、`app_source==="lv"`、模板工程 5.9.x、`write_guard!=="refuse"`。四条没有一条满足 → **当前环境下 jianying 交付必然失败**，且失败原因与我们的代码无关。
+
+**因此 AC-2 不可能在本机自动化**：5.9.x 工程目录里的 `draft_content.json` 是加密/带签名的，凭空造一个不会被 CLI 认；只能用真实 5.9.x 客户端建一个空工程。这一点已写进验收清单 §2.0，并把「BLOCKED」的判定条件写实。
+
+**代码侧这轮做的**（不夸大，只做能做的）：
+
+| 改动 | 理由 |
+| --- | --- |
+| `DraftLibraryProbeResult.compatibleSeeds` | 区分「库里有 5.9 工程但被 refuse」与「根本没有 5.9 工程」，两者的修法不同 |
+| `ok` 现在要求 `compatibleSeeds > 0` | 没有可用模板时，「库可写」是个假绿灯：能写但一定失败 |
+| 汇总文案 | 明确输出「库里没有 5.9.x 种子工程（适配器需要可读的 5.9.x 工程作模板）」 |
+
+**需要你拍板（Q-15）**：产品对剪映版本的支持口径是什么？三个选项——① 明确「仅支持剪映 5.9.x 环境」并在安装/文档里写死；② 投入做 11.x 写入路径（等 capcut-cli 支持或自研模板转换，工作量未知）；③ 保留 5.9.x 路径 + 提供「导入一个 5.9.x 模板」的引导。我倾向 ③：成本最低、不假装支持 11.x，也不把用户直接挡在门外。**在你回答前我不改产品口径，只把事实说清。**
+
+实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **116 文件 / 750 用例 PASS**；`npm run build` PASS。
+
+### 25.24 画面来源验证：场景检测被实测否掉，改用缩略帧签名（2026-12-04，第二十五轮）
+
+**动机**：AC-3 的核心不是「时长对不对」，而是「成片里那一段，是不是我选的那段素材」。此前的 A 类检查只能证明时长、帧数、无黑场，证明不了画面来源。
+
+**第一版方案（已废弃）**：用 FFmpeg 的 `scene` 分数找切点（`select=gt(scene,阈值),showinfo`），再断言「计划切点 ±1 帧内必须出现画面变化」。测试写在 `src/main/services/mp4-scene-probe.ts`，接进 `mp4_cut_alignment`。
+
+**实测否掉的证据**（这条必须留档，否则以后还会有人想用场景检测）：
+
+| 观测 | 结果 |
+| --- | --- |
+| 三段彩条拼接成片，检测到的变化点 | `[4021]` —— **漏掉 2000ms 那个切点** |
+| 把阈值从 0.4 一路降到 0.02 | 仍然是 `[4021]` |
+| 用 4×3 缩略帧直接看画面（平均 RGB） | 0.2/1.2/1.9s ≈ `[121,130,128]`；2.1/2.9/3.9s ≈ `[89,92,107]`；4.1/5.5s ≈ `[44,41,44]` |
+
+结论：**画面确实在 2.0s 换了**，只是 `testsrc → smptebars` 这种「同样花哨、只是内容不同」的切换在 scene 分数上不敏感。scene 衡量的是结构/直方图突变，拿它当切点验收会漏判，所以整条方案连同 `mp4-scene-probe.ts` 一起删除。
+
+**采用方案**：`src/main/services/mp4-frame-probe.ts`
+
+- `frameSignature(file, atMs)`：取该时刻一帧，缩到 4×3，算平均 RGB。
+- `signatureDiff(a, b)`：平均通道差（0–255）。
+- `verifySegmentFrames({segments, outputPath, sourcePaths, segmentAssetIds, tolerance=18, maxSegments, probe})`：逐段比对「成片第 N 段中点帧」与「声明素材在 `srcInMs + 段时长/2` 处的帧」。任一段对不上 → 整体不 ok。
+- `maxSegments`（端口里用 6）：段多时均匀抽样，避免 30 段 spawn 60 个 ffmpeg 拖慢交付。抽样是**有代价的诚实**：检查名与消息里只说「抽样了 N 段」，不暗示全量验证过。
+
+判定口径为什么是「帧对帧」而不是「切点存在」：前者直接回答「这段画面来自哪」，后者只能回答「这里换过画面」。前者对逐段替换、重排、错位都敏感；后者对「用同一个素材的另一段替换」完全无感。
+
+**落地**：端口在 `ffmpegRenderSegments` 之后算 `frameMatches` 并放进 `Mp4PortResult`；`finishMp4` 传给 `buildMp4Checks` 的新检查 `mp4_frame_source_match`（A 类）：全部对得上 → `pass`（附最大通道差），有对不上 → `fail` 并列出最差段号；没测到 → 不出现该检查（不伪造）。
+
+**验收**：
+
+- `tests/delivery-media-reality.test.ts`（真 FFmpeg、真编码器）：`mp4_frame_source_match` 必须是 `pass`；时长在 `toleranceMs(25fps, n=3)=162ms` 内；150 帧 ±2；`blackdetect` 无黑场；段序检查仍是 `warn`（回显不是证据）。
+- `tests/mp4-frame-probe.test.ts` 6 例：噪声下差异 ≤8、换素材差异 >100、部分段对不上判不 ok、素材路径缺失不静默跳过、探针读不出帧判失败、抽样上限内只探测 6 段（12 次探针）。
+- 全量 **117 文件 / 756 用例 PASS**；`npm run build` PASS。
 
