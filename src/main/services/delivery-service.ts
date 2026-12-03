@@ -177,6 +177,23 @@ export function listDeliveryJobs(input: { projectId: string; editPlanId?: string
   return rows.map(toView);
 }
 
+/**
+ * 事件载荷上限（SPEC §17.2）：交付事件是审计线索，不是数据仓库。
+ * 超限的载荷会被截断成 {truncated:true, bytes, preview}，而不是把 8MB 的 checks
+ * 写进 delivery_events 让列表接口拖死。
+ */
+const MAX_EVENT_PAYLOAD_BYTES = 4096;
+
+function serializeEventPayload(payload: Record<string, unknown>): string {
+  const encoded = JSON.stringify(payload);
+  if (Buffer.byteLength(encoded, "utf8") <= MAX_EVENT_PAYLOAD_BYTES) return encoded;
+  return JSON.stringify({
+    truncated: true,
+    bytes: Buffer.byteLength(encoded, "utf8"),
+    preview: encoded.slice(0, 512),
+  });
+}
+
 function recordEvent(
   job: Pick<DeliveryJobRow, "id" | "project_id">,
   kind: string,
@@ -188,7 +205,7 @@ function recordEvent(
       `INSERT INTO delivery_events (id, project_id, delivery_job_id, kind, schema_version, payload_json, created_at)
        VALUES (?, ?, ?, ?, 1, ?, ?)`
     )
-    .run(randomUUID(), job.project_id, job.id, kind, payload ? JSON.stringify(payload) : null, now);
+    .run(randomUUID(), job.project_id, job.id, kind, payload ? serializeEventPayload(payload) : null, now);
 }
 
 export interface StartDeliveryInput {

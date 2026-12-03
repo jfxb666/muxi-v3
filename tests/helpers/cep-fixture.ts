@@ -77,3 +77,69 @@ export function buildCepSpec(overrides: Partial<CepSpec> = {}): CepSpec {
 export function seedProject(db: DatabaseSync, rootPath: string, id = "p1"): void {
   db.prepare("INSERT INTO projects (id, name, root_path) VALUES (?, ?, ?)").run(id, "测试项目", rootPath);
 }
+
+/**
+ * 方案/素材种子（从 edit-plan-from-variant 测试提取，供多个测试文件共用）。
+ * 只写 NOT NULL 必需列：assets(id, project_id, source_path, has_audio, availability_status) 之外
+ * 的列都由这个助手显式给值，避免每个用例重复铺一遍 15 个字段。
+ */
+export function seedAsset(
+  db: DatabaseSync,
+  id: string,
+  options: {
+    projectId?: string;
+    rootPath?: string;
+    contentHash?: string | null;
+    durationMs?: number | null;
+    width?: number | null;
+    height?: number | null;
+    fps?: number | null;
+    hasAudio?: number;
+    availability?: string;
+  } = {}
+): void {
+  db.prepare(
+    `INSERT INTO assets (id, project_id, source_path, content_hash, duration_ms, width, height, fps, has_audio, availability_status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    options.projectId ?? "p1",
+    `${options.rootPath ?? "C:/tmp/p1/media"}/${id}.mp4`,
+    "contentHash" in options ? (options.contentHash as string | null) : SOURCE_SHA,
+    options.durationMs === undefined ? 300_000 : options.durationMs,
+    options.width === undefined ? 1080 : options.width,
+    options.height === undefined ? 1920 : options.height,
+    options.fps === undefined ? 30 : options.fps,
+    options.hasAudio ?? 1,
+    options.availability ?? "available"
+  );
+}
+
+export function seedBatch(
+  db: DatabaseSync,
+  options: { projectId?: string; batchId?: string; variantId?: string; variantTitle?: string; minSec?: number; maxSec?: number } = {}
+): void {
+  const projectId = options.projectId ?? "p1";
+  db.prepare(
+    `INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec)
+     VALUES (?, ?, '测试批次', 10, ?, ?)`
+  ).run(options.batchId ?? "b1", projectId, options.minSec ?? 30, options.maxSec ?? 180);
+  db.prepare(`INSERT INTO variants (id, batch_id, strategy_type, title) VALUES (?, ?, 'auto', ?)`).run(
+    options.variantId ?? "v1",
+    options.batchId ?? "b1",
+    options.variantTitle ?? "第一组 A"
+  );
+}
+
+export function seedSegments(
+  db: DatabaseSync,
+  rows: Array<{ assetId: string | null; startMs: number; endMs: number; role?: string; variantId?: string }>
+): void {
+  const insert = db.prepare(
+    `INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`
+  );
+  rows.forEach((row, index) => {
+    insert.run(`s${index}`, row.variantId ?? "v1", row.assetId, index, row.role ?? "body", row.startMs, row.endMs);
+  });
+}

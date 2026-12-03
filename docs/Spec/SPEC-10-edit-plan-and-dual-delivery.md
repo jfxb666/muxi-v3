@@ -713,6 +713,8 @@ edit_plans 1 ──< delivery_jobs (target='mp4')     ──> render_jobs 1:1
 | `export_records` | 不变（单 clip 导出是另一条路） | 不变 |
 | `task_events` | 不变 | `delivery_events` 是并列新表，不复用 `task_events`（不同主体、不同生命周期） |
 
+> `delivery_events.payload_json` 有 **4KiB 上限**（超出写 `{truncated:true,bytes,preview}`）：事件是审计线索，完整证据在 `delivery_jobs.checks_json` / `draft_exports.checks_json`。
+
 ### 10.5 取消 / 暂停语义
 
 | target | 暂停 | 恢复 | 取消 |
@@ -1395,6 +1397,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四轮：交付后的可操作性（对应 §25.5）——`facts` 带 `outputPath`/`draftPath`（隔离后真实路径）；面板成功态加「打开成片/打开草稿」；新增 `src/renderer/src/lib/delivery-copy.ts`（21 个错误码的人话 + 阶段中文）与 `canRetry()` 作为重试唯一判据；`muxi:delivery:executeNext` 从 preload 与 `global.d.ts` 移除。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 98 文件 / 670 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第五轮：MP4 交付并入 render_jobs / qa_reports（对应 §25.6，收口 §25.2 #1 与 Q-14）——沿用 `render-service` 的「派生 clip」做法：`clips(status='derived')` → `render_jobs(succeeded, edit_plan_id)` → `qa_reports(ruleset_version=2, edit_plan_id)`；投影在 `settle()` 的 `afterSucceed` 同事务内完成；素材缺失时记 `artifact_projection_skipped` 且不判交付失败。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 99 文件 / 674 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第六轮：启动期隔离崩溃遗留草稿（对应 §25.7，§25.2 #3 一半）——`reconcileOrphanDrafts()` 只认侧车 `workflowRunId=delivery:<jobId>`，只改名不删除，已登记目录跳过，并写 `orphan_draft_quarantined` 事件；`startDeliveryDriver()` 接线。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 100 文件 / 679 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第七轮：审计载荷上限与幂等/并发不变量（对应 §25.8）——`delivery_events` 载荷封顶 4KiB（超出截断为 `{truncated,bytes,preview}`）；新增 `tests/delivery-idempotency.test.ts`（deliveryKey 恒定 / 逐 target profileDigest / 重复 start 不新增行 / canonicalJson 键序无关 / 并发 tick 只认领一次）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 102 文件 / 684 用例 PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1497,3 +1500,14 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 5 | 启动期接线 | `startDeliveryDriver()` 在 `recoverInterruptedDeliveries()` 之后调用，命中即打日志 | `src/main/services/delivery-driver.ts` |
 
 **仍未做**：`.tmp` 中间产物清理；把「写盘 → 插行」改成端口分两段回报（需要 `createNativeJianyingDrafts` 的协议改造，属于 adapter 层变更）。
+### 25.8 2026-12-04 第七轮：审计载荷上限与幂等/并发不变量
+
+两个容易被忽略、但在真实使用中一定会咬人的点：
+
+| # | 问题 | 处理 | 证据 |
+| --- | --- | --- | --- |
+| 1 | `delivery_events.payload_json` 无上限：一次 `migrated_from_render` 可以把整份 `checks`（含 30 段证据）写进事件表，列表接口随之变慢，数据库无界增长 | `recordEvent` 统一走 `serializeEventPayload()`：超 4KiB 的载荷改存 `{truncated:true, bytes, preview(512)}`；完整证据本来就在 `delivery_jobs.checks_json` / `draft_exports.checks_json`，事件表只做线索 | `src/main/services/delivery-service.ts` `MAX_EVENT_PAYLOAD_BYTES` |
+| 2 | 「同一 CEP 重复点开始交付」和「并发 tick」这两条不变量此前只有文字 | `tests/delivery-idempotency.test.ts`：同 spec 同 target 的 `deliveryKey` 恒定、两次 `createEditPlanFromVariant` 的 `specSha256` 相同、改 mp4 profile 只改 mp4 的 `profileDigest`、重复 `startDelivery` 不新增行、`canonicalJson` 对键序不敏感（逐层反序后 sha 不变） | 同上 5 例 |
+| 3 | 调度器并发 | 并发两次 `runDeliveryTickOnce()` 只有一次真正认领（`ticking` 串行锁），`attempt` 保持 1 | 同上「并发 tick 只认领一次」 |
+
+**为什么载荷要截断而不是拒绝**：事件是诊断线索，丢一条事件比丢一次交付更糟；截断后仍保留 `bytes` 与 512 字节预览，排查时能看出「这里有个大对象」，需要细节就去查 `checks_json`。
