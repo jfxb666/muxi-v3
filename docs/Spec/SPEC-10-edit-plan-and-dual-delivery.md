@@ -1,0 +1,1384 @@
+# SPEC-10 — CEP（Canonical Edit Plan）与 MP4 / 剪映双交付技术规格
+
+- **状态**：`NOT RUN`（本文件为技术 SPEC 初稿，2026-12-03 提交；**未实施**，等产品负责人审阅）
+- **优先级**：P0（决定 MUXI 能否从"草稿生成器"变成"剧情剪辑专家 + 双交付"）
+- **编写 / 测量日期**：2026-12-03（Asia/Shanghai）
+- **基线**：分支 `fix/muxi-review-remediations-v1`，HEAD `78954b878e9c55d6f5f314af985fa227f37112ea`（2026-12-03 15:39:03）
+- **本文件的责任源地位**：`docs/Spec/SPEC-10…` 是「CEP 数据契约 + 双交付执行契约 + 一致性 QA + v30 schema 建议」的唯一工程责任源。产品范围仍归 `docs/product/MUXI_IMPLEMENTATION_GAP_AND_TASKS.md`，滚动状态仍归 `docs/product/MUXI_PROJECT_MANAGEMENT_AND_ROADMAP_2026-11-28.md`，长期规则仍归 `AGENTS.md`。
+- **本轮范围**：只做盘点和出 SPEC。**不写业务代码、不改 UI、不改 workflow 状态机、不执行 migration、不改 `AGENTS.md`。**
+
+---
+
+## 0. 一页结论（TL;DR）
+
+1. 现有系统的真实形状是「一个 workflow run → 10 个 stage → `jianying_projects` artifact」，**时间线语义只存在于 `variant_segments(start_ms/end_ms)` 与剪映适配器的 `cursorMs` 累加里**，没有单一机器可读的「剪辑意图」文档。这是"剧情剪辑专家"和"双交付"都做不动的根因。
+2. 推荐引入 **CEP（Canonical Edit Plan）**：一份**不可变、内容寻址、纯语义（不含时间线绝对位置、不含绝对路径）**的 JSON 文档，作为 MP4 与剪映草稿的**唯一共同输入**。两个交付物是同一个 CEP 的**两个投影**，不是两条流水线。
+3. 推荐 **`edit_plans` 薄表 + `delivery_jobs` 双目标（`mp4` / `jianying`）+ 复用既有 `render_jobs` / `qa_reports` / `approvals` / 剪映适配器**，而不是把双输出塞进同一个 workflow stage（方案 C 被否，理由见 §5）。
+4. 时间语义必须是**整数毫秒 + 半开区间 + 派生时间线位置**，帧与微秒只出现在投影层，且换算用**整数有理数运算**（§9）。
+5. 一致性 QA 对 MP4 是**帧级可信**，对剪映只能做到**结构级 + CLI 级**（剪映 11.x 草稿加密不可回读，`docs/product/MUXI_IMPLEMENTATION_GAP_AND_TASKS.md:40`）。这个不对称必须在 SPEC 里写明，不能在验收里假装对等（§13.5）。
+6. 附录给出可直接落地的 v30 DDL、11 个新 IPC channel、30 条单测用例、验收命令与状态判定表。
+
+---
+
+## 1. 背景与输入
+
+### 1.1 用户本轮书面要求（原文要点，视为任务基线）
+
+> 「现在开始执行 MUXI 剧情剪辑专家升级任务。」「本轮必须产出正式技术 SPEC。」「SPEC 必须明确数据契约、版本管理、时间语义、双输出任务状态、部分成功、幂等重试、崩溃恢复、一致性 QA、数据库 migration、IPC 影响面和测试验收标准。」「请比较可行技术方案，说明推荐方案和理由，并区分已经确认的决策、代码事实、工程建议和待我确认的问题。」
+
+门禁（用户明确列出，本 SPEC 全程遵守）：不重复询问 PRD 已确认的产品决策；不写业务代码；不改 UI / workflow 状态机 / migration；不覆盖工作区现有改动；SPEC 完成后停止等审阅；未经批准不得进入实施计划；实施计划获批后才允许 TDD。
+
+### 1.2 指定输入的不可达取证（**必须如实记录**）
+
+用户要求先读 GitHub 分支 `docs/muxi-story-editing-prd-handoff-2026-12-03` 上的两份文档：
+
+- `docs/product/MUXI_PRODUCT_UPGRADE_PRD_STORY_EDITING_EXPERT_2026-12-03.md`
+- `docs/product/MUXI_LOCAL_AGENT_HANDOFF_STORY_EDITING_EXPERT_2026-12-03.md`
+
+2026-12-03 实测结论：**本轮无法读取**。取证：
+
+| 探测 | 结果 |
+| --- | --- |
+| `curl https://github.com/jfxb666/muxi-v3` | HTTP code `000`（TCP 不通） |
+| `git fetch --all` | `Recv failure: Connection was reset` |
+| `gh` CLI / `~/.git-credentials` / `GITHUB_TOKEN` | 均不存在 |
+| gh-proxy.com、ghproxy.net、cdn.jsdelivr.net 取 raw 文件 | 返回 GitHub 原生 404 |
+| `api.github.com/repos/jfxb666/muxi-v3` | 404（私有或已改名，**无凭据不可读**） |
+| 本地两个 clone（`muxi-v3`、`muxi-v3-v064`）、`muxi-handoff-2026-11-30.bundle` | 均无该 docs 分支 |
+| 全盘 `*STORY_EDITING*` | 0 命中 |
+
+因此本 SPEC 的**产品侧基线**只能来自三处，并逐条标源：
+
+1. 用户本轮书面要求（`用户本轮要求`）；
+2. 仓库内既有责任源（`AGENTS.md`、`docs/product/*`、`docs/CHATGPT_DEVELOPMENT_HANDBOOK.md`）；
+3. 代码实测（`代码事实`，带 `文件:行号`）。
+
+PRD 原文中可能已确认、但本地无从核实的点，统一进 §21 待确认问题列表，并在 §2 明确标注哪些判据是**代 PRD 暂定**的。**本 SPEC 不假装读过两份文档。**
+
+### 1.3 三类标记约定（贯穿全文）
+
+| 标记 | 含义 |
+| --- | --- |
+| `【决策】` | 已有权威来源（用户本轮要求 / AGENTS.md / 既有责任源）明确规定，本 SPEC 不重开讨论 |
+| `【事实】` | 2026-12-03 在本地代码或实测输出中可直接验证，附 `文件:行号` 或命令 |
+| `【建议】` | 工程判断，需要评审但不需要产品决策 |
+| `【待确认 Q-nn】` | 只有产品负责人能裁决，见 §21 |
+
+---
+
+## 2. 术语与「剧情剪辑专家」的可测判据
+
+| 术语 | 定义 |
+| --- | --- |
+| **CEP** | Canonical Edit Plan：一份不可变、可哈希、纯语义的剪辑计划 JSON（§7） |
+| **spec** | CEP 内承载全部语义的子对象；规范序列化后取 sha256 即 `specSha256`（§8.4） |
+| **envelope** | CEP 的身份与审计外壳（planId / planVersion / createdAt / createdBy / derivedFrom） |
+| **Delivery** | 一个 `(CEP, target)` 的交付任务，`target ∈ {mp4, jianying}` |
+| **Delivery Key** | `sha256(specSha256 \| profileDigest \| target)`，幂等唯一键（§11） |
+| **部分成功** | 同一 CEP 的两个 target 一个终态 `succeeded`、另一个 `failed`/`cancelled`（§10.3，**派生值不落库**） |
+| **一致性 QA** | 拿 CEP 当期望值去校验产物（MP4 / 草稿），以及两个产物互相校验（§13） |
+| **投影** | 由 CEP 单向派生出渲染器输入或草稿时间线；投影不反向修改 CEP |
+
+「剧情剪辑专家」不是营销词，本 SPEC 把用户要的能力落成 6 条可测判据（**其中 D3/D4 依赖 PRD，见 Q-03**）：
+
+| ID | 判据 | 现状 |
+| --- | --- | --- |
+| D1 | 一条成片的片段序列由「选起点 + 选终点 → 连续展开」决定，中间不自由拼接 | `【事实】` SPEC-09 已实现（`continuous-range.ts`、v26 `variant_segments.asset_id`） |
+| D2 | 成片时长可控（批次 `duration_min_sec`/`duration_max_sec`） | `【事实】` `batches` 表 + `variant-validator` |
+| D3 | 同一 CEP 能同时产出**帧级可校验的 MP4** 与**可被剪映打开的草稿**，两侧段序/段数/时长一致 | **缺失**，本 SPEC 定义 |
+| D4 | 任一交付物失败/中断不得污染另一个，且可单独重试到收敛 | **缺失**，本 SPEC 定义 |
+| D5 | 交付结论机器可判（PASS/FAIL/BLOCKED/NOT RUN），不允许"渲染完了就算成功" | 部分具备（`src/main/media/qa.ts` 14 项），缺 CEP 对照 |
+| D6 | 全部产物可溯源到源素材时间码（`assetId + srcInMs + srcOutMs`） | 部分具备（`variant_segments`），草稿侧只到侧车 |
+
+---
+
+## 3. 现状盘点（代码事实）
+
+### 3.1 数据层
+
+`【事实】` `src/main/database/migrations.ts` 共 1040 行，**最新版本 v29**（`app-settings`，:974-990）；`runMigrations` 在 :992 起，`PRAGMA journal_mode = WAL`。
+
+| 表 | 行号 | 与本次相关的关键列 |
+| --- | --- | --- |
+| `projects` | :14-21 | `root_path`（项目根，唯一绝对路径来源） |
+| `assets` | :23-42 | 时长/分辨率/fps/文件大小探测结果 |
+| `clips` | :44-56 | `asset_id` + `start_ms`/`end_ms` |
+| `render_jobs` | :58-73 | `status`、`progress_stage`、`progress_percent`、`error_code`、`ffmpeg_command`、`checkpoint_ref`；v2 :203-204 追加 `variant_id`/`batch_id`；v5 :278 追加 `pause_requested` |
+| `task_events` | :75-86 | 任务事件流 |
+| `qa_reports` | :88-95 | `overall_status`、`checks`(JSON)、`ruleset_version` |
+| `candidates` | :130-147 | 候选片段（人审对象） |
+| `batches` | :150-168 | `target/min/max_count`、`duration_min_sec`/`duration_max_sec`、`quality_threshold`、`dedupe_threshold`；v25 :879-887 追加 `max_hook_reuse`/`max_ending_reuse`；:957 `quality_report` |
+| `variants` | :171-182 | `strategy_type`、`title`、`hook`、`synopsis`、`status`、`plan_status`；:962 `ending_candidate_id` |
+| `variant_segments` | v26 重建 :894-912 | `asset_id`(可空) + `candidate_id`(可空) + `order_index` + `role` + `start_ms`/`end_ms` |
+| `variant_plan_versions` | :258-267 | `version` + `segments`(JSON) + `UNIQUE(variant_id, version)` ← **现有最接近 CEP 的东西：只存"哪几段"，不存样式/音频/交付规格，且以 variant 为锚而非不可变计划** |
+| `export_records` | :364-376 | 导出记录 |
+| `approvals` | v2 建表 :194-201；v11 `approval-qa-binding` :394-410 加 `qa_report_id`/`invalidated_at` | QA 门禁绑定 |
+| `workflow_artifacts` | v12 建表 :450-462；v14 `workflow-artifact-integrity-cache` :511-534 加 `stage_config_hash`/`producer_version`/`size_bytes`/`verified_at` + `idx_workflow_artifacts_unique_key`（:524-525） | artifact key 唯一 + 复用索引 |
+
+时间戳风格统一 `TEXT NOT NULL DEFAULT (datetime('now'))`（`【事实】` :19-20 等），新增表沿用。
+
+### 3.2 服务层
+
+| 能力 | 位置 | 现状 |
+| --- | --- | --- |
+| 变体渲染启动 | `render-service.ts:190` `startVariantRender` | 幂等：同 `(run, stage, idempotencyKey)` 复用既有 job（:197-206 → `workflow-render-link.ts:87`） |
+| 渲染执行 | `render-service.ts:507` `executeRender` | 逐段 ffmpeg；`cancel:595` / `pause:648` / `resume:704` / `retry:774` |
+| 单 clip 导出 | `export-service.ts:95` `exportRender` | 单 job → 单文件 |
+| QA | `src/main/media/qa.ts:412` `runQaChecks` | **14 项**：`file_exists/file_size/decodable/duration_match/resolution_min/audio_present/black_frames/audio_level/audio_peak/silence/subtitle_safe_margin/shot_continuity/join_integrity/media_scan` |
+| 剪映草稿生成 | `jianying-adapter.ts:492` `createNativeJianyingDrafts` | 调 `capcut-cli 0.36.0`（:10）编译 + `lint` + `version`；草稿库根由 `resolveJianyingDraftsDir():258` 硬编码平台路径 |
+| 时间线规格 | `jianying-adapter.ts:67` `buildCapcutTimelineSpec` | **`cursorMs` 累加**计算 start/duration，秒为单位写出；片尾/模板各自独立轨；**不写字幕轨**（:97-100） |
+| 多时间线装配 | `src/main/workflows/short-drama-batch/multi-timeline-assembler.ts:150` `validateMultiTimelineDraft` / `:278` `assembleMultiTimelineDraft` | 结构校验 + 单草稿多时间线 |
+| 草稿侧车 | `jianying-adapter.ts:234-246` `DraftSidecar`（`schemaVersion:2`、`workflowRunId`、`sourceFingerprint`、`timelines[{timelineId,name,variantId,durationUs}]`、`capcutCliVersion`、`status: created_pending_lint\|ready\|lint_failed`） | 落 `.muxi-workflow.json`（:377）；这是**剪映侧唯一可回读的 MUXI 元数据** |
+| 失败草稿清理 | `jianying-adapter.ts:359` `removeFailedDraftDirectory` | **直接删除目录**（与 AGENTS.md §6「不擅自删除」存在张力，见 Q-12） |
+
+### 3.3 workflow 内核
+
+`【事实】` `src/main/workflows/contracts.ts:2-21`：
+
+- `risk ∈ {read_only, local_write, media_write, external}`
+- `permission ∈ {project.read, asset.read, evidence.read, artifact.write, media.process, draft.write, network.call, shell.execute}`
+- run 状态 `queued|running|paused|completed|completed_with_errors|failed|cancelled`
+- stage 状态 `pending|ready|running|completed|failed|blocked|skipped`
+- `WorkflowValidationReport { status: PASS|FAIL, validator, version, checkedAt, checks[] }`
+
+`【事实】` `short-drama-batch/workflow.ts:3-18` 十阶段：`inventory → ocr → audio-index → story-understanding → duration-solver → audio-snap → validate-iterate → draft-build → jianying-export → human-review`；**workflow description 原文「不渲染、不导出成片」（:5）**。
+
+`【事实】` `src/main/workflows/workflow-service.ts`：`claimNextWorkflowStage:86`、`completeWorkflowStage:127`、`failWorkflowStage:153`、`retryFailedWorkflowStage:168`、`recoverInterruptedWorkflowRuns:185`（启动时把遗留 `running` 重置 `pending`）、`pauseWorkflowRun:210`。
+
+### 3.4 Artifact 层
+
+`【事实】` `src/main/workflows/artifact-store.ts`：`writeWorkflowArtifact:108`、`importWorkflowArtifact:118`、`findReusableWorkflowArtifact:161`、`getWorkflowArtifactFilePath:164`、`computeWorkflowSourceFingerprint:64`、`computeWorkflowStageConfigHash:58`；内容寻址 `objects/<sha[0:2]>/<sha>.artifact`，`muxi-artifact://sha256/<64hex>`（`docs/CHATGPT_DEVELOPMENT_HANDBOOK.md` §2）。剪映产物 key 为 `jianying_projects`，`src/main/workflows/short-drama-batch/executors.ts:759-800` 写入，:753-758 校验草稿数==变体数、:803-825 产出 6 条 validation id（`native-count`/`multi-timeline`/`lint`/`version-guard`/`outro-track`/`template-track`）。
+
+### 3.5 IPC / preload
+
+`【事实】` `src/main/ipc/register-ipc.ts` 1641 行、**158 个 handler**；命名 `muxi:<group>:<action>`；`withTrustedSender:82` 统一包裹 `assertTrustedIpcSender`。preload 暴露 **33** 个命名空间（2026-12-03 实测 `src/preload/index.ts`；早期稿误记 34 且清单漏 `developerAgent`）（projects/assets/scan/clips/render/tasks/system/providers/agent\*/ai/workflows/workflowAuto/candidates/evidence/storyKnowledge/packaging/templates/outros/batches/approvals/exports/quality/reports/backup/diagnostics/update/dialog/shell）。新增 channel 会把 158 变成 169（§15.1 共 11 个），**文档里"158 handlers"的数字必须带测量日期更新**（§22）。
+
+### 3.6 能力矩阵（针对双交付的缺口）
+
+| 需求 | 现状 | 判定 |
+| --- | --- | --- |
+| 机器可读的单一剪辑意图 | `variant_segments` + `variant_plan_versions`，缺样式/音频/交付规格 | **半具备** |
+| 时间语义统一 | 源 ms（`variant_segments`）→ 秒（capcut spec）→ µs（sidecar、assembler）；三套换算散落在两处 | **缺失** |
+| MP4 作为一等交付 | `render_jobs` 可渲，但**任何入口都只按 variant/clip 渲，没有"按 CEP 渲"**；QA 无 CEP 期望值 | **缺失** |
+| 双交付任务状态 | 只有 `render_jobs` 单链 + workflow stage 状态；无 per-target 状态 | **缺失** |
+| 部分成功 | 无 | **缺失** |
+| 幂等 | workflow 层 `(run, stage, idempotencyKey)` ✅；交付层无 | **半具备** |
+| 崩溃恢复 | workflow run/stage ✅（:185）；草稿目录侧车有 `created_pending_lint` 但**无启动扫描**；MP4 有 pause/resume 但**无重启自愈** | **半具备** |
+| 一致性 QA | 14 项媒体检查 + 草稿结构校验 ✅；缺 CEP↔产物对照、缺跨输出对照 | **半具备** |
+
+---
+
+## 4. 新旧产品责任源冲突分析
+
+冲突判定标准：**同一事实出现在两处且结论不同**。下表每行给出「以谁为准」的建议，但**只有产品负责人能批准改责任源**（AGENTS.md §2「文档冲突时不要自行猜测」）。
+
+| # | 冲突点 | 旧责任源（原文位置） | 新要求来源 | 影响 | 建议裁决 |
+| --- | --- | --- | --- | --- | --- |
+| **C1** | 交付物到底是剪映草稿还是「草稿 + MP4 双交付」 | `AGENTS.md` §1：「交付物是剪映草稿，**不是 MUXI 自己渲染的 MP4**。本地渲染只用于预览、校验和兜底」；同句见 `docs/CHATGPT_DEVELOPMENT_HANDBOOK.md:12` | `用户本轮要求`：SPEC 必须定义「MP4/剪映双交付」 | **最高**。若 MP4 升为一等交付物，AGENTS.md §1 与 Handbook §1 的核心链路表述都要改，且 `render_jobs` 的地位从"预览/兜底"变成"交付产物"，连带影响 QA 门禁与验收口径 | `【待确认 Q-02】` 必须先裁决。本 SPEC 采用「MP4 = 一等交付物，但仍不取代草稿作为主交付」的中间解释（§7.1 `delivery` 段），若裁决为"MP4 仍是兜底"，§10/§13 的 mp4 target 降级为可选产物，其余不变 |
+| **C2** | "不以 MP4 为当前交付目标" | `docs/product/MUXI_IMPLEMENTATION_GAP_AND_TASKS.md:39`：「不以 MUXI 渲染最终 MP4 作为当前交付目标」 | 同上 | 与 C1 同源，但它是**产品范围**责任源，修订需产品负责人签字 | 随 C1 一起裁决 |
+| **C3** | workflow 是否允许产出成片 | `src/main/workflows/short-drama-batch/workflow.ts:5` description：「不渲染、不导出成片」 | 双交付要求在 workflow 内驱动 MP4 | 代码里的契约文字，改它属于改 workflow 契约（本轮**不改**） | `【建议】` 实施阶段的第一个 commit 就应更新该 description 并同步 `docs/workflows` 说明；本轮只登记 |
+| **C4** | 剪映侧能力是否可用 | `docs/chatgpt-handoff-2026-12-03.md:101`：「OCR、音频分析、剧情理解、时长求解、**剪映对接**等 v0.7 执行器未实现」 | 代码事实：适配器早已存在（`jianying-adapter.ts:492`）且 roadmap M4 已机器 PASS | **版本漂移**（旧交接文档没跟上代码）。后果：若按旧文档做计划会误判"从零开始" | `【建议】` 以 roadmap:35 与代码为准，旧交接文档标注"剪映对接已落地，描述过期" |
+| **C5** | 剪映 11.8 能否写入 | roadmap:35 记「产品路径在本机仍被 F1 版本守卫挡住（`write_guard=refuse`），探针靠 `--force-write` 写入」 | 双交付要求"用户点一下就能拿到草稿" | 若版本守卫拒绝，jianying target 常态 `BLOCKED`，双交付在真实机器上退化为单交付 | `【待确认 Q-08】` 是否把 `--force-write` 暴露为用户显式选项（现在 `safety.forceWrite=false`，`executors.ts` 固定值） |
+| **C6** | 一组多少条 / 多长 | `MUXI_IMPLEMENTATION_GAP_AND_TASKS.md:25`「一组 10–20 条、2–8 分钟」；`batches` 表有 `min/max_count`、`duration_min/max_sec` | 本轮未提 | 影响 CEP 校验的时长/条数上下限 | `【事实】` 以 DB 列运行期值为准，SPEC 校验只读 `batches` 行，不硬编码 10–20/2–8 |
+| **C7** | 草稿失败目录能否删 | `AGENTS.md` §6「不应未经用户确认删除原始素材」；`jianying-adapter.ts:359` `removeFailedDraftDirectory` 直接删目录 | 崩溃恢复要求"不丢用户可恢复的东西" | 现有实现会删**我们自己刚建的**失败草稿目录（不是用户素材），风险可控但与"隔离而非删除"不一致 | `【待确认 Q-12】` 建议改为"移到 `._muxi_quarantine/` 并记录"，需产品确认是否接受磁盘增长 |
+
+**不冲突但需澄清**（避免以后被当成冲突）：`MUXI_DUAL_MODE_UX_SPEC.md:56-57`「剪映草稿交付需要独立版本，不覆盖历史导出」「不把快速生产描述为已实现一键全自动交付」——与本 SPEC 的"每 CEP 每 target 独立 job、不覆盖历史"完全一致，**作为设计约束吸收**（§10.1、§8.2）。
+
+---
+
+## 5. 可行技术方案比较
+
+### 方案 A — 在现有 `variants` / `variant_segments` 上加列
+
+做法：给 `variants` 加 `style_json`、`audio_json`、`delivery_json`，渲染与草稿都从这三列读。
+
+- 优点：改动最小，无新表，`variant_plan_versions` 已有版本机制可借用。
+- 致命缺陷：① 三列各自可变，无法表达"这一版计划是一个不可分割的整体"；② 无法对**内容**做哈希（多列分别序列化顺序不稳定）；③ 一个 variant 的渲染/草稿产物无法反查"当时用的是哪一版语义"；④ 样式改动会**原地改写**历史，违反「剪映草稿交付需要独立版本，不覆盖历史导出」（`MUXI_DUAL_MODE_UX_SPEC.md:56`）。
+- **否决。**
+
+### 方案 B — CEP 文档 + 薄关系表 + 双 target delivery（**推荐**）
+
+做法：`spec` 子对象承载全部语义 → 规范序列化 → `specSha256`；`edit_plans` 只存身份/版本/哈希/状态；`delivery_jobs` 每个 `(plan, target)` 一行；MP4 复用 `render_jobs`，剪映复用 `jianying-adapter` 并新增 `draft_exports` 记录。
+
+- 优点：① 单一语义源，天然可哈希 → 幂等键稳定；② 历史不可变（只 INSERT 新 planVersion，不 UPDATE 语义）；③ 两个 target 独立状态机 → 部分成功自然成立；④ 复用度最高（既有 `render_jobs`/`qa_reports`/`approvals`/artifact/适配器全不动协议）；⑤ 崩溃恢复边界清晰（§12）。
+- 代价：新增 3 张业务表（`edit_plans`/`delivery_jobs`/`draft_exports`）+ 1 张事件表（`delivery_events`）+ 1 个可空外键；CEP 需要一层校验器；时间线位置必须派生（不能存，否则又成双真源）。
+- **推荐。**
+
+### 方案 C — 双输出作为同一 workflow run 的兄弟 stage（`render-mp4` + `jianying-export`）
+
+做法：在 10 阶段 workflow 里并列两个交付 stage，各自 `media_write` / `draft.write`。
+
+- 优点：不用新表，状态机现成，UI 已有 stage 视图，`recoverInterruptedWorkflowRuns` 免费拿到恢复。
+- 致命缺陷：① workflow stage 的粒度是"一批"（`draft-build` 一次出 N 条），**无法表达"这一条 MP4 成了、那条草稿失败了"**，部分成功无处安放；② 两个 stage 的重试粒度是整批，重试 MP4 会连带重跑草稿；③ `render_jobs` 与 workflow stage 已经是两层，再加一层 target 语义会把 `workflow-render-link` 的三元幂等键扩成四元，历史数据无法迁移。
+- **否决**（但保留"在 workflow 内**触发** delivery"的形态，见 §16.1）。
+
+### 方案对比表
+
+| 维度 | A 加列 | **B CEP+双 job** | C 双 stage |
+| --- | --- | --- | --- |
+| 语义单一真源 | ✗ | ✓ | 部分（stage 内各自持有一份） |
+| 内容哈希 / 幂等键 | ✗ | ✓ | ✗ |
+| 历史不可变 | ✗ | ✓ | 部分（artifact 不可变，但无 plan 概念） |
+| 逐条部分成功 | ✗ | ✓ | ✗（整批粒度） |
+| 崩溃恢复复杂度 | 中（无边界） | 低（job 状态机 + 扫描） | 低（复用 run 恢复）但语义错 |
+| 代码改动面 | 小 | 中（+3 表、+11 IPC、+校验器） | 中（+2 stage、link 键扩维） |
+| 与既有责任源一致性 | 差 | 好（帧/µs 换算集中到投影层） | 差（`workflow.ts:5` 契约冲突） |
+| 可回滚性 | 差（列污染） | 好（新增表可留空、feature flag 关闭） | 中 |
+
+---
+
+## 6. 推荐架构总览
+
+```
+                     ┌──────────────────────────────┐
+                     │  planner / human review      │  （不改）
+                     │  variant_segments → 候选段    │
+                     └──────────────┬───────────────┘
+                                    │ compile
+                                    ▼
+                    ┌────────────────────────────────┐
+                    │  CEP (immutable, sha256)        │  edit_plans
+                    │  spec: sources/segments/        │  status: draft→validated→locked
+                    │        style/audio/captions/    │
+                    │        outro/template/delivery  │
+                    └────────┬───────────────┬────────┘
+                    project │               │ project
+                   ┌────────▼───────┐   ┌───▼─────────────────┐
+                   │  MP4 projector  │   │  JianYing projector │
+                   │  frames + AAC   │   │  µs timelines       │
+                   └────────┬───────┘   └───┬─────────────────┘
+                            │               │
+                   delivery_jobs(target=mp4) delivery_jobs(target=jianying)
+                            │               │
+                   render_jobs → output  draft_exports → 草稿库
+                            │               │
+                            └──────┬────────┘
+                                   ▼
+                         consistency QA（§13）→ 通过才 succeeded
+```
+
+责任边界（`【建议】`）：
+
+| 层 | 职责 | 禁止 |
+| --- | --- | --- |
+| CEP 编译器 | 把 planner 产出 + 用户选择 + 交付档案编译成 `spec` | 不得写入时间线绝对位置、不得写绝对路径、不得读环境 |
+| 校验器 | schema → 语义 → 素材存在性 → 预算（4 层，§7.7） | 不得回写 `spec` |
+| 投影层 | ms → 帧/µs，产出渲染器/适配器入参 | 不得反向修改 `spec`，不得改变段序 |
+| 执行层 | `render_jobs` / `capcut-cli` | 不得自行判定成功（成功由 §13 决定） |
+| 汇总层 | 派生 aggregate（部分成功） | 不得把 aggregate 落库 |
+
+---
+
+## 7. 数据契约：CEP
+
+### 7.1 顶层结构
+
+```jsonc
+{
+  "schemaVersion": 1,                    // CEP 契约版本（整数，单调）
+  "envelope": { ... },                   // 身份与审计（§7.1.1），不参与 specSha256
+  "spec": { ... }                        // 全部语义（§7.1.2），参与 specSha256
+}
+```
+
+#### 7.1.1 `envelope`
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `planId` | string | ✓ | `plan_<26 base32>`，创建时生成 |
+| `planVersion` | int ≥1 | ✓ | 同 `variantId` 下单调 +1（§8.2） |
+| `createdAt` | string | ✓ | ISO-8601 UTC；**不参与哈希** |
+| `createdBy` | string | ✓ | `story-batch-planner@<ver>` / `human:<operator>` |
+| `derivedFrom` | object | ✓ | `{ batchId, variantId, plannerVersion, sourceFingerprint, planVersionOfVariantPlan? }`；用于溯源，不参与哈希 |
+| `supersedesPlanId` | string\|null | | 被本版取代的 plan |
+
+#### 7.1.2 `spec`
+
+| 段 | 必填 | 说明 |
+| --- | --- | --- |
+| `sources` | ✓ | 参与本次剪辑的素材清单（§7.2） |
+| `segments` | ✓ | 有序片段（§7.3），**只含源区间，不含时间线位置** |
+| `style` | ✓ | 画布、轨道、色彩（§7.4） |
+| `audio` | ✓ | 音频策略（§7.5） |
+| `captions` | ✓ | 字幕策略（§7.6） |
+| `outro` | null | 片尾（独立轨） |
+| `template` | null | 模板（整条覆盖轨） |
+| `delivery` | ✓ | 双交付规格（§7.7） |
+
+#### 7.1.3 `spec.outro` / `spec.template` / `role="outro"` 的关系
+
+早期稿只有"片尾/模板"键名，没有字段表，实施者无法写校验器。契约定为：
+
+| 字段 | 类型 | 必填 | 不变量 |
+| --- | --- | --- | --- |
+| `kind` | enum | ✓ | `asset`（项目内素材）或 `library`（`outro_library`/模板库行） |
+| `assetId` | string | `kind=asset` | 必须存在于项目 `assets` |
+| `libraryId` | string | `kind=library` | 必须存在于 `outro_library` / 模板库 |
+| `relPath` | string | `kind=asset` | 项目相对路径，禁绝对路径（I11） |
+| `assetSha256` | string(64hex) | `kind=asset` | 内容哈希（L3 校验） |
+| `durationMs` | int | ✓ | `outro`：参与 `expectedDurationMs`（I2）；`template`：只用于循环铺满 |
+| `loop` | bool | `template` | v1 只允许 `true`（不足即循环、末份裁剪；对照 `jianying-adapter.ts:133-141`） |
+| `displayName` | string | | 仅轨道名/UI 用，不参与哈希 |
+
+**H1 互斥**：`spec.outro != null` 时，`segments[]` 中**不得**出现 `role="outro"`；需要片尾段但无独立轨时，用 `role="outro"` 的普通段表达（落主轨）。两者同时出现 → `rejected`（I9）。
+**H2 轨序**：`style.tracks` 只是名义标签，实际层级以适配器 push 顺序为准——`main` 先 push（`jianying-adapter.ts:103`）、`outro` 次之（:112）、`template` 最后（:148），注释「Last track = topmost overlay」（:147），即 **template 是最上层覆盖轨**。
+
+### 7.2 `sources[]`
+| 字段 | 类型 | 必填 | 不变量 |
+| --- | --- | --- | --- |
+| `assetId` | string | ✓ | 项目内唯一；重复即拒收（I7） |
+| `assetSha256` | string(64hex) | ✓ | 内容哈希，跨机器可校验 |
+| `relPath` | string | ✓ | **项目相对路径**（相对 `projects.root_path`），禁止绝对路径（I11） |
+| `durationMs` | int | ✓ | 探测值；段尾不得超过它（I3） |
+| `width`/`height` | int | ✓ | 探测值 |
+| `fpsNum`/`fpsDen` | int | ✓ | 有理帧率（`30000/1001` 精确表达 29.97） |
+| `hasAudio` | bool | ✓ | 无水印素材在 `audio.mode=source` 下必须为 true |
+
+### 7.3 `segments[]`（有序）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `index` | int | ✓ | 必须 `0..n-1` 连续（I1） |
+| `role` | enum | ✓ | `hook`\|`body`\|`ending`\|`outro`（与 `variant_segments.role` 对齐） |
+| `assetId` | string | ✓ | 必须存在于 `sources`（I7） |
+| `srcInMs` | int | ✓ | ≥0，半开区间左端 |
+| `srcOutMs` | int | ✓ | > `srcInMs` 且 ≤ `sources[i].durationMs`（I3） |
+| `continuity` | enum | ✓ | `continuous`（与上一段同一素材且首尾相接、无空洞）\| `hard_cut`（跨素材或跳切） |
+| `audioMode` | enum | ✓ | `source`\|`mute`；v1 不允许 `speed≠1`、不允许变调（I5） |
+| `speed` | number | | 默认 `1`；v1 **只允许 1**（I5）。字段预留是为 v2 支持变速时不破 schema（I5 判定读该字段，而不是靠"字段不存在"） |
+**关键设计决定**：`spec.segments` **不含** `timelineStartMs`。时间线位置由 §9.3 派生，且只出现在投影产物里。这是避免"C1 双真源"的硬约束。
+
+### 7.4 `style`
+
+```jsonc
+"style": {
+  "canvas": { "width": 1080, "height": 1920, "fpsNum": 30, "fpsDen": 1 },
+  "fill": "blur" ,                       // fit|blur|pillarbox
+  "tracks": { "main": 0, "outro": 1, "template": 2 }   // 数字越大越靠上；template 为最上层覆盖轨（H2；与 jianying-adapter.ts:103/112/148 一致）
+}
+```
+
+约束：`fpsNum/fpsDen` 必须落在白名单 `{24/1, 25/1, 30000/1001, 30/1, 50/1, 60000/1001, 60/1}`（I6）；`canvas` 必须让 `width/height` 为偶数（h264 `yuv420p` 要求）。
+
+### 7.5 `audio`
+
+```jsonc
+"audio": {
+  "mode": "source",          // source|normalize
+  "targetLufs": -16,         // mode=normalize 时必填
+  "sampleRate": 48000,
+  "channels": 2,
+  "gapToleranceMs": 5        // 段间允许的无音频空洞（见 §9.6）
+}
+```
+
+### 7.6 `captions`
+
+```jsonc
+"captions": {
+  "mode": "oversight_only",  // burned_in|oversight_only|none
+  "source": "ocr",           // ocr|manual
+  "segments": [ { "startMs": 0, "endMs": 1800, "text": "…" } ]   // 时间线相对
+}
+```
+
+`【事实】` 剪映适配器**不写字幕轨**（`jianying-adapter.ts:97-100`）。因此 `mode=burned_in` 在 `jianying` target 上必须被判为**不可满足**：校验器在 target 级降级时产出 `checks[]` 项 `captions_not_supported_for_target`（级别 `warn`，不阻断），MP4 target 照常烧字幕。此不对称写进 §13.2。
+
+### 7.7 `delivery`（双交付规格）
+
+```jsonc
+"delivery": {
+  "profileVersion": 1,
+  "mp4": {
+    "container": "mp4", "videoCodec": "h264", "crf": 20, "preset": "medium",
+    "pixFmt": "yuv420p", "audioCodec": "aac", "audioBitrateKbps": 160,
+    "movflags": "+faststart", "faststart": true
+  },
+  "jianying": {
+    "draftNameTemplate": "MUXI-{batchId}-{variantId}",
+    "displayName": null,
+    "forceWrite": false            // 【待确认 Q-08】是否允许用户显式开启
+  }
+}
+```
+
+`profileVersion` 进入 delivery key（§11.1），因此改编码参数必然产生新 job，不会误命中旧产物。
+
+### 7.8 不变量清单（校验器必须逐条执行，编号稳定，测试按编号断言）
+
+| ID | 不变量 | 违反判定 |
+| --- | --- | --- |
+| I1 | `segments` 非空且 `index` 为 `0..n-1` 连续 | reject |
+| I2 | `expectedDurationMs == Σ(srcOutMs-srcInMs) + (outro?outro.durationMs:0)` | reject（冗余校验字段，不参与派生） |
+| I3 | 每段 `0 ≤ srcInMs < srcOutMs ≤ source.durationMs` | reject |
+| I4 | 连续段若 `continuity="continuous"`，必须同 `assetId` 且 `prev.srcOutMs == next.srcInMs` | reject |
+| I5 | 禁止 `speed≠1`；单段时长 ∈ [500ms, 480000ms] | reject |
+| I6 | 画布 fps 在白名单内；`width/height` 为偶数 | reject |
+| I7 | `segments[].assetId` 全部存在于 `sources`，且 `sources` 无重复 | reject |
+| I8 | 字幕段全部落在 `[0, expectedDurationMs)` 且不两两完全重叠 | reject |
+| I9 | `outro` 不与正片同轨；`template` 允许覆盖整条但不得改变总时长 | reject |
+| I10 | `planVersion` 同 variant 下单调；`specSha256` 与内容一致 | reject |
+| I11 | 无绝对路径（`^[A-Za-z]:[\\/]` 或 `^/`）、无 `createdAt` 类易变字段进入 `spec` | reject |
+| I12 | 所有时间字段为安全整数（禁浮点 ms） | reject |
+| I13 | 总时长落在 `batches.duration_min_sec…duration_max_sec` 区间（读运行期值） | reject |
+| I14 | 段数 ≤ 200、`spec` 序列化后 ≤ 512 KiB | reject（防 IPC / 存储滥用） |
+
+### 7.9 校验四层（顺序固定，短路策略写明）
+
+| 层 | 内容 | 失败后果 |
+| --- | --- | --- |
+| L1 schema | 字段缺失/类型/枚举/范围 | `rejected`，不落 `edit_plans`（防脏数据） |
+| L2 语义 | I1–I14 | `rejected`，`validation_json` 落明细 |
+| L3 素材存在性 | `relPath` 解析后存在、`sha256` 匹配、`durationMs` 不缩水超过 1 帧 | `blocked`（可修复：重新探测素材） |
+| L4 预算 | 预计渲染时长、预计草稿媒体拷贝字节（`maxMediaCopyBytes`，`jianying-adapter.ts:513`） | `blocked` + `checks[]` 超限项，等人审 |
+
+`【落库优先级】` L1 schema 失败 → **不写** `edit_plans`（无行可追溯，错误只进 IPC 返回与日志）；L2 语义失败 → 写一行 `status='rejected'` + `validation_json`（供人审追溯）；L3/L4 失败 → 写 `status='draft'` 且 `validation_json` 带 `checks[]`。三种结果互斥，按此优先级判定，实施时不得自行合并。
+
+### 7.10 完整示例（可作 fixture）
+
+`【fixture 前置】` 本示例所属 `batches` 行取 `duration_min_sec=30, duration_max_sec=180`：I13 只读运行期批次行，仓库默认值 30/60 在 `migrations.ts:157-158`，示例批次显式放宽到 180，否则示例自身会被 I13 拒收。
+```json
+{
+  "schemaVersion": 1,
+  "envelope": {
+    "planId": "plan_q7fk3m2pa4xb6t5rczwd8nj3yh",
+    "planVersion": 1,
+    "createdAt": "2026-12-03T10:00:00.000Z",
+    "createdBy": "story-batch-planner@0.4.0",
+    "derivedFrom": {
+      "batchId": "batch_001",
+      "variantId": "variant_003",
+      "plannerVersion": "continuity-v2",
+      "sourceFingerprint": "sha256:9f2c4b8a1d3e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718"
+    },
+    "supersedesPlanId": null
+  },
+  "spec": {
+    "sources": [
+      { "assetId": "asset_ep001", "assetSha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90", "relPath": "素材/第01集.mp4",
+        "durationMs": 142000, "width": 1080, "height": 1920, "fpsNum": 30000, "fpsDen": 1001, "hasAudio": true },
+      { "assetId": "asset_ep012", "assetSha256": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3", "relPath": "素材/第12集.mp4",
+        "durationMs": 131000, "width": 1080, "height": 1920, "fpsNum": 30000, "fpsDen": 1001, "hasAudio": true }
+    ],
+    "segments": [
+      { "index": 0, "role": "hook",   "assetId": "asset_ep001", "srcInMs": 12000, "srcOutMs": 58000, "continuity": "hard_cut", "audioMode": "source" },
+      { "index": 1, "role": "body",   "assetId": "asset_ep001", "srcInMs": 58000, "srcOutMs": 120000, "continuity": "continuous", "audioMode": "source" },
+      { "index": 2, "role": "ending", "assetId": "asset_ep012", "srcInMs": 96000, "srcOutMs": 131000, "continuity": "hard_cut", "audioMode": "source" }
+    ],
+    "expectedDurationMs": 143000,
+    "style": { "canvas": { "width": 1080, "height": 1920, "fpsNum": 30000, "fpsDen": 1001 },
+               "fill": "blur", "tracks": { "main": 0, "outro": 1, "template": 2 } },
+               // 轨序：数字越大越靠上；template = 最上层覆盖轨（H2）
+    "audio": { "mode": "source", "sampleRate": 48000, "channels": 2, "gapToleranceMs": 5 },
+    "captions": { "mode": "oversight_only", "source": "ocr", "segments": [] },
+    "outro": null,
+    "template": null,
+    "delivery": {
+      "profileVersion": 1,
+      "mp4": { "container": "mp4", "videoCodec": "h264", "crf": 20, "preset": "medium",
+               "pixFmt": "yuv420p", "audioCodec": "aac", "audioBitrateKbps": 160,
+               "movflags": "+faststart", "faststart": true },
+      "jianying": { "draftNameTemplate": "MUXI-{batchId}-{variantId}", "displayName": null, "forceWrite": false }
+    }
+  }
+}
+```
+
+---
+
+## 8. 版本管理
+
+### 8.1 四种版本（不可混用，各管各的维度）
+
+| 版本 | 载体 | 何时 +1 | 谁改 |
+| --- | --- | --- | --- |
+| `schemaVersion` | CEP 顶层 | CEP 契约破坏性变更 | 代码（随 migration 一起发布） |
+| `planVersion` | envelope + `edit_plans.plan_version` | 同一 `variantId` 下语义变更 | 编译器（新行，不 UPDATE） |
+| `profileVersion` | `spec.delivery` | 编码/草稿规格变更 | 编译器默认值升级 |
+| `rulesetVersion` | `qa_reports.ruleset_version`（已存在） | 一致性 QA 规则变更 | QA 服务 |
+
+另有外部版本记录但不属 CEP：`capcutCliVersion`（`jianying-adapter.ts:10`）、`adapterVersion`（返回值）、`ffmpeg` 版本。**一致性 QA 必须把它们写进报告**，否则同样的 CEP 在不同环境产出不同结果却无法解释。
+
+### 8.2 不可变与单调规则
+
+1. `edit_plans.spec_json` / `spec_sha256` **只 INSERT，不 UPDATE**；语义变更一律新行 `plan_version+1`、`supersedes_plan_id` 指向旧行。
+2. 状态列（`status`/`validated_at`/`locked_at`/`validation_json`）**允许 UPDATE**，这是"声明"不是"语义"。
+3. **取代的原子语义**（解决早期稿 #1 与 #3 的冲突）：新行 INSERT 与旧行 `status='superseded'` 必须在**同一事务**内完成；`supersedes_plan_id` **只能指向非 locked 行**。若目标旧行已 `locked` → 拒绝（`locked_plan_immutable`），要求先对另一个非 locked 派生行发起新版本。`locked` 的语义因此是"该行永不被 superseded"，而不是"永不能有新版本"。
+4. 版本单调：`plan_version` 在同 scope 内 +1 且唯一；**scope = (project_id, variant_id)**。`variant_id` 可空，故唯一性靠表达式索引 `ux_edit_plans_version(project_id, ifnull(variant_id,''), plan_version)`（§14.2）——SQLite 的 `UNIQUE(variant_id, plan_version)` 视多个 NULL 互不相等，仅靠它会放过重复（早期稿的缺陷）。
+5. 版本号分配必须"读 max + 1"发生在同一个写事务内（`BEGIN IMMEDIATE`）；并发冲突由唯一索引兜底，编译器重读后重试一次。
+### 8.3 兼容矩阵
+
+| 读到 | 当前代码 | 处理 |
+| --- | --- | --- |
+| `schemaVersion` == 当前 | ✓ | 正常 |
+| `schemaVersion` < 当前 | 旧 plan | **只读**：可渲染/可导出，但复用既有产物时必须标记 `legacy`；禁止把它重新编译成新版本（除显式"升级计划"操作） |
+| `schemaVersion` > 当前 | 未来版本 | **拒收**（`unsupported_schema`），禁止猜测字段 |
+
+### 8.4 规范序列化（canonical JSON）与 `specSha256`
+
+规则（实现必须唯一，测试按此断言）：
+
+1. **只对 `spec` 取哈希**，`envelope` 全部排除（含 `createdAt`/`planId`/`planVersion`）。理由：同一份语义重复编译 → 同一哈希 → 幂等命中；审计信息变化不产生"伪新计划"。
+2. 对象键按 **Unicode code point 升序**递归排序。
+3. 无空白（`separators=(',',':')`）；字符串使用 JSON 标准转义（禁 `\uXXXX` 表达中文）；Unicode 归一化 **NFC**。
+4. 数字：只允许整数（`-?(0|[1-9]\d*)`）；**禁止** `1.0`/`1e3`/`-0`；`fpsNum/fpsDen` 是整数对，不用浮点。
+5. 数组保持声明顺序（顺序即语义，禁止排序）。
+6. 编码 UTF-8 无 BOM，末尾无换行。
+7. `specSha256 = sha256(canonicalJSON(spec))`，hex 小写 64 字符。
+
+对 §7.10 示例的断言（`【建议】` 作为 fixture 固化）：同一 `spec` 换 `planVersion=2`、换 `createdAt`、换 `planId` → `specSha256` 不变；把 `segments[1].srcInMs` 改 1ms → `specSha256` 必变。
+
+---
+
+## 9. 时间语义（本 SPEC 最容易出错的部分）
+
+### 9.1 三种时钟与唯一真源
+
+| 时钟 | 单位 | 精度 | 出现位置 | 是否权威 |
+| --- | --- | --- | --- | --- |
+| **源时间** | 整数 ms | 1ms | `spec.segments[].srcInMs/srcOutMs`、`variant_segments` | **唯一权威** |
+| **时间线时间** | 整数 ms | 1ms | 派生值；只写入投影产物与 QA 期望表 | 派生，不落 CEP |
+| **帧 / 微秒** | 整数 frame / µs | 帧网格、µs | MP4 编码边界（ffmpeg 内部）；剪映草稿 | 投影层产物 |
+
+裁定（`【决策】` 依据 §4 C1/C2 的双真源治理原则）：**CEPT 之外的任何位置都不得声称自己是"真实时间"**。QA 报告出现的时间一律带 `clock` 字段（`source_ms|timeline_ms|frame|us`）。
+
+### 9.2 半开区间与边界一致性
+
+- 统一 `[in, out)`：`duration = out - in`。
+- 相邻段必须 `prev.out == next.in`（同素材、`continuity=continuous`，I4），**不允许重叠**（重叠会造成画面重复）。
+- 素材末尾：`srcOutMs ≤ durationMs`。ffprobe 的 `duration` 通常大于最后一帧的展示结束时间，因此**不得**用 `durationMs` 反推帧数。
+- `expectedDurationMs` 与派生值的比较必须是**精确相等**（整数），不做容差（I2）。
+
+### 9.3 时间线位置派生（唯一算法）
+
+```
+cursor = 0
+for seg in segments (按 index 升序):
+    seg.timelineStartMs = cursor
+    seg.timelineEndMs   = cursor + (seg.srcOutMs - seg.srcInMs)
+    cursor = seg.timelineEndMs
+# outro 独立轨：outroTimelineStartMs = cursor（正片结束后），不参与 cursor
+# template：覆盖 [0, cursor)，不改变 cursor
+totalTimelineMs = cursor + (outro ? outro.durationMs : 0)
+```
+
+`【事实】` 既有实现（`jianying-adapter.ts:67` `buildCapcutTimelineSpec`）：`cursorMs` 按段累加（:92-100）；`totalMs = cursorMs + (outro?.durationMs ?? 0)`（**含片尾**，:129）；模板按 `totalMs` 铺满（:130-142，视频循环、末份裁剪）。
+`【更正】` 早期稿写"template 覆盖 `[0, cursor)`"，与实际不符：模板覆盖到**含片尾的整条**（`[0, totalTimelineMs)`），且是**最上层**轨（:147）。本 SPEC 以实际实现为准，把它写死为契约。
+`【事实】` 适配器当前把时间以**秒**写出（`start/duration/sourceStart`，:92-100 处的 `÷1000`），见 §9.5 的改造点（CEP 用 ms/µs，换算只在适配器边界发生一次）。
+### 9.4 帧网格与舍入（整数有理数，禁浮点）
+
+帧率 `fpsNum/fpsDen`（例：`30000/1001`）。帧数换算必须用整数运算，**四舍五入（half-up）**：
+
+```
+frames(ms)   = (ms * fpsNum + 500 * fpsDen) div (1000 * fpsDen)
+frameUs(f)   = (f * 1_000_000 * fpsDen + fpsNum div 2) div fpsNum     // 取整到 µs
+frameMs(f)   = (f * 1000 * fpsDen + fpsNum div 2) div fpsNum
+```
+
+逐条性质（作为单测断言）：
+
+| `ms` | fps | `frames` |
+| --- | --- | --- |
+| 1000 | 30000/1001 | 30 |
+| 1001 | 30000/1001 | 30 |
+| 1017 | 30000/1001 | 30（1 帧 ≈ 33.37ms，1017ms ≈ 30.48 帧） |
+| 1000 | 30/1 | 30 |
+| 33 | 30/1 | 1 |
+| 17 | 30/1 | 1（half-up） |
+| 16 | 30/1 | 0 |
+
+**禁止**：`Math.round(ms/1000*fps)` 式浮点（`29.97` 的十进制近似会累积漂移）、`fps=30` 硬编码、用 `durationMs` 直接乘 fps 当帧数。
+
+### 9.5 微秒（剪映）
+
+`us = ms * 1000`（精确，整数）。`【事实】` 既有链路里出现三种写法：capcut spec 用**秒**（`jianying-adapter.ts` 内 `/1000`）、sidecar 与 assembler 用**µs**（`DraftSidecar.timelines[].durationUs`）、DB 用 **ms**。本 SPEC 规定：
+
+1. CEP 与 DB 一律 ms。
+2. 适配器入参一律 µs（整数）——**建议把 `buildCapcutTimelineSpec` 的秒写出改为 µs 入参 + 内部精确换算**，`【待确认 Q-06】`（涉及适配器改造，本轮不做）。
+3. 若短期保留秒写出，则必须 `round(ms)/1000` 且 QA 容差按 §9.7 覆盖。
+
+### 9.6 音频对齐与允许漂移
+
+- 视频每段独立重编码 → 段边界受帧网格约束（≤1 帧误差）。
+- AAC 帧 = 1024 samples @48kHz ≈ **21.33ms**；逐段编码会产生 AAC priming/padding，段数越多误差越大。
+- `【建议】` **音频不做逐段重编码**：视频段 keep-video/重编码，音频用 `concat` 一次性拼接后统一编码（`-c:a aac`），或整片走 `filter_complex concat`。这样 `audio.gapToleranceMs` 才有意义（默认 5ms）。
+- `audioMode="mute"` 的段：投影为 `anullsrc` 静音填充，时长与视频段严格一致，避免音画错位累积。
+
+### 9.7 时长容差（QA 判定用，唯一口径）
+
+`frameMs = ceil(1000 * fpsDen / fpsNum)`（最长一帧）。`aacMs = 1024 * 1000 / sampleRate`。`n = spec.segments.length`。
+```
+toleranceMs = max(frameMs, aacMs) + 2 + n * frameMs    // 每段最多累积 1 帧取整误差
+// 例：29.97fps / 48kHz / n=3 → 34 + 2 + 102 = 138ms；n=1 → 70ms
+```
+
+| 判定对象 | 口径 | 级别 |
+| --- | --- | --- |
+| MP4 实测时长 vs `expectedDurationMs` | `\|Δ\| ≤ toleranceMs` → PASS | error |
+| 两段相邻产物的边界连续性（逐边界） | `\|Δ\| ≤ 1 帧` | warn |
+| 剪映各 timeline `durationUs` 之和 vs `expectedDurationMs` | `\|Δ\| ≤ toleranceMs` | error |
+| 跨输出（MP4 vs 剪映） | `\|Δ\| ≤ toleranceMs` | warn |
+`【口径冲突（必须由 rulesetVersion 2 明示，Q-13）】` 既有 `duration_match` 是 `Math.max(500, expected * 0.05)`（`src/main/media/qa.ts:459`）：143s 上容差 7.15s。新 `plan_duration_match` 是上式（143s / 3 段 → 138ms）。两者**并存但职责不同**：
+
+1. 旧 `duration_match` 的阈值**不改**（历史 QA 报告可比），继续服务既有 `render_jobs` 流程。
+2. 新 `plan_duration_match` 只在 `render_jobs.edit_plan_id IS NOT NULL` 时执行（CEP 驱动），error 级。
+3. 两者同时存在时**以新的为门禁**，旧的降级为 `warn` 并在 `checks[]` 标 `supersededBy: "plan_duration_match"`；否则 7s 级错位会被旧口径放过（早期稿 `T20` 的"1s 差报 fail"就是踩了这个差）。
+4. `qa_reports.ruleset_version = 2` 表示"新口径生效"。`【待确认 Q-13】` 是否允许把旧 checkId 直接降级（涉及历史报告语义）。
+
+`【为什么随段数增长】` 单段产物要求 Δ=0 帧不现实：逐段 ffmpeg 输出在 GOP/音频帧边界各有 ≤1 帧取整误差，N 段最多累计 N 帧。因此"逐边界 1 帧"是 warn，"整片 2 + N 帧"是 error——两个口径同时存在，不要只留一个（早期稿只留固定 36ms，30 段必然假 FAIL）。
+---
+
+## 10. 双输出任务模型
+
+### 10.1 实体与关系
+
+```
+edit_plans 1 ──< delivery_jobs (target='mp4')     ──> render_jobs 1:1
+            └──< delivery_jobs (target='jianying') ──> draft_exports 1:1
+```
+
+- 一个 CEP 对每个 target 至多一个**有效** job（`delivery_key` 唯一，§11.1）。
+- `render_jobs` 是既有表：`【事实】` 已有 `variant_id`/`batch_id`（:203-204）、`checkpoint_ref`、pause/resume/cancel/retry 全套（§3.2）。**不新建 MP4 任务表**，只加 `edit_plan_id` 可空外键（§14.4）。
+- `draft_exports` 是新表：草稿路径、时间线 id、侧车哈希、`capcut_cli_version`、`lint_exit_code` 必须落库，因为草稿是**文件系统对象**，DB 是唯一索引。
+- 两 target 通过 `delivery_jobs` 的并列行实现"部分成功"，**不引入 `delivery_groups`**（避免第三份状态）。
+
+### 10.2 `delivery_jobs.status` 状态机
+
+```
+              ┌──────────── retry(attempt++) ────────────┐
+              ▼                                          │
+ queued ──► running ──► verifying ──► succeeded          │
+   ▲            │            │                            │
+   │            │            └──────► failed ─────────────┘
+   │            └──────► failed
+   │
+   └── recovery: running|verifying ──► queued（不自增 attempt）        cancel:  queued|running|verifying ──► cancelled
+```
+
+状态集合（CHECK 约束，§14.2）：`queued | running | verifying | succeeded | failed | cancelled`。
+
+| 迁移 | 触发 | 写者 | 备注 |
+| --- | --- | --- | --- |
+| `queued→running` | 执行器认领（单飞） | 执行器 | **全系统唯一自增点**：`UPDATE … SET attempt=attempt+1, status='running' WHERE id=? AND status='queued' AND attempt < max_attempts`；影响 0 行则不执行 |
+| `running→verifying` | 产物落盘完成（MP4 文件存在 / 草稿 + 侧车完成） | 执行器 | **不得**在此直接 `succeeded` |
+| `verifying→succeeded` | 一致性 QA 全部 `pass`（§13.4） | QA | 唯一合法成功入口 |
+| `verifying→failed` | 任一 `error` 级检查失败 | QA | 需 `error_code='qa_failed'` |
+| `running→failed` | ffmpeg/capcut 非零退出、崩溃识别 | 执行器 | `error_code` 见 §17.3 |
+| `failed→queued` | 用户重试 / 自动重试（`attempt<max`） | server | **不自增**（自增只在认领）；保留同一行 |
+| `cancelled→queued` | 用户显式重试已取消的 job | server | 不自增；需 `attempt < max_attempts` |
+| `verifying→queued` | 恢复时产物不完整或无法判定 | 恢复器 | 不自增；语义为"再执行一次" |
+| `queued\|running\|verifying→cancelled` | 用户取消 | server | MP4 附带 `cancelRender`；剪映只能取消进程并隔离目录 |
+| `running→queued` | 启动恢复（§12） | 恢复器 | 记录 `delivery_events.kind='recovered_interrupted'` |
+
+补充两条约束：
+
+- **不设 `paused`**：剪映无断点（§10.5），MP4 的暂停走 `render_jobs.pause_requested`（既有），`delivery_jobs` 不再引入第二套暂停语义。
+- **`verifying` 超时**：停留超过 `max(60s, 2 × 该 target 的 QA 时长中位数)` → `failed(error_code='qa_timeout')`；启动恢复同样处理，否则重启后永久卡在 `verifying`（早期稿漏了这个状态的时间边）。
+**`verifying` 是本 SPEC 引入的关键状态**：没有它，"渲染完 = 成功"就无法在不伪造的前提下避免（`AGENTS.md` §6「不允许伪造渲染进度或成功状态」）。
+
+### 10.3 部分成功（定义 + 派生表 + 禁止落库）
+
+对同一 CEP 取两行 job 的终态 `(mp4, jianying)`，派生 aggregate：
+
+终态笛卡尔积 **3 × 3 = 9**（`T24` 断言的就是这 9 行）：
+
+| mp4 | jianying | aggregate | 语义 |
+| --- | --- | --- | --- |
+| succeeded | succeeded | `succeeded` | 双交付完成 |
+| succeeded | failed | **`partial`** | MP4 可用，草稿失败需重试 |
+| succeeded | cancelled | **`partial`** | MP4 可用，草稿被取消 |
+| failed | succeeded | **`partial`** | 草稿可用（产品主交付），MP4 失败 |
+| cancelled | succeeded | **`partial`** | 草稿可用，MP4 被取消 |
+| failed | failed | `failed` | 两路都不可用 |
+| failed | cancelled | `failed` | MP4 失败、草稿取消 |
+| cancelled | failed | `failed` | MP4 取消、草稿失败 |
+| cancelled | cancelled | `failed` | 两路都取消 |
+
+非终态（任一 target ∈ `queued|running|verifying`）→ 全 `queued` 为 `pending`，任一 `running|verifying` 为 `running`；某 target 行不存在 → 按"未请求"处理，取另一行状态（单 target 交付合法）。
+
+**`partial` 的进度**：`progress = 0.5 × progress(mp4) + 0.5 × progress(jianying)`（每侧 0..1，终态成功记 1，失败/取消记进度但不计成功）。该值只用于 UI，不落库。
+规则：
+
+1. **aggregate 只读派生，不落库、不参与 QA、不进 delivery key**。任何把 aggregate 写进表的实现都是双真源缺陷。
+2. `partial` 不是终态：UI 必须提供"只重试失败的那一路"，且重试不得触碰已成功行（`delivery_key` 相同 → 已 `succeeded` 直接命中返回，§11.3）。
+3. 审批（`approvals`）绑定 **MP4 的 `qa_report`**（`approvals.qa_report_id`，v11 :394-410 加的列）。草稿侧无审批行——`【待确认 Q-05】` 是否需要草稿侧审批，当前按"不需要"设计，理由：草稿由用户在剪映里肉眼验收（roadmap:35 M4 人工 NOT RUN），机器只能给结构级证据。
+
+### 10.4 与 `render_jobs` / `qa_reports` / `approvals` 的关系
+
+| 既有对象 | 关系 | 变化 |
+| --- | --- | --- |
+| `render_jobs` | 一条 `delivery_jobs(target='mp4')` 对应 1 个 `render_jobs` | 加 `edit_plan_id` 可空外键；不改语义 |
+| `qa_reports` | 仍绑 `render_job`（`src/main/media/qa.ts:412`），**新增** `checks[]` 里的 CEP 对照项 | **v30 必加** `edit_plan_id` 可空列（§14.2）：C 类跨输出报告与 A 类新检查都要按 plan 聚合，靠 `render_job` 反查不可索引 |
+| `approvals` | 不变 | 不变 |
+| `export_records` | 不变（单 clip 导出是另一条路） | 不变 |
+| `task_events` | 不变 | `delivery_events` 是并列新表，不复用 `task_events`（不同主体、不同生命周期） |
+
+### 10.5 取消 / 暂停语义
+
+| target | 暂停 | 恢复 | 取消 |
+| --- | --- | --- | --- |
+| mp4 | 支持（`render-service.ts:648` `pauseRender`） | `resume:704`（断点重试） | `cancel:595`，删除临时文件 |
+| jianying | **不支持**（capcut-cli 无断点） | 只能重试（新草稿名或同名前先隔离，§12.3） | 终止子进程 + 目录隔离到 quarantine |
+
+### 10.6 并发与调度
+
+1. 同 `(plan, target)` **单飞**：靠 `delivery_key` 唯一 + 认领事务（`UPDATE … WHERE id=? AND status='queued'`，仿 `workflow-service.claimNextWorkflowStage:86`）。
+2. 不同 target **可并行**（互不争用同一 `render_jobs` 行、不争用同一草稿目录名）。
+3. 不同 plan 的 mp4 target：受既有渲染并发上限约束，复用 `render-service` 的调度，不新开池。
+4. `【建议】` 与 workflow dispatcher 的关系：workflow 只**触发** delivery（§16.1），不认领 delivery job；两者不共享队列，避免"stage 重试触发重复交付"（既有 `findIdempotentRenderJob` 已能挡住，但语义要写清）。
+5. 反压：`delivery_jobs` 处于 `queued` 超过 `2 * p95` 时不新认领，记 `delivery_backlog` 指标（§17.2）。
+
+---
+
+## 11. 幂等与重试
+
+### 11.1 Delivery Key
+
+```
+profileDigest(target) = sha256(canonicalJSON(spec.delivery[target]))   // 逐 target，不含另一侧
+deliveryKey            = sha256(specSha256 + "|" + target + "|" + profileDigest(target))
+```
+
+性质（单测断言）：
+
+| 变化 | deliveryKey |
+| --- | --- |
+| 改 `envelope.createdAt` / `planId` / `planVersion` | **不变** |
+| 改任一段 `srcInMs` | 变 |
+| 改 `crf` 20→23（profileVersion 也 +1） | 变（新产物，旧产物保留） |
+| 同 spec 重建草稿（用户删了草稿目录） | 不变 → 命中旧成功行 → 需要显式"重建产物"而非重试 |
+| 只改 `delivery.jianying.draftNameTemplate` | mp4 的 key **不变**（早期稿把两 target 一起哈希，会误重渲 mp4） |
+最后一行是**有意设计**：文件被外部删除时，"重试"语义应为**重建产物**，不是幂等命中。
+
+`【决策】` 重建**不改 `delivery_key`**（早期稿的 `|recreate:<n>` 后缀会让同一 `(plan,target)` 出现多行，与"至多一个有效 job"和 `UNIQUE(delivery_key)` 双冲突，且 `n` 的分配还要额外锁）。做法是**同一行复用**：`delivery_jobs.mode='recreate'`、重置 `status='queued'`、`attempt=0`、清 `finished_at`/`error_code`/`checks_json`，写 `delivery_events.kind='recreate_requested'`；旧产物按 Q-09 处理。
+
+`【待确认 Q-09】` 重建时旧产物（MP4 / 草稿目录）删除、保留还是隔离？本 SPEC 默认"隔离不删"（与 Q-12 一致）。
+### 11.2 唯一约束与冲突处理
+
+`delivery_jobs.delivery_key TEXT NOT NULL UNIQUE`（§14.2）。插入冲突时：
+
+1. 查既有行 → `succeeded` 且产物存在 → 直接返回该行（**幂等命中**，不新建、不重跑）。
+2. 既有行 `succeeded` 但产物缺失 → 返回该行并带 `artifact_missing` 诊断；由 UI 决定 `recreate`。
+3. 既有行 `queued|running|verifying` → 返回该行（**单飞**，不重复执行）。
+4. 既有行 `failed|cancelled` → 若 `attempt < max_attempts` 且调用方要求重试 → `UPDATE` 回 `queued`（**不自增**，自增只在认领时，§10.2）；否则返回失败行并报 `attempts_exhausted`。
+### 11.3 重试语义
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `max_attempts` | 3 | 逐 target 独立计数；`attempt` 表示"已认领执行次数"，列 `DEFAULT 0` 并 `CHECK (attempt <= max_attempts)` |
+| 退避 | 5s / 30s（两次重试） | 3 次尝试 = 1 次首发 + 2 次重试，与 `max_attempts=3` 对齐（早期稿"5/30/120 三档"实为 4 次尝试，自相矛盾）；退避记录在 `delivery_events`，由 server 侧计时器驱动，不阻塞 IPC |
+| 可重试错误码 | `ffmpeg_exit`、`capcut_lint_failed`、`capcut_spawn_failed`、`io_transient`、`recovered_interrupted` | 见 §17.3 |
+| **不可重试** | `unsupported_schema`、`spec_invalid`、`source_missing`、`source_hash_mismatch`、`version_guard_refused`（除非用户切 forceWrite）、`disk_full` | 直接 `failed`，不消耗 attempt |
+
+### 11.4 与既有幂等机制的关系（复用而非重造）
+
+`【事实】` `workflow-render-link.ts:87` `findIdempotentRenderJob` 以 `(project_id, workflow_run_id, stage_key, idempotency_key)` 定位。本 SPEC 的关系是**包含**：
+
+- workflow 触发层幂等：同一 stage 重试不重复建 job（既有，不动）。
+- 交付层幂等：同一 CEP 同一 profile 不重复建 delivery（新增）。
+- 两层同时生效时，以**交付层**为准（因为 CEP 语义更窄更准）；workflow 层的 `idempotencyKey` 由 `deliveryKey` 派生即可天然一致：`idempotencyKey = deliveryKey`。`【建议】`
+
+### 11.5 双层幂等风险与处置
+
+| 风险 | 现象 | 处置 |
+| --- | --- | --- |
+| stage 重试 + delivery 重试叠加 | 一次用户操作触发多次 ffmpeg | 认领事务 + 状态检查（`queued→running` 原子）+ 单飞约束 |
+| 同一 plan 两次 `start`（双击） | 两个 IPC 并发插入 | `delivery_key` 唯一约束兜底，第二个请求捕获冲突转"返回既有行" |
+| 崩溃后恢复 + 用户手动重试 | attempt 被重复消耗 | 全局单点：`attempt` 只在 `queued→running` 认领事务内 +1（§10.2），恢复与重试都不 +1，因此"执行了 N 次"与 `attempt == N` 恒等（早期稿三处规则互斥） |
+---
+
+## 12. 崩溃恢复
+
+### 12.1 启动恢复顺序（确定性，不得并发）
+
+```
+1. workflow 层：recoverInterruptedWorkflowRuns()            // 既有 src/main/workflows/workflow-service.ts:185
+2. delivery 层：running|verifying → queued
+      UPDATE delivery_jobs SET status='queued', updated_at=now
+       WHERE status IN ('running','verifying') AND project_id IN (open projects)
+      （不 +attempt，写 delivery_events(kind='recovered_interrupted')）
+3. 草稿扫描：对每个 status='queued' 的 jianying job，检查目标草稿目录
+       - 存在且 sidecar.status='ready' → 直接进入 verifying（产物其实已完成）
+       - 存在且 sidecar.status IN ('created_pending_lint','lint_failed') → 隔离（§12.3）
+       - 存在但无 sidecar / sidecar.workflowRunId 不匹配 → 隔离（不删）
+4. 临时文件清理：renders/<batchId>/.tmp-*  仅在 job 处于 queued 且 attempt 未变时清理
+5. 输出 backlog 指标
+```
+
+### 12.2 MP4 恢复策略
+
+`【事实】` `render_jobs` 有 `checkpoint_ref` 与 pause/resume，但"应用重启"不在恢复路径里（`recoverInterruptedWorkflowRuns` 只管 workflow stage）。
+
+规则：
+
+1. 重启后 `render_jobs.status ∈ {running, qa_checking}` 的视为**孤儿**：置 `queued`，保留 `checkpoint_ref` 供 src 段级断点（`checkpoint_ref` 的读取恢复已存在：`render-service.ts:724` 解析 `{completedSegments, workingDir}`；缺的是**跨进程孤儿识别**，不是"没读"）。
+1b. 同时把 `render_jobs.status ∈ {paused, qa_failed}` 纳入扫描：`paused`（`render-service.ts:393` 起的暂停态）重启后既不会自愈也不会被用户再次看到；`qa_failed` 若有 CEP 关联则同样回 `queued`，否则保持只读（历史数据不追溯）。
+2. **不复用半成品 MP4**：`输出文件已存在但未通过 QA` → 一律覆盖（写入 `<name>.part` 后原子 rename），因为部分 mp4 可解码但内容错，属于最危险的"假成功"。
+3. `attempt` 在恢复路径上**不 +1**；它只在认领事务内 +1（§10.2）。因此"崩溃一次 = 消耗一次执行预算"是有意口径：崩溃不会无限重跑同一 attempt。
+4. 磁盘守卫：恢复后若 `expectedDurationMs * bitrate` 超出可用空间，直接 `failed(disk_full)`，不进入 `running`。
+
+### 12.3 剪映恢复策略（草稿目录非事务）
+
+`【事实】` 草稿写入是"多文件 + 外部 CLI"的非事务操作（`jianying-adapter.ts:492` 起），并且 `AGENTS.md` §6 要求写真实草稿库前备份 `root_meta_info.json`；剪映 11.x 会**加密**草稿且不可原地改写。
+
+规则：
+
+1. **侧车是唯一真相**：`.muxi-workflow.json`（`jianying-adapter.ts:234-246`）的 `status` 是"草稿是否可信"的判据。`sidecar.status='ready'` 才可能进入 `verifying`。
+2. 状态机：`created_pending_lint → ready | lint_failed`；新增建议值 `quarantined`（隔离标记，`【建议】`）。
+3. 孤儿处置：**不删除**，移动到 `<draftsDir>/._muxi_quarantine/<draftName>-<jobId>-<ts>/`，并在 `delivery_events` 记 `quarantined_draft`。理由见 Q-12。
+4. 草稿名冲突：`draftNameTemplate` 渲染后若目标目录已存在且不是本 job 创建的 → 追加 `-a{attempt}` 后缀，**绝不覆盖**（`MUXI_DUAL_MODE_UX_SPEC.md:56`「不覆盖历史导出」）。
+5. `root_meta_info.json` 备份：由 `draft-backup-service`（实施期新增，先做窄接口 `backupBeforeWrite(draftsDir)`）在**每次写草稿库之前**执行，落 artifact store（内容寻址）并在 `delivery_events` 记 `draft_backup`；备份失败 → `failed(precondition_failed)`，**不写草稿库**。该备份是 `AGENTS.md` §6 的硬规则，不是可选优化；失败时 UI 必须显示"未备份，已阻止写入"，不得静默继续。
+6. `draft_exports` 行与草稿目录的写入顺序：先插 `draft_exports`（`status='creating'` 语义由 `delivery_jobs.status='running'` 表达）→ 写盘 → 回填 `sidecar_sha256`/`lint_exit_code`/`generated_at`。原因：先写盘后插行会产生"磁盘有、DB 无"的孤儿（W10），而先插行最多产生"DB 有、磁盘无"的可识别残行。
+### 12.4 崩溃窗口清单
+
+| # | 崩溃点 | 磁盘/DB 状态 | 收敛动作 | 是否会假成功 |
+| --- | --- | --- | --- | --- |
+| W1 | 认领后、ffmpeg 前 | job=running，无产物 | 恢复置 queued，重跑 | 否 |
+| W2 | ffmpeg 写 `.part` 中 | 半成品 `.part` | 删除 `.part`，重跑 | 否（`.part` 永不改名） |
+| W3 | `.part` → 正式名 rename 前 | 完整 `.part` | 删除重跑（不复用） | 否 |
+| W4 | rename 后、QA 前 | 完整 mp4，job=running | 恢复→queued→重跑（覆盖）或直接 verifying（可配置） | 否（`verifying` 未过不算成功） |
+| W5 | QA 半途、写 `qa_reports` 前 | mp4 + 无报告 | 重跑 QA（幂等：按 render_job 覆盖写） | 否 |
+| W6 | 草稿目录创建后、sidecar 写前 | 目录无侧车 | 隔离 → 重跑 | 否 |
+| W7 | sidecar `created_pending_lint` 后 | 目录 + 侧车 pending | 隔离或续跑 lint（`【建议】` 续跑） | 否 |
+| W8 | lint 通过、`status='ready'` 写后、job 更新前 | 草稿 ready + job=running | 恢复→verifying，不重写草稿（省时、防重复写库） | 否 |
+| W9 | 两个 target 中一个完成、另一个中断 | mp4 succeeded / jy running | 恢复只修 jy，**不动 mp4** | 否（部分成功） |
+
+| W10 | 草稿已落盘、`draft_exports` 行未插 | 目录 + 侧车齐全，DB 无行 | 恢复器按 `draft_path`/sidecar `workflowRunId`+`planId` 反查 `delivery_jobs`：命中 → 补插 `draft_exports` 并进 `verifying`；未命中 → 隔离 | 否（未登记不算成功） |
+| W11 | `delivery_jobs` 行已插、子行未建 | job=queued，无 `render_jobs`/`draft_exports` | `start` 必须幂等重建子行（按 `delivery_key` + target 查后补建），不新建第二个 job | 否 |
+
+### 12.5 收敛保证（必须成立的三条不变量）
+
+1. **终态唯一**：任一 `delivery_key` 在执行结束时只有一个终态（`succeeded`/`failed`/`cancelled`）。
+2. **不产生第二份产物**：恢复与重试都走同一 `delivery_key`，产物路径由 `spec` 派生（MP4 文件名含 `specSha256[0:8]`，草稿名含 plan 版本），因此重复执行**覆盖同路径**而不是并列。
+3. **不丢用户可恢复对象**：草稿目录只隔离不删除；`.part` 可删（我们自己创建且未完成）。
+
+---
+
+## 13. 一致性 QA
+
+### 13.1 三类检查
+
+| 类 | 对象 | 判据来源 | 可信度 |
+| --- | --- | --- | --- |
+| **A. CEP ↔ MP4** | 产物文件 + ffprobe/ffmpeg 抽帧 | `spec` 期望值 | **帧级可信** |
+| **B. CEP ↔ 剪映草稿** | 草稿目录 + 侧车 + `capcut-cli lint/version` + assembler 结构校验 | `spec` + 侧车 | **结构级**（加密不可回读，GAP:40） |
+| **C. 跨输出** | A 与 B 互校 | `spec` | 结构级 |
+
+### 13.2 检查项表（id 稳定，`qa_reports.checks[]` 与 `delivery_jobs.checks_json` 共用同一 id）
+
+**A 类（MP4）** — 前三项为新增，其余复用 `src/main/media/qa.ts` 既有：
+
+| id | 判据 | 容差 | 失败级别 |
+| --- | --- | --- | --- |
+| `plan_schema_version_supported` | `spec.schemaVersion ≤ 当前` | — | error |
+| `plan_segment_count` | 产物探测段数/内部计数 == `segments.length` | 0 | error |
+| `plan_duration_match` | `\|实测 - expectedDurationMs\| ≤ toleranceMs(n)`（§9.7，随段数线性增长） | 138ms（n=3 @29.97） | error |
+| `file_exists` / `file_size` | 既有 | >0 | error |
+| `decodable` | 既有（ffprobe 可解） | — | error |
+| `duration_match` | 既有（对 clip 期望） | 沿用 | error |
+| `resolution_min` / `audio_present` | 既有 | 沿用 | error |
+| `black_frames` / `silence` | 既有 | 沿用 | error |
+| `audio_level` / `audio_peak` | 既有（响度/峰值） | 沿用 | error |
+| `subtitle_safe_margin` | 既有 | 沿用 | error |
+| `shot_continuity` / `join_integrity` | 既有（冻帧/拼接完整性） | 沿用 | error |
+| `plan_cut_points_probe` | 在每段内部切点 ±2 帧抽帧，与源段对应时刻的 pHash/直方图比对 | 允许 1 帧偏移 | warn |
+
+**B 类（剪映）**：
+
+| id | 判据 | 级别 |
+| --- | --- | --- |
+| `draft_exists` | `draft_path` 存在且含 `draft_content.json` | error |
+| `draft_meta_id_match` | 目录 UUID == `draft_content.json.content.id`（`AGENTS.md` §6） | error |
+| `sidecar_schema` | `.muxi-workflow.json` `schemaVersion==2` 且 `status=='ready'` | error |
+| `sidecar_fingerprint` | `sidecar.sourceFingerprint == sha256(源集合)`（复用 `computeWorkflowSourceFingerprint:64`） | error |
+| `multi_timeline` | `validateMultiTimelineDraft():150` 通过 | error |
+| `timeline_count_match` | timeline 数 == 1 | error（单 CEP = 单时间线；批量另论） |
+| `timeline_segments_match` | 每 timeline 段数与 `[srcInMs,srcOutMs)` 区间匹配 | error |
+| `capcut_lint` | `lint` 退出码 0（`jianying-adapter.ts:433`） | error |
+| `version_guard` | `write_guard != refuse`，否则 `BLOCKED` | error/blocked |
+| `outro_track_present` / `template_track_present` | spec 有 outro/template 时必须存在对应轨 | error |
+| `captions_not_supported_for_target` | `captions.mode=burned_in` 时提示 | warn |
+
+**C 类（parity）**：
+
+| id | 判据 |
+| --- | --- |
+| `parity_plan_hash` | 两 target 的 job 记录 `spec_sha256` 相同（同一个 CEP） |
+| `parity_segment_count` | 两产物段数相同 |
+| `parity_sequence` | `sha256(concat(assetSha256\|srcInMs\|srcOutMs))` 相同 |
+| `parity_duration` | `\|mp4Duration − Σ jianying.durationUs/1000\| ≤ toleranceMs` |
+
+### 13.3 报告结构
+
+```jsonc
+{
+  "rulesetVersion": 2,
+  "overallStatus": "PASS",
+  "checks": [
+    { "id": "plan_duration_match", "status": "pass", "detail": { "expected": 143000, "actual": 143008, "toleranceMs": 138, "segments": 3 } }  ],
+  "provenance": { "specSha256": "…", "profileDigest": "…", "ffmpeg": "9.0.1", "capcutCli": "0.36.0", "adapterVersion": "…" }
+}
+```
+
+落库（修正早期稿的三处不实）：
+
+1. **MP4 / A 类 + C 类**：进 `qa_reports`，列是 `checks TEXT`（`migrations.ts:92`）与 `ruleset_version`（:93）——**`qa_reports` 没有 `content` 列**（早期稿写"`content` 列 JSON"是错的）。按 `render_job_id` 写，并新增 `edit_plan_id` 便于按 plan 聚合（§14.2）。
+2. **剪映 / B 类**：进 `draft_exports.checks_json`（结构性事实，跟草稿走）+ `delivery_jobs.checks_json`（跟 job 走）。
+3. **C 类跨输出报告**：`qa_reports`（`render_job_id` = mp4 那一行 + `edit_plan_id` 非空）为主，另在 `workflow_artifacts` 存一份 `artifact_key='delivery_qa'` 供 UI 按 run 取（§16.4）。三处必须带同一 `provenance.specSha256`，否则无法判定它们描述的是同一份 CEP。
+### 13.4 判定聚合
+
+- `overallStatus = FAIL` 当且仅当存在 `status='error'` 且未 `waived` 的检查。
+- `status='warn'` 不影响 PASS，但必须出现在 UI（`【建议】`）。
+- `delivery_jobs.verifying→succeeded` 要求**对应 target 的报告** `overallStatus=PASS`；跨输出 C 类检查只在**两个 target 都 succeeded 之后**作为额外的"批次一致性报告"产出，**不回写**已成功行（否则已交付物会被追溯判失败，破坏不可变性）。
+  - 例外：`【决策】` 若 C 类失败，允许把**新**的 delivery job 标 `failed`，但已成功的两个 job 保持 `succeeded`，并在 UI 显示"批次不一致，建议重建"。
+
+### 13.5 明确承认的能力边界（不许在验收里假装）
+
+1. 剪映加密草稿（11.x）**不可回读**，因此 B 类只能到"结构 + CLI + 侧车"级别：**不校验像素、不校验帧级切点、不校验草稿内部时间线是否被剪映重新解析**。
+2. `draft_content.json` 的 `content.id` 一致性校验依赖未加密读；加密时降级为 `warn` + 依赖 `capcut-cli version/lint` 的结论。
+3. 因此"双交付一致性"的对外表述必须是"**结构级一致 + MP4 帧级可校验**"，`【待确认 Q-05】` 确认用户是否接受这个等级。
+
+---
+
+## 14. 数据库 migration v30
+
+### 14.1 规则（`AGENTS.md` §3、§6）
+
+- **只追加 v30，不改 v29 及以前**（`migrations.ts` 是 `{version,name,sql}` 数组，:3 起）。
+- `CREATE TABLE IF NOT EXISTS`；不加 `NOT NULL` 无默认值列；破坏性变更（改列类型/删列）一律"造新表 + 迁移数据"。
+- 本轮**不执行** migration，只给 DDL 草稿（Q-09 批准后随实施提交）。
+
+### 14.2 DDL 草稿（v30）
+
+```sql
+-- v30: CEP + 双交付
+-- edit_plans：不可变计划快照。语义列只 INSERT；status 类列允许 UPDATE。
+CREATE TABLE IF NOT EXISTS edit_plans (
+  id                  TEXT PRIMARY KEY,
+  project_id          TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  batch_id            TEXT REFERENCES batches(id) ON DELETE SET NULL,
+  variant_id          TEXT REFERENCES variants(id) ON DELETE CASCADE,
+  schema_version      INTEGER NOT NULL,
+  plan_version        INTEGER NOT NULL,
+  spec_sha256         TEXT NOT NULL,
+  spec_json           TEXT NOT NULL,
+  envelope_json       TEXT NOT NULL,
+  expected_duration_ms INTEGER NOT NULL,
+  status              TEXT NOT NULL CHECK (status IN ('draft','validated','rejected','locked','superseded')),
+  validation_json     TEXT,
+  validated_at        TEXT,
+  locked_at           TEXT,
+  supersedes_plan_id  TEXT REFERENCES edit_plans(id) ON DELETE SET NULL,
+  created_by          TEXT NOT NULL,
+  created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  -- 版本唯一性见 ux_edit_plans_version（variant_id 可空，普通 UNIQUE 会放过重复）
+);
+CREATE INDEX IF NOT EXISTS idx_edit_plans_project ON edit_plans(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_edit_plans_spec ON edit_plans(spec_sha256);
+-- variant_id 可空 → 必须用表达式索引，否则同一 scope 可重复 plan_version（§8.2 #4）
+CREATE UNIQUE INDEX IF NOT EXISTS ux_edit_plans_version
+  ON edit_plans(project_id, ifnull(variant_id, ''), plan_version);
+-- draft_exports：剪映交付事实（草稿是文件系统对象，DB 是唯一索引）
+CREATE TABLE IF NOT EXISTS draft_exports (
+  id                   TEXT PRIMARY KEY,
+  project_id           TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  edit_plan_id         TEXT NOT NULL REFERENCES edit_plans(id) ON DELETE CASCADE,
+  draft_name           TEXT NOT NULL,
+  draft_path           TEXT NOT NULL,
+  main_timeline_id     TEXT NOT NULL,
+  timeline_count       INTEGER NOT NULL,
+  sidecar_sha256       TEXT,
+  capcut_cli_version   TEXT NOT NULL,
+  jianying_support     TEXT,
+  lint_exit_code       INTEGER,
+  checks_json          TEXT,
+  quarantined_path     TEXT,
+  generated_at         TEXT NOT NULL,
+  created_at           TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (edit_plan_id, draft_path)
+);
+
+-- 草稿目录是文件系统对象：一个路径只能属于一个 plan（跨 plan 复用会让 quarantine/复用判断串味）
+CREATE UNIQUE INDEX IF NOT EXISTS ux_draft_exports_path ON draft_exports(draft_path);
+CREATE INDEX IF NOT EXISTS idx_draft_exports_plan ON draft_exports(edit_plan_id);
+-- delivery_jobs：每个 (CEP, target) 一行，delivery_key 唯一 → 幂等/单飞
+CREATE TABLE IF NOT EXISTS delivery_jobs (
+  id               TEXT PRIMARY KEY,
+  project_id       TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  edit_plan_id     TEXT NOT NULL REFERENCES edit_plans(id) ON DELETE CASCADE,
+  target           TEXT NOT NULL CHECK (target IN ('mp4','jianying')),
+  -- target 与子行必须一致，否则出现"mp4 job 没有 render_job"的幽灵行
+  CHECK ((target = 'mp4'      AND render_job_id IS NOT NULL AND draft_export_id IS NULL)
+      OR (target = 'jianying' AND draft_export_id IS NOT NULL AND render_job_id IS NULL)),
+  CHECK (attempt <= max_attempts),
+  delivery_key     TEXT NOT NULL,
+  spec_sha256      TEXT NOT NULL,
+  profile_version  INTEGER NOT NULL,
+  status           TEXT NOT NULL CHECK (status IN ('queued','running','verifying','succeeded','failed','cancelled')),
+  mode             TEXT NOT NULL DEFAULT 'ensure' CHECK (mode IN ('ensure','recreate')),
+  attempt          INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+  max_attempts     INTEGER NOT NULL DEFAULT 3,
+  render_job_id    TEXT REFERENCES render_jobs(id) ON DELETE SET NULL,
+  draft_export_id  TEXT REFERENCES draft_exports(id) ON DELETE SET NULL,
+  checks_json      TEXT,
+  error_code       TEXT,
+  error_message    TEXT,
+  started_at       TEXT,
+  finished_at      TEXT,
+  heartbeat_at     TEXT,
+  created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (delivery_key)
+);
+CREATE INDEX IF NOT EXISTS idx_delivery_jobs_plan ON delivery_jobs(edit_plan_id, target);
+CREATE INDEX IF NOT EXISTS idx_delivery_jobs_status ON delivery_jobs(status, updated_at);
+
+-- delivery_events：审计与恢复证据（主体是 delivery_job，不复用 task_events）
+CREATE TABLE IF NOT EXISTS delivery_events (
+  id               TEXT PRIMARY KEY,
+  project_id       TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  delivery_job_id  TEXT NOT NULL REFERENCES delivery_jobs(id) ON DELETE CASCADE,
+  kind             TEXT NOT NULL,
+  schema_version   INTEGER NOT NULL DEFAULT 1,
+  payload_json     TEXT,
+  created_at       TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_delivery_events_job ON delivery_events(delivery_job_id, created_at);
+
+-- MP4 交付引用 CEP（可空：历史 render_jobs 不背填）
+ALTER TABLE render_jobs ADD COLUMN edit_plan_id TEXT REFERENCES edit_plans(id) ON DELETE SET NULL;
+ALTER TABLE qa_reports ADD COLUMN edit_plan_id TEXT REFERENCES edit_plans(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);CREATE INDEX IF NOT EXISTS idx_render_jobs_edit_plan ON render_jobs(edit_plan_id);
+```
+
+### 14.3 索引与约束说明
+
+| 约束 | 目的 |
+| --- | --- |
+| `UNIQUE(variant_id, plan_version)` | 版本单调；并发编译只成功一个 |
+| `UNIQUE(delivery_key)` | 幂等 + 单飞的唯一硬保障 |
+| `UNIQUE(edit_plan_id, draft_path)` | 一个 plan 不重复登记同一路径草稿 |
+| `ON DELETE RESTRICT`（delivery→plan） | 禁止删掉还有交付记录的 CEP |
+| `ON DELETE SET NULL`（render_jobs.edit_plan_id） | 历史渲染任务不因 CEP 清理而丢 |
+| `idx_delivery_jobs_status(status, updated_at)` | 恢复扫描与 backlog 查询 |
+
+### 14.4 `ALTER TABLE render_jobs ADD COLUMN edit_plan_id`
+
+- SQLite 允许 `ADD COLUMN ... REFERENCES`（默认 NULL，不触发全表重写）。
+- 旧行为不回填：历史 `render_jobs.edit_plan_id IS NULL` 表示"非 CEP 驱动"，QA 走既有 14 项规则（无 CEP 对照），**不得**因此判 FAIL。
+- `src/main/media/qa.ts` 需要按 `edit_plan_id IS NOT NULL` 决定是否跑 A 类前三项。
+
+### 14.5 升级路径
+
+1. `runMigrations` 顺序执行 v30 的 `db.exec(sql)`（既有机制，:992 起）。
+2. 幂等：`CREATE … IF NOT EXISTS` 天然幂等；`ALTER TABLE ADD COLUMN` **不幂等**（重复执行报 `duplicate column`）。`runMigrations` 已按 `schema_migrations` 跳过已应用版本（`migrations.ts:989` 起，`BEGIN IMMEDIATE` 在 :1013-1028），所以正常路径不会重跑；真正要守的规则是**已发布 migration 条目的 SQL 永不修改**，需要变更就追加 v31。（早期稿那句"必须在 v30 之前的 migration 记录表里一次性生效"表述混乱，已删。）
+3. 升级后自检（建议随 migration 后执行）：`PRAGMA foreign_key_check` 返回 0 行；4 张新表存在；`render_jobs` 有 `edit_plan_id` 列。
+
+### 14.6 回滚策略
+
+- **不写 down migration**（仓库既有惯例）。回滚手段：feature flag 关闭双交付入口 + 新表留空（不删表，避免误删用户数据）。
+- 若 v30 有缺陷：追加 v31 修正，不改 v30 内容。
+
+---
+
+## 15. IPC / preload / 渲染层影响面
+
+### 15.1 新增 channel（12 个，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+
+统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
+| channel | 入参（zod） | 返回 | 说明 |
+| --- | --- | --- | --- |
+| `muxi:editPlans:create` | `{ projectId, batchId?, variantId?, spec, createdBy }` | `EditPlanView` | L1/L2 校验后落库（`draft`） |
+| `muxi:editPlans:validate` | `{ projectId, planId }` | `{ status, checks[] }` | L1–L4 全跑，写 `validation_json` |
+| `muxi:editPlans:get` | `{ projectId, planId }` | `EditPlanView` | |
+| `muxi:editPlans:list` | `{ projectId, variantId?, batchId?, status?, limit }` | `EditPlanView[]` | `limit ≤ 200` |
+| `muxi:editPlans:lock` | `{ projectId, planId }` | `EditPlanView` | `validated→locked`；`locked` 不可再被 supersede（§8.2 #3） |
+| `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行 locked → `locked_plan_immutable` |
+| `muxi:delivery:start` | `{ projectId, planId, targets: ('mp4'\|'jianying')[], mode: 'ensure'\|'recreate' }` | `{ jobs: DeliveryJobView[] }` | 幂等入口 |
+| `muxi:delivery:get` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | |
+| `muxi:delivery:list` | `{ projectId, planId?, status?, limit }` | `DeliveryJobView[]` | |
+| `muxi:delivery:aggregate` | `{ projectId, planId }` | `{ aggregate, mp4?, jianying? }` | 派生值，不落库 |
+| `muxi:delivery:cancel` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | mp4 附带 `cancelRender` |
+| `muxi:delivery:retry` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码直接拒 `not_retryable` |
+### 15.2 变更 channel（向后兼容）
+
+| channel | 变更 | 兼容性 |
+| --- | --- | --- |
+| `muxi:render:startVariant` | 入参新增可选 `editPlanId` | 可空 → 旧调用不受影响；带值时写入 `render_jobs.edit_plan_id` 并跳过既有 segment 解析（改从 CEP 取） |
+| `muxi:render:list` / `muxi:qa:*` | 返回值新增 `editPlanId` | 只增字段 |
+| `muxi:workflows:*` | 不新增；delivery 由 workflow 内部调用服务层（§16.1），**不暴露 IPC** | 无变化 |
+
+### 15.3 preload / 类型
+
+- `src/preload/index.ts` 新增两个命名空间：`editPlans`（6 个方法）、`delivery`（6 个方法），合计 12 个 channel；命名空间总数从 33 增到 35。- `src/renderer/global.d.ts` 同步声明；**参数名与 zod schema 必须一一对应**（既有代码风格：preload 只做透传 + 类型，不校验；校验在 main）。
+- 渲染层**不直接**接触文件系统、草稿路径；`draft_exports.draft_path` 只在 main 侧使用，IPC 返回值仅暴露 `draftName` 与 `timelineCount`（路径信息按项目相对化，避免 UI 拼路径）。
+
+### 15.4 安全边界（`AGENTS.md` §4）
+
+1. 全部新 channel 走 `withTrustedSender`（:82），入参与返回值双向 zod。
+2. 路径类入参（`planId`/`deliveryJobId`）一律按"ID 查库再取路径"，**不接受 UI 传路径**。
+3. `spec` 入参大小上限 512 KiB（I14），超限直接拒（防 IPC 滥用）。
+4. 不执行模型生成的命令：CEP 里没有任何 shell/命令字段（I11 禁止自由字段）。
+5. `draft_exports.quarantined_path` 由 main 侧生成，不来自 IPC。
+
+### 15.5 UI 影响（本轮不改，只登记未来需要展示的字段）
+
+`aggregate`（含 `partial`）、per-target 状态徽标、`attempt/max_attempts`、`error_code` 人话映射、`checks[]` 里 `warn` 项、`version_guard` 的 blocked 原因。`【待确认 Q-07】`
+
+---
+
+## 16. workflow 接入
+
+### 16.1 形态（不改状态机）
+
+`【建议】` 在现有 `draft-build`/`jianying-export` 之后**不新增 stage**，而是让 `jianying-export` 执行器与一个新的 `delivery-trigger` 内部函数**调用服务层**：
+
+```
+stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['jianying','mp4']})
+                            → 返回 jobs，写 artifact 'delivery_manifest'
+                            → 不等待渲染完成（异步），stage 保持 completed
+```
+
+理由：workflow stage 粒度是"批"，交付粒度是"条/目标"；把等待塞进 stage 会让 stage 超时/重试语义污染（§5 方案 C 的失败模式）。
+
+`【待确认 Q-10】` 如果产品需要"等所有交付完成才 human-review"，则改为 `human-review` 的进入条件检查 aggregate，而不是新增 stage。
+
+### 16.2 契约字段（`contracts.ts`）
+
+- 不新增 `permission` 枚举（`draft.write` 已覆盖草稿，`media.process` 覆盖 MP4）。
+- `jianying-export` stage 的 `outputs` 增加 `delivery_manifest`（artifact key），`risk` 保持 `media_write`。
+- `workflow.ts:5` description「不渲染、不导出成片」**必须改**（C3），但属实施阶段第一个 commit，本轮只登记。**注意区分**：这是**注释/描述文案**改动，不是 `stages` 数组、`permission`、`requiresApproval` 的改动——门禁只禁后者。实施时必须把"改 description"与"改状态机"分成两个 commit，并在 commit message 写明"仅注释"。
+### 16.3 approval 门禁
+
+- `requiresApproval` 保持不变（`human-review`）。
+- 新增建议：MP4 target 若 `crf`/分辨率与 profile 默认不一致（人工覆盖），则 `requiresApproval=true`。`【建议】`
+
+### 16.4 artifact key 规划
+
+| key | 内容 | 说明 |
+| --- | --- | --- |
+| `edit_plans` | `{ plans: EditPlanView[] }` | 编译器产出快照 |
+| `delivery_manifest` | `{ planId, targets[{target,deliveryJobId,status}] }` | 触发结果 |
+| `delivery_qa` | 跨输出 parity 报告 | C 类检查（§13.2） |
+
+`【事实】` artifact key 唯一约束 `idx_workflow_artifacts_unique_key` 在 v14 :524-525，新增 key 需登记在 key 常量处（避免字符串散落）。
+
+---
+
+## 17. 可观测性
+
+### 17.1 `delivery_events.kind` 取值
+
+`created`、`claimed`、`progress`（可选，节流）、`artifact_written`、`verifying`、`succeeded`、`failed`、`cancelled`、`retry_scheduled`、`recovered_interrupted`、`quarantined_draft`、`quarantine_skipped`、`recreate_requested`。
+
+### 17.2 指标
+
+`delivery_backlog`（queued 数）、`delivery_duration_ms{target}`、`delivery_fail_total{error_code}`、`parity_mismatch_total`、`draft_quarantine_total{reason}`、`recover_total{layer}`。
+
+### 17.3 错误码表（`delivery_jobs.error_code`）
+
+| code | 可重试 | 来源 |
+| --- | --- | --- |
+| `spec_invalid` | ✗ | L1/L2 |
+| `unsupported_schema` | ✗ | §8.3 |
+| `source_missing` / `source_hash_mismatch` | ✗ | L3 |
+| `budget_exceeded` | ✗（需改 spec） | L4 |
+| `ffmpeg_exit` | ✓ | 渲染 |
+| `io_transient` | ✓ | 文件系统 |
+| `disk_full` | ✗ | 预检/写入 |
+| `capcut_spawn_failed` | ✓ | `jianying-adapter.ts:300` |
+| `capcut_lint_failed` | ✓（1 次后转 ✗） | lint 非 0 |
+| `version_guard_refused` | ✗（除非 forceWrite） | `write_guard=refuse` |
+| `qa_failed` | ✓（重渲染） | §13.4 |
+| `precondition_failed` | ✗ | 备份/草稿库不可写 |
+| `recovered_interrupted` | ✓ | §12 |
+
+---
+
+## 18. 测试与验收
+
+### 18.1 单元测试（30 条，编号即断言对象）
+
+| # | 用例 | 断言 |
+| --- | --- | --- |
+| T01 | 规范序列化：键序无关 | 两种键序输入 → 同 `specSha256` |
+| T02 | 规范序列化：数组顺序敏感 | 交换两段 → 哈希变 |
+| T03 | 规范序列化：拒绝浮点 ms / `1.0` | 抛 `spec_invalid` |
+| T04 | 规范序列化：NFC 归一 | NFD 文本与 NFC → 同哈希 |
+| T05 | envelope 变化不影响哈希 | 改 `createdAt/planId/planVersion` → 哈希不变 |
+| T05a | **I10** 版本单调 | 同 scope 两次 `plan_version=1` → 第二次因 `ux_edit_plans_version` 冲突被拒；`variant_id=null` 也生效（表达式索引用 `ifnull`） |
+| T05b | **I12** 整数时间 | `srcInMs=1.5` / `9007199254740993` → `rejected`；合法大整数（安全范围内）通过 |
+| T06 | I1 段序连续性 | 缺 index → reject |
+| T07 | I2 时长冗余校验 | 手改 `expectedDurationMs` → reject |
+| T08 | I3 段越界 | `srcOutMs > durationMs` → reject |
+| T09 | I4 连续段空洞 | `continuous` 且不首尾相接 → reject |
+| T10 | I5 禁 speed / 时长下限 | `speed=2.0` / 100ms → reject |
+| T11 | I6 画布白名单 + 偶数 | 1080×1920 / 25fps 通过；1081×1920 拒（奇数，I6）；24.5fps 拒 |
+| T12 | I7 重复 assetId | reject |
+| T13 | I8 字幕越界 | reject |
+| T14 | I9 outro 同轨 | reject |
+| T15 | I11 绝对路径 | `C:\x` / `/x` → reject |
+| T16 | I13 批次时长区间 | 读 `batches` 行，超界 reject |
+| T17 | I14 体积/段数上限 | 513 KiB / 201 段 → reject |
+| T18 | `frames(ms)` 有理数 | §9.4 六行断言 |
+| T19 | `frameUs/ frameMs` | 29.97 下 30 帧 ≈ 1001ms |
+| T20 | 时间线派生 | 三段 → start/end/total 精确匹配 |
+| T21 | `toleranceMs(n)` | 29.97/48k：n=1 → 70；n=3 → 138；n=30 → 1050（34+2+1020），且随 n 单调 |
+| T22 | `deliveryKey` 稳定性 | spec 同、profile 同 → 同 key；target 变 → 变 |
+| T23 | `profileDigest` 隔离 | 只改 `crf` → key 变 |
+| T24 | aggregate 派生表 | §10.3 的 **9** 个终态组合逐一断言（4 个 `partial`）；非终态 → `pending`/`running`；单 target → 取另一行 |
+| T25 | aggregate 不落库 | 仓储层无写方法 / SQL 无该列 |
+| T26 | 状态机合法迁移 | 非法 `queued→succeeded` 抛错 |
+| T27 | 认领单飞 | 两个并发认领，只有一个成功 |
+| T28 | 不可重试码 | `spec_invalid` retry 被拒 |
+| T29 | `recreate` 生成新 key | `\|recreate:1` 后缀 |
+| T30 | 侧车状态解析 | 侧车 `status` 四值：`created_pending_lint` → 隔离；`ready` → 进 verifying；`lint_failed` → failed；`quarantined` → 不再重试（`jianying-adapter.ts:244` 的既有三值 + SPEC 新增 quarantine 标记） |
+### 18.2 集成测试（12 条，必须临时 `userData` + 临时 SQLite，`AGENTS.md` §7）
+
+| # | 用例 | 关键点 |
+| --- | --- | --- |
+| I-T01 | v29→v30 迁移在库副本上执行 | 幂等、`foreign_key_check` 0 行、旧 `render_jobs` 不变 |
+| I-T02 | 建 plan → validate → lock 全流程 | 状态与时间戳 |
+| I-T03 | 非法 spec 不落库 | `edit_plans` 计数 0 |
+| I-T04 | `delivery:start` 双 target 建两行 | key 不同，状态 queued |
+| I-T05 | 重复 start（同 profile） | 只有一行，返回既有 |
+| I-T06 | MP4 渲染 + A 类 QA | fixture 3 段拼出 143s（46+62+35），`plan_duration_match` pass（toleranceMs=138） |
+| I-T07 | QA 失败 → `failed(qa_failed)`，不 succeeded | 状态断言 |
+| I-T08 | 剪映 target：mock capcut-cli 成功 | `draft_exports` 一行，lint=0，侧车 ready |
+| I-T09 | 剪映 target：lint 非 0 | `failed(capcut_lint_failed)`，草稿隔离不删 |
+| I-T10 | 部分成功：mp4 成功 + jianying 失败 | aggregate=`partial`，mp4 行不被改写 |
+| I-T11 | 崩溃恢复：模拟 running 行 + 无产物 | 恢复后 queued，不 +attempt |
+| I-T12 | 崩溃恢复：草稿 ready + job running | 恢复→verifying→succeeded，不重写草稿 |
+
+### 18.3 e2e（4 条，`e2e/` 现有打包 IPC 套件扩展）
+
+| # | 用例 |
+| --- | --- |
+| E2E-01 | 打包后 IPC：`editPlans:create/validate` 经 preload 全链路（zod 拒绝非法入参） |
+| E2E-02 | 双交付：单条 CEP 出 mp4 + 草稿，UI 聚合显示 `succeeded` |
+| E2E-03 | 杀掉主进程后重启：delivery 收敛到终态，无重复产物 |
+| E2E-04 | 双击式并发：连点两次 start，只产生一行 job |
+
+约束（`AGENTS.md` §7）：`MUXI_USER_DATA_DIR` + `mkdtemp`；截图输出重定向到 `test-results/`，跑完 `git status` 复原。
+
+### 18.4 真实剪映人工门禁（用户在场，本轮 NOT RUN）
+
+- 在用户机器上用真实素材走一遍双交付；
+- 剪映打开草稿，确认时间线可见、播放到结尾、片尾/模板轨正确；
+- 记录 `write_guard` 值（当前路线图记录 11.8 = `refuse`，`--force-write` 仅在探针使用）；
+- 证据落 `docs/acceptance/<日期>-spec-10/`。
+
+### 18.5 验收标准（命令 + 期望，本轮全部 `NOT RUN`）
+
+| 项 | 命令 | 期望 |
+| --- | --- | --- |
+| 类型 | `npm run typecheck` | exit 0 |
+| 单测 | `npm test` | 全绿（基线 566/572，6 例并行超时已定性为抖动，见 §18.6） |
+| 构建 | `npm run build` | exit 0 |
+| 打包 | `npx electron-builder --win dir --publish never --config electron-builder.ci.config.cjs` | `out-ci/` 产出 |
+| 打包 IPC | `MUXI_PACKAGED_DIR=out-ci npx playwright test e2e/packaged-ipc.spec.ts`（先 `unset ELECTRON_RUN_AS_NODE`） | 全绿 |
+| 迁移 | 副本库跑 v30 | `foreign_key_check` 0 行 |
+| 双交付 | fixture 单 CEP | mp4 + 草稿，aggregate=`succeeded`；性崩溃重跑收敛 |
+| 真实剪映 | 人工 | 用户签字 |
+
+### 18.6 基线测量（2026-12-03，作为对照）
+
+`【事实】` `npx tsc -b --noEmit` exit 0；`npx vitest run` 89 文件/572 用例 → 566 pass、6 fail（全部 `Test timed out in 5000ms`：`tests/workflow-analysis-idempotency.test.ts`、`tests/workflow-artifact-store.integration.test.ts`、`tests/workflow-auto-driver.test.ts`、`tests/workflow-dispatcher.test.ts`、`tests/workflow-maintenance.test.ts`、`tests/workflow-service.test.ts`）；这 6 个文件加 `--no-file-parallelism` 单跑 → 6 文件/65 用例全 PASS。结论：**并发下的 5s 超时抖动，非代码失败**；SPEC 实施后基线必须重新测量，不得引用本行为"当前状态"。
+
+---
+
+## 19. 范围边界
+
+### 做（本 SPEC 交付）
+
+- 盘点（§3）、冲突分析（§4）、方案比较（§5）、CEP 契约（§7）、版本（§8）、时间语义（§9）、双交付状态机（§10）、幂等/重试（§11）、崩溃恢复（§12）、一致性 QA（§13）、v30 DDL（§14）、IPC 影响面（§15）、workflow 接入（§16）、可观测性（§17）、测试与验收（§18）、问题清单（§21）。
+
+### 不做（本轮，且需单独批准）
+
+- 不写任何业务代码（编译器/校验器/投影器/执行器）。
+- 不改 UI、不改 workflow 状态机与 stage 列表、不改 `contracts.ts`。
+- 不执行 migration、不改 `migrations.ts`。
+- 不改 `AGENTS.md`、不改 `docs/product/*` 现有责任源文字（只在 §22 列建议修订）。
+- 不跑真实剪映、不跑真实付费模型。
+- 不做实施计划（等 SPEC 获批）。`用户门禁 5/6/7/8`
+
+---
+
+## 20. 风险登记
+
+| # | 风险 | 概率 | 影响 | 缓解 |
+| --- | --- | --- | --- | --- |
+| R1 | CEP 与 `variant_segments` 双真源漂移 | 中 | 高 | CEP 只由编译器写；`variant_segments` 降级为"候选落点"，不再被渲染器直接读（实施时统一入口） |
+| R2 | 剪映加密不可回读 → B 类 QA 形同虚设 | 高 | 中 | 明确等级（§13.5）+ 侧车哈希 + `capcut lint/version` 双证据；不承诺像素级 |
+| R3 | 逐段重编码导致音画累积漂移 | 高 | 中 | §9.6 音频一次性拼接；`toleranceMs` 口径；`join_integrity` + `silence` 双检查 |
+| R4 | 剪映 11.8 版本守卫拒绝 → jianying 常态 BLOCKED | 高 | 高 | Q-08 显式 forceWrite 选项；UI 显示 blocked 原因；不假装成功 |
+| R5 | 32s/条 × N 条的草稿媒体拷贝撑爆磁盘 | 中 | 中 | `maxMediaCopyBytes` 预算（L4）+ 预检 `disk_full` |
+| R6 | IPC 面扩大（158→169） | 高 | 低 | 全部 zod + `withTrustedSender`；不暴露路径 |
+| R7 | 与 workflow dispatcher 争抢/重复触发 | 中 | 中 | `deliveryKey` 唯一 + `idempotencyKey = deliveryKey`（§11.4） |
+| R8 | 误写用户真实草稿库 | 低 | **极高** | 写前备份 `root_meta_info.json`；`draftName` 冲突不覆盖；隔离不删除 |
+| R9 | `planVersion` 并发编译冲突 | 中 | 低 | `UNIQUE(variant_id, plan_version)` + 重读重试 |
+| R10 | 现有 6 例并行超时被误读为"实现引入的回归" | 中 | 低 | §18.6 基线写明；实施前后各测一次并在报告里并列 |
+
+---
+
+## 21. 待确认问题（只有产品负责人能裁决）
+
+| # | 问题 | 为什么必须问 | 默认建议 | 不确认的后果 |
+| --- | --- | --- | --- | --- |
+| **Q-01** | 指定的 PRD/交接文档本轮不可达（§1.2）。是否授权以「用户本轮书面要求 + 本地责任源 + 代码事实」为 SPEC 基线？ | 若 PRD 里有明确的数据契约/时间语义决策，本 SPEC §7/§9 可能重做 | 接受本基线，PRD 到位后做一次 diff 评审 | SPEC 可能整体返工 |
+| **Q-02** | MP4 是否升为**一等交付物**（与 `AGENTS.md` §1、`GAP:39` 直接冲突，C1/C2）？ | 决定 §10 的 mp4 target 是必需还是可选，决定两处责任源是否要改写 | 升为一等交付物，但仍以草稿为主交付 | 无法定稿 §10/§13 权重 |
+| **Q-03** | 「剧情剪辑专家」的验收口径：是否确认 D1（连续展开）+ D2（时长可控）+ D3（双输出一致）三条即可判"专家级"？ | 本 SPEC §2 是**代 PRD 暂定** | 按 D1–D6 全量验收 | 验收标准漂移 |
+| **Q-04** | CEP 是否需要**人工可编辑**（用户手动改段/换段）？ | 决定是否要 UI 编辑器与"人工覆盖"审计字段；本轮不改 UI | v1 只读（编译器产出），编辑走"重编译新版本" | 若需编辑，§8.2 需加 `editedBy` 语义 |
+| **Q-05** | 剪映侧一致性只能到"结构 + CLI + 侧车"级（§13.5），是否接受？ | 决定验收话术与是否要求"草稿回读"专项攻关（GAP:40 明确不做） | 接受结构级，MP4 帧级 | 验收标准无法签字 |
+| **Q-06** | MP4 渲染路径：复用 `render-service` 逐段方案，还是改一次性 `filter_complex concat`？ | 影响精度（§9.6）与性能，属实施细节但决定 QA 容差 | 逐段视频 + 一次性音频拼接（混合） | §9.7 容差无法定稿 |
+| **Q-07** | 部分成功在 UI 怎么呈现（双徽标 vs 单一状态）？ | 本轮不改 UI，但 SPEC 需定义 `aggregate` 语义 | 双徽标 + 顶部派生状态 | §10.3 派生表可能不匹配 UI |
+| **Q-08** | 剪映 `write_guard=refuse` 时是否允许用户**显式**开启 `--force-write`？ | 决定 jianying target 是常态 BLOCKED 还是可强制交付 | 允许显式开关，默认关，UI 明确风险 | 双交付在真实机器上退化 |
+| **Q-09** | v30 DDL（§14.2）是否与本 SPEC 同批批准？`delivery:start` 是否要 `mode: ensure\|recreate`？ | 决定迁移时机与 IPC 形态 | 同批批准；保留 mode | 实施无法开工 |
+| **Q-10** | 是否需要"批次级 delivery 聚合父任务"（一批 N 条 CEP 的总体进度）？ | 影响 §10 是否加一层，及 workflow `human-review` 进入条件 | 不加父任务，用 `muxi:delivery:aggregate` 聚合查询 | 大批次 UI 无总进度 |
+| **Q-11** | 裁剪精度目标：帧精确（重编码成本高）还是"≤1 帧 + 关键帧友好"？ | 决定 ffmpeg 参数与验收严格度 | ≤1 帧 | 验收标准二义 |
+| **Q-12** | 失败草稿目录：改为"隔离到 `._muxi_quarantine/` 不删除"是否接受（现实现会删，`jianying-adapter.ts:359`）？ | 与 `AGENTS.md` §6 张力；影响磁盘增长 | 隔离不删除 + 提供手动清理入口 | §12.3 无法落地 |
+
+---
+
+## 22. 需同步修订的责任源（**本轮不改**，等批准）
+
+| 文档 | 位置 | 需改内容 | 关联 |
+| --- | --- | --- | --- |
+| `AGENTS.md` | §1 第 4 段 | 「交付物是剪映草稿，不是 MP4」→ 若 Q-02 批准，改为"主交付=草稿；MP4 为一等交付物，渲染结果需过 CEP 一致性 QA" | C1 |
+| `docs/CHATGPT_DEVELOPMENT_HANDBOOK.md` | :12 核心链路 / §2 产物寻址 / §4 内容哈希范围 | 核心链路补双交付；产物寻址补 `edit_plans`/`draft_exports` 的 artifact 与 DB 双存规则 | C1 |
+| `docs/product/MUXI_IMPLEMENTATION_GAP_AND_TASKS.md` | :39 | 「不以 MUXI 渲染最终 MP4 作为当前交付目标」→ 按 Q-02 改 | C2 |
+| `docs/product/MUXI_PROJECT_MANAGEMENT_AND_ROADMAP_2026-11-28.md` | §3 队列表 | 新增 `SPEC-10` 行（状态 `NOT RUN`） | 台账 |
+| `src/main/workflows/short-drama-batch/workflow.ts` | :5 description | 删「不渲染、不导出成片」 | C3（实施期改） |
+| `docs/chatgpt-handoff-2026-12-03.md` | :101 | 「剪映对接未实现」已过期 | C4 |
+| 所有写「158 个 IPC handler」的文档 | — | 变 169（带测量日期） | §3.5 |
+
+---
+
+## 23. 证据索引（代码事实的定位）
+
+| 主题 | 位置 |
+| --- | --- |
+| migrations 版本与风格 | `src/main/database/migrations.ts:3`、:14-21、:58-73、:974-990、:992 起 |
+| variants 段模型 | `migrations.ts:171-182`；`variant_segments` v2 :185-192；v26 `variant_segment_assets` 重建 :888-912；`variant_plan_versions` v4 :258-267 |
+| batches 预算 | `migrations.ts:150-168`；v25 :879-887 `max_hook_reuse`/`max_ending_reuse`；v28 :952-973 `quality_report` |
+| approvals | `migrations.ts:194-201`（v2 建表）；v11 :394-410 加 `qa_report_id`/`invalidated_at` |
+| workflow 契约 | `src/main/workflows/contracts.ts:2-21`（risk/permission/run 与 stage 状态/ValidationReport） |
+| workflow 阶段表 | `src/main/workflows/short-drama-batch/workflow.ts:3-18`（:5 description 原文「不渲染、不导出成片」） |
+| workflow 服务 | `src/main/workflows/workflow-service.ts:86,127,153,168,185,210` |
+| render 服务 | `src/main/services/render-service.ts:190,197-206,294,413,507,595,648,704,774` |
+| 幂等 link | `src/main/services/workflow-render-link.ts:16-21,87` |
+| QA 规则（14 项 checkId） | `src/main/media/qa.ts:412`；checkId 见 :419-722；`qa_reports` 写入口 `render-service.ts:377,556` |
+| 剪映适配器 | `src/main/workflows/short-drama-batch/jianying-adapter.ts:10,40-51,67,97-100,234-246,258,300,359,377,433,492` |
+| 多时间线 | `src/main/workflows/short-drama-batch/multi-timeline-assembler.ts:150,278` |
+| 剪映 executor | `src/main/workflows/short-drama-batch/executors.ts:744-800,803-825` |
+| artifact store | `src/main/workflows/artifact-store.ts:58,64,108,118,161,164` |
+| IPC | `src/main/ipc/register-ipc.ts`（1641 行，158 handler，:82 `withTrustedSender`） |
+
+---
+
+## 24. 变更记录
+
+| 日期 | 变更 | 状态 |
+| --- | --- | --- |
+| 2026-12-03 | 首版 SPEC：盘点 + 冲突分析 + 方案 B 推荐 + CEP 契约 + 双交付状态机 + v30 DDL + IPC/测试方案 | `NOT RUN`（待审阅） |

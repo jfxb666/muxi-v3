@@ -16,3 +16,5 @@
 | `SPEC-01b` | e2e 纳入 typecheck 并修存量类型缺陷 + 修恢复流程用例 | `PASS` |
 | `SPEC-02` | 文档治理：责任源表、AGENTS.md 重写、台账与 SPEC 目录 | `PASS`（归档移动待批准） |
 | `SPEC-03` | 剪映真机验收：多时间线 + 模板/片尾 | `NOT RUN`（需用户在场） |
+| `SPEC-09` | 连续镜头模型（多段时间线） | `PASS`（机器）/ `NOT RUN`（剪映人工） |
+| `SPEC-10` | CEP（Canonical Edit Plan）+ MP4/剪映双交付技术 SPEC | `NOT RUN`（SPEC 待审阅，未实施） |
