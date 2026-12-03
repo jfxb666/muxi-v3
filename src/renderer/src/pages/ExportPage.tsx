@@ -10,6 +10,7 @@ import {
 } from "../components/ui";
 
 import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
+import { DualDeliveryPanel } from "../components/DualDeliveryPanel";
 interface ExportCandidate {
   render_job_id: string;
   output_path: string;
@@ -175,6 +176,8 @@ export function ExportPage() {
         <StatCard label="待人工批准" value={stats.pendingApproval} note="批准后才能导出" icon={Clock} tone="warning" />
         <StatCard label="已导出" value={stats.exported} note="包含 SHA-256 记录" icon={History} tone="primary" />
       </div>
+
+      {projectId && <DualDeliveryPanel projectId={projectId} />}
 
       <div className="grid grid-cols-1 xl:grid-cols-[380px_minmax(0,1fr)] gap-3 items-start">
         <div className="space-y-3">

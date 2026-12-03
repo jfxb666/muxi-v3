@@ -1,0 +1,421 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  CheckCircle2, ClipboardList, Film, Loader2, Play, RefreshCcw, RotateCcw, Scissors,
+  ShieldAlert, Square, XCircle,
+} from "lucide-react";
+import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
+
+/**
+ * 双交付面板（导出页）：把 CEP 计划与 MP4 / 剪映两条交付任务暴露给用户。
+ *
+ * 为什么放在导出页：原先「开始交付」只能通过 IPC 手动触发，界面上完全没有入口，
+ * 用户看到的就是“点了没反应”。这里至少给出：列表 → 状态 → 进度 → 重试/取消/重建。
+ *
+ * 轮询策略：有 queued/running/verifying 的任务时 2.5s 一次，全部终态后降到 10s，
+ * 页面隐藏时停轮询——避免空转刷新拖慢渲染进程。
+ */
+
+type IpcFailure = { ok: false; error: string; code?: string; message?: string; retryable?: boolean };
+type IpcResult<T> = { ok: true; data: T } | IpcFailure;
+
+interface EditPlanRow {
+  id: string;
+  variantId: string | null;
+  batchId: string | null;
+  planVersion: number;
+  status: string;
+  expectedDurationMs: number;
+  specSha256: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DeliveryJobRow {
+  id: string;
+  target: "mp4" | "jianying";
+  status: string;
+  mode: string;
+  attempt: number;
+  maxAttempts: number;
+  error: { code: string; message: string; retryable: boolean } | null;
+  progress: { stage: string; percent: number | null; at: string } | null;
+  checks: Array<{ id: string; level: string; status: string; message: string }>;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+interface AggregateRow {
+  overall: string;
+  mp4: DeliveryJobRow | null;
+  jianying: DeliveryJobRow | null;
+}
+
+const PLAN_STATUS: Record<string, { label: string; tone: "neutral" | "primary" | "mint" | "warning" | "danger" }> = {
+  draft: { label: "草稿", tone: "neutral" },
+  validated: { label: "已校验", tone: "primary" },
+  rejected: { label: "校验失败", tone: "danger" },
+  locked: { label: "已锁定", tone: "mint" },
+  superseded: { label: "已被取代", tone: "neutral" },
+};
+
+const JOB_STATUS: Record<string, { label: string; tone: "neutral" | "primary" | "mint" | "warning" | "danger" }> = {
+  queued: { label: "排队中", tone: "warning" },
+  running: { label: "执行中", tone: "primary" },
+  verifying: { label: "校验中", tone: "primary" },
+  succeeded: { label: "已完成", tone: "mint" },
+  failed: { label: "失败", tone: "danger" },
+  cancelled: { label: "已取消", tone: "neutral" },
+};
+
+const TARGET_LABEL: Record<string, string> = { mp4: "MP4 成片", jianying: "剪映草稿" };
+const ACTIVE = new Set(["queued", "running", "verifying"]);
+
+function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+export function DualDeliveryPanel({ projectId }: { projectId: string }) {
+  // 注意：hooks 必须在任何 return 之前——空 projectId 的守卫放在调用点（ExportPage）。
+  const [plans, setPlans] = useState<EditPlanRow[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [aggregate, setAggregate] = useState<AggregateRow | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string>("");
+  const [loading, setLoading] = useState(true);
+  const loadSeq = useRef(0);
+  const selectedRef = useRef("");
+  const aggregateRef = useRef<AggregateRow | null>(null);
+  selectedRef.current = selectedPlanId;
+  aggregateRef.current = aggregate;
+
+  const call = useCallback(async <T,>(fn: () => Promise<unknown>): Promise<IpcResult<T>> => {
+    return (await fn()) as IpcResult<T>;
+  }, []);
+
+  const loadPlans = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    const result = await call<EditPlanRow[]>(() => window.muxi.editPlans.list({ projectId, limit: 30 }));
+    if (seq !== loadSeq.current) return;
+    setLoading(false);
+    if (!result.ok) {
+      setError(result.message || result.error || "读取交付计划失败");
+      return;
+    }
+    setPlans(result.data);
+    if (!selectedRef.current && result.data.length > 0) setSelectedPlanId(result.data[0].id);
+  }, [call, projectId]);
+
+  const loadDelivery = useCallback(async (planId: string) => {
+    if (!planId) {
+      setAggregate(null);
+      return;
+    }
+    const result = await call<AggregateRow>(() => window.muxi.delivery.aggregate({ editPlanId: planId }));
+    if (planId !== selectedRef.current) return;
+    if (!result.ok) {
+      setError(result.message || result.error || "读取交付状态失败");
+      return;
+    }
+    setAggregate(result.data);
+  }, [call]);
+
+  useEffect(() => {
+    void loadPlans();
+  }, [loadPlans]);
+
+  // 计划列表轻量刷新：新建计划后不用手动刷新页面。
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadPlans();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [loadPlans]);
+
+  // 交付状态轮询：有活动任务时 2.5s 一次，全部终态后放慢到 10s；页面隐藏时暂停快轮询。
+  useEffect(() => {
+    if (!selectedPlanId) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      await loadDelivery(selectedPlanId);
+      if (cancelled) return;
+      const current = aggregateRef.current;
+      const jobs = current ? [current.mp4, current.jianying] : [];
+      const active = jobs.some((job) => job && ACTIVE.has(job.status));
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === "visible") void tick();
+        else timer = window.setTimeout(() => void tick(), 1_000);
+      }, active ? 2_500 : 10_000);
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [selectedPlanId, loadDelivery]);
+
+  async function validatePlan() {
+    if (!selectedPlanId) return;
+    setBusy("validate");
+    setError(null);
+    setNotice(null);
+    try {
+      const result = (await window.muxi.editPlans.validate({ editPlanId: selectedPlanId })) as IpcResult<{
+        status: string;
+        checks: Array<{ id: string; status: string; message: string }>;
+      }>;
+      if (!result.ok) {
+        setError(result.message || result.error || "校验失败");
+        return;
+      }
+      const failed = result.data.checks.filter((check) => check.status === "fail");
+      setNotice(
+        result.data.status === "validated"
+          ? "校验通过：素材、哈希与预算均满足，可以开始交付。"
+          : `校验未通过：${failed.length} 项失败（${failed.slice(0, 2).map((check) => check.id).join("、") || "见校验报告"}）`
+      );
+      await loadPlans();
+      await loadDelivery(selectedPlanId);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function run(action: string, fn: () => Promise<unknown>) {
+    setBusy(action);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = (await fn()) as IpcResult<unknown>;
+      if (!result.ok) {
+        setError(result.message || result.error || "操作失败");
+        return false;
+      }
+      await loadDelivery(selectedPlanId);
+      await loadPlans();
+      return true;
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const plan = plans.find((item) => item.id === selectedPlanId) ?? null;
+  const jobs = aggregate ? [aggregate.mp4, aggregate.jianying].filter(Boolean) as DeliveryJobRow[] : [];
+  const anyActive = jobs.some((job) => ACTIVE.has(job.status));
+
+  return (
+    <Panel className="mb-3">
+      <PanelHead
+        title="双交付（CEP）"
+        icon={ClipboardList}
+        meta={plans.length > 0 ? `${plans.length} 个计划` : "尚未生成编辑计划"}
+        actions={(
+          <>
+            {aggregate && <Chip tone={anyActive ? "warning" : aggregate.overall === "succeeded" ? "mint" : aggregate.overall === "partial" ? "warning" : "neutral"}>
+              {aggregate.overall === "not_started" ? "未开始" : aggregate.overall === "partial" ? "部分成功" : aggregate.overall}
+            </Chip>}
+            <button
+              className="mui-btn !px-2.5 !py-1 !text-[10px]"
+              disabled={!plan || busy !== "" || plan.status === "locked" || plan.status === "superseded"}
+              title={plan?.status === "draft" ? "先做一次校验：会检查素材存在性、哈希与预算" : "重新校验计划（不会改动已锁定计划）"}
+              onClick={() => void validatePlan()}
+            >
+              {busy === "validate" ? <Loader2 size={12} className="animate-spin" /> : <ShieldAlert size={12} />} 校验
+            </button>
+            <button
+              className="mui-btn !px-2.5 !py-1 !text-[10px]"
+              disabled={!plan || busy !== "" || plan.status === "rejected" || plan.status === "superseded" || plan.status === "draft"}
+              title={
+                !plan ? "先选择一个计划"
+                : plan.status === "draft" ? "计划还是草稿（未通过校验），先点「校验」"
+                : "按当前计划生成/刷新 MP4 与剪映草稿两条交付"
+              }
+              onClick={() => void run("start", () => window.muxi.delivery.start({ editPlanId: selectedPlanId }))}
+            >
+              {busy === "start" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />} 开始交付
+            </button>
+            <button className="mui-btn !px-2.5 !py-1 !text-[10px]" onClick={() => void loadPlans()} title="刷新列表">
+              <RefreshCcw size={12} /> 刷新
+            </button>
+          </>
+        )}
+      />
+
+      {error && (
+        <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-error)" }}>{error}</div>
+      )}
+      {notice && (
+        <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-mint)" }}>{notice}</div>
+      )}
+
+      {loading ? (
+        <div className="p-4 text-center text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>
+          <Loader2 size={13} className="animate-spin inline mr-1" /> 读取编辑计划…
+        </div>
+      ) : plans.length === 0 ? (
+        <EmptyState
+          icon={ClipboardList}
+          title="还没有可交付的编辑计划"
+          hint="计划由剧情剪辑策划生成（短期可通过 IPC muxi:editPlans:create 触发）。存在计划后可在此一键生成 MP4 与剪映草稿。"
+        />
+      ) : (
+        <div className="p-3 space-y-3">
+          <div className="mui-table-wrap !border-0">
+            <table>
+              <thead>
+                <tr>
+                  <th>计划</th>
+                  <th>版本</th>
+                  <th>状态</th>
+                  <th>预期时长</th>
+                  <th>创建时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {plans.map((row) => {
+                  const meta = PLAN_STATUS[row.status] ?? { label: row.status, tone: "neutral" as const };
+                  const active = row.id === selectedPlanId;
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={() => setSelectedPlanId(row.id)}
+                      style={{ cursor: "pointer", background: active ? "var(--color-surface-2, rgba(255,255,255,0.04))" : undefined }}
+                    >
+                      <td className="font-mono text-[9.5px]" title={row.id}>{row.id.slice(5, 13)}…</td>
+                      <td>v{row.planVersion}</td>
+                      <td><Chip tone={meta.tone}>{meta.label}</Chip></td>
+                      <td>{formatDuration(row.expectedDurationMs)}</td>
+                      <td className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{formatDateTime(row.createdAt)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {(["mp4", "jianying"] as const).map((target) => {
+              const job = target === "mp4" ? aggregate?.mp4 : aggregate?.jianying;
+              return (
+                <JobCard
+                  key={target}
+                  target={target}
+                  job={job ?? null}
+                  busy={busy}
+                  onRetry={() => job && void run(`retry-${job.id}`, () => window.muxi.delivery.retry({ jobId: job.id }))}
+                  onCancel={() => job && void run(`cancel-${job.id}`, () => window.muxi.delivery.cancel({ jobId: job.id }))}
+                  onRecreate={() => void run("recreate", () => window.muxi.delivery.start({ editPlanId: selectedPlanId, mode: "recreate" }))}
+                />
+              );
+            })}
+          </div>
+
+          {plan?.status === "draft" && (
+            <InlineNote tone="warning" icon={ShieldAlert}>
+              该计划还是草稿（只过了语义校验）。先点「校验」做素材存在性、哈希与预算检查，通过后「开始交付」才会亮起。
+            </InlineNote>
+          )}
+          {plan?.status === "validated" && !aggregate?.mp4 && (
+            <InlineNote tone="neutral" icon={ShieldAlert}>
+              该计划已通过语义校验；点击「开始交付」会先做素材存在性与预算检查，失败原因会落到对应任务的错误码里。
+            </InlineNote>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function JobCard({
+  target,
+  job,
+  busy,
+  onRetry,
+  onCancel,
+  onRecreate,
+}: {
+  target: "mp4" | "jianying";
+  job: DeliveryJobRow | null;
+  busy: string;
+  onRetry: () => void;
+  onCancel: () => void;
+  onRecreate: () => void;
+}) {
+  const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
+  const running = job ? ACTIVE.has(job.status) : false;
+  const percent = job?.progress?.percent ?? null;
+  const failedChecks = (job?.checks ?? []).filter((check) => check.status === "fail");
+  const Icon = target === "mp4" ? Film : Scissors;
+
+  return (
+    <div className="rounded-lg p-2.5" style={{ border: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
+      <div className="flex items-center gap-2">
+        <Icon size={12} style={{ color: "var(--color-text-muted)" }} />
+        <span className="text-[10.5px]" style={{ color: "var(--color-text)" }}>{TARGET_LABEL[target]}</span>
+        <span className="ml-auto flex items-center gap-1.5">
+          {job && <Chip tone={meta!.tone}>{meta!.label}</Chip>}
+          {job && job.attempt > 0 && (
+            <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>第 {job.attempt}/{job.maxAttempts} 次</span>
+          )}
+        </span>
+      </div>
+
+      {job ? (
+        <>
+          <div className="mt-2">
+            <ProgressBar
+              value={job.status === "succeeded" ? 100 : percent ?? (running ? 0 : job.status === "failed" ? 100 : 0)}
+              tone={job.status === "failed" ? "danger" : job.status === "succeeded" ? "mint" : "primary"}
+              indeterminate={running && percent == null}
+              ariaLabel={`${TARGET_LABEL[target]}进度`}
+            />
+          </div>
+          <div className="mt-1.5 text-[9.5px]" style={{ color: "var(--color-text-muted)" }}>
+            {job.status === "succeeded"
+              ? `已完成${job.finishedAt ? ` · ${formatDateTime(job.finishedAt)}` : ""}`
+              : job.status === "failed"
+              ? `${job.error?.code ?? "failed"} · ${job.error?.message ?? "未知错误"}`
+              : job.status === "cancelled"
+              ? "已取消"
+              : job.progress
+              ? `${job.progress.stage}${percent != null ? ` · ${percent}%` : ""}`
+              : "等待执行"}
+          </div>
+          {failedChecks.length > 0 && (
+            <ul className="mt-1 space-y-0.5">
+              {failedChecks.slice(0, 3).map((check) => (
+                <li key={check.id} className="text-[9px]" style={{ color: "var(--color-error)" }}>
+                  <XCircle size={9} className="inline mr-1" />{check.id}：{check.message}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-2 flex items-center gap-1.5">
+            {job.status === "failed" && job.error?.retryable && (
+              <button className="mui-btn !px-2 !py-1 !text-[9.5px]" disabled={busy !== ""} onClick={onRetry}>
+                {busy.startsWith("retry") ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} 重试
+              </button>
+            )}
+            {running && (
+              <button className="mui-btn !px-2 !py-1 !text-[9.5px]" disabled={busy !== ""} onClick={onCancel}>
+                {busy.startsWith("cancel") ? <Loader2 size={10} className="animate-spin" /> : <Square size={10} />} 取消
+              </button>
+            )}
+            {(job.status === "succeeded" || job.status === "cancelled") && (
+              <button className="mui-btn !px-2 !py-1 !text-[9.5px]" disabled={busy !== ""} onClick={onRecreate} title="同一计划重新生成该目标（覆盖同名草稿会先隔离旧目录）">
+                <RefreshCcw size={10} /> 重新生成
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="mt-2 text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
+          尚未创建该目标的任务。点击右上「开始交付」会同时创建 MP4 与剪映两条。
+        </div>
+      )}
+    </div>
+  );
+}
