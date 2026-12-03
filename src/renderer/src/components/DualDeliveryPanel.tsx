@@ -20,6 +20,7 @@ import type {
   DeliveryAggregateDto,
   DeliveryAggregateDto as AggregateRow,
   DeliveryJobViewDto as DeliveryJobRow,
+  EditPlanListDto as EditPlanPage,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
@@ -44,6 +45,7 @@ const JOB_STATUS: Record<string, { label: string; tone: "neutral" | "primary" | 
 };
 
 const TARGET_LABEL: Record<string, string> = { mp4: "MP4 成片", jianying: "剪映草稿" };
+const PLAN_PAGE_SIZE = 30;
 const ACTIVE = new Set(["queued", "running", "verifying"]);
 
 function formatDuration(ms: number): string {
@@ -55,6 +57,7 @@ function formatDuration(ms: number): string {
 export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 注意：hooks 必须在任何 return 之前——空 projectId 的守卫放在调用点（ExportPage）。
   const [plans, setPlans] = useState<EditPlanRow[]>([]);
+  const [planTotal, setPlanTotal] = useState(0);
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [aggregate, setAggregate] = useState<AggregateRow | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,15 +81,16 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
 
   const loadPlans = useCallback(async () => {
     const seq = ++loadSeq.current;
-    const result = await call<EditPlanRow[]>(() => window.muxi.editPlans.list({ projectId, limit: 30 }));
+    const result = await call<EditPlanPage>(() => window.muxi.editPlans.list({ projectId, limit: PLAN_PAGE_SIZE }));
     if (seq !== loadSeq.current) return;
     setLoading(false);
     if (!result.ok) {
       setError(result.message || result.error || "读取交付计划失败");
       return;
     }
-    setPlans(result.data);
-    if (!selectedRef.current && result.data.length > 0) setSelectedPlanId(result.data[0].id);
+    setPlans(result.data.plans);
+    setPlanTotal(result.data.total);
+    if (!selectedRef.current && result.data.plans.length > 0) setSelectedPlanId(result.data.plans[0].id);
   }, [call, projectId]);
 
   const loadDelivery = useCallback(async (planId: string) => {
@@ -160,6 +164,47 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           : `已生成 CEP v${result.data.plan.planVersion}（${result.data.plan.status}），可以点「校验」。`
       );
       await loadPlans();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function revisePlan(row: EditPlanRow) {
+    if (!row.variantId) return;
+    setBusy(`revise-${row.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = (await window.muxi.editPlans.createFromVariant({
+        variantId: row.variantId,
+        createdBy: "renderer",
+        supersedesPlanId: row.id,
+      })) as IpcResult<{ plan: EditPlanRow; warnings: string[] }>;
+      if (!result.ok) {
+        setError(result.message || result.error || "改版失败");
+        return;
+      }
+      setSelectedPlanId(result.data.plan.id);
+      setNotice(`已生成 v${result.data.plan.planVersion}，取代 v${row.planVersion}（旧版本保留为 superseded）`);
+      await loadPlans();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function loadMorePlans() {
+    setBusy("more");
+    try {
+      const result = await call<EditPlanPage>(() =>
+        window.muxi.editPlans.list({ projectId, limit: PLAN_PAGE_SIZE, offset: plans.length })
+      );
+      if (!result.ok) {
+        setError(result.message || result.error || "读取更多计划失败");
+        return;
+      }
+      const seen = new Set(plans.map((item) => item.id));
+      setPlans([...plans, ...result.data.plans.filter((item) => !seen.has(item.id))]);
+      setPlanTotal(result.data.total);
     } finally {
       setBusy("");
     }
@@ -251,7 +296,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       <PanelHead
         title="双交付（CEP）"
         icon={ClipboardList}
-        meta={plans.length > 0 ? `${plans.length} 个计划` : "尚未生成编辑计划"}
+        meta={plans.length > 0 ? (planTotal > plans.length ? `${plans.length}/${planTotal} 个计划` : `${plans.length} 个计划`) : "尚未生成编辑计划"}
         actions={(
           <>
             {aggregate && <Chip tone={anyActive ? "warning" : aggregate.overall === "succeeded" ? "mint" : aggregate.overall === "partial" ? "warning" : "neutral"}>
@@ -349,6 +394,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   <th>状态</th>
                   <th>预期时长</th>
                   <th>创建时间</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -366,11 +412,35 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                       <td><Chip tone={meta.tone}>{meta.label}</Chip></td>
                       <td>{formatDuration(row.expectedDurationMs)}</td>
                       <td className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{formatDateTime(row.createdAt)}</td>
+                      <td className="text-right">
+                        <button
+                          className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+                          disabled={busy !== "" || !row.variantId || row.status === "superseded"}
+                          title={row.status === "locked" ? "基于这个已批准版本改一版（旧版保留，不会被改写）" : "基于这个版本生成下一版"}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void revisePlan(row);
+                          }}
+                        >
+                          {busy === `revise-${row.id}` ? "…" : "改一版"}
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+            {planTotal > plans.length && (
+              <div className="mt-1.5 flex justify-center">
+                <button
+                  className="mui-btn !px-2.5 !py-1 !text-[10px]"
+                  disabled={busy !== ""}
+                  onClick={() => void loadMorePlans()}
+                >
+                  显示更多（还有 {planTotal - plans.length} 个）
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">

@@ -249,12 +249,12 @@ declare global {
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         validate: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         get: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
-        list: (input: { projectId: string; variantId?: string | null; limit?: number }) =>
-          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto[]>>;
+        list: (input: { projectId: string; variantId?: string | null; limit?: number; offset?: number }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanListDto>>;
         lock: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
-        createFromVariant: (input: { variantId: string; createdBy: string }) =>
+        createFromVariant: (input: { variantId: string; createdBy: string; supersedesPlanId?: string | null }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").CreateEditPlanFromVariantResultDto>>;
       };
       delivery: {

@@ -81,17 +81,20 @@ describe("CEP 落库与版本管理（SPEC-10 §8）", () => {
     expect(validated.status).toBe("draft");
   });
 
-  it("锁定后不可被新版本取代", () => {
+  it("已锁定的基线可以被新版本取代，但旧版内容一个字节都不改", () => {
     const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
     const locked = lockEditPlan({ editPlanId: plan.id });
     expect(locked.status).toBe("locked");
     expect(locked.lockedAt).not.toBeNull();
-    try {
-      supersedeEditPlan({ editPlanId: plan.id, spec: buildCepSpec(), createdBy: "tester" });
-      throw new Error("should throw");
-    } catch (err) {
-      expect((err as DeliveryError).code).toBe("locked_plan_immutable");
-    }
+
+    const next = supersedeEditPlan({ editPlanId: plan.id, spec: buildCepSpec(), createdBy: "tester" });
+    expect(next.planVersion).toBe(2);
+
+    const previous = getEditPlan(plan.id);
+    expect(previous.status).toBe("superseded");
+    // 审计要素保留：锁定时间与内容哈希都还在，能证明「当时批准的是这一版」。
+    expect(previous.lockedAt).toBe(locked.lockedAt);
+    expect(previous.specSha256).toBe(locked.specSha256);
   });
 
   it("取代：新行 supersedesPlanId 指向旧行，旧行转 superseded", () => {
@@ -102,9 +105,21 @@ describe("CEP 落库与版本管理（SPEC-10 §8）", () => {
     expect(getEditPlan(first.id).status).toBe("superseded");
   });
 
-  it("list 按项目过滤并支持按 variant 过滤", () => {
-    createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
-    expect(listEditPlans({ projectId: "p1" })).toHaveLength(1);
-    expect(listEditPlans({ projectId: "p1", variantId: "missing" })).toHaveLength(0);
+  it("list 按项目/方案过滤，并给出总数用于分页", () => {
+    for (let index = 0; index < 3; index += 1) {
+      createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    }
+    const firstPage = listEditPlans({ projectId: "p1", limit: 2 });
+    expect(firstPage.total).toBe(3);
+    expect(firstPage.plans).toHaveLength(2);
+
+    const secondPage = listEditPlans({ projectId: "p1", limit: 2, offset: 2 });
+    expect(secondPage.total).toBe(3);
+    expect(secondPage.plans).toHaveLength(1);
+    // 两页不重叠：offset 真的往下走了。
+    const seen = new Set(firstPage.plans.map((item) => item.id));
+    expect(secondPage.plans.every((item) => !seen.has(item.id))).toBe(true);
+
+    expect(listEditPlans({ projectId: "p1", variantId: "missing" })).toEqual({ plans: [], total: 0 });
   });
 });

@@ -503,7 +503,7 @@ PRD 原文中可能已确认、但本地无从核实的点，统一进 §21 待�
 
 1. `edit_plans.spec_json` / `spec_sha256` **只 INSERT，不 UPDATE**；语义变更一律新行 `plan_version+1`、`supersedes_plan_id` 指向旧行。
 2. 状态列（`status`/`validated_at`/`locked_at`/`validation_json`）**允许 UPDATE**，这是"声明"不是"语义"。
-3. **取代的原子语义**（解决早期稿 #1 与 #3 的冲突）：新行 INSERT 与旧行 `status='superseded'` 必须在**同一事务**内完成；`supersedes_plan_id` **只能指向非 locked 行**。若目标旧行已 `locked` → 拒绝（`locked_plan_immutable`），要求先对另一个非 locked 派生行发起新版本。`locked` 的语义因此是"该行永不被 superseded"，而不是"永不能有新版本"。
+3. **取代的原子语义**（解决早期稿 #1 与 #3 的冲突）：新行 INSERT 与旧行 `status='superseded'` 必须在**同一事务**内完成；`supersedes_plan_id` 可指向 `draft/validated/rejected/locked`，**唯独不能指向已 `superseded` 的行**（`invalid_state`）。`locked` 的语义是「该行内容永不再改写」（`spec_json`/`spec_sha256` 冻结），**不是**「不能有下一版」——否则一次批准就把这条线锁死了。2026-12-04 第九轮据此修正了早期「locked → `locked_plan_immutable`」的写法，见 §25.11。
 4. 版本单调：`plan_version` 在同 scope 内 +1 且唯一；**scope = (project_id, variant_id)**。`variant_id` 可空，故唯一性靠表达式索引 `ux_edit_plans_version(project_id, ifnull(variant_id,''), plan_version)`（§14.2）——SQLite 的 `UNIQUE(variant_id, plan_version)` 视多个 NULL 互不相等，仅靠它会放过重复（早期稿的缺陷）。
 5. 版本号分配必须"读 max + 1"发生在同一个写事务内（`BEGIN IMMEDIATE`）；并发冲突由唯一索引兜底，编译器重读后重试一次。
 ### 8.3 兼容矩阵
@@ -1098,7 +1098,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:get` | `{ projectId, planId }` | `EditPlanView` | |
 | `muxi:editPlans:list` | `{ projectId, variantId?, batchId?, status?, limit }` | `EditPlanView[]` | `limit ≤ 200` |
 | `muxi:editPlans:lock` | `{ projectId, planId }` | `EditPlanView` | `validated→locked`；`locked` 不可再被 supersede（§8.2 #3） |
-| `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行 locked → `locked_plan_immutable` |
+| `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行已 superseded → `invalid_state`；locked 可被取代但内容不变 |
 | `muxi:delivery:start` | `{ projectId, planId, targets: ('mp4'\|'jianying')[], mode: 'ensure'\|'recreate' }` | `{ jobs: DeliveryJobView[] }` | 幂等入口 |
 | `muxi:delivery:get` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | |
 | `muxi:delivery:list` | `{ projectId, planId?, status?, limit }` | `DeliveryJobView[]` | |
@@ -1400,6 +1400,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七轮：审计载荷上限与幂等/并发不变量（对应 §25.8）——`delivery_events` 载荷封顶 4KiB（超出截断为 `{truncated,bytes,preview}`）；新增 `tests/delivery-idempotency.test.ts`（deliveryKey 恒定 / 逐 target profileDigest / 重复 start 不新增行 / canonicalJson 键序无关 / 并发 tick 只认领一次）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 102 文件 / 684 用例 PASS，2026-12-04） |
 | 2026-12-04 | 第八轮：主线程不冻 + 线上类型收敛（对应 §25.9）——L3 哈希改流式异步（`createReadStream` + `for await`），`validateCepDocument`/`validateEditPlan` 全链路 async；新增 `src/shared/schemas/delivery-ipc.ts` 与类型锁测试；修掉面板把 `aggregate.mp4`（状态字符串）当任务行用的真 bug，改为从 `aggregate.jobs` 取。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 102 文件 / 685 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第九轮：失败路径的脏数据窗口（对应 §25.10）——剪映端口抛错后立即按 `onlyDeliveryJobId` 扫描并隔离遗留草稿（窗口从「下次启动」缩到「同一 tick」）；新增 `cleanStaleRenderParts()` 在 MP4 渲染前清掉上一轮的 `part_*.mp4`，避免 concat 拼进旧片段。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 103 文件 / 689 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第十轮：让「改一版」走得通（对应 §25.11）——修正 §8.2：`locked` 只锁内容、可被新版本取代（旧行保留 `locked_at`/`spec_sha256`）；`createEditPlanFromVariant` 与 IPC 支持 `supersedesPlanId`，面板每行加「改一版」；`listEditPlans` 返回 `{plans,total}` + `offset`，面板显示「已加载/总数」与「显示更多」。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 103 文件 / 690 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1535,3 +1536,15 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2 | 取消/崩溃后 plan 渲染目录里留着 `part_000.mp4` 这类分段文件；ffmpeg 的 concat 顺序表按 glob 生成，旧片段混进来会拼出上一轮画面——"重新生成"可能拼出半新半旧 | 新增 `cleanStaleRenderParts(dir)`（只删 `^part_\d+\.mp4$`，目录与其他文件不动，删不掉不报错），MP4 端口在 `mkdirSync` 之后、渲染之前调用 | `tests/delivery-render-parts.test.ts` 3 例：只删分段、不碰 `cep-*.mp4`/`concat.txt`/同名目录、幂等、目录不存在返回空 |
 
 **顺手确认的两条边界**：① `executeDeliveryJob` 的 `now` 是**字符串**（`now?: string`）而不是取时间函数，测试里传 `() => stamp` 会让 `failJob` 把函数绑到 SQLite 参数 3 上并抛 `Provided value cannot be bound to SQLite parameter 3`——这个报错先前在 `recordEvent` 也出现过一次，同一类错误。② 失败路径的扫描用默认草稿库目录，所以测试必须 `vi.mock` 掉 `resolveJianyingDraftsDir` 指到临时目录，否则会在本机真实剪映草稿库上跑用例。
+
+### 25.11 2026-12-04 第十轮：让「改一版」走得通（顺带修正 §8.2 的一个决策）
+
+这一轮原本只打算补两个脏数据窗口（§25.10），做的时候发现产品上有一处断头路：**锁定之后没法再出新版**。
+
+| # | 问题 | 处理 | 证据 |
+| --- | --- | --- | --- |
+| 1 | §8.2 早期写成「`supersedes_plan_id` 只能指向非 locked 行，否则 `locked_plan_immutable`」。含义是：一旦把某版批准锁定，这条方案线就再也不能前进——批准越多，产品越死 | 改为：`locked` 只锁**内容**（`spec_json`/`spec_sha256` 永不改写），可以被子版本取代；旧行转 `superseded` 但 `locked_at`、`spec_sha256` 原样保留（审计能证明「当时批准的是哪一版」）；已 `superseded` 的行仍 `invalid_state` | `tests/edit-plan-service.test.ts`「已锁定的基线可以被新版本取代，但旧版内容一个字节都不改」、`tests/edit-plan-from-variant.test.ts`「基于已锁定版本改一版」 |
+| 2 | 面板只有「校验/开始」，没有任何「基于这版改一版」入口，用户想调一版必须回编排页重生成，且新计划与旧计划毫无关系 | `createEditPlanFromVariant` 支持 `supersedesPlanId`；IPC `createFromVariantSchema` 增加该字段（`PLAN_PATTERN` 校验）；表格每行加「改一版」按钮（默认也允许对 locked 行点，title 说明旧版保留） | 面板「改一版」→ `tests/delivery-ipc.test.ts` 仍 13 channel 不变（沿用 `createFromVariant`） |
+| 3 | 计划列表只有一个 `limit`，版本一多就只能看到最近 30 条，看不到总计 | `listEditPlans` 返回 `{ plans, total }` 并支持 `offset`；新增 `EditPlanListDto`；面板显示 `已加载/总数` 并在有更多时给「显示更多」 | `tests/edit-plan-service.test.ts`「list 按项目/方案过滤，并给出总数用于分页」（两页不重叠） |
+
+**为什么这条决策改得动**：锁定的价值在于「已批准的东西不会被后来的改动静默篡改」，而不是「不许前进」。内容不可变 + 版本链可前进，两者互不冲突；早期写法把两件事混成了一条规则。

@@ -277,12 +277,12 @@ const api = {
       invokeDelivery("muxi:editPlans:create", input),
     validate: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:validate", input),
     get: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:get", input),
-    list: (input: { projectId: string; variantId?: string | null; limit?: number }) =>
+    list: (input: { projectId: string; variantId?: string | null; limit?: number; offset?: number }) =>
       invokeDelivery("muxi:editPlans:list", input),
     lock: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:lock", input),
     supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) =>
       invokeDelivery("muxi:editPlans:supersede", input),
-    createFromVariant: (input: { variantId: string; createdBy: string }) =>
+    createFromVariant: (input: { variantId: string; createdBy: string; supersedesPlanId?: string | null }) =>
       invokeDelivery("muxi:editPlans:createFromVariant", input),
   },
   delivery: {

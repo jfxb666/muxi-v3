@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { DeliveryAggregateDto, DeliveryJobViewDto, EditPlanViewDto } from "../src/shared/schemas/delivery-ipc";
+import type { DeliveryAggregateDto, DeliveryJobViewDto, EditPlanListDto, EditPlanViewDto } from "../src/shared/schemas/delivery-ipc";
 import type { aggregateDelivery, DeliveryJobView } from "../src/main/services/delivery-service";
-import type { EditPlanView } from "../src/main/services/edit-plan-service";
+import type { EditPlanPage, EditPlanView } from "../src/main/services/edit-plan-service";
 
 /**
  * 线上类型锁（SPEC-10 §15）：服务实现类型必须可赋给共享 DTO。
@@ -17,9 +17,10 @@ type PlanWire = Omit<EditPlanViewDto, "envelope" | "spec"> & { envelope: unknown
 const toPlanWire = (value: EditPlanView): PlanWire => value;
 const toJobWire = (value: DeliveryJobView): DeliveryJobViewDto => value;
 const toAggregateWire = (value: ReturnType<typeof aggregateDelivery>): DeliveryAggregateDto => value;
+const toPlanPageWire = (value: EditPlanPage): EditPlanListDto => ({ plans: value.plans as unknown as EditPlanListDto["plans"], total: value.total });
 
 describe("CEP / 双交付的线上类型", () => {
   it("服务类型可赋给共享 DTO（编译期锁定，运行期只做存在性检查）", () => {
-    expect([toPlanWire, toJobWire, toAggregateWire].every((fn) => typeof fn === "function")).toBe(true);
+    expect([toPlanWire, toJobWire, toAggregateWire, toPlanPageWire].every((fn) => typeof fn === "function")).toBe(true);
   });
 });

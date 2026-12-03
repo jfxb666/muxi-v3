@@ -100,3 +100,7 @@ export interface CreateEditPlanFromVariantResultDto {
   plan: EditPlanViewDto;
   warnings: string[];
 }
+export interface EditPlanListDto {
+  plans: EditPlanViewDto[];
+  total: number;
+}

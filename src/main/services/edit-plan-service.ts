@@ -119,16 +119,38 @@ export function getEditPlan(id: string): EditPlanView {
   return toView(requireRow(id));
 }
 
-export function listEditPlans(input: { projectId: string; variantId?: string; limit?: number }): EditPlanView[] {
+export interface EditPlanPage {
+  plans: EditPlanView[];
+  total: number;
+}
+
+export function listEditPlans(input: {
+  projectId: string;
+  variantId?: string;
+  limit?: number;
+  offset?: number;
+}): EditPlanPage {
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
+  const offset = Math.max(input.offset ?? 0, 0);
   const rows = input.variantId
     ? (getDatabase()
-        .prepare("SELECT * FROM edit_plans WHERE project_id = ? AND variant_id = ? ORDER BY plan_version DESC LIMIT ?")
-        .all(input.projectId, input.variantId, limit) as unknown as EditPlanRow[])
+        .prepare(
+          "SELECT * FROM edit_plans WHERE project_id = ? AND variant_id = ? ORDER BY plan_version DESC LIMIT ? OFFSET ?"
+        )
+        .all(input.projectId, input.variantId, limit, offset) as unknown as EditPlanRow[])
     : (getDatabase()
-        .prepare("SELECT * FROM edit_plans WHERE project_id = ? ORDER BY created_at DESC LIMIT ?")
-        .all(input.projectId, limit) as unknown as EditPlanRow[]);
-  return rows.map(toView);
+        .prepare(
+          "SELECT * FROM edit_plans WHERE project_id = ? ORDER BY created_at DESC, plan_version DESC LIMIT ? OFFSET ?"
+        )
+        .all(input.projectId, limit, offset) as unknown as EditPlanRow[]);
+  const totalRow = input.variantId
+    ? (getDatabase()
+        .prepare("SELECT COUNT(*) AS c FROM edit_plans WHERE project_id = ? AND variant_id = ?")
+        .get(input.projectId, input.variantId) as { c: number })
+    : (getDatabase()
+        .prepare("SELECT COUNT(*) AS c FROM edit_plans WHERE project_id = ?")
+        .get(input.projectId) as { c: number });
+  return { plans: rows.map(toView), total: totalRow.c };
 }
 
 export interface CreateEditPlanInput {
@@ -157,11 +179,8 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
     if (previous.project_id !== input.projectId) {
       throw new DeliveryError("spec_invalid", "supersedesPlanId 属于其他项目", { planId: input.supersedesPlanId });
     }
-    if (previous.status === "locked") {
-      throw new DeliveryError("locked_plan_immutable", "已锁定的 CEP 不能被新版本取代", {
-        planId: input.supersedesPlanId,
-      });
-    }
+    // 锁定保护的是「内容不能再变」（spec_json 只增不改），不是「不能改版」。
+    // 已批准的基线必须能被新版本取代，否则 v1 锁定之后这条线就断了。
     if (previous.status === "superseded") {
       throw new DeliveryError("invalid_state", "该 CEP 已被更新版本取代", { planId: input.supersedesPlanId });
     }
@@ -231,7 +250,7 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
 
     if (input.supersedesPlanId) {
       getDatabase()
-        .prepare("UPDATE edit_plans SET status = 'superseded', updated_at = ? WHERE id = ? AND status <> 'locked'")
+        .prepare("UPDATE edit_plans SET status = 'superseded', updated_at = ? WHERE id = ? AND status IN ('draft','validated','rejected','locked')")
         .run(now, input.supersedesPlanId);
     }
 
@@ -338,6 +357,8 @@ export function supersedeEditPlan(input: {
 export function createEditPlanFromVariant(input: {
   variantId: string;
   createdBy: string;
+  /** 基于某个既有版本改一版：新行 supersedes 它，旧行转 superseded（内容不动）。 */
+  supersedesPlanId?: string | null;
   now?: string;
 }): { plan: EditPlanView; warnings: string[] } {
   const derived = buildCepSpecFromVariant(input.variantId);
@@ -347,6 +368,7 @@ export function createEditPlanFromVariant(input: {
     variantId: derived.variantId,
     spec: derived.spec,
     createdBy: input.createdBy,
+    supersedesPlanId: input.supersedesPlanId ?? null,
     now: input.now,
   });
   return { plan, warnings: derived.warnings };

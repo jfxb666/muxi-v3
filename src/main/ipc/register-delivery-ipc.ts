@@ -85,6 +85,8 @@ const createSchema = z.object({
 const createFromVariantSchema = z.object({
   variantId: uuid,
   createdBy: z.string().min(1).max(120),
+  /** 改版：新版本取代这个计划（旧行转 superseded，内容不动）。 */
+  supersedesPlanId: editPlanId.nullable().optional(),
 });
 
 const supersedeSchema = z.object({
@@ -97,6 +99,7 @@ const listSchema = z.object({
   projectId: uuid,
   variantId: uuid.nullable().optional(),
   limit: z.number().int().min(1).max(200).optional(),
+  offset: z.number().int().min(0).max(100_000).optional(),
 });
 
 const deliveryStartSchema = z.object({
@@ -149,6 +152,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
       const { plan, warnings } = createEditPlanFromVariant({
         variantId: input.variantId,
         createdBy: input.createdBy,
+        supersedesPlanId: input.supersedesPlanId ?? null,
       });
       return ok({ plan, warnings });
     } catch (err) {
@@ -184,6 +188,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
           projectId: input.projectId,
           variantId: input.variantId ?? undefined,
           limit: input.limit,
+          offset: input.offset,
         })
       );
     } catch (err) {

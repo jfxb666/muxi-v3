@@ -14,7 +14,7 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { buildCepSpecFromVariant } from "../src/main/edit-plan/from-variant";
-import { createEditPlanFromVariant } from "../src/main/services/edit-plan-service";
+import { createEditPlanFromVariant, getEditPlan, lockEditPlan } from "../src/main/services/edit-plan-service";
 
 /**
  * 「从方案生成 CEP」的回归（SPEC-10 §16 的缺口）。
@@ -157,6 +157,31 @@ describe("createEditPlanFromVariant：生成即校验", () => {
     expect(plan.status).toBe("validated");
     expect(plan.variantId).toBe(VARIANT_ID);
     expect(plan.expectedDurationMs).toBe(80_000);
+  });
+
+  it("基于已锁定版本改一版：生成 v2，旧版转 superseded 且内容哈希不变", () => {
+    seedAsset("a1");
+    seedSegments([
+      { assetId: "a1", startMs: 0, endMs: 40_000, role: "hook" },
+      { assetId: "a1", startMs: 40_000, endMs: 80_000, role: "ending" },
+    ]);
+    const first = createEditPlanFromVariant({ variantId: VARIANT_ID, createdBy: "tester" }).plan;
+    const locked = lockEditPlan({ editPlanId: first.id });
+
+    const revised = createEditPlanFromVariant({
+      variantId: VARIANT_ID,
+      createdBy: "tester",
+      supersedesPlanId: locked.id,
+    }).plan;
+
+    expect(revised.planVersion).toBe(2);
+    expect(revised.supersedesPlanId).toBe(locked.id);
+    expect(revised.status).toBe("validated");
+    // 旧版保留为审计记录：从「已批准」变成「被取代」，但批准时间与内容哈希还在。
+    const previous = getEditPlan(locked.id);
+    expect(previous.status).toBe("superseded");
+    expect(previous.lockedAt).toBe(locked.lockedAt);
+    expect(previous.specSha256).toBe(locked.specSha256);
   });
 
   it("总时长越界 → 计划仍落库但为 rejected（说明原因在 checks 里）", () => {
