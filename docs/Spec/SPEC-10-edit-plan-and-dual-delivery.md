@@ -1008,14 +1008,10 @@ CREATE TABLE IF NOT EXISTS delivery_jobs (
   project_id       TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   edit_plan_id     TEXT NOT NULL REFERENCES edit_plans(id) ON DELETE CASCADE,
   target           TEXT NOT NULL CHECK (target IN ('mp4','jianying')),
-  -- target 与子行必须一致，否则出现"mp4 job 没有 render_job"的幽灵行
-  CHECK ((target = 'mp4'      AND render_job_id IS NOT NULL AND draft_export_id IS NULL)
-      OR (target = 'jianying' AND draft_export_id IS NOT NULL AND render_job_id IS NULL)),
-  CHECK (attempt <= max_attempts),
   delivery_key     TEXT NOT NULL,
   spec_sha256      TEXT NOT NULL,
   profile_version  INTEGER NOT NULL,
-  status           TEXT NOT NULL CHECK (status IN ('queued','running','verifying','succeeded','failed','cancelled')),
+  status           TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','verifying','succeeded','failed','cancelled')),
   mode             TEXT NOT NULL DEFAULT 'ensure' CHECK (mode IN ('ensure','recreate')),
   attempt          INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
   max_attempts     INTEGER NOT NULL DEFAULT 3,
@@ -1029,7 +1025,13 @@ CREATE TABLE IF NOT EXISTS delivery_jobs (
   heartbeat_at     TEXT,
   created_at       TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
-  UNIQUE (delivery_key)
+  UNIQUE (delivery_key),
+  -- 表级约束必须写在列定义之后：SQLite 只在这个位置解析 table constraint。
+  -- 子行在创建时还不存在（mp4 的 render_job_id 是执行完回填），所以只约束"不串类型"，
+  -- "终态必须挂上子行"由服务层 settle() 保证。
+  CHECK (attempt <= max_attempts),
+  CHECK (NOT (target = 'mp4' AND draft_export_id IS NOT NULL)),
+  CHECK (NOT (target = 'jianying' AND render_job_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_jobs_plan ON delivery_jobs(edit_plan_id, target);
 CREATE INDEX IF NOT EXISTS idx_delivery_jobs_status ON delivery_jobs(status, updated_at);
@@ -1084,7 +1086,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ## 15. IPC / preload / 渲染层影响面
 
-### 15.1 新增 channel（12 个，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+### 15.1 新增 channel（12 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
 
 统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
 | channel | 入参（zod） | 返回 | 说明 |
@@ -1101,6 +1103,9 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:aggregate` | `{ projectId, planId }` | `{ aggregate, mp4?, jianying? }` | 派生值，不落库 |
 | `muxi:delivery:cancel` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | mp4 附带 `cancelRender` |
 | `muxi:delivery:retry` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码直接拒 `not_retryable` |
+| `muxi:delivery:executeNext` | 无 | `DeliveryJobView \| null` | **实现扩展**（12 个契约 channel 之外）：认领队首 queued 任务并同步跑完；队列空时返回 `null` |
+
+**实现对齐说明（2026-12-03）**：落地时入参形态收敛为 `{ editPlanId }`（`editPlans:*`）与 `{ jobId }`（`delivery:get/cancel/retry`）——服务层从行里反查 `project_id` 并做归属校验，所以上表的 `{ projectId, planId }` 读作 `{ editPlanId }`。§15.2 中 `muxi:render:startVariant` 增加可选 `editPlanId` 尚未接线（render 侧仍走既有 variant 路径），列为下一阶段任务，不在本次实现范围内。
 ### 15.2 变更 channel（向后兼容）
 
 | channel | 变更 | 兼容性 |
@@ -1111,7 +1116,8 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ### 15.3 preload / 类型
 
-- `src/preload/index.ts` 新增两个命名空间：`editPlans`（6 个方法）、`delivery`（6 个方法），合计 12 个 channel；命名空间总数从 33 增到 35。- `src/renderer/global.d.ts` 同步声明；**参数名与 zod schema 必须一一对应**（既有代码风格：preload 只做透传 + 类型，不校验；校验在 main）。
+- `src/preload/index.ts` 新增两个命名空间：`editPlans`（6 个方法）、`delivery`（7 个方法，含 `executeNext`），合计 13 个 channel；命名空间总数从 33 增到 35。
+- `src/renderer/src/types/global.d.ts` 同步声明；**参数名与 zod schema 必须一一对应**（既有代码风格：preload 只做透传 + 类型，不校验；校验在 main）。
 - 渲染层**不直接**接触文件系统、草稿路径；`draft_exports.draft_path` 只在 main 侧使用，IPC 返回值仅暴露 `draftName` 与 `timelineCount`（路径信息按项目相对化，避免 UI 拼路径）。
 
 ### 15.4 安全边界（`AGENTS.md` §4）
@@ -1224,7 +1230,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | T18 | `frames(ms)` 有理数 | §9.4 六行断言 |
 | T19 | `frameUs/ frameMs` | 29.97 下 30 帧 ≈ 1001ms |
 | T20 | 时间线派生 | 三段 → start/end/total 精确匹配 |
-| T21 | `toleranceMs(n)` | 29.97/48k：n=1 → 70；n=3 → 138；n=30 → 1050（34+2+1020），且随 n 单调 |
+| T21 | `toleranceMs(n)` | 29.97/48k：n=1 → 70；n=3 → 138；n=30 → **1056**（ceil(max(34, 21.34))+2+30×34），且随 n 单调 |
 | T22 | `deliveryKey` 稳定性 | spec 同、profile 同 → 同 key；target 变 → 变 |
 | T23 | `profileDigest` 隔离 | 只改 `crf` → key 变 |
 | T24 | aggregate 派生表 | §10.3 的 **9** 个终态组合逐一断言（4 个 `partial`）；非终态 → `pending`/`running`；单 target → 取另一行 |
@@ -1383,3 +1389,4 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 日期 | 变更 | 状态 |
 | --- | --- | --- |
 | 2026-12-03 | 首版 SPEC：盘点 + 冲突分析 + 方案 B 推荐 + CEP 契约 + 双交付状态机 + v30 DDL + IPC/测试方案 | `NOT RUN`（待审阅） |
+| 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
