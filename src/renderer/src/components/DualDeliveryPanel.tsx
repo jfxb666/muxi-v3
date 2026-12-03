@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2, ClipboardList, Film, FolderOpen, Loader2, Play, RefreshCcw, RotateCcw, Scissors,
-  ShieldAlert, Square, XCircle,
+  ShieldAlert, ShieldCheck, Square, XCircle,
 } from "lucide-react";
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
@@ -24,6 +24,7 @@ import type {
   EditPlanDiffDto,
   EditPlanListDto as EditPlanPage,
   PlanChainEntryDto,
+  PreflightResultDto,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
@@ -335,6 +336,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     // 切换计划后旧的差异不再对应当前版本，清掉避免误读。
     setDiff(null);
   }, [selectedPlanId]);
+  const [preflight, setPreflight] = useState<PreflightResultDto | null>(null);
+  useEffect(() => {
+    // 计划换了，上一次的预检结论就不再成立。
+    setPreflight(null);
+  }, [selectedPlanId]);
   const [chain, setChain] = useState<PlanChainEntryDto[]>([]);
   useEffect(() => {
     let alive = true;
@@ -347,6 +353,23 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     })();
     return () => { alive = false; };
   }, [selectedPlanId, plans.length]);
+
+  const runPreflight = useCallback(async () => {
+    if (!selectedPlanId) return;
+    setBusy("preflight");
+    setError(null);
+    try {
+      const result = (await window.muxi.delivery.preflight({ editPlanId: selectedPlanId })) as IpcResult<PreflightResultDto>;
+      if (!result.ok) {
+        setError(result.message || result.error || "预检失败");
+        return;
+      }
+      setPreflight(result.data);
+      if (result.data.ready) setNotice("预检通过：素材、输出目录、草稿库与 CLI 都就绪");
+    } finally {
+      setBusy("");
+    }
+  }, [selectedPlanId]);
 
   const showDiff = useCallback(async () => {
     if (!plan?.supersedesPlanId) return;
@@ -381,6 +404,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             {aggregate && <Chip tone={anyActive ? "warning" : aggregate.overall === "succeeded" ? "mint" : aggregate.overall === "partial" ? "warning" : "neutral"}>
               {aggregate.overall === "not_started" ? "未开始" : aggregate.overall === "partial" ? "部分成功" : aggregate.overall}
             </Chip>}
+            <button
+              className="mui-btn !px-2.5 !py-1 !text-[10px]"
+              disabled={!plan || busy !== ""}
+              title="交付前预检：素材可读、输出目录可写、草稿库可写、capcut-cli 版本、磁盘余量"
+              onClick={() => void runPreflight()}
+            >
+              {busy === "preflight" ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />} 预检
+            </button>
             <button
               className="mui-btn !px-2.5 !py-1 !text-[10px]"
               disabled={!plan || busy !== "" || plan.status === "locked" || plan.status === "superseded"}
@@ -434,6 +465,21 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               v{entry.planVersion}
               {entry.isHead && <span className="ml-1 opacity-70">·</span>}
             </button>
+          ))}
+        </div>
+      )}
+
+      {preflight && (
+        <div className="px-3 pt-2 space-y-0.5">
+          {preflight.checks.map((check) => (
+            <div key={check.id} className="flex items-start gap-1.5 text-[10px] leading-snug">
+              <span
+                className="mt-[2px] inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ background: check.status === "pass" ? "var(--color-mint)" : check.status === "warn" ? "var(--color-warning)" : "var(--color-danger)" }}
+              />
+              <span style={{ color: "var(--color-text-dim)" }}>{check.label}</span>
+              <span style={{ color: check.status === "fail" ? "var(--color-danger)" : "var(--color-text)" }}>{check.message}</span>
+            </div>
           ))}
         </div>
       )}

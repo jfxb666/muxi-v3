@@ -1088,7 +1088,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ## 15. IPC / preload / 渲染层影响面
 
-### 15.1 新增 channel（16 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+### 15.1 新增 channel（17 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
 
 统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
 | channel | 入参（zod） | 返回 | 说明 |
@@ -1103,6 +1103,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:diff` | `{ leftPlanId, rightPlanId }` | `EditPlanDiff` | 段级差异：按「素材 + 入点」对齐，删段不算重排；跨项目 → `spec_invalid`（§25.13） |
 | `muxi:editPlans:revise` | `{ editPlanId, segments[{ assetId, srcInMs, srcOutMs, role?, audioMode? }], createdBy }` | `EditPlanView`（新行） | 段级改版：只换段清单，其余字段沿用基线；continuity 由服务端按「同素材且首尾相接」推导；新版本照常走 L1/L2 与批次窗口（§25.12） |
 | `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行已 superseded → `invalid_state`；locked 可被取代但内容不变 |
+| `muxi:delivery:preflight` | `{ editPlanId, targets? }` | `PreflightResult` | 交付前预检：计划状态 / 素材可读 / 输出目录 / 磁盘 / 草稿库 / CLI；不重算哈希（§25.16） |
 | `muxi:delivery:start` | `{ projectId, planId, targets: ('mp4'\|'jianying')[], mode: 'ensure'\|'recreate' }` | `{ jobs: DeliveryJobView[] }` | 幂等入口 |
 | `muxi:delivery:get` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | |
 | `muxi:delivery:list` | `{ projectId, planId?, status?, limit }` | `DeliveryJobView[]` | |
@@ -1409,6 +1410,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十二轮：版本差异（对应 §25.13）——新增 `src/main/edit-plan/diff.ts` 与 `compareEditPlans()`、IPC `muxi:editPlans:diff`（14 个契约 channel）；面板「对比上一版」。按「素材 + 入点」对齐，删段不误报重排；跨项目比较拒绝。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 105 文件 / 702 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十三轮：版本链（对应 §25.14）——新增 `getPlanChain()` 与 IPC `muxi:editPlans:chain`（15 个契约 channel）；递归 CTE + `UNION` 去重，脏数据成环也终止；面板显示 `v1 → v2 → v3` 可点击 chip。明确 `planVersion` 为项目级单调计数、链关系只由 `supersedes_plan_id` 决定。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 106 文件 / 707 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十四轮：入口收敛（对应 §25.15）——新增 `regenerateEditPlanFromPlan()` 与 IPC `muxi:editPlans:regenerate`（16 个契约 channel）；表格行「改一版」改名「重生成」并改走 `regenerate`（原来误调 `createFromVariant`，会静默丢弃段级改动）；顶部入口改为「开一条新线」。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 107 文件 / 711 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第十五轮：交付前预检（对应 §25.16）——新增 `src/main/services/delivery-preflight.ts` 与 IPC `muxi:delivery:preflight`（17 个契约 channel）；六项检查：计划状态 / 素材可读 / 输出目录可写 / 磁盘余量 / 草稿库可写 / capcut-cli 版本；面板加「预检」并按 pass-warn-fail 逐条展示。刻意不重算素材哈希（属 L3）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 108 文件 / 717 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1613,3 +1615,22 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **动线结论**：改段 → 段编辑器「保存为新版本」；方案变了 → 行内「重生成」；要一条独立的新线 → 顶部「开一条新线」。三条都能产出版本，但**意图**与**代价**各不相同，现在名字对得上行为。
 
 **没做的**：重生成前的确认弹层（当前是点一次即执行，靠 title 与 notice 交代代价）。真要做成「先预览差异再确认」，需要把 §25.13 的 diff 接到「将生成的版本」上，属于跨轮工作。
+
+### 25.16 2026-12-04 第十五轮：交付前预检（把「跑完才失败」提前到「点之前说清楚」）
+
+到目前为止，环境问题一律表现为交付跑完之后的 `ffmpeg_exit` / `capcut_spawn_failed` / `disk_full` —— 用户等了十几分钟才知道素材路径断了，或者草稿库不可写。这一轮补一条**诚实的**预检。
+
+| # | 检查项 | 判据 | 失败后果 |
+| --- | --- | --- | --- |
+| 1 | `plan_state` | `validated` / `locked` | fail：草稿要先去点「校验」；rejected 说明 L2 有不过的项 |
+| 2 | `sources_present` | 每个 `sources[].relPath` 在项目根下可读 | fail 并点名前 3 个缺失路径 |
+| 3 | `mp4_output_writable` | `<root>/renders/delivery/<planId>` 建目录 + 写探针 + 立刻删 | fail：输出目录被占用/只读 |
+| 4 | `disk_space` | `statfsSync` 可用空间 vs 预估体积 | 少于 2 倍 warn，少于 1 倍 fail；平台不支持 statfs → warn（不猜数字） |
+| 5 | `drafts_dir` | 剪映草稿库可写（同样写探针） | fail：草稿库只读/不存在且建不出来 |
+| 6 | `capcut_cli` | 磁盘上 `node_modules/capcut-cli/package.json` 的 version | fail：找了但没装；不 require 解析，避开 CJS/ESM 差异 |
+
+**刻意不做的检查**：素材哈希。`spec.sources[].assetSha256` 的字节级校验属于 L3 校验，重算 3GB 素材会把「预检」变成第二个长任务——预检必须秒级、可反复点。这一点在实现注释里写明，避免后来者「顺手加个 sha 校验」。
+
+**体积预估**：`estimateMp4Bytes` 按 8 Mbps 视频 + profile 音频码率计算，只用于「磁盘够不够」的粗判；不做精确码率控制（那取决于 ffmpeg 的实际编码结果，预检猜不准，猜了就是撒谎）。
+
+**注入点**：`preflightDelivery({ draftsDir?, capcutCliVersion? })` 允许测试覆盖草稿库与 CLI 版本，否则在 CI（Linux）上 `resolveJianyingDraftsDir()` 必然抛错，预检只能测失败路径。

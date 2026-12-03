@@ -149,3 +149,19 @@ export interface PlanChainEntryDto {
 export interface PlanChainDto {
   plans: PlanChainEntryDto[];
 }
+
+export interface PreflightCheckDto {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  message: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface PreflightResultDto {
+  editPlanId: string;
+  ready: boolean;
+  estimatedBytes: number;
+  checks: PreflightCheckDto[];
+  checkedAt: string;
+}

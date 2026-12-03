@@ -22,7 +22,7 @@ declare global {
         recheck: (input: { assetId: string }) => Promise<unknown>;
       };
       scan: {
-        start: (input: { projectId: string; mode?: "incremental" | "full" }) => Promise<unknown>;
+      start: (input: { projectId: string; mode?: "incremental" | "full" }) => Promise<unknown>;
         status: (input: { scanId: string }) => Promise<unknown>;
         latest: (input: { projectId: string }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
@@ -275,6 +275,8 @@ declare global {
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").CreateEditPlanFromVariantResultDto>>;
       };
       delivery: {
+        preflight: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying"> }) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").PreflightResultDto>>;
         start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ jobs: import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[] }>>;
         get: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;

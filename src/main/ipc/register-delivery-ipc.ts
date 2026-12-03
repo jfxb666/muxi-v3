@@ -17,6 +17,7 @@ import {
   validateEditPlan,
   createEditPlanFromVariant,
 } from "../services/edit-plan-service";
+import { preflightDelivery } from "../services/delivery-preflight";
 import {
   aggregateDelivery,
   cancelDelivery,
@@ -120,6 +121,10 @@ const reviseSchema = z.object({
   createdBy: z.string().min(1).max(120),
 });
 
+const preflightSchema = z.object({
+  editPlanId,
+  targets: z.array(z.enum(["mp4", "jianying"])).max(2).optional(),
+});
 const diffSchema = z.object({ leftPlanId: editPlanId, rightPlanId: editPlanId });
 const chainSchema = z.object({ editPlanId });
 const regenerateSchema = z.object({ editPlanId, createdBy: z.string().min(1).max(120) });
@@ -276,6 +281,14 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
       const input = parseInput(supersedeSchema, raw);
       assertSpecSize(input.spec);
       return ok(supersedeEditPlan({ editPlanId: input.editPlanId, spec: input.spec, createdBy: input.createdBy }));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  handle("muxi:delivery:preflight", (_event, raw: unknown) => {
+    try {
+      return ok(preflightDelivery(parseInput(preflightSchema, raw)));
     } catch (err) {
       return fail(err);
     }
