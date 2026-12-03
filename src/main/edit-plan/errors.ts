@@ -4,33 +4,9 @@
  * 只有这里列出的 code 才是"契约内"失败；其他异常的 code 是 `internal_error`，
  * 由 IPC 层统一收敛（不让调用方依赖 Node 错误文本）。
  */
-export type DeliveryErrorCode =
-  | "spec_invalid"
-  | "unsupported_schema"
-  | "source_missing"
-  | "source_hash_mismatch"
-  | "budget_exceeded"
-  | "ffmpeg_exit"
-  | "io_transient"
-  | "disk_full"
-  | "capcut_spawn_failed"
-  | "capcut_lint_failed"
-  | "capcut_unsupported_library"
-  | "recovered_interrupted"
-  | "qa_failed"
-  | "qa_timeout"
-  | "locked_plan_immutable"
-  | "not_retryable"
-  | "attempts_exhausted"
-  | "plan_not_found"
-  | "delivery_not_found"
-  | "invalid_state"
-  | "invalid_input"
-  | "preflight_failed"
-  | "preflight_needs_ack"
-  | "project_missing"
-  | "draft_name_invalid"
-  | "internal_error";
+// 错误码的单一定义在 shared（渲染层要按码选文案，需要同一份联合）。
+import type { DeliveryErrorCode } from "../../shared/schemas/delivery-ipc";
+export type { DeliveryErrorCode }
 
 /**
  * 可重试 = 同一输入重跑有实际概率改变结果（进程独占、IO 抖动、剪映未启动）。
@@ -42,6 +18,8 @@ const RETRYABLE_CODES = new Set<DeliveryErrorCode>([
   // QA 失败多数是时长漂移/编码抖动，重跑一次可能就过；§17.3 把它标为可重试。
   // 代价：重试仍消耗 attempt，最多 3 次；用户想彻底重来用 recreate。
   "qa_failed",
+  // QA 超时通常是机器忙/杀软扫描这类瞬态因素，重跑一次可能就过。
+  "qa_timeout",
   "ffmpeg_exit",
   "capcut_spawn_failed",
   "capcut_lint_failed",

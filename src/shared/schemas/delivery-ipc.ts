@@ -1,4 +1,43 @@
 /**
+ * 交付错误码：主进程抛、渲染层用它选文案，所以放在 shared。
+ *
+ * 放在这里而不是 `src/main/edit-plan/errors.ts`，是为了让渲染层的文案表能写成
+ * `Record<DeliveryErrorCode, …>`——新增一个码而忘了写文案时，tsc 直接报错，
+ * 而不是悄悄落到「交付失败」的兜底文案上（这个坑踩过一次：
+ * `capcut_unsupported_library` 加了两轮，面板还显示通用失败）。
+ */
+export const DELIVERY_ERROR_CODES = [
+  "spec_invalid",
+  "unsupported_schema",
+  "source_missing",
+  "source_hash_mismatch",
+  "budget_exceeded",
+  "ffmpeg_exit",
+  "io_transient",
+  "disk_full",
+  "capcut_spawn_failed",
+  "capcut_lint_failed",
+  "capcut_unsupported_library",
+  "recovered_interrupted",
+  "qa_failed",
+  "qa_timeout",
+  "locked_plan_immutable",
+  "not_retryable",
+  "attempts_exhausted",
+  "plan_not_found",
+  "delivery_not_found",
+  "invalid_state",
+  "invalid_input",
+  "preflight_failed",
+  "preflight_needs_ack",
+  "project_missing",
+  "draft_name_invalid",
+  "internal_error",
+] as const;
+
+export type DeliveryErrorCode = (typeof DELIVERY_ERROR_CODES)[number];;
+
+/**
  * CEP / 双交付的**跨进程线协议类型**（SPEC-10 §15）。
  *
  * 为什么单独一份：主进程里 `EditPlanView` / `DeliveryJobView` 是服务实现类型，渲染层看不到它；

@@ -1446,6 +1446,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十四轮：实测 5.9.x 种子缺失 → 真机剪映交付不可行（§25.23、R11、Q-15） |
 | 2026-12-04 | 第二十五轮：场景检测实测不可靠（漏测切点）→ 改为缩略帧来源比对（§25.24） |
 | 2026-12-04 | 第二十六轮：坏素材的失败指到具体段（§25.25）——`SegmentRenderError` + `failed` 事件带 details |
+| 2026-12-04 | 第二十七轮：错误码单一定义源 + 文案表穷尽（§25.26）——`DELIVERY_ERROR_CODES` 派生类型、`Record<DeliveryErrorCode, …>` 让 tsc 代替人肉对表 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1861,4 +1862,20 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 
 - `tests/delivery-render-segment-error.test.ts` 3 例（真 FFmpeg）：第三段素材被写坏 → 任务 `failed`、`error.code=ffmpeg_exit`、`retryable=true`、消息含「第 3 段渲染失败」与 `c.mp4`；`failed` 事件的 `details.segmentIndex === 2`；单段短路路径同样归类为 `ffmpeg_exit`；`SegmentRenderError` 的消息格式（1-based 段号 + 文件名 + 素材内区间）。
 - 全量 **118 文件 / 759 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.26 错误码只有一个定义源，文案表必须穷尽（2026-12-04，第二十七轮）
+
+**问题**：`DeliveryErrorCode` 定义在主进程，文案表定义在渲染层，两边靠人肉对齐。结果：`capcut_unsupported_library`、`preflight_failed`、`preflight_needs_ack` 三个码加进来之后，面板对它们仍显示兜底文案「交付失败」——最需要具体指导的三个码，恰好最不具体。同时 `qa_failed` 在后端改成可重试后，文案里还写着不可重试，于是「重试」按钮不出现。
+
+**改法**：
+
+- 错误码迁到 `src/shared/schemas/delivery-ipc.ts`，并且**用数组派生类型**：`DELIVERY_ERROR_CODES`（26 个码）→ `type DeliveryErrorCode = (typeof DELIVERY_ERROR_CODES)[number]`。`src/main/edit-plan/errors.ts` 改为 re-export，仓库里只剩一份联合。
+- 渲染层文案表改成 `Record<DeliveryErrorCode, DeliveryErrorCopy>`：**新增码而没写文案，`tsc` 直接失败**，不会静默落兜底。
+- 查询函数对未知码保留兜底：历史任务里可能存着已下线的码，读它不能崩。
+- 补齐三个缺失码的文案，其中 `capcut_unsupported_library` 的 hint 直接给出动作：移走 11.x 加密工程或换一个草稿库。
+- `qa_timeout` 在后端改为可重试（QA 超时多是机器忙/杀软扫描这类瞬态），文案与后端同步。
+
+**为什么要一条测试**：类型能保证「有文案」，保证不了「语义一致」（两处都是布尔）。`tests/delivery-copy-parity.test.ts` 3 例把两件事钉住：每个码都有专属文案（与兜底文案不同）、文案里的 `retryable` 与后端 `RETRYABLE_CODES` 逐一相等、未知码走兜底。这条测试第一次跑就抓到了 `qa_timeout` 的不一致——正是它该抓的东西。
+
+**验收**：全量 **119 文件 / 762 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 

@@ -1,9 +1,13 @@
 /**
  * 交付状态与错误码的用户可读文案。
  *
+ * 表类型是 `Record<DeliveryErrorCode, …>`：新增错误码而没写文案，tsc 会报错。
+ *
  * 后端只保证机器语义（code 稳定、retryable 可判定），中文解释放在渲染层，
  * 这样改文案不需要动状态机；也让"重试"按钮的可用性有统一的唯一判据。
  */
+
+import type { DeliveryErrorCode } from "../../../shared/schemas/delivery-ipc";
 
 export interface DeliveryErrorCopy {
   /** 一句话说明发生了什么 */
@@ -14,7 +18,7 @@ export interface DeliveryErrorCopy {
   retryable: boolean;
 }
 
-const ERROR_COPY: Record<string, DeliveryErrorCopy> = {
+const ERROR_COPY: Record<DeliveryErrorCode, DeliveryErrorCopy> = {
   spec_invalid: {
     title: "编辑方案不合法",
     hint: "重新生成 CEP，或回到编排里修正片段（绝对路径、越界时间码都会被拒）。",
@@ -125,6 +129,21 @@ const ERROR_COPY: Record<string, DeliveryErrorCopy> = {
     hint: "剪映要求 6–80 位字母数字或下划线连字符，改一下命名模板。",
     retryable: false,
   },
+  capcut_unsupported_library: {
+    title: "剪映草稿库不可用于写入",
+    hint: "库里没有可读的剪映 5.9.x 工程、或存在加密/不可读工程时，原生导出会被守卫整体拦下。移走 11.x 加密工程或换一个草稿库后重试。",
+    retryable: false,
+  },
+  preflight_failed: {
+    title: "交付前预检没通过",
+    hint: "按预检列表修掉标红项（素材、输出目录、草稿库、磁盘余量）再开始；重试不会绕过预检。",
+    retryable: false,
+  },
+  preflight_needs_ack: {
+    title: "预检有提醒，需要你确认",
+    hint: "预检只给了提醒（例如磁盘余量偏紧）。确认无误后可继续，但不会自动放行。",
+    retryable: false,
+  },
   internal_error: {
     title: "内部错误",
     hint: "未预期的异常，已记入日志；可以重试，持续出现请反馈。",
@@ -149,7 +168,8 @@ const STAGE_COPY: Record<string, string> = {
 
 export function deliveryErrorCopy(code: string | null | undefined): DeliveryErrorCopy {
   if (!code) return EMPTY_COPY;
-  return ERROR_COPY[code] ?? EMPTY_COPY;
+  // 后端码是联合类型，但历史任务里可能存着已下线的码：未知码走兜底而不是崩。
+  return (ERROR_COPY as Record<string, DeliveryErrorCopy>)[code] ?? EMPTY_COPY;
 }
 
 export function deliveryStageCopy(stage: string | null | undefined): string {
