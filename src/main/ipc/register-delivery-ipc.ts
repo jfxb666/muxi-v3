@@ -18,6 +18,7 @@ import {
   createEditPlanFromVariant,
 } from "../services/edit-plan-service";
 import { preflightDelivery } from "../services/delivery-preflight";
+import { buildDeliveryDiagnostics, writeDeliveryDiagnostics } from "../services/delivery-diagnostics";
 import {
   aggregateDelivery,
   cancelDelivery,
@@ -349,6 +350,26 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     try {
       const { jobId } = parseInput(jobIdSchema, raw);
       return ok(cancelDelivery({ jobId }));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // 失败诊断包：只读聚合，写盘由 exportDiagnostics 负责（诊断包属于这台机器）。
+  handle("muxi:delivery:diagnose", (_event, raw: unknown) => {
+    try {
+      const { jobId } = parseInput(jobIdSchema, raw);
+      return ok(buildDeliveryDiagnostics(jobId));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  handle("muxi:delivery:exportDiagnostics", (_event, raw: unknown) => {
+    try {
+      const { jobId } = parseInput(jobIdSchema, raw);
+      const written = writeDeliveryDiagnostics(jobId);
+      return ok({ path: written.path });
     } catch (err) {
       return fail(err);
     }

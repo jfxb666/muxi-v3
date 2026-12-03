@@ -1,0 +1,180 @@
+import fs from "node:fs";
+import path from "node:path";
+import { app } from "electron";
+import { getDatabase } from "../database/connection";
+import { getEditPlan } from "./edit-plan-service";
+import { DeliveryError } from "../edit-plan/errors";
+
+/**
+ * 交付失败的可诊断包（SPEC-10 §25.19）。
+ *
+ * 为什么需要它：用户说“交付失败了”时，我们能问的只有 error_code 与 message，
+ * 而真正决定成败的东西——第几次尝试、卡在哪个阶段、哪条 check 挂了、用户当时
+ * 有没有确认预检提醒——都在别的表里。让人手工 `SELECT` 是把自己的工作推给用户。
+ *
+ * 只写本地文件、不上传；路径原样保留（本地优先产品里，路径是最有用的线索）。
+ */
+
+export interface DeliveryDiagnosticsEvent {
+  kind: string;
+  at: string;
+  payload: unknown;
+}
+
+export interface DeliveryDiagnostics {
+  schemaVersion: 1;
+  generatedAt: string;
+  app: { version: string; platform: string; arch: string; capcutCliVersion: string | null };
+  plan: {
+    id: string;
+    planVersion: number;
+    status: string;
+    specSha256: string;
+    expectedDurationMs: number;
+    variantId: string | null;
+    batchId: string | null;
+  };
+  job: {
+    id: string;
+    target: string;
+    status: string;
+    mode: string;
+    attempt: number;
+    maxAttempts: number;
+    deliveryKey: string;
+    errorCode: string | null;
+    errorMessage: string | null;
+    startedAt: string | null;
+    finishedAt: string | null;
+    renderJobId: string | null;
+    draftExportId: string | null;
+    facts: unknown;
+    lastStage: string | null;
+  };
+  checks: unknown;
+  events: DeliveryDiagnosticsEvent[];
+}
+
+interface JobRow {
+  id: string;
+  project_id: string;
+  edit_plan_id: string;
+  target: string;
+  status: string;
+  mode: string;
+  attempt: number;
+  max_attempts: number;
+  delivery_key: string;
+  started_at: string | null;
+  finished_at: string | null;
+  render_job_id: string | null;
+  draft_export_id: string | null;
+  checks_json: string | null;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+interface EventRow {
+  kind: string;
+  created_at: string;
+  payload_json: string | null;
+}
+
+/** 事件最多 200 条：诊断包是给人看的，不是审计归档（审计在 delivery_events 里）。 */
+const MAX_EVENTS = 200;
+
+function parseJson(raw: string | null): unknown {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return { unparsable: true, raw: raw.slice(0, 2000) };
+  }
+}
+
+export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()): DeliveryDiagnostics {
+  const db = getDatabase();
+  const row = db.prepare("SELECT * FROM delivery_jobs WHERE id = ?").get(jobId) as JobRow | undefined;
+  if (!row) throw new DeliveryError("delivery_not_found", `交付任务不存在：${jobId}`, { jobId });
+  const plan = getEditPlan(row.edit_plan_id);
+  const events = (
+    db
+      .prepare(
+        `SELECT kind, created_at, payload_json FROM delivery_events
+          WHERE delivery_job_id = ?
+          ORDER BY created_at ASC, rowid ASC
+          LIMIT ?`
+      )
+      .all(jobId, MAX_EVENTS) as unknown as EventRow[]
+  ).map((event) => ({ kind: event.kind, at: event.created_at, payload: parseJson(event.payload_json) }));
+
+  const payload = (parseJson(row.checks_json) ?? {}) as { checks?: unknown; facts?: unknown };
+  const lastProgress = [...events].reverse().find((event) => event.kind === "progress");
+  const lastStage =
+    lastProgress && lastProgress.payload && typeof lastProgress.payload === "object"
+      ? String((lastProgress.payload as { stage?: unknown }).stage ?? "") || null
+      : null;
+
+  return {
+    schemaVersion: 1,
+    generatedAt: now.toISOString(),
+    app: {
+      version: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      capcutCliVersion: readCapcutCliVersion(),
+    },
+    plan: {
+      id: plan.id,
+      planVersion: plan.planVersion,
+      status: plan.status,
+      specSha256: plan.specSha256,
+      expectedDurationMs: plan.expectedDurationMs,
+      variantId: plan.variantId,
+      batchId: plan.batchId,
+    },
+    job: {
+      id: row.id,
+      target: row.target,
+      status: row.status,
+      mode: row.mode,
+      attempt: row.attempt,
+      maxAttempts: row.max_attempts,
+      deliveryKey: row.delivery_key,
+      errorCode: row.error_code,
+      errorMessage: row.error_message,
+      startedAt: row.started_at,
+      finishedAt: row.finished_at,
+      renderJobId: row.render_job_id,
+      draftExportId: row.draft_export_id,
+      facts: payload.facts ?? null,
+      lastStage,
+    },
+    checks: payload.checks ?? null,
+    events,
+  };
+}
+
+function readCapcutCliVersion(): string | null {
+  try {
+    const manifest = path.join(process.cwd(), "node_modules", "capcut-cli", "package.json");
+    const parsed = JSON.parse(fs.readFileSync(manifest, "utf8")) as { version?: unknown };
+    return typeof parsed.version === "string" ? parsed.version : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 落盘位置：<userData>/diagnostics/delivery-<jobId 前 8>-<时间戳>.json。
+ * 不写进项目目录：诊断包属于这台机器，不属于某个项目，也不该被 git 看见。
+ */
+export function writeDeliveryDiagnostics(jobId: string, now: Date = new Date()): { path: string; diagnostics: DeliveryDiagnostics } {
+  const diagnostics = buildDeliveryDiagnostics(jobId, now);
+  const dir = path.join(app.getPath("userData"), "diagnostics");
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  const file = path.join(dir, `delivery-${jobId.slice(0, 8)}-${stamp}.json`);
+  fs.writeFileSync(file, `${JSON.stringify(diagnostics, null, 2)}\n`, "utf8");
+  return { path: file, diagnostics };
+}

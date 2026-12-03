@@ -1414,6 +1414,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十六轮：预检成为 start 的强制闸门（`preflight_failed` / `preflight_needs_ack`，IPC 算快照、服务层判定，确认留痕）；EST 109 文件 / 722 用例 PASS |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 | 2026-12-04 | 第十七轮：CEP→剪映映射抽成纯函数（`delivery-jianying-input.ts`）并用适配器真实编译器做验收（7 例）；确认字幕轨当前不写入草稿；EST 110 文件 / 729 用例 PASS |
+| 2026-12-04 | 第十八轮：失败诊断包（`delivery-diagnostics.ts` + `delivery:diagnose`/`exportDiagnostics`，面板「诊断包」按钮，created 事件记预检摘要）；EST 111 文件 / 733 用例 PASS |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1672,4 +1673,24 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **顺带确认的产品事实**：`buildCapcutTimelineSpec` 明确不写字幕轨（`jianying-adapter.ts:97-100` 的注释与既有决策一致），所以 `captions.mode = burned_in` 目前只是**保留证据**、不会进草稿。映射仍透传 `captions`，等字幕轨打开时不必再改一次。这一点写在这里，避免有人按「字幕应该出现在草稿里」验收。
 
 验收：`tests/delivery-jianying-mapping.test.ts` 7 例——时间码一致性、真实编译器编译通过且轨道起点为 0/30/60s、草稿名过命名规则、片尾+模板三轨与模板铺满、缺素材报 `source_missing`、字幕仅 burned_in 透传、变体构建器字段完整。
+
+### 25.19 失败诊断包：让「交付失败了」可回答（2026-12-04，第十八轮）
+
+用户说「交付失败了」时，我们手上只有 `error_code` 与 `error_message`。真正决定成败的东西分散在四处：第几次尝试、卡在哪个阶段、哪条 check 挂了、当时预检有没有提醒、用户有没有确认。让人手工 `SELECT` 是把自己的工作推给用户。
+
+| 组成 | 来源 | 为什么需要 |
+| --- | --- | --- |
+| `job`（target/status/mode/attempt/maxAttempts/deliveryKey/error/timings/子行 id/lastStage） | `delivery_jobs` + `checks_json.facts` + 最新 `progress` 事件 | 回答「第几次、卡在哪、挂在哪一步」 |
+| `plan`（id/planVersion/status/specSha256/expectedDurationMs/variantId/batchId） | `edit_plans` | 回答「是哪一版、期望多长」；`specSha256` 是复现的唯一钥匙 |
+| `checks` | `checks_json.checks` | 回答「哪条检查挂了、实测值多少」 |
+| `events`（≤200 条，升序） | `delivery_events` | 回答「先后发生了什么」；上限 200 是因为诊断包给人看，审计仍在表里 |
+| `app`（version/platform/arch/capcutCliVersion） | 运行时 + `node_modules/capcut-cli/package.json` | 回答「是不是环境版本不对」 |
+
+**写入位置**：`<userData>/diagnostics/delivery-<jobId 前 8>-<ISO 时间戳>.json`。不写项目目录——诊断包属于这台机器，不属于某个项目，也不该被 git 看见。**不上传**，本地优先。
+
+**created 事件新增预检摘要**：`{ready, fails, warns}` 随 `created` 落库。之前只记了 `acknowledgedWarnings`，事后无法回答「当时到底有没有提醒」——而「用户确认了一个 warn」与「根本没有 warn」是完全不同的两件事。
+
+**刻意不做**：不把整份 CEP spec 打进诊断包。`specSha256` 足以定位版本，整份 spec 会让文件从几 KB 涨到几百 KB，且与 `edit_plans` 重复。
+
+验收：`tests/delivery-diagnostics.test.ts` 4 例（聚合字段与 `lastStage`、事件上限与升序、落盘路径与可读 JSON、任务不存在报 `delivery_not_found`）。
 

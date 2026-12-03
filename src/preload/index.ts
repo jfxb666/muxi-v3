@@ -314,6 +314,8 @@ const api = {
       invokeDelivery("muxi:delivery:aggregate", input),
     cancel: (input: { jobId: string }) => invokeDelivery("muxi:delivery:cancel", input),
     retry: (input: { jobId: string }) => invokeDelivery("muxi:delivery:retry", input),
+    diagnose: (input: { jobId: string }) => invokeDelivery("muxi:delivery:diagnose", input),
+    exportDiagnostics: (input: { jobId: string }) => invokeDelivery("muxi:delivery:exportDiagnostics", input),
   },
   appVersion: "0.2.3",
 };

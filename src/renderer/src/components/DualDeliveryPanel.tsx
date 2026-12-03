@@ -222,6 +222,23 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     }
   }
 
+  /** 导出诊断包：失败排障时让用户一键把上下文交出来，而不是我们隔着屏幕问「几点几分点了什么」。 */
+  async function exportDiagnostics(row: DeliveryJobRow) {
+    setBusy(`diag-${row.id}`);
+    setError(null);
+    try {
+      const result = (await window.muxi.delivery.exportDiagnostics({ jobId: row.id })) as IpcResult<{ path: string }>;
+      if (!result.ok) {
+        setError(result.message || result.error || "导出诊断包失败");
+        return;
+      }
+      setNotice(`诊断包已写入 ${result.data.path}`);
+      await window.muxi.shell.showItemInFolder(result.data.path);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function startDeliveryFlow(mode: "ensure" | "recreate", acknowledge = false) {
     const planId = selectedPlanId;
     if (!planId) return;
@@ -678,6 +695,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   busy={busy}
                   onRetry={() => job && void run(`retry-${job.id}`, () => window.muxi.delivery.retry({ jobId: job.id }))}
                   onCancel={() => job && void run(`cancel-${job.id}`, () => window.muxi.delivery.cancel({ jobId: job.id }))}
+                  onDiagnose={() => job && void exportDiagnostics(job)}
                   onRecreate={() => void startDeliveryFlow("recreate")}
                 />
               );
@@ -729,6 +747,7 @@ function JobCard({
   onRetry,
   onCancel,
   onRecreate,
+  onDiagnose,
 }: {
   target: "mp4" | "jianying";
   job: DeliveryJobRow | null;
@@ -736,6 +755,7 @@ function JobCard({
   onRetry: () => void;
   onCancel: () => void;
   onRecreate: () => void;
+  onDiagnose: () => void;
 }) {
   const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
   const running = job ? ACTIVE.has(job.status) : false;
@@ -818,6 +838,16 @@ function JobCard({
             {running && (
               <button className="mui-btn !px-2 !py-1 !text-[9.5px]" disabled={busy !== ""} onClick={onCancel}>
                 {busy.startsWith("cancel") ? <Loader2 size={10} className="animate-spin" /> : <Square size={10} />} 取消
+              </button>
+            )}
+            {(job.status === "failed" || job.status === "cancelled") && (
+              <button
+                className="mui-btn !px-2 !py-1 !text-[9.5px]"
+                disabled={busy !== ""}
+                onClick={onDiagnose}
+                title="把任务、计划、检查与事件时间线导成一个 JSON（本地文件，不上传）"
+              >
+                {busy.startsWith("diag") ? <Loader2 size={10} className="animate-spin" /> : <ClipboardList size={10} />} 诊断包
               </button>
             )}
             {(job.status === "succeeded" || job.status === "cancelled") && (

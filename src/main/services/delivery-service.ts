@@ -309,7 +309,25 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, 0, 3, ?, ?)`
         )
         .run(id, plan.projectId, plan.id, target, key, plan.specSha256, plan.spec.delivery.profileVersion, mode, now, now);
-      recordEvent({ id, project_id: plan.projectId }, "created", { target, mode, acknowledgedWarnings: input.acknowledgeWarnings === true }, now);
+      recordEvent(
+        { id, project_id: plan.projectId },
+        "created",
+        {
+          target,
+          mode,
+          acknowledgedWarnings: input.acknowledgeWarnings === true,
+          // 预检快照只留摘要：事后要回答的是「当时环境过没过、有没有提醒」，
+          // 而不是把整份 check 再存一遍（checks_json 在终态已经存了证据）。
+          preflight: input.preflight
+            ? {
+                ready: input.preflight.ready,
+                fails: input.preflight.checks.filter((check) => check.status === "fail").length,
+                warns: input.preflight.checks.filter((check) => check.status === "warn").length,
+              }
+            : null,
+        },
+        now
+      );
       jobs.push(toView(getRow(id)!));
     }
     return { plan, jobs };

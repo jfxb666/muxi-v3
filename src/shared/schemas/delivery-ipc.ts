@@ -165,3 +165,38 @@ export interface PreflightResultDto {
   checks: PreflightCheckDto[];
   checkedAt: string;
 }
+
+/** 失败诊断包（SPEC-10 §25.19）：只读聚合，供用户导出后附带报障。 */
+export interface DeliveryDiagnosticsDto {
+  schemaVersion: 1;
+  generatedAt: string;
+  app: { version: string; platform: string; arch: string; capcutCliVersion: string | null };
+  plan: {
+    id: string;
+    planVersion: number;
+    status: string;
+    specSha256: string;
+    expectedDurationMs: number;
+    variantId: string | null;
+    batchId: string | null;
+  };
+  job: {
+    id: string;
+    target: string;
+    status: string;
+    mode: string;
+    attempt: number;
+    maxAttempts: number;
+    deliveryKey: string;
+    errorCode: string | null;
+    errorMessage: string | null;
+    startedAt: string | null;
+    finishedAt: string | null;
+    renderJobId: string | null;
+    draftExportId: string | null;
+    facts: unknown;
+    lastStage: string | null;
+  };
+  checks: unknown;
+  events: Array<{ kind: string; at: string; payload: unknown }>;
+}

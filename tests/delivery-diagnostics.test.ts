@@ -1,0 +1,114 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { runMigrations } from "../src/main/database/migrations";
+import { buildCepSpec, seedProject } from "./helpers/cep-fixture";
+
+const testState = vi.hoisted(() => ({ db: null as DatabaseSync | null, userData: "" }));
+
+vi.mock("electron", () => ({
+  app: {
+    getVersion: () => "0.1.0",
+    getPath: () => testState.userData,
+  },
+}));
+vi.mock("../src/main/database/connection", () => ({
+  getDatabase: () => {
+    if (!testState.db) throw new Error("test database not initialized");
+    return testState.db;
+  },
+}));
+
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DeliveryError } from "../src/main/edit-plan/errors";
+import { createEditPlan } from "../src/main/services/edit-plan-service";
+import { startDelivery } from "../src/main/services/delivery-service";
+import { buildDeliveryDiagnostics, writeDeliveryDiagnostics } from "../src/main/services/delivery-diagnostics";
+
+let db: DatabaseSync;
+let userData = "";
+
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  runMigrations(db);
+  seedProject(db, "C:/tmp/p1");
+  testState.db = db;
+  userData = mkdtempSync(join(tmpdir(), "muxi-userdata-"));
+  testState.userData = userData;
+});
+
+afterEach(() => {
+  db.close();
+  testState.db = null;
+  if (userData) rmSync(userData, { recursive: true, force: true });
+});
+
+function failedJob(): string {
+  const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+  const created = startDelivery({ editPlanId: plan.id, targets: ["mp4"] });
+  const jobId = created.jobs[0].id;
+  db.prepare(
+    `UPDATE delivery_jobs
+        SET status = 'failed', attempt = 2, error_code = 'ffmpeg_exit',
+            error_message = 'ffmpeg 退出码 1', started_at = '2026-12-04T00:00:00.000Z',
+            finished_at = '2026-12-04T00:01:00.000Z',
+            checks_json = '{"checks":[{"id":"mp4_file_exists","status":"fail","message":"没有产物"}],"facts":{"outputPath":"C:/out.mp4"}}'
+      WHERE id = ?`
+  ).run(jobId);
+  db.prepare(
+    "INSERT INTO delivery_events (id, project_id, delivery_job_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+  ).run("e1", "p1", jobId, "progress", JSON.stringify({ stage: "rendering", percent: 42 }), "2026-12-04T00:00:30.000Z");
+  return jobId;
+}
+
+describe("交付诊断包（SPEC-10 §25.19）", () => {
+  it("聚合任务、计划、检查与事件时间线", () => {
+    const jobId = failedJob();
+    const diag = buildDeliveryDiagnostics(jobId);
+    expect(diag.schemaVersion).toBe(1);
+    expect(diag.job.errorCode).toBe("ffmpeg_exit");
+    expect(diag.job.attempt).toBe(2);
+    expect(diag.job.lastStage).toBe("rendering");
+    expect(diag.plan.expectedDurationMs).toBe(90000);
+    expect(diag.plan.specSha256).toHaveLength(64);
+    expect(diag.checks).toHaveLength(1);
+    expect((diag.job.facts as { outputPath: string }).outputPath).toBe("C:/out.mp4");
+    // created 事件带预检摘要字段（这里没传快照，应为 null）
+    const created = diag.events.find((event) => event.kind === "created");
+    expect(created).toBeTruthy();
+    expect((created?.payload as { preflight: unknown }).preflight).toBeNull();
+  });
+
+  it("事件按时间升序，且限制在 200 条以内", () => {
+    const jobId = failedJob();
+    for (let i = 0; i < 260; i++) {
+      db.prepare(
+        "INSERT INTO delivery_events (id, project_id, delivery_job_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).run(`x${i}`, "p1", jobId, "progress", JSON.stringify({ stage: "rendering", percent: i }), `2026-12-04T00:02:${String(i % 60).padStart(2, "0")}.000Z`);
+    }
+    const diag = buildDeliveryDiagnostics(jobId);
+    expect(diag.events.length).toBeLessThanOrEqual(200);
+    const times = diag.events.map((event) => event.at);
+    expect([...times].sort()).toEqual(times);
+  });
+
+  it("写入 <userData>/diagnostics 并留下可读 JSON", () => {
+    const jobId = failedJob();
+    const written = writeDeliveryDiagnostics(jobId, new Date("2026-12-04T05:00:00.000Z"));
+    expect(written.path).toContain(join("diagnostics"));
+    expect(written.path.endsWith(".json")).toBe(true);
+    const parsed = JSON.parse(readFileSync(written.path, "utf8")) as { job: { id: string }; generatedAt: string };
+    expect(parsed.job.id).toBe(jobId);
+    expect(parsed.generatedAt).toBe("2026-12-04T05:00:00.000Z");
+  });
+
+  it("任务不存在时报 delivery_not_found，而不是空对象", () => {
+    try {
+      buildDeliveryDiagnostics("nope");
+      throw new Error("should have thrown");
+    } catch (err) {
+      expect((err as DeliveryError).code).toBe("delivery_not_found");
+    }
+  });
+});
