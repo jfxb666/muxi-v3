@@ -139,6 +139,13 @@ export interface JianyingFacts {
   draftPath?: string;
   /** 期望草稿名：只在模板不含占位符时才有意义（adapter 自己命名时留空）。 */
   expectedDraftName?: string;
+  /** 侧车的结构字段（读不到时为 null，对应检查给 warn 而不是假 pass）。 */
+  sidecarSchemaVersion?: number | null;
+  sidecarSourceFingerprint?: string | null;
+  expectedFingerprint?: string;
+  sidecarCapcutCliVersion?: string | null;
+  timelineIds?: string[];
+  mainTimelineId?: string;
 }
 
 const DRAFT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{5,79}$/;
@@ -210,6 +217,49 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
         )
       : make("draft_name", "B", "fail", `草稿名不满足剪映命名约束：${facts.draftName}`)
   );
+
+  // 侧车结构：schemaVersion=2 是 MUXI 自己的契约版本，漂移说明草稿由不兼容的
+  // 旧版 MUXI 生成，回读字段含义不可信。
+  if (facts.sidecarSchemaVersion === undefined || facts.sidecarSchemaVersion === null) {
+    checks.push(make("sidecar_schema", "B", "warn", "侧车未记录 schemaVersion"));
+  } else {
+    checks.push(
+      facts.sidecarSchemaVersion === 2
+        ? make("sidecar_schema", "B", "pass", "侧车 schemaVersion=2")
+        : make("sidecar_schema", "B", "fail", `侧车 schemaVersion=${facts.sidecarSchemaVersion}，无法按 v2 解释`, {
+            expected: 2,
+            actual: facts.sidecarSchemaVersion,
+          })
+    );
+  }
+
+  // 来源指纹：草稿必须由当前 CEP 生成，否则"交付一致"是假象。
+  if (facts.expectedFingerprint && facts.sidecarSourceFingerprint) {
+    checks.push(
+      facts.sidecarSourceFingerprint === facts.expectedFingerprint
+        ? make("sidecar_fingerprint", "B", "pass", "侧车指纹与当前 CEP 一致")
+        : make("sidecar_fingerprint", "B", "fail", "侧车指纹与当前 CEP 不一致：草稿来自别的版本", {
+            expected: facts.expectedFingerprint,
+            actual: facts.sidecarSourceFingerprint,
+          })
+    );
+  } else {
+    checks.push(make("sidecar_fingerprint", "B", "warn", "侧车或当前 CEP 缺指纹，无法追溯来源"));
+  }
+
+  // 主时间线必须在侧车登记的 timelineIds 里，否则侧车和草稿目录对不上。
+  if (facts.mainTimelineId && facts.timelineIds && facts.timelineIds.length > 0) {
+    checks.push(
+      facts.timelineIds.includes(facts.mainTimelineId)
+        ? make("timeline_id_match", "B", "pass", `主时间线 ${facts.mainTimelineId} 已在侧车登记`)
+        : make("timeline_id_match", "B", "fail", "主时间线不在侧车登记表里", {
+            mainTimelineId: facts.mainTimelineId,
+            timelineIds: facts.timelineIds,
+          })
+    );
+  } else {
+    checks.push(make("timeline_id_match", "B", "warn", "侧车未登记时间线，无法核对主时间线"));
+  }
 
   return checks;
 }

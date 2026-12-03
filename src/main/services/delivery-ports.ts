@@ -86,28 +86,56 @@ function toNativeTemplate(overlay: CepOverlay | null, rootPath: string): NativeT
   };
 }
 
-async function readSidecar(draftPath: string): Promise<{
+interface SidecarFacts {
   present: boolean;
   status: string | null;
   sha256: string | null;
   sumDurationUs: number | null;
-}> {
+  schemaVersion: number | null;
+  sourceFingerprint: string | null;
+  capcutCliVersion: string | null;
+  timelineIds: string[];
+}
+
+const EMPTY_SIDECAR: SidecarFacts = {
+  present: false,
+  status: null,
+  sha256: null,
+  sumDurationUs: null,
+  schemaVersion: null,
+  sourceFingerprint: null,
+  capcutCliVersion: null,
+  timelineIds: [],
+};
+
+async function readSidecar(draftPath: string): Promise<SidecarFacts> {
   const sidecarPath = path.join(draftPath, ".muxi-workflow.json");
-  if (!fs.existsSync(sidecarPath)) return { present: false, status: null, sha256: null, sumDurationUs: null };
+  if (!fs.existsSync(sidecarPath)) return { ...EMPTY_SIDECAR };
   try {
     const raw = fs.readFileSync(sidecarPath, "utf8");
-    const parsed = JSON.parse(raw) as { status?: string; timelines?: Array<{ durationUs?: number }> };
-    const sum = (parsed.timelines ?? []).reduce((total, item) => total + (item.durationUs ?? 0), 0);
+    const parsed = JSON.parse(raw) as {
+      schemaVersion?: number;
+      status?: string;
+      sourceFingerprint?: string;
+      capcutCliVersion?: string;
+      timelines?: Array<{ durationUs?: number; timelineId?: string }>;
+    };
+    const timelines = parsed.timelines ?? [];
+    const sum = timelines.reduce((total, item) => total + (item.durationUs ?? 0), 0);
     const { createHash } = await import("node:crypto");
     return {
       present: true,
       status: parsed.status ?? null,
       sha256: createHash("sha256").update(raw).digest("hex"),
       sumDurationUs: sum > 0 ? sum : null,
+      schemaVersion: typeof parsed.schemaVersion === "number" ? parsed.schemaVersion : null,
+      sourceFingerprint: parsed.sourceFingerprint ?? null,
+      capcutCliVersion: parsed.capcutCliVersion ?? null,
+      timelineIds: timelines.map((item) => item.timelineId ?? "").filter(Boolean),
     };
   } catch {
     // 侧车损坏时不吞掉结论：present=true 但状态未知，B 类检查会判 fail。
-    return { present: true, status: null, sha256: null, sumDurationUs: null };
+    return { ...EMPTY_SIDECAR, present: true };
   }
 }
 
@@ -202,6 +230,10 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
           sidecarPresent: sidecar.present,
           sidecarStatus: sidecar.status,
           sidecarSha256: sidecar.sha256,
+          sidecarSchemaVersion: sidecar.schemaVersion,
+          sidecarSourceFingerprint: sidecar.sourceFingerprint,
+          sidecarCapcutCliVersion: sidecar.capcutCliVersion,
+          timelineIds: sidecar.timelineIds,
           mainTimelineId: result.multiTimeline.mainTimelineId,
           timelineCount: result.multiTimeline.timelineCount,
           sumDurationUs: sidecar.sumDurationUs,

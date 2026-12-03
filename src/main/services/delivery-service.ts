@@ -3,9 +3,16 @@ import fs from "node:fs";
 import { getDatabase } from "../database/connection";
 import { inImmediateTransaction } from "../database/transaction";
 import { deliveryKeyOf, profileDigestOf, resolveDraftNameTemplate, sha256Hex } from "../edit-plan/canonical";
-import { DeliveryError, isRetryableCode, toDeliveryError, type DeliveryErrorCode } from "../edit-plan/errors";
+import {
+  DeliveryError,
+  isRetryableCode,
+  normalizePathForCompare,
+  toDeliveryError,
+  type DeliveryErrorCode,
+} from "../edit-plan/errors";
 import type { DeliveryTarget } from "../edit-plan/schemas";
 import type { RationalFps } from "../edit-plan/time";
+import { CAPCUT_CLI_VERSION } from "../workflows/short-drama-batch/jianying-adapter";
 import { getEditPlan, type EditPlanView } from "./edit-plan-service";
 import {
   buildJianyingChecks,
@@ -321,6 +328,11 @@ export interface JianyingPortResult {
   sidecarPresent: boolean;
   sidecarStatus: string | null;
   sidecarSha256: string | null;
+  /** 侧车的结构字段：缺省 null 表示读不到（B 类会给 warn 而不是假 pass）。 */
+  sidecarSchemaVersion?: number | null;
+  sidecarSourceFingerprint?: string | null;
+  sidecarCapcutCliVersion?: string | null;
+  timelineIds?: string[];
   mainTimelineId: string;
   timelineCount: number;
   sumDurationUs: number | null;
@@ -348,8 +360,10 @@ function rateOf(plan: EditPlanView): RationalFps {
 }
 
 /** 草稿路径已属于另一个 plan 时，把新目录改名隔离，而不是覆盖别人的草稿。 */
-function quarantineDraftPath(draftPath: string, now: string): string {
-  const suffix = `.muxi-dup-${now.replace(/[:.]/g, "-")}`;
+function quarantineDraftPath(draftPath: string, attempt: number, now: string): string {
+  // 后缀带 attempt：同一路径被同一 attempt 反复抢占时仍能区分（§12.3 #4）。
+  const stamp = now.replace(/[:.]/g, "-");
+  const suffix = attempt > 0 ? `-a${attempt}-${stamp}` : `-dup-${stamp}`;
   const quarantine = `${draftPath}${suffix}`;
   try {
     if (fs.existsSync(draftPath)) fs.renameSync(draftPath, quarantine);
@@ -433,12 +447,18 @@ function finishMp4(row: DeliveryJobRow, plan: EditPlanView, result: Mp4PortResul
 
 function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: JianyingPortResult, now: string): DeliveryJobView {
   let quarantinedPath: string | null = null;
-  const existingPath = getDatabase().prepare("SELECT id FROM draft_exports WHERE draft_path = ?").get(result.draftPath) as
-    | { id: string }
-    | undefined;
+  // Windows 的路径比较必须归一化：C:\Drafts\X 与 c:\drafts\x 是同一个目录，
+  // 但 SQLite 的 BINARY 比较认为是两行，直接查会漏判并覆盖用户草稿。
+  const targetKey = normalizePathForCompare(result.draftPath);
+  // 只有"数据库里已有行指向同一目录"才算冲突：草稿目录通常由本次 dump 自己创建，
+  // 拿磁盘存在性当冲突信号会把每一次正常产出都当成重复。
+  const taken = getDatabase()
+    .prepare("SELECT draft_path FROM draft_exports")
+    .all()
+    .some((item) => normalizePathForCompare((item as { draft_path: string }).draft_path) === targetKey);
   let draftPath = result.draftPath;
-  if (existingPath) {
-    quarantinedPath = quarantineDraftPath(result.draftPath, now);
+  if (taken) {
+    quarantinedPath = quarantineDraftPath(result.draftPath, row.attempt, now);
     draftPath = quarantinedPath;
   }
   const draftExportId = randomUUID();
@@ -478,6 +498,11 @@ function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: Jianyin
     capcutCliVersion: result.capcutCliVersion,
     draftName: result.draftName,
     draftPath,
+    sidecarSchemaVersion: result.sidecarSchemaVersion ?? null,
+    sidecarSourceFingerprint: result.sidecarSourceFingerprint ?? null,
+    expectedFingerprint: plan.specSha256,
+    sidecarCapcutCliVersion: result.sidecarCapcutCliVersion ?? null,
+    expectedCapcutCliVersion: CAPCUT_CLI_VERSION,
     // 模板只在没有占位符时才可能等于真实草稿名；有占位符时由 adapter 命名，
     // 这里把推导值当“参考”，不匹配只给 warn（见 delivery-qa.ts）。
     expectedDraftName: plan.spec.delivery.jianying.draftNameTemplate.includes("$")
@@ -487,6 +512,10 @@ function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: Jianyin
   const facts = { durationMs: result.sumDurationUs === null ? null : Math.round(result.sumDurationUs / 1000), sequence: result.sequence };
   return settle(row, plan, checks, facts, now, () => {
     getDatabase().prepare("UPDATE delivery_jobs SET draft_export_id = ? WHERE id = ?").run(draftExportId, row.id);
+    // 草稿的结构证据必须留在 draft_exports 上，否则事后无法解释"当时为什么判 pass"。
+    getDatabase()
+      .prepare("UPDATE draft_exports SET checks_json = ? WHERE id = ?")
+      .run(JSON.stringify(checks), draftExportId);
     if (quarantinedPath) recordEvent(row, "quarantined_draft", { quarantinedPath }, now);
   });
 }
@@ -623,13 +652,14 @@ export function retryBackoffMs(attempt: number): number {
 export function retryDelivery(input: { jobId: string; now?: string }): DeliveryJobView {
   const row = getRow(input.jobId);
   if (!row) throw new DeliveryError("delivery_not_found", `交付任务不存在：${input.jobId}`);
-  if (row.status !== "failed") {
-    throw new DeliveryError("invalid_state", `只有 failed 任务可重试，当前 ${row.status}`, { jobId: row.id });
+  if (row.status !== "failed" && row.status !== "cancelled") {
+    throw new DeliveryError("invalid_state", `只有 failed/cancelled 任务可重试，当前 ${row.status}`, { jobId: row.id });
   }
   if (row.attempt >= row.max_attempts) {
     throw new DeliveryError("attempts_exhausted", "重试次数已用尽", { attempt: row.attempt, maxAttempts: row.max_attempts });
   }
-  if (!isRetryableCode(row.error_code as DeliveryErrorCode)) {
+  // cancelled 没有 error_code，允许用户重新排队；failed 仍按可重试码 gate。
+  if (row.status === "failed" && !isRetryableCode(row.error_code as DeliveryErrorCode)) {
     throw new DeliveryError("not_retryable", `错误 ${String(row.error_code)} 重跑不会改变结果`);
   }
   const now = input.now ?? new Date().toISOString();
@@ -637,10 +667,10 @@ export function retryDelivery(input: { jobId: string; now?: string }): DeliveryJ
     .prepare(
       `UPDATE delivery_jobs
           SET status = 'queued', error_code = NULL, error_message = NULL, finished_at = NULL, updated_at = ?
-        WHERE id = ? AND status = 'failed'`
+        WHERE id = ? AND status IN ('failed','cancelled')`
     )
     .run(now, row.id);
-  recordEvent(row, "retry_scheduled", { attempt: row.attempt }, now);
+  recordEvent(row, "retry_scheduled", { attempt: row.attempt, from: row.status }, now);
   return toView(getRow(row.id)!);
 }
 

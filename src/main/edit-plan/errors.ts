@@ -35,6 +35,9 @@ export type DeliveryErrorCode =
  */
 const RETRYABLE_CODES = new Set<DeliveryErrorCode>([
   "io_transient",
+  // QA 失败多数是时长漂移/编码抖动，重跑一次可能就过；§17.3 把它标为可重试。
+  // 代价：重试仍消耗 attempt，最多 3 次；用户想彻底重来用 recreate。
+  "qa_failed",
   "ffmpeg_exit",
   "capcut_spawn_failed",
   "capcut_lint_failed",

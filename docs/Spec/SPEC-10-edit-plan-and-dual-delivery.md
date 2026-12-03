@@ -1390,6 +1390,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | --- | --- | --- |
 | 2026-12-03 | 首版 SPEC：盘点 + 冲突分析 + 方案 B 推荐 + CEP 契约 + 双交付状态机 + v30 DDL + IPC/测试方案 | `NOT RUN`（待审阅） |
 | 2026-12-04 | 代码评审后的行为修正（对应 §25）：新增交付调度器 `delivery-driver`（3s 串行 tick + 启动恢复 + 到期重排）并在 `src/main/index.ts` 接线、退出时 `abortAllRunningDeliveries()`；取消改走 `AbortController` 真正中断端口；C 类 parity 接进 `settle()`（两侧都 succeeded 才追加）；MP4 端口的段序标注 `sequenceSource:'spec'` 且 A 类段序降 warn（回显不是证据）；`readProgress` + `DeliveryJobView.progress` 提供 UI 进度；L3 新增 `source_range_bound`（I3 上界）；`deriveTimeline/deriveExpectedDurationMs` 改抛 `DeliveryError('spec_invalid')`；`deliveryKey` 命中他人计划时派生 `sha256(base|planId)` 防串行；B 类 `draft_name` 改校验命名规则（`draftNameTemplate` 降为展示/参考字段，adapter 才是命名责任源）；`severity` 的 pass 由 `blocking` 改 `info`；新增导出页「双交付（CEP）」面板（计划列表 + 状态 chip + 进度条 + 开始/校验/重试/取消/重新生成）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 95 文件 / 636 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第二轮生产级补强（对应 §25.3）：`qa_failed` 变为可重试、`cancelled` 允许显式重试；剪映端口回传侧车结构字段，B 类新增 `sidecar_schema`/`sidecar_fingerprint`/`timeline_id_match`（读不到给 warn）；`draft_exports.checks_json` 真正落盘；草稿路径冲突判定改用 `normalizePathForCompare` 且跨项目比较，隔离后缀按 attempt 生成。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 95 文件 / 643 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1416,10 +1417,22 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 ### 25.2 明确未做（下一阶段，别当成已完成）
 
 1. **MP4 端口未建 `render_jobs` 行**：`delivery_jobs.render_job_id` 与 `render_jobs.edit_plan_id`、`qa_reports.edit_plan_id` 仍是空。要并入既有 render-service（任务日志、取消、孤儿产物清理）才有意义，属于独立改造。
-2. **B 类缺结构性证据**：`draft_meta_id_match`（目录 UUID == `content.id`）、`sidecar_schema`、`sidecar_fingerprint`、`version_guard`、`outro_track_present`、`template_track_present` 未实现；`draft_exports.checks_json` 仍写 NULL。剪映 11.x 加密 `draft_content` 让其中一部分只能读 sidecar/目录名。
+2. **B 类结构性证据（部分已做，见 §25.3）**：`sidecar_schema`、`sidecar_fingerprint`、`timeline_id_match`、`draft_exports.checks_json` 已落地；`draft_meta_id_match`（目录 UUID == `content.id`）、`outro_track_present`、`template_track_present` 仍未做——剪映 11.x 加密 `draft_content`，这几项只能依赖 sidecar 或人工验收。
 3. **崩溃恢复只做"回 queued / attempts_exhausted"**：§12.1 的草稿扫描、quarantine、`.tmp` 清理未实现；`finishJianying` 仍是先写盘后插行（应改为先 INSERT 再写盘/回填）。
-4. **路径比较未统一过 `normalizePathForCompare`**；隔离后缀仍是 `.muxi-dup-<ts>` 而非 `-a{attempt}`；`ux_draft_exports_path` 在 Windows 上大小写敏感。
-5. **`qa_failed` 不可重试、`cancelled` 不能显式重试**：与 §17.3 的 ✓ 冲突，需要在 SPEC 里定死（建议 `qa_failed` 可重试且不额外消耗预算）。
+4. ~~路径比较未统一过 `normalizePathForCompare`；隔离后缀仍是 `.muxi-dup-<ts>`~~ —— 已修（见 §25.3）：`finishJianying` 现在把全部 `draft_exports.draft_path` 归一化后比较（跨项目），隔离后缀按 attempt 生成。遗留：`ux_draft_exports_path` 在 Windows 上仍大小写敏感（数据库层解决不了，靠应用层比较兜底）。
+5. ~~`qa_failed` 不可重试、`cancelled` 不能显式重试~~ —— 已修（见 §25.3）：`RETRYABLE_CODES` 纳入 `qa_failed`，`retryDelivery` 接受 `failed|cancelled`。注意 `qa_failed` 重试**仍消耗 attempt**（最多 3 次），要彻底重来用 `recreate`。
 6. **素材哈希整段同步读**（`materials.ts`）：GB 级素材会冻结主线程，需 worker/异步流式；`probe()` 读的是 `assets` 表登记值而非真 ffprobe。
 7. **契约与文档的两处硬偏离仍在**：`expectedDurationMs` 放在 envelope（spec 之外，不参与 `specSha256`）；`jianying.displayName` 仍要求非空（文档示例是 null）。要么改代码，要么把偏离写进 §7.10 的字段表——本轮未动，留待确认。
 8. **preload/renderer 类型仍是 `Promise<unknown>`**：应在 `src/shared/` 导出信封与 `EditPlanView`/`DeliveryJobView`，两处引用，而不是每个调用点自己断言。
+
+### 25.3 2026-12-04 第二轮：生产级补强（按 §25.2 逐条收口）
+
+| # | 改动 | 关键实现 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 重试策略与 §17.3 对齐 | `RETRYABLE_CODES` 纳入 `qa_failed`；`retryDelivery` 接受 `failed`/`cancelled`（只在 failed 时按可重试码 gate），事件记录 `from` | `tests/delivery-review-fixes.test.ts`「重试策略」两例 |
+| 2 | B 类结构性证据 | `readSidecar` 返回 `{schemaVersion, sourceFingerprint, capcutCliVersion, timelineIds}`（读不到一律 null）；新增 `sidecar_schema` / `sidecar_fingerprint` / `timeline_id_match`，null 时 **warn** 而非假 pass | 同上「B 类侧车结构」四例 |
+| 3 | `draft_exports.checks_json` 恒为 NULL | `settle()` 的 beforeSettle 回填 `JSON.stringify(checks)`，草稿判据不再只活在内存里 | 同上「路径冲突」用例断言 `checks_json` 非空 |
+| 4 | 草稿路径冲突判定 | `finishJianying` 用 `normalizePathForCompare` 与**全部** `draft_exports.draft_path` 比较（路径唯一性跨项目）；隔离后缀改 `-a{attempt}-{stamp}`（attempt=0 用 `-dup-`） | 同上「大小写归一化 + attempt 后缀」 |
+| 5 | 端口证据字段 | mp4 端口 `sequenceSource:'spec'`；剪映端口补 `sidecar*` 与 `timelineIds` | `src/main/services/delivery-ports.ts` |
+
+**这一轮刻意没做**：`render_jobs` 并线（§25.2 #1）、恢复流程的草稿扫描与 `.tmp` 清理（#3）、`draft_meta_id_match` 与轨存在性（#2 剩余）、`materials.ts` 异步哈希（#6）、`expectedDurationMs` 与 `displayName` 的契约偏离（#7）、shared 类型导出（#8）。

@@ -14,9 +14,18 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { buildJianyingChecks } from "../src/main/services/delivery-qa";
+import { DeliveryError } from "../src/main/edit-plan/errors";
 import { validateCepDocument, type MaterialResolver } from "../src/main/edit-plan/validate";
 import { createEditPlan } from "../src/main/services/edit-plan-service";
-import { aggregateDelivery, getDeliveryJob, startDelivery } from "../src/main/services/delivery-service";
+import {
+  aggregateDelivery,
+  cancelDelivery,
+  executeDeliveryJob,
+  getDeliveryJob,
+  retryDelivery,
+  startDelivery,
+  type DeliveryPorts,
+} from "../src/main/services/delivery-service";
 
 /**
  * 2026-12-04 review 修复的回归：
@@ -139,3 +148,147 @@ function buildEnvelope() {
     supersedesPlanId: null,
   };
 }
+
+describe("B 类侧车结构：schema / 指纹 / 时间线登记", () => {
+  const base = {
+    draftPathExists: true,
+    sidecarPresent: true,
+    sidecarStatus: "ready",
+    expectedTimelineCount: 1,
+    actualTimelineCount: 1,
+    expectedDurationMs: 90000,
+    actualDurationUs: 90000000,
+    lintExitCode: 0 as number | null,
+    capcutCliVersion: "0.36.0",
+    draftName: "MUXI-1234abcd-5678ef90-9abcdef0",
+  };
+
+  it("schemaVersion=2 且指纹一致且主时间线已登记 → 三项 pass", () => {
+    const checks = buildJianyingChecks({
+      ...base,
+      sidecarSchemaVersion: 2,
+      sidecarSourceFingerprint: "f".repeat(64),
+      expectedFingerprint: "f".repeat(64),
+      timelineIds: ["tl-1"],
+      mainTimelineId: "tl-1",
+    });
+    for (const id of ["sidecar_schema", "sidecar_fingerprint", "timeline_id_match"]) {
+      expect(checks.find((check) => check.id === id)?.status).toBe("pass");
+    }
+  });
+
+  it("读不到侧车字段 → 全是 warn，不假 pass", () => {
+    const checks = buildJianyingChecks({ ...base });
+    for (const id of ["sidecar_schema", "sidecar_fingerprint", "timeline_id_match"]) {
+      expect(checks.find((check) => check.id === id)?.status).toBe("warn");
+    }
+  });
+
+  it("指纹不一致 / 主时间线未登记 → fail", () => {
+    const checks = buildJianyingChecks({
+      ...base,
+      sidecarSchemaVersion: 2,
+      sidecarSourceFingerprint: "e".repeat(64),
+      expectedFingerprint: "f".repeat(64),
+      timelineIds: ["tl-2"],
+      mainTimelineId: "tl-1",
+    });
+    expect(checks.find((check) => check.id === "sidecar_fingerprint")?.status).toBe("fail");
+    expect(checks.find((check) => check.id === "timeline_id_match")?.status).toBe("fail");
+  });
+
+  it("schemaVersion 漂移 → fail", () => {
+    const checks = buildJianyingChecks({ ...base, sidecarSchemaVersion: 1 });
+    expect(checks.find((check) => check.id === "sidecar_schema")?.status).toBe("fail");
+  });
+});
+
+describe("重试策略：qa_failed 与 cancelled 都能重新排队", () => {
+  function claim(jobId: string): void {
+    db.prepare(
+      "UPDATE delivery_jobs SET status = 'running', attempt = attempt + 1 WHERE id = ?"
+    ).run(jobId);
+  }
+
+  // 端口直接抛 qa_failed：这条用例只验证"重试策略"，不必造 render_jobs 的 FK 依赖。
+  const mp4Ports = (): DeliveryPorts => ({
+    async mp4() {
+      throw new DeliveryError("qa_failed", "时长漂移 120000ms 超过容差");
+    },
+    async jianying() {
+      throw new Error("unused");
+    },
+  });
+
+  it("qa_failed 可重试（§17.3 标 ✓），重试不自增 attempt", async () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    const job = startDelivery({ editPlanId: plan.id, targets: ["mp4"] }).jobs[0]!;
+    claim(job.id);
+    const finished = await executeDeliveryJob({ jobId: job.id, ports: mp4Ports() });
+    expect(finished.status).toBe("failed");
+    expect(finished.error?.code).toBe("qa_failed");
+
+    const retried = retryDelivery({ jobId: job.id });
+    expect(retried.status).toBe("queued");
+    expect(retried.attempt).toBe(1);
+  });
+
+  it("cancelled 允许显式重试", () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    const job = startDelivery({ editPlanId: plan.id, targets: ["mp4"] }).jobs[0]!;
+    claim(job.id);
+    cancelDelivery({ jobId: job.id });
+    expect(getDeliveryJob(job.id).status).toBe("cancelled");
+
+    expect(retryDelivery({ jobId: job.id }).status).toBe("queued");
+  });
+});
+
+describe("草稿路径冲突：大小写归一化 + attempt 后缀", () => {
+  it("同一目录不同大小写视为冲突并隔离，后缀带 attempt", async () => {
+    // draft_exports.edit_plan_id 是 NOT NULL，先造一个历史计划占位。
+    const oldPlan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    db.prepare(
+      `INSERT INTO draft_exports (id, project_id, edit_plan_id, draft_name, draft_path, main_timeline_id, timeline_count, capcut_cli_version, jianying_support, generated_at)
+       VALUES ('de-old', 'p1', ?, 'old', 'c:/tmp/drafts/Ep1', 'tl-1', 1, '0.36.0', 'supported', '2026-12-03T00:00:00.000Z')`
+    ).run(oldPlan.id);
+
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    const job = startDelivery({ editPlanId: plan.id, targets: ["jianying"] }).jobs[0]!;
+    db.prepare(
+      "UPDATE delivery_jobs SET status = 'running', attempt = attempt + 1 WHERE id = ?"
+    ).run(job.id);
+
+    const ports: DeliveryPorts = {
+      async mp4() {
+        throw new Error("unused");
+      },
+      async jianying() {
+        return {
+          draftName: "MUXI-aaaa1111-bbbb2222-cccc3333",
+          draftPath: "C:/TMP/Drafts/EP1",
+          draftPathExists: true,
+          sidecarPresent: true,
+          sidecarStatus: "ready",
+          sidecarSha256: "d".repeat(64),
+          mainTimelineId: "tl-1",
+          timelineCount: 1,
+          sumDurationUs: 90000000,
+          capcutCliVersion: "0.36.0",
+          lintExitCode: 0,
+          jianyingSupport: "supported",
+          sequence: ["a1", "a1", "a1"],
+        };
+      },
+    };
+
+    await executeDeliveryJob({ jobId: job.id, ports });
+    const row = db
+      .prepare("SELECT draft_path, quarantined_path, checks_json FROM draft_exports ORDER BY draft_path")
+      .all() as Array<{ draft_path: string; quarantined_path: string | null; checks_json: string | null }>;
+    expect(row.length).toBe(2);
+    const fresh = row.find((item) => item.draft_path !== "c:/tmp/drafts/Ep1")!;
+    expect(fresh.quarantined_path).toContain("-a1-");
+    expect(fresh.checks_json).toBeTruthy();
+  });
+});
