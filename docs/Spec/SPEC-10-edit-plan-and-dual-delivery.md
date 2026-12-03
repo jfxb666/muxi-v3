@@ -1303,21 +1303,39 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 
 ## 19. 范围边界
 
-### 做（本 SPEC 交付）
+这一节保留**两个时点**的事实，不要混读：`SPEC 阶段`（2026-12-03，交付方案）与 `实施后`（2026-12-04，用户明确批准实施）。原稿只写了前者，读者会以为代码还没动——那与仓库现状相反。
 
-- 盘点（§3）、冲突分析（§4）、方案比较（§5）、CEP 契约（§7）、版本（§8）、时间语义（§9）、双交付状态机（§10）、幂等/重试（§11）、崩溃恢复（§12）、一致性 QA（§13）、v30 DDL（§14）、IPC 影响面（§15）、workflow 接入（§16）、可观测性（§17）、测试与验收（§18）、问题清单（§21）。
+### 19.1 SPEC 阶段的范围边界（历史记录，2026-12-03）
 
-### 不做（本轮，且需单独批准）
+**做**：盘点（§3）、冲突分析（§4）、方案比较（§5）、CEP 契约（§7）、版本（§8）、时间语义（§9）、双交付状态机（§10）、幂等/重试（§11）、崩溃恢复（§12）、一致性 QA（§13）、v30 DDL（§14）、IPC 影响面（§15）、workflow 接入（§16）、可观测性（§17）、测试与验收（§18）、问题清单（§21）。
 
-- 不写任何业务代码（编译器/校验器/投影器/执行器）。
-- 不改 UI、不改 workflow 状态机与 stage 列表、不改 `contracts.ts`。
-- 不执行 migration、不改 `migrations.ts`。
-- 不改 `AGENTS.md`、不改 `docs/product/*` 现有责任源文字（只在 §22 列建议修订）。
-- 不跑真实剪映、不跑真实付费模型。
-- 不做实施计划（等 SPEC 获批）。`用户门禁 5/6/7/8`
+**不做**（当时，且需单独批准）：不写业务代码；不改 UI/workflow 状态机/`contracts.ts`；不执行 migration；不改 `AGENTS.md` 与 `docs/product/*` 责任源；不跑真实剪映与付费模型；不做实施计划（等 SPEC 获批）。
 
----
+### 19.2 实施后的事实（2026-12-04）
 
+用户在 2026-12-04 明确批准「按计划全部开发完毕，验收由用户最后做」，随后又要求「review 代码 + 修 bug + 提升体验」并多次「继续完善」。因此 19.1 的「不做」清单逐条发生了偏离，**以下是当前事实，逐条可查**：
+
+| 19.1 的「不做」 | 当前事实 | 授权与证据 |
+| --- | --- | --- |
+| 不写业务代码 | 已实现：`src/main/edit-plan/*`、`src/main/services/edit-plan-service.ts`、`delivery-service.ts`、`delivery-ports.ts`、`delivery-driver.ts`、`delivery-qa.ts`、`delivery-preflight.ts`、`delivery-diagnostics.ts`、`delivery-jianying-input.ts`、`src/main/ipc/register-delivery-ipc.ts` | 用户批准实施；§25 各轮记录 |
+| 不改 UI | 已改：`DualDeliveryPanel.tsx`、`EditPlanSegmentEditor.tsx`、`ExportPage.tsx` 挂载点 | 用户要求「提升体验感」 |
+| 不改 workflow 状态机 / `contracts.ts` | **未改**（`contracts.ts` 与 stage 列表保持原样；`workflow.ts:5` 的 description 注释也未改） | 保持原状即符合原约束 |
+| 不执行 migration | 已追加 **v30**（只追加、未改旧版，符合 `AGENTS.md` §3） | §14、`migrations.ts` 末尾 |
+| 不改 `AGENTS.md` / `docs/product/*` | **仍未改**；§22 的修订建议依然挂着等你裁决 | 无授权 |
+| 不跑真实剪映 / 付费模型 | **仍未跑**（fakes 与接口注入替代）；真机验收列为 AC-2 | 见验收清单 |
+| 不做实施计划 | 改为直接实施（用户授权「直接按计划给我全部开发完毕」），未单独产出实施计划文档 | 用户指令原话 |
+
+### 19.3 仍然不做（当前有效）
+
+- 不改 `AGENTS.md`、不改 `docs/product/*` 现有责任源文字（§22 只列建议）。
+- 不改 `src/main/workflows/contracts.ts`、不增删 workflow stage。
+- 不读、不改剪映加密后的 `draft_content.json` / `draft_meta_info.json`。
+- 不做需要付费模型调用的自动化验收（真机验收由用户执行）。
+- 不动用户工作区里既有的未跟踪文件（13 个 `out-*/`、`docs/prompts/…`）。
+
+### 19.4 人工验收的落点
+
+打包态 e2e、真机剪映导出、真 MP4 帧级比对三项**机器不可达**，验收步骤、阈值与证据文件名统一写在 `docs/acceptance/2026-12-04-spec-10/ACCEPTANCE_CHECKLIST.md`。SPEC 这边只保留结论口径：`PASS` / `FAIL` / `BLOCKED` / `NOT RUN`。
 ## 20. 风险登记
 
 | # | 风险 | 概率 | 影响 | 缓解 |
@@ -1418,6 +1436,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十八轮：失败诊断包（`delivery-diagnostics.ts` + `delivery:diagnose`/`exportDiagnostics`，面板「诊断包」按钮，created 事件记预检摘要）；EST 111 文件 / 733 用例 PASS |
 | 2026-12-04 | 第十九轮：纵向自检（`delivery-vertical.test.ts`）+ 诊断包 `checks` 永远数组；EST 112 文件 / 734 用例 PASS |
 | 2026-12-04 | 第二十轮：人工验收清单（`docs/acceptance/2026-12-04-spec-10/ACCEPTANCE_CHECKLIST.md`）——把 AC-1/AC-2/AC-3 三项 NOT RUN 写成可照着点的步骤、判定阈值、证据文件名与「按错误码查第一动作」表 |
+| 2026-12-04 | 第二十一轮：§19 重写为「SPEC 阶段历史边界 + 实施后事实 + 当前仍不做 + 人工验收落点」——原稿只写「不写业务代码」，与仓库现状相反 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
