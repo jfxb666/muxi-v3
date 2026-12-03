@@ -248,3 +248,28 @@ describe("聚合、取消、重试、恢复（SPEC-10 §10.3 / §12）", () => {
     expect(getDeliveryJob(job.id).status).toBe("queued");
   });
 });
+
+describe("产物事实（UI 靠它给出「打开成片 / 打开草稿」）", () => {
+  it("mp4 成功后 facts 带 outputPath 与 sizeBytes", async () => {
+    const job = claim("mp4");
+    const ports = fakePorts();
+    await executeDeliveryJob({ jobId: job.id, ports, now: "2026-12-04T00:00:10.000Z" });
+    const stored = getDeliveryJob(job.id);
+    expect(stored.status).toBe("succeeded");
+    expect(stored.facts).toMatchObject({
+      outputPath: "C:/tmp/renders/delivery/cep.mp4",
+      sizeBytes: 2048,
+    });
+  });
+
+  it("剪映成功后 facts 带 draftPath，且指向实际落库路径", async () => {
+    const job = claim("jianying");
+    // 草稿目录必须真实存在：B 类 draft_path_exists 读的是磁盘，不是端口自述。
+    mkdirSync(join(DRAFT_PATH, "nested"), { recursive: true });
+    const ports = fakePorts({ draftPath: join(DRAFT_PATH, "nested") });
+    await executeDeliveryJob({ jobId: job.id, ports, now: "2026-12-04T00:00:10.000Z" });
+    const stored = getDeliveryJob(job.id);
+    expect(stored.status).toBe("succeeded");
+    expect(stored.facts?.draftPath).toBe(join(DRAFT_PATH, "nested"));
+  });
+});

@@ -1392,6 +1392,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 代码评审后的行为修正（对应 §25）：新增交付调度器 `delivery-driver`（3s 串行 tick + 启动恢复 + 到期重排）并在 `src/main/index.ts` 接线、退出时 `abortAllRunningDeliveries()`；取消改走 `AbortController` 真正中断端口；C 类 parity 接进 `settle()`（两侧都 succeeded 才追加）；MP4 端口的段序标注 `sequenceSource:'spec'` 且 A 类段序降 warn（回显不是证据）；`readProgress` + `DeliveryJobView.progress` 提供 UI 进度；L3 新增 `source_range_bound`（I3 上界）；`deriveTimeline/deriveExpectedDurationMs` 改抛 `DeliveryError('spec_invalid')`；`deliveryKey` 命中他人计划时派生 `sha256(base|planId)` 防串行；B 类 `draft_name` 改校验命名规则（`draftNameTemplate` 降为展示/参考字段，adapter 才是命名责任源）；`severity` 的 pass 由 `blocking` 改 `info`；新增导出页「双交付（CEP）」面板（计划列表 + 状态 chip + 进度条 + 开始/校验/重试/取消/重新生成）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 95 文件 / 636 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第二轮生产级补强（对应 §25.3）：`qa_failed` 变为可重试、`cancelled` 允许显式重试；剪映端口回传侧车结构字段，B 类新增 `sidecar_schema`/`sidecar_fingerprint`/`timeline_id_match`（读不到给 warn）；`draft_exports.checks_json` 真正落盘；草稿路径冲突判定改用 `normalizePathForCompare` 且跨项目比较，隔离后缀按 attempt 生成。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 96 文件 / 650 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第三轮：补上 CEP 生产入口（对应 §25.4）——新增 `src/main/edit-plan/from-variant.ts` 把方案确定性派生为 CEP（缺指纹/不可用/项目外一律拒绝）；`createEditPlanFromVariant` + `muxi:editPlans:createFromVariant` + preload 与面板入口；`createEditPlan` 补 I13 `batch_duration_window`（fail 即 rejected）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 97 文件 / 659 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第四轮：交付后的可操作性（对应 §25.5）——`facts` 带 `outputPath`/`draftPath`（隔离后真实路径）；面板成功态加「打开成片/打开草稿」；新增 `src/renderer/src/lib/delivery-copy.ts`（21 个错误码的人话 + 阶段中文）与 `canRetry()` 作为重试唯一判据；`muxi:delivery:executeNext` 从 preload 与 `global.d.ts` 移除。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 98 文件 / 670 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1454,3 +1455,17 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 - **`render_jobs` 并线仍未做**：`render_jobs.clip_id` 是 `NOT NULL REFERENCES clips(id)`，而 CEP 交付没有 `clips` 行——真接上去要么为每份 CEP 造一条"合成 clip"，要么改 `render_jobs` 的可空性（属于既有表语义变更）。这是**需要产品决策的 schema 问题**，不是纯工程改动，留给下一阶段（Q-14）。
 - `mp4` 的产物证据仍活在 `delivery_jobs.checks_json` + `delivery_events` 里，不进 `qa_reports`：同理受 `qa_reports.render_job_id NOT NULL` 限制。
 - 恢复流程的草稿扫描、`materials.ts` 异步哈希、shared 类型导出：与上一轮结论一致，仍在 §25.2 清单里。
+
+### 25.5 2026-12-04 第四轮：把「交付」做成用户能自己走完的流程
+
+第三轮接通了 CEP 入口，但界面到「成片在哪、草稿在哪、失败了怎么办」仍然是断的。这一轮补的是**交付之后**的那一段：产物可定位、错误可理解、重试判据唯一。
+
+| # | 改动 | 关键实现 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 产物路径进 `facts` | `finishMp4` 写 `{outputPath, sizeBytes, durationMs, sequence}`；`finishJianying` 写 `{draftPath, draftName, durationMs, sequence}`（`draftPath` 是**隔离后**的真实路径，不是端口自述值） | `tests/delivery-service.test.ts`「产物事实」两例 |
+| 2 | 成功后可直接定位 | 面板对 `succeeded` 显示「打开成片」/「打开草稿」，走既有 `muxi:shell:showItemInFolder`（不在渲染层拼命令） | `DualDeliveryPanel.tsx` |
+| 3 | 错误码 → 人话 | 新增 `src/renderer/src/lib/delivery-copy.ts`：21 个错误码各给 `{title, hint, retryable}`，未知码退化为「交付失败」不吞错；阶段码 `rendering/assembling/linting/verifying` 给中文 | `tests/delivery-copy.test.ts`（9 例，含「所有可重试码的 hint 必须提到重试」） |
+| 4 | 重试判据唯一 | `canRetry(retryable, attempt, maxAttempts)`：只有后端 `retryable === true` **且** 还有剩余次数才显示按钮，避免用户点一个必然失败的按钮 | 同上 |
+| 5 | 渲染层不再看见宿主内部通道 | `muxi:delivery:executeNext` 从 preload 与 `global.d.ts` 移除（只给 `delivery-driver` 用）；channel 仍在主进程注册，但渲染层无法调用 | `tests/delivery-ipc.test.ts` channel 面 13 契约 + 1 宿主扩展 |
+
+**这轮仍然没做**：`render_jobs` 并线（Q-14，需产品决策）、恢复期的草稿目录扫描与 `.tmp` 清理、`materials.ts` 异步哈希、shared 包导出渲染层类型（现在仍靠 `global.d.ts` 手写）。

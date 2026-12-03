@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  CheckCircle2, ClipboardList, Film, Loader2, Play, RefreshCcw, RotateCcw, Scissors,
+  CheckCircle2, ClipboardList, Film, FolderOpen, Loader2, Play, RefreshCcw, RotateCcw, Scissors,
   ShieldAlert, Square, XCircle,
 } from "lucide-react";
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
+import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 
 /**
  * 双交付面板（导出页）：把 CEP 计划与 MP4 / 剪映两条交付任务暴露给用户。
@@ -40,6 +41,7 @@ interface DeliveryJobRow {
   error: { code: string; message: string; retryable: boolean } | null;
   progress: { stage: string; percent: number | null; at: string } | null;
   checks: Array<{ id: string; level: string; status: string; message: string }>;
+  facts: Record<string, unknown> | null;
   startedAt: string | null;
   finishedAt: string | null;
 }
@@ -477,13 +479,18 @@ function JobCard({
             {job.status === "succeeded"
               ? `已完成${job.finishedAt ? ` · ${formatDateTime(job.finishedAt)}` : ""}`
               : job.status === "failed"
-              ? `${job.error?.code ?? "failed"} · ${job.error?.message ?? "未知错误"}`
+              ? `${deliveryErrorCopy(job.error?.code).title}${job.error?.message ? `：${job.error.message}` : ""}`
               : job.status === "cancelled"
               ? "已取消"
               : job.progress
-              ? `${job.progress.stage}${percent != null ? ` · ${percent}%` : ""}`
+              ? `${deliveryStageCopy(job.progress.stage)}${percent != null ? ` · ${percent}%` : ""}`
               : "等待执行"}
           </div>
+          {job.status === "failed" && (
+            <div className="mt-1 text-[9px]" style={{ color: "var(--color-text-dim)" }}>
+              {deliveryErrorCopy(job.error?.code).hint}
+            </div>
+          )}
           {failedChecks.length > 0 && (
             <ul className="mt-1 space-y-0.5">
               {failedChecks.slice(0, 3).map((check) => (
@@ -494,9 +501,27 @@ function JobCard({
             </ul>
           )}
           <div className="mt-2 flex items-center gap-1.5">
-            {job.status === "failed" && job.error?.retryable && (
+            {job.status === "failed" && canRetry(job.error?.retryable, job.attempt, job.maxAttempts) && (
               <button className="mui-btn !px-2 !py-1 !text-[9.5px]" disabled={busy !== ""} onClick={onRetry}>
                 {busy.startsWith("retry") ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} 重试
+              </button>
+            )}
+            {job.status === "succeeded" && typeof (job.facts as { outputPath?: unknown } | null)?.outputPath === "string" && (
+              <button
+                className="mui-btn !px-2 !py-1 !text-[9.5px]"
+                onClick={() => void window.muxi.shell.showItemInFolder(String((job.facts as { outputPath: string }).outputPath))}
+                title="在系统文件管理器里定位成片"
+              >
+                <FolderOpen size={10} /> 打开成片
+              </button>
+            )}
+            {job.status === "succeeded" && typeof (job.facts as { draftPath?: unknown } | null)?.draftPath === "string" && (
+              <button
+                className="mui-btn !px-2 !py-1 !text-[9.5px]"
+                onClick={() => void window.muxi.shell.showItemInFolder(String((job.facts as { draftPath: string }).draftPath))}
+                title="在系统文件管理器里定位剪映草稿目录"
+              >
+                <FolderOpen size={10} /> 打开草稿
               </button>
             )}
             {running && (

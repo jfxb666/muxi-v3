@@ -438,11 +438,23 @@ function finishMp4(row: DeliveryJobRow, plan: EditPlanView, result: Mp4PortResul
     actualSequence: result.sequence,
     sequenceVerified: result.sequenceSource === "probed",
   });
-  return settle(row, plan, checks, { durationMs: result.durationMs, sequence: result.sequence }, now, () => {
-    getDatabase()
-      .prepare("UPDATE delivery_jobs SET render_job_id = ? WHERE id = ?")
-      .run(result.renderJobId, row.id);
-  });
+  return settle(
+    row,
+    plan,
+    checks,
+    {
+      outputPath: result.outputPath,
+      sizeBytes: result.sizeBytes,
+      durationMs: result.durationMs,
+      sequence: result.sequence,
+    },
+    now,
+    () => {
+      getDatabase()
+        .prepare("UPDATE delivery_jobs SET render_job_id = ? WHERE id = ?")
+        .run(result.renderJobId, row.id);
+    }
+  );
 }
 
 function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: JianyingPortResult, now: string): DeliveryJobView {
@@ -509,7 +521,12 @@ function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: Jianyin
       ? undefined
       : plan.spec.delivery.jianying.draftNameTemplate,
   });
-  const facts = { durationMs: result.sumDurationUs === null ? null : Math.round(result.sumDurationUs / 1000), sequence: result.sequence };
+  const facts = {
+    draftPath: result.draftPath,
+    draftName: result.draftName,
+    durationMs: result.sumDurationUs === null ? null : Math.round(result.sumDurationUs / 1000),
+    sequence: result.sequence,
+  };
   return settle(row, plan, checks, facts, now, () => {
     getDatabase().prepare("UPDATE delivery_jobs SET draft_export_id = ? WHERE id = ?").run(draftExportId, row.id);
     // 草稿的结构证据必须留在 draft_exports 上，否则事后无法解释"当时为什么判 pass"。
