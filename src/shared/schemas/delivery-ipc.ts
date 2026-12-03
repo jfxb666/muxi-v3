@@ -197,6 +197,7 @@ export interface DeliveryDiagnosticsDto {
     facts: unknown;
     lastStage: string | null;
   };
-  checks: unknown;
+  /** 失败任务通常没有 checks（失败发生在端口执行阶段，check 尚未产生）。 */
+  checks: unknown[];
   events: Array<{ kind: string; at: string; payload: unknown }>;
 }

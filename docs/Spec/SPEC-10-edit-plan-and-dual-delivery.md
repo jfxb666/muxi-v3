@@ -1415,6 +1415,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 | 2026-12-04 | 第十七轮：CEP→剪映映射抽成纯函数（`delivery-jianying-input.ts`）并用适配器真实编译器做验收（7 例）；确认字幕轨当前不写入草稿；EST 110 文件 / 729 用例 PASS |
 | 2026-12-04 | 第十八轮：失败诊断包（`delivery-diagnostics.ts` + `delivery:diagnose`/`exportDiagnostics`，面板「诊断包」按钮，created 事件记预检摘要）；EST 111 文件 / 733 用例 PASS |
+| 2026-12-04 | 第十九轮：纵向自检（`delivery-vertical.test.ts`）+ 诊断包 `checks` 永远数组；EST 112 文件 / 734 用例 PASS |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1693,4 +1694,28 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **刻意不做**：不把整份 CEP spec 打进诊断包。`specSha256` 足以定位版本，整份 spec 会让文件从几 KB 涨到几百 KB，且与 `edit_plans` 重复。
 
 验收：`tests/delivery-diagnostics.test.ts` 4 例（聚合字段与 `lastStage`、事件上限与升序、落盘路径与可读 JSON、任务不存在报 `delivery_not_found`）。
+
+### 25.20 纵向自检：把十八轮的行为串成一条链路（2026-12-04，第十九轮）
+
+单测各自绿，不代表组合起来成立。预检、闸门、认领会话、双端口、parity、投影、改版、诊断包之间会互相踩状态，而这类问题只在「像用户那样走一遍」时暴露。`tests/delivery-vertical.test.ts` 就是那条链路：真 DB（`runMigrations` 到 v30）+ 真临时目录 + 真素材文件（真 SHA-256）+ fake 端口，从「方案」走到「两份产物」，中途故意失败一次、取消一次。
+
+| 步骤 | 断言什么 | 抓的是什么 bug |
+| --- | --- | --- |
+| 方案 → CEP | `createEditPlanFromVariant` 得 `validated`、`planVersion=1` | 生产入口本身可用 |
+| 预检 | `ready=true` 且六项检查全在 | 预检依赖真实 `node_modules/capcut-cli`，缺了会误报 |
+| 双交付 | 两个 job，tick 三次后 `aggregate.overall=succeeded` | driver 一次只推一件，一次 tick 不够 |
+| 投影 | `render_jobs.edit_plan_id` 已挂、`qa_reports.ruleset_version=2`、`draft_exports.checks_json` 非空 | 投影是否真的落在同一事务里 |
+| parity | jianying 侧 checks 里有 `delivery_parity_duration` | C 类是否真的执行（曾经 import 了却从不调用） |
+| 改版 | 锁 v1 → 改段 → v2 一段、diff 报 `removed=1`、链 `[1,2]` 且 v2 是 head | 锁死语义与链可见性 |
+| 失败 | `ffmpeg_exit` 且 `retryable=true` | 错误分类是否到得了 UI |
+| 诊断包 | 失败包 `checks=[]`、事件含 `failed`；成功包 `checks` 非空且 `facts.sizeBytes` 在 | 失败任务没有 check 是正常形态，接口不能给 null |
+| 取消 | 取消后重排 `attempt=0` | 取消不该消耗重试预算 |
+| 恢复扫描 | 用户自己的草稿不被误伤（`quarantined=[]`） | 只认 `delivery:` 前缀侧车 |
+
+**自检逼出的两个真问题**：
+
+1. `buildDeliveryDiagnostics` 原本返回 `checks: null`（因为 `failJob` 不写 `checks_json`，失败发生在端口阶段，那一刻确实还没有 check）。调用方和 UI 都要先判空，很容易在「失败任务没有检查」这条最常走的路径上崩。改为**永远数组**（`Array.isArray(payload.checks) ? payload.checks : []`），并把这条语义写进 DTO 注释——「没有 checks」是事实，不是缺失。
+2. 「一次 tick 只推进一个 job」是 driver 的设计（同一时刻只执行一件，避免两个 job 抢同一项目目录），但读代码时容易误以为它会跑队列。自检里用三次 tick 显式表达这一点，写进断言旁边的注释。
+
+验收：`tests/delivery-vertical.test.ts` 1 例（一条链路 10 步）；全量 112 文件 / 734 用例 PASS。
 

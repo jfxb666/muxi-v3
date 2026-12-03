@@ -51,7 +51,11 @@ export interface DeliveryDiagnostics {
     facts: unknown;
     lastStage: string | null;
   };
-  checks: unknown;
+  /**
+   * 失败任务常常**没有**检查：失败发生在端口执行阶段，那一刻还没有任何 check 产生。
+   * 因此这里给数组而不是 null——调用方可以直接遍历，不用先判空。
+   */
+  checks: unknown[];
   events: DeliveryDiagnosticsEvent[];
 }
 
@@ -150,7 +154,7 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
       facts: payload.facts ?? null,
       lastStage,
     },
-    checks: payload.checks ?? null,
+    checks: Array.isArray(payload.checks) ? payload.checks : [],
     events,
   };
 }
