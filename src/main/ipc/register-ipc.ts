@@ -20,6 +20,10 @@ import * as reportService from "../services/report-service";
 import * as approvalService from "../services/approval-service";
 import * as backupService from "../services/backup-service";
 import * as diagnosticsService from "../services/diagnostics-service";
+import * as environmentCheckService from "../services/environment-check-service";
+import * as portabilityService from "../services/portability-service";
+import * as planningQualityService from "../services/planning-quality-service";
+import * as storyReviewImpactService from "../services/story-review-impact-service";
 import * as scanService from "../services/scan-service";
 import * as exportService from "../services/export-service";
 import * as updateService from "../services/update-service";
@@ -30,10 +34,19 @@ import { replyToAgent, replyToPortfolioAgent } from "../ai/agent-service";
 import { describeChatProposal, describeProposalReply, type WorkflowPrecondition } from "../ai/chat-proposal";
 import * as workflowService from "../workflows/workflow-service";
 import { dispatchWorkflowRun } from "../workflows/executor-registry";
+import {
+  AUTO_DRIVER_LIMITS,
+  getAutoDriverStatus,
+  isAutoDriverTimerActive,
+  runAutoDriverRound,
+  saveAutoDriverConfig,
+} from "../workflows/auto-driver";
 import * as workflowMaintenance from "../workflows/maintenance";
 import { listWorkflowRenderJobs } from "../services/workflow-render-link";
 import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
 import * as agentRuntime from "../ai/agent-runtime";
+import * as agentActionJournal from "../ai/agent-action-journal";
+import { getAgentToolMetrics } from "../ai/agent-metrics";
 import * as developerAgent from "../ai/developer-agent";
 import * as agentConversationStore from "../ai/agent-conversation-store";
 import * as agentUsageStore from "../ai/agent-usage-store";
@@ -44,7 +57,7 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, renameProjectSchema, relinkProjectRootSchema, projectIdSchema, importAssetSchema,
+  createProjectSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema,
 } from "../../shared/schemas/ipc";
@@ -130,6 +143,20 @@ function registerIpcHandlersGuarded(): void {
     try {
       const input = validate(relinkProjectRootSchema, raw);
       return ok(projectService.relinkProjectRoot(input.projectId, input.rootPath));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:projects:planRelocation", (_event, raw: unknown) => {
+    try {
+      const input = validate(planRelocationSchema, raw);
+      return ok(portabilityService.planProjectRelocation(input.projectId, input.rootPath));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:projects:applyRelocation", (_event, raw: unknown) => {
+    try {
+      const input = validate(applyRelocationSchema, raw);
+      return ok(portabilityService.applyProjectRelocation(input.projectId, input.plan as portabilityService.RelocationPlan));
     } catch (err) { return fail(err); }
   });
 
@@ -337,6 +364,10 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:system:health", async () => {
     try { return ok(await diagnosticsService.getSystemHealth()); } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:system:environmentCheck", async () => {
+    try { return ok(await environmentCheckService.getEnvironmentCheck()); } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:system:closeDb", () => {
@@ -821,6 +852,42 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
+  // 写入台账与撤销：只对 Agent 真实写入过本机数据的任务开放，且撤销需要显式确认。
+  ipcMain.handle("muxi:agentAction:list", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        limit: z.number().int().min(1).max(50).optional(),
+      }), raw);
+      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
+      return ok(agentActionJournal.listAgentActions(input.projectId, input.limit ?? 10));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentAction:planUndo", (_event, raw: unknown) => {
+    try {
+      const { actionId } = validate(z.object({ actionId: z.string().uuid() }), raw);
+      return ok(agentActionJournal.planAgentUndo(actionId));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentAction:applyUndo", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        actionId: z.string().uuid(),
+        confirm: z.literal(agentActionJournal.UNDO_CONFIRMATION_TEXT),
+      }), raw);
+      return ok(agentActionJournal.applyAgentUndo(input.actionId, input.confirm));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:agentMetrics:summary", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({ days: z.number().int().min(1).max(365).optional() }), raw);
+      return ok(getAgentToolMetrics(input.days ?? 30));
+    } catch (err) { return fail(err); }
+  });
+
   ipcMain.handle("muxi:workflows:create", (_event, raw: unknown) => {
     try {
       const input = validate(z.object({ projectId: z.string().uuid(), workflowId: z.literal("short-drama.batch-edit") }), raw);
@@ -861,6 +928,30 @@ function registerIpcHandlersGuarded(): void {
       if (run.projectId !== input.projectId) throw new Error("工作流不属于当前项目");
       return ok(await dispatchWorkflowRun({ runId: input.runId, approvedStageId: input.approvedStageId }));
     } catch (err) { return fail(err); }
+  });
+
+  // P3 自动调度：默认关闭。status 只读；update 是唯一的开关入口；
+  // runOnce 供"立即推进一轮"，不受开关限制但同样不跨审批门禁、不重试失败阶段。
+  ipcMain.handle("muxi:workflowAuto:status", () => {
+    try { return ok(getAutoDriverStatus()); } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflowAuto:update", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        enabled: z.boolean().optional(),
+        intervalMs: z.number().int().min(AUTO_DRIVER_LIMITS.minIntervalMs).max(AUTO_DRIVER_LIMITS.maxIntervalMs).optional(),
+        maxRunsPerRound: z.number().int().min(1).max(AUTO_DRIVER_LIMITS.maxRunsPerRound).optional(),
+        maxStagesPerRun: z.number().int().min(1).max(AUTO_DRIVER_LIMITS.maxStagesPerRun).optional(),
+        failureCooldownMs: z.number().int().min(0).max(AUTO_DRIVER_LIMITS.maxFailureCooldownMs).optional(),
+      }), raw);
+      const config = saveAutoDriverConfig(input);
+      return ok({ config, timerActive: isAutoDriverTimerActive() });
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:workflowAuto:runOnce", async () => {
+    try { return ok(await runAutoDriverRound({ force: true })); } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:workflows:events", (_event, raw: unknown) => {
@@ -1040,6 +1131,17 @@ function registerIpcHandlersGuarded(): void {
       }), raw);
       if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
       return ok(storyKnowledgeService.updateStoryReviewStatus(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:storyKnowledge:reviewImpact", (_event, raw: unknown) => {
+    try {
+      const input = validate(z.object({
+        projectId: z.string().uuid(),
+        itemType: z.enum(["entity", "relation", "event", "event_link", "thread", "candidate_link"]),
+        itemId: z.string().uuid(),
+      }), raw);
+      return ok(storyReviewImpactService.describeReviewImpact(input.projectId, input.itemType, input.itemId));
     } catch (err) { return fail(err); }
   });
 
@@ -1466,6 +1568,15 @@ function registerIpcHandlersGuarded(): void {
         overwrite: z.boolean().optional(),
       }), raw);
       return ok(await exportService.exportRender(input));
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("muxi:quality:baseline", (_event, raw: unknown) => {
+    try {
+      const input = validate(batchIdSchema, raw);
+      const report = planningQualityService.buildBatchQualityReport(input.batchId);
+      // 保留原有的 baseline 顶层字段（variantCount/metrics/averages），另加门槛与策划快照。
+      return ok({ ...report.baseline, threshold: report.threshold, gate: report.gate, stored: report.stored });
     } catch (err) { return fail(err); }
   });
 

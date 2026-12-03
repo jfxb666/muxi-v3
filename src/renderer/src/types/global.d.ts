@@ -10,6 +10,8 @@ declare global {
         get: (input: { projectId: string }) => Promise<unknown>;
         rename: (input: { projectId: string; newName: string }) => Promise<unknown>;
         relinkRoot: (input: { projectId: string; rootPath: string }) => Promise<unknown>;
+        planRelocation: (input: { projectId: string; rootPath: string }) => Promise<unknown>;
+        applyRelocation: (input: { projectId: string; plan: unknown; confirmation: "确认迁移素材路径" }) => Promise<unknown>;
         delete: (input: { projectId: string }) => Promise<unknown>;
         createSample: () => Promise<unknown>;
       };
@@ -51,6 +53,7 @@ declare global {
         toolPaths: () => Promise<unknown>;
         asrStatus: () => Promise<unknown>;
         health: () => Promise<unknown>;
+        environmentCheck: () => Promise<unknown>;
       };
       providers: {
         list: () => Promise<unknown>;
@@ -95,6 +98,14 @@ declare global {
       agentUsage: {
         summary: (input: { days?: number }) => Promise<unknown>;
       };
+      agentActions: {
+        list: (input: { projectId: string; limit?: number }) => Promise<unknown>;
+        planUndo: (input: { actionId: string }) => Promise<unknown>;
+        applyUndo: (input: { actionId: string; confirm: string }) => Promise<unknown>;
+      };
+      agentMetrics: {
+        summary: (input: { days?: number }) => Promise<unknown>;
+      };
       agentConversation: {
         get: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => Promise<unknown>;
         clear: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => Promise<unknown>;
@@ -124,6 +135,17 @@ declare global {
         artifactGcRun: (input: { confirm: true; token: string }) => Promise<unknown>;
         stageRenderJobs: (input: { projectId: string; runId: string; stageId?: string }) => Promise<unknown>;
       };
+      workflowAuto: {
+        status: () => Promise<unknown>;
+        update: (input: {
+          enabled?: boolean;
+          intervalMs?: number;
+          maxRunsPerRound?: number;
+          maxStagesPerRun?: number;
+          failureCooldownMs?: number;
+        }) => Promise<unknown>;
+        runOnce: () => Promise<unknown>;
+      };
       candidates: {
         list: (input: { projectId: string }) => Promise<unknown>;
         review: (input: { candidateId: string; decision: string; reviewerNote?: string }) => Promise<unknown>;
@@ -141,6 +163,7 @@ declare global {
       storyKnowledge: {
         list: (input: { projectId: string }) => Promise<unknown>;
         review: (input: { projectId: string; itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link"; itemId: string; reviewStatus: "needs_review" | "human_confirmed" | "rejected" }) => Promise<unknown>;
+        reviewImpact: (input: { projectId: string; itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link"; itemId: string }) => Promise<unknown>;
         createEntity: (input: { projectId: string; entityType: "person" | "place" | "organization" | "object" | "unknown"; name: string; canonicalName?: string; aliases?: string[]; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
         createEvent: (input: { projectId: string; sourceAssetId: string; episodeOrder: number; sourceStartMs: number; sourceEndMs: number; eventOrder: number; eventType?: string; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; participantIds?: Array<{ entityId: string; role?: string }>; evidenceIds?: string[] }) => Promise<unknown>;
         createRelation: (input: { projectId: string; subjectEntityId: string; objectEntityId: string; relationType: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => Promise<unknown>;
@@ -189,6 +212,9 @@ declare global {
         candidates: (input: { projectId: string }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
         export: (input: { renderJobId: string; targetDir: string; fileName: string; overwrite?: boolean }) => Promise<unknown>;
+      };
+      quality: {
+        baseline: (input: { batchId: string }) => Promise<unknown>;
       };
       reports: {
         batch: (input: { batchId: string }) => Promise<unknown>;

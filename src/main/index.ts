@@ -9,7 +9,7 @@ import { recoverInterruptedScans } from "./services/scan-service";
 import { recoverInterruptedAnalysisRuns } from "./ai/analysis-service";
 import { recoverInterruptedWorkflowRuns } from "./workflows/workflow-service";
 import { registerShortDramaWorkflowExecutors } from "./workflows/short-drama-batch/executors";
-import { dispatchWorkflowRun } from "./workflows/executor-registry";
+import { getAutoDriverConfig, startAutoDriver, stopAutoDriver } from "./workflows/auto-driver";
 import * as projectService from "./services/project-service";
 import { listWorkflowRuns } from "./workflows/workflow-service";
 import { cleanupWorkflowArtifactTemps } from "./workflows/artifact-store";
@@ -121,10 +121,18 @@ app.whenReady().then(async () => {
   const interruptedScans = recoverInterruptedScans();
   const interruptedAnalyses = recoverInterruptedAnalysisRuns();
   const interruptedWorkflows = recoverInterruptedWorkflowRuns();
-  for (const project of projectService.listProjects()) {
-    for (const run of listWorkflowRuns(project.id)) {
-      if (run.status === "queued" || run.status === "paused") void dispatchWorkflowRun({ runId: run.id }).catch(() => undefined);
+  // P3：自动调度默认关闭。关闭时不悄悄把队列跑起来——重启后工作流保持"暂停"，
+  // 由用户在工作流页点「继续调度」。开启后才在启动时补跑一轮，保证"重启能续跑"。
+  const autoDriverConfig = getAutoDriverConfig();
+  if (autoDriverConfig.enabled) {
+    startAutoDriver();
+    log.info(`自动调度已开启：每 ${Math.round(autoDriverConfig.intervalMs / 1000)} 秒一轮，每轮最多推进 ${autoDriverConfig.maxRunsPerRound} 个工作流`);
+  } else {
+    let pendingRuns = 0;
+    for (const project of projectService.listProjects()) {
+      pendingRuns += listWorkflowRuns(project.id).filter((run) => run.status === "queued" || run.status === "paused").length;
     }
+    if (pendingRuns > 0) log.info(`有 ${pendingRuns} 个未结束的工作流；自动调度未开启，保持暂停等待手动继续`);
   }
   const interruptedAgentRuns = recoverInterruptedAgentRuns();
   if (recovery.markedFailed > 0 || recovery.orphanPartials > 0 || recovery.preservedOutputs > 0) {
@@ -162,6 +170,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  stopAutoDriver();
   closeDatabase();
 });
 } else {

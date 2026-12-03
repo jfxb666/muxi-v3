@@ -43,6 +43,53 @@ export function describeChatProposal(action: AgentAction, precondition?: Workflo
   return proposal;
 }
 
+/** WP-15：给 Agent 工作台用的可解释计划，只读数据，不触发任何执行。 */
+export interface PlanStep {
+  stage: string;
+  action: ChatProposalKind | "inspect_project";
+  label: string;
+  needsApproval: boolean;
+}
+
+export interface AgentPlan {
+  goal: string;
+  factsRead: string[];
+  steps: PlanStep[];
+  risks: string[];
+  approvalRequired: boolean;
+}
+
+/**
+ * 把一条聊天提案展开成"读了什么 → 做什么 → 哪一步要批准"的可解释计划。
+ * 只输出数据；实际执行仍必须由操作者点确认按钮触发。
+ */
+export function describeAgentPlan(action: AgentAction, precondition?: WorkflowPrecondition): AgentPlan | null {
+  const proposal = describeChatProposal(action, precondition);
+  if (!proposal) return null;
+
+  const factsRead = ["project.stats", "assets.episode_order", "tasks.active"];
+  const steps: PlanStep[] = [
+    { stage: "inspect", action: "inspect_project", label: "读取项目统计与活动任务（只读）", needsApproval: false },
+    { stage: "execute", action: proposal.kind, label: proposal.label, needsApproval: true },
+  ];
+  const risks: string[] = [];
+  if (proposal.kind === "short_drama_batch_edit") {
+    risks.push("会创建新的工作流与成片方案，旧方案不会被覆盖");
+    if (!precondition?.rightsConfirmed) risks.push("素材授权未确认");
+  }
+  if (proposal.kind === "prepare_local_evidence") {
+    risks.push("本地转写依赖 Whisper 资源，未就绪时会跳过");
+  }
+
+  return {
+    goal: proposal.label,
+    factsRead,
+    steps,
+    risks,
+    approvalRequired: steps.some((step) => step.needsApproval) && !proposal.blockedReason,
+  };
+}
+
 export function describeProposalReply(proposal: ChatProposal): string {
   return proposal.blockedReason
     ? `这件事现在还不能执行：${proposal.blockedReason}`

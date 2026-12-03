@@ -209,3 +209,75 @@ describe("story-aware batch planner", () => {
     expect(count.count).toBe(0);
   });
 });
+
+/** 两条剧情线：conflict 结尾在 10.0s、suspense 结尾在 9.8s，用来看"质量"能否压过"时长更居中"。 */
+function seedQualityStoryLinks() {
+  db.prepare("INSERT INTO story_events (id, project_id, source_asset_id, episode_order, source_start_ms, source_end_ms, event_order, title, review_status) VALUES ('e1', 'p1', 'a1', 1, 0, 10000, 1, '侯府开场', 'human_confirmed')").run();
+  const threads = [
+    ["t-conflict", "conflict", "信任危机"],
+    ["t-suspense", "suspense", "身世悬念"],
+  ] as const;
+  threads.forEach(([id, type, title]) => {
+    db.prepare("INSERT INTO story_threads (id, project_id, thread_type, title, review_status) VALUES (?, 'p1', ?, ?, 'human_confirmed')").run(id, type, title);
+    db.prepare("INSERT INTO story_thread_events (thread_id, event_id, order_index, event_role) VALUES (?, 'e1', 0, 'develops')").run(id);
+  });
+  const candidates = [
+    // h1→x1 正好 9.5s（离目标时长中点 0ms），但结尾不留悬念。
+    ["h1", 500, 4000, "x1", 9000, 10000, "t-conflict"],
+    // h2→xs 只有 9.1s（离中点 400ms），但结尾落在悬念剧情线上。
+    ["h2", 900, 3000, "xs", 9800, 10000, "t-suspense"],
+  ] as const;
+  for (const [hook, hookStart, hookEnd, ending, endingStart, endingEnd, threadId] of candidates) {
+    db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason, evidence_status, review_status) VALUES (?, 'a1', 'p1', ?, ?, ?, 'verified', 'approved')").run(hook, hookStart, hookEnd, "hook");
+    db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason, evidence_status, review_status) VALUES (?, 'a1', 'p1', ?, ?, ?, 'verified', 'approved')").run(ending, endingStart, endingEnd, "ending");
+    for (const [candidateId, role] of [[hook, "hook"], [ending, "ending"]] as const) {
+      db.prepare("INSERT INTO candidate_story_links (id, project_id, candidate_id, event_id, thread_id, link_role, confidence, review_status) VALUES (?, 'p1', ?, 'e1', ?, ?, 'high', 'human_confirmed')")
+        .run(`l-${candidateId}`, candidateId, threadId, role);
+    }
+  }
+}
+
+describe("SPEC-05 quality closed loop inside the planner", () => {
+  it("prefers a suspense ending even when it is farther from the target duration", () => {
+    seedQualityStoryLinks();
+    db.prepare("INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, dedupe_threshold, quality_threshold) VALUES ('bq', 'p1', '质量优先', 1, 1, 1, 9, 10, 0, 0.82, 'medium')").run();
+
+    const result = generateStoryBatchPlan("bq", {}, db);
+
+    expect(result.ok).toBe(true);
+    const variants = db.prepare("SELECT id, ending_candidate_id FROM variants WHERE batch_id = 'bq' ORDER BY rowid").all() as Array<{ id: string; ending_candidate_id: string | null }>;
+    expect(variants).toHaveLength(1);
+    // 单集方案在 variant_segments 里只有一段（按 hook 记），结尾身份落在 variants.ending_candidate_id。
+    expect(segmentsOf(variants[0].id)).toHaveLength(1);
+    expect(variants[0].ending_candidate_id).toBe("xs");
+    // 只有"结尾留悬念"能解释这个选择：另一组的时长偏差是 0ms，这一组是 400ms。
+    expect(result.quality?.threshold).toBe("medium");
+    expect(result.quality?.passed).toBe(true);
+    expect(result.quality?.averages.endingSuspense).toBe(1);
+  });
+
+  it("marks the batch below threshold and stores the snapshot when planned quality misses the bar", () => {
+    seedQualityStoryLinks();
+    db.prepare("INSERT INTO batches (id, project_id, name, target_count, min_count, max_count, duration_min_sec, duration_max_sec, duration_tolerance_sec, dedupe_threshold, quality_threshold) VALUES ('bq2', 'p1', '含旧方案', 1, 1, 1, 9, 10, 0, 0.82, 'medium')").run();
+    // 批次里已有一条开场无证据的旧方案：质量基线算的是整批，所以这一批不可能达标。
+    db.prepare("INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason, evidence_status, review_status) VALUES ('c-inferred', 'a1', 'p1', 0, 9500, '模型推断', 'inferred', 'approved')").run();
+    db.prepare("INSERT INTO variants (id, batch_id, strategy_type) VALUES ('v-inferred', 'bq2', 'story-aware')").run();
+    db.prepare("INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms) VALUES ('vs-inferred', 'v-inferred', 'c-inferred', 'a1', 0, 'hook', 0, 9500)").run();
+
+    const result = generateStoryBatchPlan("bq2", {}, db);
+
+    expect(result.ok).toBe(true);
+    expect(result.quality?.passed).toBe(false);
+    expect(result.quality?.failures.map((failure) => failure.metric)).toContain("hookEvidence");
+    expect(result.quality?.summary).toMatch(/质量门槛 medium 未达标/);
+    // 方案本身保留（方案不等于作废），但批次不能自称可渲染。
+    const batch = db.prepare("SELECT status, quality_report FROM batches WHERE id = 'bq2'").get() as { status: string; quality_report: string };
+    expect(batch.status).toBe("quality_below_threshold");
+    const report = JSON.parse(batch.quality_report) as { passed: boolean; threshold: string; averages: { hookEvidence: number } };
+    expect(report.passed).toBe(false);
+    expect(report.threshold).toBe("medium");
+    expect(report.averages.hookEvidence).toBe(0.5);
+    const created = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = 'bq2'").get() as { count: number };
+    expect(created.count).toBe(2);
+  });
+});

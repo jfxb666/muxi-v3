@@ -52,18 +52,28 @@ test.describe("packaged Windows build", () => {
   test("opens the independent Agent Workbench and its production/developer roles", async () => {
     const { page } = await launch();
     await page.getByRole("link", { name: "Agent 工作台" }).click();
-    await expect(page.getByRole("heading", { name: "MUXI 智能生产助手", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "生产助手", exact: true })).toBeVisible();
     await expect(page.getByText("跨项目剧情知识 · 本机检索")).toBeVisible();
-    // The badge counts the roles of the active tab (3 production / 3 developer), not all six at once.
-    await expect(page.getByText("0/3 已配置", { exact: true })).toBeVisible();
+    // 状态条统计当前 tab 的角色数（生产 3 / 开发 3），不是六类合计。
+    await expect(page.getByText("0/3 个角色")).toBeVisible();
 
     await page.getByRole("tab", { name: "开发工程师" }).click();
     await expect(page.getByRole("heading", { name: "开发工程师", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "本地开发工程师", exact: true })).toBeVisible();
-    await expect(page.getByText("0/3 已配置", { exact: true })).toBeVisible();
+    await expect(page.getByText("0/3 个角色")).toBeVisible();
 
     await page.getByRole("tab", { name: "生产助手" }).click();
-    await expect(page.getByRole("heading", { name: "MUXI 智能生产助手" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "生产助手", exact: true })).toBeVisible();
+  });
+
+  test("agent workbench exposes tool metrics in the detail drawer", async () => {
+    const { page } = await launch();
+    await page.getByRole("link", { name: "Agent 工作台" }).click();
+    await expect(page.getByRole("heading", { name: "生产助手", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "查看活动与用量" }).click();
+    await expect(page.getByRole("heading", { name: "工具调用指标 · 近 30 天" })).toBeVisible();
+    // 空库也必须给出可解释的空状态，而不是一直显示"正在读取"。
+    await expect(page.getByText("还没有工具调用记录", { exact: false })).toBeVisible();
   });
 
   test("trusts the packaged renderer and rejects foreign pages", async () => {

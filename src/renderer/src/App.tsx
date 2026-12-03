@@ -19,10 +19,13 @@ import { WorkflowPage } from "./pages/WorkflowPage";
 import { PackagingPage } from "./pages/PackagingPage";
 import { StoryReviewPage } from "./pages/StoryReviewPage";
 import { AgentWorkbenchPage } from "./pages/AgentWorkbenchPage";
+import { BootSplash } from "./components/BootSplash";
 
 export function App() {
   return (
-    <Routes>
+    <>
+      <BootSplash />
+      <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<HomePage />} />
         <Route path="/projects" element={<ProjectsPage />} />
@@ -47,6 +50,7 @@ export function App() {
 
         <Route path="*" element={<Navigate to="/projects" replace />} />
       </Route>
-    </Routes>
+      </Routes>
+    </>
   );
 }

@@ -6,6 +6,7 @@ import { ensureSceneEvidence } from "../services/evidence-service";
 import { ensureTranscriptEvidence } from "../services/transcription-service";
 import { getWhisperStatus } from "../media/whisper";
 import { getPersistedAgentRun, insertAgentRun, listPersistedAgentRuns, listAllPersistedAgentRuns, persistAgentRunEvent, pruneAgentRuns, setAgentRunScanId } from "./agent-run-store";
+import { getEvidenceWatermark, recordRunAction } from "./agent-action-journal";
 
 export type AgentRunTool = "scan_project" | "prepare_local_evidence";
 export type AgentRunStatus = "queued" | "running" | "completed" | "completed_with_errors" | "cancelled" | "failed";
@@ -34,6 +35,10 @@ interface ActiveRun extends AgentRunSnapshot {
   cancelRequested: boolean;
   scanId?: string;
   abortController: AbortController;
+  /** 本次任务真正开始执行的时刻，用于界定"这次新写入了什么"。 */
+  actionStartedAt: string;
+  /** 证据类任务开始前的 rowid 水位；撤销时只删除水位之后的行。 */
+  evidenceWatermark: number | null;
 }
 
 const runs = new Map<string, ActiveRun>();
@@ -52,7 +57,10 @@ function addEvent(run: ActiveRun, type: AgentRunEvent["type"], message: string, 
 }
 
 function snapshot(run: ActiveRun): AgentRunSnapshot {
-  const { cancelRequested: _cancelRequested, scanId: _scanId, abortController: _abortController, ...safe } = run;
+  const {
+    cancelRequested: _cancelRequested, scanId: _scanId, abortController: _abortController,
+    actionStartedAt: _actionStartedAt, evidenceWatermark: _evidenceWatermark, ...safe
+  } = run;
   return { ...safe, events: [...safe.events] };
 }
 
@@ -104,6 +112,8 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
     events: [],
     cancelRequested: false,
     abortController: new AbortController(),
+    actionStartedAt: new Date().toISOString(),
+    evidenceWatermark: null,
   };
   runs.set(run.id, run);
   insertAgentRun(run);
@@ -115,6 +125,20 @@ export function startAgentRun(input: { projectId: string; tool: AgentRunTool; ap
       run.error = error instanceof Error ? error.message.slice(0, 500) : "Agent 任务执行失败";
       addEvent(run, "error", run.error);
     }).finally(() => {
+      // 记账必须在任务结束后做：只有真正写入过本机数据，才留下可撤销的台账。
+      try {
+        recordRunAction({
+          projectId: run.projectId,
+          runId: run.id,
+          tool: run.tool,
+          startedAt: run.actionStartedAt,
+          scanId: run.scanId ?? null,
+          evidenceWatermark: run.evidenceWatermark,
+          result: run.result,
+        });
+      } catch {
+        /* 台账写入失败不改变任务结论 */
+      }
       if (["completed", "completed_with_errors", "cancelled", "failed"].includes(run.status)) runs.delete(run.id);
     });
   });
@@ -145,7 +169,13 @@ async function executeRun(run: ActiveRun): Promise<void> {
     return;
   }
   run.status = "running";
+  run.actionStartedAt = new Date().toISOString();
   addEvent(run, "info", "Agent 开始执行任务", 1);
+
+  if (run.tool === "prepare_local_evidence") {
+    // 先记录水位，之后所有新增证据行都可以精确对应到这次任务。
+    run.evidenceWatermark = getEvidenceWatermark(run.projectId);
+  }
 
   if (run.tool === "scan_project") {
     addEvent(run, "progress", "正在启动项目增量扫描", 5);

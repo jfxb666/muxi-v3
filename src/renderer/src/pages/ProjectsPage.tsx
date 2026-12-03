@@ -99,6 +99,7 @@ export function ProjectsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
+  const [environmentItems, setEnvironmentItems] = useState<Array<{ id: string; label: string; level: "required" | "optional"; available: boolean; detail: string | null; guidance: string | null }> | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [creatingSample, setCreatingSample] = useState(false);
   const [relinkingId, setRelinkingId] = useState<string | null>(null);
@@ -156,10 +157,17 @@ export function ProjectsPage() {
 
   const loadHealth = useCallback(async () => {
     setCheckingHealth(true);
-    const result = (await window.muxi.system.health()) as IpcResult;
+    const [healthResult, environmentResult] = await Promise.all([
+      window.muxi.system.health() as Promise<IpcResult>,
+      window.muxi.system.environmentCheck() as Promise<IpcResult>,
+    ]);
     setCheckingHealth(false);
-    if (result.ok) setHealth(result.data as SystemHealth);
-    else setError(result.error || "系统检查失败");
+    if (healthResult.ok) setHealth(healthResult.data as SystemHealth);
+    else setError(healthResult.error || "系统检查失败");
+    if (environmentResult.ok) {
+      const report = environmentResult.data as { items?: Array<{ id: string; label: string; level: "required" | "optional"; available: boolean; detail: string | null; guidance: string | null }> };
+      setEnvironmentItems(report.items ?? []);
+    }
   }, []);
 
   useEffect(() => {
@@ -219,8 +227,22 @@ export function ProjectsPage() {
     if (created?.id) navigate(`/project/${created.id}/assets`);
   };
 
+  interface RelocationPreview {
+    projectId: string;
+    projectName: string;
+    newRoot: string;
+    plan: unknown;
+    relocatable: number;
+    outsideRoot: number;
+  }
+
   // B-05：删除项目改为共享 ConfirmDialog 确认（原 window.confirm）。取消无副作用。
-  const [confirm, setConfirm] = useState<{ kind: "delete-project"; id: string; name: string } | null>(null);
+  // WP-08：重定位素材路径同样走应用内确认，不用 window.confirm。
+  const [confirm, setConfirm] = useState<
+    | { kind: "delete-project"; id: string; name: string }
+    | { kind: "relocate-assets"; preview: RelocationPreview }
+    | null
+  >(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const requestDeleteProject = (projectId: string, projectName: string) => {
@@ -247,6 +269,30 @@ export function ProjectsPage() {
 
   const handleDelete = (projectId: string, projectName: string) => {
     requestDeleteProject(projectId, projectName);
+  };
+
+  const confirmRelocateAssets = async () => {
+    if (!confirm || confirm.kind !== "relocate-assets" || confirmBusy) return;
+    const { preview } = confirm;
+    setConfirmBusy(true);
+    const result = (await window.muxi.projects.applyRelocation({
+      projectId: preview.projectId,
+      plan: preview.plan,
+      confirmation: "确认迁移素材路径",
+    })) as IpcResult;
+    setConfirmBusy(false);
+    setConfirm(null);
+    if (!result.ok) {
+      setError(result.error || "迁移素材路径失败");
+      return;
+    }
+    const outcome = result.data as { updated?: number; missingAfterMove?: number; skippedConflicts?: number };
+    setNotice(
+      `已迁移 ${outcome.updated ?? 0} 条素材路径；` +
+      `${outcome.missingAfterMove ? `${outcome.missingAfterMove} 条在新目录中未找到文件，已标记为缺失。` : ""}` +
+      `${outcome.skippedConflicts ? `${outcome.skippedConflicts} 条因目标重复被跳过。` : ""}`
+    );
+    void load();
   };
 
   const openRename = (project: Project) => {
@@ -349,7 +395,34 @@ export function ProjectsPage() {
       : status === "empty"
         ? "目录为空"
         : "目录状态已刷新";
-    setNotice(`「${project.name}」工作目录已更新为 ${selectedRoot}（${statusText}）。原有素材记录已保留，请重新扫描核对文件。`);
+    setNotice(`「${project.name}」工作目录已更新为 ${selectedRoot}（${statusText}）。原有素材记录已保留。`);
+
+    // WP-08：换机/移动目录后，素材仍指向旧绝对路径。预览迁移并让用户显式确认，
+    // 避免静默改写历史路径（那会破坏可追溯性）。
+    const previewResult = (await window.muxi.projects.planRelocation({
+      projectId: project.id,
+      rootPath: selectedRoot,
+    })) as IpcResult;
+    if (previewResult.ok) {
+      const plan = previewResult.data as {
+        entries: Array<{ status: "relocatable" | "outside_root" | "no_relative_path" }>;
+      };
+      const relocatable = plan.entries.filter((entry) => entry.status === "relocatable").length;
+      if (relocatable > 0) {
+        setConfirm({
+          kind: "relocate-assets",
+          preview: {
+            projectId: project.id,
+            projectName: project.name,
+            newRoot: selectedRoot,
+            plan: previewResult.data,
+            relocatable,
+            outsideRoot: plan.entries.filter((entry) => entry.status === "outside_root").length,
+          },
+        });
+        setConfirmBusy(false);
+      }
+    }
     void load();
   };
 
@@ -531,6 +604,7 @@ export function ProjectsPage() {
         <div className="mb-4">
           <OnboardingWizard
             health={health}
+            environmentItems={environmentItems}
             checkingHealth={checkingHealth}
             toolsReady={toolsReady}
             creatingSample={creatingSample}
@@ -897,6 +971,28 @@ export function ProjectsPage() {
             </div>
           </div>
         </Dialog>
+      )}
+      {confirm?.kind === "relocate-assets" && (
+        <ConfirmDialog
+          open
+          onCancel={closeConfirm}
+          onConfirm={() => void confirmRelocateAssets()}
+          busy={confirmBusy}
+          title="迁移素材路径"
+          tone="primary"
+          confirmLabel="确认迁移素材路径"
+          busyLabel="迁移中…"
+          description={(
+            <>
+              检测到「{confirm.preview.projectName}」有 <b>{confirm.preview.relocatable}</b> 条素材位于原工作目录内，
+              可映射到新目录 <code>{confirm.preview.newRoot}</code>。
+              {confirm.preview.outsideRoot > 0 && <>另有 {confirm.preview.outsideRoot} 条素材位于原目录之外，将保持原路径不变。</>}
+              <br /><br />
+              迁移会更新素材引用路径；在新目录中不存在的文件会被如实标记为缺失，不会伪造可用状态。
+              目录外的素材与历史记录不会被删除。取消则保留原路径。
+            </>
+          )}
+        />
       )}
       {confirm?.kind === "delete-project" && (
         <ConfirmDialog

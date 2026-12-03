@@ -911,6 +911,79 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_variant_segments_variant ON variant_segments(variant_id);
     `,
   },
+  {
+    version: 27,
+    name: "agent-tool-metrics-and-action-journal",
+    sql: `
+      -- 指标埋点：记录生产 Agent 每次只读工具调用的结果与耗时，
+      -- 便于回答"这个智能体到底有没有在干活"。只存哈希后的上下文，不存项目路径。
+      CREATE TABLE IF NOT EXISTS agent_tool_metrics (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('production_project', 'production_portfolio', 'developer')),
+        context_hash TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'rejected', 'error')),
+        error_code TEXT,
+        duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+        round INTEGER NOT NULL DEFAULT 0 CHECK (round >= 0),
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_tool_metrics_tool ON agent_tool_metrics(tool, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_agent_tool_metrics_created ON agent_tool_metrics(created_at DESC);
+
+      -- 写入台账：每次由 Agent 真实写入本机数据的任务记一条，撤销时以此为准。
+      -- summary 保存可核对的计数与写入水位，audit 保存撤销规则所需的定位信息。
+      CREATE TABLE IF NOT EXISTS agent_action_journal (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL,
+        tool TEXT NOT NULL CHECK (tool IN ('scan_project', 'prepare_local_evidence')),
+        status TEXT NOT NULL CHECK (status IN ('applied', 'undone')),
+        summary_json TEXT NOT NULL DEFAULT '{}',
+        audit_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        undone_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_action_journal_project
+        ON agent_action_journal(project_id, created_at DESC);
+    `,
+  },
+  {
+    version: 28,
+    name: "batch-quality-report",
+    sql: `
+      -- SPEC-05 质量闭环：策划落地时把当次的基线快照与门槛判定一起写进批次，
+      -- 之后素材/剧情线改动也不会改写"当时到底过没过"这条历史结论。
+      ALTER TABLE batches ADD COLUMN quality_report TEXT NOT NULL DEFAULT '{}';
+
+      -- 单集方案（首尾落在同一集）在 variant_segments 里只有一段、按 hook 记一条，
+      -- 结尾候选的身份因此丢失：endingSuspense 恒为 0、结尾复用上限也数不到它。
+      -- 连续校验又不允许把同一集拆成两段，所以结尾身份只能单独记一列。
+      ALTER TABLE variants ADD COLUMN ending_candidate_id TEXT REFERENCES candidates(id) ON DELETE SET NULL;
+
+      -- 回填多段方案（末段 role='ending'）的结尾身份；单段方案无从推断，留空由读取方回退到末段候选。
+      UPDATE variants SET ending_candidate_id = (
+        SELECT vs.candidate_id FROM variant_segments vs
+         WHERE vs.variant_id = variants.id AND vs.candidate_id IS NOT NULL
+         ORDER BY vs.order_index DESC LIMIT 1
+      )
+      WHERE (SELECT COUNT(*) FROM variant_segments vs WHERE vs.variant_id = variants.id) > 1;
+    `,
+  },
+  {
+    version: 29,
+    name: "app-settings",
+    sql: `
+      -- 应用级键值配置（非项目级）。目前只有两处使用：自动调度开关、引导进度。
+      -- 单独建表而不是加布尔列，是因为后续每加一个开关都要改表结构；
+      -- 键名在写入方集中定义（settings-service 的 SETTING_KEYS），不做任意键开放。
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

@@ -9,8 +9,18 @@ interface SystemHealth {
   whisper: { available: boolean; version: string | null };
 }
 
+export interface EnvironmentItem {
+  id: string;
+  label: string;
+  level: "required" | "optional";
+  available: boolean;
+  detail: string | null;
+  guidance: string | null;
+}
+
 export interface OnboardingWizardProps {
   health: SystemHealth | null;
+  environmentItems: EnvironmentItem[] | null;
   checkingHealth: boolean;
   toolsReady: boolean;
   creatingSample: boolean;
@@ -58,7 +68,8 @@ function ToolRow({ label, tool, checking, required }: { label: string; tool: { a
 }
 
 export function OnboardingWizard(props: OnboardingWizardProps) {
-  const { health, checkingHealth, toolsReady, creatingSample, onRecheck, onOpenSettings, onFinish } = props;
+  const { health, environmentItems, checkingHealth, toolsReady, creatingSample, onRecheck, onOpenSettings, onFinish } = props;
+  const jianyingItem = environmentItems?.find((item) => item.id === "jianying") ?? null;
   const [step, setStep] = useState(readInitialStep);
 
   const goTo = (next: number) => {
@@ -107,6 +118,17 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               <ToolRow label="FFmpeg" tool={health?.ffmpeg ?? { available: false, version: null }} checking={checkingHealth} required />
               <ToolRow label="FFprobe" tool={health?.ffprobe ?? { available: false, version: null }} checking={checkingHealth} required />
               <ToolRow label="本地 ASR（Whisper）" tool={health?.whisper ?? { available: false, version: null }} checking={checkingHealth} />
+              <div className="flex items-center justify-between px-3 py-2 rounded" style={{ background: "var(--color-surface-raised)" }}>
+                <span className="text-sm flex items-center gap-2">
+                  {jianyingItem?.available ? <CheckCircle2 size={15} style={{ color: "var(--color-mint)" }} /> : <XCircle size={15} style={{ color: "var(--color-warning)" }} />}
+                  剪映草稿库
+                  <span className="text-[10px] px-1.5 py-0.5 rounded flex-shrink-0"
+                    style={{ color: "var(--color-text-dim)", border: "1px solid var(--color-border)" }}>交付时需要</span>
+                </span>
+                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                  {checkingHealth ? "检测中…" : jianyingItem?.available ? (jianyingItem.detail || "可用") : "未检测到"}
+                </span>
+              </div>
             </div>
             {health && !health.whisper.available && !checkingHealth && (
               <div className="px-3 py-2 rounded text-xs" style={{ background: "var(--color-surface-raised)", color: "var(--color-text-muted)" }}>
@@ -117,6 +139,11 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               <div className="px-3 py-2 rounded text-xs" style={{ background: "var(--color-warning)", color: "#2a1b05" }}>
                 未检测到可用的媒体工具。请安装 FFmpeg 并确保 ffmpeg / ffprobe 在 PATH 中，或设置
                 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 后重启应用。
+              </div>
+            )}
+            {jianyingItem && !jianyingItem.available && !checkingHealth && jianyingItem.guidance && (
+              <div className="px-3 py-2 rounded text-xs" style={{ background: "var(--color-surface-raised)", color: "var(--color-text-muted)" }}>
+                {jianyingItem.guidance}
               </div>
             )}
             <div className="flex flex-wrap gap-2">
@@ -148,6 +175,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                 素材默认只记录引用路径，不复制原始文件；源文件移动或删除后会显示“文件缺失”。</li>
               <li className="flex items-start gap-2"><ShieldCheck size={15} className="mt-0.5" style={{ color: "var(--color-mint)" }} />
                 备份与恢复在设置页操作，目录留空时使用应用数据目录下的默认备份位置。</li>
+              <li className="flex items-start gap-2"><FolderOpen size={15} className="mt-0.5" style={{ color: "var(--color-primary)" }} />
+                换机或移动素材目录后，到「项目总览 → 更新工作目录」；MUXI 会先预览哪些素材能按相对路径迁移，你确认后才改写路径。</li>
             </ul>
             <div className="flex flex-wrap gap-2">
               <Button icon={ChevronLeft} onClick={() => goTo(1)}>上一步</Button>

@@ -20,6 +20,8 @@ const api = {
     get: (input: { projectId: string }) => invoke("muxi:projects:get", input),
     rename: (input: { projectId: string; newName: string }) => invoke("muxi:projects:rename", input),
     relinkRoot: (input: { projectId: string; rootPath: string }) => invoke("muxi:projects:relinkRoot", input),
+    planRelocation: (input: { projectId: string; rootPath: string }) => invoke("muxi:projects:planRelocation", input),
+    applyRelocation: (input: { projectId: string; plan: unknown; confirmation: "确认迁移素材路径" }) => invoke("muxi:projects:applyRelocation", input),
     delete: (input: { projectId: string }) => invoke("muxi:projects:delete", input),
     createSample: () => invoke("muxi:projects:createSample"),
   },
@@ -62,6 +64,7 @@ const api = {
     toolPaths: () => invoke("muxi:system:toolPaths"),
     asrStatus: () => invoke("muxi:system:asrStatus"),
     health: () => invoke("muxi:system:health"),
+    environmentCheck: () => invoke("muxi:system:environmentCheck"),
   },
   providers: {
     list: () => invoke("muxi:providers:list"),
@@ -89,6 +92,14 @@ const api = {
   },
   agentUsage: {
     summary: (input: { days?: number }) => invoke("muxi:agentUsage:summary", input),
+  },
+  agentActions: {
+    list: (input: { projectId: string; limit?: number }) => invoke("muxi:agentAction:list", input),
+    planUndo: (input: { actionId: string }) => invoke("muxi:agentAction:planUndo", input),
+    applyUndo: (input: { actionId: string; confirm: string }) => invoke("muxi:agentAction:applyUndo", input),
+  },
+  agentMetrics: {
+    summary: (input: { days?: number }) => invoke("muxi:agentMetrics:summary", input),
   },
   agentConversation: {
     get: (input: { scope: "production_portfolio" | "production_project" | "developer"; projectId?: string }) => invoke("muxi:agentConversation:get", input),
@@ -136,6 +147,17 @@ const api = {
     artifactGcPreview: () => invoke("muxi:workflows:artifactGcPreview"),
     artifactGcRun: (input: { confirm: true; token: string }) => invoke("muxi:workflows:artifactGcRun", input),
   },
+  workflowAuto: {
+    status: () => invoke("muxi:workflowAuto:status"),
+    update: (input: {
+      enabled?: boolean;
+      intervalMs?: number;
+      maxRunsPerRound?: number;
+      maxStagesPerRun?: number;
+      failureCooldownMs?: number;
+    }) => invoke("muxi:workflowAuto:update", input),
+    runOnce: () => invoke("muxi:workflowAuto:runOnce"),
+  },
   candidates: {
     list: (input: { projectId: string }) => invoke("muxi:candidates:list", input),
     review: (input: { candidateId: string; decision: string; reviewerNote?: string }) => invoke("muxi:candidates:review", input),
@@ -153,6 +175,7 @@ const api = {
   storyKnowledge: {
     list: (input: { projectId: string }) => invoke("muxi:storyKnowledge:list", input),
     review: (input: { projectId: string; itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link"; itemId: string; reviewStatus: "needs_review" | "human_confirmed" | "rejected" }) => invoke("muxi:storyKnowledge:review", input),
+    reviewImpact: (input: { projectId: string; itemType: "entity" | "relation" | "event" | "event_link" | "thread" | "candidate_link"; itemId: string }) => invoke("muxi:storyKnowledge:reviewImpact", input),
     createEntity: (input: { projectId: string; entityType: "person" | "place" | "organization" | "object" | "unknown"; name: string; canonicalName?: string; aliases?: string[]; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => invoke("muxi:storyKnowledge:createEntity", input),
     createEvent: (input: { projectId: string; sourceAssetId: string; episodeOrder: number; sourceStartMs: number; sourceEndMs: number; eventOrder: number; eventType?: string; title: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; participantIds?: Array<{ entityId: string; role?: string }>; evidenceIds?: string[] }) => invoke("muxi:storyKnowledge:createEvent", input),
     createRelation: (input: { projectId: string; subjectEntityId: string; objectEntityId: string; relationType: string; description?: string; confidence?: "low" | "medium" | "high"; reviewStatus?: "inferred" | "needs_review" | "human_confirmed" | "rejected"; evidenceIds?: string[] }) => invoke("muxi:storyKnowledge:createRelation", input),
@@ -202,6 +225,9 @@ const api = {
     list: (input: { projectId: string }) => invoke("muxi:exports:list", input),
     export: (input: { renderJobId: string; targetDir: string; fileName: string; overwrite?: boolean }) =>
       invoke("muxi:exports:export", input),
+  },
+  quality: {
+    baseline: (input: { batchId: string }) => invoke("muxi:quality:baseline", input),
   },
   reports: {
     batch: (input: { batchId: string }) => invoke("muxi:reports:batch", input),

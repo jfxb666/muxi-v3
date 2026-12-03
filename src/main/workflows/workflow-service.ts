@@ -8,6 +8,11 @@ type RunRow = { id:string; project_id:string; workflow_id:string; workflow_versi
 type StageRow = { id:string; stage_id:string; title:string; status:WorkflowStageStatus; stage_order:number; definition_json:string; attempt:number; started_at:string|null; finished_at:string|null; error:string|null; validation_json:string|null };
 type ArtifactRow = { id:string; stage_id:string; artifact_key:string; uri:string; media_type:string; sha256:string|null; source_fingerprint:string|null; stage_config_hash:string|null; producer_version:string|null; size_bytes:number|null; metadata_json:string };
 const TERMINAL: WorkflowRunStatus[] = ["completed","completed_with_errors","failed","cancelled"];
+/**
+ * "等待人工批准"这条文案同时承担状态语义：dispatcher 与自动调度驱动器都靠它区分
+ * "卡在审批"和"卡在失败/依赖"。集中成一个常量，避免改文案时两处判断悄悄失配。
+ */
+export const STAGE_APPROVAL_REQUIRED_MESSAGE = "该阶段需要用户明确批准后才能执行";
 const json = <T>(value:string|null, fallback:T):T => { try { return value ? JSON.parse(value) as T : fallback; } catch { return fallback; } };
 
 function appendEvent(runId:string, type:string, stageId:string|null, message:string, payload:unknown = {}):void {
@@ -15,6 +20,11 @@ function appendEvent(runId:string, type:string, stageId:string|null, message:str
  const row=db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM workflow_events WHERE run_id=?").get(runId) as {n:number};
  db.prepare("INSERT INTO workflow_events (id,run_id,sequence,event_type,stage_id,message,payload_json) VALUES (?,?,?,?,?,?,?)")
   .run(randomUUID(),runId,row.n+1,type,stageId,message.slice(0,1000),JSON.stringify(payload));
+}
+
+/** 供 dispatcher / 自动调度驱动器记录审计事件；事件按 run 内序号追加。 */
+export function appendWorkflowEvent(runId:string,type:string,stageId:string|null,message:string,payload:unknown={}):void {
+ appendEvent(runId,type,stageId,message,payload);
 }
 function toStage(row:StageRow, artifacts:ArtifactRow[]):WorkflowStageSnapshot {
  return { id:row.stage_id,title:row.title,dependsOn:json<WorkflowStageDefinition>(row.definition_json,{} as WorkflowStageDefinition).dependsOn??[],status:row.status,attempt:row.attempt,startedAt:row.started_at,finishedAt:row.finished_at,error:row.error,
@@ -83,7 +93,7 @@ export function claimNextWorkflowStage(input:{runId:string;approved?:boolean;exp
   const done=new Set(rows.filter(s=>s.status==="completed"||s.status==="skipped").map(s=>s.stage_id));
   const row=rows.find(s=>{
    if(input.expectedStageId && s.stage_id!==input.expectedStageId)return false;
-   const eligible=s.status==="pending"||s.status==="ready"||(s.status==="blocked"&&input.approved===true&&s.error==="该阶段需要用户明确批准后才能执行");
+   const eligible=s.status==="pending"||s.status==="ready"||(s.status==="blocked"&&input.approved===true&&s.error===STAGE_APPROVAL_REQUIRED_MESSAGE);
    if(!eligible)return false;
    const stage=definition.stages.find(item=>item.id===s.stage_id);
    return !!stage && stage.dependsOn.every(dep=>done.has(dep));
@@ -98,7 +108,7 @@ export function claimNextWorkflowStage(input:{runId:string;approved?:boolean;exp
    return {claimed:null,blocked:message};
   }
   if((stage.risk!=="read_only"||stage.requiresApproval)&&input.approved!==true){
-   db.prepare("UPDATE workflow_stages SET status='blocked',error=? WHERE run_id=? AND stage_id=? AND status IN ('pending','ready')").run("该阶段需要用户明确批准后才能执行",input.runId,row.stage_id);
+   db.prepare("UPDATE workflow_stages SET status='blocked',error=? WHERE run_id=? AND stage_id=? AND status IN ('pending','ready')").run(STAGE_APPROVAL_REQUIRED_MESSAGE,input.runId,row.stage_id);
    db.prepare("UPDATE workflow_runs SET status='paused',updated_at=? WHERE id=?").run(new Date().toISOString(),input.runId);
    appendEvent(input.runId,"stage.blocked",row.stage_id,"高风险阶段等待用户批准",{risk:stage.risk,permission:stage.permission});
    return {claimed:null,blocked:"该阶段需要用户明确批准后才能执行"};
@@ -192,6 +202,25 @@ export function recoverInterruptedWorkflowRuns():number {
   if(recovered)count++;
  }
  return count;
+}
+/**
+ * 主动把工作流置为暂停。用于"单次推进达到阶段预算"：dispatch 循环被打断后
+ * 不能把 run 留在 running（那会让它既不算在执行、也不会被下一轮选中）。
+ */
+export function pauseWorkflowRun(input:{runId:string;reason:string}):WorkflowRunSnapshot {
+ const db=getDatabase();
+ return inImmediateTransaction(db,()=>{
+  const run=db.prepare("SELECT status FROM workflow_runs WHERE id=?").get(input.runId) as {status:WorkflowRunStatus}|undefined;
+  if(!run)throw new Error("工作流不存在");
+  if(TERMINAL.includes(run.status))return getWorkflowRun(input.runId)!;
+  if(run.status==="running"){
+   db.prepare("UPDATE workflow_runs SET status='paused',current_stage_id=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),input.runId);
+   appendEvent(input.runId,"run.paused",null,input.reason.slice(0,1000),{});
+  }
+  const result=getWorkflowRun(input.runId);
+  if(!result)throw new Error("工作流不存在");
+  return result;
+ });
 }
 export function pauseWorkflowAwaitingDependencies(runId:string):WorkflowRunSnapshot {
  const db=getDatabase();

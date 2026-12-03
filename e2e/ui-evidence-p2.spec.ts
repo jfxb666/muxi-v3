@@ -89,7 +89,8 @@ test("batch creation exposes configurable hook/ending reuse limits", async () =>
 
 test("agent workbench reports the configured-role count from the role list", async () => {
   await goto("#/agent");
-  await expect(page.getByText("0/3 已配置")).toBeVisible();
+  // 角色计数移到模型状态条，文案随之调整；仍只统计当前 tab 的 3 个角色。
+  await expect(page.getByText("0/3 个角色")).toBeVisible();
   await expect(page.getByText("0/6")).toHaveCount(0);
   await shot("02-agent-workbench-role-count-after.png");
 });

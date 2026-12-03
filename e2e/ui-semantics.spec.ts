@@ -183,7 +183,8 @@ test("light-theme notice banners preserve readable text contrast", async () => {
     ipcMain.removeHandler("muxi:scan:start");
     ipcMain.handle("muxi:scan:start", () => ({ ok: false, error: "UI 语义验收错误" }));
   });
-  await page.getByRole("button", { name: "扫描项目目录", exact: true }).click();
+  // 素材页在页头和空状态各有一个「扫描项目目录」入口，两个都合法；这里点页头那个。
+  await page.getByRole("button", { name: "扫描项目目录", exact: true }).first().click();
   const errorBanner = page.getByRole("alert").filter({ hasText: ERROR_TEXT });
   await expect(errorBanner).toBeVisible();
   await expectReadableContrast(errorBanner, "light error banner");

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, CheckCircle2, Code2, Clapperboard, RefreshCw, Save, Sparkles } from "lucide-react";
+import { Bot, CheckCircle2, Code2, Clapperboard, FolderOpen, Layers, PanelRight, Plus, RefreshCw, Save, Sparkles, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PageHeader, useConfirmRequest } from "../components/ui";
+import { AgentStarterGuide } from "../components/AgentStarterGuide";
+import { buildStarterGuideSteps, STARTER_QUESTIONS } from "../lib/agent-starter-guide";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 type Provider = { id: string; display_name: string; enabled: number; hasKey: boolean; default_model: string };
@@ -22,6 +24,22 @@ type AgentUsageSummary = {
   estimatedCostUsd: number | null; unpricedCalls: number;
   byRole: Array<{ scope: ConversationScope; role: string; providerId: string; model: string; calls: number; promptTokens: number; completionTokens: number; estimatedCostUsd: number | null; unpricedCalls: number }>;
 };
+type AgentAction = {
+  id: string; projectId: string; runId: string; tool: "scan_project" | "prepare_local_evidence";
+  status: "applied" | "undone"; title: string; detail: string; summary: Record<string, number>;
+  createdAt: string; undoneAt: string | null;
+};
+type AgentUndoPlan = {
+  actionId: string; undoable: boolean; blockers: string[];
+  counts: { assets: number; evidence: number };
+  skipped: { assets: number; evidence: number };
+  note: string;
+};
+type AgentUndoResult = { actionId: string; deletedAssets: number; deletedEvidence: number; skippedAssets: number; skippedEvidence: number };
+type AgentToolMetrics = {
+  days: number; calls: number; okCalls: number; rejectedCalls: number; errorCalls: number; avgDurationMs: number;
+  byTool: Array<{ tool: string; calls: number; okCalls: number; rejectedCalls: number; errorCalls: number; avgDurationMs: number; lastUsedAt: string }>;
+};
 type DeveloperWorkspace = { path: string | null; configured: boolean; pendingPatchCount: number; files?: string[] };
 type DeveloperPatch = { id: string; createdAt: string; files: Array<{ path: string; reason: string; content: string; previousContent: string | null }> };
 type DeveloperCheck = { command: "typecheck" | "test" | "build"; ok: boolean; cancelled: boolean; exitCode: number | null; stdout: string; stderr: string; durationMs: number };
@@ -38,6 +56,8 @@ const DEVELOPMENT: RoleMeta[] = [
   { key: "agent_developer_code", label: "代码模型", description: "代码生成、修改建议与审查" },
   { key: "agent_developer_fast", label: "快速模型", description: "快速检索、摘要与简单检查" },
 ];
+/** 上手引导收起后不再出现。只是 UI 偏好，换一台电脑重新看一遍反而是对的。 */
+const STARTER_GUIDE_DISMISS_KEY = "muxi.agent.starterGuide.dismissed";
 
 export function AgentWorkbenchPage() {
   const { confirm, dialog } = useConfirmRequest();
@@ -59,6 +79,9 @@ export function AgentWorkbenchPage() {
   const [activeWorkflowRunId, setActiveWorkflowRunId] = useState<string | null>(null);
   const [agentActivity, setAgentActivity] = useState<AgentActivity[]>([]);
   const [agentUsage, setAgentUsage] = useState<AgentUsageSummary | null>(null);
+  const [agentActions, setAgentActions] = useState<AgentAction[]>([]);
+  const [toolMetrics, setToolMetrics] = useState<AgentToolMetrics | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
   const [knowledgeQuery, setKnowledgeQuery] = useState("");
   const [knowledgeHits, setKnowledgeHits] = useState<PortfolioKnowledgeHit[]>([]);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
@@ -71,9 +94,21 @@ export function AgentWorkbenchPage() {
   const [developerCheck, setDeveloperCheck] = useState<DeveloperCheck | null>(null);
   const [developerCheckRunning, setDeveloperCheckRunning] = useState(false);
   const [developerAudit, setDeveloperAudit] = useState<DeveloperAudit[]>([]);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [guideDismissed, setGuideDismissed] = useState(() => {
+    try { return window.localStorage.getItem(STARTER_GUIDE_DISMISS_KEY) === "1"; } catch { return false; }
+  });
   const sendSequence = useRef(0);
   const roles = mode === "production" ? PRODUCTION : DEVELOPMENT;
   const configuredCount = useMemo(() => roles.filter((role) => { const binding = bindings[role.key]; const provider = providers.find((item) => item.id === binding?.providerId); return !!binding?.model && provider?.enabled === 1 && provider.hasKey; }).length, [roles, bindings, providers]);
+  const latestAppliedAction = useMemo(() => agentActions.find((item) => item.status === "applied") ?? null, [agentActions]);
+  // 三步引导的勾选完全由真实状态推导：选了具体项目、真的发过消息、回复里真的出现数字。
+  // 不存进度，所以刷新页面不会出现"明明没做过却打了勾"。
+  const guideSteps = useMemo(
+    () => buildStarterGuideSteps({ chatLines, selectedProjectId }),
+    [chatLines, selectedProjectId]
+  );
+  const guideIndex = guideSteps.findIndex((step) => !step.done);
 
   async function load() {
     setLoading(true);
@@ -110,7 +145,10 @@ export function AgentWorkbenchPage() {
     }
   }
 
-  useEffect(() => { void load(); void refreshAgentUsage(); }, []);
+  useEffect(() => { void load(); void refreshAgentUsage(); void refreshToolMetrics(); }, []);
+
+  // 切换项目时读取该项目最近的写入台账，用于展示"撤销这次写入"。
+  useEffect(() => { if (mode === "production") void refreshAgentActions(selectedProjectId); }, [mode, selectedProjectId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -170,6 +208,62 @@ export function AgentWorkbenchPage() {
   async function refreshAgentActivity() {
     const result = await window.muxi.agentActivity.list({ limit: 60 }) as Result<AgentActivity[]>;
     if (result.ok) setAgentActivity(result.data);
+  }
+
+  async function refreshAgentActions(projectId = selectedProjectId) {
+    if (!projectId || projectId === "__all__") { setAgentActions([]); return; }
+    const result = await window.muxi.agentActions.list({ projectId, limit: 5 }) as Result<AgentAction[]>;
+    if (result.ok) setAgentActions(result.data);
+  }
+
+  async function refreshToolMetrics() {
+    const result = await window.muxi.agentMetrics.summary({ days: 30 }) as Result<AgentToolMetrics>;
+    if (result.ok) setToolMetrics(result.data);
+  }
+
+  /**
+   * 撤销 Agent 的一次真实写入：先做只读影响预览，再要求用户确认。
+   * 预览判断不可撤销时只提示原因，不弹确认框。
+   */
+  async function undoAgentAction(action: AgentAction) {
+    if (undoBusy) return;
+    setUndoBusy(true);
+    setNotice("");
+    try {
+      const planResult = await window.muxi.agentActions.planUndo({ actionId: action.id }) as Result<AgentUndoPlan>;
+      if (!planResult.ok) throw new Error(planResult.error);
+      const plan = planResult.data;
+      if (!plan.undoable) {
+        setNotice(plan.blockers.join("；"));
+        return;
+      }
+      const skipped = plan.skipped.assets + plan.skipped.evidence;
+      confirm({
+        title: "撤销这次本机写入",
+        description: [
+          `${action.title}。将删除 ${plan.counts.assets} 个素材记录、${plan.counts.evidence} 条证据记录。`,
+          skipped > 0 ? `另有 ${skipped} 条已被后续步骤引用，会跳过不删。` : "",
+          plan.note,
+          "撤销后无法恢复。",
+        ].filter(Boolean).join(" "),
+        confirmLabel: "确认撤销",
+        tone: "danger",
+        run: async () => {
+          const result = await window.muxi.agentActions.applyUndo({
+            actionId: action.id,
+            confirm: "确认撤销本次写入",
+          }) as Result<AgentUndoResult>;
+          if (!result.ok) { setNotice(result.error); return; }
+          setNotice(`已撤销：删除 ${result.data.deletedAssets} 个素材记录、${result.data.deletedEvidence} 条证据记录。`);
+          await refreshAgentActions(action.projectId);
+          void refreshAgentActivity();
+        },
+      });
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "撤销失败");
+    } finally {
+      setUndoBusy(false);
+    }
   }
 
   async function refreshDeveloperWorkspace() {
@@ -320,7 +414,14 @@ export function AgentWorkbenchPage() {
     let cancelled = false;
     const timer = window.setInterval(async () => {
       const result = await window.muxi.ai.getRun({ runId: activeRun.id }) as Result<AgentRun>;
-      if (!cancelled && result.ok) setActiveRun(result.data);
+      if (!cancelled && result.ok) {
+        setActiveRun(result.data);
+        // 任务结束后刷新台账：只有真的写过本机数据，才会出现可撤销记录。
+        // 台账在主进程任务收尾时写入，稍等一拍再读，避免读到尚未落库的空结果。
+        if (!["queued", "running"].includes(result.data.status)) {
+          window.setTimeout(() => { void refreshAgentActions(); }, 400);
+        }
+      }
     }, 1200);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [mode, activeRun?.id, activeRun?.status]);
@@ -438,28 +539,88 @@ export function AgentWorkbenchPage() {
   }
 
   return (
-    <div className="mui-page">
-      <PageHeader icon={Bot} title="Agent 工作台" subtitle="独立于项目的智能体入口。生产与开发角色使用独立模型绑定和权限边界。" />
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-5">
-        <section className="space-y-4 min-w-0">
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Agent 角色">
-            <button type="button" role="tab" aria-selected={mode === "production"} onClick={() => setMode("production")} className={`mui-btn ${mode === "production" ? "mui-btn-primary" : "mui-btn"}`}>
-              <Clapperboard size={16} /> 生产助手
-            </button>
-            <button type="button" role="tab" aria-selected={mode === "development"} onClick={() => setMode("development")} className={`mui-btn ${mode === "development" ? "mui-btn-primary" : "mui-btn"}`}>
-              <Code2 size={16} /> 开发工程师
+    <div className="mui-page mui-agent-workbench">
+      <PageHeader
+        icon={Bot}
+        eyebrow="Agent 工作台"
+        title={mode === "production" ? "生产助手" : "开发工程师"}
+        subtitle={mode === "production"
+          ? "用自然语言描述目标，小幕读取本机真实状态后给你下一步建议；涉及写入的操作都要你确认。"
+          : "在指定工作区里理解代码、生成待审查补丁，用固定命令做类型检查、测试和构建。"}
+        actions={(
+          <div className="mui-agent-head-actions">
+            <div className="mui-agent-mode" role="tablist" aria-label="Agent 角色">
+              <button type="button" role="tab" aria-selected={mode === "production"} onClick={() => setMode("production")} className={`mui-agent-mode__btn ${mode === "production" ? "is-active" : ""}`}>
+                <Clapperboard size={15} /> 生产助手
+              </button>
+              <button type="button" role="tab" aria-selected={mode === "development"} onClick={() => setMode("development")} className={`mui-agent-mode__btn ${mode === "development" ? "is-active" : ""}`}>
+                <Code2 size={15} /> 开发工程师
+              </button>
+            </div>
+            <button type="button" className="mui-agent-detail-btn" aria-label="查看活动与用量" title="活动与用量" onClick={() => setDetailOpen(true)}>
+              <PanelRight size={16} />
             </button>
           </div>
-
-          <div className="mui-card p-5 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold flex items-center gap-2">{mode === "production" ? <Clapperboard size={19} /> : <Code2 size={19} />}{mode === "production" ? "MUXI 智能生产助手" : "开发工程师"}</h2>
-                <p className="text-sm mt-1" style={{ color: "var(--color-text-dim)" }}>{mode === "production" ? "负责项目理解、素材分析、剧情策划和生产工作流调度。" : "独立配置代码任务模型。可读取已选工作区源码、生成待审查补丁，并通过固定验证命令执行类型检查、单元测试和构建。"}</p>
-              </div>
-              <div className="flex flex-col items-end gap-2"><span className="text-xs rounded-full px-2 py-1" style={{ background: "var(--glass-bg-soft)", color: "var(--color-text-dim)" }}>{configuredCount}/{roles.length} 已配置</span><Link className="text-xs underline" to="/settings">管理 Provider 与 API Key</Link></div>
+        )}
+      />
+      <div className={`mui-agent-shell ${mode === "development" ? "is-solo" : ""}`}>
+        {mode === "production" && (
+          <aside className="mui-agent-rail" aria-label="会话范围">
+            <button
+              type="button"
+              className="mui-agent-new"
+              onClick={() => { setChatLines([]); setProposal(null); setActiveRun(null); setActiveWorkflowRunId(null); void clearCurrentConversation(); }}
+              disabled={chatBusy}
+            >
+              <Plus size={15} /> 新建对话
+            </button>
+            <div className="mui-agent-rail__label">会话范围</div>
+            <div className="mui-agent-rail__list">
+              <button
+                type="button"
+                className={`mui-agent-rail__item ${selectedProjectId === "__all__" ? "is-active" : ""}`}
+                onClick={() => { setSelectedProjectId("__all__"); setChatLines([]); setActiveRun(null); setActiveWorkflowRunId(null); setProposal(null); }}
+              >
+                <Layers size={14} /><span>跨项目统筹</span>
+              </button>
+              {projects.map((project) => (
+                <button
+                  key={project.id}
+                  type="button"
+                  className={`mui-agent-rail__item ${selectedProjectId === project.id ? "is-active" : ""}`}
+                  onClick={() => { setSelectedProjectId(project.id); setChatLines([]); setActiveRun(null); setActiveWorkflowRunId(null); setProposal(null); }}
+                >
+                  <FolderOpen size={14} /><span>{project.name}</span>
+                </button>
+              ))}
+              {projects.length === 0 && <p className="mui-agent-rail__empty">还没有项目</p>}
             </div>
-            {loading ? <div className="py-8 text-sm" style={{ color: "var(--color-text-dim)" }}>正在读取模型配置…</div> : roles.map((role) => {
+            <button type="button" className="mui-agent-rail__foot" onClick={() => setDetailOpen(true)}>
+              <span className={`mui-agent-dot ${configuredCount === roles.length ? "is-ready" : ""}`} aria-hidden="true" />
+              <span>角色 {configuredCount}/{roles.length}</span>
+              <span className="mui-agent-rail__foot-link">配置</span>
+            </button>
+          </aside>
+        )}
+        <main className="mui-agent-stage">
+          <div className="mui-agent-modelbar">
+            <span className={`mui-agent-dot ${configuredCount === roles.length ? "is-ready" : ""}`} aria-hidden="true" />
+            <span className="mui-agent-modelbar__text">
+              {configuredCount === roles.length
+                ? `模型已就绪 · ${configuredCount}/${roles.length} 个角色`
+                : `模型未就绪 · ${configuredCount}/${roles.length} 个角色`}
+            </span>
+            <Link className="mui-agent-modelbar__link" to="/settings">管理 Provider 与 API Key</Link>
+          </div>
+
+          <details className="mui-agent-config">
+            <summary>
+              <span>模型绑定</span>
+              <span className="mui-agent-config__hint">{roles.map((role) => role.label).join(" · ")}</span>
+              <span className="mui-agent-config__chevron" aria-hidden="true">›</span>
+            </summary>
+            <div className="mui-agent-config__body">
+            {loading ? <div className="py-6 text-sm" style={{ color: "var(--color-text-muted)" }}>正在读取模型配置…</div> : roles.map((role) => {
               const binding = bindings[role.key] || { providerId: "", model: "" };
               const availableModels = models[binding.providerId] || [];
               return <div key={role.key} className="rounded-xl p-4 space-y-3" style={{ border: "1px solid var(--color-border)" }}>
@@ -487,24 +648,33 @@ export function AgentWorkbenchPage() {
               </div>;
             })}
             {!loading && providers.length === 0 && <div className="rounded-lg p-4 text-sm" style={{ background: "var(--glass-bg-soft)" }}>尚未配置模型服务商。请先到<Link className="underline mx-1" to="/settings">设置 → AI 服务商</Link>添加 Provider 并保存 API Key。</div>}
-            {notice && <div role="status" className="text-sm rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>{notice}</div>}
-          </div>
-
-          {mode === "production" ? <div className="mui-card p-5 space-y-3">
-            <h3 className="font-semibold flex items-center gap-2"><Sparkles size={17} />生产助手</h3>
-            <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>支持跨项目汇总规划与单项目任务执行。跨项目会话会将最近更新的最多 50 个项目名称和汇总统计发送到当前绑定的模型，不发送本地路径或原视频；素材内容分析仍须在 AI 识别页预览并授权。启动生产操作前必须切换到具体项目。</p>
-            <label className="block text-sm space-y-1">目标项目
-              <select className="mui-input w-full" value={selectedProjectId} onChange={(event) => { setSelectedProjectId(event.target.value); setChatLines([]); setActiveRun(null); setActiveWorkflowRunId(null); setProposal(null); }}>
-                <option value="__all__">跨项目统筹（最近 50 个项目）</option>
-                {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-              </select>
-            </label>
-            <div className="flex justify-end"><button type="button" className="text-xs underline" onClick={() => void clearCurrentConversation()} disabled={chatBusy}>清空本机对话</button></div>
-            <div className="space-y-2 max-h-72 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
-              {chatLines.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>可以询问项目进度，或明确要求扫描素材、准备本地证据。涉及云端分析的请求仍需在 AI 识别页面预览并授权。</p> : chatLines.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[90%] rounded-lg px-3 py-2 text-sm text-left" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
             </div>
-            {selectedProjectId === "__all__" && <div className="rounded-lg p-3 space-y-2" style={{ background: "var(--glass-bg-soft)" }}>
-              <div className="font-medium text-sm">跨项目剧情知识 · 本机检索</div>
+          </details>
+
+          {notice && <div role="status" className="mui-agent-notice">{notice}</div>}
+
+          {mode === "production" ? <div className="mui-agent-chat">
+            <div className="mui-agent-thread" role="log" aria-live="polite" aria-label="对话记录">
+              {chatLines.length === 0 ? (
+                <div className="mui-agent-empty">
+                  <div className="mui-agent-empty__icon"><Sparkles size={20} /></div>
+                  <p className="mui-agent-empty__title">今天想做什么？</p>
+                  <p className="mui-agent-empty__hint">左侧选择会话范围：跨项目统筹只做只读规划，选具体项目才能执行生产操作。涉及写入或云端的动作都会先让你确认。</p>
+                  <div className="mui-agent-suggest">
+                    {["这个项目现在卡在哪一步？", "有哪些候选还没审核？", "帮我规划三条连续成片"].map((hint) => (
+                      <button key={hint} type="button" className="mui-agent-suggest__chip" onClick={() => setChatInput(hint)}>{hint}</button>
+                    ))}
+                  </div>
+                </div>
+              ) : chatLines.map((line, index) => (
+                <div key={index} className={`mui-agent-msg ${line.role === "user" ? "is-user" : "is-agent"}`}>
+                  <span className="mui-agent-msg__bubble">{line.content}</span>
+                </div>
+              ))}
+            </div>
+            {selectedProjectId === "__all__" && <details className="mui-agent-knowledge">
+              <summary className="mui-agent-knowledge__summary">跨项目剧情知识 · 本机检索</summary>
+              <div className="mui-agent-knowledge__body space-y-2">
               <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>仅检索各项目中已由人工确认的人物、关系、事件和剧情线；查询在本机 SQLite 执行，不调用模型、不上传剧情内容。</p>
               <div className="flex gap-2">
                 <input className="mui-input min-w-0 flex-1" value={knowledgeQuery} onChange={(event) => setKnowledgeQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void searchPortfolioKnowledge(); }} placeholder="搜索人物、关系、剧情事件…" />
@@ -523,11 +693,38 @@ export function AgentWorkbenchPage() {
                   }}>加入聊天草稿</button>
                 </div>)}
               </div> : <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>输入关键词后搜索。只会返回人工确认的剧情知识，不会把模型推断内容当成事实。</p>}
-            </div>}
-            <textarea className="mui-input w-full min-h-24" value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="告诉生产助手你要完成什么…" disabled={!selectedProjectId || chatBusy} />
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>{selectedProjectId === "__all__" ? "跨项目只读上下文 · 对话以普通文本保存在本机 SQLite（不加密） · 不执行写入操作" : "单项目上下文 · 对话以普通文本保存在本机 SQLite（不加密） · 操作受主进程授权约束"}</span>
-              <button type="button" className="mui-btn mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送任务"}</button>
+              </div>
+            </details>}
+            {!guideDismissed && <AgentStarterGuide
+              steps={guideSteps}
+              currentIndex={guideIndex < 0 ? guideSteps.length - 1 : guideIndex}
+              suggestions={STARTER_QUESTIONS}
+              onSuggestion={(text) => setChatInput(text)}
+              onDismiss={() => {
+                setGuideDismissed(true);
+                try { window.localStorage.setItem(STARTER_GUIDE_DISMISS_KEY, "1"); } catch { /* 存不了偏好不影响使用 */ }
+              }}
+              footer={projects.length === 0 ? <Link className="text-xs underline" to="/projects">还没有项目，先创建或导入一个</Link> : undefined}
+            />}
+            <div className="mui-agent-compose">
+              <textarea
+                className="mui-input mui-agent-compose__input"
+                value={chatInput}
+                onChange={(event) => setChatInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void sendProductionMessage();
+                  }
+                }}
+                placeholder="告诉生产助手你要完成什么…（Enter 发送，Shift+Enter 换行）"
+                disabled={!selectedProjectId || chatBusy}
+                rows={3}
+              />
+              <div className="mui-agent-compose__bar">
+                <span className="mui-agent-compose__hint">{selectedProjectId === "__all__" ? "跨项目只读上下文 · 不执行写入" : "单项目上下文 · 操作受主进程授权约束"}</span>
+                <button type="button" className="mui-btn mui-btn-primary" disabled={!selectedProjectId || !chatInput.trim() || chatBusy} onClick={() => void sendProductionMessage()}>{chatBusy ? "处理中…" : "发送"}</button>
+              </div>
             </div>
             {proposal && <div className="rounded-lg p-3 space-y-2" style={{ border: "1px solid var(--color-warning, var(--color-border))" }}>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -543,6 +740,14 @@ export function AgentWorkbenchPage() {
               <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--color-border)" }}><div className="h-full" style={{ width: activeRun.progress + "%", background: "var(--color-mint)" }} /></div>
               <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>{activeRun.currentStep}</p>
               {activeRun.error && <p className="text-sm text-red-400">{activeRun.error}</p>}
+            </div>}
+            {selectedProjectId !== "__all__" && latestAppliedAction && <div className="rounded-lg p-3 space-y-1" style={{ border: "1px solid var(--color-border)" }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-sm">最近一次本机写入 · {latestAppliedAction.title}</strong>
+                <button type="button" className="mui-btn" disabled={undoBusy} onClick={() => void undoAgentAction(latestAppliedAction)}>{undoBusy ? "处理中…" : "撤销这次写入"}</button>
+              </div>
+              <p className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>{latestAppliedAction.detail} · {new Date(latestAppliedAction.createdAt).toLocaleString()}</p>
+              <p className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>撤销前会先做只读影响预览；被后续步骤引用的数据不会被删除。</p>
             </div>}
             {projects.length === 0 && <Link className="underline text-sm" to="/projects">创建或导入项目</Link>}
           </div> : <div className="mui-card p-5 space-y-4">
@@ -595,9 +800,17 @@ export function AgentWorkbenchPage() {
               </div>
             </> : <div className="rounded-lg p-5 text-sm" style={{ background: "var(--glass-bg-soft)" }}>先选择你要交给 Agent 操作的本地代码文件夹。工作区路径保存在本机；切换工作区会清除尚未应用的待审查补丁。</div>}
           </div>}
-        </section>
-
-        <aside className="space-y-4">
+        </main>
+      </div>
+      {detailOpen && (
+        <>
+          <div className="mui-agent-detail-mask" onClick={() => setDetailOpen(false)} />
+          <aside className="mui-agent-detail" aria-label="活动与用量">
+            <div className="mui-agent-detail__head">
+              <strong>活动与用量</strong>
+              <button type="button" className="mui-icon-btn" onClick={() => setDetailOpen(false)} aria-label="关闭详情"><X size={16} /></button>
+            </div>
+            <div className="mui-agent-detail__body">
           <div className="mui-card p-4 space-y-3">
             <div className="flex justify-between items-center gap-2"><h3 className="font-semibold">统一 Agent 活动历史</h3><button type="button" className="text-xs underline" onClick={() => void refreshAgentActivity()}>刷新</button></div>
             {agentActivity.length === 0 ? <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>尚无生产任务、工作流或开发操作记录</p> : agentActivity.slice(0, 18).map((item) => <div key={item.type + item.id} className="py-2 space-y-1" style={{ borderBottom: "1px solid var(--color-border)" }}>
@@ -630,12 +843,32 @@ export function AgentWorkbenchPage() {
               <p className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>费用按 Provider 中填写的每百万 Token 单价估算，不等同于服务商账单；未返回用量的模型调用不会被推算。</p>
             </> : <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>正在读取用量统计…</p>}
           </div>
+          <div className="mui-card p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">工具调用指标 · 近 30 天</h3><button type="button" className="text-xs underline" onClick={() => void refreshToolMetrics()}>刷新</button></div>
+            {toolMetrics ? <>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <div><div className="text-xs" style={{ color: "var(--color-text-dim)" }}>工具调用</div><strong>{toolMetrics.calls.toLocaleString()}</strong></div>
+                <div><div className="text-xs" style={{ color: "var(--color-text-dim)" }}>平均耗时</div><strong>{toolMetrics.avgDurationMs} ms</strong></div>
+                <div><div className="text-xs" style={{ color: "var(--color-text-dim)" }}>成功</div><strong>{toolMetrics.okCalls.toLocaleString()}</strong></div>
+                <div><div className="text-xs" style={{ color: "var(--color-text-dim)" }}>被拦截 / 失败</div><strong>{toolMetrics.rejectedCalls.toLocaleString()} / {toolMetrics.errorCalls.toLocaleString()}</strong></div>
+              </div>
+              {toolMetrics.byTool.length === 0
+                ? <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>还没有工具调用记录。问一句"这个项目卡在哪一步"就会触发只读查询。</p>
+                : toolMetrics.byTool.slice(0, 6).map((item) => <div key={item.tool} className="flex justify-between gap-2 text-xs" style={{ borderTop: "1px solid var(--color-border)", paddingTop: 6 }}>
+                  <span className="min-w-0"><strong>{item.tool}</strong><span className="block truncate" style={{ color: "var(--color-text-dim)" }}>{item.calls} 次 · 平均 {item.avgDurationMs} ms</span></span>
+                  <span className="shrink-0">{item.errorCalls + item.rejectedCalls > 0 ? `异常 ${item.errorCalls + item.rejectedCalls}` : "全部成功"}</span>
+                </div>)}
+              <p className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>只统计主进程实际执行的只读工具，不包含模型调用本身；参数被白名单拦下的请求也会记一笔。</p>
+            </> : <p className="text-xs" style={{ color: "var(--color-text-dim)" }}>正在读取工具指标…</p>}
+          </div>
           <div className="mui-card p-4 space-y-2">
             <h3 className="font-semibold">权限隔离原则</h3>
             <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>生产角色只开放 MUXI 生产业务工具；开发角色只能访问用户明确选择的本地工作区，补丁需人工审查后应用，验证命令单独点击启动并可取消。验证脚本仍以当前系统账户权限运行，执行前必须审查 package.json；当前不是操作系统级沙箱。两类角色不会因为共享 Provider 而共享工具权限。</p>
           </div>
-        </aside>
-      </div>
+            </div>
+          </aside>
+        </>
+      )}
       {dialog}
     </div>
   );

@@ -95,6 +95,9 @@ function writeSegments(variantId: string, segments: PlanSegmentInput[]): void {
       ?? (segment.candidateId ? (resolveAsset.get(segment.candidateId) as { asset_id: string } | undefined)?.asset_id ?? null : null);
     insert.run(randomUUID(), variantId, segment.candidateId, assetId, index, segment.role || "body", segment.startMs, segment.endMs);
   });
+  // 手工改过方案后，结尾身份要跟着新的末段走，否则质量指标会继续读上一个方案的结尾。
+  db.prepare("UPDATE variants SET ending_candidate_id = ? WHERE id = ?")
+    .run(segments[segments.length - 1]?.candidateId ?? null, variantId);
 }
 
 function snapshotVersion(variantId: string, segments: PlanSegmentInput[], label: string): PlanVersionRow {

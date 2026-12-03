@@ -48,6 +48,20 @@ interface SimilarityPair {
   aId: string; bId: string; score: number; reasons: string[];
 }
 
+interface QualityReport {
+  variantCount: number;
+  averages: { hookEvidence: number; endingSuspense: number; maxSimilarity: number; densityPerMinute: number };
+  threshold: string;
+  gate: {
+    threshold: string;
+    passed: boolean;
+    failures: Array<{ metric: string; message: string; actual: number; required: number }>;
+    skipped: Array<{ metric: string; reason: string }>;
+  };
+  /** 策划落地时的快照；空对象表示这一批还没跑过带门槛的策划。 */
+  stored: { passed?: boolean; threshold?: string; generatedAt?: string; nextStep?: string | null };
+}
+
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
 
 function formatUsd(value: number | null, decimals = 4): string {
@@ -71,6 +85,54 @@ function budgetColor(status?: BudgetStatus): string {
   return "var(--color-text-muted)";
 }
 
+function percent(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
+/**
+ * 质量卡片：把"这批方案到底好不好"摊开成四个可核对数字 + 门槛结论。
+ * 明确区分"现在重算"与"策划当时"——素材变了以后两者会不一致，界面必须说出来。
+ */
+function QualityCard({ batchId, report }: { batchId: string; report: QualityReport }) {
+  const { gate, averages, stored } = report;
+  const passed = gate.passed;
+  const color = passed ? "var(--color-mint)" : "var(--color-error)";
+  const changedSincePlan = typeof stored.passed === "boolean" && stored.passed !== passed;
+  return (
+    <div className="mb-2 px-3 py-2 rounded text-[11px]"
+      data-testid={`batch-quality-${batchId}`}
+      style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span style={{ color: "var(--color-text-muted)" }}>质量门槛</span>
+        <span className="font-medium">{gate.threshold}</span>
+        <span className="px-1.5 py-0.5 rounded text-[10px]"
+          data-testid={`batch-quality-badge-${batchId}`}
+          style={{ color, border: `1px solid ${color}` }}>
+          {report.variantCount === 0 ? "暂无可评估方案" : passed ? "已达标" : "未达标"}
+        </span>
+        <span style={{ color: "var(--color-text-muted)" }}>
+          开场证据 {percent(averages.hookEvidence)} · 悬念结尾 {percent(averages.endingSuspense)} · 同批相似度 {averages.maxSimilarity.toFixed(2)} · 密度 {averages.densityPerMinute.toFixed(1)}/分
+        </span>
+      </div>
+      {gate.failures.map((failure) => (
+        <div key={failure.metric} className="mt-1 flex items-start gap-1" style={{ color: "var(--color-error)" }}>
+          <AlertTriangle size={11} className="mt-0.5 flex-shrink-0" />
+          <span>{failure.message}</span>
+        </div>
+      ))}
+      {gate.skipped.map((item) => (
+        <div key={item.metric} className="mt-1" style={{ color: "var(--color-text-dim)" }}>未评估：{item.reason}</div>
+      ))}
+      {stored.nextStep && <div className="mt-1" style={{ color: "var(--color-warning)" }}>下一步：{stored.nextStep}</div>}
+      {changedSincePlan && (
+        <div className="mt-1" style={{ color: "var(--color-warning)" }}>
+          策划当时{stored.passed ? "达标" : "未达标"}，按现在的数据{passed ? "已达标" : "未达标"}（素材或剧情线已变动）
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function BatchesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [batches, setBatches] = useState<Batch[]>([]);
@@ -81,6 +143,7 @@ export function BatchesPage() {
   const [variants, setVariants] = useState<Variant[]>([]);
   const [similarities, setSimilarities] = useState<SimilarityPair[]>([]);
   const [planReuse, setPlanReuse] = useState<PlanReuse | null>(null);
+  const [qualityReports, setQualityReports] = useState<Record<string, QualityReport>>({});
   const [templateLibrary, setTemplateLibrary] = useState<LibraryItem[]>([]);
   const [outroLibrary, setOutroLibrary] = useState<LibraryItem[]>([]);
   const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>([]);
@@ -168,9 +231,9 @@ export function BatchesPage() {
   const handleGenerate = async (batchId: string) => {
     setError(null); setNotice(null);
     const res = (await window.muxi.batches.generatePlan({ batchId })) as IpcResult;
-    const data = res.data as { ok: boolean; errorSummary?: string; variantCount?: number; dedupeMerged?: number; excludedNoEvidence?: number } | undefined;
+    const data = res.data as { ok: boolean; errorSummary?: string; variantCount?: number; dedupeMerged?: number; excludedNoEvidence?: number; quality?: { passed: boolean; summary: string } } | undefined;
     if (res.ok && data?.ok) {
-      setNotice(`生成 ${data.variantCount ?? 0} 条差异方案；因相似度或时长跳过 ${data.dedupeMerged ?? 0} 条；排除无证据候选 ${data.excludedNoEvidence ?? 0} 条。`);
+      setNotice(`生成 ${data.variantCount ?? 0} 条差异方案；因相似度或时长跳过 ${data.dedupeMerged ?? 0} 条；排除无证据候选 ${data.excludedNoEvidence ?? 0} 条。${data.quality ? ` ${data.quality.summary}` : ""}`);
       load();
       loadVariants(batchId);
     } else {
@@ -186,6 +249,7 @@ export function BatchesPage() {
       hookReuse?: Record<string, number>; endingReuse?: Record<string, number>;
       hookReuseLabels?: Record<string, string>; endingReuseLabels?: Record<string, string>;
       hookLimit?: number; endingLimit?: number;
+      quality?: { passed: boolean; summary: string };
     } | undefined;
     if (res.ok && data?.ok) {
       setPlanReuse({
@@ -194,13 +258,22 @@ export function BatchesPage() {
         hookLabels: data.hookReuseLabels ?? {}, endingLabels: data.endingReuseLabels ?? {},
         hookLimit: data.hookLimit ?? 3, endingLimit: data.endingLimit ?? 3,
       });
-      setNotice(`剧情线策划生成 ${data.variantCount ?? 0}/${data.requestedCount ?? 0} 条。${data.warning ? ` ${data.warning}` : ""}`);
+      setNotice(`剧情线策划生成 ${data.variantCount ?? 0}/${data.requestedCount ?? 0} 条。${data.warning ? ` ${data.warning}` : ""}${data.quality ? ` ${data.quality.summary}` : ""}`);
       load();
       loadVariants(batchId);
     } else {
       setPlanReuse(null);
       setError(data?.errorSummary || res.error || "剧情线策划失败");
     }
+  };
+
+  // 质量基线用当前数据重算，因此每次展开批次都重新取一次，才能反映"改了素材之后"的真实状态。
+  const loadQuality = async (batchId: string) => {
+    const res = (await window.muxi.quality.baseline({ batchId })) as IpcResult;
+    if (!res.ok) return;
+    const data = res.data as QualityReport | undefined;
+    if (!data) return;
+    setQualityReports((prev) => ({ ...prev, [batchId]: data }));
   };
 
   const loadVariants = async (batchId: string) => {
@@ -212,6 +285,7 @@ export function BatchesPage() {
     if (res.ok) { setVariants((res.data as Variant[]) || []); setExpandedBatch(batchId); }
     if (simRes.ok) setSimilarities((simRes.data as SimilarityPair[]) || []);
     if (packagingRes.ok) setPackagingAssignments(packagingRes.data as typeof packagingAssignments);
+    void loadQuality(batchId);
   };
 
   const handleAssignTemplates = async (batchId: string) => {
@@ -427,7 +501,7 @@ export function BatchesPage() {
       ) : (
         <div className="space-y-3">
           {batches.map((b) => (
-            <div key={b.id} className="px-4 py-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+            <div key={b.id} data-testid={`batch-card-${b.id}`} className="px-4 py-3 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
               <div className="flex items-center justify-between mb-2">
                 <div className="font-medium text-sm">{b.name || "（未命名批次）"}</div>
                 <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
@@ -435,6 +509,7 @@ export function BatchesPage() {
                 </div>
               </div>
               {b.estimated_reason && <div className="text-xs mb-2" style={{ color: "var(--color-text-muted)" }}>{b.estimated_reason}</div>}
+              {qualityReports[b.id] && <QualityCard batchId={b.id} report={qualityReports[b.id]} />}
               {(b.budget || b.api_budget_usd !== null) && (
                 <div className="mb-2 px-3 py-2 rounded text-[11px]"
                   data-testid={`batch-budget-${b.id}`}

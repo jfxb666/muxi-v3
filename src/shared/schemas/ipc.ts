@@ -20,6 +20,30 @@ export const relinkProjectRootSchema = z.object({
   rootPath: z.string().min(1).max(1000),
 });
 
+export const planRelocationSchema = z.object({
+  projectId: z.string().uuid(),
+  rootPath: z.string().min(1).max(1000),
+});
+
+export const applyRelocationSchema = z.object({
+  projectId: z.string().uuid(),
+  plan: z.object({
+    projectId: z.string().uuid(),
+    oldRoot: z.string().min(1),
+    newRoot: z.string().min(1),
+    generatedAt: z.string(),
+    digest: z.string().regex(/^[0-9a-f]{64}$/),
+    entries: z.array(z.object({
+      assetId: z.string(),
+      oldPath: z.string(),
+      relativePath: z.string().nullable(),
+      status: z.enum(["relocatable", "outside_root", "no_relative_path"]),
+    })),
+  }),
+  confirmation: z.literal("确认迁移素材路径"),
+});
+
+export const batchIdSchema = z.object({ batchId: z.string().uuid() });
 export const projectIdSchema = z.object({ projectId: z.string().uuid() });
 export const assetIdSchema = z.object({ assetId: z.string().uuid() });
 export const clipIdSchema = z.object({ clipId: z.string().uuid() });

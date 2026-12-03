@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { describeChatProposal, describeProposalReply } from "../src/main/ai/chat-proposal";
+import { describeAgentPlan, describeChatProposal, describeProposalReply } from "../src/main/ai/chat-proposal";
+
+describe("WP-15 agent plan explainability", () => {
+  it("expands a proposal into read-only facts, steps and approval points", () => {
+    const plan = describeAgentPlan("scan_assets");
+    expect(plan?.factsRead).toContain("project.stats");
+    expect(plan?.steps[0].needsApproval).toBe(false);
+    expect(plan?.steps[1].needsApproval).toBe(true);
+    expect(plan?.approvalRequired).toBe(true);
+  });
+
+  it("does not require approval when the proposal is blocked", () => {
+    const plan = describeAgentPlan("start_short_drama_workflow", {
+      projectExists: true, rightsConfirmed: false, activeRun: false,
+    });
+    expect(plan?.approvalRequired).toBe(false);
+    expect(plan?.risks).toContain("素材授权未确认");
+  });
+
+  it("returns null for no action", () => {
+    expect(describeAgentPlan("none")).toBeNull();
+  });
+});
 
 describe("agent chat proposals", () => {
   it("turns no action into no proposal", () => {

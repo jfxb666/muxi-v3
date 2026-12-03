@@ -40,10 +40,11 @@ const TABLE_COLUMNS: Record<string, string[]> = {
     "duration_max_sec", "quality_threshold", "dedupe_threshold", "strategy", "status",
     "estimated_capacity_min", "estimated_capacity_max", "estimated_reason", "created_at",
     "updated_at", "platform", "aspect_ratio", "render_preset", "api_budget_usd",
+    "duration_tolerance_sec", "max_hook_reuse", "max_ending_reuse", "quality_report",
   ],
   variants: [
     "id", "batch_id", "strategy_type", "title", "hook", "synopsis", "status", "plan_status",
-    "created_at", "updated_at",
+    "created_at", "updated_at", "ending_candidate_id",
   ],
   variant_segments: ["id", "variant_id", "candidate_id", "asset_id", "order_index", "role", "start_ms", "end_ms"],
   variant_plan_versions: ["id", "variant_id", "version", "segments", "label", "created_at"],

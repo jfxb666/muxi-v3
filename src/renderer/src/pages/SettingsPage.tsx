@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Archive, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Cpu, Download, FlaskConical, FolderOpen,
-  Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wifi, XCircle,
+  Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wifi, XCircle, Zap,
 } from "lucide-react";
 import { ConfirmDialog, ErrorBanner, formatDateTime, NoticeBanner, PageHeader, useConfirmRequest } from "../components/ui";
 
@@ -58,11 +58,44 @@ interface ProviderTestRow {
 }
 
 type ModelRole = "story_analysis" | "variant_planning" | "quality_review";
-
 interface RoleBinding {
   providerId: string;
   model: string;
 }
+
+interface AutoDriverConfigData {
+  enabled: boolean;
+  intervalMs: number;
+  maxRunsPerRound: number;
+  maxStagesPerRun: number;
+  failureCooldownMs: number;
+}
+
+interface AutoDriverRoundData {
+  roundAt: string;
+  picks: Array<{ runId: string; mode: string }>;
+  skipped: Array<{ runId: string; reason: string }>;
+  executed: Array<{ runId: string; outcome: string; status: string; message: string }>;
+}
+
+interface AutoDriverStatusData {
+  config: AutoDriverConfigData;
+  timerActive: boolean;
+  lastRound: AutoDriverRoundData | null;
+  cooldowns: Array<{ runId: string; untilMs: number }>;
+}
+
+/** 跳过原因是内部枚举，界面上必须换成人话。 */
+const AUTO_DRIVER_SKIP_LABELS: Record<string, string> = {
+  finished: "工作流已结束",
+  already_running: "正在被手动推进",
+  stage_failed: "有失败阶段，需先重试",
+  awaiting_approval: "停在高风险阶段，等你批准",
+  stage_blocked: "阶段被阻止",
+  no_ready_stage: "没有依赖就绪的阶段",
+  cooldown: "失败后冷却中",
+  round_limit: "超出本轮上限",
+};
 
 const ROLE_META: Array<{ key: ModelRole; label: string; description: string }> = [
   { key: "story_analysis", label: "剧情分析", description: "场景理解、剧情摘要与高光候选" },
@@ -179,6 +212,9 @@ export function SettingsPage() {
   const [updateBusy, setUpdateBusy] = useState<string | null>(null);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [autoDriver, setAutoDriver] = useState<AutoDriverStatusData | null>(null);
+  const [autoDriverBusy, setAutoDriverBusy] = useState(false);
+  const [autoDriverMessage, setAutoDriverMessage] = useState<string | null>(null);
 
   const loadProviders = async () => {
     const res = (await window.muxi.providers.list()) as IpcResult;
@@ -217,6 +253,58 @@ export function SettingsPage() {
     else setUpdateError(res.error || "更新状态读取失败");
   };
 
+  const loadAutoDriver = async () => {
+    const res = (await window.muxi.workflowAuto.status()) as IpcResult;
+    if (res.ok) setAutoDriver(res.data as AutoDriverStatusData);
+    else setError(res.error || "自动调度状态读取失败");
+  };
+
+  const updateAutoDriver = async (patch: Partial<AutoDriverConfigData>) => {
+    setAutoDriverBusy(true);
+    setAutoDriverMessage(null);
+    try {
+      const res = (await window.muxi.workflowAuto.update(patch)) as IpcResult;
+      if (!res.ok) throw new Error(res.error || "自动调度设置保存失败");
+      const data = res.data as { config: AutoDriverConfigData; timerActive: boolean };
+      setAutoDriver((current) => (current
+        ? { ...current, config: data.config, timerActive: data.timerActive }
+        : { config: data.config, timerActive: data.timerActive, lastRound: null, cooldowns: [] }));
+      setAutoDriverMessage(data.config.enabled
+        ? "已开启：高风险阶段仍会停下等确认，出现失败阶段会立即停止并冷却。"
+        : "已关闭：不会自动推进；重启后工作流停在上次阶段，需要手动「继续调度」。");
+    } catch (cause) {
+      setAutoDriverMessage(cause instanceof Error ? cause.message : "自动调度设置保存失败");
+    } finally {
+      setAutoDriverBusy(false);
+    }
+  };
+
+  const runAutoDriverOnce = async () => {
+    setAutoDriverBusy(true);
+    setAutoDriverMessage(null);
+    try {
+      const res = (await window.muxi.workflowAuto.runOnce()) as IpcResult;
+      if (!res.ok) throw new Error(res.error || "手动推进失败");
+      const round = res.data as AutoDriverRoundData | null;
+      if (!round) {
+        setAutoDriverMessage("已有一轮推进正在进行，请稍后刷新状态。");
+      } else if (round.executed.length === 0) {
+        const reasons = [...new Set(round.skipped.map((item) => item.reason))]
+          .map((reason) => AUTO_DRIVER_SKIP_LABELS[reason] ?? reason);
+        setAutoDriverMessage(reasons.length > 0
+          ? `本轮没有可推进的工作流（原因：${reasons.join("、")}）。`
+          : "本轮没有可推进的工作流。");
+      } else {
+        setAutoDriverMessage(`本轮推进了 ${round.executed.length} 个工作流：${round.executed.map((item) => item.message).join("；")}`);
+      }
+      await loadAutoDriver();
+    } catch (cause) {
+      setAutoDriverMessage(cause instanceof Error ? cause.message : "手动推进失败");
+    } finally {
+      setAutoDriverBusy(false);
+    }
+  };
+
   useEffect(() => {
     (async () => {
       const dbRes = (await window.muxi.system.dbPath()) as IpcResult;
@@ -228,6 +316,7 @@ export function SettingsPage() {
       loadProjects();
       loadDiagnostics();
       loadUpdateStatus();
+      loadAutoDriver();
     })();
   }, []);
 
@@ -1244,6 +1333,102 @@ export function SettingsPage() {
             ) : (
               <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>读取更新状态…</div>
             )}
+          </section>
+
+          <section data-testid="settings-auto-driver" className="p-4 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="font-medium flex items-center gap-2"><Zap size={15} /> 自动调度</h2>
+              <span className="text-xs" style={{
+                color: autoDriver?.config.enabled
+                  ? autoDriver.timerActive ? "var(--color-mint)" : "var(--color-primary)"
+                  : "var(--color-text-muted)",
+              }}>
+                {!autoDriver ? "读取中…" : autoDriver.config.enabled
+                  ? autoDriver.timerActive ? "已开启 · 运行中" : "已开启"
+                  : "未开启（默认）"}
+              </span>
+            </div>
+            <p className="text-xs mb-3" style={{ color: "var(--color-text-muted)" }}>
+              开启后按间隔自动推进未结束的工作流。默认关闭：关闭时重启后工作流停在上次阶段，需要到工作流页点「继续调度」。
+              你亲手确认创建的短剧工作流仍会立即开始，这个开关只管后台按间隔续跑。
+            </p>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                data-testid="auto-driver-toggle"
+                checked={autoDriver?.config.enabled ?? false}
+                disabled={!autoDriver || autoDriverBusy}
+                onChange={(event) => void updateAutoDriver({ enabled: event.target.checked })}
+              />
+              启用自动调度
+            </label>
+            <div className="grid grid-cols-3 gap-3 mt-3">
+              <label className="block text-xs space-y-1">
+                <span style={{ color: "var(--color-text-muted)" }}>轮次间隔</span>
+                <select
+                  className="w-full px-2 py-1.5 rounded text-xs"
+                  data-testid="auto-driver-interval"
+                  value={autoDriver?.config.intervalMs ?? 30000}
+                  disabled={!autoDriver || autoDriverBusy}
+                  onChange={(event) => void updateAutoDriver({ intervalMs: Number(event.target.value) })}
+                  style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                >
+                  {[15000, 30000, 60000, 300000].map((ms) => <option key={ms} value={ms}>{ms / 1000} 秒</option>)}
+                </select>
+              </label>
+              <label className="block text-xs space-y-1">
+                <span style={{ color: "var(--color-text-muted)" }}>每轮工作流数</span>
+                <select
+                  className="w-full px-2 py-1.5 rounded text-xs"
+                  value={autoDriver?.config.maxRunsPerRound ?? 1}
+                  disabled={!autoDriver || autoDriverBusy}
+                  onChange={(event) => void updateAutoDriver({ maxRunsPerRound: Number(event.target.value) })}
+                  style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                >
+                  {[1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count} 个</option>)}
+                </select>
+              </label>
+              <label className="block text-xs space-y-1">
+                <span style={{ color: "var(--color-text-muted)" }}>单次最多阶段</span>
+                <select
+                  className="w-full px-2 py-1.5 rounded text-xs"
+                  value={autoDriver?.config.maxStagesPerRun ?? 8}
+                  disabled={!autoDriver || autoDriverBusy}
+                  onChange={(event) => void updateAutoDriver({ maxStagesPerRun: Number(event.target.value) })}
+                  style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+                >
+                  {[4, 8, 16, 32].map((count) => <option key={count} value={count}>{count} 个</option>)}
+                </select>
+              </label>
+            </div>
+            <ul className="mt-3 text-xs space-y-1" style={{ color: "var(--color-text-muted)" }}>
+              <li>· 高风险阶段永不自动批准，会停在那里等你确认。</li>
+              <li>· 出现失败阶段立即停止该工作流并冷却 {Math.round((autoDriver?.config.failureCooldownMs ?? 300000) / 60000)} 分钟，不自动重试。</li>
+              <li>· 只推进属于你自己项目、且已经停在可继续状态的工作流；不会新建工作流。</li>
+            </ul>
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <button
+                type="button"
+                className="px-3 py-1.5 rounded text-xs"
+                data-testid="auto-driver-run-once"
+                disabled={autoDriverBusy}
+                onClick={() => void runAutoDriverOnce()}
+                style={{ border: "1px solid var(--color-border)", color: "var(--color-text)" }}
+              >
+                {autoDriverBusy ? "处理中…" : "立即推进一轮"}
+              </button>
+              {autoDriver && !autoDriver.config.enabled && (
+                <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>
+                  开关关闭时点它也会真的推进一轮（仅此一次，同样遵守审批与失败即停）。
+                </span>
+              )}
+              {autoDriver?.lastRound && (
+                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                  上次轮次 {formatDateTime(autoDriver.lastRound.roundAt)} · 推进 {autoDriver.lastRound.executed.length} 个 · 跳过 {autoDriver.lastRound.skipped.length} 个
+                </span>
+              )}
+            </div>
+            {autoDriverMessage && <div className="mt-2 text-xs" style={{ color: "var(--color-text-muted)" }} role="status">{autoDriverMessage}</div>}
           </section>
 
           <section className="p-4 rounded-lg" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>

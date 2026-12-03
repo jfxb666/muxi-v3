@@ -7,6 +7,8 @@ import { computeVariantSimilarity, type VariantComposition } from "./variant-sim
 import { validateVariant } from "./variant-validator";
 import { expandToDuration, loadProjectSeries, type SeriesAsset } from "./continuous-range";
 import { getBatchBudgetStatus, normalizeApiBudget } from "./budget-service";
+import { buildQualityBaseline, detectQualityCapabilities } from "./planning-quality-service";
+import { describeQualityGate, evaluateQualityGate, qualityGateNextStep, type QualityGateResult } from "./planning-quality-gate";
 
 export interface CreateBatchInput {
   projectId: string;
@@ -164,6 +166,15 @@ export interface GeneratePlanResult {
   variantCount?: number;
   dedupeMerged?: number;
   excludedNoEvidence?: number;
+  /** SPEC-05 质量闭环：常规策划同样按批次门槛判定一次，与剧情线策划同一口径。 */
+  quality?: {
+    threshold: string;
+    passed: boolean;
+    averages: { hookEvidence: number; endingSuspense: number; maxSimilarity: number; densityPerMinute: number };
+    failures: Array<{ metric: string; actual: number; required: number; message: string }>;
+    nextStep: string | null;
+    summary: string;
+  };
 }
 
 interface UsableCandidate {
@@ -266,6 +277,7 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
   }
 
   // C-05：新一轮策划只追加新方案；已有方案及其版本快照不得因重新策划而被删除。
+  let qualityGate: QualityGateResult | null = null;
   db.exec("BEGIN IMMEDIATE");
   try {
     const existing = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
@@ -329,7 +341,7 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
 
         const variantId = randomUUID();
         db.prepare(
-          "INSERT INTO variants (id, batch_id, plan_run_id, strategy_type, title, hook, synopsis, status, plan_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'pending_validation')"
+          "INSERT INTO variants (id, batch_id, plan_run_id, strategy_type, title, hook, synopsis, status, plan_status, ending_candidate_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'pending_validation', ?)"
         ).run(
           variantId,
           batchId,
@@ -337,7 +349,9 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
           plan.strategyName,
           `${batch.name || "批次"}#${titleOffset + variantCount + 1}`,
           plan.hook,
-          plan.synopsis
+          plan.synopsis,
+          // 常规策划只从高光候选选开头，不产出结尾候选；留空表示"这批没有结尾身份可评估"。
+          plan.segments.find((segment) => segment.role === "ending")?.candidate?.id ?? null
         );
         const insertSegment = db.prepare(
           "INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -364,12 +378,26 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     }
 
     const totalVariantCount = db.prepare("SELECT COUNT(*) AS count FROM variants WHERE batch_id = ?").get(batchId) as { count: number };
+    // SPEC-05：与剧情线策划共用同一道门槛，避免两条策划路径对同一份配置给出不同结论。
+    const baseline = buildQualityBaseline(batchId, db);
+    qualityGate = evaluateQualityGate(baseline, batch.quality_threshold, detectQualityCapabilities(batchId, db));
     db.prepare(
-      "UPDATE batches SET status = 'ready_to_render', estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, updated_at = datetime('now') WHERE id = ?"
+      "UPDATE batches SET status = ?, estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, quality_report = ?, updated_at = datetime('now') WHERE id = ?"
     ).run(
+      qualityGate.passed ? "ready_to_render" : "quality_below_threshold",
       Math.max(0, Math.floor(totalVariantCount.count * 0.8)),
       totalVariantCount.count,
-      `可用候选 ${usable.length} 条；生成 ${variantCount} 条差异方案；因相似度过高跳过 ${dedupeMerged} 条；排除无证据候选 ${excludedNoEvidence} 条`,
+      `可用候选 ${usable.length} 条；生成 ${variantCount} 条差异方案；因相似度过高跳过 ${dedupeMerged} 条；排除无证据候选 ${excludedNoEvidence} 条；${describeQualityGate(qualityGate)}`,
+      JSON.stringify({
+        generatedAt: baseline.generatedAt,
+        threshold: qualityGate.threshold,
+        passed: qualityGate.passed,
+        rules: qualityGate.rules,
+        averages: baseline.averages,
+        failures: qualityGate.failures,
+        nextStep: qualityGateNextStep(qualityGate),
+        variantCount: baseline.variantCount,
+      }),
       batchId
     );
 
@@ -385,7 +413,22 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
       };
     }
     db.exec("COMMIT");
-    return { ok: true, variantCount, dedupeMerged, excludedNoEvidence };
+    return {
+      ok: true,
+      variantCount,
+      dedupeMerged,
+      excludedNoEvidence,
+      quality: qualityGate
+        ? {
+            threshold: qualityGate.threshold,
+            passed: qualityGate.passed,
+            averages: qualityGate.averages,
+            failures: qualityGate.failures,
+            nextStep: qualityGateNextStep(qualityGate),
+            summary: describeQualityGate(qualityGate),
+          }
+        : undefined,
+    };
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
