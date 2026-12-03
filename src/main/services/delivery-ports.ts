@@ -11,6 +11,7 @@ import {
   type NativeTimelineTemplate,
 } from "../workflows/short-drama-batch/jianying-adapter";
 import type { DeliveryPortContext, DeliveryPorts, JianyingPortResult, Mp4PortResult } from "./delivery-service";
+import { absoluteSourcePath, buildNativeDraftVariant } from "./delivery-jianying-input";
 
 /**
  * SPEC-10 §10：生产端口。
@@ -30,60 +31,6 @@ function readProject(projectId: string): ProjectRootRow {
     | undefined;
   if (!row) throw new DeliveryError("project_missing", `项目不存在：${projectId}`);
   return row;
-}
-
-function absoluteSourcePath(rootPath: string, relPath: string): string {
-  return path.isAbsolute(relPath) ? relPath : path.join(rootPath, relPath);
-}
-
-function imageKind(relPath: string): "video" | "image" {
-  return /\.(png|jpe?g|webp|bmp)$/i.test(relPath) ? "image" : "video";
-}
-
-type RichNativeSegment = NativeTimelineSegment & {
-  width: number | null;
-  height: number | null;
-  fps: number | null;
-  fileSizeBytes: number | null;
-};
-
-function toNativeSegments(plan: DeliveryPortContext["plan"], rootPath: string): RichNativeSegment[] {
-  const byAsset = new Map(plan.spec.sources.map((source) => [source.assetId, source]));
-  return plan.spec.segments.map((segment) => {
-    const source = byAsset.get(segment.assetId);
-    if (!source) throw new DeliveryError("source_missing", `CEP 引用了未登记素材：${segment.assetId}`);
-    const sourcePath = absoluteSourcePath(rootPath, source.relPath);
-    const fileSizeBytes = fs.existsSync(sourcePath) ? fs.statSync(sourcePath).size : null;
-    return {
-      sourcePath,
-      startMs: segment.srcInMs,
-      endMs: segment.srcOutMs,
-      durationMs: segment.srcOutMs - segment.srcInMs,
-      width: source.width,
-      height: source.height,
-      fps: source.fpsNum / source.fpsDen,
-      fileSizeBytes,
-      captions: plan.spec.captions.mode === "burned_in" ? plan.spec.captions.segments : undefined,
-    };
-  });
-}
-
-function toNativeOutro(overlay: CepOverlay | null, rootPath: string): NativeTimelineOutro | undefined {
-  if (!overlay || !overlay.relPath) return undefined;
-  return {
-    sourcePath: absoluteSourcePath(rootPath, overlay.relPath),
-    kind: imageKind(overlay.relPath),
-    durationMs: overlay.durationMs,
-  };
-}
-
-function toNativeTemplate(overlay: CepOverlay | null, rootPath: string): NativeTimelineTemplate | undefined {
-  if (!overlay || !overlay.relPath) return undefined;
-  return {
-    sourcePath: absoluteSourcePath(rootPath, overlay.relPath),
-    kind: imageKind(overlay.relPath),
-    durationMs: overlay.durationMs,
-  };
 }
 
 interface SidecarFacts {
@@ -229,15 +176,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
           projectName: project.name,
           workflowRunId: `delivery:${context.job.id}`,
           sourceFingerprint: context.plan.specSha256,
-          variants: [
-            {
-              id: context.plan.variantId ?? context.plan.id,
-              title: jianying.displayName,
-              segments: toNativeSegments(context.plan, project.root_path),
-              outro: toNativeOutro(spec.outro, project.root_path),
-              template: toNativeTemplate(spec.template, project.root_path),
-            },
-          ],
+          variants: [buildNativeDraftVariant(context.plan, project.root_path)],
           signal: controller.signal,
         });
         const draft = result.drafts[0];

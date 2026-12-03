@@ -1413,6 +1413,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十五轮：交付前预检（对应 §25.16）——新增 `src/main/services/delivery-preflight.ts` 与 IPC `muxi:delivery:preflight`（17 个契约 channel）；六项检查：计划状态 / 素材可读 / 输出目录可写 / 磁盘余量 / 草稿库可写 / capcut-cli 版本；面板加「预检」并按 pass-warn-fail 逐条展示。刻意不重算素材哈希（属 L3）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 108 文件 / 717 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十六轮：预检成为 start 的强制闸门（`preflight_failed` / `preflight_needs_ack`，IPC 算快照、服务层判定，确认留痕）；EST 109 文件 / 722 用例 PASS |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
+| 2026-12-04 | 第十七轮：CEP→剪映映射抽成纯函数（`delivery-jianying-input.ts`）并用适配器真实编译器做验收（7 例）；确认字幕轨当前不写入草稿；EST 110 文件 / 729 用例 PASS |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1654,4 +1655,21 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **渲染侧交互**：`startDeliveryFlow()` 只调一次 `delivery.start`。失败时按 `code` 分流——`preflight_needs_ack` 弹出带 check 列表的确认条（「仍要开始」/「先处理」），`preflight_failed` 直接把面板切回预检结果视图。**绝不「失败后再调一遍」**：那会把页面变成本地重试器，还会重复落库。
 
 验收：`tests/delivery-preflight-gate.test.ts` 5 例（通过即建、fail 拦截且零落库、warn 需确认、确认后留痕、无快照兼容）。
+
+### 25.18 CEP → 剪映的映射抽成纯函数，用真实编译器验收（2026-12-04，第十七轮）
+
+此前 CEP 到剪映适配器的映射写在 `src/main/services/delivery-ports.ts` 端口闭包内部：**没有任何测试能碰到它**。理由是「要真机剪映才能验」——这个理由是错的：适配器的 `buildCapcutTimelineSpec` 是**不依赖剪映安装的纯编译器**，它自己就会校验绝对路径、`durationMs === endMs - startMs`、帧率范围、草稿名规则、轨序。映射只要被抽出来，就能让真实编译器跑在映射结果上。
+
+| 抽出项 | 位置 | 说明 |
+| --- | --- | --- |
+| `nativeSegmentsForPlan(plan, rootPath, { sizeOf })` | `src/main/services/delivery-jianying-input.ts` | 段映射；`sizeOf` 可注入，测试不必碰真实文件 |
+| `nativeOutroFor` / `nativeTemplateFor` | 同上 | 片尾与模板各自独立轨 |
+| `buildNativeDraftVariant(plan, rootPath)` | 同上 | 一次给出适配器要的 `{id,title,segments,outro,template}` |
+| 端口 | `delivery-ports.ts` | 只剩 `variants: [buildNativeDraftVariant(...)]` 一行调用 |
+
+**边界判断**：抽出来的是映射，不是适配器。适配器仍然负责进程、草稿库、加密与 lint——那些依赖真实剪映，继续由 fake port 与真机验收覆盖。这条线划在「纯函数 vs 进程」上，而不是「测得了 vs 测不了」上。
+
+**顺带确认的产品事实**：`buildCapcutTimelineSpec` 明确不写字幕轨（`jianying-adapter.ts:97-100` 的注释与既有决策一致），所以 `captions.mode = burned_in` 目前只是**保留证据**、不会进草稿。映射仍透传 `captions`，等字幕轨打开时不必再改一次。这一点写在这里，避免有人按「字幕应该出现在草稿里」验收。
+
+验收：`tests/delivery-jianying-mapping.test.ts` 7 例——时间码一致性、真实编译器编译通过且轨道起点为 0/30/60s、草稿名过命名规则、片尾+模板三轨与模板铺满、缺素材报 `source_missing`、字幕仅 burned_in 透传、变体构建器字段完整。
 
