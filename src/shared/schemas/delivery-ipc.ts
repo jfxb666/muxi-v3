@@ -123,6 +123,8 @@ export interface DeliveryJobViewDto {
   createdAt: string;
   updatedAt: string;
   progress: { stage: string; percent: number | null; at: string } | null;
+  /** 端口耗时与一致性检查耗时；没有终态事件时为 null。 */
+  timings: { portMs: number; qaMs: number } | null;
 }
 
 export interface DeliveryAggregateDto {

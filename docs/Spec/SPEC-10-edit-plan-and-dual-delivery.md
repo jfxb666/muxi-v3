@@ -1449,6 +1449,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十七轮：错误码单一定义源 + 文案表穷尽（§25.26）——`DELIVERY_ERROR_CODES` 派生类型、`Record<DeliveryErrorCode, …>` 让 tsc 代替人肉对表 |
 | 2026-12-04 | 第二十八轮：交付卡片显示证据 chip（§25.27）——「没有证据」必须显式写成「未核」，不能静默 |
 | 2026-12-04 | 第二十九轮：交付场景集（`tests/delivery-scenarios.test.ts` + `docs/acceptance/2026-12-04-spec-10/SCENARIOS.md`，§25.28）——坏素材/目录不可写/草稿撞名/中途取消/崩溃恢复各一条，验的是用户看到的结论 |
+| 2026-12-04 | 第三十轮：耗时可见（§25.29）——终态事件记 `portMs`/`qaMs`，卡片显示「已用/约剩/用时」，进度 <5% 时不给估算 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1919,3 +1920,19 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **一条关于测试写法的教训。** 第一版场景里我先手工把任务置为 `running`，再调 `runDeliveryTickOnce`——于是调度器去认领了同计划另一个目标的任务，断言全落在错误的行上。改成「只交付一个目标 + 由调度器自己认领」后，场景才真的在演那件事。这也反向说明了：**测试里出现手工改状态的步骤时，先怀疑被测流程是否被绕过。**
 
 **验收**：`npx vitest run tests/delivery-scenarios.test.ts` 6 例 PASS；全量 121 文件 / 776 用例 PASS（2026-12-04 实测）；`tsc -b --noEmit` 0 error。清单同步写在 `docs/acceptance/2026-12-04-spec-10/SCENARIOS.md`（一处可执行，一处可阅读）。
+
+### 25.29 耗时：只回答「等了多久」和「还差多少」（2026-12-04，第三十轮）
+
+**问题**：面板只有进度条和一个百分比。一段三分钟的 CEP 要跑两分钟，用户在这两分钟里拿不到任何时间感——不知道是卡住了还是正常，于是反复点「开始」（幂等挡住了重复任务，但焦虑是真的）。
+
+**做法**：
+
+1. 后端在 `executeDeliveryJob` 里量 `portMs`（FFmpeg 渲染 / capcut-cli 写草稿），在 `finishMp4`/`finishJianying` 里量 `qaMs`（一致性检查），一起写进 `succeeded`/`failed` 终态事件的 payload；`DeliveryJobView.timings` 从终态事件读回，没有终态就是 `null`——**不拿 0 冒充**。
+2. 前端 `src/renderer/src/lib/delivery-timing.ts` 三个纯函数：`formatDuration`（毫秒/秒/分/时，四舍五入到人能读的量级）、`elapsedSince`（时间戳坏掉返回 `null`，时钟回拨取 0）、`estimateRemainingMs`（`elapsed * (100 - percent) / percent`，**进度 < 5% 或 ≥100% 返回 `null`**）。
+3. 面板只在有任务运行时每秒推进一次 clock（`anyRunning` 才起 `setInterval`），静止时不空转。
+
+**为什么进度太小时不给估算**：2% 时这个公式会把误差放大五十倍（「还剩 20 分钟」而实际 30 秒后结束）。给一个错的时间比不给更伤信任，因此宁可只显示「已用」。
+
+**为什么不记更多阶段**：用户能采取的动作只有「等」和「看看素材是不是太大」。把渲染拆成读文件/解码/编码三段既不准也没有对应动作，属于观测噪音。
+
+**验收**：`tests/delivery-timings.test.ts` 8 例（单位换算、坏输入、时钟回拨、估算阈值、服务层真有量且 QA 非负、未完成时为 `null`）；全量 122 文件 / 784 用例 PASS（2026-12-04 实测）；`tsc -b --noEmit` 0 error；`npm run build` PASS。

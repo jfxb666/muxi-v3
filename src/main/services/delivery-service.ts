@@ -84,6 +84,13 @@ export interface DeliveryJobView {
   updatedAt: string;
   /** 最近一次进度事件（来自 delivery_events），UI 用它画进度条而不是猜。 */
   progress: { stage: string; percent: number | null; at: string } | null;
+  /**
+   * 端口耗时与一致性检查耗时（来自终态事件）。
+   *
+   * 只记两个数就够解释"这次为什么慢"：慢在渲染/写草稿，还是慢在 QA 上。
+   * 拆得更细没有意义——用户能采取的动作只有"等"和"看看是不是素材太大"。
+   */
+  timings: { portMs: number; qaMs: number } | null;
 }
 
 const DELIVERY_STATUSES = new Set<DeliveryStatus>(["queued", "running", "verifying", "succeeded", "failed", "cancelled"]);
@@ -137,6 +144,7 @@ function toView(row: DeliveryJobRow): DeliveryJobView {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     progress: readProgress(row.id),
+    timings: readTimings(row.id),
   };
 }
 
@@ -480,10 +488,14 @@ export async function executeDeliveryJob(input: ExecuteDeliveryInput): Promise<D
     if (controller.signal.aborted) {
       return failJob(row, new DeliveryError("ffmpeg_exit", "交付在启动前已被取消", { cancelled: true }), now());
     }
+    // 端口耗时单独量：它包含 FFmpeg 渲染 / capcut-cli 写草稿，是真正的长尾。
+    const portStart = Date.now();
     if (row.target === "mp4") {
-      return finishMp4(row, plan, await input.ports.mp4(context), now());
+      const result = await input.ports.mp4(context);
+      return finishMp4(row, plan, result, now(), Date.now() - portStart);
     }
-    return finishJianying(row, plan, await input.ports.jianying(context), now());
+    const result = await input.ports.jianying(context);
+    return finishJianying(row, plan, result, now(), Date.now() - portStart);
   } catch (error) {
     // 剪映端口是「先写盘再回报」：失败时可能已经落了一个半成品目录。
     // 这里立刻按 jobId 扫一遍并隔离，别等到下次启动——否则用户在剪映里会看到孤儿草稿。
@@ -506,7 +518,14 @@ function cutTimeOf(plan: EditPlanView, index: number): number {
   const derived = deriveTimeline(plan.spec.segments);
   return derived[index]?.startMs ?? 0;
 }
-function finishMp4(row: DeliveryJobRow, plan: EditPlanView, result: Mp4PortResult, now: string): DeliveryJobView {
+function finishMp4(
+  row: DeliveryJobRow,
+  plan: EditPlanView,
+  result: Mp4PortResult,
+  now: string,
+  portMs = 0,
+): DeliveryJobView {
+  const qaStart = Date.now();
   const checks = buildMp4Checks({
     exists: result.sizeBytes > 0,
     sizeBytes: result.sizeBytes,
@@ -534,11 +553,19 @@ function finishMp4(row: DeliveryJobRow, plan: EditPlanView, result: Mp4PortResul
     },
     (allChecks, job) => {
       projectMp4Delivery(job, plan, result, allChecks, now);
-    }
+    },
+    { portMs, qaMs: Date.now() - qaStart },
   );
 }
 
-function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: JianyingPortResult, now: string): DeliveryJobView {
+function finishJianying(
+  row: DeliveryJobRow,
+  plan: EditPlanView,
+  result: JianyingPortResult,
+  now: string,
+  portMs = 0,
+): DeliveryJobView {
+  const qaStart = Date.now();
   let quarantinedPath: string | null = null;
   // Windows 的路径比较必须归一化：C:\Drafts\X 与 c:\drafts\x 是同一个目录，
   // 但 SQLite 的 BINARY 比较认为是两行，直接查会漏判并覆盖用户草稿。
@@ -615,7 +642,7 @@ function finishJianying(row: DeliveryJobRow, plan: EditPlanView, result: Jianyin
       .prepare("UPDATE draft_exports SET checks_json = ? WHERE id = ?")
       .run(JSON.stringify(checks), draftExportId);
     if (quarantinedPath) recordEvent(row, "quarantined_draft", { quarantinedPath }, now);
-  });
+  }, undefined, { portMs, qaMs: Date.now() - qaStart });
 }
 
 function settle(
@@ -625,7 +652,8 @@ function settle(
   facts: Record<string, unknown>,
   now: string,
   beforeSettle: () => void,
-  afterSucceed?: (allChecks: DeliveryCheck[], job: DeliveryJobRow) => void
+  afterSucceed?: (allChecks: DeliveryCheck[], job: DeliveryJobRow) => void,
+  timings?: { portMs: number; qaMs: number }
 ): DeliveryJobView {
   return inImmediateTransaction(getDatabase(), () => {
     // 先 update 到 verifying，只有在 running/verifying 时才允许继续 —— 这挡住 cancel 之后的写入。
@@ -650,7 +678,12 @@ function settle(
             WHERE id = ? AND status = 'verifying'`
         )
         .run(payload, now, now, row.id);
-      recordEvent(row, "failed", { code: "qa_failed", checks: allChecks.filter((item) => item.status === "fail") }, now);
+      recordEvent(
+        row,
+        "failed",
+        { code: "qa_failed", checks: allChecks.filter((item) => item.status === "fail"), ...(timings ? { timings } : {}) },
+        now
+      );
     } else {
       getDatabase()
         .prepare(
@@ -661,7 +694,7 @@ function settle(
         )
         .run(payload, now, now, row.id);
       afterSucceed?.(allChecks, getRow(row.id)!);
-      recordEvent(row, "succeeded", { overall }, now);
+      recordEvent(row, "succeeded", { overall, ...(timings ? { timings } : {}) }, now);
     }
     return toView(getRow(row.id)!);
   });
@@ -1034,3 +1067,15 @@ export function reconcileOrphanDrafts(options: {
   return { quarantined, skipped };
 }
 
+/** 终态事件里记的耗时；没有终态就没有耗时，别拿 0 冒充。 */
+function readTimings(jobId: string): { portMs: number; qaMs: number } | null {
+  const event = getDatabase()
+    .prepare(
+      "SELECT payload_json FROM delivery_events WHERE delivery_job_id = ? AND kind IN ('succeeded','failed') ORDER BY created_at DESC, rowid DESC LIMIT 1"
+    )
+    .get(jobId) as { payload_json: string | null } | undefined;
+  const payload = parseJson<{ timings?: { portMs?: number; qaMs?: number } }>(event?.payload_json ?? null, {});
+  const timings = payload.timings;
+  if (!timings || typeof timings.portMs !== "number" || typeof timings.qaMs !== "number") return null;
+  return { portMs: timings.portMs, qaMs: timings.qaMs };
+}

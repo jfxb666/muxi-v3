@@ -6,6 +6,7 @@ import {
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
+import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 
 /**
@@ -90,6 +91,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [planTotal, setPlanTotal] = useState(0);
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [aggregate, setAggregate] = useState<AggregateRow | null>(null);
+  // 耗时显示要有"现在"。只在有任务跑的时候每秒推进一次，静止时不动。
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const anyRunning = (aggregate?.jobs ?? []).some((job) => job.status === "running" || job.status === "verifying");
+  useEffect(() => {
+    if (!anyRunning) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [anyRunning]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // 预检提醒需要用户二次确认：这里存待确认的那一组 checks，避免“点一次就偷偷放行”。
@@ -693,6 +702,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   key={target}
                   target={target}
                   job={job ?? null}
+                  nowMs={nowMs}
                   busy={busy}
                   onRetry={() => job && void run(`retry-${job.id}`, () => window.muxi.delivery.retry({ jobId: job.id }))}
                   onCancel={() => job && void run(`cancel-${job.id}`, () => window.muxi.delivery.cancel({ jobId: job.id }))}
@@ -744,6 +754,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
 function JobCard({
   target,
   job,
+  nowMs,
   busy,
   onRetry,
   onCancel,
@@ -752,6 +763,7 @@ function JobCard({
 }: {
   target: "mp4" | "jianying";
   job: DeliveryJobRow | null;
+  nowMs: number;
   busy: string;
   onRetry: () => void;
   onCancel: () => void;
@@ -761,6 +773,8 @@ function JobCard({
   const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
   const running = job ? ACTIVE.has(job.status) : false;
   const percent = job?.progress?.percent ?? null;
+  const elapsed = job ? elapsedSince(job.startedAt, nowMs) : null;
+  const remaining = job && job.status === "running" ? estimateRemainingMs({ elapsedMs: elapsed, percent }) : null;
   const failedChecks = (job?.checks ?? []).filter((check) => check.status === "fail");
   // 只有终态才谈证据：排队中的任务没有 checks，显示「未校验」会吓人。
   const evidence = job && ["succeeded", "failed", "cancelled"].includes(job.status) ? deliveryEvidence(job.checks, target) : [];
@@ -791,13 +805,15 @@ function JobCard({
           </div>
           <div className="mt-1.5 text-[9.5px]" style={{ color: "var(--color-text-muted)" }}>
             {job.status === "succeeded"
-              ? `已完成${job.finishedAt ? ` · ${formatDateTime(job.finishedAt)}` : ""}`
+              ? `已完成${job.finishedAt ? ` · ${formatDateTime(job.finishedAt)}` : ""}${job.timings ? ` · 用时 ${formatElapsed(job.timings.portMs + job.timings.qaMs)}` : ""}`
               : job.status === "failed"
               ? `${deliveryErrorCopy(job.error?.code).title}${job.error?.message ? `：${job.error.message}` : ""}`
               : job.status === "cancelled"
               ? "已取消"
               : job.progress
-              ? `${deliveryStageCopy(job.progress.stage)}${percent != null ? ` · ${percent}%` : ""}`
+              ? `${deliveryStageCopy(job.progress.stage)}${percent != null ? ` · ${percent}%` : ""}${elapsed != null ? ` · 已用 ${formatElapsed(elapsed)}` : ""}${remaining != null ? ` · 约剩 ${formatElapsed(remaining)}` : ""}`
+              : elapsed != null
+              ? `等待执行 · 已用 ${formatElapsed(elapsed)}`
               : "等待执行"}
           </div>
           {evidence.length > 0 && (
