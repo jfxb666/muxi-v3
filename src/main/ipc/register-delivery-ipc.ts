@@ -1,6 +1,7 @@
 import type { ipcMain } from "electron";
 import { z } from "zod";
 import { MAX_SPEC_BYTES } from "../edit-plan/schemas";
+import { PLAN_ID_PATTERN } from "../edit-plan/canonical";
 import { createAssetMaterialResolver } from "../edit-plan/materials";
 import { DeliveryError, toDeliveryError } from "../edit-plan/errors";
 import {
@@ -51,7 +52,25 @@ function fail(error: unknown): DeliveryEnvelope<never> {
 }
 
 const uuid = z.string().uuid();
-const editPlanIdSchema = z.object({ editPlanId: uuid });
+
+/**
+ * zod 校验失败必须报成可识别的入参错误：裸 ZodError 会被 toDeliveryError 归为
+ * internal_error，UI 只能显示"内部错误"，排查方向全错。
+ */
+function parseInput<TSchema extends z.ZodType>(schema: TSchema, raw: unknown): z.output<TSchema> {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw new DeliveryError("invalid_input", "IPC 入参不合法", {
+      issues: parsed.error.issues.slice(0, 5).map((issue) => ({
+        path: issue.path.join("."),
+        message: issue.message,
+      })),
+    });
+  }
+  return parsed.data;
+}
+const editPlanId = z.string().regex(PLAN_ID_PATTERN, "editPlanId 必须是 plan_<26 base32>");
+const editPlanIdSchema = z.object({ editPlanId });
 const jobIdSchema = z.object({ jobId: uuid });
 
 const createSchema = z.object({
@@ -63,7 +82,7 @@ const createSchema = z.object({
 });
 
 const supersedeSchema = z.object({
-  editPlanId: uuid,
+  editPlanId,
   spec: z.unknown(),
   createdBy: z.string().min(1).max(120),
 });
@@ -75,14 +94,14 @@ const listSchema = z.object({
 });
 
 const deliveryStartSchema = z.object({
-  editPlanId: uuid,
+  editPlanId,
   targets: z.array(z.enum(["mp4", "jianying"])).max(2).optional(),
   mode: z.enum(["ensure", "recreate"]).optional(),
 });
 
 const deliveryListSchema = z.object({
   projectId: uuid,
-  editPlanId: uuid.nullable().optional(),
+  editPlanId: editPlanId.nullable().optional(),
   limit: z.number().int().min(1).max(200).optional(),
 });
 
@@ -101,7 +120,7 @@ function assertSpecSize(spec: unknown): void {
 export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): void {
   handle("muxi:editPlans:create", (_event, raw: unknown) => {
     try {
-      const input = createSchema.parse(raw);
+      const input = parseInput(createSchema, raw);
       assertSpecSize(input.spec);
       return ok(
         createEditPlan({
@@ -119,7 +138,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:editPlans:validate", (_event, raw: unknown) => {
     try {
-      const { editPlanId } = editPlanIdSchema.parse(raw);
+      const { editPlanId } = parseInput(editPlanIdSchema, raw);
       const plan = getEditPlan(editPlanId);
       return ok(validateEditPlan({ editPlanId, resolver: createAssetMaterialResolver(plan.projectId) }));
     } catch (err) {
@@ -129,7 +148,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:editPlans:get", (_event, raw: unknown) => {
     try {
-      const { editPlanId } = editPlanIdSchema.parse(raw);
+      const { editPlanId } = parseInput(editPlanIdSchema, raw);
       return ok(getEditPlan(editPlanId));
     } catch (err) {
       return fail(err);
@@ -138,7 +157,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:editPlans:list", (_event, raw: unknown) => {
     try {
-      const input = listSchema.parse(raw);
+      const input = parseInput(listSchema, raw);
       return ok(
         listEditPlans({
           projectId: input.projectId,
@@ -153,7 +172,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:editPlans:lock", (_event, raw: unknown) => {
     try {
-      const { editPlanId } = editPlanIdSchema.parse(raw);
+      const { editPlanId } = parseInput(editPlanIdSchema, raw);
       return ok(lockEditPlan({ editPlanId }));
     } catch (err) {
       return fail(err);
@@ -162,7 +181,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:editPlans:supersede", (_event, raw: unknown) => {
     try {
-      const input = supersedeSchema.parse(raw);
+      const input = parseInput(supersedeSchema, raw);
       assertSpecSize(input.spec);
       return ok(supersedeEditPlan({ editPlanId: input.editPlanId, spec: input.spec, createdBy: input.createdBy }));
     } catch (err) {
@@ -172,7 +191,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:delivery:start", (_event, raw: unknown) => {
     try {
-      const input = deliveryStartSchema.parse(raw);
+      const input = parseInput(deliveryStartSchema, raw);
       return ok(startDelivery({ editPlanId: input.editPlanId, targets: input.targets, mode: input.mode }));
     } catch (err) {
       return fail(err);
@@ -181,7 +200,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:delivery:get", (_event, raw: unknown) => {
     try {
-      const { jobId } = jobIdSchema.parse(raw);
+      const { jobId } = parseInput(jobIdSchema, raw);
       return ok(getDeliveryJob(jobId));
     } catch (err) {
       return fail(err);
@@ -190,7 +209,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:delivery:list", (_event, raw: unknown) => {
     try {
-      const input = deliveryListSchema.parse(raw);
+      const input = parseInput(deliveryListSchema, raw);
       return ok(
         listDeliveryJobs({ projectId: input.projectId, editPlanId: input.editPlanId ?? undefined, limit: input.limit })
       );
@@ -201,7 +220,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:delivery:aggregate", (_event, raw: unknown) => {
     try {
-      const { editPlanId } = editPlanIdSchema.parse(raw);
+      const { editPlanId } = parseInput(editPlanIdSchema, raw);
       return ok(aggregateDelivery(editPlanId));
     } catch (err) {
       return fail(err);
@@ -210,7 +229,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:delivery:cancel", (_event, raw: unknown) => {
     try {
-      const { jobId } = jobIdSchema.parse(raw);
+      const { jobId } = parseInput(jobIdSchema, raw);
       return ok(cancelDelivery({ jobId }));
     } catch (err) {
       return fail(err);
@@ -219,7 +238,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:delivery:retry", (_event, raw: unknown) => {
     try {
-      const { jobId } = jobIdSchema.parse(raw);
+      const { jobId } = parseInput(jobIdSchema, raw);
       return ok(retryDelivery({ jobId }));
     } catch (err) {
       return fail(err);

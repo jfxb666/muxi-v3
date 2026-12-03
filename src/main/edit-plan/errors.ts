@@ -24,6 +24,7 @@ export type DeliveryErrorCode =
   | "plan_not_found"
   | "delivery_not_found"
   | "invalid_state"
+  | "invalid_input"
   | "project_missing"
   | "draft_name_invalid"
   | "internal_error";
