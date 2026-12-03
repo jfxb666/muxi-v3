@@ -289,20 +289,20 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
-  handle("muxi:delivery:preflight", (_event, raw: unknown) => {
+  handle("muxi:delivery:preflight", async (_event, raw: unknown) => {
     try {
-      return ok(preflightDelivery(parseInput(preflightSchema, raw)));
+      return ok(await preflightDelivery(parseInput(preflightSchema, raw)));
     } catch (err) {
       return fail(err);
     }
   });
 
-  handle("muxi:delivery:start", (_event, raw: unknown) => {
+  handle("muxi:delivery:start", async (_event, raw: unknown) => {
     try {
       const input = parseInput(deliveryStartSchema, raw);
       // 预检在这里算、在服务里判：服务层不能只信 UI。快照同时进 created 事件，
       // 事后能回答「这次交付是在什么环境下被批准的」。
-      const snapshot = preflightDelivery({ editPlanId: input.editPlanId, targets: input.targets });
+      const snapshot = await preflightDelivery({ editPlanId: input.editPlanId, targets: input.targets });
       return ok(
         startDelivery({
           editPlanId: input.editPlanId,

@@ -59,11 +59,24 @@ function seedPlan(status: "validated" | "locked" = "validated") {
   return status === "locked" ? lockEditPlan({ editPlanId: plan.id }) : plan;
 }
 
+
+/** 干净草稿库：测试不该为了预检去 spawn 真 CLI（慢，且在 CI 上没有剪映）。 */
+const cleanLibrary = async () => ({
+  scanned: 0,
+  total: 0,
+  unreadable: [] as string[],
+  unknownSource: [] as string[],
+  nonJianying: [] as string[],
+  unsupportedVersion: [] as string[],
+  writeGuardRefused: [] as string[],
+  ok: true,
+});
 describe("交付预检", () => {
-  it("素材在、目录可写、CLI 在 → ready，且给出体积预估", () => {
+  it("素材在、目录可写、CLI 在、草稿库干净 → ready，且给出体积预估", async () => {
     writeMedia("source.mp4");
     const plan = seedPlan();
-    const result = preflightDelivery({
+    const result = await preflightDelivery({
+      libraryProbe: cleanLibrary,
       editPlanId: plan.id,
       draftsDir,
       capcutCliVersion: "0.36.0",
@@ -74,6 +87,7 @@ describe("交付预检", () => {
       "mp4_output_writable",
       "disk_space",
       "drafts_dir",
+      "draft_library",
       "capcut_cli",
     ]);
     expect(result.checks.every((check) => check.status === "pass")).toBe(true);
@@ -82,47 +96,52 @@ describe("交付预检", () => {
     expect(result.estimatedBytes).toBeGreaterThan(0);
   });
 
-  it("素材缺一个 → fail 并点名，ready 变 false", () => {
+  it("素材缺一个 → fail 并点名，ready 变 false", async () => {
     const plan = seedPlan();
-    const result = preflightDelivery({ editPlanId: plan.id, draftsDir, capcutCliVersion: "0.36.0" });
+    const result = await preflightDelivery({
+      libraryProbe: cleanLibrary, editPlanId: plan.id, draftsDir, capcutCliVersion: "0.36.0" });
     const sources = result.checks.find((check) => check.id === "sources_present");
     expect(sources).toMatchObject({ status: "fail" });
     expect(sources?.message).toContain("source.mp4");
     expect(result.ready).toBe(false);
   });
 
-  it("草稿库不可写 → fail（指向一个文件当目录）", () => {
+  it("草稿库不可写 → fail（指向一个文件当目录）", async () => {
     writeMedia("source.mp4");
     const plan = seedPlan();
     const notADir = path.join(projectRoot, "file-not-dir");
     fs.writeFileSync(notADir, "x");
-    const result = preflightDelivery({ editPlanId: plan.id, draftsDir: notADir, capcutCliVersion: "0.36.0" });
+    const result = await preflightDelivery({
+      libraryProbe: cleanLibrary, editPlanId: plan.id, draftsDir: notADir, capcutCliVersion: "0.36.0" });
     expect(result.checks.find((check) => check.id === "drafts_dir")).toMatchObject({ status: "fail" });
     expect(result.ready).toBe(false);
   });
 
-  it("capcut-cli 缺失 → fail，且这条排在草稿库后面（不是第一个吓人）", () => {
+  it("capcut-cli 缺失 → fail，且这条排在草稿库后面（不是第一个吓人）", async () => {
     writeMedia("source.mp4");
     const plan = seedPlan();
-    const result = preflightDelivery({ editPlanId: plan.id, draftsDir, capcutCliVersion: null });
+    const result = await preflightDelivery({
+      libraryProbe: cleanLibrary, editPlanId: plan.id, draftsDir, capcutCliVersion: null });
     expect(result.checks.find((check) => check.id === "capcut_cli")).toMatchObject({ status: "fail" });
     expect(result.ready).toBe(false);
   });
 
-  it("计划被拒 → plan_state fail（不能靠预检绕过校验状态）", () => {
+  it("计划被拒 → plan_state fail（不能靠预检绕过校验状态）", async () => {
     writeMedia("source.mp4");
     const plan = createEditPlan({ projectId: PROJECT_ID, spec: buildCepSpec(), createdBy: "t" });
     // 手工把状态压成 rejected，模拟「校验没过」的库内事实
     db.prepare("UPDATE edit_plans SET status = 'rejected' WHERE id = ?").run(plan.id);
-    const result = preflightDelivery({ editPlanId: plan.id, draftsDir, capcutCliVersion: "0.36.0" });
+    const result = await preflightDelivery({
+      libraryProbe: cleanLibrary, editPlanId: plan.id, draftsDir, capcutCliVersion: "0.36.0" });
     expect(result.checks.find((check) => check.id === "plan_state")).toMatchObject({ status: "fail" });
     expect(result.ready).toBe(false);
   });
 
-  it("只交付 MP4 时不检查剪映相关项", () => {
+  it("只交付 MP4 时不检查剪映相关项", async () => {
     writeMedia("source.mp4");
     const plan = seedPlan();
-    const result = preflightDelivery({
+    const result = await preflightDelivery({
+      libraryProbe: cleanLibrary,
       editPlanId: plan.id,
       targets: ["mp4"],
       draftsDir: null,
@@ -134,6 +153,47 @@ describe("交付预检", () => {
       "mp4_output_writable",
       "disk_space",
     ]);
+    expect(result.ready).toBe(true);
+  });
+  it("草稿库里有加密工程 → fail，并在 ready 前把它说清", async () => {
+    writeMedia("source.mp4");
+    const plan = seedPlan();
+    const result = await preflightDelivery({
+      editPlanId: plan.id,
+      draftsDir,
+      capcutCliVersion: "0.36.0",
+      libraryProbe: async () => ({
+        scanned: 3,
+        total: 5,
+        unreadable: ["C:/drafts/MUXI-SPIKE-11x"],
+        unknownSource: [],
+        nonJianying: [],
+        unsupportedVersion: [],
+        writeGuardRefused: [],
+        ok: false,
+      }),
+    });
+    const check = result.checks.find((item) => item.id === "draft_library");
+    expect(check).toMatchObject({ status: "fail" });
+    expect(check?.message).toContain("加密或不可读");
+    expect(check?.message).toContain("先整理或换一个草稿库");
+    expect(result.ready).toBe(false);
+  });
+
+  it("体检跑不起来 → 只 warn，不冒充「绝对交不了」", async () => {
+    writeMedia("source.mp4");
+    const plan = seedPlan();
+    const result = await preflightDelivery({
+      editPlanId: plan.id,
+      draftsDir,
+      capcutCliVersion: "0.36.0",
+      libraryProbe: async () => {
+        throw new Error("spawn ENOENT");
+      },
+    });
+    const check = result.checks.find((item) => item.id === "draft_library");
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check?.message).toContain("无法体检草稿库");
     expect(result.ready).toBe(true);
   });
 });

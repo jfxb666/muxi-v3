@@ -184,7 +184,7 @@ describe("纵向自检：方案 → CEP → 预检 → 双交付 → 改版 → 
     const planId = created.plan.id;
 
     // 2) 预检：这台机器能不能交（不是问我们想不想交）
-    const preflight = preflightDelivery({
+    const preflight = await preflightDelivery({
       editPlanId: planId,
       targets: ["mp4", "jianying"],
       draftsDir: DRAFTS_DIR,

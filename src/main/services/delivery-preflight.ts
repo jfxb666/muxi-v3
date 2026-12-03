@@ -4,6 +4,13 @@ import { DeliveryError } from "../edit-plan/errors";
 import { getDatabase } from "../database/connection";
 import { resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { getEditPlan, type EditPlanView } from "./edit-plan-service";
+import {
+  createDraftCliRunner,
+  defaultCapcutCliPath,
+  probeDraftLibrary,
+  summarizeDraftLibrary,
+  type DraftLibraryProbeResult,
+} from "./draft-library-probe";
 
 /**
  * 交付预检（SPEC-10 §25.16）。
@@ -115,15 +122,22 @@ function projectRootOf(plan: EditPlanView): string {
   return row.root_path;
 }
 
-export function preflightDelivery(input: {
+/**
+ * 异步：草稿库体检要真的去问 capcut-cli（每个工程一次 `version`）。
+ * 同步版本会把主线程按在那儿几秒钟——预检的整套意义是「在点开始之前把话说清」，
+ * 不能自己先把界面冻住。
+ */
+export async function preflightDelivery(input: {
   editPlanId: string;
   targets?: Array<"mp4" | "jianying">;
   /** 测试注入：跳过真实剪映草稿库（Windows/macOS 才有）。 */
   draftsDir?: string | null;
   /** 测试注入：覆盖 capcut-cli 版本探测结果。 */
   capcutCliVersion?: string | null;
+  /** 测试注入：替换草稿库体检（默认真的拉起 capcut-cli）。 */
+  libraryProbe?: (draftsDir: string) => Promise<DraftLibraryProbeResult>;
   now?: string;
-}): PreflightResult {
+}): Promise<PreflightResult> {
   const plan = getEditPlan(input.editPlanId);
   const targets = input.targets ?? (["mp4", "jianying"] as const);
   const now = input.now ?? new Date().toISOString();
@@ -227,8 +241,51 @@ export function preflightDelivery(input: {
             }
       );
     }
-    const version = input.capcutCliVersion === undefined ? readCapcutCliVersion() : input.capcutCliVersion;
-    checks.push(
+    // 4b) 草稿库体检：适配器启动时才撞的「守卫」提前问一次。
+    //     这一类拒绝（库里有 11.x 加密工程 / 种子不是 5.9.x / write_guard=refuse）不是重试能解决的，
+    //     必须在点「开始交付」之前就说清，否则用户拿到的只是一个失败任务。
+    if (draftsDir) {
+      const probeLibrary = input.libraryProbe ?? ((dir: string) =>
+        probeDraftLibrary({ draftsDir: dir, run: createDraftCliRunner(defaultCapcutCliPath()) }));
+      try {
+        const library = await probeLibrary(draftsDir);
+        const summary = summarizeDraftLibrary(library);
+        checks.push(
+          library.ok
+            ? {
+                id: "draft_library",
+                label: "草稿库体检",
+                status: "pass",
+                message: summary,
+                evidence: { scanned: library.scanned, total: library.total },
+              }
+            : {
+                id: "draft_library",
+                label: "草稿库体检",
+                status: "fail",
+                message: summary,
+                evidence: {
+                  scanned: library.scanned,
+                  total: library.total,
+                  unreadable: library.unreadable.slice(0, 3),
+                  unsupportedVersion: library.unsupportedVersion.slice(0, 3),
+                  writeGuardRefused: library.writeGuardRefused.slice(0, 3),
+                },
+              }
+        );
+      } catch (error) {
+        // 体检本身跑不起来（CLI 缺失/超时）不能当成「绝不可交付」，降为提醒，
+        // 真正的拦截留给 capcut_cli 那一项和启动时的适配器守卫。
+        checks.push({
+          id: "draft_library",
+          label: "草稿库体检",
+          status: "warn",
+          message: `无法体检草稿库：${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+
+    const version = input.capcutCliVersion === undefined ? readCapcutCliVersion() : input.capcutCliVersion;    checks.push(
       version
         ? { id: "capcut_cli", label: "capcut-cli", status: "pass", message: `已安装 ${version}`, evidence: { version } }
         : {

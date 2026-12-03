@@ -1432,6 +1432,21 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **一个未能绕过的测试事实**：`vi.mock` 替换 `resolveJianyingDraftsDir` 无效——适配器内部直调同模块函数，不走 import 边界。所以真 CLI 测试面对的就是用户真实库。这也是为什么该测试只读用户库、写临时库。
 
 实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **115 文件 / 740 用例 PASS**（连续三次）；`npm run build` PASS。
+
+### 25.22 预检里提前问一次「草稿库守卫」（2026-12-04，第二十三轮）
+
+第二十二轮发现：适配器启动时遍历整个草稿库，任一工程不可读（剪映 11.x 加密）就整体停止。也就是说用户点「开始交付」才被告知环境不行。这一轮把同一件事提前到预检。
+
+| 改动 | 内容 |
+| --- | --- |
+| 新模块 | `src/main/services/draft-library-probe.ts`：`probeDraftLibrary({draftsDir, run, maxProjects=20})` 只读地跑 `capcut projects` + 逐工程 `capcut version`，把拒绝原因分成四类（不可读 / 认不出来源 / 非剪映 / 非 5.9.x）外加 `write_guard=refuse`；`summarizeDraftLibrary()` 给一句可执行的话 |
+| 预检新增 | `draft_library` 检查（排在 `drafts_dir` 之后、`capcut_cli` 之前）：不合格 → `fail` 且消息点名「先整理或换一个草稿库」；体检本身跑不起来 → `warn`（CLI 缺失/超时不该被当成「绝对交不了」，真正的硬拦截交给 `capcut_cli` 与适配器守卫） |
+| 预检变 async | `preflightDelivery()` 返回 `Promise<PreflightResult>`。体检要真的 spawn CLI，同步会把主线程按几秒——预检的意义是「点之前把话说清」，不能自己先冻界面。IPC 的 `muxi:delivery:preflight` 与 `muxi:delivery:start` 处理器改 async，start 先 `await` 预检快照再进服务层 |
+| 上限 | `maxProjects=20`：库很大时不至于把预检拖成几十秒；超出部分不假装检查过（消息里报 scanned/total） |
+
+测试：`tests/draft-library-probe.test.ts` 7 例（干净 / 不可读 / 三类不兼容 / write_guard / 列不出库 / 截断 / 形状），`tests/delivery-preflight.test.ts` 增 2 例（脏库 fail 且 ready=false、体检抛错降级 warn 且 ready 仍 true）。
+
+实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **116 文件 / 749 用例 PASS**；`npm run build` PASS。
 ## 24. 变更记录
 
 | 2026-12-04 | 第二十一轮：真编码器/真 CLI 自检 + capcut 错误分类 |
@@ -1462,6 +1477,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十轮：人工验收清单（`docs/acceptance/2026-12-04-spec-10/ACCEPTANCE_CHECKLIST.md`）——把 AC-1/AC-2/AC-3 三项 NOT RUN 写成可照着点的步骤、判定阈值、证据文件名与「按错误码查第一动作」表 |
 | 2026-12-04 | 第二十一轮：§19 重写为「SPEC 阶段历史边界 + 实施后事实 + 当前仍不做 + 人工验收落点」——原稿只写「不写业务代码」，与仓库现状相反 |
 | 2026-12-04 | 第二十二轮：真编码器/真 CLI 自检 + capcut 错误分类（新增 `capcut_unsupported_library`，§25.21） |
+| 2026-12-04 | 第二十三轮：预检提前问「草稿库守卫」（§25.22），`preflightDelivery` 转 async |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留

@@ -117,8 +117,8 @@ describe("边界与资源不存在", () => {
     });
   });
 
-  it("对不存在的计划开始交付 → plan_not_found", () => {
-    expect(call("muxi:delivery:start", { editPlanId: UNKNOWN_PLAN })).toMatchObject({
+  it("对不存在的计划开始交付 → plan_not_found", async () => {
+    await expect(call("muxi:delivery:start", { editPlanId: UNKNOWN_PLAN })).resolves.toMatchObject({
       ok: false,
       code: "plan_not_found",
     });
