@@ -1391,6 +1391,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-03 | 首版 SPEC：盘点 + 冲突分析 + 方案 B 推荐 + CEP 契约 + 双交付状态机 + v30 DDL + IPC/测试方案 | `NOT RUN`（待审阅） |
 | 2026-12-04 | 代码评审后的行为修正（对应 §25）：新增交付调度器 `delivery-driver`（3s 串行 tick + 启动恢复 + 到期重排）并在 `src/main/index.ts` 接线、退出时 `abortAllRunningDeliveries()`；取消改走 `AbortController` 真正中断端口；C 类 parity 接进 `settle()`（两侧都 succeeded 才追加）；MP4 端口的段序标注 `sequenceSource:'spec'` 且 A 类段序降 warn（回显不是证据）；`readProgress` + `DeliveryJobView.progress` 提供 UI 进度；L3 新增 `source_range_bound`（I3 上界）；`deriveTimeline/deriveExpectedDurationMs` 改抛 `DeliveryError('spec_invalid')`；`deliveryKey` 命中他人计划时派生 `sha256(base|planId)` 防串行；B 类 `draft_name` 改校验命名规则（`draftNameTemplate` 降为展示/参考字段，adapter 才是命名责任源）；`severity` 的 pass 由 `blocking` 改 `info`；新增导出页「双交付（CEP）」面板（计划列表 + 状态 chip + 进度条 + 开始/校验/重试/取消/重新生成）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 95 文件 / 636 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第二轮生产级补强（对应 §25.3）：`qa_failed` 变为可重试、`cancelled` 允许显式重试；剪映端口回传侧车结构字段，B 类新增 `sidecar_schema`/`sidecar_fingerprint`/`timeline_id_match`（读不到给 warn）；`draft_exports.checks_json` 真正落盘；草稿路径冲突判定改用 `normalizePathForCompare` 且跨项目比较，隔离后缀按 attempt 生成。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 96 文件 / 650 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第三轮：补上 CEP 生产入口（对应 §25.4）——新增 `src/main/edit-plan/from-variant.ts` 把方案确定性派生为 CEP（缺指纹/不可用/项目外一律拒绝）；`createEditPlanFromVariant` + `muxi:editPlans:createFromVariant` + preload 与面板入口；`createEditPlan` 补 I13 `batch_duration_window`（fail 即 rejected）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 97 文件 / 659 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1437,3 +1438,19 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 6 | **IPC 入参契约错**（新发现，阻断级） | `edit_plans.id` 是 `plan_<26 base32>`，但 12 个 channel 的入参 schema 却按 `uuid` 校验 → 前端拿 `plan.id` 调 get/validate/lock/start 全部被判 `invalid_input`，面板等于不可用。改为 `z.string().regex(PLAN_ID_PATTERN)`；zod 失败统一经 `parseInput()` 报 `invalid_input`（新增错误码）并带 `details.issues` 前 5 条，不再被归成 `internal_error` | `tests/delivery-ipc.test.ts`（channel 面 + 2 例入参 + 2 例资源不存在 + 建/读回环） |
 
 **这一轮刻意没做**：`render_jobs` 并线（§25.2 #1）、恢复流程的草稿扫描与 `.tmp` 清理（#3）、`draft_meta_id_match` 与轨存在性（#2 剩余）、`materials.ts` 异步哈希（#6）、`expectedDurationMs` 与 `displayName` 的契约偏离（#7）、shared 类型导出（#8）。
+
+### 25.4 2026-12-04 第三轮：补上"CEP 生产入口"（此前产品不可达）
+
+第二轮结束时，`edit_plans` 只能是测试或外部脚本插进去的行——**没有任何代码把 `variants`/`variant_segments` 翻译成 CEP**，导出页的双交付面板永远是空列表，用户走不到「开始交付」。这一轮把这条链路接通，并补上 I13 的落库检查。
+
+| # | 改动 | 关键实现 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 方案 → CEP 的确定性派生 | 新增 `src/main/edit-plan/from-variant.ts`：`buildCepSpecFromVariant(variantId)` 读 `variants`/`batches`/`projects.root_path` + `variant_segments LEFT JOIN assets`（按 `order_index`），产出 `sources`（按 `asset_id` 去重、`relPath` 相对项目根）、`segments`（`role` 由 `variant_segments.role` 映射，缺省首段 `hook`、末段 `ending`；`continuity` 只在**同素材且上一段 `srcOutMs === 本段 srcInMs`** 时为 `continuous`）、`style.canvas`（`evenDimension(min(1080, 素材宽))`，与原尺寸不同则 warning）、`captions.mode:'none'`、`outro/template:null` | `tests/edit-plan-from-variant.test.ts` 9 例（相对路径、continuity 三态、role 映射、时长越界只告警、四种拒绝） |
+| 2 | 拒绝而非猜 | 缺片段 → `invalid_input`；素材 `availability_status !== 'available'` 或时长/宽高缺失 → `source_missing`；`content_hash` 非 64hex → `source_hash_mismatch`（提示重新探测）；素材不在 `root_path` 下 → `spec_invalid`（I11 不允许绝对路径） | 同上四例 |
+| 3 | **I13 批次窗口落库** | `createEditPlan` 在 `validateSemanticsOnly` 之后追加 `batch_duration_window`（L2，fail → `rejected`，evidence 带 `expectedDurationMs/minMs/maxMs`）；批次缺失或窗口缺失返回 null（不凭猜测拦人） | 同上「总时长越界 → rejected」断言该 checkId |
+| 4 | IPC + preload + UI 入口 | 新 channel `muxi:editPlans:createFromVariant`（`{variantId, createdBy}` → `{plan, warnings}`，入参走 `parseInput`）；preload `editPlans.createFromVariant`；`DualDeliveryPanel` 顶部加「从方案生成 CEP」行（批次 `batches.list` → 方案 `batches.variants` 两个 `<select>` + 生成按钮，成功后自动选中新计划并把首条 warning 显示在面板里） | `tests/delivery-ipc.test.ts` channel 面改为 13 契约 + 1 宿主扩展；`npm run build` PASS |
+
+**这一轮也没做（原因写清，别误当完成）**：
+- **`render_jobs` 并线仍未做**：`render_jobs.clip_id` 是 `NOT NULL REFERENCES clips(id)`，而 CEP 交付没有 `clips` 行——真接上去要么为每份 CEP 造一条"合成 clip"，要么改 `render_jobs` 的可空性（属于既有表语义变更）。这是**需要产品决策的 schema 问题**，不是纯工程改动，留给下一阶段（Q-14）。
+- `mp4` 的产物证据仍活在 `delivery_jobs.checks_json` + `delivery_events` 里，不进 `qa_reports`：同理受 `qa_reports.render_job_id NOT NULL` 限制。
+- 恢复流程的草稿扫描、`materials.ts` 异步哈希、shared 类型导出：与上一轮结论一致，仍在 §25.2 清单里。

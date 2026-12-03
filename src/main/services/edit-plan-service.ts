@@ -5,6 +5,7 @@ import { DeliveryError } from "../edit-plan/errors";
 import type { CepEnvelope, CepSpec } from "../edit-plan/schemas";
 import { deriveExpectedDurationMs } from "../edit-plan/time";
 import { parseCepSpec } from "../edit-plan/validate";
+import { buildCepSpecFromVariant } from "../edit-plan/from-variant";
 import {
   validateSemanticsOnly,
   validateCepDocument,
@@ -193,7 +194,12 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
 
     const document = { schemaVersion: 1 as const, envelope, spec };
     const semantics = validateSemanticsOnly(document);
-    const status: PlanStatus = semantics.status === "rejected" ? "rejected" : "validated";
+    // I13：批次时长窗口是产品侧约束（用户设的 30–60s），语义校验看不到批次表，
+    // 这里补一次，让"越界"在创建阶段就被记为 rejected，而不是等到执行时才发现。
+    const windowCheck = batchDurationWindowCheck(input.batchId ?? null, expectedDurationMs);
+    const checks = windowCheck ? [...semantics.checks, windowCheck] : semantics.checks;
+    const rejected = semantics.status === "rejected" || windowCheck?.status === "fail";
+    const status: PlanStatus = rejected ? "rejected" : "validated";
 
     getDatabase()
       .prepare(
@@ -215,7 +221,7 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
         JSON.stringify(envelope),
         expectedDurationMs,
         status,
-        JSON.stringify({ status: semantics.status, checks: semantics.checks }),
+        JSON.stringify({ status: rejected ? "rejected" : "validated", checks }),
         status === "validated" ? now : null,
         input.supersedesPlanId ?? null,
         input.createdBy,
@@ -231,6 +237,31 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
 
     return toView(requireRow(planId));
   });
+}
+
+/**
+ * 批次时长窗口（I13）。批次或窗口缺失时返回 null（不凭猜测拦人）。
+ * ms → s 取半开区间：视频必须 >= min*1000 且 <= max*1000。
+ */
+function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: number): PlanCheck | null {
+  if (!batchId) return null;
+  const row = getDatabase()
+    .prepare("SELECT duration_min_sec AS lo, duration_max_sec AS hi FROM batches WHERE id = ?")
+    .get(batchId) as { lo: number; hi: number } | undefined;
+  if (!row) return null;
+  const loMs = row.lo * 1000;
+  const hiMs = row.hi * 1000;
+  const ok = expectedDurationMs >= loMs && expectedDurationMs <= hiMs;
+  return {
+    id: 'batch_duration_window',
+    level: 'L2',
+    status: ok ? 'pass' : 'fail',
+    severity: ok ? 'info' : 'blocking',
+    message: ok
+      ? `总时长 ${expectedDurationMs}ms 落在批次窗口 [${loMs}, ${hiMs}]ms`
+      : `总时长 ${expectedDurationMs}ms 超出批次窗口 [${loMs}, ${hiMs}]ms，请回到编排里调整片段`,
+    evidence: { expectedDurationMs, minMs: loMs, maxMs: hiMs },
+  };
 }
 
 /** L3/L4 需要文件系统：validate 命令在素材重新导入后可以反复调用。 */
@@ -292,4 +323,27 @@ export function supersedeEditPlan(input: {
     supersedesPlanId: previous.id,
     now: input.now,
   });
+}
+
+/**
+ * 从既有「整组策划」结果生成 CEP（SPEC-10 §16 的入口）。
+ *
+ * 这一步之前完全缺失：v30 之后 CEP 是唯一编辑真相，但没有任何代码把
+ * variants/variant_segments 翻译成 CEP，导出页的双交付面板永远是空列表。
+ */
+export function createEditPlanFromVariant(input: {
+  variantId: string;
+  createdBy: string;
+  now?: string;
+}): { plan: EditPlanView; warnings: string[] } {
+  const derived = buildCepSpecFromVariant(input.variantId);
+  const plan = createEditPlan({
+    projectId: derived.projectId,
+    batchId: derived.batchId,
+    variantId: derived.variantId,
+    spec: derived.spec,
+    createdBy: input.createdBy,
+    now: input.now,
+  });
+  return { plan, warnings: derived.warnings };
 }

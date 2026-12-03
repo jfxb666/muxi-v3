@@ -66,6 +66,7 @@ describe("channel 面", () => {
         "muxi:delivery:retry",
         "muxi:delivery:start",
         "muxi:editPlans:create",
+        "muxi:editPlans:createFromVariant",
         "muxi:editPlans:get",
         "muxi:editPlans:list",
         "muxi:editPlans:lock",

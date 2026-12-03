@@ -265,6 +265,8 @@ const api = {
     list: (input: { projectId: string; variantId?: string | null; limit?: number }) => invoke("muxi:editPlans:list", input),
     lock: (input: { editPlanId: string }) => invoke("muxi:editPlans:lock", input),
     supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) => invoke("muxi:editPlans:supersede", input),
+    createFromVariant: (input: { variantId: string; createdBy: string }) =>
+      invoke("muxi:editPlans:createFromVariant", input),
   },
   delivery: {
     start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) =>
@@ -274,7 +276,6 @@ const api = {
     aggregate: (input: { editPlanId: string }) => invoke("muxi:delivery:aggregate", input),
     cancel: (input: { jobId: string }) => invoke("muxi:delivery:cancel", input),
     retry: (input: { jobId: string }) => invoke("muxi:delivery:retry", input),
-    executeNext: () => invoke("muxi:delivery:executeNext"),
   },
   appVersion: "0.2.3",
 };

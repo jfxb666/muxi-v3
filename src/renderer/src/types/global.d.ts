@@ -251,6 +251,7 @@ declare global {
         list: (input: { projectId: string; variantId?: string | null; limit?: number }) => Promise<unknown>;
         lock: (input: { editPlanId: string }) => Promise<unknown>;
         supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) => Promise<unknown>;
+        createFromVariant: (input: { variantId: string; createdBy: string }) => Promise<unknown>;
       };
       delivery: {
         start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) => Promise<unknown>;
@@ -259,7 +260,6 @@ declare global {
         aggregate: (input: { editPlanId: string }) => Promise<unknown>;
         cancel: (input: { jobId: string }) => Promise<unknown>;
         retry: (input: { jobId: string }) => Promise<unknown>;
-        executeNext: () => Promise<unknown>;
       };
       appVersion: string;
     };

@@ -85,6 +85,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string>("");
   const [loading, setLoading] = useState(true);
+  // 从「整组策划」结果生成 CEP：此前界面完全没有入口，面板永远是空列表。
+  const [batches, setBatches] = useState<Array<{ id: string; name: string }>>([]);
+  const [variants, setVariants] = useState<Array<{ id: string; title: string }>>([]);
+  const [genBatch, setGenBatch] = useState("");
+  const [genVariant, setGenVariant] = useState("");
   const loadSeq = useRef(0);
   const selectedRef = useRef("");
   const aggregateRef = useRef<AggregateRow | null>(null);
@@ -125,6 +130,64 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   useEffect(() => {
     void loadPlans();
   }, [loadPlans]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const result = (await window.muxi.batches.list({ projectId })) as IpcResult<Array<{ id: string; name: string }>>;
+      if (cancelled || !result.ok) return;
+      setBatches(result.data.map((row) => ({ id: row.id, name: row.name })));
+      setGenBatch((current) => current || result.data[0]?.id || "");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!genBatch) {
+      setVariants([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const result = (await window.muxi.batches.variants({ batchId: genBatch })) as IpcResult<
+        Array<{ id: string; title: string | null }>
+      >;
+      if (cancelled || !result.ok) return;
+      setVariants(result.data.map((row) => ({ id: row.id, title: row.title ?? row.id.slice(0, 8) })));
+      setGenVariant((current) => current || result.data[0]?.id || "");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [genBatch]);
+
+  async function createFromVariant() {
+    if (!genVariant) return;
+    setBusy("generate");
+    setError(null);
+    setNotice(null);
+    try {
+      const result = (await window.muxi.editPlans.createFromVariant({
+        variantId: genVariant,
+        createdBy: "renderer",
+      })) as IpcResult<{ plan: EditPlanRow; warnings: string[] }>;
+      if (!result.ok) {
+        setError(result.message || result.error || "生成 CEP 失败");
+        return;
+      }
+      setSelectedPlanId(result.data.plan.id);
+      setNotice(
+        result.data.warnings.length > 0
+          ? `已生成 CEP v${result.data.plan.planVersion}（${result.data.plan.status}）。提示：${result.data.warnings[0]}`
+          : `已生成 CEP v${result.data.plan.planVersion}（${result.data.plan.status}），可以点「校验」。`
+      );
+      await loadPlans();
+    } finally {
+      setBusy("");
+    }
+  }
 
   // 计划列表轻量刷新：新建计划后不用手动刷新页面。
   useEffect(() => {
@@ -250,6 +313,43 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       {notice && (
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-mint)" }}>{notice}</div>
       )}
+
+      <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">
+        <span style={{ color: "var(--color-text-dim)" }}>从方案生成 CEP</span>
+        <select
+          className="mui-input !py-1 !text-[10px]"
+          value={genBatch}
+          onChange={(event) => {
+            setGenBatch(event.target.value);
+            setGenVariant("");
+          }}
+          title="选择一组策划"
+        >
+          {batches.length === 0 && <option value="">（无批次）</option>}
+          {batches.map((row) => (
+            <option key={row.id} value={row.id}>{row.name}</option>
+          ))}
+        </select>
+        <select
+          className="mui-input !py-1 !text-[10px]"
+          value={genVariant}
+          onChange={(event) => setGenVariant(event.target.value)}
+          title="选择要交付的方案"
+        >
+          {variants.length === 0 && <option value="">（该批次无方案）</option>}
+          {variants.map((row) => (
+            <option key={row.id} value={row.id}>{row.title}</option>
+          ))}
+        </select>
+        <button
+          className="mui-btn !px-2.5 !py-1 !text-[10px]"
+          disabled={!genVariant || busy !== ""}
+          onClick={() => void createFromVariant()}
+          title="把方案里的片段、素材指纹与画布参数固化成一份不可变 CEP"
+        >
+          {busy === "generate" ? <Loader2 size={12} className="animate-spin" /> : <Scissors size={12} />} 生成
+        </button>
+      </div>
 
       {loading ? (
         <div className="p-4 text-center text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>

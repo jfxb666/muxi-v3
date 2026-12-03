@@ -11,6 +11,7 @@ import {
   lockEditPlan,
   supersedeEditPlan,
   validateEditPlan,
+  createEditPlanFromVariant,
 } from "../services/edit-plan-service";
 import {
   aggregateDelivery,
@@ -81,6 +82,11 @@ const createSchema = z.object({
   createdBy: z.string().min(1).max(120),
 });
 
+const createFromVariantSchema = z.object({
+  variantId: uuid,
+  createdBy: z.string().min(1).max(120),
+});
+
 const supersedeSchema = z.object({
   editPlanId,
   spec: z.unknown(),
@@ -131,6 +137,20 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
           createdBy: input.createdBy,
         })
       );
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // 从既有方案推导 CEP：没有这个入口，双交付面板永远是空列表。
+  handle("muxi:editPlans:createFromVariant", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(createFromVariantSchema, raw);
+      const { plan, warnings } = createEditPlanFromVariant({
+        variantId: input.variantId,
+        createdBy: input.createdBy,
+      });
+      return ok({ plan, warnings });
     } catch (err) {
       return fail(err);
     }
