@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
+import { deliveryEvidence } from "../lib/delivery-evidence";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 
 /**
@@ -761,6 +762,8 @@ function JobCard({
   const running = job ? ACTIVE.has(job.status) : false;
   const percent = job?.progress?.percent ?? null;
   const failedChecks = (job?.checks ?? []).filter((check) => check.status === "fail");
+  // 只有终态才谈证据：排队中的任务没有 checks，显示「未校验」会吓人。
+  const evidence = job && ["succeeded", "failed", "cancelled"].includes(job.status) ? deliveryEvidence(job.checks, target) : [];
   const Icon = target === "mp4" ? Film : Scissors;
 
   return (
@@ -797,6 +800,15 @@ function JobCard({
               ? `${deliveryStageCopy(job.progress.stage)}${percent != null ? ` · ${percent}%` : ""}`
               : "等待执行"}
           </div>
+          {evidence.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {evidence.map((item) => (
+                <span key={item.id} title={item.detail || item.label}>
+                  <Chip tone={item.tone}>{item.label}</Chip>
+                </span>
+              ))}
+            </div>
+          )}
           {job.status === "failed" && (
             <div className="mt-1 text-[9px]" style={{ color: "var(--color-text-dim)" }}>
               {deliveryErrorCopy(job.error?.code).hint}

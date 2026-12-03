@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+
+import { deliveryEvidence } from "../src/renderer/src/lib/delivery-evidence";
+
+/**
+ * 证据 chip：只把「人真正要判断的三件事」放上去，并且**没有证据就说没有**。
+ *
+ * 这条容易做错的地方不是选哪些 check，而是「缺失时的表达」：如果某条证据不存在就
+ * 不显示 chip，界面看起来和「全部通过」一模一样——用户会把沉默读成绿灯。
+ */
+
+const pass = (id: string, message = "ok") => ({ id, status: "pass", message });
+
+describe("mp4 证据", () => {
+  it("画面来源通过时给绿灯，并带上比对说明", () => {
+    const chips = deliveryEvidence([pass("mp4_frame_source_match", "3 段的成片画面都能对回声明素材")], "mp4");
+    expect(chips[0]).toMatchObject({ id: "frame-source", tone: "mint", label: "画面来源已核" });
+    expect(chips[0].detail).toContain("对回");
+  });
+
+  it("画面来源对不上时给红灯，标签直接说结论", () => {
+    const chips = deliveryEvidence(
+      [{ id: "mp4_frame_source_match", status: "fail", message: "1 段的画面与声明素材对不上，最差第 2 段差 96" }],
+      "mp4",
+    );
+    expect(chips[0]).toMatchObject({ id: "frame-source", tone: "danger", label: "画面来源不符" });
+  });
+
+  it("没有这条证据时必须显式说「未核」，不能静默", () => {
+    const chips = deliveryEvidence([pass("mp4_file_exists")], "mp4");
+    expect(chips[0]).toMatchObject({ id: "frame-source", tone: "neutral", label: "画面来源未核" });
+    expect(chips[0].detail).toContain("没有做逐段比对");
+  });
+
+  it("段序 check 是 pass 时不出 chip（回显不是证据，pass 也不值得夸）", () => {
+    const chips = deliveryEvidence([pass("mp4_segment_sequence"), pass("mp4_frame_source_match")], "mp4");
+    expect(chips.map((chip) => chip.id)).toEqual(["frame-source"]);
+  });
+
+  it("段序为 warn 时给出「未验证」提示", () => {
+    const chips = deliveryEvidence(
+      [pass("mp4_frame_source_match"), { id: "mp4_segment_sequence", status: "warn", message: "回显" }],
+      "mp4",
+    );
+    expect(chips[1]).toMatchObject({ id: "sequence", tone: "warning", label: "段序未验证" });
+  });
+});
+
+describe("剪映证据", () => {
+  it("侧车与 lint 都通过时给两条绿灯", () => {
+    const chips = deliveryEvidence([pass("draft_sidecar_present"), pass("draft_lint")], "jianying");
+    expect(chips.map((chip) => chip.tone)).toEqual(["mint", "mint"]);
+  });
+
+  it("草稿没跑 lint 时明确说「未跑 lint」", () => {
+    const chips = deliveryEvidence([pass("draft_sidecar_present")], "jianying");
+    expect(chips[1]).toMatchObject({ id: "lint", tone: "neutral", label: "未跑 lint" });
+  });
+
+  it("两侧一致性只在真有这条证据时出现", () => {
+    const without = deliveryEvidence([pass("draft_sidecar_present")], "jianying");
+    expect(without.some((chip) => chip.id === "parity")).toBe(false);
+    const withParity = deliveryEvidence([pass("delivery_parity_duration", "两侧 6000ms")], "jianying");
+    expect(withParity.find((chip) => chip.id === "parity")?.tone).toBe("mint");
+  });
+});

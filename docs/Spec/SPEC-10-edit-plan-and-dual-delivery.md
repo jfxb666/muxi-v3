@@ -1447,6 +1447,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十五轮：场景检测实测不可靠（漏测切点）→ 改为缩略帧来源比对（§25.24） |
 | 2026-12-04 | 第二十六轮：坏素材的失败指到具体段（§25.25）——`SegmentRenderError` + `failed` 事件带 details |
 | 2026-12-04 | 第二十七轮：错误码单一定义源 + 文案表穷尽（§25.26）——`DELIVERY_ERROR_CODES` 派生类型、`Record<DeliveryErrorCode, …>` 让 tsc 代替人肉对表 |
+| 2026-12-04 | 第二十八轮：交付卡片显示证据 chip（§25.27）——「没有证据」必须显式写成「未核」，不能静默 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1879,3 +1880,23 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 
 **验收**：全量 **119 文件 / 762 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
+### 25.27 卡片上的证据 chip：没有证据要说「未核」，不能静默（2026-12-04，第二十八轮）
+
+**问题不是「缺一个 UI」，是「缺一句诚实」。** A 类十几条 check、B 类七八条，全列在卡片上等于没列；但只挑几条显示又有陷阱：某条证据不存在时若干脆不显示，界面与「全部通过」长得一模一样，用户会把沉默读成绿灯。
+
+**做法**（`src/renderer/src/lib/delivery-evidence.ts`）：把 checks 翻译成最多三条证据 chip，三态齐全。
+
+| 目标 | chip | pass | 缺失 | 其他 |
+| --- | --- | --- | --- | --- |
+| mp4 | 画面来源 | mint「画面来源已核」 | neutral「画面来源未核」+ 说明为什么没测 | fail 为 danger「画面来源不符」 |
+| mp4 | 段序 | 不出 chip（回显不是证据） | 不出 | warn 为「段序未验证」 |
+| 剪映 | 侧车 | mint「侧车就位」 | neutral「侧车缺失」 | fail 为 danger |
+| 剪映 | lint | mint「lint 通过」 | neutral「未跑 lint」 | fail 为 danger |
+| 剪映 | 两侧一致性 | 仅当 `delivery_parity_duration` 存在时出现 | 不出现 | 按 status 取色 |
+
+**两个刻意的判断**：
+
+- 段序 check 即使 pass 也不出 chip。它的 pass 只表示「端口回显的段序与 CEP 一致」，不表示产物段序被解复用验证过（§25.4）；把回显当证据夸一遍，等于把未验证包装成已验证。
+- 只有终态（`succeeded`/`failed`/`cancelled`）才渲染证据行。排队中的任务没有 checks，此时显示「画面来源未核」是在制造焦虑，不是在提供信息。
+
+**验收**：`tests/delivery-evidence.test.ts` 8 例（三态、缺失显式、段序 pass 不出 chip、parity 条件出现）；全量 120 文件 / 770 用例 PASS（2026-12-04 实测）；`tsc -b --noEmit` 0 error；`npm run build` PASS。

@@ -1,0 +1,81 @@
+/**
+ * 把 QA checks 里「最值得给人看的那几条」翻译成卡片上的证据 chip。
+ *
+ * 为什么不直接把 checks 全列出来：A 类有十几条，全列等于没列。人在看交付结果时
+ * 只关心三件事——画面是不是我选的那些段、草稿结构与 lint 过没过、两侧时长是否一致。
+ * 其余的（文件存在、大小、可解码）已经是失败即拦的门槛，没必要占用视觉。
+ *
+ * 关键取舍：**没有证据要显式说「未校验」**，而不是干脆不显示这条 chip。
+ * 「没显示」和「显示为未校验」在用户眼里差别很大，前者会被读成「一切正常」。
+ */
+
+export type EvidenceTone = "mint" | "warning" | "danger" | "neutral";
+
+export interface EvidenceChip {
+  id: string;
+  label: string;
+  tone: EvidenceTone;
+  detail: string;
+}
+
+export interface CheckLike {
+  id: string;
+  status: string;
+  message?: string;
+}
+
+const TONE_BY_STATUS: Record<string, EvidenceTone> = {
+  pass: "mint",
+  warn: "warning",
+  fail: "danger",
+};
+
+function chip(
+  id: string,
+  label: string,
+  status: string | undefined,
+  detail: string,
+  missingLabel = "未校验",
+  missingDetail = "没有这条证据（不代表通过）",
+): EvidenceChip {
+  if (!status) return { id, label: missingLabel, tone: "neutral", detail: missingDetail };
+  return { id, label, tone: TONE_BY_STATUS[status] ?? "neutral", detail };
+}
+
+export function deliveryEvidence(
+  checks: readonly CheckLike[] | null | undefined,
+  target: "mp4" | "jianying",
+): EvidenceChip[] {
+  const byId = new Map((checks ?? []).map((check) => [check.id, check]));
+  const chips: EvidenceChip[] = [];
+
+  if (target === "mp4") {
+    const frame = byId.get("mp4_frame_source_match");
+    chips.push(
+      chip(
+        "frame-source",
+        frame?.status === "fail" ? "画面来源不符" : "画面来源已核",
+        frame?.status,
+        frame?.message ?? "",
+        "画面来源未核",
+        "没有做逐段比对（抽样上限、缺素材或多个端口未执行）",
+      ),
+    );
+    const sequence = byId.get("mp4_segment_sequence");
+    // 段序 check 的 pass 本身也可能是「回显不是证据」，所以只在 warn 时出 chip
+    if (sequence && sequence.status !== "pass") {
+      chips.push(chip("sequence", "段序未验证", sequence.status, sequence.message ?? ""));
+    }
+    return chips;
+  }
+
+  const sidecar = byId.get("draft_sidecar_present");
+  chips.push(chip("sidecar", "侧车就位", sidecar?.status, sidecar?.message ?? "", "侧车缺失"));
+  const lint = byId.get("draft_lint");
+  chips.push(
+    chip("lint", "lint 通过", lint?.status, lint?.message ?? "", "未跑 lint", "草稿没有经过 capcut-cli 自查"),
+  );
+  const parity = byId.get("delivery_parity_duration");
+  if (parity) chips.push(chip("parity", "两侧时长一致", parity.status, parity.message ?? ""));
+  return chips;
+}
