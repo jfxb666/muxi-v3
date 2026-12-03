@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
+import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 
 /**
  * 双交付面板（导出页）：把 CEP 计划与 MP4 / 剪映两条交付任务暴露给用户。
@@ -205,6 +206,33 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       const seen = new Set(plans.map((item) => item.id));
       setPlans([...plans, ...result.data.plans.filter((item) => !seen.has(item.id))]);
       setPlanTotal(result.data.total);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveRevision(segments: DraftSegment[]) {
+    if (!plan) return;
+    setBusy("save-revision");
+    setError(null);
+    setNotice(null);
+    try {
+      const result = (await window.muxi.editPlans.revise({
+        editPlanId: plan.id,
+        segments,
+        createdBy: "renderer",
+      })) as IpcResult<EditPlanRow>;
+      if (!result.ok) {
+        setError(result.message || result.error || "保存新版本失败");
+        return;
+      }
+      setSelectedPlanId(result.data.id);
+      setNotice(
+        result.data.status === "validated"
+          ? `已保存 v${result.data.planVersion}，可以点「开始交付」。`
+          : `已保存 v${result.data.planVersion}，但校验未通过（${result.data.status}）：先看校验原因再交付。`
+      );
+      await loadPlans();
     } finally {
       setBusy("");
     }
@@ -442,6 +470,15 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               </div>
             )}
           </div>
+
+          {plan ? (
+            <EditPlanSegmentEditor
+              plan={plan}
+              busy={busy !== ""}
+              locked={plan.status === "locked"}
+              onSave={(segments) => void saveRevision(segments)}
+            />
+          ) : null}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {(["mp4", "jianying"] as const).map((target) => {

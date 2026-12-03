@@ -279,6 +279,17 @@ const api = {
     get: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:get", input),
     list: (input: { projectId: string; variantId?: string | null; limit?: number; offset?: number }) =>
       invokeDelivery("muxi:editPlans:list", input),
+    revise: (input: {
+      editPlanId: string;
+      segments: Array<{
+        assetId: string;
+        srcInMs: number;
+        srcOutMs: number;
+        role?: "hook" | "body" | "ending" | "outro";
+        audioMode?: "source" | "mute";
+      }>;
+      createdBy: string;
+    }) => invokeDelivery("muxi:editPlans:revise", input),
     lock: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:lock", input),
     supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) =>
       invokeDelivery("muxi:editPlans:supersede", input),

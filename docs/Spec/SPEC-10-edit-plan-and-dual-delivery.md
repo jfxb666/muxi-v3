@@ -1088,7 +1088,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ## 15. IPC / preload / 渲染层影响面
 
-### 15.1 新增 channel（12 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+### 15.1 新增 channel（13 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
 
 统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
 | channel | 入参（zod） | 返回 | 说明 |
@@ -1097,7 +1097,8 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:validate` | `{ projectId, planId }` | `{ status, checks[] }` | L1–L4 全跑，写 `validation_json` |
 | `muxi:editPlans:get` | `{ projectId, planId }` | `EditPlanView` | |
 | `muxi:editPlans:list` | `{ projectId, variantId?, batchId?, status?, limit }` | `EditPlanView[]` | `limit ≤ 200` |
-| `muxi:editPlans:lock` | `{ projectId, planId }` | `EditPlanView` | `validated→locked`；`locked` 不可再被 supersede（§8.2 #3） |
+| `muxi:editPlans:lock` | `{ editPlanId }` | `EditPlanView` | `validated→locked`；锁定只锁内容，可被新版本取代（§8.2 #3 / §25.11） |
+| `muxi:editPlans:revise` | `{ editPlanId, segments[{ assetId, srcInMs, srcOutMs, role?, audioMode? }], createdBy }` | `EditPlanView`（新行） | 段级改版：只换段清单，其余字段沿用基线；continuity 由服务端按「同素材且首尾相接」推导；新版本照常走 L1/L2 与批次窗口（§25.12） |
 | `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行已 superseded → `invalid_state`；locked 可被取代但内容不变 |
 | `muxi:delivery:start` | `{ projectId, planId, targets: ('mp4'\|'jianying')[], mode: 'ensure'\|'recreate' }` | `{ jobs: DeliveryJobView[] }` | 幂等入口 |
 | `muxi:delivery:get` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | |
@@ -1105,7 +1106,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:aggregate` | `{ projectId, planId }` | `{ aggregate, mp4?, jianying? }` | 派生值，不落库 |
 | `muxi:delivery:cancel` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | mp4 附带 `cancelRender` |
 | `muxi:delivery:retry` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码直接拒 `not_retryable` |
-| `muxi:delivery:executeNext` | 无 | `DeliveryJobView \| null` | **实现扩展**（12 个契约 channel 之外）：认领队首 queued 任务并同步跑完；队列空时返回 `null` |
+| `muxi:delivery:executeNext` | 无 | `DeliveryJobView \| null` | **实现扩展**（13 个契约 channel 之外）：认领队首 queued 任务并同步跑完；队列空时返回 `null` |
 
 **实现对齐说明（2026-12-03）**：落地时入参形态收敛为 `{ editPlanId }`（`editPlans:*`）与 `{ jobId }`（`delivery:get/cancel/retry`）——服务层从行里反查 `project_id` 并做归属校验，所以上表的 `{ projectId, planId }` 读作 `{ editPlanId }`。§15.2 中 `muxi:render:startVariant` 增加可选 `editPlanId` 尚未接线（render 侧仍走既有 variant 路径），列为下一阶段任务，不在本次实现范围内。
 ### 15.2 变更 channel（向后兼容）
@@ -1401,6 +1402,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八轮：主线程不冻 + 线上类型收敛（对应 §25.9）——L3 哈希改流式异步（`createReadStream` + `for await`），`validateCepDocument`/`validateEditPlan` 全链路 async；新增 `src/shared/schemas/delivery-ipc.ts` 与类型锁测试；修掉面板把 `aggregate.mp4`（状态字符串）当任务行用的真 bug，改为从 `aggregate.jobs` 取。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 102 文件 / 685 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第九轮：失败路径的脏数据窗口（对应 §25.10）——剪映端口抛错后立即按 `onlyDeliveryJobId` 扫描并隔离遗留草稿（窗口从「下次启动」缩到「同一 tick」）；新增 `cleanStaleRenderParts()` 在 MP4 渲染前清掉上一轮的 `part_*.mp4`，避免 concat 拼进旧片段。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 103 文件 / 689 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十轮：让「改一版」走得通（对应 §25.11）——修正 §8.2：`locked` 只锁内容、可被新版本取代（旧行保留 `locked_at`/`spec_sha256`）；`createEditPlanFromVariant` 与 IPC 支持 `supersedesPlanId`，面板每行加「改一版」；`listEditPlans` 返回 `{plans,total}` + `offset`，面板显示「已加载/总数」与「显示更多」。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 103 文件 / 690 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第十一轮：段级改版（对应 §25.12）——新增 `reviseEditPlan()` 与 `muxi:editPlans:revise`（13 个契约 channel）；只换段清单、continuity 由服务端推导；新增 `EditPlanSegmentEditor`（上移/下移/删除/角色/静音/保存为新版本）；SPEC §15.1 的 lock 语义与 channel 计数同步更新。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 104 文件 / 695 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1548,3 +1550,17 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 3 | 计划列表只有一个 `limit`，版本一多就只能看到最近 30 条，看不到总计 | `listEditPlans` 返回 `{ plans, total }` 并支持 `offset`；新增 `EditPlanListDto`；面板显示 `已加载/总数` 并在有更多时给「显示更多」 | `tests/edit-plan-service.test.ts`「list 按项目/方案过滤，并给出总数用于分页」（两页不重叠） |
 
 **为什么这条决策改得动**：锁定的价值在于「已批准的东西不会被后来的改动静默篡改」，而不是「不许前进」。内容不可变 + 版本链可前进，两者互不冲突；早期写法把两件事混成了一条规则。
+
+### 25.12 2026-12-04 第十一轮：段级改版（「改一版」之后要能改东西）
+
+上一轮让「改一版」走得通，但那一版是**同一方案重新派生**的——v2 与 v1 内容完全一致，改了等于没改。这一轮补上真正要改的东西：**段清单**。
+
+| # | 问题 | 处理 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 改版只能整份替换，用户想把某段删掉、换个顺序、把某段静音，都没有入口 | 新增 `reviseEditPlan({ editPlanId, segments, createdBy })`：只换 `spec.segments`，`sources/style/audio/captions/delivery` 全部沿用基线；新行 `supersedes_plan_id` 指向基线，照常走 L1/L2 与批次窗口 | `tests/edit-plan-revise.test.ts`（删段 / 重排 / 空清单 / 废线头 / 非法区间） |
+| 2 | `continuity` 若让用户填，必然和素材事实打架（同素材首尾相接却是硬切） | 不暴露该字段：`segmentsOfRevision()` 按「同素材且 `prev.srcOutMs === cur.srcInMs`」推导，首段恒为 `hard_cut` | 用例断言序列 `[hard_cut, continuous, hard_cut]` |
+| 3 | 面板只能看段，不能改 | 新增 `src/renderer/src/components/EditPlanSegmentEditor.tsx`：行内上移/下移/删除、角色下拉、原声↔静音、实时总时长与「接」标记；「保存为新版本」调 `editPlans.revise`，保存后自动选中新版本 | `npm run build` PASS（含 renderer JSX） |
+
+**错误口径（改版也要有边界）**：① 空段清单 → `invalid_input`，不落库；② 基线已 `superseded` → `invalid_state`（不在废线头上长枝）；③ 区间非法 → `spec_invalid` 且基线**不被取代**（失败不在版本链上留痕）；④ 段落数、区间上下界仍由 L2 的 `seg_duration_bounds` / `segment_count_budget` 把关。
+
+**没做的**：素材替换（换一个 asset 进来）需要重新取 `sources` 与画布，属于「重新派生」而不是「改段」，留给下一轮；时间轴上拖拽（UI 层）同理。

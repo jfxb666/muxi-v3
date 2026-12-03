@@ -251,6 +251,17 @@ declare global {
         get: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         list: (input: { projectId: string; variantId?: string | null; limit?: number; offset?: number }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanListDto>>;
+        revise: (input: {
+          editPlanId: string;
+          segments: Array<{
+            assetId: string;
+            srcInMs: number;
+            srcOutMs: number;
+            role?: "hook" | "body" | "ending" | "outro";
+            audioMode?: "source" | "mute";
+          }>;
+          createdBy: string;
+        }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         lock: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;

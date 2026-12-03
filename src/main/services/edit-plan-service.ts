@@ -5,6 +5,7 @@ import { DeliveryError } from "../edit-plan/errors";
 import type { CepEnvelope, CepSpec } from "../edit-plan/schemas";
 import { deriveExpectedDurationMs } from "../edit-plan/time";
 import { parseCepSpec } from "../edit-plan/validate";
+import type { CepSegment } from "../edit-plan/schemas";
 import { buildCepSpecFromVariant } from "../edit-plan/from-variant";
 import {
   validateSemanticsOnly,
@@ -354,6 +355,70 @@ export function supersedeEditPlan(input: {
  * 这一步之前完全缺失：v30 之后 CEP 是唯一编辑真相，但没有任何代码把
  * variants/variant_segments 翻译成 CEP，导出页的双交付面板永远是空列表。
  */
+/** 改一版时用户能改的最小单元：段清单（素材/区间/角色/音频），其余字段沿用基线。 */
+export interface ReviseSegmentInput {
+  assetId: string;
+  srcInMs: number;
+  srcOutMs: number;
+  role?: CepSegment["role"];
+  audioMode?: CepSegment["audioMode"];
+}
+
+const ROLE_BY_POSITION = ["hook", "body", "ending"] as const;
+
+/**
+ * 段清单 → CEP 段：重新编号、按「同素材且首尾相接」推导 continuity。
+ * continuity 不让用户手填：它是可推导事实，手填只会和素材对不上。
+ */
+function segmentsOfRevision(base: EditPlanView, input: ReviseSegmentInput[]): CepSegment[] {
+  return input.map((segment, index) => {
+    const previous = input[index - 1];
+    const fallbackRole = base.spec.segments[index]?.role ?? ROLE_BY_POSITION[Math.min(index, ROLE_BY_POSITION.length - 1)];
+    const continuous = Boolean(
+      previous && previous.assetId === segment.assetId && previous.srcOutMs === segment.srcInMs
+    );
+    return {
+      index,
+      role: segment.role ?? fallbackRole,
+      assetId: segment.assetId,
+      srcInMs: segment.srcInMs,
+      srcOutMs: segment.srcOutMs,
+      continuity: index === 0 ? "hard_cut" : continuous ? "continuous" : "hard_cut",
+      audioMode: segment.audioMode ?? "source",
+      speed: 1 as const,
+    };
+  });
+}
+
+/**
+ * 基于既有计划改一版：只换段清单，sources/style/audio/captions/delivery 全部沿用基线。
+ * 新版本照常走 L1/L2（以及批次窗口 L2），不因为「是改版」而跳过校验。
+ */
+export function reviseEditPlan(input: {
+  editPlanId: string;
+  segments: ReviseSegmentInput[];
+  createdBy: string;
+  now?: string;
+}): EditPlanView {
+  const base = getEditPlan(input.editPlanId);
+  if (base.status === "superseded") {
+    throw new DeliveryError("invalid_state", "该计划已被更新版本取代，请基于最新版本改版", { planId: base.id });
+  }
+  if (input.segments.length === 0) {
+    throw new DeliveryError("invalid_input", "改版至少要留一个片段", { field: "segments" });
+  }
+  const spec = { ...base.spec, segments: segmentsOfRevision(base, input.segments) };
+  return createEditPlan({
+    projectId: base.projectId,
+    batchId: base.batchId,
+    variantId: base.variantId,
+    spec,
+    createdBy: input.createdBy,
+    supersedesPlanId: base.id,
+    now: input.now,
+  });
+}
+
 export function createEditPlanFromVariant(input: {
   variantId: string;
   createdBy: string;

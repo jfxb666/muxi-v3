@@ -8,6 +8,7 @@ import {
   createEditPlan,
   getEditPlan,
   listEditPlans,
+  reviseEditPlan,
   lockEditPlan,
   supersedeEditPlan,
   validateEditPlan,
@@ -102,6 +103,20 @@ const listSchema = z.object({
   offset: z.number().int().min(0).max(100_000).optional(),
 });
 
+const reviseSegmentSchema = z.object({
+  assetId: uuid,
+  srcInMs: z.number().int().min(0),
+  srcOutMs: z.number().int().min(1),
+  role: z.enum(["hook", "body", "ending", "outro"]).optional(),
+  audioMode: z.enum(["source", "mute"]).optional(),
+});
+
+const reviseSchema = z.object({
+  editPlanId,
+  segments: z.array(reviseSegmentSchema).min(1).max(200),
+  createdBy: z.string().min(1).max(120),
+});
+
 const deliveryStartSchema = z.object({
   editPlanId,
   targets: z.array(z.enum(["mp4", "jianying"])).max(2).optional(),
@@ -189,6 +204,21 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
           variantId: input.variantId ?? undefined,
           limit: input.limit,
           offset: input.offset,
+        })
+      );
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  handle("muxi:editPlans:revise", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(reviseSchema, raw);
+      return ok(
+        reviseEditPlan({
+          editPlanId: input.editPlanId,
+          segments: input.segments,
+          createdBy: input.createdBy,
         })
       );
     } catch (err) {
