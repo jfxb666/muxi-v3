@@ -1387,6 +1387,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 多时间线 | `src/main/workflows/short-drama-batch/multi-timeline-assembler.ts:150,278` |
 | 剪映 executor | `src/main/workflows/short-drama-batch/executors.ts:744-800,803-825` |
 | artifact store | `src/main/workflows/artifact-store.ts:58,64,108,118,161,164` |
+| 人工验收清单（AC-1 打包态 / AC-2 真机剪映 / AC-3 真 MP4 帧级） | `docs/acceptance/2026-12-04-spec-10/ACCEPTANCE_CHECKLIST.md` |
 | IPC | `src/main/ipc/register-ipc.ts`（1641 行，158 handler，:82 `withTrustedSender`） |
 
 ---
@@ -1416,6 +1417,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十七轮：CEP→剪映映射抽成纯函数（`delivery-jianying-input.ts`）并用适配器真实编译器做验收（7 例）；确认字幕轨当前不写入草稿；EST 110 文件 / 729 用例 PASS |
 | 2026-12-04 | 第十八轮：失败诊断包（`delivery-diagnostics.ts` + `delivery:diagnose`/`exportDiagnostics`，面板「诊断包」按钮，created 事件记预检摘要）；EST 111 文件 / 733 用例 PASS |
 | 2026-12-04 | 第十九轮：纵向自检（`delivery-vertical.test.ts`）+ 诊断包 `checks` 永远数组；EST 112 文件 / 734 用例 PASS |
+| 2026-12-04 | 第二十轮：人工验收清单（`docs/acceptance/2026-12-04-spec-10/ACCEPTANCE_CHECKLIST.md`）——把 AC-1/AC-2/AC-3 三项 NOT RUN 写成可照着点的步骤、判定阈值、证据文件名与「按错误码查第一动作」表 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
