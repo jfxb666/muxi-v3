@@ -279,6 +279,8 @@ const api = {
     get: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:get", input),
     list: (input: { projectId: string; variantId?: string | null; limit?: number; offset?: number }) =>
       invokeDelivery("muxi:editPlans:list", input),
+    chain: (input: { editPlanId: string }) =>
+      invokeDelivery("muxi:editPlans:chain", input),
     diff: (input: { leftPlanId: string; rightPlanId: string }) =>
       invokeDelivery("muxi:editPlans:diff", input),
     revise: (input: {

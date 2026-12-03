@@ -23,6 +23,7 @@ import type {
   DeliveryJobViewDto as DeliveryJobRow,
   EditPlanDiffDto,
   EditPlanListDto as EditPlanPage,
+  PlanChainEntryDto,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
@@ -335,6 +336,19 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     // 切换计划后旧的差异不再对应当前版本，清掉避免误读。
     setDiff(null);
   }, [selectedPlanId]);
+  const [chain, setChain] = useState<PlanChainEntryDto[]>([]);
+  useEffect(() => {
+    let alive = true;
+    setChain([]);
+    if (!selectedPlanId) return () => { alive = false; };
+    void (async () => {
+      const result = (await window.muxi.editPlans.chain({ editPlanId: selectedPlanId })) as IpcResult<{ plans: PlanChainEntryDto[] }>;
+      // 静默失败：链只是导航辅助，不该把面板顶成错误态。
+      if (alive && result.ok) setChain(result.data.plans);
+    })();
+    return () => { alive = false; };
+  }, [selectedPlanId, plans.length]);
+
   const showDiff = useCallback(async () => {
     if (!plan?.supersedesPlanId) return;
     setDiffLoading(true);
@@ -404,6 +418,26 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           </>
         )}
       />
+
+      {chain.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2">
+          <span className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>版本链</span>
+          {chain.map((entry, index) => (
+            <button
+              key={entry.planId}
+              className="mui-btn !px-2 !py-0.5 !text-[10px]"
+              style={entry.planId === selectedPlanId ? { borderColor: "var(--color-primary)" } : undefined}
+              disabled={busy !== ""}
+              title={`v${entry.planVersion} · ${PLAN_STATUS[entry.status]?.label ?? entry.status}${entry.isHead ? " · 当前版本" : ""}`}
+              onClick={() => setSelectedPlanId(entry.planId)}
+            >
+              {index > 0 && <span className="mr-1 opacity-50">→</span>}
+              v{entry.planVersion}
+              {entry.isHead && <span className="ml-1 opacity-70">·</span>}
+            </button>
+          ))}
+        </div>
+      )}
 
       {diff && (
         <InlineNote tone="neutral">

@@ -1088,7 +1088,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ## 15. IPC / preload / 渲染层影响面
 
-### 15.1 新增 channel（14 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+### 15.1 新增 channel（15 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
 
 统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
 | channel | 入参（zod） | 返回 | 说明 |
@@ -1098,6 +1098,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:get` | `{ projectId, planId }` | `EditPlanView` | |
 | `muxi:editPlans:list` | `{ projectId, variantId?, batchId?, status?, limit }` | `EditPlanView[]` | `limit ≤ 200` |
 | `muxi:editPlans:lock` | `{ editPlanId }` | `EditPlanView` | `validated→locked`；锁定只锁内容，可被新版本取代（§8.2 #3 / §25.11） |
+| `muxi:editPlans:chain` | `{ editPlanId }` | `{ plans: PlanChainEntry[] }` | 版本链：递归 CTE 上下双向查找，`isHead` 标链尾；成环也终止（§25.14） |
 | `muxi:editPlans:diff` | `{ leftPlanId, rightPlanId }` | `EditPlanDiff` | 段级差异：按「素材 + 入点」对齐，删段不算重排；跨项目 → `spec_invalid`（§25.13） |
 | `muxi:editPlans:revise` | `{ editPlanId, segments[{ assetId, srcInMs, srcOutMs, role?, audioMode? }], createdBy }` | `EditPlanView`（新行） | 段级改版：只换段清单，其余字段沿用基线；continuity 由服务端按「同素材且首尾相接」推导；新版本照常走 L1/L2 与批次窗口（§25.12） |
 | `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行已 superseded → `invalid_state`；locked 可被取代但内容不变 |
@@ -1405,6 +1406,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第十轮：让「改一版」走得通（对应 §25.11）——修正 §8.2：`locked` 只锁内容、可被新版本取代（旧行保留 `locked_at`/`spec_sha256`）；`createEditPlanFromVariant` 与 IPC 支持 `supersedesPlanId`，面板每行加「改一版」；`listEditPlans` 返回 `{plans,total}` + `offset`，面板显示「已加载/总数」与「显示更多」。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 103 文件 / 690 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十一轮：段级改版（对应 §25.12）——新增 `reviseEditPlan()` 与 `muxi:editPlans:revise`（13 个契约 channel）；只换段清单、continuity 由服务端推导；新增 `EditPlanSegmentEditor`（上移/下移/删除/角色/静音/保存为新版本）；SPEC §15.1 的 lock 语义与 channel 计数同步更新。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 104 文件 / 695 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-04 | 第十二轮：版本差异（对应 §25.13）——新增 `src/main/edit-plan/diff.ts` 与 `compareEditPlans()`、IPC `muxi:editPlans:diff`（14 个契约 channel）；面板「对比上一版」。按「素材 + 入点」对齐，删段不误报重排；跨项目比较拒绝。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 105 文件 / 702 用例 PASS；`npm run build` PASS，2026-12-04） |
+| 2026-12-04 | 第十三轮：版本链（对应 §25.14）——新增 `getPlanChain()` 与 IPC `muxi:editPlans:chain`（15 个契约 channel）；递归 CTE + `UNION` 去重，脏数据成环也终止；面板显示 `v1 → v2 → v3` 可点击 chip。明确 `planVersion` 为项目级单调计数、链关系只由 `supersedes_plan_id` 决定。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 106 文件 / 707 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
 
 
@@ -1581,3 +1583,17 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 **语义边界**：差异只描述 `spec`（段、画布、交付参数），不描述 envelope（`planVersion`/`createdAt` 必然不同，列进去是噪音）。`identicalContent` 用整份 spec 的 JSON 相等判断，与 `specSha256` 同源——两者不一致即为实现 bug。
 
 **没做的**：字幕轨与音轨的差异（v1 里 `captions.mode` 恒为 `none`，字段存在但无内容，等字幕轨道落地再补）；差异的持久化缓存（现在每次点按钮重算，13 段规模下耗时 <1ms，没必要缓存）。
+
+### 25.14 2026-12-04 第十三轮：版本链要能看见（否则 v3 是哪来的没人知道）
+
+第十二轮给了「改了什么」，但用户仍然不知道**这条链有多长、现在站在哪一版**。计划表只显示当前页的行，`supersedes_plan_id` 是数据库里的字段，界面上不可见。
+
+| # | 问题 | 处理 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 不知道有几个版本、当前是第几版 | 新增 `getPlanChain({ editPlanId })`：用递归 CTE 同时向上找祖先、向下找后代（`UNION` 去重），按 `plan_version` 排序返回 `{ plans: [{ planId, planVersion, status, expectedDurationMs, createdAt, supersedesPlanId, isHead }] }` | `tests/edit-plan-chain.test.ts` 5 例 |
+| 2 | 脏数据成环会把 IPC 打死（递归 CTE 无限展开） | `UNION`（不是 `UNION ALL`）天然去重，环在第二次访问时终止；用例把 v1.supersedes 指回 v2 验证仍返回 3 条 | 用例「脏数据成环时不会把 IPC 打死」 |
+| 3 | 面板没有链视图 | 选中计划后加载链，渲染成 `v1 → v2 → v3` 的可点击 chip（当前版本高亮、标题带状态），点击即切换选中；加载失败**静默降级**——链只是导航辅助，不该把面板顶成错误态 | `npm run build` PASS |
+
+**版本号语义（实现事实，写清避免误读）**：`planVersion` 是**项目级**计数（同项目同 variant 下 `MAX(plan_version)+1`），不是「每条链各自从 1 开始」。因此新建一条独立链会从上一版继续（例如 v4），`plan_version` 只保证单调，不保证连续。链的成员关系只由 `supersedes_plan_id` 决定。
+
+**没做的**：链的分页（一条链通常 2–10 版，超长链罕见）；跨 variant 的「批次级版本树」（当前 `supersedes_plan_id` 是单亲指针，画不出树）。

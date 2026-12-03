@@ -135,3 +135,17 @@ export interface EditPlanDiffDto {
   styleChanged: boolean;
   deliveryChanged: boolean;
 }
+
+export interface PlanChainEntryDto {
+  planId: string;
+  planVersion: number;
+  status: string;
+  expectedDurationMs: number;
+  createdAt: string;
+  supersedesPlanId: string | null;
+  isHead: boolean;
+}
+
+export interface PlanChainDto {
+  plans: PlanChainEntryDto[];
+}

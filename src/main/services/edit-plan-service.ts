@@ -425,6 +425,73 @@ export function reviseEditPlan(input: {
  * 两个版本的差异摘要（SPEC-10 §25.13）。只允许同一项目内比较：跨项目比出来的
  * 「差异」没有业务含义，且容易把别项目的素材名带进当前视图。
  */
+export interface PlanChainEntry {
+  planId: string;
+  planVersion: number;
+  status: EditPlanView["status"];
+  expectedDurationMs: number;
+  createdAt: string;
+  supersedesPlanId: string | null;
+  /** 链尾（没有后继）即是当前版本。 */
+  isHead: boolean;
+}
+
+/**
+ * 版本链（SPEC-10 §25.14）：从当前版本向上找到根、再向下找所有后继，按 planVersion 排序。
+ * 用 UNION（去重）递归，天然对脏数据里的环安全——不会因为一次误写把 IPC 打死。
+ */
+export function getPlanChain(input: { editPlanId: string }): { plans: PlanChainEntry[] } {
+  const db = getDatabase();
+  const exists = db
+    .prepare("SELECT id FROM edit_plans WHERE id = ?")
+    .get(input.editPlanId) as { id: string } | undefined;
+  if (!exists) {
+    throw new DeliveryError("plan_not_found", `找不到编辑计划：${input.editPlanId}`, {
+      editPlanId: input.editPlanId,
+    });
+  }
+  const rows = db
+    .prepare(
+      [
+        "WITH RECURSIVE ancestors(id) AS (",
+        "  SELECT ? AS id",
+        "  UNION",
+        "  SELECT e.supersedes_plan_id FROM edit_plans e JOIN ancestors a ON e.id = a.id",
+        "  WHERE e.supersedes_plan_id IS NOT NULL",
+        "), descendants(id) AS (",
+        "  SELECT ? AS id",
+        "  UNION",
+        "  SELECT e.id FROM edit_plans e JOIN descendants d ON e.supersedes_plan_id = d.id",
+        ")",
+        "SELECT id, plan_version, status, expected_duration_ms, created_at, supersedes_plan_id",
+        "FROM edit_plans",
+        "WHERE id IN (SELECT id FROM ancestors UNION SELECT id FROM descendants)",
+        "ORDER BY plan_version ASC, created_at ASC",
+      ].join(" "),
+    )
+    .all(input.editPlanId, input.editPlanId) as unknown as Array<{
+    id: string;
+    plan_version: number;
+    status: EditPlanView["status"];
+    expected_duration_ms: number;
+    created_at: string;
+    supersedes_plan_id: string | null;
+  }>;
+
+  const superseded = new Set(rows.map((row) => row.supersedes_plan_id).filter((id): id is string => Boolean(id)));
+  return {
+    plans: rows.map((row) => ({
+      planId: row.id,
+      planVersion: row.plan_version,
+      status: row.status,
+      expectedDurationMs: row.expected_duration_ms,
+      createdAt: row.created_at,
+      supersedesPlanId: row.supersedes_plan_id,
+      isHead: !superseded.has(row.id),
+    })),
+  };
+}
+
 export function compareEditPlans(input: { leftPlanId: string; rightPlanId: string }): EditPlanDiff {
   const left = getEditPlan(input.leftPlanId);
   const right = getEditPlan(input.rightPlanId);
