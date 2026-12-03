@@ -1389,4 +1389,37 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 日期 | 变更 | 状态 |
 | --- | --- | --- |
 | 2026-12-03 | 首版 SPEC：盘点 + 冲突分析 + 方案 B 推荐 + CEP 契约 + 双交付状态机 + v30 DDL + IPC/测试方案 | `NOT RUN`（待审阅） |
+| 2026-12-04 | 代码评审后的行为修正（对应 §25）：新增交付调度器 `delivery-driver`（3s 串行 tick + 启动恢复 + 到期重排）并在 `src/main/index.ts` 接线、退出时 `abortAllRunningDeliveries()`；取消改走 `AbortController` 真正中断端口；C 类 parity 接进 `settle()`（两侧都 succeeded 才追加）；MP4 端口的段序标注 `sequenceSource:'spec'` 且 A 类段序降 warn（回显不是证据）；`readProgress` + `DeliveryJobView.progress` 提供 UI 进度；L3 新增 `source_range_bound`（I3 上界）；`deriveTimeline/deriveExpectedDurationMs` 改抛 `DeliveryError('spec_invalid')`；`deliveryKey` 命中他人计划时派生 `sha256(base|planId)` 防串行；B 类 `draft_name` 改校验命名规则（`draftNameTemplate` 降为展示/参考字段，adapter 才是命名责任源）；`severity` 的 pass 由 `blocking` 改 `info`；新增导出页「双交付（CEP）」面板（计划列表 + 状态 chip + 进度条 + 开始/校验/重试/取消/重新生成）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 95 文件 / 636 用例 PASS；`npm run build` PASS，2026-12-04） |
 | 2026-12-03 | 按本 SPEC 实施后回填三处偏差：① v30 的 target 一致性 CHECK 改为"只禁串类型"，因为 mp4 任务创建时还没有 render_job_id；`status` 补 `DEFAULT 'queued'`；② `delivery_jobs` 表级 CHECK 移到列定义之后（SQLite 语法要求）；③ §9.7/T21 的 n=30 容差由笔误的 1050 更正为公式真值 1056。另新增 1 个宿主内部 channel `muxi:delivery:executeNext`（12 个契约 channel 之外，认领并执行一条任务）。 | 实现 PASS（`tsc -b --noEmit` 0 error；`vitest run` 93 文件 / 624 用例全 PASS；`npm run build` PASS，2026-12-03） |
+
+
+## 25. 2026-12-04 代码评审修复与遗留
+
+本节记录独立代码评审（subagent `code-reviewer`，范围 `1aef101..ba37265` + 工作区）之后实际改了什么、以及**明确没做**的部分，避免下一轮把"已知缺口"当成"已实现"。
+
+### 25.1 已修（有新测试）
+
+| 问题 | 修复 | 证据 |
+| --- | --- | --- |
+| 交付任务无人推进（`retryDueDeliveries`/`recoverInterruptedDeliveries` 无调用点） | 新增 `src/main/services/delivery-driver.ts`：启动恢复 + 3s 串行 tick + 退避重排；`src/main/index.ts` 启动/退出接线 | `tests/delivery-runtime.test.ts` |
+| 取消只改状态，ffmpeg/capcut 继续跑 | `runningControllers` + `context.signal` + `abortAllRunningDeliveries()` | 同上「取消必须真的中断端口」 |
+| C 类 parity 是死代码 | `settle()` 调用 `appendParityChecks()`，两侧都 succeeded 才追加 | 同上「parity 顺序无关」 |
+| MP4 段序"自证" | 端口返回 `sequenceSource:'spec'`，A 类段序降 **warn** 并写明"回显不等于证据" | `delivery-qa.ts` |
+| 进度不可见 | `readProgress()` + `DeliveryJobView.progress`（stage/percent/at） | 同上「进度」 |
+| I3 上界未实现 | L3 新增 `source_range_bound`：段不得越过素材真实时长 | `tests/delivery-review-fixes.test.ts` |
+| `derive*` 抛裸 `Error` → IPC 报 `internal_error` | 改抛 `DeliveryError('spec_invalid')` | 同上 |
+| `deliveryKey` 跨计划复用导致归属错乱 | 命中他人计划时派生 `sha256(base|planId)` | 同上「两个计划各自拿到自己的任务行」 |
+| 剪映草稿名校验按构造必失败 | B 类 `draft_name` 改校验命名规则；`draftNameTemplate` 降为参考（adapter 命名） | 同上 B 类三例 |
+| `severity` 把 pass 标成 blocking | 改为 `info` | — |
+| 导出页没有任何 CEP/交付入口 | `DualDeliveryPanel`（计划表 + 双目标卡片 + 校验/开始/重试/取消/重新生成 + 2.5s/10s 自适应轮询） | 手工 UI 走查 |
+
+### 25.2 明确未做（下一阶段，别当成已完成）
+
+1. **MP4 端口未建 `render_jobs` 行**：`delivery_jobs.render_job_id` 与 `render_jobs.edit_plan_id`、`qa_reports.edit_plan_id` 仍是空。要并入既有 render-service（任务日志、取消、孤儿产物清理）才有意义，属于独立改造。
+2. **B 类缺结构性证据**：`draft_meta_id_match`（目录 UUID == `content.id`）、`sidecar_schema`、`sidecar_fingerprint`、`version_guard`、`outro_track_present`、`template_track_present` 未实现；`draft_exports.checks_json` 仍写 NULL。剪映 11.x 加密 `draft_content` 让其中一部分只能读 sidecar/目录名。
+3. **崩溃恢复只做"回 queued / attempts_exhausted"**：§12.1 的草稿扫描、quarantine、`.tmp` 清理未实现；`finishJianying` 仍是先写盘后插行（应改为先 INSERT 再写盘/回填）。
+4. **路径比较未统一过 `normalizePathForCompare`**；隔离后缀仍是 `.muxi-dup-<ts>` 而非 `-a{attempt}`；`ux_draft_exports_path` 在 Windows 上大小写敏感。
+5. **`qa_failed` 不可重试、`cancelled` 不能显式重试**：与 §17.3 的 ✓ 冲突，需要在 SPEC 里定死（建议 `qa_failed` 可重试且不额外消耗预算）。
+6. **素材哈希整段同步读**（`materials.ts`）：GB 级素材会冻结主线程，需 worker/异步流式；`probe()` 读的是 `assets` 表登记值而非真 ffprobe。
+7. **契约与文档的两处硬偏离仍在**：`expectedDurationMs` 放在 envelope（spec 之外，不参与 `specSha256`）；`jianying.displayName` 仍要求非空（文档示例是 null）。要么改代码，要么把偏离写进 §7.10 的字段表——本轮未动，留待确认。
+8. **preload/renderer 类型仍是 `Promise<unknown>`**：应在 `src/shared/` 导出信封与 `EditPlanView`/`DeliveryJobView`，两处引用，而不是每个调用点自己断言。
