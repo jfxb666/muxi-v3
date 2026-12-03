@@ -42,6 +42,7 @@ import {
   saveAutoDriverConfig,
 } from "../workflows/auto-driver";
 import * as workflowMaintenance from "../workflows/maintenance";
+import { registerEditPlanAndDeliveryIpc } from "./register-delivery-ipc";
 import { listWorkflowRenderJobs } from "../services/workflow-render-link";
 import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
 import * as agentRuntime from "../ai/agent-runtime";
@@ -91,6 +92,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle = withTrustedSender(originalHandle);
   try {
     registerIpcHandlersGuarded();
+    registerEditPlanAndDeliveryIpc(ipcMain.handle);
   } finally {
     ipcMain.handle = originalHandle;
   }

@@ -257,6 +257,25 @@ const api = {
   shell: {
     showItemInFolder: (path: string) => invoke("muxi:shell:showItemInFolder", path),
   },
+  editPlans: {
+    create: (input: { projectId: string; batchId?: string | null; variantId?: string | null; spec: unknown; createdBy: string }) =>
+      invoke("muxi:editPlans:create", input),
+    validate: (input: { editPlanId: string }) => invoke("muxi:editPlans:validate", input),
+    get: (input: { editPlanId: string }) => invoke("muxi:editPlans:get", input),
+    list: (input: { projectId: string; variantId?: string | null; limit?: number }) => invoke("muxi:editPlans:list", input),
+    lock: (input: { editPlanId: string }) => invoke("muxi:editPlans:lock", input),
+    supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) => invoke("muxi:editPlans:supersede", input),
+  },
+  delivery: {
+    start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) =>
+      invoke("muxi:delivery:start", input),
+    get: (input: { jobId: string }) => invoke("muxi:delivery:get", input),
+    list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) => invoke("muxi:delivery:list", input),
+    aggregate: (input: { editPlanId: string }) => invoke("muxi:delivery:aggregate", input),
+    cancel: (input: { jobId: string }) => invoke("muxi:delivery:cancel", input),
+    retry: (input: { jobId: string }) => invoke("muxi:delivery:retry", input),
+    executeNext: () => invoke("muxi:delivery:executeNext"),
+  },
   appVersion: "0.2.3",
 };
 

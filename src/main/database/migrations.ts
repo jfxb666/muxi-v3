@@ -984,6 +984,109 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 30,
+    name: "edit-plan-and-dual-delivery",
+    sql: `
+      -- v30：CEP（Canonical Edit Plan）+ MP4/剪映双交付（SPEC-10）。
+      -- 语义列只 INSERT；status 类列允许 UPDATE。唯一版本号靠表达式索引（variant_id 可空）。
+      CREATE TABLE IF NOT EXISTS edit_plans (
+        id                   TEXT PRIMARY KEY,
+        project_id           TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        batch_id             TEXT REFERENCES batches(id) ON DELETE SET NULL,
+        variant_id           TEXT REFERENCES variants(id) ON DELETE CASCADE,
+        schema_version       INTEGER NOT NULL,
+        plan_version         INTEGER NOT NULL,
+        spec_sha256          TEXT NOT NULL,
+        spec_json            TEXT NOT NULL,
+        envelope_json        TEXT NOT NULL,
+        expected_duration_ms INTEGER NOT NULL,
+        status               TEXT NOT NULL CHECK (status IN ('draft','validated','rejected','locked','superseded')),
+        validation_json      TEXT,
+        validated_at         TEXT,
+        locked_at            TEXT,
+        supersedes_plan_id   TEXT REFERENCES edit_plans(id) ON DELETE SET NULL,
+        created_by           TEXT NOT NULL,
+        created_at           TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at           TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_edit_plans_project ON edit_plans(project_id, status);
+      CREATE INDEX IF NOT EXISTS idx_edit_plans_spec ON edit_plans(spec_sha256);
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_edit_plans_version
+        ON edit_plans(project_id, ifnull(variant_id, ''), plan_version);
+
+      -- 草稿目录是文件系统对象：一个路径只能属于一个 plan，跨 plan 复用会让 quarantine 判断串味。
+      CREATE TABLE IF NOT EXISTS draft_exports (
+        id                 TEXT PRIMARY KEY,
+        project_id         TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        edit_plan_id       TEXT NOT NULL REFERENCES edit_plans(id) ON DELETE CASCADE,
+        draft_name         TEXT NOT NULL,
+        draft_path         TEXT NOT NULL,
+        main_timeline_id   TEXT NOT NULL,
+        timeline_count     INTEGER NOT NULL,
+        sidecar_sha256     TEXT,
+        capcut_cli_version TEXT NOT NULL,
+        jianying_support   TEXT,
+        lint_exit_code     INTEGER,
+        checks_json        TEXT,
+        quarantined_path   TEXT,
+        generated_at       TEXT NOT NULL,
+        created_at         TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_draft_exports_path ON draft_exports(draft_path);
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_draft_exports_plan_path ON draft_exports(edit_plan_id, draft_path);
+      CREATE INDEX IF NOT EXISTS idx_draft_exports_plan ON draft_exports(edit_plan_id);
+
+      CREATE TABLE IF NOT EXISTS delivery_jobs (
+        id              TEXT PRIMARY KEY,
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        edit_plan_id    TEXT NOT NULL REFERENCES edit_plans(id) ON DELETE CASCADE,
+        target          TEXT NOT NULL CHECK (target IN ('mp4','jianying')),
+        delivery_key    TEXT NOT NULL UNIQUE,
+        spec_sha256     TEXT NOT NULL,
+        profile_version INTEGER NOT NULL,
+        status          TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','verifying','succeeded','failed','cancelled')),
+        mode            TEXT NOT NULL DEFAULT 'ensure' CHECK (mode IN ('ensure','recreate')),
+        attempt         INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+        max_attempts    INTEGER NOT NULL DEFAULT 3,
+        render_job_id   TEXT REFERENCES render_jobs(id) ON DELETE SET NULL,
+        draft_export_id TEXT REFERENCES draft_exports(id) ON DELETE SET NULL,
+        checks_json     TEXT,
+        error_code      TEXT,
+        error_message   TEXT,
+        started_at      TEXT,
+        finished_at     TEXT,
+        heartbeat_at    TEXT,
+        created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+        -- 表级约束必须放在列定义之后：SQLite 只在这个位置解析 table constraint。
+        -- 子行在任务创建时还不存在（mp4 的 render_job_id 是执行完才回填的），
+        -- 所以这里只约束"不能串类型"，至于"终态必须挂上子行"由服务层在 settle 里保证。
+        CHECK (attempt <= max_attempts),
+        CHECK (NOT (target = 'mp4' AND draft_export_id IS NOT NULL)),
+        CHECK (NOT (target = 'jianying' AND render_job_id IS NOT NULL))
+      );
+      CREATE INDEX IF NOT EXISTS idx_delivery_jobs_plan ON delivery_jobs(edit_plan_id, target);
+      CREATE INDEX IF NOT EXISTS idx_delivery_jobs_status ON delivery_jobs(status, updated_at);
+
+      CREATE TABLE IF NOT EXISTS delivery_events (
+        id              TEXT PRIMARY KEY,
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        delivery_job_id TEXT NOT NULL REFERENCES delivery_jobs(id) ON DELETE CASCADE,
+        kind            TEXT NOT NULL,
+        schema_version  INTEGER NOT NULL DEFAULT 1,
+        payload_json    TEXT,
+        created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_delivery_events_job ON delivery_events(delivery_job_id, created_at);
+
+      -- MP4 交付引用 CEP（可空：历史 render_jobs 不回填，QA 走既有 14 项规则）。
+      ALTER TABLE render_jobs ADD COLUMN edit_plan_id TEXT REFERENCES edit_plans(id) ON DELETE SET NULL;
+      ALTER TABLE qa_reports ADD COLUMN edit_plan_id TEXT REFERENCES edit_plans(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
+      CREATE INDEX IF NOT EXISTS idx_render_jobs_edit_plan ON render_jobs(edit_plan_id);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

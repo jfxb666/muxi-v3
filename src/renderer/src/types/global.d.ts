@@ -244,6 +244,23 @@ declare global {
       shell: {
         showItemInFolder: (path: string) => Promise<unknown>;
       };
+      editPlans: {
+        create: (input: { projectId: string; batchId?: string | null; variantId?: string | null; spec: unknown; createdBy: string }) => Promise<unknown>;
+        validate: (input: { editPlanId: string }) => Promise<unknown>;
+        get: (input: { editPlanId: string }) => Promise<unknown>;
+        list: (input: { projectId: string; variantId?: string | null; limit?: number }) => Promise<unknown>;
+        lock: (input: { editPlanId: string }) => Promise<unknown>;
+        supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) => Promise<unknown>;
+      };
+      delivery: {
+        start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate" }) => Promise<unknown>;
+        get: (input: { jobId: string }) => Promise<unknown>;
+        list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) => Promise<unknown>;
+        aggregate: (input: { editPlanId: string }) => Promise<unknown>;
+        cancel: (input: { jobId: string }) => Promise<unknown>;
+        retry: (input: { jobId: string }) => Promise<unknown>;
+        executeNext: () => Promise<unknown>;
+      };
       appVersion: string;
     };
   }

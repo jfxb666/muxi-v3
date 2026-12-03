@@ -1,0 +1,295 @@
+import { getDatabase } from "../database/connection";
+import { inImmediateTransaction } from "../database/transaction";
+import { generatePlanId, specSha256Of } from "../edit-plan/canonical";
+import { DeliveryError } from "../edit-plan/errors";
+import type { CepEnvelope, CepSpec } from "../edit-plan/schemas";
+import { deriveExpectedDurationMs } from "../edit-plan/time";
+import { parseCepSpec } from "../edit-plan/validate";
+import {
+  validateSemanticsOnly,
+  validateCepDocument,
+  type MaterialResolver,
+  type PlanCheck,
+  type PlanStatus,
+} from "../edit-plan/validate";
+
+/**
+ * SPEC-10 §8 / §14：CEP 的持久化与版本管理。
+ *
+ * 语义列（spec_json / spec_sha256 / plan_version / expected_duration_ms）只 INSERT；
+ * status 与 validation_json 允许 UPDATE。版本号在 BEGIN IMMEDIATE 内 "读 max + 1"，
+ * 唯一性由表达式索引 ux_edit_plans_version 兜底（variant_id 可空，普通 UNIQUE 不生效）。
+ */
+
+export interface EditPlanRow {
+  id: string;
+  project_id: string;
+  batch_id: string | null;
+  variant_id: string | null;
+  schema_version: number;
+  plan_version: number;
+  spec_sha256: string;
+  spec_json: string;
+  envelope_json: string;
+  expected_duration_ms: number;
+  status: string;
+  validation_json: string | null;
+  validated_at: string | null;
+  locked_at: string | null;
+  supersedes_plan_id: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EditPlanView {
+  id: string;
+  projectId: string;
+  batchId: string | null;
+  variantId: string | null;
+  schemaVersion: number;
+  planVersion: number;
+  specSha256: string;
+  expectedDurationMs: number;
+  status: PlanStatus | "locked" | "superseded";
+  envelope: CepEnvelope;
+  spec: CepSpec;
+  checks: PlanCheck[];
+  createdAt: string;
+  updatedAt: string;
+  lockedAt: string | null;
+  supersedesPlanId: string | null;
+}
+
+const PLAN_STATUSES = new Set(["draft", "validated", "rejected", "locked", "superseded"]);
+
+function parseJson<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function toView(row: EditPlanRow): EditPlanView {
+  if (!PLAN_STATUSES.has(row.status)) {
+    throw new DeliveryError("internal_error", `edit_plans.status 非法：${row.status}`, { id: row.id });
+  }
+  const validation = parseJson<{ checks?: PlanCheck[] }>(row.validation_json, { checks: [] });
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    batchId: row.batch_id,
+    variantId: row.variant_id,
+    schemaVersion: row.schema_version,
+    planVersion: row.plan_version,
+    specSha256: row.spec_sha256,
+    expectedDurationMs: row.expected_duration_ms,
+    status: row.status as EditPlanView["status"],
+    envelope: parseJson<CepEnvelope>(row.envelope_json, {} as CepEnvelope),
+    spec: parseJson<CepSpec>(row.spec_json, {} as CepSpec),
+    checks: validation.checks ?? [],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lockedAt: row.locked_at,
+    supersedesPlanId: row.supersedes_plan_id,
+  };
+}
+
+function getRow(id: string): EditPlanRow | undefined {
+  return getDatabase().prepare("SELECT * FROM edit_plans WHERE id = ?").get(id) as EditPlanRow | undefined;
+}
+
+function requireRow(id: string): EditPlanRow {
+  const row = getRow(id);
+  if (!row) throw new DeliveryError("plan_not_found", `CEP 不存在：${id}`);
+  return row;
+}
+
+function assertProject(projectId: string): void {
+  const project = getDatabase().prepare("SELECT id FROM projects WHERE id = ?").get(projectId) as
+    | { id: string }
+    | undefined;
+  if (!project) throw new DeliveryError("project_missing", `项目不存在：${projectId}`);
+}
+
+export function getEditPlan(id: string): EditPlanView {
+  return toView(requireRow(id));
+}
+
+export function listEditPlans(input: { projectId: string; variantId?: string; limit?: number }): EditPlanView[] {
+  const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
+  const rows = input.variantId
+    ? (getDatabase()
+        .prepare("SELECT * FROM edit_plans WHERE project_id = ? AND variant_id = ? ORDER BY plan_version DESC LIMIT ?")
+        .all(input.projectId, input.variantId, limit) as unknown as EditPlanRow[])
+    : (getDatabase()
+        .prepare("SELECT * FROM edit_plans WHERE project_id = ? ORDER BY created_at DESC LIMIT ?")
+        .all(input.projectId, limit) as unknown as EditPlanRow[]);
+  return rows.map(toView);
+}
+
+export interface CreateEditPlanInput {
+  projectId: string;
+  batchId?: string | null;
+  variantId?: string | null;
+  spec: unknown;
+  createdBy: string;
+  supersedesPlanId?: string | null;
+  now?: string;
+}
+
+/**
+ * L1 失败不落库（调用方拿到 spec_invalid，没有 planId 可引用）；
+ * L2 失败落 rejected（保留可诊断证据，但不可交付）。
+ */
+export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
+  assertProject(input.projectId);
+  const spec = parseCepSpec(input.spec);
+  const now = input.now ?? new Date().toISOString();
+  const expectedDurationMs = deriveExpectedDurationMs({ segments: spec.segments, outro: spec.outro });
+  const planSha = specSha256Of(spec);
+
+  if (input.supersedesPlanId) {
+    const previous = requireRow(input.supersedesPlanId);
+    if (previous.project_id !== input.projectId) {
+      throw new DeliveryError("spec_invalid", "supersedesPlanId 属于其他项目", { planId: input.supersedesPlanId });
+    }
+    if (previous.status === "locked") {
+      throw new DeliveryError("locked_plan_immutable", "已锁定的 CEP 不能被新版本取代", {
+        planId: input.supersedesPlanId,
+      });
+    }
+    if (previous.status === "superseded") {
+      throw new DeliveryError("invalid_state", "该 CEP 已被更新版本取代", { planId: input.supersedesPlanId });
+    }
+  }
+
+  return inImmediateTransaction(getDatabase(), () => {
+    const versionRow = getDatabase()
+      .prepare(
+        `SELECT COALESCE(MAX(plan_version), 0) AS v
+           FROM edit_plans
+          WHERE project_id = ? AND ifnull(variant_id, '') = ifnull(?, '')`
+      )
+      .get(input.projectId, input.variantId ?? null) as { v: number };
+    const planVersion = versionRow.v + 1;
+    const planId = generatePlanId();
+    const envelope: CepEnvelope = {
+      planId,
+      planVersion,
+      createdAt: now,
+      createdBy: input.createdBy,
+      expectedDurationMs,
+      derivedFrom: {
+        batchId: input.batchId ?? null,
+        variantId: input.variantId ?? null,
+        plannerVersion: "cep-1",
+        sourceFingerprint: null,
+      },
+      supersedesPlanId: input.supersedesPlanId ?? null,
+    };
+
+    const document = { schemaVersion: 1 as const, envelope, spec };
+    const semantics = validateSemanticsOnly(document);
+    const status: PlanStatus = semantics.status === "rejected" ? "rejected" : "validated";
+
+    getDatabase()
+      .prepare(
+        `INSERT INTO edit_plans (
+           id, project_id, batch_id, variant_id, schema_version, plan_version,
+           spec_sha256, spec_json, envelope_json, expected_duration_ms, status,
+           validation_json, validated_at, supersedes_plan_id, created_by, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        planId,
+        input.projectId,
+        input.batchId ?? null,
+        input.variantId ?? null,
+        1,
+        planVersion,
+        planSha,
+        JSON.stringify(spec),
+        JSON.stringify(envelope),
+        expectedDurationMs,
+        status,
+        JSON.stringify({ status: semantics.status, checks: semantics.checks }),
+        status === "validated" ? now : null,
+        input.supersedesPlanId ?? null,
+        input.createdBy,
+        now,
+        now
+      );
+
+    if (input.supersedesPlanId) {
+      getDatabase()
+        .prepare("UPDATE edit_plans SET status = 'superseded', updated_at = ? WHERE id = ? AND status <> 'locked'")
+        .run(now, input.supersedesPlanId);
+    }
+
+    return toView(requireRow(planId));
+  });
+}
+
+/** L3/L4 需要文件系统：validate 命令在素材重新导入后可以反复调用。 */
+export function validateEditPlan(input: {
+  editPlanId: string;
+  resolver: MaterialResolver;
+  now?: string;
+}): EditPlanView {
+  const row = requireRow(input.editPlanId);
+  if (row.status === "locked") throw new DeliveryError("locked_plan_immutable", "已锁定的 CEP 不再重新校验");
+  if (row.status === "superseded") throw new DeliveryError("invalid_state", "已被取代的 CEP 不再重新校验");
+
+  const spec = parseCepSpec(parseJson<CepSpec>(row.spec_json, {} as CepSpec));
+  const envelope = parseJson<CepEnvelope>(row.envelope_json, {} as CepEnvelope);
+  const document = { schemaVersion: 1 as const, envelope, spec };
+  const result = validateCepDocument(document, input.resolver);
+  const now = input.now ?? new Date().toISOString();
+
+  getDatabase()
+    .prepare(
+      `UPDATE edit_plans
+          SET status = ?, validation_json = ?, validated_at = ?, updated_at = ?
+        WHERE id = ?`
+    )
+    .run(result.status, JSON.stringify({ status: result.status, checks: result.checks }), now, now, row.id);
+
+  return toView(requireRow(row.id));
+}
+
+export function lockEditPlan(input: { editPlanId: string; now?: string }): EditPlanView {
+  const row = requireRow(input.editPlanId);
+  if (row.status === "locked") return toView(row);
+  if (row.status === "superseded") throw new DeliveryError("invalid_state", "已被取代的 CEP 不能锁定");
+  if (row.status === "rejected") {
+    throw new DeliveryError("invalid_state", "校验失败的 CEP 不能锁定", { checks: parseJson(row.validation_json, {}) });
+  }
+  const now = input.now ?? new Date().toISOString();
+  getDatabase().prepare("UPDATE edit_plans SET status = 'locked', locked_at = ?, updated_at = ? WHERE id = ?").run(
+    now,
+    now,
+    row.id
+  );
+  return toView(requireRow(row.id));
+}
+
+export function supersedeEditPlan(input: {
+  editPlanId: string;
+  spec: unknown;
+  createdBy: string;
+  now?: string;
+}): EditPlanView {
+  const previous = requireRow(input.editPlanId);
+  return createEditPlan({
+    projectId: previous.project_id,
+    batchId: previous.batch_id,
+    variantId: previous.variant_id,
+    spec: input.spec,
+    createdBy: input.createdBy,
+    supersedesPlanId: previous.id,
+    now: input.now,
+  });
+}
