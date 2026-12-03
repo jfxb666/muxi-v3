@@ -69,6 +69,7 @@ const cleanLibrary = async () => ({
   nonJianying: [] as string[],
   unsupportedVersion: [] as string[],
   writeGuardRefused: [] as string[],
+  compatibleSeeds: 3,
   ok: true,
 });
 describe("交付预检", () => {
@@ -170,6 +171,7 @@ describe("交付预检", () => {
         nonJianying: [],
         unsupportedVersion: [],
         writeGuardRefused: [],
+        compatibleSeeds: 0,
         ok: false,
       }),
     });

@@ -44,7 +44,7 @@ describe("草稿库体检", () => {
       draftsDir: DIRS,
       run: fakeCli({ a: answer("lv", "5.9.0"), b: answer("lv", "5.9.1") }),
     });
-    expect(result).toMatchObject({ scanned: 2, total: 2, ok: true });
+    expect(result).toMatchObject({ scanned: 2, total: 2, ok: true, compatibleSeeds: 2 });
     expect(summarizeDraftLibrary(result)).toContain("草稿库可用");
   });
 
@@ -85,6 +85,17 @@ describe("草稿库体检", () => {
     expect(summarizeDraftLibrary(result)).toContain("refuse 写入保护");
   });
 
+  it("库里只有 11.x（且 refuse）→ 没有 5.9 种子，等于一定写不了", async () => {
+    const result = await probeDraftLibrary({
+      draftsDir: DIRS,
+      run: fakeCli({ a: answer("lv", "11.8.0", "refuse"), b: answer("lv", "11.8.0", "refuse") }),
+    });
+    expect(result.compatibleSeeds).toBe(0);
+    expect(result.ok).toBe(false);
+    expect(result.writeGuardRefused).toHaveLength(2);
+    const summary = summarizeDraftLibrary(result);
+    expect(summary).toContain("没有 5.9.x 种子工程");
+  });
   it("列不出库 → 不当成 ok（上层按环境问题处理）", async () => {
     const result = await probeDraftLibrary({ draftsDir: DIRS, run: fakeCli(null) });
     expect(result.ok).toBe(false);
@@ -96,6 +107,7 @@ describe("草稿库体检", () => {
     for (let index = 0; index < 30; index += 1) many[`p${index}`] = answer("lv", "5.9.0");
     const result = await probeDraftLibrary({ draftsDir: DIRS, run: fakeCli(many), maxProjects: 5 });
     expect(result.scanned).toBe(5);
+    expect(result.compatibleSeeds).toBe(5);
     expect(result.total).toBe(30);
     expect(result.ok).toBe(true);
   });
@@ -103,6 +115,7 @@ describe("草稿库体检", () => {
   it("总结果形状稳定（上层按这四条分别给建议）", async () => {
     const result: DraftLibraryProbeResult = await probeDraftLibrary({ draftsDir: DIRS, run: fakeCli({}) });
     expect(Object.keys(result).sort()).toEqual([
+      "compatibleSeeds",
       "nonJianying",
       "ok",
       "scanned",

@@ -97,6 +97,26 @@ git rev-parse HEAD > evidence/ac1-head.txt
 
 为什么必须有这一步：草稿库路径、剪映版本探测、`root_meta_info.json` 备份、加密判定，这些在 CI 里全被 fake 掉。**这是整个产品的主交付链路**。
 
+
+### 2.0 环境前置（2026-12-04 06:20 实测，**先看这一节再动手**）
+
+本机草稿库 `%LOCALAPPDATA%\JianyingPro\User Data\Projects\com.lveditor.draft` 的实测结果：
+
+| 项 | 实测 |
+| --- | --- |
+| 库里工程数 | 6 |
+| 可读 | 3 个，**全部是剪映 11.8.0**，`support.write_guard = refuse` |
+| 不可读 | 3 个（`capcut version` 非 0，加密或结构不认） |
+| 5.9.x 种子工程 | **0 个** |
+
+适配器（`src/main/workflows/short-drama-batch/jianying-adapter.ts`）的硬要求：库中**所有**工程可读、`app_source === "lv"`、模板工程必须是 **5.9.x**、`write_guard !== "refuse"`。三项全不满足 → **当前机器上真机剪映交付一定被拦**。
+
+所以 AC-2 现在有两种走法：
+
+1. **准备一个 5.9.x 环境**（虚拟机/另一台机器装剪映 5.9.x，建一个空工程并导出一次，让它出现在草稿库里），再按 §2.1 走。这时预检的 `draft_library` 会转绿。
+2. **只验到「预检准确拦下」**：点预检应看到红项「草稿库不合格：… 库里没有 5.9.x 种子工程 …」。这证明我们把环境问题说清楚了，但**不能**算 AC-2 PASS。
+
+无论哪种走法，请把预检截图留在 `evidence/`。
 ### 2.1 在应用里走一遍
 
 1. 启动应用（`npm run dev` 或 `out-ci/win-unpacked/MUXI.exe`），新建项目，指向素材目录。
@@ -106,7 +126,7 @@ git rev-parse HEAD > evidence/ac1-head.txt
    - 顶部「开一条新线（从方案生成）」→ 选批次 → 选方案 → **生成 CEP**。
    - 计划表出现一行，状态 `validated`，版本 `v1`。
 5. 点该行的 **预检**：
-   - 期望：六项（`plan_state` / `sources_present` / `mp4_output_writable` / `disk_space` / `drafts_dir` / `capcut_cli`）全绿或仅提醒。
+   - 期望：七项（`plan_state` / `sources_present` / `mp4_output_writable` / `disk_space` / `drafts_dir` / `draft_library` / `capcut_cli`）全绿或仅提醒。`draft_library` 不合格会直接告诉你库里几个工程不可读、几个不是 5.9.x。
    - 若 `drafts_dir` 红：说明剪映草稿库路径探测失败（先把剪映打开一次再试）。
 6. 点 **开始交付**（默认两个目标）。
 7. 观察双卡进度条：`queued → running(rendering/drafting) → verifying → succeeded`。单次 tick 只推一件，两件都完成通常需要 5–30 秒（取决于素材）。
@@ -217,6 +237,8 @@ evidence/ac3-plan.json           # 这一版的 CEP（面板上「对比上一�
 - 备注：
 
 ### AC-2 真机剪映交付 — PASS | FAIL | BLOCKED | NOT RUN
+
+> 若本机仍是「11.8.0 + write_guard=refuse + 无 5.9 种子」，如实填 **BLOCKED**，理由写：「适配器锁定 5.9.x 模板，本机库只有 11.8 加密草稿」。
 - 草稿名 / 路径：
 - 轨序 / 时长 / 片尾 / 模板：
 - 侧车要点（schemaVersion, status, capcutCliVersion）：

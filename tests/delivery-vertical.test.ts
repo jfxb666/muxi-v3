@@ -185,6 +185,19 @@ describe("纵向自检：方案 → CEP → 预检 → 双交付 → 改版 → 
 
     // 2) 预检：这台机器能不能交（不是问我们想不想交）
     const preflight = await preflightDelivery({
+      // 预检里的草稿库体检默认会真的拉起 capcut-cli；这条纵向自检用假探针，
+      // 否则它要么扫到本机真实库，要么在空的临时库上报「没有 5.9 种子」。
+      libraryProbe: async () => ({
+        scanned: 1,
+        total: 1,
+        unreadable: [],
+        unknownSource: [],
+        nonJianying: [],
+        unsupportedVersion: [],
+        writeGuardRefused: [],
+        compatibleSeeds: 1,
+        ok: true,
+      }),
       editPlanId: planId,
       targets: ["mp4", "jianying"],
       draftsDir: DRAFTS_DIR,

@@ -31,6 +31,8 @@ export interface DraftLibraryProbeResult {
   unsupportedVersion: string[];
   /** `write_guard === "refuse"`：CLI 自己拒绝写这个库。 */
   writeGuardRefused: string[];
+  /** 可作为模板的工程数：剪映 5.9.x 且未被 refuse。为 0 时适配器一定写不了。 */
+  compatibleSeeds: number;
   /** 四项都为空才为 true。 */
   ok: boolean;
 }
@@ -70,6 +72,7 @@ export async function probeDraftLibrary(options: DraftLibraryProbeOptions): Prom
     nonJianying: [],
     unsupportedVersion: [],
     writeGuardRefused: [],
+    compatibleSeeds: 0,
     ok: true,
   };
 
@@ -112,15 +115,15 @@ export async function probeDraftLibrary(options: DraftLibraryProbeOptions): Prom
       result.nonJianying.push(project.path);
       continue;
     }
-    if (!parsed.app_version?.startsWith("5.9")) {
-      result.unsupportedVersion.push(project.path);
-    }
-    if (parsed.support?.write_guard === "refuse") {
-      result.writeGuardRefused.push(project.path);
-    }
+    const isFiveNine = parsed.app_version?.startsWith("5.9") === true;
+    if (!isFiveNine) result.unsupportedVersion.push(project.path);
+    const refused = parsed.support?.write_guard === "refuse";
+    if (refused) result.writeGuardRefused.push(project.path);
+    if (isFiveNine && !refused) result.compatibleSeeds += 1;
   }
 
   result.ok =
+    result.compatibleSeeds > 0 &&
     result.unreadable.length === 0 &&
     result.unknownSource.length === 0 &&
     result.nonJianying.length === 0 &&
@@ -140,6 +143,7 @@ export function summarizeDraftLibrary(result: DraftLibraryProbeResult): string {
   if (result.nonJianying.length > 0) parts.push(`${result.nonJianying.length} 个不是剪映工程`);
   if (result.unsupportedVersion.length > 0) parts.push(`${result.unsupportedVersion.length} 个不是 5.9.x`);
   if (result.writeGuardRefused.length > 0) parts.push("CLI 对这个库给出 refuse 写入保护");
+  if (result.compatibleSeeds === 0) parts.push("库里没有 5.9.x 种子工程（适配器需要可读的 5.9.x 工程作模板）");
   return `草稿库不合格：${parts.join("；")}。先整理或换一个草稿库，再点「开始交付」`;
 }
 

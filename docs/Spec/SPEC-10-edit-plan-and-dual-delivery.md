@@ -1343,6 +1343,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | --- | --- | --- | --- | --- |
 | R1 | CEP 与 `variant_segments` 双真源漂移 | 中 | 高 | CEP 只由编译器写；`variant_segments` 降级为"候选落点"，不再被渲染器直接读（实施时统一入口） |
 | R2 | 剪映加密不可回读 → B 类 QA 形同虚设 | 高 | 中 | 明确等级（§13.5）+ 侧车哈希 + `capcut lint/version` 双证据；不承诺像素级 |
+| R11 | 适配器锁定剪映 **5.9.x** 模板，而现代剪映（11.x）草稿加密且 `write_guard=refuse` | **已发生** | 高 | 本机实测：库内 3 个可读工程全是 11.8.0 且 refuse、3 个不可读、**0 个 5.9.x 种子** → 真机剪映交付在当前环境必然被拦。缓解：预检 `draft_library` 提前说清并给出修法；后续需产品决策（支持 11.x 写入 / 提供 5.9.x 模板种子 / 明确「仅 5.9.x 环境受支持」）——见 §25.23 |
 | R3 | 逐段重编码导致音画累积漂移 | 高 | 中 | §9.6 音频一次性拼接；`toleranceMs` 口径；`join_integrity` + `silence` 双检查 |
 | R4 | 剪映 11.8 版本守卫拒绝 → jianying 常态 BLOCKED | 高 | 高 | Q-08 显式 forceWrite 选项；UI 显示 blocked 原因；不假装成功 |
 | R5 | 32s/条 × N 条的草稿媒体拷贝撑爆磁盘 | 中 | 中 | `maxMediaCopyBytes` 预算（L4）+ 预检 `disk_full` |
@@ -1447,6 +1448,33 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 测试：`tests/draft-library-probe.test.ts` 7 例（干净 / 不可读 / 三类不兼容 / write_guard / 列不出库 / 截断 / 形状），`tests/delivery-preflight.test.ts` 增 2 例（脏库 fail 且 ready=false、体检抛错降级 warn 且 ready 仍 true）。
 
 实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **116 文件 / 749 用例 PASS**；`npm run build` PASS。
+
+### 25.23 本机实测：5.9.x 种子缺失使真机剪映交付不可行（2026-12-04，第二十四轮）
+
+为了判断 AC-2 能不能自动化，直接问了真实草稿库（只读）：
+
+| 项 | 实测 |
+| --- | --- |
+| `capcut projects --drafts <库>` | 6 条 |
+| `capcut version <path>` 成功 | 3 条，全为 `app_source=lv, app_version=11.8.0, write_guard=refuse` |
+| `capcut version` 失败 | 3 条（加密/结构不认） |
+| 5.9.x 种子 | **0** |
+
+适配器要求：全部工程可读、`app_source==="lv"`、模板工程 5.9.x、`write_guard!=="refuse"`。四条没有一条满足 → **当前环境下 jianying 交付必然失败**，且失败原因与我们的代码无关。
+
+**因此 AC-2 不可能在本机自动化**：5.9.x 工程目录里的 `draft_content.json` 是加密/带签名的，凭空造一个不会被 CLI 认；只能用真实 5.9.x 客户端建一个空工程。这一点已写进验收清单 §2.0，并把「BLOCKED」的判定条件写实。
+
+**代码侧这轮做的**（不夸大，只做能做的）：
+
+| 改动 | 理由 |
+| --- | --- |
+| `DraftLibraryProbeResult.compatibleSeeds` | 区分「库里有 5.9 工程但被 refuse」与「根本没有 5.9 工程」，两者的修法不同 |
+| `ok` 现在要求 `compatibleSeeds > 0` | 没有可用模板时，「库可写」是个假绿灯：能写但一定失败 |
+| 汇总文案 | 明确输出「库里没有 5.9.x 种子工程（适配器需要可读的 5.9.x 工程作模板）」 |
+
+**需要你拍板（Q-15）**：产品对剪映版本的支持口径是什么？三个选项——① 明确「仅支持剪映 5.9.x 环境」并在安装/文档里写死；② 投入做 11.x 写入路径（等 capcut-cli 支持或自研模板转换，工作量未知）；③ 保留 5.9.x 路径 + 提供「导入一个 5.9.x 模板」的引导。我倾向 ③：成本最低、不假装支持 11.x，也不把用户直接挡在门外。**在你回答前我不改产品口径，只把事实说清。**
+
+实测：`npx tsc -b --noEmit` 0 error；`npx vitest run` **116 文件 / 750 用例 PASS**；`npm run build` PASS。
 ## 24. 变更记录
 
 | 2026-12-04 | 第二十一轮：真编码器/真 CLI 自检 + capcut 错误分类 |
@@ -1478,6 +1506,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第二十一轮：§19 重写为「SPEC 阶段历史边界 + 实施后事实 + 当前仍不做 + 人工验收落点」——原稿只写「不写业务代码」，与仓库现状相反 |
 | 2026-12-04 | 第二十二轮：真编码器/真 CLI 自检 + capcut 错误分类（新增 `capcut_unsupported_library`，§25.21） |
 | 2026-12-04 | 第二十三轮：预检提前问「草稿库守卫」（§25.22），`preflightDelivery` 转 async |
+| 2026-12-04 | 第二十四轮：实测 5.9.x 种子缺失 → 真机剪映交付不可行（§25.23、R11、Q-15） |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
