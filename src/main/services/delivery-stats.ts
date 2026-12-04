@@ -24,6 +24,14 @@ export type DeliveryStatusCount =
   | "failed"
   | "cancelled";
 
+/** 时间窗口内的同一套口径（SPEC-10 §25.109）。 */
+export interface DeliveryStatsWindow {
+  days: number;
+  total: number;
+  decided: number;
+  successRate: number | null;
+}
+
 export interface DeliveryStats {
   total: number;
   byStatus: Record<DeliveryStatusCount, number>;
@@ -33,6 +41,10 @@ export interface DeliveryStats {
   successRate: number | null;
   /** 最近一次成功交付的端口耗时，供界面与基准对照。 */
   medianPortMs: number | null;
+  /** 请求的窗口天数；没请求窗口时为 null。 */
+  windowDays: number | null;
+  /** 窗口内的数字；与总量同一套口径，便于「最近 vs 全部」对照。 */
+  window: DeliveryStatsWindow | null;
 }
 
 const EMPTY_BY_STATUS: Record<DeliveryStatusCount, number> = {
@@ -48,6 +60,9 @@ export function deliveryStats(input: {
   projectId: string;
   editPlanId?: string;
   target?: "mp4" | "jianying";
+  /** 只看最近 N 天（按 created_at）。给了才返回 window。 */
+  sinceDays?: number;
+  now?: Date;
 }): DeliveryStats {
   const rows = getDatabase()
     .prepare(
@@ -74,12 +89,61 @@ export function deliveryStats(input: {
   const decided = byStatus.succeeded + byStatus.failed;
   const successRate = decided >= MIN_DECIDED_SAMPLES ? byStatus.succeeded / decided : null;
 
+  const windowDays = input.sinceDays ?? null;
+  const window = windowDays === null ? null : windowStats(input, windowDays);
+
   return {
     total,
     byStatus,
     decided,
     successRate,
     medianPortMs: medianPortMs(input),
+    windowDays,
+    window,
+  };
+}
+
+/**
+ * 窗口内的计数：一次查询、条件聚合，不额外往返。
+ *
+ * 用 `created_at` 而不是 `finished_at` 划窗口：排队三天的任务也是「这周交的」，
+ * 按完成时间算会把它算成刚刚发生。
+ */
+function windowStats(
+  input: { projectId: string; editPlanId?: string; target?: "mp4" | "jianying"; now?: Date },
+  days: number,
+): DeliveryStatsWindow {
+  const now = input.now ?? new Date();
+  const since = new Date(now.getTime() - Math.max(days, 1) * 86_400_000).toISOString();
+  const sql = [
+    "SELECT COUNT(*) AS total,",
+    "       SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,",
+    "       SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed",
+    "  FROM delivery_jobs",
+    " WHERE project_id = ?",
+    "   AND created_at >= ?",
+    "   AND (? IS NULL OR edit_plan_id = ?)",
+    "   AND (? IS NULL OR target = ?)",
+  ].join("\n");
+  const row = getDatabase()
+    .prepare(sql)
+    .get(
+      input.projectId,
+      since,
+      input.editPlanId ?? null,
+      input.editPlanId ?? null,
+      input.target ?? null,
+      input.target ?? null,
+    ) as unknown as { total: number; succeeded: number | null; failed: number | null };
+
+  const succeeded = row.succeeded ?? 0;
+  const failed = row.failed ?? 0;
+  const decided = succeeded + failed;
+  return {
+    days,
+    total: row.total,
+    decided,
+    successRate: decided >= MIN_DECIDED_SAMPLES ? succeeded / decided : null,
   };
 }
 

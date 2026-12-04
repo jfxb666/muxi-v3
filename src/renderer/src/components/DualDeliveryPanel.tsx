@@ -26,7 +26,7 @@ import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
 import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
 import { DeliveryDiagnosticSummary } from "./DeliveryDiagnosticSummary";
 import type { TimingBaseline } from "../lib/delivery-timings";
-import { statsLine, statsTone } from "../lib/delivery-stats-view";
+import { statsLine, statsTone, windowLine } from "../lib/delivery-stats-view";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { healthChip } from "../lib/delivery-health-view";
@@ -156,7 +156,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     }
     const [result, statsResult] = await Promise.all([
       call<AggregateRow>(() => window.muxi.delivery.aggregate({ editPlanId: planId })),
-      call<DeliveryStatsDto>(() => window.muxi.delivery.stats({ projectId, editPlanId: planId })),
+      call<DeliveryStatsDto>(() => window.muxi.delivery.stats({ projectId, editPlanId: planId, sinceDays: 7 })),
     ]);
     if (statsResult.ok) setStats(statsResult.data);
     if (planId !== selectedRef.current) return;
@@ -742,7 +742,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                 title="取消不计入分母；判定少于 3 次时不给成功率"
                 style={{ color: "var(--color-text-dim)" }}
               >
-                <Chip tone={statsTone(stats)}>{statsLine(stats)}</Chip>
+                <Chip tone={statsTone(stats)} title={windowLine(stats) ?? undefined}>
+                  {statsLine(stats)}
+                </Chip>
               </span>
             )}
             {aggregate && <Chip tone={anyActive ? "warning" : aggregate.overall === "succeeded" ? "mint" : aggregate.overall === "partial" ? "warning" : "neutral"}>

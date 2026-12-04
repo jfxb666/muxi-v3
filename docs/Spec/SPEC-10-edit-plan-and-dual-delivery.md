@@ -1115,7 +1115,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:exportDiagnostics` | `{ jobId }` | `{ path }` | 写 `<userData>/diagnostics/*.json`，不上传（§25.19） |
 | `muxi:delivery:audit` | `{ projectId? }` | `{ checked, issues[] }` | 只读一致性审计，只报不修（§25.67） |
 | `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
-| `muxi:delivery:stats` | `{ projectId, editPlanId?, target? }` | `{ total, byStatus, decided, successRate, medianPortMs }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率（§25.86） |
+| `muxi:delivery:stats` | `{ projectId, editPlanId?, target?, sinceDays? }` | `{ total, byStatus, decided, successRate, medianPortMs, windowDays, window }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率；给了 `sinceDays` 才返回窗口内的同口径数字（§25.86 / §25.109） |
 | `muxi:delivery:overview` | `{ projectId, editPlanId?, queueLimit? }` | `{ aggregate, stats, health, queue, at }` | 面板轮询的一次性快照：同一屏的数字来自同一时刻（§25.107） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
@@ -1534,6 +1534,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零三轮：队列里的兄弟目标（`siblingJob`/`siblingNote` + 行内 chip，§25.103）——一个成功一个失败时，行内就能看见另一侧的结局 |
 | 2026-12-04 | 第一百零七轮：面板快照（`src/main/services/delivery-overview.ts` + `muxi:delivery:overview`，§25.107）——一屏四个数字不再来自四个时刻 |
 | 2026-12-05 | 第一百零三轮：进度事件裁剪（`pruneProgressEvents` + driver 启动时调用，§25.108）——遥测可以丢，审计不能 |
+| 2026-12-05 | 第一百零四轮：交付统计加时间窗口（`deliveryStats({ sinceDays })` + `windowLine`，§25.109）——总量会被历史稀释 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3607,3 +3608,21 @@ WHERE j.id = ?
 **为什么不是定时 + 增量**：这里的目标是「表不会无限长」，不是「精确的保留策略」。启动一次足够，且失败只记日志不阻断交付。
 
 **验收**：`tests/delivery-event-retention.test.ts` 4 例（只留最新 N 条且最新那条仍在、六种审计事件一条不动、按任务分别计数、`keepPerJob: 0` 不删任何东西）。全量 **178 文件 / 1226 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.109 交付统计的时间窗口：总量会被历史稀释（2026-12-05，第一百零四轮）
+
+**问题**：面板那块 chip 报的是**全部历史**的成功率。一条方案早期失败两次、后来稳定交付二十次，总量显示 91%——用户此刻想知道的却是「最近还稳不稳」。总量只增不减，越用越钝。
+
+**做法**：`deliveryStats({ …, sinceDays })` → 结果多两个字段 `windowDays`、`window: { days, total, decided, successRate }`。窗口用一条条件聚合查询算出，不额外往返；界面 chip 仍显示全量，`title` 上挂窗口行，**两个数字同时在场**。
+
+**四条判断**：
+
+1. **窗口与全量同口径**：`cancelled` 仍不进分母，`decided < 3` 仍给 `null`。两套口径会让用户以为「最近变好了」，其实只是算法换了。
+   - 这条是被测试纠正的：我第一版用例写「窗口内 2/2 → 成功率 1」，实际按 `MIN_DECIDED_SAMPLES = 3` 返回 `null`——**实现是对的，断言是错的**。
+2. **按 `created_at` 划窗口，不按 `finished_at`**：排队三天的任务也是「这周交的」，按完成时间算会把它算成刚刚发生。
+3. **没请求就不返回**（`windowDays: null`、`window: null`），旧调用方行为一个字都没变。
+4. **窗口内没有任务时返回 `total: 0`** 而不是 `null`，界面的 `windowLine` 据此不出这一行——「近 7 天 0 次」是噪音。
+
+**为什么不干脆只显示窗口**：全量回答「这条方案到底值不值得继续投入」，窗口回答「现在是不是坏了」。只留一个，另一个问题就没人回答。
+
+**验收**：`tests/delivery-stats-window.test.ts` 5 例（无窗口时不返回、窗口内外对照、窗口样本不足给 null、窗口空、按 created_at 划窗口）+ `tests/delivery-stats-view.test.ts` 增 3 例窗口行文案。全量 **179 文件 / 1234 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

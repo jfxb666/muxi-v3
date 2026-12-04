@@ -235,12 +235,24 @@ export interface EnvironmentHealthDto {
   warns: Array<{ id: string; message: string }>;
 }
 
+/** 时间窗口内的同一套口径（SPEC-10 §25.109）。 */
+export interface DeliveryStatsWindowDto {
+  days: number;
+  total: number;
+  decided: number;
+  successRate: number | null;
+}
+
 export interface DeliveryStatsDto {
   total: number;
   byStatus: Record<string, number>;
   decided: number;
   successRate: number | null;
   medianPortMs: number | null;
+  /** 请求的窗口天数；没请求窗口时为 null。 */
+  windowDays: number | null;
+  /** 窗口内的数字；与总量同一套口径，便于「最近 vs 全部」对照。 */
+  window: DeliveryStatsWindowDto | null;
 }
 
 /**

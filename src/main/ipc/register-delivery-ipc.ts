@@ -103,6 +103,8 @@ const statsSchema = z.object({
   projectId: uuid,
   editPlanId: editPlanId.nullable().optional(),
   target: z.enum(["mp4", "jianying"]).optional(),
+  /** 只看最近 N 天；给了才返回 window。 */
+  sinceDays: z.number().int().min(1).max(365).optional(),
 });
 type StatsInput = z.infer<typeof statsSchema>;
 const healthSchema = z.object({ projectId: uuid });
@@ -464,6 +466,7 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
           projectId: input.projectId,
           editPlanId: input.editPlanId ?? undefined,
           target: input.target,
+          sinceDays: input.sinceDays,
         }),
       );
     } catch (err) {

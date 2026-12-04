@@ -17,6 +17,24 @@ export function statsTone(stats: DeliveryStatsDto | null | undefined): StatsTone
   return "danger";
 }
 
+/**
+ * 窗口行：「近 7 天 5 次 · 成功 4」。
+ *
+ * 总量会一直被历史稀释——一条方案早期失败两次、后来稳定交付二十次，总量仍是 91%；
+ * 用户真正关心的是「最近还稳不稳」。没请求窗口时返回 null，界面就不显示这一行。
+ */
+export function windowLine(stats: DeliveryStatsDto | null | undefined): string | null {
+  const window = stats?.window ?? null;
+  if (!window || window.total === 0) return null;
+  const parts: string[] = [`近 ${window.days} 天 ${window.total} 次`];
+  if (window.successRate === null) {
+    parts.push(`样本不足（${window.decided} 次判定）`);
+  } else {
+    parts.push(`成功率 ${Math.round(window.successRate * 100)}%`);
+  }
+  return parts.join(" · ");
+}
+
 export function statsLine(stats: DeliveryStatsDto | null | undefined): string | null {
   if (!stats || stats.total === 0) return null;
   const parts: string[] = [`交付 ${stats.total} 次`];

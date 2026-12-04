@@ -146,6 +146,8 @@ export interface DeliveryStatsInput {
   projectId: string;
   editPlanId?: string | null;
   target?: "mp4" | "jianying";
+  /** 只看最近 N 天（按 created_at）；给了才返回 window。 */
+  sinceDays?: number;
 }
 
 export interface DeliveryBaselineInput {
