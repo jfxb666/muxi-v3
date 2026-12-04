@@ -1535,6 +1535,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零七轮：面板快照（`src/main/services/delivery-overview.ts` + `muxi:delivery:overview`，§25.107）——一屏四个数字不再来自四个时刻 |
 | 2026-12-05 | 第一百零三轮：进度事件裁剪（`pruneProgressEvents` + driver 启动时调用，§25.108）——遥测可以丢，审计不能 |
 | 2026-12-05 | 第一百零四轮：交付统计加时间窗口（`deliveryStats({ sinceDays })` + `windowLine`，§25.109）——总量会被历史稀释 |
+| 2026-12-05 | 第一百零五轮：交付来源证据行（`src/renderer/src/lib/delivery-provenance.ts`，§25.110）——只有指纹能把成片钉到版本上 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3626,3 +3627,20 @@ WHERE j.id = ?
 **为什么不干脆只显示窗口**：全量回答「这条方案到底值不值得继续投入」，窗口回答「现在是不是坏了」。只留一个，另一个问题就没人回答。
 
 **验收**：`tests/delivery-stats-window.test.ts` 5 例（无窗口时不返回、窗口内外对照、窗口样本不足给 null、窗口空、按 created_at 划窗口）+ `tests/delivery-stats-view.test.ts` 增 3 例窗口行文案。全量 **179 文件 / 1234 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.110 交付来源证据行：只有指纹能把成片钉到版本上（2026-12-05，第一百零五轮）
+
+**问题**：`delivery_jobs.spec_sha256` 从第十轮起就在 DTO 里，界面一次都没显示过。于是「这条成片是用哪一版 CEP 渲的」只能去数据库里查，而用户在面板上选的是某个版本——**两者是否同一份内容，界面从不回答**。
+
+**做法**：新增 `src/renderer/src/lib/delivery-provenance.ts`：`shortSha`、`shortPlanId`、`provenanceState(job, plan)`、`provenanceLine(job, plan?)`、`provenanceWarning(job, plan)`。任务卡在进度行之下显示 `v3（链头） · plan_0123456… · 指纹 aaaaaaaaaaaa`；与面板当前选中版本的指纹不一致时，追加「· 与当前选中版本不一致」并转成警示色。
+
+**四条判断**：
+
+1. **三个字段分工不同，不能只留一个**：`planVersion` 是人读坐标（同一项目内连续编号，跨方案不可比）、`planId` 是唯一身份、`specSha256` 才是内容。只显示版本号会让人误以为「v3 就是那版内容」——重排片段后版本号不变、指纹会变。
+2. **缺一边是 `unknown`，不是 `mismatch`**。把「没读到」显示成「不一致」会让人去排查一个不存在的问题；反过来把「不一致」显示成「未知」则会放过真问题。
+3. **链头标记只在确定时出现**：`planIsHead === null`（计划行已删或没读到）时只写 `v3`，不猜。沉默比猜更安全。
+4. **不合法指纹不裁半截**：`shortSha("not-a-sha")` 返回 `null`，宁可少一段也不显示一个看起来像证据的假前缀。
+
+**为什么不显示完整 64 位**：这一行是给人肉眼核对的，完整哈希会挤满卡片且无法比较。需要完整值的地方是诊断包（`specSha256` 原样在 JSON 里），不是界面。
+
+**验收**：`tests/delivery-provenance.test.ts` 10 例（证据行格式、历史版本标注、链头未知、版本缺失、坏指纹、坏计划 id、一致/不一致/未知、警告文案、空任务）+ `tests/delivery-job-card.render.test.ts` 增 3 例渲染断言。全量 **180 文件 / 1247 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

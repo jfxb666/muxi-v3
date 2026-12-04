@@ -8,6 +8,7 @@ import { timingLine } from "../lib/delivery-timings";
 import type { TimingBaseline } from "../lib/delivery-timings";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { ACTIVE, JOB_STATUS, TARGET_LABEL } from "../lib/delivery-labels";
+import { provenanceLine, provenanceState, provenanceWarning } from "../lib/delivery-provenance";
 import { elapsedSince, estimateRemaining, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import type { DeliveryJobViewDto as DeliveryJobRow } from "../../../shared/schemas/delivery-ipc";
 
@@ -28,6 +29,7 @@ export function DeliveryJobCard({
   onDiagnose,
   onTimeline,
   baseline,
+  selectedPlanSha,
 }: {
   target: "mp4" | "jianying";
   job: DeliveryJobRow | null;
@@ -40,6 +42,8 @@ export function DeliveryJobCard({
   onTimeline: () => void;
   /** 同项目同目标的历史耗时基准；`null` 表示还没有累计够样本。 */
   baseline?: TimingBaseline | null;
+  /** 面板上当前选中的计划指纹；用来判断这条交付用的是不是它。 */
+  selectedPlanSha?: string | null;
 }) {
   const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
   const running = job ? ACTIVE.has(job.status) : false;
@@ -55,6 +59,14 @@ export function DeliveryJobCard({
     ? `约剩 ${formatElapsed(remainingEstimate.ms)}${remainingEstimate.source === "baseline" ? "（按历史中位数）" : ""}`
     : null;
   const failedChecks = (job?.checks ?? []).filter((check) => check.status === "fail");
+  const provenance = provenanceLine(job);
+  const provenanceOff =
+    job !== null && selectedPlanSha
+      ? provenanceState(job, { planVersion: job.planVersion ?? 0, specSha256: selectedPlanSha }) === "mismatch"
+      : false;
+  const provenanceHint = provenanceOff
+    ? provenanceWarning(job, { planVersion: job?.planVersion ?? 0, specSha256: selectedPlanSha ?? "" })
+    : null;
   // 失败项默认只摊前两条；更多的与证据收进展开区，避免卡片被一条长错误撑开。
   const failureLines = failedCheckLines(job?.checks ?? []);
   const [showFailures, setShowFailures] = useState(false);
@@ -89,6 +101,18 @@ export function DeliveryJobCard({
               ariaLabel={`${TARGET_LABEL[target]}进度`}
             />
           </div>
+          {provenance && (
+            <div
+              className="mt-1 flex flex-wrap items-center gap-1 text-[9px]"
+              style={{ color: provenanceOff ? "var(--color-warning)" : "var(--color-text-dim)" }}
+              data-testid="job-provenance"
+              title={provenanceHint ?? "版本号会重排、标题会改，只有指纹不变"}
+            >
+              {provenance}
+              {provenanceOff && <span>· 与当前选中版本不一致</span>}
+            </div>
+          )}
+
           <div className="mt-1.5 text-[9.5px]" style={{ color: "var(--color-text-muted)" }}>
             {job.status === "succeeded"
               ? `已完成${job.finishedAt ? ` · ${formatDateTime(job.finishedAt)}` : ""}${

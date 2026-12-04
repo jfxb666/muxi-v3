@@ -1213,6 +1213,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   onCancel={() => job && void run(`cancel-${job.id}`, () => window.muxi.delivery.cancel({ jobId: job.id }))}
                   onDiagnose={() => job && void exportDiagnostics(job)}
                   baseline={baselines[target]}
+                  selectedPlanSha={plan?.specSha256 ?? null}
                   onTimeline={() => job && void loadTimeline(job)}
                   onRecreate={() => void startDeliveryFlow("recreate")}
                 />

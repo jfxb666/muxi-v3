@@ -34,11 +34,16 @@ function baseJob(overrides: Partial<DeliveryJobViewDto> = {}): DeliveryJobViewDt
   } as DeliveryJobViewDto;
 }
 
-function render(job: DeliveryJobViewDto | null, target: "mp4" | "jianying" = "mp4"): string {
+function render(
+  job: DeliveryJobViewDto | null,
+  target: "mp4" | "jianying" = "mp4",
+  selectedPlanSha: string | null = null,
+): string {
   return renderToStaticMarkup(
     h(DeliveryJobCard, {
       target,
       job,
+      selectedPlanSha,
       nowMs: NOW,
       busy: "",
       onRetry: () => {},
@@ -175,5 +180,33 @@ describe("任务卡：终态产物", () => {
     expect(html).toContain("已取消");
     expect(html).toContain("重新生成</button>");
     expect(html).toContain("诊断包</button>");
+  });
+});
+
+/**
+ * 「这次交付用的是哪一版 CEP」以前只在 DTO 里，界面从不展示。三条断言分别对应：
+ * 证据行出现、不一致被标注、读不到时不乱报警告。
+ */
+describe("交付来源证据行", () => {
+  it("卡片上显示版本与指纹", () => {
+    const html = render(baseJob({ status: "succeeded", planVersion: 3, planIsHead: true, specSha256: "a".repeat(64) }));
+    expect(html).toContain("v3（链头）");
+    expect(html).toContain("指纹 aaaaaaaaaaaa");
+  });
+
+  it("与选中版本指纹不一致时标注出来", () => {
+    const html = render(
+      baseJob({ status: "failed", planVersion: 2, planIsHead: false, specSha256: "a".repeat(64) }),
+      "mp4",
+      "b".repeat(64),
+    );
+    expect(html).toContain("与当前选中版本不一致");
+  });
+
+  it("一致或没给选中指纹时不报警告", () => {
+    const same = render(baseJob({ status: "succeeded", planVersion: 2, planIsHead: true }), "mp4", "a".repeat(64));
+    expect(same).not.toContain("与当前选中版本不一致");
+    const unknown = render(baseJob({ status: "succeeded" }));
+    expect(unknown).not.toContain("与当前选中版本不一致");
   });
 });
