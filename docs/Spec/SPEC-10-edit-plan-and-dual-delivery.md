@@ -1459,6 +1459,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十七轮：批量重试可重试失败件（`retryFailedDeliveries` + `muxi:delivery:retryFailed` + 队列按钮，§25.36）——只碰 failed，跳过项必须带原因 |
 | 2026-12-04 | 第三十八轮：首次使用三步引导（`src/renderer/src/lib/delivery-onboarding.ts` + 面板引导条，§25.37）——只指下一步，走通后自动消失 |
 | 2026-12-04 | 第三十九轮：计划表筛选与键盘导航（`src/renderer/src/lib/plan-filter.ts`、`plan-keyboard.ts` + 面板，§25.38）——按「能不能对它做事」分组，行可聚焦、方向键移动 |
+| 2026-12-04 | 第四十轮：失败项可展开并复制成纯文本报告（`src/renderer/src/lib/delivery-report.ts` + 面板 JobCard，§25.39）——证据从 checks[].evidence 摊平，复制失败有兜底 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2106,3 +2107,18 @@ PASS | 聚合 | overall=succeeded
 **做法**：行 `tabIndex={0}`、`aria-selected`、`onFocus` 即选中；`onKeyDown` 走纯函数 `nextRowIndex(current, count, key)`——`ArrowDown/ArrowUp/Home/End` 返回目标下标，**到边界返回 `null` 且不 `preventDefault`**，让浏览器保留默认滚动行为（把边界当成「什么都不做」比强行吞掉按键更不意外）。`Enter` 与空格是激活键（`isActivationKey`）。
 
 **验收**：`tests/plan-table-ux.test.ts` 10 例（分组成员、lock/superseded 语义、计数、未知状态、被筛掉时的提示、筛选条自带说明、边界不移动、Home/End、空表与越界、激活键）。全量 **128 文件 / 829 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.39 失败项的证据要能被看见、能被粘走（2026-12-04，第四十轮）
+
+**问题**：卡片上原来只列前 3 条 fail 的 `id：message`。真正能定位问题的 `checks[].evidence`（`expectedMs=2200 actualMs=2253 toleranceMs=162` 这种）在界面上完全不可见，用户报问题时只能截图或者自己拼一段话。
+
+**做法**：
+
+1. `evidenceText()` 把 `evidence` 摊平成稳定文本：对象 → `k=v` 空格分隔、数组 → 逗号、嵌套递归、空值与空对象 → `null`（不写 `undefined`）；
+2. 默认只显示前 2 条（长错误不应把卡片撑开），`全部 N 项与证据` 展开后逐条附「证据：…」；只在「失败项 > 2 或有任一证据」时才出现展开按钮——两条错误且没证据时展开毫无收益；
+3. `复制检查报告` 调用 `buildCheckReport(job)` 生成纯文本：固定标题行、目标、任务、计划、`spec` 前 16 位、状态与第 N/M 次尝试、错误码 + `[可重试]/[不可重试]` + 消息、耗时、通过/警告/失败计数、失败的 `id [level] message` 与证据、最后阶段与百分比；
+4. `copyText()` 对 `navigator.clipboard` 缺失或抛错返回 `false`，按钮改成「复制失败（可展开手动选）」——**不假装复制成功**（file:// 页面下 clipboard 不一定可用，这是真实约束）。
+
+**为什么报告不带 events**：事件时间线在 `诊断包`（`delivery-diagnostics.ts`）里，那是一份 JSON 文件；检查报告是**粘进对话**用的一小段文本，两者用途不同，不互相膨胀。
+
+**验收**：`tests/delivery-report.test.ts` 10 例（摊平规则、只挑 fail、未知状态不计入、标题行、关键字段、sha 截断、无失败项、clipboard 缺失/抛错兜底）。全量 **129 文件 / 839 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

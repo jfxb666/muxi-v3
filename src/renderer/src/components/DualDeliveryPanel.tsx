@@ -6,6 +6,7 @@ import {
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
+import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
 import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
@@ -1024,6 +1025,10 @@ function JobCard({
   const elapsed = job ? elapsedSince(job.startedAt, nowMs) : null;
   const remaining = job && job.status === "running" ? estimateRemainingMs({ elapsedMs: elapsed, percent }) : null;
   const failedChecks = (job?.checks ?? []).filter((check) => check.status === "fail");
+  // 失败项默认只摊前两条；更多的与证据收进展开区，避免卡片被一条长错误撑开。
+  const failureLines = failedCheckLines(job?.checks ?? []);
+  const [showFailures, setShowFailures] = useState(false);
+  const [copied, setCopied] = useState<"idle" | "ok" | "fail">("idle");
   // 只有终态才谈证据：排队中的任务没有 checks，显示「未校验」会吓人。
   const evidence = job && ["succeeded", "failed", "cancelled"].includes(job.status) ? deliveryEvidence(job.checks, target) : [];
   const Icon = target === "mp4" ? Film : Scissors;
@@ -1078,14 +1083,45 @@ function JobCard({
               {deliveryErrorCopy(job.error?.code).hint}
             </div>
           )}
-          {failedChecks.length > 0 && (
-            <ul className="mt-1 space-y-0.5">
-              {failedChecks.slice(0, 3).map((check) => (
-                <li key={check.id} className="text-[9px]" style={{ color: "var(--color-error)" }}>
-                  <XCircle size={9} className="inline mr-1" />{check.id}：{check.message}
-                </li>
-              ))}
-            </ul>
+          {failureLines.length > 0 && (
+            <div className="mt-1" data-testid="failed-checks">
+              <ul className="space-y-0.5">
+                {(showFailures ? failureLines : failureLines.slice(0, 2)).map((line) => (
+                  <li key={line.id} className="text-[9px]" style={{ color: "var(--color-error)" }}>
+                    <XCircle size={9} className="inline mr-1" />
+                    {line.id}：{line.message}
+                    {showFailures && line.evidence && (
+                      <div className="ml-4 text-[8.5px]" style={{ color: "var(--color-text-dim)" }}>
+                        证据：{line.evidence}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-1 flex items-center gap-1.5">
+                {(failureLines.length > 2 || failureLines.some((line) => line.evidence)) && (
+                  <button
+                    className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
+                    onClick={() => setShowFailures((value) => !value)}
+                    aria-expanded={showFailures}
+                  >
+                    {showFailures ? "收起" : "全部 " + failureLines.length + " 项与证据"}
+                  </button>
+                )}
+                <button
+                  className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
+                  onClick={() => {
+                    void copyText(buildCheckReport(job)).then((ok) => {
+                      setCopied(ok ? "ok" : "fail");
+                      window.setTimeout(() => setCopied("idle"), 2000);
+                    });
+                  }}
+                  title="把状态、错误码、全部失败项与实测证据整理成纯文本，便于贴进问题单"
+                >
+                  {copied === "ok" ? "已复制" : copied === "fail" ? "复制失败（可展开手动选）" : "复制检查报告"}
+                </button>
+              </div>
+            </div>
           )}
           <div className="mt-2 flex items-center gap-1.5">
             {job.status === "failed" && canRetry(job.error?.retryable, job.attempt, job.maxAttempts) && (
