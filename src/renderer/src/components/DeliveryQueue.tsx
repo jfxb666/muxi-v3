@@ -108,6 +108,13 @@ export function DeliveryQueue({
               <span className="flex items-center gap-1.5">
                 <span className="font-mono text-[9px]" style={{ color: "var(--color-text-dim)" }}>…{line.planShort}</span>
                 <Chip tone={line.tone}>{line.target === "mp4" ? "MP4" : "剪映"}</Chip>
+                <span
+                  className="font-mono text-[9px]"
+                  title={line.planIsHead === false ? "这条任务属于已被取代的版本" : undefined}
+                  style={{ color: line.planIsHead === false ? "var(--color-text-dim)" : "var(--color-text-muted)" }}
+                >
+                  {line.versionLabel}
+                </span>
                 <span className="text-[9.5px] truncate" style={{ color: "var(--color-text-muted)" }}>{line.headline}</span>
               </span>
               <span className="block text-[9px] truncate" style={{ color: "var(--color-text-dim)" }}>{line.detail}</span>

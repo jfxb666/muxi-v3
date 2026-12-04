@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../src/renderer/src/lib/delivery-queue";
+import {
+  describeRetryOutcome,
+  planVersionLabel,
+  queueLine,
+  queueSummary,
+  retryableFailedJobs,
+} from "../src/renderer/src/lib/delivery-queue";
 import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
 
 /**
@@ -35,6 +41,8 @@ function job(overrides: Partial<DeliveryJobViewDto> = {}): DeliveryJobViewDto {
     updatedAt: "2026-12-04T01:00:05.000Z",
     progress: null,
     timings: { portMs: 4000, qaMs: 500 },
+    planVersion: 3,
+    planIsHead: true,
     ...overrides,
   };
 }
@@ -95,6 +103,17 @@ describe("队列行解释", () => {
   it("排队中明确说尚未开始", () => {
     const line = queueLine(job({ status: "queued", attempt: 0, progress: null }));
     expect(line.detail).toBe("排队中，尚未开始");
+  });
+
+  it("版本标签：链头是 vN，历史版本点明「历史」，未知不猜", () => {
+    expect(planVersionLabel(3, true)).toBe("v3");
+    expect(planVersionLabel(3, false)).toBe("v3（历史）");
+    expect(planVersionLabel(null, null)).toBe("版本未知");
+  });
+
+  it("队列行带可渲染的版本标签", () => {
+    expect(queueLine(job({ status: "failed", planVersion: 2, planIsHead: false })).versionLabel).toBe("v2（历史）");
+    expect(queueLine(job({ status: "succeeded", planVersion: 4 })).versionLabel).toBe("v4");
   });
 
   it("计划短号取 id 尾部，便于区分相邻版本", () => {

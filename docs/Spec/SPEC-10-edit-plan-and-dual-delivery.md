@@ -1528,6 +1528,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十八轮：计划行显示批次名与方案标题（`src/renderer/src/lib/plan-origin.ts` + 面板逐批次补标题，§25.98）——选对计划从猜变成读 |
 | 2026-12-04 | 第九十九轮：列表链头标记（`src/main/services/edit-plan-service.ts` 的 `supersededIds` + 面板版本格，§25.99）——平铺表里也能看出哪个是当前版本 |
 | 2026-12-04 | 第一百轮：列表的链内差异摘要（`src/renderer/src/lib/plan-chain-delta.ts` + 面板来源行，§25.100）——不点开「对比上一版」也能看出这版改了什么 |
+| 2026-12-04 | 第一百零一轮：交付任务带计划版本（`DeliveryJobView.planVersion`/`planIsHead` + 队列版本标签，§25.101）——平铺的队列里也能看出「这是哪一版的结局」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3447,3 +3448,29 @@ function supersededIds(ids: string[]): Set<string> {
 **验收**：`tests/plan-chain-delta.test.ts` 9 例（形状提取、无前驱、sha 优先、段数变化、时长变化、只改内容、按链排序、跨链不串、无方案无批次各成一链）。全量 **172 文件 / 1192 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **被测试纠正的 fixture**：工厂里 `variantId: overrides.variantId ?? "v1"` 会把显式传入的 `null` 兜回 `"v1"`，于是「无方案无批次」的两个计划挤进了同一条链，断言「首版」失败。`??` 分不清「没传」与「传了 null」——构造器里必须用 `"key" in overrides`。
+
+### 25.101 交付任务带着计划的版本（2026-12-04，第一百零一轮）
+
+**问题**：队列是平铺的，计划是分版本的。一条计划改到 v3 之后，队列里还留着 v1 的失败、v2 的取消、v3 的成功，全都长得一样——用户读到的是「同一条计划时好时坏」，而事实是「三个不同的版本各自的结局」。上一轮给计划表加了 `isHead`，队列侧却完全没有版本信息。
+
+**做法**：`DeliveryJobView` 增两个字段，都从计划表取，不由前端拼：
+
+```sql
+SELECT
+  CASE WHEN p.id IS NULL THEN NULL
+       WHEN EXISTS (SELECT 1 FROM edit_plans c WHERE c.supersedes_plan_id = p.id) THEN 0
+       ELSE 1 END AS is_head
+FROM delivery_jobs j LEFT JOIN edit_plans p ON p.id = j.edit_plan_id
+WHERE j.id = ?
+```
+
+- `planVersion: number | null`（`LEFT JOIN` 取 `plan_version`）；
+- `planIsHead: boolean | null`（**计划行不存在时是 `null` 而不是 `false`**：未知不等于「不是链头」）。
+
+**为什么由后端算**：前端手里的 `plans` 只有当前页；队列里的任务很可能属于不在页内的版本。用页面数据拼「历史版本」标记，会在翻页后突然变化——那比不标更糟。
+
+**界面**：队列行在目标 chip 之后多一个等宽小字 `v3` / `v3（历史）` / `版本未知`，历史版本的 `title` 是「这条任务属于已被取代的版本」。**没有做「隐藏历史任务」的开关**：失败发生在一版早已被取代的计划上，恰恰说明「问题可能已经随版本修复」，这个信息不能被默认过滤掉。
+
+**一处自我纠正**：第一版把版本标签拼进 `detail`，导致既有两个断言（`（无耗时记录）`、`排队中，尚未开始`）变红。那不是测试过时，而是我混了两件事：`detail` 讲**状态语义**，版本是**身份**。改成独立的 `versionLabel` 字段后，旧断言原样成立，队列行也拿到了可渲染的标签。
+
+**验收**：新增 `tests/delivery-plan-version.test.ts` 3 例（任务带版本且链头为真、计划被取代后旧任务仍记版本号但 `planIsHead=false`、两个版本的任务各带各的版本号不串）；`tests/delivery-queue-lines.test.ts` 增至 14 例（`planVersionLabel` 三态 + 队列行 `versionLabel`）。全量 **173 文件 / 1197 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

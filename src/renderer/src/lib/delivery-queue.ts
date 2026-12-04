@@ -13,6 +13,12 @@ export interface QueueLine {
   jobId: string;
   planId: string;
   planShort: string;
+  /** 计划版本号（`null` = 计划行已不在，不能猜）。 */
+  planVersion: number | null;
+  /** 该版本是否仍是链头；`false` 表示这是一条「历史版本的任务」。 */
+  planIsHead: boolean | null;
+  /** 可直接渲染的版本标签（`v3` / `v3（历史）` / `版本未知`）。 */
+  versionLabel: string;
   target: "mp4" | "jianying";
   status: DeliveryStatusDto;
   attempt: number;
@@ -27,6 +33,18 @@ const TARGET_LABEL: Record<"mp4" | "jianying", string> = {
   jianying: "剪映",
 };
 
+/**
+ * 版本标签：`v3` / `v3（历史）` / `版本未知`。
+ *
+ * 交付是按版本做的，队列却是平铺的：不标版本，用户会把「v1 失败」和「v3 成功」
+ * 读成同一条计划时好时坏。计划行已不在时写「版本未知」——不猜。
+ */
+export function planVersionLabel(planVersion: number | null, planIsHead: boolean | null): string {
+  if (planVersion === null) return "版本未知";
+  if (planIsHead === false) return `v${planVersion}（历史）`;
+  return `v${planVersion}`;
+}
+
 export function queueLine(job: DeliveryJobViewDto): QueueLine {
   // 计划 id 是 plan_<26 base32>：尾 6 位足够在面板里区分相邻版本。
   const planShort = job.editPlanId.slice(-6);
@@ -34,6 +52,9 @@ export function queueLine(job: DeliveryJobViewDto): QueueLine {
     jobId: job.id,
     planId: job.editPlanId,
     planShort,
+    planVersion: job.planVersion,
+    planIsHead: job.planIsHead,
+    versionLabel: planVersionLabel(job.planVersion, job.planIsHead),
     target: job.target,
     status: job.status,
     attempt: job.attempt,

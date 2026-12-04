@@ -91,6 +91,14 @@ export interface DeliveryJobView {
    * 拆得更细没有意义——用户能采取的动作只有"等"和"看看是不是素材太大"。
    */
   timings: { portMs: number; qaMs: number } | null;
+  /**
+   * 这条任务属于计划的哪一版、那一版现在还是不是链头。
+   *
+   * 交付是按版本做的，可队列是平铺的：不标版本，用户看到「v1 失败」和「v3 成功」
+   * 摆在一起，会以为同一条计划时好时坏。`null` 表示计划行已经不在（外键 SET NULL 之外的情形）。
+   */
+  planVersion: number | null;
+  planIsHead: boolean | null;
 }
 
 const DELIVERY_STATUSES = new Set<DeliveryStatus>(["queued", "running", "verifying", "succeeded", "failed", "cancelled"]);
@@ -145,6 +153,8 @@ function toView(row: DeliveryJobRow): DeliveryJobView {
     updatedAt: row.updated_at,
     progress: readProgress(row.id),
     timings: readTimings(row.id),
+    planVersion: readPlanVersion(row.id),
+    planIsHead: readPlanIsHead(row.id),
   };
 }
 
@@ -214,6 +224,41 @@ export interface ListDeliveryJobsInput {
   statuses?: DeliveryStatus[];
   targets?: DeliveryTarget[];
   limit?: number;
+}
+
+/**
+ * 计划版本号。用一次 LEFT JOIN 取，避免逐行子查询；计划被删时外键已置空，
+ * 这里仍返回 `null` 而不是猜一个版本。
+ */
+function readPlanVersion(jobId: string): number | null {
+  const row = getDatabase()
+    .prepare(
+      [
+        "SELECT p.plan_version AS plan_version",
+        "FROM delivery_jobs j LEFT JOIN edit_plans p ON p.id = j.edit_plan_id",
+        "WHERE j.id = ?",
+      ].join(" "),
+    )
+    .get(jobId) as { plan_version: number | null } | undefined;
+  return row?.plan_version ?? null;
+}
+
+/** 计划是否仍是链头（没有后继取代它）。没有计划行时返回 `null`：未知不等于「不是」。 */
+function readPlanIsHead(jobId: string): boolean | null {
+  const row = getDatabase()
+    .prepare(
+      [
+        "SELECT",
+        "  CASE WHEN p.id IS NULL THEN NULL",
+        "       WHEN EXISTS (SELECT 1 FROM edit_plans c WHERE c.supersedes_plan_id = p.id) THEN 0",
+        "       ELSE 1 END AS is_head",
+        "FROM delivery_jobs j LEFT JOIN edit_plans p ON p.id = j.edit_plan_id",
+        "WHERE j.id = ?",
+      ].join(" "),
+    )
+    .get(jobId) as { is_head: number | null } | undefined;
+  if (!row || row.is_head === null) return null;
+  return row.is_head === 1;
 }
 
 export function listDeliveryJobs(input: ListDeliveryJobsInput): DeliveryJobView[] {
