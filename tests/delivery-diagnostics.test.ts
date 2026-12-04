@@ -62,6 +62,37 @@ function failedJob(): string {
   return jobId;
 }
 
+describe("事件序列号", () => {
+  it("同毫秒的多条事件靠 seq 分出先后", () => {
+    const jobId = failedJob();
+    const stamp = "2026-12-04T00:05:00.000Z";
+    for (const [index, kind] of ["created", "claimed", "progress", "succeeded"].entries()) {
+      db.prepare(
+        "INSERT INTO delivery_events (id, project_id, delivery_job_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).run("seq" + index, "p1", jobId, kind, JSON.stringify({ index }), stamp);
+    }
+    const inserted = buildDeliveryDiagnostics(jobId).events.filter(
+      (event) => typeof event.payload === "object" && event.payload !== null && "index" in (event.payload as object),
+    );
+    expect(inserted).toHaveLength(4);
+    expect(new Set(inserted.map((event) => event.at)).size).toBe(1); // 时间戳完全分不出来
+    const seqs = inserted.map((event) => event.seq);
+    expect([...seqs].sort((a, b) => a - b)).toEqual(seqs); // 但 seq 严格递增
+    expect(new Set(seqs).size).toBe(seqs.length);
+  });
+
+  it("seq 反映写入顺序，而不是上一条窗口截断后的重新编号", () => {
+    const jobId = failedJob();
+    for (let i = 0; i < 5; i++) {
+      db.prepare(
+        "INSERT INTO delivery_events (id, project_id, delivery_job_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).run("g" + i, "p1", jobId, "progress", JSON.stringify({ i }), "2026-12-04T00:06:00.000Z");
+    }
+    const seqs = buildDeliveryDiagnostics(jobId).events.map((event) => event.seq);
+    expect(seqs[seqs.length - 1]! - seqs[0]!).toBe(seqs.length - 1);
+  });
+});
+
 describe("交付诊断包（SPEC-10 §25.19）", () => {
   it("聚合任务、计划、检查与事件时间线", () => {
     const jobId = failedJob();

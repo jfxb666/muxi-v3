@@ -17,6 +17,8 @@ import { DeliveryError } from "../edit-plan/errors";
  */
 
 export interface DeliveryDiagnosticsEvent {
+  /** 写入顺序（SQLite rowid）：同一 tick 内多条事件时间戳相同，只有它能分出先后。 */
+  seq: number;
   kind: string;
   at: string;
   payload: unknown;
@@ -87,6 +89,8 @@ interface JobRow {
 }
 
 interface EventRow {
+  /** SQLite 的 rowid：事件的写入顺序（同一 tick 内多条事件的时间戳相同，只有它能分出先后）。 */
+  seq: number;
   kind: string;
   created_at: string;
   payload_json: string | null;
@@ -114,7 +118,7 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
   const events = (
     db
       .prepare(
-        `SELECT kind, created_at, payload_json FROM delivery_events
+        `SELECT rowid AS seq, kind, created_at, payload_json FROM delivery_events
           WHERE delivery_job_id = ?
           ORDER BY rowid DESC
           LIMIT ?`
@@ -122,7 +126,12 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
       .all(jobId, MAX_EVENTS) as unknown as EventRow[]
   )
     .reverse()
-    .map((event) => ({ kind: event.kind, at: event.created_at, payload: parseJson(event.payload_json) }));
+    .map((event) => ({
+      seq: event.seq,
+      kind: event.kind,
+      at: event.created_at,
+      payload: parseJson(event.payload_json),
+    }));
 
   const payload = (parseJson(row.checks_json) ?? {}) as { checks?: unknown; facts?: unknown };
   const lastProgress = [...events].reverse().find((event) => event.kind === "progress");

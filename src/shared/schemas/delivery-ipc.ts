@@ -254,7 +254,11 @@ export interface DeliveryDiagnosticsDto {
   };
   /** 失败任务通常没有 checks（失败发生在端口执行阶段，check 尚未产生）。 */
   checks: unknown[];
-  events: Array<{ kind: string; at: string; payload: unknown }>;
+  /**
+   * `seq` 是事件的写入顺序（SQLite rowid）。同一次交付里多条事件常常同毫秒，
+   * `at` 分不出先后，序列号才能。展示层按 `seq` 排，并按它显示「第 N 步」。
+   */
+  events: Array<{ seq: number; kind: string; at: string; payload: unknown }>;
   /** 同一项目的数据自洽审计：「这条为什么失败」之外，还要能回答「这条数据本身对不对」。 */
   audit: DeliveryAuditDto;
 }

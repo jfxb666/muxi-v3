@@ -1503,6 +1503,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十七轮：进度只增不减（`recordProgress`、`tests/delivery-progress-monotonic.test.ts`，§25.76）——按段渲染的 percent 回退会让 ETA 从 3 分钟跳到 18 分钟 |
 | 2026-12-04 | 第七十八轮：进度读取按写入顺序（`readProgress` 改 `rowid`、`tests/delivery-event-order.test.ts`，§25.77）——时钟回拨时按时间倒序会取到旧进度 |
 | 2026-12-04 | 第七十九轮：`readTimings` 与诊断包事件窗口（`delivery-service.ts`、`delivery-diagnostics.ts`，§25.78）——升序 `LIMIT 200` 取到的是最早的 200 条 |
+| 2026-12-04 | 第八十轮：事件序列号（`delivery-diagnostics.ts`、`delivery-ipc.ts`，§25.79）——同毫秒事件靠 `seq`(rowid) 分先后，窗口截断不重编号 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3004,3 +3005,25 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 诊断包的 `lastStage` 用 `[...events].reverse().find(kind === "progress")`。事件现在按写入顺序返回，它和 `readProgress`（`rowid DESC` 取一条）口径一致——界面显示阶段与诊断包阶段不会再打架。
 
 **验收**：全量 **152 文件 / 1023 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.79 事件序列号：同毫秒的先后只能靠 `seq`（2026-12-04，第八十轮）
+
+`recordEvent` 的时间戳来自调用方，同一次 `executeDeliveryJob` 里几乎所有事件共享同一个 `now`。诊断包按 `at` 展示时，用户会看到四五条「同一秒」——**看不出哪一步在前**，`created → claimed → progress → failed` 的顺序全靠猜。
+
+不用改时间戳（那是伪造时序），而是把 `rowid` 带出来当序列号：
+
+- `DeliveryDiagnosticsEvent` / `DeliveryDiagnosticsDto.events[]` 新增 `seq: number`；
+- 查询加 `SELECT rowid AS seq, …`，映射时带出，**窗口截断不重新编号**（`seq` 是它在整张事件表里的位置，不是「这次返回的第几条」）。
+
+用例两条：
+
+| 场景 | 断言 |
+| --- | --- |
+| 同毫秒写 4 条（created/claimed/progress/succeeded） | 4 条的 `at` 完全相同（集合大小 1），`seq` 严格递增且互不相同 |
+| 连写 5 条后再取窗口 | `seq` 差值 = 条数 − 1，说明是连续的真实序列 |
+
+第一次跑这条用例时它红在「集合大小应为 1、实际 3」——因为 `seedJob` 里 `startDelivery` 已经写过 `created`/`claimed` 事件，时间戳不同。改成只取我插入的那 4 条（按 payload 里的标记过滤），断言的才是要证明的事。
+
+**为什么不做成展示层的「第 N 步」**：诊断包是 JSON，消费方不只是界面；`seq` 是事实，`第 3 步` 是渲染选择，后者留给界面。
+
+**验收**：全量 **152 文件 / 1025 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
