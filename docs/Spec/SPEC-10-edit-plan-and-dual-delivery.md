@@ -1487,6 +1487,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十五轮：棘轮 18→12，阶段与识别任务的 6 处状态写入补谓词（`workflow-service.ts` / `maintenance.ts` / `analysis-service.ts`，§25.64）——`analysis_runs` 的实际数量比基线记的多 1 |
 | 2026-12-04 | 第六十六轮：棘轮清零 12→0（8 个模块、12 处），并把三个自己改出的回归写进文档（§25.65）——窄条件比宽条件危险 |
 | 2026-12-04 | 第六十七轮：`JobFieldPatch` 编译期上锁 + 子行回填带状态（`render-service.ts`、`delivery-service.ts`、`tests/render-job-field-patch.test.ts`，§25.66）——`@ts-expect-error` 把「不许写状态」变成可执行断言 |
+| 2026-12-04 | 第六十八轮：交付数据自洽审计（`delivery-consistency.ts` + `muxi:delivery:audit`，§25.67）——只报不修，新增 channel 被三道守卫同时逼同步 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2725,3 +2726,27 @@ const forbidden: JobFieldPatch = {
 **为什么这不是洁癖**：`settle()` 的条件更新在「任务已被取消」时会整段跳过，而回填发生在那之前（剪映）或之后（MP4）。裸写会让一个 `cancelled` 的任务挂着一份产物行——聚合视图里就会出现「已取消但有成片」，而 `aggregateDelivery` 是按任务行状态算的，用户看到的是自相矛盾的两句话。
 
 **验收**：全量 **143 文件 / 966 用例 PASS**；`tsc -b --noEmit` 0 error（含两条 `@ts-expect-error` 生效）；`npm run build` PASS。
+
+## 25.67 审计已经落库的数据，而不只是防止写错（2026-12-04，第六十八轮）
+
+前面的守卫全在**写入侧**。这一轮加的是**读出来看数据说不说得通**：`src/main/services/delivery-consistency.ts` 的 `auditDeliveryJobs({ projectId? })`，只读，返回 `{ checked, issues[] }`。
+
+三类不一致：
+
+| kind | 含义 | 为什么会发生 |
+| --- | --- | --- |
+| `cancelled_with_artifact` | 已取消却挂着 `render_job_id` / `draft_export_id` | `settle()` 在取消时整段跳过，回填若不带状态谓词就会留下这一对矛盾；聚合视图会同时说「已取消」和「有成片」 |
+| `succeeded_without_artifact` | 已完成但两个子行都为空 | 用户看到「已完成」却点不到任何东西 |
+| `dangling_reference` | 子行 id 指向不存在的记录 | 手工改库 / 关掉外键后的历史数据 |
+
+**审计只报不修**：自动修补数据是另一种谎言——它会让「当时到底发生了什么」永久消失。
+
+**新增 `muxi:delivery:audit` channel**（只读，可按项目缩小范围）。这次加 channel 顺带把三道守卫都走了一遍，**它们都按设计逼我同步**：
+
+1. `tests/delivery-ipc.test.ts` 的 channel 面断言从 20 条变成 21 条（少写一条就红）；
+2. `DELIVERY_CHANNEL_LOCK_KEYS` 必须有 `"muxi:delivery:audit": "audit"`，且 `_ipcInputLocks` 里要有对应的 `LockInput<DeliveryAuditInput, SchemaInputOf<typeof auditSchema>>`；
+3. preload 与 `global.d.ts` 的方法名必须同时出现，否则 `ipc-contract-consistency` 报错。
+
+**测试里的一个真实约束**：`delivery_jobs.render_job_id` 有外键指向 `render_jobs`，所以「悬空引用」在正常路径下**造不出来**——只能先 `PRAGMA foreign_keys = OFF` 再写。这条写进用例注释：审计检查的是「关掉外键/手工改库之后的数据」，不是日常路径。
+
+**验收**：全量 **144 文件 / 971 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

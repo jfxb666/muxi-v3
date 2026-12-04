@@ -209,6 +209,19 @@ export interface PreflightResultDto {
 }
 
 /** 失败诊断包（SPEC-10 §25.19）：只读聚合，供用户导出后附带报障。 */
+export interface DeliveryInconsistencyDto {
+  kind: string;
+  jobId: string;
+  editPlanId: string;
+  target: string;
+  detail: string;
+}
+
+export interface DeliveryAuditDto {
+  checked: number;
+  issues: DeliveryInconsistencyDto[];
+}
+
 export interface DeliveryDiagnosticsDto {
   schemaVersion: 1;
   generatedAt: string;

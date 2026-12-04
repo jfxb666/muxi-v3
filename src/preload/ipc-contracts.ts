@@ -125,3 +125,8 @@ export interface DeliveryDiagnoseInput {
 export interface DeliveryExportDiagnosticsInput {
   jobId: string;
 }
+
+/** 交付数据自洽审计：只读，可按项目缩小范围。 */
+export interface DeliveryAuditInput {
+  projectId?: string;
+}

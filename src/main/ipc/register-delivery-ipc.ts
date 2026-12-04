@@ -18,8 +18,9 @@ import {
   createEditPlanFromVariant,
 } from "../services/edit-plan-service";
 import { preflightDelivery } from "../services/delivery-preflight";
+import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
-  DeliveryAggregateInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
+  DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
   DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
   EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
@@ -87,6 +88,7 @@ function parseInput<TSchema extends z.ZodType>(schema: TSchema, raw: unknown): z
 const editPlanId = z.string().regex(PLAN_ID_PATTERN, "editPlanId 必须是 plan_<26 base32>");
 const editPlanIdSchema = z.object({ editPlanId });
 const jobIdSchema = z.object({ jobId: uuid });
+const auditSchema = z.object({ projectId: uuid.optional() });
 
 const createSchema = z.object({
   projectId: uuid,
@@ -399,6 +401,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
+  handle("muxi:delivery:audit", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(auditSchema, raw);
+      return ok(auditDeliveryJobs({ projectId: input.projectId }));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:retry", (_event, raw: unknown) => {
     try {
       const { jobId } = parseInput(jobIdSchema, raw);
@@ -472,6 +483,7 @@ const _ipcInputLocks: {
   retryFailed: LockInput<DeliveryRetryFailedInput, SchemaInputOf<typeof retryFailedSchema>>;
   diagnose: LockInput<DeliveryDiagnoseInput, SchemaInputOf<typeof jobIdSchema>>;
   exportDiagnostics: LockInput<DeliveryExportDiagnosticsInput, SchemaInputOf<typeof jobIdSchema>>;
+  audit: LockInput<DeliveryAuditInput, SchemaInputOf<typeof auditSchema>>;
 } = {
   create: true,
   createFromVariant: true,
@@ -493,6 +505,7 @@ const _ipcInputLocks: {
   retryFailed: true,
   diagnose: true,
   exportDiagnostics: true,
+  audit: true,
 };
 void _ipcInputLocks;
 
@@ -526,5 +539,6 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:retryFailed": "retryFailed",
   "muxi:delivery:diagnose": "diagnose",
   "muxi:delivery:exportDiagnostics": "exportDiagnostics",
+  "muxi:delivery:audit": "audit",
   "muxi:delivery:executeNext": null,
 };

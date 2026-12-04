@@ -2,7 +2,7 @@ export {};
 
 declare global {
 import type {
-  DeliveryAggregateInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
+  DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
   DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
   EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
@@ -290,6 +290,7 @@ import type {
         >;
         diagnose: (input: DeliveryDiagnoseInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryDiagnosticsDto>>;
         exportDiagnostics: (input: DeliveryExportDiagnosticsInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ path: string }>>;
+        audit: (input: DeliveryAuditInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryAuditDto>>;
       };
       appVersion: string;
     };

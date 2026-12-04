@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { runMigrations } from "../src/main/database/migrations";
+import { buildCepSpec, seedProject } from "./helpers/cep-fixture";
+
+const testState = vi.hoisted(() => ({ db: null as DatabaseSync | null }));
+
+vi.mock("electron", () => ({ app: { getVersion: () => "0.1.0" } }));
+vi.mock("../src/main/database/connection", () => ({
+  getDatabase: () => {
+    if (!testState.db) throw new Error("test database not initialized");
+    return testState.db;
+  },
+}));
+
+import { createEditPlan } from "../src/main/services/edit-plan-service";
+import { startDelivery } from "../src/main/services/delivery-service";
+import { auditDeliveryJobs } from "../src/main/services/delivery-consistency";
+
+let db: DatabaseSync;
+
+function newJob(targets: Array<"mp4" | "jianying"> = ["mp4"]): { jobId: string; planId: string } {
+  const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "test" });
+  db.prepare("UPDATE edit_plans SET status = 'validated' WHERE id = ?").run(plan.id);
+  const job = startDelivery({ editPlanId: plan.id, targets }).jobs[0]!;
+  return { jobId: job.id, planId: plan.id };
+}
+
+/** 悬空引用只可能来自「关掉外键后手工改库」，测试必须模拟那个前提。 */
+function withoutForeignKeyChecks(run: () => void): void {
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    run();
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
+function seedRenderJob(id: string): void {
+  const { planId } = newJob();
+  void planId;
+  db.prepare(
+    `INSERT INTO render_jobs (id, clip_id, project_id, output_path, preset, status, progress_stage, progress_percent, edit_plan_id)
+     VALUES (?, 'clip_x', 'p1', 'C:/tmp/out.mp4', '{}', 'succeeded', 'done', 100, NULL)`,
+  ).run(id);
+}
+
+function setJob(jobId: string, fields: Record<string, string | null>): void {
+  const keys = Object.keys(fields);
+  const sets = keys.map((key) => `${key} = ?`).join(", ");
+  db.prepare(`UPDATE delivery_jobs SET ${sets} WHERE id = ?`).run(...Object.values(fields), jobId);
+}
+
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  runMigrations(db);
+  testState.db = db;
+  seedProject(db, "C:/tmp/p1");
+});
+
+afterEach(() => {
+  db.close();
+  testState.db = null;
+});
+
+describe("交付数据自洽审计", () => {
+  it("干净的数据没有结论", () => {
+    newJob();
+    const result = auditDeliveryJobs();
+    expect(result.checked).toBe(1);
+    expect(result.issues).toEqual([]);
+  });
+
+  it("已取消却挂着产物行 → cancelled_with_artifact", () => {
+    const { jobId } = newJob();
+    withoutForeignKeyChecks(() => {
+      seedRenderJob("rj-1");
+      setJob(jobId, { status: "cancelled", render_job_id: "rj-1" });
+    });
+    const result = auditDeliveryJobs();
+    expect(result.issues.map((issue) => issue.kind)).toContain("cancelled_with_artifact");
+    expect(result.issues[0]!.jobId).toBe(jobId);
+  });
+
+  it("已完成却没有任何产物 → succeeded_without_artifact", () => {
+    const { jobId } = newJob();
+    setJob(jobId, { status: "succeeded" });
+    const result = auditDeliveryJobs();
+    expect(result.issues.map((issue) => issue.kind)).toEqual(["succeeded_without_artifact"]);
+  });
+
+  it("子行 id 指向不存在的记录 → dangling_reference", () => {
+    const { jobId } = newJob();
+    withoutForeignKeyChecks(() => {
+      setJob(jobId, { status: "succeeded", render_job_id: "rj-missing" });
+    });
+    const kinds = auditDeliveryJobs().issues.map((issue) => issue.kind);
+    expect(kinds).toContain("dangling_reference");
+  });
+
+  it("按项目过滤，不越界看别的项目", () => {
+    const { jobId } = newJob();
+    setJob(jobId, { status: "succeeded" });
+    expect(auditDeliveryJobs({ projectId: "p1" }).issues).toHaveLength(1);
+    expect(auditDeliveryJobs({ projectId: "p-other" }).checked).toBe(0);
+  });
+});
