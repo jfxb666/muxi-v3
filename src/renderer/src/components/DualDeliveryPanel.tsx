@@ -716,6 +716,15 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             {timeline.lines.map((line) => (
               <li key={line.step} className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
                 <span className="font-mono">第 {line.step} 步</span> · {line.text}
+                {line.gapMs !== null && line.gapMs >= 1000 && (
+                  <span
+                    className="ml-1"
+                    style={{ color: line.slow ? "var(--color-warning)" : "var(--color-text-dim)" }}
+                    title="距上一步的时间"
+                  >
+                    （+{(line.gapMs / 1000).toFixed(1)}s{line.slow ? " · 偏慢" : ""}）
+                  </span>
+                )}
               </li>
             ))}
           </ol>

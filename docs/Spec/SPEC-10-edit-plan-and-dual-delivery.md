@@ -1505,6 +1505,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十九轮：`readTimings` 与诊断包事件窗口（`delivery-service.ts`、`delivery-diagnostics.ts`，§25.78）——升序 `LIMIT 200` 取到的是最早的 200 条 |
 | 2026-12-04 | 第八十轮：事件序列号（`delivery-diagnostics.ts`、`delivery-ipc.ts`，§25.79）——同毫秒事件靠 `seq`(rowid) 分先后，窗口截断不重编号 |
 | 2026-12-04 | 第八十一轮：卡片时间线（`delivery-timeline.ts`、`DeliveryJobCard.tsx`、`DualDeliveryPanel.tsx`，§25.80）——读成人话，编号取 `seq` 相对位置 |
+| 2026-12-04 | 第八十二轮：步间隔与慢步标记（`delivery-timeline.ts`、`DualDeliveryPanel.tsx`，§25.81）——慢步常在中间；时钟回拨给 null 不给负数 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3043,3 +3044,24 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **为什么复用 `diagnose` 而不是新开 channel**：诊断包里的 `events` 就是这份数据，再开一个 channel 意味着两处窗口大小、两处排序、两套 DTO。展示层只做「读成人话」，取数走已有入口。
 
 **验收**：全量 **153 文件 / 1035 用例 PASS**（`delivery-timeline` 10 例 + 卡片渲染新增 2 例）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.81 步与步之间的间隔：卡点常在中间，不在最后（2026-12-04，第八十二轮）
+
+时间线回答了「先后」，还答不了「为什么等了这么久」。错误码说的是**结局**，而用户真正经历的是**等待**。
+
+`timelineLines` 现在给每一行带 `gapMs` 与 `slow`：
+
+- 间隔按 `at` 计算，**先算完整序列再截窗口**——否则截断后的第一条会显示「没有上一步」，而它可能恰恰是最慢的那一步；
+- **时钟回拨给 `null` 而不是负值**：负间隔会被读成「瞬间完成」，是另一种撒谎；不可解析的时间戳同样给 `null`；
+- `slow` 阈值默认 `SLOW_STEP_MS = 10_000`，可注入（测试不绑魔数）。
+
+面板只在 `gapMs ≥ 1000` 时显示 `（+4.2s · 偏慢）`：亚秒级间隔全是噪音，写满每行反而看不出异常。
+
+用例 6 条，其中两条是这一轮的关键：
+
+| 场景 | 断言 |
+| --- | --- |
+| `claimed` → 31 秒后第一个 `progress` → 200ms 后 `failed` | 慢的是**中间那一步**，不是失败那一步 |
+| 截断到 2 条 | 第一条（真第 2 步）仍带 20s 间隔且 `slow=true` |
+
+**验收**：全量 **153 文件 / 1041 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
