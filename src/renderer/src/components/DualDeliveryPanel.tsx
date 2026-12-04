@@ -18,6 +18,7 @@ import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } fr
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 import { DeliveryJobCard } from "./DeliveryJobCard";
 import { DeliveryQueue } from "./DeliveryQueue";
+import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { PlanDiffPanel } from "./PlanDiffPanel";
@@ -41,6 +42,7 @@ import type {
   EditPlanListDto as EditPlanPage,
   PlanChainEntryDto,
   PreflightResultDto,
+  DeliveryAuditDto,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
@@ -86,6 +88,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 项目级交付队列：面板只显示「选中的那个计划」的两条任务，
   // 20 个变体里到底哪一条挂了，此前在界面上看不出来。
   const [queueJobs, setQueueJobs] = useState<DeliveryJobRow[]>([]);
+  const [audit, setAudit] = useState<DeliveryAuditDto | null>(null);
   // 从「整组策划」结果生成 CEP：此前界面完全没有入口，面板永远是空列表。
   const [batches, setBatches] = useState<Array<{ id: string; name: string }>>([]);
   const [variants, setVariants] = useState<Array<{ id: string; title: string }>>([]);
@@ -492,6 +495,21 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     }
   }, [selectedPlanId]);
 
+  const runAudit = useCallback(async () => {
+    setBusy("audit");
+    setError(null);
+    try {
+      const result = (await window.muxi.delivery.audit({ projectId })) as IpcResult<DeliveryAuditDto>;
+      if (!result.ok) {
+        setError(result.message || result.error || "自检失败");
+        return;
+      }
+      setAudit(result.data);
+    } finally {
+      setBusy("");
+    }
+  }, [projectId]);
+
   const showDiff = useCallback(async () => {
     const check = compareValidation(baselineId, selectedPlanId);
     if (!check.ok) {
@@ -659,6 +677,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       {preflight && <DeliveryPreflightPanel preflight={preflight} nowMs={nowMs} />}
 
       {diff && <PlanDiffPanel diff={diff} />}
+
+      <DeliveryAuditPanel audit={audit} busy={busy} onRun={() => void runAudit()} />
 
       {error && (
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-error)" }}>{error}</div>

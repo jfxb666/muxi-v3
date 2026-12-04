@@ -1488,6 +1488,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十六轮：棘轮清零 12→0（8 个模块、12 处），并把三个自己改出的回归写进文档（§25.65）——窄条件比宽条件危险 |
 | 2026-12-04 | 第六十七轮：`JobFieldPatch` 编译期上锁 + 子行回填带状态（`render-service.ts`、`delivery-service.ts`、`tests/render-job-field-patch.test.ts`，§25.66）——`@ts-expect-error` 把「不许写状态」变成可执行断言 |
 | 2026-12-04 | 第六十八轮：交付数据自洽审计（`delivery-consistency.ts` + `muxi:delivery:audit`，§25.67）——只报不修，新增 channel 被三道守卫同时逼同步 |
+| 2026-12-04 | 第六十九轮：自检接进面板（`DeliveryAuditPanel.tsx` + `delivery-audit-view.ts`，§25.68）——只报告不改写，按误导程度排序 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2750,3 +2751,21 @@ const forbidden: JobFieldPatch = {
 **测试里的一个真实约束**：`delivery_jobs.render_job_id` 有外键指向 `render_jobs`，所以「悬空引用」在正常路径下**造不出来**——只能先 `PRAGMA foreign_keys = OFF` 再写。这条写进用例注释：审计检查的是「关掉外键/手工改库之后的数据」，不是日常路径。
 
 **验收**：全量 **144 文件 / 971 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.68 自检上界面：把「数据说不通」摆到用户面前（2026-12-04，第六十九轮）
+
+**上一轮审计只有 API，没人看得见。**本轮接进面板：`DeliveryAuditPanel`（`data-testid="delivery-audit"`）+ 面板里的「自检」按钮，走 `window.muxi.delivery.audit({ projectId })`。
+
+**措辞上的三条克制**（都有用例）：
+
+| 情形 | 文案 | 为什么 |
+| --- | --- | --- |
+| 一条任务都没有 | 「还没有交付任务可供自检」 | 说「没有发现不一致」会让人以为已经查过 |
+| 查过且干净 | 「检查 12 条交付任务，没有发现不一致」 | 把**检查条数**说出来，才有信息量 |
+| 有不一致 | 「发现 N 项不一致」+ 「只报告，不会自动改写任何数据」 | 用户的第一反应是「那你帮我改啊」，得先说明为什么不改 |
+
+**排序按误导程度**，不按时间：`succeeded_without_artifact` → `cancelled_with_artifact` → `dangling_reference`。第一类最坏——卡片说完成、点开什么都没有；第三类通常只是历史数据。同类内按 `jobId` 稳定排序，刷新不跳。
+
+**未登记的类型原样透出**（不吞、不猜），并在 hint 里提示连同诊断包反馈——审计应该能发现「我们还没想到的不一致」，而不是只认识自己写的三种。
+
+**验收**：`tests/delivery-audit-panel.test.ts` 11 例（措辞三态、未知类型透出、排序、单行格式、渲染四态）；全量 **145 文件 / 982 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

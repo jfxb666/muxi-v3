@@ -1,0 +1,73 @@
+import { useState } from "react";
+import { Loader2, ShieldCheck, XCircle } from "lucide-react";
+import { Chip, InlineNote } from "./ui";
+import { auditIssueLine, auditKindCopy, auditSummary, sortAuditIssues } from "../lib/delivery-audit-view";
+import type { DeliveryAuditDto } from "../../../shared/schemas/delivery-ipc";
+
+/**
+ * 自检面板：把「数据说不通」摆到界面上。
+ *
+ * 审计只读、只报不修，所以这里的措辞也必须克制——它不做猜测，也不承诺修好，
+ * 只说明哪一条任务的状态与产物互相矛盾，以及能做什么。
+ */
+export function DeliveryAuditPanel({
+  audit,
+  busy,
+  onRun,
+}: {
+  audit: DeliveryAuditDto | null;
+  busy: string;
+  onRun: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const issues = audit ? sortAuditIssues(audit.issues) : [];
+
+  return (
+    <div className="px-3 pt-2" data-testid="delivery-audit">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+          disabled={busy !== ""}
+          onClick={onRun}
+          title="只读检查：已完成却没产物、已取消却挂产物、产物行丢失"
+        >
+          {busy === "audit" ? <Loader2 size={10} className="animate-spin" /> : <ShieldCheck size={10} />} 自检
+        </button>
+        {audit && (
+          <span className="text-[9.5px]" style={{ color: audit.issues.length > 0 ? "var(--color-warning)" : "var(--color-mint)" }}>
+            {auditSummary(audit)}
+          </span>
+        )}
+        {issues.length > 0 && (
+          <button
+            className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "收起明细" : "明细（" + issues.length + "）"}
+          </button>
+        )}
+      </div>
+      {audit && issues.length > 0 && (
+        <InlineNote tone="warning" icon={XCircle}>
+          <span className="text-[9px]">
+            这些任务的状态与产物互相矛盾；自检只报告，不会自动改写任何数据。
+          </span>
+        </InlineNote>
+      )}
+      {expanded && issues.length > 0 && (
+        <ul className="mt-1 space-y-0.5">
+          {issues.map((issue) => (
+            <li key={issue.jobId + issue.kind} className="text-[9px]" style={{ color: "var(--color-text-muted)" }}>
+              <Chip tone="warning">{auditKindCopy(issue.kind).label}</Chip>
+              <span className="ml-1">{auditIssueLine(issue).slice(auditKindCopy(issue.kind).label.length + 1)}</span>
+              <div className="ml-1 text-[8.5px]" style={{ color: "var(--color-text-dim)" }}>
+                {auditKindCopy(issue.kind).hint}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
