@@ -370,6 +370,10 @@ export interface StartDeliveryInput {
 export interface StartDeliveryResult {
   plan: EditPlanView;
   jobs: DeliveryJobView[];
+  /** 直接复用的成功任务 id：产物还在磁盘上，不必再跑一遍。 */
+  reused: string[];
+  /** 产物已丢失、被重新排队的任务 id（复用不可信时宁可重做）。 */
+  revived: string[];
 }
 
 /**
@@ -441,6 +445,8 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
 
   return inImmediateTransaction(getDatabase(), () => {
     const jobs: DeliveryJobView[] = [];
+    const reused: string[] = [];
+    const revived: string[] = [];
     for (const target of targets) {
       const profileDigest = profileDigestOf(plan.spec, target);
       const baseKey = deliveryKeyOf(plan.specSha256, target, profileDigest);
@@ -478,7 +484,24 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
           }
           recordEvent(existing, "recreate_requested", { target }, now);
           jobs.push(toView(getRow(existing.id)!));
+        } else if (existing.status === "succeeded" && !artifactStillThere(existing)) {
+          // 产物没了：复用不可信。按 recreate 重新排队并说明原因（§25.120）。
+          const reset = getDatabase()
+            .prepare(
+              `UPDATE delivery_jobs
+                  SET status = 'queued', mode = 'recreate', attempt = 0,
+                      checks_json = NULL, error_code = NULL, error_message = NULL,
+                      started_at = NULL, finished_at = NULL, heartbeat_at = NULL, updated_at = ?
+                WHERE id = ? AND status = 'succeeded'`
+            )
+            .run(now, existing.id);
+          if (Number(reset.changes) === 1) {
+            recordEvent(existing, "recreate_requested", { target, reason: "artifact_missing" }, now);
+            revived.push(existing.id);
+          }
+          jobs.push(toView(getRow(existing.id)!));
         } else {
+          if (existing.status === "succeeded") reused.push(existing.id);
           jobs.push(toView(existing));
         }
         continue;
@@ -514,7 +537,7 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
       );
       jobs.push(toView(getRow(id)!));
     }
-    return { plan, jobs };
+    return { plan, jobs, reused, revived };
   });
 }
 
@@ -626,6 +649,30 @@ function quarantineDraftPath(draftPath: string, attempt: number, now: string): s
   } catch {
     return null;
   }
+}
+
+/**
+ * 一条 succeeded 任务的产物还在不在（SPEC-10 §25.120）。
+ *
+ * 幂等只到「不重复建行」是不够的：用户可能手删了成片、清空了草稿库，或者换了机器。
+ * 复用一条指向不存在文件的任务，比重新渲染更糟——界面显示「已完成」，点开却报
+ * 文件不存在。所以复用的前提永远是「证据还在」。
+ */
+function artifactStillThere(job: DeliveryJobRow): boolean {
+  if (job.status !== "succeeded") return false;
+  if (!job.checks_json) return false;
+  let facts: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(job.checks_json) as { facts?: unknown };
+    facts = parsed && typeof parsed.facts === "object" && parsed.facts ? (parsed.facts as Record<string, unknown>) : null;
+  } catch {
+    // checks_json 坏掉时按「不知道」处理：宁可重做，也不要复用一条读不出证据的任务。
+    return false;
+  }
+  if (!facts) return false;
+  const key = job.target === "mp4" ? "outputPath" : "draftPath";
+  const value = facts[key];
+  return typeof value === "string" && value.trim() !== "" && existsSyncSafe(value);
 }
 
 function existsSyncSafe(target: string): boolean {

@@ -1106,7 +1106,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:lock` | `{ editPlanId }` | `EditPlanView` | `validated→locked`；锁定只锁内容，可被新版本取代（§8.2 / §25.11） |
 | `muxi:editPlans:supersede` | `{ editPlanId, spec, createdBy }` | `EditPlanView`（新行） | 事务内插新行 + 旧行置 `superseded` |
 | `muxi:delivery:preflight` | `{ editPlanId, targets? }` | `PreflightResult` | 计划状态 / 素材 / 输出目录 / 磁盘 / 草稿库 / CLI（§25.16 / §25.23） |
-| `muxi:delivery:start` | `{ editPlanId, targets?, mode?, acknowledgeWarnings? }` | `{ jobs: DeliveryJobView[] }` | 幂等入口；快照过期 → `preflight_stale`（§25.51） |
+| `muxi:delivery:start` | `{ editPlanId, targets?, mode?, acknowledgeWarnings? }` | `{ plan, jobs, reused, revived }` | 幂等入口；产物还在就复用（`reused`），产物丢了才重做（`revived`）；快照过期 → `preflight_stale`（§25.51 / §25.120） |
 | `muxi:delivery:get` | `{ jobId }` | `DeliveryJobView` |  |
 | `muxi:delivery:list` | `{ projectId, editPlanId?, statuses?, targets?, limit? }` | `DeliveryJobView[]` | 过滤在 SQL 里做（§25.47） |
 | `muxi:delivery:aggregate` | `{ editPlanId }` | `{ aggregate, mp4, jianying }` | 派生值，不落库 |
@@ -1550,6 +1550,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十七轮：带指纹的安全删除（`src/main/services/delivery-reclaim.ts` + `muxi:delivery:reclaim`，§25.117）——清单变了就一项都不删 |
 | 2026-12-05 | 第一百一十八轮：清理审计留痕（`reclaim_records` v31 + `muxi:delivery:reclaimHistory`，§25.118）——删了什么、多大、按哪份清单 |
 | 2026-12-05 | 第一百一十九轮：删除前只读快照（`src/main/services/delivery-reclaim-trash.ts`，§25.119）——删错了至少看得见删了什么 |
+| 2026-12-05 | 第一百二十轮：复用成功任务前先确认产物还在（`startDelivery` 返回 `reused`/`revived`，§25.120）——幂等从「不重建行」推进到「不做无用功」 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3857,3 +3858,26 @@ WHERE j.id = ?
 **回收站自身也有上限**：`keep` 至少为 1（传 0 不会把回收站清空），清理回收站失败只记日志——回收站清理不该影响主流程。
 
 **验收**：`tests/delivery-reclaim-trash.test.ts` 8 例（复制与字节统计、目录名格式、成片跳过、无结构文件跳过、白名单外的文件不复制、保留最近 N 份、外来目录不动、缺失目录安静返回、`keep: 0` 不会清空）；`tests/delivery-reclaim-run.test.ts` 新增 2 例（删除结果带快照摘要且文件可读；`trashRoot` 是文件时整批拒绝且草稿仍在）。全量 **190 文件 / 1323 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.120 幂等再往前一步：产物还在才复用（2026-12-05，第一百二十轮）
+
+**问题**：`startDelivery` 的幂等只到「同一个 `deliveryKey` 不重复建行」。但「有一行 succeeded」不等于「东西还在」：用户可能手删了成片、清空了草稿库、换了机器，或者从备份恢复过数据库而没恢复磁盘。此时界面显示「已完成」，点开产物报文件不存在——**复用一条指向空气的任务，比重新渲染更糟**。
+
+**做法**：复用前先验证据。`artifactStillThere(job)` 从 `checks_json.facts` 取 `outputPath`（mp4）或 `draftPath`（剪映）并 `existsSync`；读不出 `checks_json`、`facts` 缺失、路径为空串、文件不存在，一律按「不知道」处理——**宁可重做**。
+
+`startDelivery` 的返回因此多了两个字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `reused` | 产物仍在、直接复用的任务 id |
+| `revived` | 产物已丢、被重新排队的任务 id（`mode='recreate'`、`attempt=0`、`checks_json` 清空、事件 `recreate_requested{reason:"artifact_missing"}`） |
+
+**三条判断**：
+
+1. **复用要有证据，不是要有行**。状态字段是历史结论，磁盘现状才是当前事实；两者冲突时以磁盘为准。
+2. **重做时重置 attempt**。产物丢失不是执行失败，不该消耗重试预算——否则连丢两次文件，任务就再也跑不起来。
+3. **`checks_json` 坏了不复用**。解析失败说明证据不可读，按「不知道」处理；把坏数据当成功，等于把不确定性转嫁成用户的惊讶。
+
+**被这条规则改写的既有假设**：`tests/delivery-runtime.test.ts` 的假 mp4 端口原本返回 `C:/tmp/renders/...`（不存在的路径），测试却断言「再次 start 后仍是 succeeded」。新规则下它会正确地复活为 `queued`——**测试红了，是规则在纠正一个假证据**。修法不是放宽断言，而是让假端口真的写一个文件：假端口也得说真话，否则它验证的只是自己的谎。
+
+**验收**：`tests/delivery-reuse.test.ts` 4 例（产物在→`reused`；产物被删→`revived` 且事件带 `artifact_missing`；`checks_json` 坏→重做；`facts` 无路径→重做）；`tests/delivery-runtime.test.ts` 6 例（假端口改写产物文件后全部转绿）。全量 **191 文件 / 1327 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

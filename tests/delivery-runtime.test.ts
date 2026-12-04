@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -59,13 +59,16 @@ afterEach(() => {
 });
 
 function fakePorts(overrides: { mp4DurationMs?: number } = {}): DeliveryPorts {
+  // 复用判定会查产物是否真的在磁盘上（§25.120），所以假端口必须真的写一个文件。
+  const writtenMp4Path = join(draftRoot, "cep.mp4");
+  writeFileSync(writtenMp4Path, "mp4");
   const sequence = plan.spec.segments.map((segment) => segment.assetId);
   return {
     mp4: async (context) => {
       context.onProgress({ stage: "rendering", percent: 42 });
       return {
         renderJobId: null,
-        outputPath: "C:/tmp/renders/delivery/cep.mp4",
+        outputPath: writtenMp4Path,
         sizeBytes: 2048,
         durationMs: overrides.mp4DurationMs ?? 90000,
         sequence,
