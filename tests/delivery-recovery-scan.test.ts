@@ -147,3 +147,75 @@ describe("reconcileOrphanDrafts（崩溃恢复的草稿目录扫描）", () => {
     expect(existsSync(dir)).toBe(true);
   });
 });
+
+/**
+ * 真实文件系统上的坏情形。这一组的前提是：扫描发生在**启动时**，它出错会连带
+ * 恢复流程一起失败——所以单条坏目录只能被跳过，不能中断整轮。
+ */
+describe("reconcileOrphanDrafts 在真实坏目录下的行为", () => {
+  const STAMP = "2026-12-04T00:30:00.000Z";
+
+  function failingJob(): string {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    const job = startDelivery({ editPlanId: plan.id }).jobs.find((item) => item.target === "jianying")!;
+    db.prepare("UPDATE delivery_jobs SET status = 'failed' WHERE id = ?").run(job.id);
+    return job.id;
+  }
+
+  it("侧车读不出来（被改成目录）时跳过这一条，后面的孤儿照常隔离", () => {
+    const jobId = failingJob();
+    const broken = join(draftsRoot, "muxi_broken");
+    mkdirSync(join(broken, ".muxi-workflow.json"), { recursive: true });
+    const good = writeSidecar("muxi_good", `delivery:${jobId}`);
+
+    const result = reconcileOrphanDrafts({ draftsDir: draftsRoot, now: () => STAMP });
+
+    expect(result.skipped).toContain(broken);
+    expect(existsSync(broken)).toBe(true);
+    expect(result.quarantined).toHaveLength(1);
+    expect(existsSync(good)).toBe(false);
+  });
+
+  it("侧车 JSON 损坏时按「不是交付草稿」处理，目录原样保留", () => {
+    const dir = join(draftsRoot, "muxi_corrupt");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".muxi-workflow.json"), "{not json", "utf8");
+
+    const result = reconcileOrphanDrafts({ draftsDir: draftsRoot, now: () => STAMP });
+
+    expect(result.quarantined).toHaveLength(0);
+    expect(result.skipped).toContain(dir);
+    expect(existsSync(dir)).toBe(true);
+  });
+
+  it("改名目标已存在导致改名失败时，如实记「没隔离」，不写一条假事件", () => {
+    const jobId = failingJob();
+    const dir = writeSidecar("muxi_blocked", `delivery:${jobId}`);
+    // 预先占住隔离目标名，让 renameSync 失败。
+    mkdirSync(`${dir}-dup-2026-12-04T00-30-00-000Z`, { recursive: true });
+
+    const result = reconcileOrphanDrafts({ draftsDir: draftsRoot, now: () => STAMP });
+
+    expect(result.quarantined).toHaveLength(0);
+    expect(result.skipped).toContain(dir);
+    expect(existsSync(dir)).toBe(true);
+    const quarantinedEvent = db
+      .prepare("SELECT COUNT(*) AS c FROM delivery_events WHERE delivery_job_id = ? AND kind = 'orphan_draft_quarantined'")
+      .get(jobId) as { c: number };
+    const failedEvent = db
+      .prepare("SELECT COUNT(*) AS c FROM delivery_events WHERE delivery_job_id = ? AND kind = 'orphan_quarantine_failed'")
+      .get(jobId) as { c: number };
+    expect(quarantinedEvent.c).toBe(0);
+    expect(failedEvent.c).toBe(1);
+  });
+
+  it("草稿库路径其实是个文件时不抛错，返回该路径让人去查", () => {
+    const notADir = join(draftsRoot, "not-a-dir");
+    writeFileSync(notADir, "x", "utf8");
+
+    const result = reconcileOrphanDrafts({ draftsDir: notADir, now: () => STAMP });
+
+    expect(result.quarantined).toHaveLength(0);
+    expect(result.skipped).toContain(notADir);
+  });
+});

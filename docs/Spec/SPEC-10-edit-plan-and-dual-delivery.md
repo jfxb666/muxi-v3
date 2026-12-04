@@ -1476,6 +1476,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十四轮：给入参锁本身加守卫（`tests/ipc-input-lock.test.ts`，§25.53）——删掉那行断言 tsc 不报，只有用例会红；注入式反证通过 |
 | 2026-12-04 | 第五十五轮：锁粒度落到 channel，补齐 `editPlans:lock` 缺失的断言（`DELIVERY_CHANNEL_LOCK_KEYS`，§25.54）——schema 级比较放过了共用 schema 的 channel |
 | 2026-12-04 | 第五十六轮：状态机的「不可能迁移」用例（`tests/delivery-state-transitions.test.ts`，§25.55）——含真并发取消的迟到写入场景 |
+| 2026-12-04 | 第五十七轮：扫描对坏目录逐条容错 + 隔离失败不再谎报（`delivery-service.ts` 的 `quarantineDraftPath` / `reconcileOrphanDrafts`、`tests/delivery-recovery-scan.test.ts`，§25.56）——改名没成功却记「已隔离」，等于给人工排查递假证据 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2460,3 +2461,29 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 2. `retryDueDeliveries` 的退避基准是 `updated_at` 而不是 `started_at`——我一开始改 `started_at`，用例红在「没被重排」，这正好逼我把基准写进注释。
 
 **验收**：全量 **141 文件 / 948 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.56 隔离失败不能记成「已隔离」（2026-12-04，第五十七轮）
+
+**两个缺陷，都在同一段代码里**：
+
+1. **谎报隔离**：`quarantineDraftPath` 改名失败时吞掉异常，仍返回「打算用的路径」，调用方据此写 `draft_exports.quarantined_path` 并记 `orphan_draft_quarantined`。磁盘上目录还在原地，库里却写着已隔离——人工按记录去清理会找不到东西。
+2. **一条坏目录掀翻整轮扫描**：`readdirSync`、`readFileSync(侧车)` 都没有 try/catch。侧车被改成目录、权限不足、库目录本身是文件，都会让 `reconcileOrphanDrafts` 抛错。而它是在 `startDeliveryDriver()` 启动路径上调用的——**一个坏目录可以让整个启动恢复流程失败**。
+
+**改法**：
+
+- `quarantineDraftPath` 返回 `string | null`：只有 `renameSync` 真的成功才返回新路径；源不存在或改名失败一律 `null`；
+- `reconcileOrphanDrafts`：`readdir` 失败 → 返回 `{ quarantined: [], skipped: [draftsDir] }`；单条侧车读取失败 → 跳过该条继续；改名返回 `null` → 计入 `skipped` 并记 `orphan_quarantine_failed`（而不是 `orphan_draft_quarantined`）；
+- `finishJianying`：同样按返回值分支——改名成功才更新 `draft_path` 与 `quarantined_path`，失败则保留原名并记 `quarantine_failed` 事件。
+
+**4 条新用例（真实文件系统）**：
+
+| 场景 | 断言 |
+| --- | --- |
+| 侧车被改成目录 | 该条 skipped、目录原样；**同一轮里的另一条孤儿照常被隔离**（证明逐条容错） |
+| 侧车 JSON 损坏 | 按「不是交付草稿」处理，目录不动 |
+| 改名目标名已被占用 | `quarantined` 为空、原目录仍在、事件是 `orphan_quarantine_failed` 且**没有** `orphan_draft_quarantined` |
+| 草稿库路径其实是文件 | 不抛错，返回的 `skipped` 含该路径 |
+
+**连带修正两个「靠假路径蒙对」的旧用例**：`tests/delivery-scenarios.test.ts` 与 `tests/delivery-review-fixes.test.ts` 里的端口只回传字符串路径、磁盘上没有目录，之前因为「谎报隔离」才通过。现在端口真的 `mkdirSync`，大小写冲突那条也改成真实目录（大写落盘、历史行存小写）——**改的是假夹具，不是实现**。
+
+**验收**：全量 **141 文件 / 952 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

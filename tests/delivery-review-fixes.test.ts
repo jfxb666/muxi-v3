@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../src/main/database/migrations";
@@ -248,10 +251,15 @@ describe("草稿路径冲突：大小写归一化 + attempt 后缀", () => {
   it("同一目录不同大小写视为冲突并隔离，后缀带 attempt", async () => {
     // draft_exports.edit_plan_id 是 NOT NULL，先造一个历史计划占位。
     const oldPlan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    // 真实磁盘目录用大写，历史行里存小写：冲突只能靠大小写归一化发现。
+    const base = mkdtempSync(join(tmpdir(), "muxi-case-"));
+    const realDraftPath = join(base, "EP1");
+    const storedDraftPath = join(base, "ep1");
+    mkdirSync(realDraftPath, { recursive: true });
     db.prepare(
       `INSERT INTO draft_exports (id, project_id, edit_plan_id, draft_name, draft_path, main_timeline_id, timeline_count, capcut_cli_version, jianying_support, generated_at)
-       VALUES ('de-old', 'p1', ?, 'old', 'c:/tmp/drafts/Ep1', 'tl-1', 1, '0.36.0', 'supported', '2026-12-03T00:00:00.000Z')`
-    ).run(oldPlan.id);
+       VALUES ('de-old', 'p1', ?, 'old', ?, 'tl-1', 1, '0.36.0', 'supported', '2026-12-03T00:00:00.000Z')`
+    ).run(oldPlan.id, storedDraftPath);
 
     const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
     const job = startDelivery({ editPlanId: plan.id, targets: ["jianying"] }).jobs[0]!;
@@ -266,7 +274,7 @@ describe("草稿路径冲突：大小写归一化 + attempt 后缀", () => {
       async jianying() {
         return {
           draftName: "MUXI-aaaa1111-bbbb2222-cccc3333",
-          draftPath: "C:/TMP/Drafts/EP1",
+          draftPath: realDraftPath,
           draftPathExists: true,
           sidecarPresent: true,
           sidecarStatus: "ready",
@@ -287,7 +295,7 @@ describe("草稿路径冲突：大小写归一化 + attempt 后缀", () => {
       .prepare("SELECT draft_path, quarantined_path, checks_json FROM draft_exports ORDER BY draft_path")
       .all() as Array<{ draft_path: string; quarantined_path: string | null; checks_json: string | null }>;
     expect(row.length).toBe(2);
-    const fresh = row.find((item) => item.draft_path !== "c:/tmp/drafts/Ep1")!;
+    const fresh = row.find((item) => item.quarantined_path !== null)!;
     expect(fresh.quarantined_path).toContain("-a1-");
     expect(fresh.checks_json).toBeTruthy();
   });

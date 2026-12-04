@@ -505,17 +505,22 @@ function rateOf(plan: EditPlanView): RationalFps {
 }
 
 /** 草稿路径已属于另一个 plan 时，把新目录改名隔离，而不是覆盖别人的草稿。 */
-function quarantineDraftPath(draftPath: string, attempt: number, now: string): string {
+/**
+ * 把草稿目录改名隔离。**改名没成功就返回 null**——返回一个「打算用的路径」会让调用方
+ * 既写进 draft_exports 又记「已隔离」事件，而磁盘上什么都没有，事后无从分辨。
+ */
+function quarantineDraftPath(draftPath: string, attempt: number, now: string): string | null {
   // 后缀带 attempt：同一路径被同一 attempt 反复抢占时仍能区分（§12.3 #4）。
   const stamp = now.replace(/[:.]/g, "-");
   const suffix = attempt > 0 ? `-a${attempt}-${stamp}` : `-dup-${stamp}`;
   const quarantine = `${draftPath}${suffix}`;
   try {
-    if (fs.existsSync(draftPath)) fs.renameSync(draftPath, quarantine);
+    if (!fs.existsSync(draftPath)) return null;
+    fs.renameSync(draftPath, quarantine);
+    return quarantine;
   } catch {
-    // 改名失败也不阻断：仍记录 quarantined_path，交由人工清理。
+    return null;
   }
-  return quarantine;
 }
 
 function existsSyncSafe(target: string): boolean {
@@ -652,8 +657,14 @@ function finishJianying(
     .some((item) => normalizePathForCompare((item as { draft_path: string }).draft_path) === targetKey);
   let draftPath = result.draftPath;
   if (taken) {
-    quarantinedPath = quarantineDraftPath(result.draftPath, row.attempt, now);
-    draftPath = quarantinedPath;
+    const moved = quarantineDraftPath(result.draftPath, row.attempt, now);
+    if (moved) {
+      quarantinedPath = moved;
+      draftPath = moved;
+    } else {
+      // 改名没成功：目录还叫原名，只有 quarantined_path 记 null，事实与行一致。
+      recordEvent(row, "quarantine_failed", { from: result.draftPath }, now);
+    }
   }
   const draftExportId = randomUUID();
   getDatabase()
@@ -1152,7 +1163,13 @@ export function reconcileOrphanDrafts(options: {
   const skipped: string[] = [];
   if (!fs.existsSync(draftsDir)) return { quarantined, skipped };
 
-  const entries = fs.readdirSync(draftsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(draftsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  } catch {
+    // 目录不可读（权限/被占用）时整轮跳过，不把启动流程一起带崩。
+    return { quarantined, skipped: [draftsDir] };
+  }
   for (const entry of entries) {
     const draftPath = join(draftsDir, entry.name);
     const sidecarPath = join(draftPath, ".muxi-workflow.json");
@@ -1160,7 +1177,14 @@ export function reconcileOrphanDrafts(options: {
       skipped.push(draftPath);
       continue;
     }
-    const sidecar = parseJson<{ workflowRunId?: string }>(fs.readFileSync(sidecarPath, "utf8"), {});
+    let sidecar: { workflowRunId?: string } = {};
+    try {
+      sidecar = parseJson<{ workflowRunId?: string }>(fs.readFileSync(sidecarPath, "utf8"), {});
+    } catch {
+      // 侧车读不出来（权限、被改成目录、正在被别的进程写）→ 跳过这一条，继续下一条。
+      skipped.push(draftPath);
+      continue;
+    }
     const runId = sidecar.workflowRunId ?? "";
     if (!runId.startsWith("delivery:")) {
       skipped.push(draftPath);
@@ -1192,8 +1216,13 @@ export function reconcileOrphanDrafts(options: {
       skipped.push(draftPath);
       continue;
     }
-    // quarantineDraftPath 内部就做改名（失败也不抛），这里只需要记录结果。
     const target = quarantineDraftPath(draftPath, 0, now());
+    if (!target) {
+      // 改名失败：目录还在原地，如实记「没隔离」，不写一条假事件。
+      skipped.push(draftPath);
+      recordEvent(getRow(job.id)!, "orphan_quarantine_failed", { from: draftPath }, now());
+      continue;
+    }
     quarantined.push(target);
     recordEvent(getRow(job.id)!, "orphan_draft_quarantined", { from: draftPath, to: target }, now());
   }

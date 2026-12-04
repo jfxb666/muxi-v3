@@ -104,7 +104,11 @@ function fakePorts(input: {
         variantId: input.plan.variantId,
         planVersion: input.plan.planVersion,
       }),
-      draftPath,
+      draftPath: (() => {
+        // 真实端口「先写盘再回报」：目录不落盘，隔离就没有东西可改名。
+        mkdirSync(draftPath, { recursive: true });
+        return draftPath;
+      })(),
       draftPathExists: true,
       sidecarPresent: true,
       sidecarStatus: "ready",
