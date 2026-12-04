@@ -1551,6 +1551,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十八轮：清理审计留痕（`reclaim_records` v31 + `muxi:delivery:reclaimHistory`，§25.118）——删了什么、多大、按哪份清单 |
 | 2026-12-05 | 第一百一十九轮：删除前只读快照（`src/main/services/delivery-reclaim-trash.ts`，§25.119）——删错了至少看得见删了什么 |
 | 2026-12-05 | 第一百二十轮：复用成功任务前先确认产物还在（`startDelivery` 返回 `reused`/`revived`，§25.120）——幂等从「不重建行」推进到「不做无用功」 |
+| 2026-12-05 | 第一百二十一轮：复用/重做讲给用户听（`src/renderer/src/lib/delivery-reuse-note.ts`，§25.121）——省下的渲染要说，重做的原因更要说 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3881,3 +3882,24 @@ WHERE j.id = ?
 **被这条规则改写的既有假设**：`tests/delivery-runtime.test.ts` 的假 mp4 端口原本返回 `C:/tmp/renders/...`（不存在的路径），测试却断言「再次 start 后仍是 succeeded」。新规则下它会正确地复活为 `queued`——**测试红了，是规则在纠正一个假证据**。修法不是放宽断言，而是让假端口真的写一个文件：假端口也得说真话，否则它验证的只是自己的谎。
 
 **验收**：`tests/delivery-reuse.test.ts` 4 例（产物在→`reused`；产物被删→`revived` 且事件带 `artifact_missing`；`checks_json` 坏→重做；`facts` 无路径→重做）；`tests/delivery-runtime.test.ts` 6 例（假端口改写产物文件后全部转绿）。全量 **191 文件 / 1327 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.121 把「复用」和「重做」讲给用户听（2026-12-05，第一百二十一轮）
+
+**问题**：§25.120 让后端区分了 `reused` / `revived`，但返回值只到 IPC ——界面上什么都没变。于是出现两种误解：点了「开始交付」，任务瞬间完成（其实复用），用户会怀疑按钮没生效；或者一条已完成的任务突然又排队（其实产物丢了），用户会觉得「明明成功过，怎么又来一遍」。
+
+**做法**：`src/renderer/src/lib/delivery-reuse-note.ts`
+
+| 函数 | 行为 |
+| --- | --- |
+| `reuseNote({reused, revived})` | 四种话术：全复用 →「复用 N 项已完成的产物，没有重新渲染」（neutral）；全重做 →「N 项产物已不在磁盘上，已重新排队（不是执行失败）」（warning）；混合 → 两句都说；**都为 0 → `null`** |
+| `recreateMark({mode, status})` | `mode='recreate'` 且仍在 `queued/running/verifying` → 「重做」；终态返回 `null` |
+
+`queueLine` 的进行中分支据此显示「MP4（重做） rendering 42%」，并把 detail 换成「产物已不在磁盘上，正在重做」——因为这时 `重做` 比 `第 1/3 次尝试` 更有信息量。
+
+**三点克制**：
+
+1. **什么都不发生就不说话**。每次点按钮都弹「已复用 0 项」是噪音，会把真正需要读的提示淹掉。
+2. **重做要说清不是失败**。用户对「又跑一遍」的默认解读是「上次失败了」；不解释就等于让他去猜。
+3. **终态不再标「重做」**。任务一旦成功或失败，它的身份是结果而不是过程；继续挂着「重做」会让队列里两条记录看起来像同一条。
+
+**验收**：`tests/delivery-reuse-note.test.ts` 7 例（四种话术 + 三态标记 + ensure 不标）；`tests/delivery-queue-lines.test.ts` 既有 19 例仍绿。全量 **192 文件 / 1334 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

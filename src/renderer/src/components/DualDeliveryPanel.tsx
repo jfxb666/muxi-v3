@@ -11,6 +11,7 @@ import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 
 import { compareDirectionNote, compareOptions, compareValidation, defaultBaselineId } from "../lib/plan-chain-compare";
 import { describeRetryOutcome } from "../lib/delivery-queue";
+import { reuseNote } from "../lib/delivery-reuse-note";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
@@ -446,6 +447,10 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         return;
       }
       setAckNeeded(null);
+      // 「复用」和「重做」都是用户看不见的动作：前者省了几分钟，后者说明产物丢了。
+      // 不说明的话，「明明成功过怎么又在跑」会变成一次凭空的信任消耗（§25.121）。
+      const reuse = reuseNote(result.data as { reused?: string[]; revived?: string[] });
+      if (reuse) setNotice(reuse.text);
       await loadDelivery(planId);
       await loadPlans();
     } finally {

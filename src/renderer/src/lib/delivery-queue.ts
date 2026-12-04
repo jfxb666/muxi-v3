@@ -8,6 +8,7 @@
  */
 
 import type { DeliveryJobViewDto, DeliveryStatusDto } from "../../../shared/schemas/delivery-ipc";
+import { recreateMark } from "./delivery-reuse-note";
 
 export interface QueueLine {
   jobId: string;
@@ -202,10 +203,15 @@ export function queueLine(job: DeliveryJobViewDto): QueueLine {
 
   const percent = job.progress?.percent ?? null;
   const stage = job.progress?.stage ?? job.status;
+  const mark = recreateMark(job);
   return {
     ...base,
-    headline: `${TARGET_LABEL[job.target]} ${stage}${percent == null ? "" : ` ${percent}%`}`,
-    detail: job.attempt > 0 ? `第 ${job.attempt}/${job.maxAttempts} 次尝试` : "排队中，尚未开始",
+    headline: `${TARGET_LABEL[job.target]}${mark ? `（${mark}）` : ""} ${stage}${percent == null ? "" : ` ${percent}%`}`,
+    detail: mark
+      ? "产物已不在磁盘上，正在重做"
+      : job.attempt > 0
+        ? `第 ${job.attempt}/${job.maxAttempts} 次尝试`
+        : "排队中，尚未开始",
     tone: "warning",
   };
 }
