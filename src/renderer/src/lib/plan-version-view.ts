@@ -21,3 +21,25 @@ export function versionDeliveryTone(count: PlanDeliveryCountDto | undefined | nu
   if (!count || count.total <= 0) return "neutral";
   return (count.currentVersion ?? 0) === 0 ? "warning" : "neutral";
 }
+
+/**
+ * 「开始交付」按钮该叫什么（§25.130）。
+ *
+ * 一条计划如果交付过多次、却一次都不是当前内容，那么「开始交付」这个名字是**误导**：
+ * 用户以为在跑一个验过的版本，实际上这一版从未产出过成片。把它改成「交付当前版本」，
+ * 是在动手之前说清这次动作的对象，而不是事后在表格里补一个数字。
+ *
+ * 只在「交付过但都不是当前版本」时改名；从没交付过就还是「开始交付」——
+ * 冷启动时改文案会让人以为出了什么问题。
+ */
+export function deliverButtonLabel(count: PlanDeliveryCountDto | undefined | null): string {
+  if (!count || count.total <= 0) return "开始交付";
+  return (count.currentVersion ?? 0) === 0 ? "交付当前版本" : "开始交付";
+}
+
+/** 需要提醒时给一句话；不需要提醒返回 null。 */
+export function currentVersionNotice(count: PlanDeliveryCountDto | undefined | null): string | null {
+  if (!count || count.total <= 0) return null;
+  if ((count.currentVersion ?? 0) > 0) return null;
+  return `这一版交付过 ${count.total} 次，但一次都不是当前内容：现在这份还没产出过成片。`;
+}

@@ -28,7 +28,12 @@ import {
 } from "../lib/plan-selection";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
-import { versionDeliveryNote, versionDeliveryTone } from "../lib/plan-version-view";
+import {
+  currentVersionNotice,
+  deliverButtonLabel,
+  versionDeliveryNote,
+  versionDeliveryTone,
+} from "../lib/plan-version-view";
 import { batchIdsToFetch, mergeVariantTitles, planOriginLabel } from "../lib/plan-origin";
 import { planChainDeltas } from "../lib/plan-chain-delta";
 import { captionNote, ROLE_LABELS, segmentRows, segmentSummary } from "../lib/plan-segments";
@@ -894,7 +899,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               }
               onClick={() => void startDeliveryFlow("ensure")}
             >
-              {busy === "start" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />} 开始交付
+              {busy === "start" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+              {deliverButtonLabel(plan ? deliveryCounts.get(plan.id) : null)}
             </button>
             <button
               className="mui-btn !px-2.5 !py-1 !text-[10px]"
@@ -923,6 +929,20 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           </>
         )}
       />
+
+      {(() => {
+        const note = currentVersionNotice(plan ? deliveryCounts.get(plan.id) : null);
+        if (!note) return null;
+        return (
+          <div
+            className="mb-2 rounded-md border px-2.5 py-1.5 text-[10px]"
+            data-testid="current-version-notice"
+            style={{ borderColor: "var(--color-warning, #d97706)", color: "var(--color-warning, #d97706)" }}
+          >
+            {note}
+          </div>
+        );
+      })()}
 
       {chain.length > 1 && (
         <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2">

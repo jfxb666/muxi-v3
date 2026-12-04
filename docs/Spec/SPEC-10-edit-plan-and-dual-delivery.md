@@ -1560,6 +1560,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十七轮：指纹进摘要（`src/renderer/src/lib/delivery-diagnostic-summary.ts`，§25.127）——先确定结论属于哪一版，再谈这版对不对 |
 | 2026-12-05 | 第一百二十八轮：重做按钮按状态+版本分派（`recreateAvailability`，§25.128）——失败件跑旧版本时，重试它没有意义 |
 | 2026-12-05 | 第一百二十九轮：版本格带上当前版本交付数（`planDeliveryHistory.currentVersion` + `plan-version-view.ts`，§25.129）——交付过 ≠ 当前内容被验过 |
+| 2026-12-05 | 第一百三十轮：按钮叫对名字与提示条（`deliverButtonLabel` / `currentVersionNotice`，§25.130）——交付过 ≠ 这一版交付过 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4095,3 +4096,25 @@ WHERE j.id = ?
 **验收**：`tests/plan-version-view.test.ts` 5 例（不显示 0 次、都是/都不是/混合、越界夹取）+ `tests/plan-delivery-history.test.ts` 7 例（原 5 例 + 当前版本计数 2 例）。全量 **201 文件 / 1404 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **过程记录**：改 CTE 时一次写坏——追加了新 `SELECT` 行却没删旧行，SQLite 报 `near "SELECT": syntax error`，5 个既有用例同时红。既有测试在这里就是护栏：它不关心我怎么改，只要求「按计划聚合次数与结局」这件事仍然成立。
+
+### 25.130 按钮叫对名字：交付过 ≠ 这一版交付过（2026-12-05，第一百三十轮）
+
+**问题**：上一轮把「交付 3 次（都不是当前版本）」摆进了表格。可读到这行的时候，用户已经在看结果了；真正该改的时机是**点按钮之前**。一条计划交付过多次、却没一次跑的是它现在的内容，「开始交付」这个名字就是误导——它让人以为在跑一个验过的版本。
+
+**做法**：`deliverButtonLabel(count)` 只在一种情况下改名：
+
+| 情况 | 按钮文案 |
+| --- | --- |
+| 从没交付过 | 开始交付 |
+| 交付过，当前版本有交付 | 开始交付 |
+| 交付过，但一次都不是当前版本 | **交付当前版本** |
+
+冷启动时不改名——「开始交付」是正常状态，改文案会让人以为出了问题。改名只服务于那一个具体的误判时刻。
+
+**配套提示**：`currentVersionNotice(count)` 在同一个条件下返回一句话：「这一版交付过 3 次，但一次都不是当前内容：现在这份还没产出过成片。」面板在入口行上方渲染它（`data-testid="current-version-notice"`，警示色）。文案刻意说「没产出过成片」而不是「需要交付」——后者像催办，前者是事实。
+
+**为什么改按钮而不是加一步确认**：多一步确认对**所有**交付都生效，代价摊到 99% 正常路径上；改文案只影响 1% 的迷路时刻，且不需要用户多点一次。同一类问题的处理原则在 §25.20（预检门禁）里是相反的：那里错一次会写坏用户的草稿库，值得加一道闸门；这里只是命名问题，改名字够了。
+
+**验收**：`tests/plan-version-view.test.ts` 由 5 例增到 10 例（按钮三态 + 提醒两态）。全量 **201 文件 / 1409 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**一处实现细节**：提示条写成 IIFE 而不是三元表达式，是因为它需要「取 count → 判断 → 可能不渲染」三步；写成 `{note && <div>…</div>}` 需要在 JSX 外先算 `note`，而入口行是内联 JSX 区域。IIFE 让「取数、判断、渲染」在同一个作用域里，读起来更短。
