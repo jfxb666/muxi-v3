@@ -1479,6 +1479,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十七轮：扫描对坏目录逐条容错 + 隔离失败不再谎报（`delivery-service.ts` 的 `quarantineDraftPath` / `reconcileOrphanDrafts`、`tests/delivery-recovery-scan.test.ts`，§25.56）——改名没成功却记「已隔离」，等于给人工排查递假证据 |
 | 2026-12-04 | 第五十八轮：MP4 产物也做磁盘核对，不在磁盘就不投影（`delivery-qa.ts` 的 `mp4_output_present`、`delivery-service.ts` 的投影前置条件、`tests/delivery-projection.test.ts`，§25.57）——上一轮只修了草稿一侧 |
 | 2026-12-04 | 第五十九轮：**修掉 recreate 的读改写竞态**，并把「终态写入必须带状态谓词」变成断言（`delivery-service.ts`、`tests/delivery-terminal-writes.test.ts`，§25.58）——读与写之间任务可能刚被拉起，重置 attempt 会造出第二个执行者 |
+| 2026-12-04 | 第六十轮：`edit_plans` 的校验/锁定写回也条件化（`edit-plan-service.ts`、`tests/delivery-terminal-writes.test.ts` 扩展到两表，§25.59）——同类竞态在计划服务里还有两处 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2527,3 +2528,25 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **为什么源码级断言也要写清楚局限**：它只能说明「没有裸写终态的语句」，不能证明并发正确。行为侧那一条才真正把「不该发生的重置」钉住，两者缺一不可。
 
 **验收**：全量 **142 文件 / 958 用例 PASS**（首跑有 3 个 workflow 用例并行超时 11060/14088/13188ms，原样重跑全绿——已知抖动，不放宽阈值）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.59 计划服务里的两处同款：校验写回与锁定（2026-12-04，第六十轮）
+
+**把上轮的断言从一张表推广到两张表，立刻多出两处**（`edit-plan-service.ts`）：
+
+| 位置 | 原来的写法 | 问题 |
+| --- | --- | --- |
+| `validateEditPlan` 写回 | `WHERE id = ?` | 校验是 async（要读素材哈希/探测），**await 期间**计划可能被 lock 或 supersede；写回会把 `superseded` 改回 `validated`，等于把已被取代的版本复活 |
+| `lockEditPlan` | `WHERE id = ?` | 判完状态到写入之间同上，锁一个已被取代的版本 |
+
+**改法**：校验写回加 `AND status IN ('draft','validated','rejected')`、锁定加 `AND status IN ('draft','validated')`，两者都检查 `changes`；不等于 1 就抛 `invalid_state` 并带上**当前真实状态**，而不是谎报成功。
+
+**证据**：
+
+| 类型 | 内容 |
+| --- | --- |
+| 源码级 | `delivery-terminal-writes.test.ts` 扩到 6 例：两张表各扫一遍，外加两条白名单断言 |
+| 行为级（真竞态） | `edit-plan-service.test.ts` 新增一例：resolver 的 `sha256` 回调里把计划改成 `superseded`——**这正是「读状态」与「写回」之间的位置**；断言抛 `invalid_state`、状态保持 `superseded`、`validation_json` 与 `validated_at` 都没被改写 |
+
+**写这条用例时被自己的断言教育了一次**：我最初断言 `validation_json IS NULL`，跑出来非空——因为 `createEditPlan` 落库时本来就写了一份「语义校验」结果。真正该比的是「这次写回没发生」，所以改成比对写前写后的 `validation_json` 与 `validated_at` 均未变化。**断言要说明的事情，比断言的形式更重要。**
+
+**验收**：全量 **142 文件 / 962 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

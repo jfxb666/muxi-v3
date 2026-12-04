@@ -81,6 +81,38 @@ describe("CEP 落库与版本管理（SPEC-10 §8）", () => {
     expect(validated.status).toBe("draft");
   });
 
+  it("校验过程中计划被取代：不把结果写回，如实报错", async () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    // 借 resolver 的调用点在「读状态」与「写回」之间插一手，正是竞态所在的位置。
+    const resolver = {
+      resolve: (relPath: string) => ({ relPath, absolutePath: "media/a1.mp4", sizeBytes: 1024 }),
+      sha256: () => {
+        db.prepare("UPDATE edit_plans SET status = 'superseded' WHERE id = ?").run(plan.id);
+        return "a".repeat(64);
+      },
+      probe: () => ({ durationMs: 90000, width: 1080, height: 1920 }),
+    };
+
+    // 创建时已经写过一份「语义校验」结果，所以这里比的是「写回没发生」：
+    const before = db.prepare("SELECT validation_json, validated_at FROM edit_plans WHERE id = ?").get(plan.id) as {
+      validation_json: string;
+      validated_at: string | null;
+    };
+
+    await expect(validateEditPlan({ editPlanId: plan.id, resolver })).rejects.toMatchObject({
+      code: "invalid_state",
+    });
+    expect(getEditPlan(plan.id).status).toBe("superseded");
+
+    const after = db.prepare("SELECT validation_json, validated_at FROM edit_plans WHERE id = ?").get(plan.id) as {
+      validation_json: string;
+      validated_at: string | null;
+    };
+    // 内容与时间戳都没有被这次失败的校验改写。
+    expect(after.validation_json).toBe(before.validation_json);
+    expect(after.validated_at).toBe(before.validated_at);
+  });
+
   it("已锁定的基线可以被新版本取代，但旧版内容一个字节都不改", () => {
     const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
     const locked = lockEditPlan({ editPlanId: plan.id });

@@ -306,13 +306,19 @@ export async function validateEditPlan(input: {
   const result = await validateCepDocument(document, input.resolver);
   const now = input.now ?? new Date().toISOString();
 
-  getDatabase()
+  const written = getDatabase()
     .prepare(
       `UPDATE edit_plans
           SET status = ?, validation_json = ?, validated_at = ?, updated_at = ?
-        WHERE id = ?`
+        WHERE id = ? AND status IN ('draft','validated','rejected')`
     )
     .run(result.status, JSON.stringify({ status: result.status, checks: result.checks }), now, now, row.id);
+  // 读与写之间可能被 lock / supersede：写不进去就说清当前状态，不谎报「已校验」。
+  if (Number(written.changes) !== 1) {
+    throw new DeliveryError("invalid_state", `CEP 状态已变为 ${requireRow(row.id).status}，校验结果未写入`, {
+      planId: row.id,
+    });
+  }
 
   return toView(requireRow(row.id));
 }
@@ -325,11 +331,13 @@ export function lockEditPlan(input: { editPlanId: string; now?: string }): EditP
     throw new DeliveryError("invalid_state", "校验失败的 CEP 不能锁定", { checks: parseJson(row.validation_json, {}) });
   }
   const now = input.now ?? new Date().toISOString();
-  getDatabase().prepare("UPDATE edit_plans SET status = 'locked', locked_at = ?, updated_at = ? WHERE id = ?").run(
-    now,
-    now,
-    row.id
-  );
+  const written = getDatabase()
+    .prepare("UPDATE edit_plans SET status = 'locked', locked_at = ?, updated_at = ? WHERE id = ? AND status IN ('draft','validated')")
+    .run(now, now, row.id);
+  // 同上面一样：判完状态到真正写入之间可能被别人 supersede 掉。
+  if (Number(written.changes) !== 1) {
+    throw new DeliveryError("invalid_state", `CEP 状态 ${requireRow(row.id).status} 不能锁定`, { planId: row.id });
+  }
   return toView(requireRow(row.id));
 }
 
