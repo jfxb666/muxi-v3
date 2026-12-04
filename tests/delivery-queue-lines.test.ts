@@ -44,6 +44,7 @@ function job(overrides: Partial<DeliveryJobViewDto> = {}): DeliveryJobViewDto {
     updatedAt: "2026-12-04T01:00:05.000Z",
     progress: null,
     timings: { portMs: 4000, qaMs: 500 },
+    heartbeatAt: "2026-12-04T01:00:04.000Z",
     planVersion: 3,
     planIsHead: true,
     ...overrides,

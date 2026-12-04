@@ -115,6 +115,46 @@ export function siblingNote(jobs: DeliveryJobViewDto[], job: DeliveryJobViewDto)
   };
 }
 
+/** 心跳多久没更新才值得说：「一条任务卡住」的直觉阈值，不是退回阈值（15 分钟）。 */
+export const QUIET_HEARTBEAT_MS = 2 * 60_000;
+
+/**
+ * 「这条任务多久没动静」的一句话。
+ *
+ * 为什么需要：队列行的主文案只说状态（rendering），可「rendering 42%」既可能是正常在跑，
+ * 也可能是子进程已经死了。心跳是唯一能区分两者的证据，所以把它翻成一句人话。
+ *
+ * 三条规矩：
+ * 1. 只对 running/verifying 说话——终态任务没有心跳可言，说了是噪音；
+ * 2. 没有心跳时间戳就返回 null，不写「0 秒前」冒充心跳正常；
+ * 3. 阈值内返回 null：每行都挂一句「刚刚有动静」会把真正的问题行淹掉。
+ */
+/** 心跳停顿的时长说法：秒/分钟/小时，取整到用户能感知的量级。 */
+export function quietDuration(ms: number): string {
+  const seconds = Math.max(Math.round(ms / 1000), 1);
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} 小时` : `${hours} 小时 ${rest} 分钟`;
+}
+
+export function heartbeatNote(
+  job: Pick<DeliveryJobViewDto, "status" | "heartbeatAt">,
+  nowMs: number,
+  quietAfterMs: number = QUIET_HEARTBEAT_MS,
+): string | null {
+  if (job.status !== "running" && job.status !== "verifying") return null;
+  if (!job.heartbeatAt) return null;
+  const at = Date.parse(job.heartbeatAt);
+  if (!Number.isFinite(at) || !Number.isFinite(nowMs)) return null;
+  const gap = nowMs - at;
+  // 时钟回拨时不假装「刚有动静」：负数一律当作阈值内。
+  if (gap <= quietAfterMs) return null;
+  return `已 ${quietDuration(gap)}没有心跳（执行进程可能已卡住）`;
+}
+
 export function queueLine(job: DeliveryJobViewDto): QueueLine {
   // 计划 id 是 plan_<26 base32>：尾 6 位足够在面板里区分相邻版本。
   const planShort = job.editPlanId.slice(-6);

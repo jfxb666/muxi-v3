@@ -1,6 +1,6 @@
 import { FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
-import { artifactPathOf, queueLine, queueSummary, retryableFailedJobs, siblingNote } from "../lib/delivery-queue";
+import { artifactPathOf, heartbeatNote, queueLine, queueSummary, retryableFailedJobs, siblingNote } from "../lib/delivery-queue";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
@@ -23,6 +23,7 @@ export function DeliveryQueue({
   filter,
   onFilter,
   onOpenArtifact,
+  nowMs = Date.now(),
 }: {
   jobs: DeliveryJobRow[];
   busy: string;
@@ -34,6 +35,8 @@ export function DeliveryQueue({
   onFilter: (next: string | null) => void;
   /** 打开这条任务自己的产物；参数是任务 facts 里的绝对路径。 */
   onOpenArtifact?: (path: string) => void;
+  /** 计算「多久没心跳」的参照时刻；默认取渲染时刻，测试注入固定值。 */
+  nowMs?: number;
 }) {
   if (jobs.length === 0) return null;
   const stats = queueSummary(jobs);
@@ -100,6 +103,8 @@ export function DeliveryQueue({
           const artifact = artifactPathOf(job);
           // 兄弟目标的状态：让「一个成功一个失败」在行内就能看见。
           const sibling = siblingNote(jobs, job);
+          // 心跳停顿：状态是 running 不代表还活着，只有心跳能证明。
+          const quiet = heartbeatNote(job, nowMs);
           return (
             <div
               key={line.jobId}
@@ -129,6 +134,11 @@ export function DeliveryQueue({
                 {sibling && <Chip tone={sibling.tone}>{sibling.label}</Chip>}
                 </span>
                 <span className="block text-[9px] truncate" style={{ color: "var(--color-text-dim)" }}>{line.detail}</span>
+                {quiet && (
+                  <span className="block text-[9px] truncate" data-testid="queue-quiet" style={{ color: "var(--color-warning, #e6b450)" }}>
+                    {quiet}
+                  </span>
+                )}
               </button>
               {artifact && onOpenArtifact && (
                 <button

@@ -1531,6 +1531,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零一轮：交付任务带计划版本（`DeliveryJobView.planVersion`/`planIsHead` + 队列版本标签，§25.101）——平铺的队列里也能看出「这是哪一版的结局」 |
 | 2026-12-04 | 第一百零二轮：队列行打开产物（`artifactPathOf` + `DeliveryQueue` 行内按钮，§25.102）——历史版本的成功产物不必先选中那一版才能打开 |
 | 2026-12-04 | 第一百零三轮：队列里的兄弟目标（`siblingJob`/`siblingNote` + 行内 chip，§25.103）——一个成功一个失败时，行内就能看见另一侧的结局 |
+| 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
 
 
@@ -3531,3 +3532,21 @@ WHERE j.id = ?
 **验收**：`tests/delivery-stale-heartbeat.test.ts` 6 例（退回并留原因、14 分钟不动、阈值可注入、次数用尽收敛、心跳缺失的兜底、坏时间戳跳过）。全量 **174 文件 / 1208 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **遗留**：`DeliveryJobView` 还不带 `heartbeatAt`，界面目前看不到「多久没心跳」。下一步应该在队列行显示「已 12 分钟没有心跳」，让用户在被自动退回之前就知道那条任务有问题。
+
+## 25.105 队列行显示「多久没心跳」（2026-12-05，第一百零五轮）
+
+**问题**。§25.104 让心跳过期的任务自动退回队列，但退回发生在 15 分钟之后。在那 15 分钟里，界面只有一句「rendering 42%」——正常的渲染和死掉的子进程长得一模一样，用户唯一能做的就是干等。
+
+**做法**。`DeliveryJobView` 带出 `heartbeatAt`（v30 就在写，之前一直没人读），渲染层 `heartbeatNote(job, nowMs, quietAfterMs)` 把它翻成一行小字：「已 12 分钟没有心跳（执行进程可能已卡住）」，队列行在细节下方以 warning 色显示，`data-testid="queue-quiet"`。
+
+**三条规矩**（各有对应用例）：
+
+1. **只对 `running`/`verifying` 说话**。终态任务没有心跳可言；给它们挂一句「30 分钟没心跳」是噪音。
+2. **没有心跳时间戳就沉默**。写「0 秒前」会让「没有证据」看起来像「证据正常」——这正是 §25.60 起反复要避免的那种谎。
+3. **阈值内沉默**。`QUIET_HEARTBEAT_MS = 2 分钟`只是「值得提一句」的门槛，与 15 分钟的退回门槛刻意不同：一个是对用户说话，一个是替用户做决定。
+
+另外两条防御：时钟回拨（心跳在将来）按阈值内处理，不报「-3 分钟」；`nowMs` 不可解析时沉默——算不出来就不要猜。
+
+**取舍**。没有选「进度百分比长时间不动」作为判据：百分比来自 `progress` 事件，而某些阶段（如 `capcut projects` 扫库）本来就不产生百分比，用它判断会误报。心跳是执行者按固定点刷新的，与阶段无关，更接近「还活着」这件事本身。
+
+**验收**：`tests/delivery-heartbeat-note.test.ts` 7 例；`tests/delivery-queue-lines.test.ts` 的 `DeliveryJobViewDto` 工厂补 `heartbeatAt`。全量 **175 文件 / 1215 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

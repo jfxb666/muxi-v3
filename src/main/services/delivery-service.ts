@@ -92,6 +92,14 @@ export interface DeliveryJobView {
    */
   timings: { portMs: number; qaMs: number } | null;
   /**
+   * 最近一次心跳（认领 / progress / settle 三处写）。
+   *
+   * 只对 running/verifying 有意义：它像心电图，说明"执行者还活着"。
+   * 心跳停在 15 分钟前，requeueStaleDeliveries 就会把任务退回队列（§25.104），
+   * 所以界面要能在被退回之前就告诉用户"这条已经 N 分钟没动静了"。
+   */
+  heartbeatAt: string | null;
+  /**
    * 这条任务属于计划的哪一版、那一版现在还是不是链头。
    *
    * 交付是按版本做的，可队列是平铺的：不标版本，用户看到「v1 失败」和「v3 成功」
@@ -153,6 +161,7 @@ function toView(row: DeliveryJobRow): DeliveryJobView {
     updatedAt: row.updated_at,
     progress: readProgress(row.id),
     timings: readTimings(row.id),
+    heartbeatAt: row.heartbeat_at,
     planVersion: readPlanVersion(row.id),
     planIsHead: readPlanIsHead(row.id),
   };

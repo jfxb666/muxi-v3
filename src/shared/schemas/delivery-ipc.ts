@@ -128,6 +128,8 @@ export interface DeliveryJobViewDto {
   progress: { stage: string; percent: number | null; at: string } | null;
   /** 端口耗时与一致性检查耗时；没有终态事件时为 null。 */
   timings: { portMs: number; qaMs: number } | null;
+  /** 最近一次心跳；只对 running/verifying 有意义（SPEC-10 §25.104）。 */
+  heartbeatAt: string | null;
   /** 这条任务属于计划的哪一版，以及那一版现在还是不是链头（`null` = 计划行已不在）。 */
   planVersion: number | null;
   planIsHead: boolean | null;
