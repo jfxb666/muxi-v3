@@ -1549,6 +1549,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十六轮：可清理清单（`src/main/services/delivery-reclaim.ts` + `muxi:delivery:reclaimables`，§25.116）——只报无引用项，删除留给下一步 |
 | 2026-12-05 | 第一百一十七轮：带指纹的安全删除（`src/main/services/delivery-reclaim.ts` + `muxi:delivery:reclaim`，§25.117）——清单变了就一项都不删 |
 | 2026-12-05 | 第一百一十八轮：清理审计留痕（`reclaim_records` v31 + `muxi:delivery:reclaimHistory`，§25.118）——删了什么、多大、按哪份清单 |
+| 2026-12-05 | 第一百一十九轮：删除前只读快照（`src/main/services/delivery-reclaim-trash.ts`，§25.119）——删错了至少看得见删了什么 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3832,3 +3833,27 @@ WHERE j.id = ?
 **界面**：面板占用行旁追加「上次清理 2 项 · 2 KB · 5 分钟前」（`data-testid="reclaim-history"`），有被拒项时补「（N 项被拒）」。相对时间只到分钟级——清理是低频动作，秒级精度没有信息量。
 
 **验收**：`tests/delivery-reclaim-run.test.ts` 9 例（新增：成功后写审计且指纹/字节与结果一致；空操作不写；按时间倒序且遵守 `limit`）；`tests/reclaim-confirm.test.ts` 10 例（新增：无记录返回 null、条数/字节/相对时间、被拒项与不可解析时间）。全量 **189 文件 / 1313 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.119 删错了怎么办：删除前的只读快照（2026-12-05，第一百一十九轮）
+
+**问题**：§25.117 的删除是不可逆的，§25.118 只留下「删了什么」的流水。用户真删错时，库里的记录能告诉他「你删了 `MUXI-xxx`」，却**无助于确认那条草稿长什么样**。加密的 `draft_content.json` 我们不能重建，能做的最低限度体面是：删之前把能读的复制一份。
+
+**做法**：`src/main/services/delivery-reclaim-trash.ts`
+
+| 函数 | 行为 |
+| --- | --- |
+| `snapshotBeforeDelete({projectId, items, trashRoot, now?})` | 把每个草稿目录里的 `draft_content.json` / `draft_meta_info.json` / `.muxi-workflow.json` 复制到 `<trashRoot>/<14 位时间戳>-<项目前 8 位>/<草稿名>/` |
+| `pruneTrash({trashRoot, keep?})` | 只保留最近 `keep`（默认 `DEFAULT_TRASH_KEEP = 10`）份快照，更早的删；**目录名不是 `^\d{14}-` 的一律不动** |
+
+`reclaimItems` 的删除顺序因此变成：校验指纹 → **快照** → 逐个删除 → 写审计。快照抛错时整批中止（`io_transient`），**一个文件都不删**。
+
+**四条克制**：
+
+1. **不复制媒体**。草稿目录里可能有几百 MB 素材副本，复制它们会把「清理」变成「占用翻倍」。快照只留结构文件——那才是有信息量的部分。
+2. **不承诺恢复**。这是给人看的证据，不是可回写备份：11.x 的加密草稿我们写不回去，说能恢复就是撒谎。
+3. **成片不进快照**。体积大，且能从 CEP 重渲；花两倍磁盘备份一个本就能再生的东西不值。
+4. **快照失败即中止删除**。没有证据的删除比不删更糟；宁可这次清理失败，也不能留下「删了但不知道删了啥」。
+
+**回收站自身也有上限**：`keep` 至少为 1（传 0 不会把回收站清空），清理回收站失败只记日志——回收站清理不该影响主流程。
+
+**验收**：`tests/delivery-reclaim-trash.test.ts` 8 例（复制与字节统计、目录名格式、成片跳过、无结构文件跳过、白名单外的文件不复制、保留最近 N 份、外来目录不动、缺失目录安静返回、`keep: 0` 不会清空）；`tests/delivery-reclaim-run.test.ts` 新增 2 例（删除结果带快照摘要且文件可读；`trashRoot` 是文件时整批拒绝且草稿仍在）。全量 **190 文件 / 1323 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

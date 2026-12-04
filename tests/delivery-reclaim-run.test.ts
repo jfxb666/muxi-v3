@@ -153,6 +153,45 @@ describe("执行清理", () => {
       ).toThrowError(/清单已变化/);
     });
 
+
+  it("删除前先把结构文件快照到回收站，删除结果里带快照摘要", () => {
+    const draft = makeDraft("snap", 32);
+    const trashRoot = path.join(root, "trash");
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+
+    const result = reclaimItems({
+      projectId: "p1",
+      token: report.token,
+      paths: [draft],
+      draftsRoot,
+      rendersRoot,
+      trashRoot,
+    });
+
+    expect(result.removed).toHaveLength(1);
+    expect(result.snapshot?.kept).toHaveLength(1);
+    expect(fs.existsSync(path.join(result.snapshot!.kept[0]!.copyPath, "draft_content.json"))).toBe(true);
+  });
+
+  it("快照失败就不删：没有证据的删除比不删更糟", () => {
+    const draft = makeDraft("nofail", 32);
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+    // 让 trashRoot 指向一个「文件」，mkdir 必然失败。
+    const notADirectory = path.join(root, "trash-is-a-file");
+    fs.writeFileSync(notADirectory, "x");
+
+    expect(() =>
+      reclaimItems({
+        projectId: "p1",
+        token: report.token,
+        paths: [draft],
+        draftsRoot,
+        rendersRoot,
+        trashRoot: notADirectory,
+      }),
+    ).toThrow(/快照失败/);
+    expect(fs.existsSync(draft)).toBe(true);
+  });
   it("空选择直接拒绝", () => {
     const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
     expect(() => reclaimItems({ projectId: "p1", token: report.token, paths: [], draftsRoot, rendersRoot })).toThrowError(

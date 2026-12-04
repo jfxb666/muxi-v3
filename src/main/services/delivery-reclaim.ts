@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { app } from "electron";
 
 import { DeliveryError } from "../edit-plan/errors";
 import { getDatabase } from "../database/connection";
@@ -8,6 +9,7 @@ import { normalizePathForCompare } from "../edit-plan/errors";
 import { sha256Hex } from "../edit-plan/canonical";
 import { resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { MAX_SCAN_ENTRIES, MUXI_DRAFT_PREFIX } from "./delivery-disk-usage";
+import { pruneTrash, snapshotBeforeDelete, type SnapshotResult } from "./delivery-reclaim-trash";
 
 /**
  * 可清理清单（SPEC-10 §25.116）。
@@ -205,14 +207,20 @@ export interface ReclaimRunInput {
   now?: string;
   draftsRoot?: string;
   rendersRoot?: string;
+  /** 删除前快照的落点；默认 `<userData>/reclaim-trash`。 */
+  trashRoot?: string;
+  /** 回收站保留份数；默认 10。 */
+  trashKeep?: number;
 }
 
 export interface ReclaimRunResult {
   projectId: string;
   removed: Array<{ path: string; bytes: number }>;
   removedBytes: number;
-  /** 请求里被拒绝的路径（不在清单内 / 清单已失效 / 删除失败）。 */
+  /** 请求里被拒绝的路径（不在清单内 / 清单已失效 / 快照失败 / 删除失败）。 */
   refused: Array<{ path: string; reason: string }>;
+  /** 删除前的只读快照（草稿结构文件；成片不进快照）。 */
+  snapshot: SnapshotResult | null;
   at: string;
 }
 
@@ -238,6 +246,27 @@ export function reclaimItems(input: ReclaimRunInput): ReclaimRunResult {
   const allowed = new Map(current.items.map((item) => [normalizePathForCompare(item.path), item] as const));
   const removed: ReclaimRunResult["removed"] = [];
   const refused: ReclaimRunResult["refused"] = [];
+
+  // 先快照、后删除：没有证据的删除比不删更糟（§25.119）。
+  const selected = input.paths
+    .map((requested) => allowed.get(normalizePathForCompare(requested)))
+    .filter((item): item is ReclaimItem => item !== undefined);
+
+  let snapshot: SnapshotResult | null = null;
+  if (selected.length > 0) {
+    try {
+      snapshot = snapshotBeforeDelete({
+        projectId: input.projectId,
+        items: selected.map((item) => ({ kind: item.kind, path: item.path })),
+        trashRoot: input.trashRoot ?? path.join(app.getPath("userData"), "reclaim-trash"),
+        now: input.now,
+      });
+      pruneTrash({ trashRoot: snapshot.trashRoot, keep: input.trashKeep });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new DeliveryError("io_transient", message, { stage: "snapshot" });
+    }
+  }
 
   for (const requested of input.paths) {
     const key = normalizePathForCompare(requested);
@@ -275,6 +304,7 @@ export function reclaimItems(input: ReclaimRunInput): ReclaimRunResult {
     removed: record.removed,
     removedBytes: record.removedBytes,
     refused: record.refused,
+    snapshot,
     at: record.createdAt,
   };
 }
