@@ -32,6 +32,7 @@ export function DeliveryJobCard({
   baseline,
   selectedPlanSha,
   selectedPlanDurationMs,
+  comparison,
 }: {
   target: "mp4" | "jianying";
   job: DeliveryJobRow | null;
@@ -48,6 +49,8 @@ export function DeliveryJobCard({
   selectedPlanSha?: string | null;
   /** 选中计划的时长（毫秒）：漂移提示要顺带说出「重做要多久」。 */
   selectedPlanDurationMs?: number | null;
+  /** 同一计划同一目标「上次成功」的对照结论；`null` 表示没有可比的上一次。 */
+  comparison?: string | null;
 }) {
   const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
   const running = job ? ACTIVE.has(job.status) : false;
@@ -122,6 +125,16 @@ export function DeliveryJobCard({
           {redoCost && (
             <div className="text-[9px]" style={{ color: "var(--color-text-dim)" }} data-testid="redo-cost">
               {redoCost}
+            </div>
+          )}
+          {comparison && (
+            <div
+              className="mt-0.5 text-[9px]"
+              style={{ color: "var(--color-text-dim)" }}
+              data-testid="job-comparison"
+              title="同一计划的同一目标，上一次成功是什么情况"
+            >
+              {comparison}
             </div>
           )}
 

@@ -1569,6 +1569,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十五轮：漂移时说出重做的代价（`delivery-budget.ts` 的 `redoCostLine`，§25.135）——同一套估算口径，不另立经验值 |
 | 2026-12-05 | 第一百三十六轮：清理审计可归因 + 同一清单只许删一次（`operator-identity.ts`、v32 `reclaim-attribution`，§25.136）——从「发生过」到「谁决定的」 |
 | 2026-12-05 | 第一百三十七轮：诊断包带上清理记录与「第一嫌疑人」提示（`delivery-diagnostics.ts`、`delivery-reclaim-hint.ts`，§25.137）——产物不见了，先看是不是刚被清理 |
+| 2026-12-05 | 第一百三十八轮：把本次失败和上次成功摆在一起（`delivery-comparison.ts`，§25.138）——同一内容成功过就查环境，内容改过就先看改动 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4269,3 +4270,24 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 
 **测试**：`tests/delivery-reclaim-hint.test.ts` 5 例（窗口内文案、窗口外沉默、无身份、无记录/坏时间、时钟回拨）、`tests/delivery-diagnostics.test.ts` +2 例（审计进诊断包、无清理时是空数组 + null）。
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **207 文件 / 1443 用例 PASS**；`npm run build` PASS。
+
+### 25.138 一张失败卡片说不清该往哪修，两张就够了（2026-12-05，第一百三十八轮）
+
+**问题**：失败卡片只讲「这次没跑通」。可真正决定下一步动作的，是**上一跳**：同一份内容上次成功过，那环境、端口、草稿库更可疑；内容在这之间改过，那先怀疑自己刚改的东西。这条信息一直躺在库里（同一计划的历史任务），只是从来没被摆到一起。
+
+**做法**：`previousSuccess(jobs, job)` 在队列里找同 `editPlanId`、同 `target`、`createdAt` 更早、`status === 'succeeded'` 的最近一条；`comparisonNote` 把它压成一句话，挂在卡片上（`data-testid="job-comparison"`）。
+
+**三种结论，三种动作**：
+
+1. 指纹相同 →「v2 同一内容 上次成功用时 41s：这次失败更像环境或端口问题，不是内容问题」；
+2. 指纹不同 →「v2 成功过（内容已改）：先确认这次的改动是不是改坏了」；
+3. 指纹不全 →「v2 上次成功过，但两次的指纹不全，无法判断内容是否相同」——**不说结论**。
+
+**取舍**：
+
+- 队列只取最近一页（40 条），所以「上一次成功」可能不在窗口里。这时的行为是**不显示**，而不是拿更早的成功冒充最近；删掉一条历史就改变结论，比不说话更糟。
+- 创建时间相同视为不可比（要求 `at < created`）：同毫秒的两条任务谁是上一次没有意义，猜一个只会误导。
+- 时间不可解析时不编「用时」——半句话的空洞比一句完整的假话诚实。
+
+**测试**：`tests/delivery-comparison.test.ts` 6 例（只认同计划同目标且更早、多次成功取最近、同内容指向环境、内容改过先看改动、指纹不全不下结论、无历史/时间坏掉不编用时）。
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **208 文件 / 1449 用例 PASS**；`npm run build` PASS。

@@ -13,6 +13,7 @@ import { compareDirectionNote, compareOptions, compareValidation, defaultBaselin
 import { describeRetryOutcome } from "../lib/delivery-queue";
 import { reuseNote } from "../lib/delivery-reuse-note";
 import { buildHandoffText } from "../lib/delivery-handoff";
+import { comparisonNote } from "../lib/delivery-comparison";
 import { burnChoiceHint, readBurnChoice, saveBurnChoice, type BurnChoice } from "../lib/caption-burn-choice";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import {
@@ -1565,6 +1566,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   baseline={baselines[target]}
                   selectedPlanSha={plan?.specSha256 ?? null}
                   selectedPlanDurationMs={plan?.expectedDurationMs ?? null}
+                  comparison={job ? comparisonNote(queueJobs, job) : null}
                   onTimeline={() => job && void loadTimeline(job)}
                   onRecreate={() => void startDeliveryFlow("recreate")}
                 />
