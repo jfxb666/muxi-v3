@@ -1491,6 +1491,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十九轮：自检接进面板（`DeliveryAuditPanel.tsx` + `delivery-audit-view.ts`，§25.68）——只报告不改写，按误导程度排序 |
 | 2026-12-04 | 第七十轮：诊断包带自洽审计（`delivery-diagnostics.ts`、`delivery-ipc.ts`，§25.69）——一次回答「为什么失败」与「数据对不对」 |
 | 2026-12-04 | 第七十一轮：主路径自检 10→12 行（`tests/acceptance-run.test.ts`，§25.70）——自检与诊断包字段完整性进入真交付验收 |
+| 2026-12-04 | 第七十二轮：SPEC 与代码漂移守卫（`tests/spec-drift.test.ts`，§25.71）——16 条结论逐条对应符号，注入式反证过 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2799,3 +2800,23 @@ const forbidden: JobFieldPatch = {
 **为什么把「诊断包字段完整」也放进主路径**：诊断包是用户报障时唯一能带走的东西。它的字段一旦少一个，用户在对话里贴给我的是**一份读不全的 JSON**，而我这边没有任何办法补——这属于「必须在真交付之后立刻验证」的事，不能只靠单测里的构造数据。
 
 **验收**：`npm run acceptance` **exit 0，12 行全 PASS**（新增两行在内）；全量 **145 文件 / 984 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.71 SPEC 与代码的漂移守卫（2026-12-04，第七十二轮）
+
+**这个仓库最常复发的一种失败不是写错，而是「文档说修了、代码里没有」**：SPEC §25 每轮写「已修 N 项」，七十个小节靠人肉比对不现实，而重构回退一处、文档不会跟着动。
+
+**做法**：`tests/spec-drift.test.ts` 有一张 16 行的对照表，每行是「一个小节结论 → 落地形态」，三种断言：
+
+| 类型 | 含义 | 例 |
+| --- | --- | --- |
+| `must` | 文件里必须出现这段文本 | §25.57 → `mp4_output_present` 必须在 `delivery-qa.ts` |
+| `mustNotExist` | 该文件不该存在 | §25.24 → `mp4-scene-probe.ts` 已被实测否掉并删除 |
+| 小节存在性 | SPEC 里必须有对应标题（`## 25.x` 或 `### 25.x`） | 防止断言指向不存在的段落 |
+
+**表里选的是「改坏会静默」的那些**：状态谓词、锁表、审计三类、基线数组、类型排除（`Omit<RenderJobRow, "id" | "status" | "created_at">`）、诊断包内嵌审计、主路径自检两行。它们共同点：不会让任何正向用例变红，只会让保证消失。
+
+**注入式反证，以及我自己踩的一个坑**：把 `delivery-qa.ts` 里的 `mp4_output_present` 改成 `mp4_output_present_probe`，用例**仍然绿**——因为断言用的是 `includes`，新名字里还含着旧串。换成 `mp4_disk_probe` 后立刻红，报 `§25.57 缺少 mp4_output_present（…）`；`git checkout` 还原后转绿。**教训：子串断言必须留意「新名字包含旧名字」这种伪通过**，能用更长的上下文就写更长。
+
+**这张表怎么维护**：新增一小节并声称「已修」时，顺手加一行。它不会自动覆盖全部结论，但会让**被写进表里的结论**无法悄悄回退——比起一份没人核对的清单，这已经是有牙齿的版本。
+
+**验收**：`tests/spec-drift.test.ts` 2 例（16 条结论 + 小节存在性）；全量 **146 文件 / 986 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
