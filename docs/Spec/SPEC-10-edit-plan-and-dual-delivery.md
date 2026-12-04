@@ -1523,6 +1523,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十三轮：计划表直接说清「为什么不能交付」（`src/renderer/src/lib/plan-blockers.ts` + 表格行内提示，§25.93）——rejected 不再是只有两个字的状态 |
 | 2026-12-04 | 第九十四轮：片段来源只读表（`src/renderer/src/lib/plan-segments.ts` + 面板「片段来源」，§25.94）——成片第几段用了哪条素材的哪一段，不用再回方案页对照 |
 | 2026-12-04 | 第九十五轮：段级微调 ±0.5s 与「拆接」提示（`src/renderer/src/lib/plan-segment-nudge.ts` + 编辑器行内按钮，§25.95）——不用再人肉算毫秒出点 |
+| 2026-12-04 | 第九十六轮：批次窗口出现在改之前（`src/renderer/src/lib/plan-window.ts` + 编辑器时长条，§25.96）——不再「保存成功但交付按钮不亮」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3349,3 +3350,19 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **证据**：`tests/plan-segment-nudge.test.ts` 10 例（只改目标段、夹到下限/上限、越界原样返回、纯函数不改入参、`breaksJoin` 的正反例）。全量 **167 文件 / 1151 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.11s）。
 
 **一处断言修正**：第一版用例把「900ms 段点 −0.5s」写成 `applied: 0`，实际是夹到 500ms（`applied: -400`）。是断言错了，不是实现错了——如果按断言改实现，用户点两次就会以为按钮坏了。
+
+### 25.96 批次窗口要在「改之前」出现（2026-12-04，第九十六轮）
+
+**问题**：整条链路的失败方式是「保存成功、然后不能交付」。用户挪完出点、保存成新版本，后端 L2 的 `batch_duration_window` 判它超出窗口 → 计划变 `rejected` → 交付按钮不亮。真正的错因（总时长 64.0s 超出窗口 30–60s）藏在 `plan.checks` 里，而用户以为是自己操作失败。
+
+**做法**：`batchWindow(row)` 把 `batches.list` 的 `duration_min_sec`/`duration_max_sec` 转成毫秒窗口（缺列、非数字、上下限倒置一律返回 `null`）；`windowState(totalMs, window)` 返回 `inside|below|above|unknown` 与一句可执行的结论（「超出窗口上限 4 秒：保存后会被拒为 rejected（batch_duration_window）」）；编辑器在片段表上方画一条以**上限为满刻度**的进度条并给出 `45.0 秒 / 30 秒–60 秒`。
+
+**三个刻意选择**：
+
+1. **以窗口上限为满刻度**，不以「理想中位」为刻度：用户关心的是「离被拒还有多远」，不是「离平均时长有多远」。
+2. **差额必须是可操作的数**（「还差 6 秒」「超出 4 秒」），不写「时长不合法」——后者只描述状态，不给出下一步动作。
+3. **拿不到窗口就说不知道**（`unknown`：「这条计划没有关联批次，无法判断时长窗口」），不默认「在窗口内」。默认放行会让超限的改版看起来合法。
+
+**数据来源上的取舍**：面板已有 `batches.list`（入口选择器在用），所以窗口从那份列表里按 `plan.batchId` 取，**不新增 IPC**。代价是：计划若属于已被删除的批次，窗口为 `null`——这正是 `unknown` 分支存在的理由。
+
+**证据**：`tests/plan-window.test.ts` 9 例（秒转毫秒、四类脏数据、三种结论与措辞、恰好等于上下限算在内、填充比例夹取、整秒不带小数点）。全量 **168 文件 / 1160 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.13s）。

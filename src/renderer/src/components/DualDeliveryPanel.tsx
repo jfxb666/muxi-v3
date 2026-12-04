@@ -110,7 +110,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     jianying: null,
   });
   // 从「整组策划」结果生成 CEP：此前界面完全没有入口，面板永远是空列表。
-  const [batches, setBatches] = useState<Array<{ id: string; name: string }>>([]);
+  const [batches, setBatches] = useState<Array<{ id: string; name: string; minSec: number | null; maxSec: number | null }>>([]);
   const [variants, setVariants] = useState<Array<{ id: string; title: string }>>([]);
   const [genBatch, setGenBatch] = useState("");
   const [genVariant, setGenVariant] = useState("");
@@ -202,9 +202,16 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const result = (await window.muxi.batches.list({ projectId })) as IpcResult<Array<{ id: string; name: string }>>;
+      const result = (await window.muxi.batches.list({ projectId })) as IpcResult<
+        Array<{ id: string; name: string; duration_min_sec?: number | null; duration_max_sec?: number | null }>
+      >;
       if (cancelled || !result.ok) return;
-      setBatches(result.data.map((row) => ({ id: row.id, name: row.name })));
+      setBatches(result.data.map((row) => ({
+        id: row.id,
+        name: row.name,
+        minSec: row.duration_min_sec ?? null,
+        maxSec: row.duration_max_sec ?? null,
+      })));
       // 记忆先读、再判兼容：批次被删掉时不能拿不存在的 id 当选中值。
       let stored = null as ReturnType<typeof parseEntryMemory>;
       try {
@@ -1105,6 +1112,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               plan={plan}
               busy={busy !== ""}
               locked={plan.status === "locked"}
+              window={(() => {
+                const row = batches.find((item) => item.id === plan.batchId);
+                if (!row || row.minSec === null || row.maxSec === null) return null;
+                return { minMs: Math.round(row.minSec * 1000), maxMs: Math.round(row.maxSec * 1000) };
+              })()}
               onSave={(segments) => void saveRevision(segments)}
             />
           ) : null}

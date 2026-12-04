@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Minus, Plus, RotateCcw, Save, X } from "lucide-react";
 import { breaksJoin, nudgeOutPoint } from "../lib/plan-segment-nudge";
+import { formatSeconds, type BatchWindow, windowFill, windowState } from "../lib/plan-window";
 
 /**
  * 段级改版编辑器（SPEC-10 §25.12）。
@@ -71,11 +72,14 @@ export function EditPlanSegmentEditor({
   plan,
   busy,
   locked,
+  window: batchWindowMs,
   onSave,
 }: {
   plan: { id: string; spec: unknown; planVersion: number };
   busy: boolean;
   locked: boolean;
+  /** 批次时长窗口（毫秒）；为 null 时界面明说「无法判断」，不猜结论。 */
+  window?: BatchWindow | null;
   onSave: (segments: DraftSegment[]) => void;
 }) {
   const [draft, setDraft] = useState<DraftSegment[]>(() => segmentsOfPlan(plan));
@@ -87,6 +91,7 @@ export function EditPlanSegmentEditor({
   }, [plan.id]);
 
   const dirty = useMemo(() => !sameAsPlan(plan, draft), [plan, draft]);
+  const windowStateOfDraft = windowState(totalMs(draft), batchWindowMs ?? null);
 
   function move(index: number, delta: number) {
     const next = [...draft];
@@ -133,6 +138,40 @@ export function EditPlanSegmentEditor({
         </div>
       </div>
 
+      <div className="mt-1.5 flex items-center gap-2" data-testid="segment-window">
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full" style={{ background: "var(--color-border, rgba(255,255,255,0.08))" }}>
+          <div
+            className="h-full"
+            style={{
+              width: `${Math.round(windowFill(totalMs(draft), batchWindowMs ?? null) * 100)}%`,
+              background:
+                windowStateOfDraft.verdict === "above"
+                  ? "var(--color-danger, #e06c75)"
+                  : windowStateOfDraft.verdict === "below"
+                    ? "var(--color-warning, #d19a66)"
+                    : "var(--color-mint, #98c379)",
+            }}
+          />
+        </div>
+        <div
+          className="shrink-0 text-[9px]"
+          title={windowStateOfDraft.note}
+          style={{
+            color:
+              windowStateOfDraft.verdict === "above" || windowStateOfDraft.verdict === "below"
+                ? "var(--color-danger, #e06c75)"
+                : "var(--color-text-dim)",
+          }}
+        >
+          {formatSeconds(totalMs(draft))} /{" "}
+          {batchWindowMs ? `${formatSeconds(batchWindowMs.minMs)}–${formatSeconds(batchWindowMs.maxMs)}` : "窗口未知"}
+        </div>
+      </div>
+      {windowStateOfDraft.verdict === "above" || windowStateOfDraft.verdict === "below" ? (
+        <div className="mt-1 text-[9px]" style={{ color: "var(--color-danger, #e06c75)" }}>
+          {windowStateOfDraft.note}
+        </div>
+      ) : null}
       <div className="mt-1.5 max-h-44 overflow-auto">
         <table className="mui-table w-full text-[10px]">
           <thead>
