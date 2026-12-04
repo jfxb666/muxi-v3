@@ -108,3 +108,21 @@ export function segmentSummary(table: SegmentTable): string | null {
   if (table.unparsed > 0) parts.push(`${table.unparsed} 段无法解析`);
   return parts.join(" · ");
 }
+
+/**
+ * 字幕概况（§25.123）：CEP 里有字幕时必须**说清楚它是哪种**。
+ *
+ * `oversight_only` 只做校对参考——剪映适配器不写字幕轨，成片里没有烧录字幕；
+ * 把「有字幕」和「有烧录字幕」混为一谈，是最容易让人白跑一趟的误会。
+ */
+export function captionNote(plan: Pick<EditPlanViewDto, "spec">): string | null {
+  const holding = (plan.spec ?? {}) as { captions?: unknown };
+  const value = holding.captions;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const captions = value as { mode?: unknown; source?: unknown; segments?: unknown };
+  const segments = Array.isArray(captions.segments) ? captions.segments : [];
+  if (segments.length === 0) return null;
+  const modeLabel = readString(captions.mode) === "burned_in" ? "烧录进画面" : "校对用，不烧录";
+  const sourceLabel = readString(captions.source) === "ocr" ? "来自对白转写" : "手工填写";
+  return `${segments.length} 条字幕（${modeLabel} · ${sourceLabel}）`;
+}

@@ -14,7 +14,7 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { buildCepSpecFromVariant } from "../src/main/edit-plan/from-variant";
-import { createEditPlanFromVariant, getEditPlan, lockEditPlan } from "../src/main/services/edit-plan-service";
+import { createEditPlan, createEditPlanFromVariant, getEditPlan, lockEditPlan } from "../src/main/services/edit-plan-service";
 
 /**
  * 「从方案生成 CEP」的回归（SPEC-10 §16 的缺口）。
@@ -67,6 +67,15 @@ function seedSegments(rows: Array<{ assetId: string; startMs: number; endMs: num
   );
   rows.forEach((row, index) => {
     insert.run(`s${index}`, VARIANT_ID, row.assetId, index, row.role ?? "body", row.startMs, row.endMs);
+  });
+}
+
+function seedTranscript(assetId: string, rows: Array<{ startMs: number; endMs: number; text: string }>): void {
+  const insert = db.prepare(
+    `INSERT INTO evidence (id, project_id, asset_id, kind, start_ms, end_ms, text, confidence, source) VALUES (?, ?, ?, 'transcript', ?, ?, ?, '0.9', 'whisper')`,
+  );
+  rows.forEach((row, index) => {
+    insert.run(`e-${assetId}-${index}`, PROJECT_ID, assetId, row.startMs, row.endMs, row.text);
   });
 }
 
@@ -191,5 +200,54 @@ describe("createEditPlanFromVariant：生成即校验", () => {
     expect(plan.status).toBe("rejected");
     const failed = plan.checks.filter((check) => check.status === "fail");
     expect(failed.length).toBeGreaterThan(0);
+  });
+});
+
+describe("字幕（captions）", () => {
+  it("把转写证据按片段裁剪成时间线相对字幕，标注为校对用而非烧录", () => {
+    seedAsset("a1");
+    seedSegments([{ assetId: "a1", startMs: 10_000, endMs: 40_000, role: "hook" }]);
+    seedTranscript("a1", [
+      { startMs: 11_000, endMs: 12_500, text: "第一句" },
+      { startMs: 20_000, endMs: 21_000, text: "第二句" },
+      { startMs: 45_000, endMs: 46_000, text: "片段之外" },
+    ]);
+
+    const result = buildCepSpecFromVariant(VARIANT_ID);
+    expect(result.spec.captions.mode).toBe("oversight_only");
+    expect(result.spec.captions.source).toBe("ocr");
+    expect(result.spec.captions.segments).toEqual([
+      { startMs: 1000, endMs: 2500, text: "第一句" },
+      { startMs: 10_000, endMs: 11_000, text: "第二句" },
+    ]);
+  });
+
+  it("有音轨但没有转写 → 字幕留空并告警，不假装有字幕", () => {
+    seedAsset("a1");
+    seedSegments([{ assetId: "a1", startMs: 0, endMs: 30_000, role: "hook" }]);
+
+    const result = buildCepSpecFromVariant(VARIANT_ID);
+    expect(result.spec.captions.mode).toBe("none");
+    expect(result.spec.captions.segments).toEqual([]);
+    expect(result.warnings.some((warning) => warning.includes("没有可用的转写片段"))).toBe(true);
+  });
+
+  it("字幕越界会被校验层拦成 rejected（映射错误要显形）", () => {
+    seedAsset("a1");
+    seedSegments([{ assetId: "a1", startMs: 0, endMs: 30_000, role: "hook" }]);
+    const plan = createEditPlanFromVariant({ variantId: VARIANT_ID, createdBy: "test" });
+    expect(plan.plan.status).toBe("validated");
+
+    const broken = { ...plan.plan.spec };
+    broken.captions = { ...broken.captions, segments: [{ startMs: 0, endMs: 999_999, text: "长字幕" }] };
+    const created = createEditPlan({
+      projectId: PROJECT_ID,
+      batchId: BATCH_ID,
+      variantId: VARIANT_ID,
+      spec: broken,
+      createdBy: "test",
+    });
+    expect(created.status).toBe("rejected");
+    expect(created.checks.some((check) => check.id === "captions_bounds" && check.status === "fail")).toBe(true);
   });
 });

@@ -29,7 +29,7 @@ import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-block
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
 import { batchIdsToFetch, mergeVariantTitles, planOriginLabel } from "../lib/plan-origin";
 import { planChainDeltas } from "../lib/plan-chain-delta";
-import { ROLE_LABELS, segmentRows, segmentSummary } from "../lib/plan-segments";
+import { captionNote, ROLE_LABELS, segmentRows, segmentSummary } from "../lib/plan-segments";
 import { isActivationKey, isRowMoveKey, nextRowIndex } from "../lib/plan-keyboard";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
@@ -1384,6 +1384,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                 <div className="text-[10px] font-medium">片段来源</div>
                 <div className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
                   {segmentSummary(segmentRows(plan)) ?? "这个计划还没有片段"}
+                  {captionNote(plan) ? (
+                    <span data-testid="plan-captions"> · {captionNote(plan)}</span>
+                  ) : null}
                 </div>
               </div>
               {(() => {

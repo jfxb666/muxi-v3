@@ -1553,6 +1553,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十轮：复用成功任务前先确认产物还在（`startDelivery` 返回 `reused`/`revived`，§25.120）——幂等从「不重建行」推进到「不做无用功」 |
 | 2026-12-05 | 第一百二十一轮：复用/重做讲给用户听（`src/renderer/src/lib/delivery-reuse-note.ts`，§25.121）——省下的渲染要说，重做的原因更要说 |
 | 2026-12-05 | 第一百二十二轮：交接说明（`src/renderer/src/lib/delivery-handoff.ts` + 面板按钮，§25.122）——终态按钮铺满时，缺的是导航 |
+| 2026-12-05 | 第一百二十三轮：CEP 带上字幕（`src/main/edit-plan/captions.ts` + from-variant + 面板，§25.123）——数据一直在库里，缺的是接进 CEP；模式只能是校对用 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3926,3 +3927,25 @@ WHERE j.id = ?
 4. **不新增操作**。这一节只解释，不代替「开始交付 / 重试 / 诊断包」——按钮已经在那儿，缺的是导航。
 
 **验收**：`tests/delivery-handoff.test.ts` 7 例（全成功、部分成功点名失败侧、全失败指向诊断包、失败项只列前三条、运行中不给结论、文本格式无表格、无内容返回空串）。全量 **193 文件 / 1341 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.123 让 CEP 带上字幕：从「没有字幕」到「有字幕但说清它不是烧录」（2026-12-05，第一百二十三轮）
+
+**此前的状态**：`from-variant` 把 `spec.captions` 恒写成 `{ mode: "none", source: "manual", segments: [] }`。而转写证据一直在库里（`evidence.kind = 'transcript'`，由 `ocr` 阶段的 Whisper 转写写入），`subtitles_absolute` 产物也在。**数据齐备，只是没人把它接进 CEP**——于是这个产品在「字幕」这件事上与随便剪个片子没有区别。
+
+**三段坐标变换**（`src/main/edit-plan/captions.ts`）：
+
+1. **裁剪**：转写行是**素材绝对时间**，先按片段的 `[srcInMs, srcOutMs)` 裁剪，跨界的行被截断而不是丢弃；
+2. **平移**：按片段顺序累加时长（`cursorMs`），把素材时间换成**时间线相对时间**；
+3. **过滤**：空白文案不产生字幕（空白字幕在播放器上是一个黑条），零长度区间丢弃。
+
+**模式只能是 `oversight_only`**。`jianying-adapter` 明确不写字幕轨（`buildCapcutTimelineSpec` 只产出视频轨），MP4 端口也只做拼接。若这里写 `burned_in`，就等于宣称画面里有字幕——**接口不诚实，等于撒谎**。所以 `from-variant` 在有字幕时写 `oversight_only` + `source: "ocr"`，界面上写「校对用，不烧录」。
+
+**有音轨但没转写**：不编假字幕，只加一条警告「素材有音轨但没有可用的转写片段：字幕先留空（可在工作流里先跑对白转写）」。空字幕 + 明确原因，比一屏空白更像产品。
+
+**越界字幕是映射错误，不是素材问题**。`captionsOutsideWindow` 只报事实；真正拦截在既有 L2 检查 `captions_bounds` 上——用例证明：把字幕写成 `0–999999ms` 的计划会被判 `rejected` 且该检查 `fail`。
+
+**界面**：`captionNote(plan)` 输出「N 条字幕（校对用，不烧录 · 来自对白转写）」，挂在片段来源卡片头部。字幕为 0 或形状不认识时返回 `null`，**不写「0 条字幕」**——那是噪音。
+
+**验收**：`tests/edit-plan-captions.test.ts` 10 例（平移、跨界裁剪、片段外丢弃、空白丢弃、缺证据、交错排序、概况、越界、重叠）+ `tests/edit-plan-from-variant.test.ts` +3 例（写入 `oversight_only`、无转写时告警、越界被 `captions_bounds` 拦成 rejected）+ `tests/plan-segments.test.ts` +3 例。全量 **194 文件 / 1357 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**已知边界（下一阶段）**：能带字幕，但还不能**烧录**字幕。要烧录需要：`mp4` 端口把 `captions.segments` 转成 SRT 并作为 `-vf subtitles=` 滤镜输入，剪映侧则要真正写一条字幕轨（当前适配器不支持）。两者都会改变「CEP → 产物」的字节级结果，应当单独一轮做，并同时补 A 类检查（字幕区域暗场/文字像素统计）。

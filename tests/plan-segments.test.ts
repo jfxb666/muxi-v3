@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EditPlanViewDto } from "../src/shared/schemas/delivery-ipc";
-import { assetLabelFromPath, segmentRows, segmentSummary } from "../src/renderer/src/lib/plan-segments";
+import { captionNote, assetLabelFromPath, segmentRows, segmentSummary } from "../src/renderer/src/lib/plan-segments";
 
 function plan(spec: Record<string, unknown>): EditPlanViewDto {
   return {
@@ -117,5 +117,30 @@ describe("segmentSummary", () => {
       unparsed: 2,
     });
     expect(summary).toBe("1 段 · 共 2.0 秒 · 1 处硬切 · 全部保留原声 · 2 段无法解析");
+  });
+});
+
+describe("captionNote：字幕要说是哪种", () => {
+  const withCaptions = (captions: unknown) =>
+    ({ spec: { sources: [], segments: [], captions } }) as unknown as Parameters<typeof captionNote>[0];
+
+  it("校对用字幕明确说「不烧录」，避免误以为成片里有字幕", () => {
+    const note = captionNote(
+      withCaptions({ mode: "oversight_only", source: "ocr", segments: [{ startMs: 0, endMs: 1, text: "a" }] }),
+    );
+    expect(note).toBe("1 条字幕（校对用，不烧录 · 来自对白转写）");
+  });
+
+  it("烧录字幕与手工来源分别说清", () => {
+    const note = captionNote(
+      withCaptions({ mode: "burned_in", source: "manual", segments: [{}, {}] }),
+    );
+    expect(note).toBe("2 条字幕（烧录进画面 · 手工填写）");
+  });
+
+  it("没有字幕、或 captions 形状不认识时返回 null（不写「0 条字幕」）", () => {
+    expect(captionNote(withCaptions({ mode: "none", source: "manual", segments: [] }))).toBeNull();
+    expect(captionNote(withCaptions(null))).toBeNull();
+    expect(captionNote(withCaptions("broken"))).toBeNull();
   });
 });

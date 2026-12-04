@@ -191,6 +191,7 @@ export type CepSource = z.infer<typeof cepSourceSchema>;
 export type CepSegment = z.infer<typeof cepSegmentSchema>;
 export type CepStyle = z.infer<typeof cepStyleSchema>;
 export type CepAudio = z.infer<typeof cepAudioSchema>;
+export type CepCaptionSegment = z.infer<typeof cepCaptionSegmentSchema>;
 export type CepCaptions = z.infer<typeof cepCaptionsSchema>;
 export type CepOverlay = z.infer<typeof overlaySchema>;
 export type CepDelivery = z.infer<typeof cepDeliverySchema>;

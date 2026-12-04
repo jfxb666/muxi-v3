@@ -1,6 +1,8 @@
 import path from "node:path";
 import { getDatabase } from "../database/connection";
 import { DeliveryError } from "./errors";
+import { captionsForPlan, type TranscriptLine } from "./captions";
+import { listEvidenceForAsset } from "../services/evidence-service";
 import type { CepSegment, CepSource, CepSpec } from "./schemas";
 
 /**
@@ -205,6 +207,19 @@ export function buildCepSpecFromVariant(variantId: string): CepFromVariantResult
     });
   });
 
+  // 字幕（§25.123）：转写证据是素材绝对时间，CEP 要时间线相对时间。
+  const transcriptsByAsset: Record<string, TranscriptLine[]> = {};
+  for (const assetId of new Set(segments.map((segment) => segment.assetId))) {
+    const rows = listEvidenceForAsset(assetId, "transcript");
+    if (rows.length === 0) continue;
+    transcriptsByAsset[assetId] = rows.map((row) => ({ startMs: row.start_ms, endMs: row.end_ms, text: row.text }));
+  }
+  const captions = captionsForPlan({ segments, transcriptsByAsset });
+  const audibleSegments = segments.filter((segment) => segment.audioMode === "source").length;
+  if (captions.length === 0 && audibleSegments > 0) {
+    warnings.push("素材有音轨但没有可用的转写片段：字幕先留空（可在工作流里先跑对白转写）");
+  }
+
   const first = [...sources.values()][0]!;
   const canvasWidth = evenDimension(Math.min(1080, first.width)) || 1080;
   const canvasHeight = evenDimension(Math.min(1920, first.height)) || 1920;
@@ -224,7 +239,7 @@ export function buildCepSpecFromVariant(variantId: string): CepFromVariantResult
       tracks: { main: 0, outro: 1, template: 2 },
     },
     audio: { mode: "source", sampleRate: 48000, channels: 2, gapToleranceMs: 0 },
-    captions: { mode: "none", source: "manual", segments: [] },
+    captions: { mode: captions.length > 0 ? "oversight_only" : "none", source: captions.length > 0 ? "ocr" : "manual", segments: captions },
     outro: null,
     template: null,
     delivery: {
