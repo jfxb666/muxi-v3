@@ -14,6 +14,7 @@ import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
+import { ROLE_LABELS, segmentRows, segmentSummary } from "../lib/plan-segments";
 import { isActivationKey, isRowMoveKey, nextRowIndex } from "../lib/plan-keyboard";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
@@ -1062,6 +1063,42 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               </div>
             )}
           </div>
+
+          {plan ? (
+            <div className="mb-2 rounded-md border px-2.5 py-2" style={{ borderColor: "var(--color-border)" }} data-testid="plan-provenance">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-medium">片段来源</div>
+                <div className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
+                  {segmentSummary(segmentRows(plan)) ?? "这个计划还没有片段"}
+                </div>
+              </div>
+              {(() => {
+                const table = segmentRows(plan);
+                if (table.rows.length === 0) return null;
+                return (
+                  <div className="mt-1.5 space-y-0.5">
+                    {table.rows.map((row) => (
+                      <div key={row.index} className="flex items-baseline gap-2 text-[9.5px]">
+                        <span className="font-mono w-4 text-right" style={{ color: "var(--color-text-dim)" }}>{row.index + 1}</span>
+                        <span className="w-10 shrink-0" style={{ color: "var(--color-text-dim)" }}>{ROLE_LABELS[row.role] ?? row.role}</span>
+                        <span className="truncate" title={row.missingSource ? "引用的素材不在 sources 里，可能是旧版计划或被删素材" : row.assetLabel}>
+                          {row.assetLabel}
+                          {row.missingSource ? "（来源未知）" : ""}
+                        </span>
+                        <span className="font-mono shrink-0" style={{ color: "var(--color-text-dim)" }}>
+                          {formatDuration(row.srcInMs)}–{formatDuration(row.srcOutMs)}
+                        </span>
+                        <span className="shrink-0" style={{ color: "var(--color-text-dim)" }}>
+                          {row.continuity === "continuous" ? "接上段" : "硬切"}
+                          {row.audioMode === "mute" ? " · 静音" : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : null}
 
           {plan ? (
             <EditPlanSegmentEditor

@@ -1521,6 +1521,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十一轮：按原因聚合失败（`src/renderer/src/lib/delivery-failure-breakdown.ts`，§25.91）——「12 个失败，其中 9 个是草稿库」可直接读出来并可点选 |
 | 2026-12-04 | 第九十二轮：整批派生 CEP（`createEditPlansFromBatch` + `muxi:editPlans:createFromBatch` + 面板「整批生成」，§25.92）——一条坏掉不拖累其余，已在计划的方案跳过而不是再堆一条空版本 |
 | 2026-12-04 | 第九十三轮：计划表直接说清「为什么不能交付」（`src/renderer/src/lib/plan-blockers.ts` + 表格行内提示，§25.93）——rejected 不再是只有两个字的状态 |
+| 2026-12-04 | 第九十四轮：片段来源只读表（`src/renderer/src/lib/plan-segments.ts` + 面板「片段来源」，§25.94）——成片第几段用了哪条素材的哪一段，不用再回方案页对照 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3316,3 +3317,18 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 3. `superseded` 不提示：历史版本的「为什么失败」不影响今天该做什么。
 
 **证据**：`tests/plan-blockers.test.ts` 7 例（只挑 fail、无检查项、单项与多项措辞、四个状态是否需要提示）。全量 **165 文件 / 1132 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.06s）。
+
+### 25.94 片段来源表：交付成功后要能核对「这一段是哪条素材」（2026-12-04，第九十四轮）
+
+**问题**：交付成功后卡片说 succeeded，用户想核对的是「成片第 2 段到底用了哪条素材的哪一段」。这个信息在 `plan.spec.segments`（`assetId`/`srcInMs`/`srcOutMs`/`continuity`/`audioMode`）与 `plan.spec.sources`（`assetId` → `relPath`）里齐备，界面却没有任何入口——只能回方案页用肉眼对照。
+
+**做法**：`segmentRows(plan)` 把 spec 解析成行（序号、角色、素材文件名、源区间、连续性、是否静音），`segmentSummary(table)` 给一句话概况；面板在选中计划后、片段编辑器上方渲染只读表。
+
+**四个刻意的取舍**：
+
+1. **不信任 spec 形状**。DTO 里 `spec` 是 `Record<string, unknown>`，可能来自旧 schema 或手工写入。解析失败的行计入 `unparsed` 并在概况里说「N 段无法解析」——静默丢行会让人以为计划只有两段。
+2. **引用不到的素材仍然出行**，标「（来源未知）」并用 id 前 12 位加省略号兜底。删掉这一行等于隐藏「这条计划引用了已不存在的素材」这个事实。
+3. **缺省字段给保守值**（`body` / `hard_cut` / `source`）：宁可显示成「硬切 + 原声」，也不显示成空白让人以为数据坏了。
+4. **概况为空时返回 `null` 而不是「0 段」**，界面上写「这个计划还没有片段」——`0 段` 读起来像解析失败。
+
+**证据**：`tests/plan-segments.test.ts` 9 例（排序与文件名翻译、缺来源标记、非法区间计数、缺省值、spec 非对象不抛错、两种概况措辞）。全量首跑有 2 个 workflow 用例并行超时（`自动调度执行` 8441ms、`workflow stage invalidation` 5998ms），`--no-file-parallelism` 复跑分别 16/16 与 26/26 全 PASS——仍是既有的负载抖动，不是本轮改动。渲染层其余用例 **165 文件全过**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.03s）。
