@@ -1561,6 +1561,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十八轮：重做按钮按状态+版本分派（`recreateAvailability`，§25.128）——失败件跑旧版本时，重试它没有意义 |
 | 2026-12-05 | 第一百二十九轮：版本格带上当前版本交付数（`planDeliveryHistory.currentVersion` + `plan-version-view.ts`，§25.129）——交付过 ≠ 当前内容被验过 |
 | 2026-12-05 | 第一百三十轮：按钮叫对名字与提示条（`deliverButtonLabel` / `currentVersionNotice`，§25.130）——交付过 ≠ 这一版交付过 |
+| 2026-12-05 | 第一百三十一轮：筛选条加「未验当前版」（`needsCurrentVersionDelivery` / `plan-filter.ts` 的 `factsOf`，§25.131）——版本维度不是状态维度 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4118,3 +4119,23 @@ WHERE j.id = ?
 **验收**：`tests/plan-version-view.test.ts` 由 5 例增到 10 例（按钮三态 + 提醒两态）。全量 **201 文件 / 1409 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **一处实现细节**：提示条写成 IIFE 而不是三元表达式，是因为它需要「取 count → 判断 → 可能不渲染」三步；写成 `{note && <div>…</div>}` 需要在 JSX 外先算 `note`，而入口行是内联 JSX 区域。IIFE 让「取数、判断、渲染」在同一个作用域里，读起来更短。
+
+### 25.131 「未验当前版」是版本维度，不是状态维度（2026-12-05，第一百三十一轮）
+
+**问题**：上一轮把「交付过但都不是当前版本」做成了按钮文案和一句提示，但那仍然要求用户**先逐条选中**才能看到。20 个变体里，他真正要找的是「哪几条需要重新交付」，而现在的筛选条只有状态维度（可交付/待处理/已锁定/已被取代），筛不出来。
+
+**做法**：筛选条新增第六个口径「未验当前版」，判据 `needsCurrentVersionDelivery(facts)`：
+
+| 交付事实 | 是否待办 | 为什么 |
+| --- | --- | --- |
+| 没有记录（`total = 0`） | 否 | 从没交付过是冷启动，不是欠账——把它列进待办会让新项目一开始就是红的 |
+| 交付过，`currentVersion > 0` | 否 | 现在这份内容验过了 |
+| 交付过，`currentVersion = 0` | **是** | 交付记录全部属于旧内容 |
+
+**为什么必须带交付事实**：状态与版本是两回事。一条计划可以 `validated`、能交付、预检全绿，但当前内容一次都没产出过成片。只靠 `status` 永远筛不出它，所以 `matchesPlanFilter` 多收一个可选的 `facts`。
+
+**不给事实时宁可空，不可错**：`filterPlans(plans, "unverified")` 不带 `factsOf` 时返回空数组，而不是「全部」。筛选的意义是缩小集合，猜错方向会让用户以为「没有要重做的」——问题被藏起来比被误报更难发现。
+
+**验收**：新建 `tests/plan-filter.test.ts` 7 例（三种 `needsCurrentVersionDelivery` 情形、筛选结果、无事实返回空、计数互不干扰、筛选条文案）。全量 **202 文件 / 1416 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**一处接口代价**：`matchesPlanFilter` / `filterPlans` / `planFilterCounts` 都多了一个可选参数 `factsOf`。可选而不是必填，是因为既有调用点（如渲染测试、其他口径的用例）不该被迫构造交付事实；但这也意味着**忘记传**时 `unverified` 静默为空——所以面板两处调用点（`visiblePlans`、`filterCounts`）都显式传 `deliveryFactsOf`，并由新用例守住「不给事实返回空」这一契约。

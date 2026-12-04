@@ -783,7 +783,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
   const anyActive = jobs.some((job) => ACTIVE.has(job.status));
   // 先筛后排：排序不改变筛选结果，只改读的顺序。
-  const visiblePlans = sortPlans(filterPlans(plans, planFilter), deliveryCounts, planSort);
+  const deliveryFactsOf = (plan: { id: string }) => deliveryCounts.get(plan.id);
+  const visiblePlans = sortPlans(filterPlans(plans, planFilter, deliveryFactsOf), deliveryCounts, planSort);
   // 只在**当前页**内算差异：跨页比较需要把整条链取回来，那是「对比上一版」按钮的活。
   const chainDeltas = planChainDeltas(visiblePlans);
 
@@ -808,7 +809,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       cancelled = true;
     };
   }, [plans]);
-  const filterCounts = planFilterCounts(plans);
+  const filterCounts = planFilterCounts(plans, deliveryFactsOf);
   const selectedPlans = plans.filter((plan) => selectedPlanIds.includes(plan.id));
   const impact = selectionImpact(selectedPlans, deliveryCounts);
   // 交付是串行的，磁盘是唯一会互相挤压的资源：把「一起点」的真实代价先算出来（§25.114）。
