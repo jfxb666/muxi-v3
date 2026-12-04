@@ -1465,6 +1465,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四十三轮：版本差异从一句摘要变成逐段可读（`src/renderer/src/lib/plan-diff-view.ts` + 面板，§25.42）——未知字段原样透出，一致/仅样式变化都说清 |
 | 2026-12-04 | 第四十四轮：版本链上任意两版对比（`src/renderer/src/lib/plan-chain-compare.ts` + 面板基线选择器，§25.43）——默认上一版，方向与不可比原因都写清 |
 | 2026-12-04 | 第四十五轮：预检快照的时效与覆盖面（`delivery-preflight.ts` 带 targets/specSha256 + 闸门核对 + 面板时效文案，§25.44）——旧快照放行等于没预检 |
+| 2026-12-04 | 第四十六轮：startDelivery 的组合不变量测试（`tests/delivery-invariants.test.ts`，固定种子 60 组，§25.45）——把「参数搭配」当风险面来测，而不是只测单条路径 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2224,3 +2225,26 @@ PASS | 聚合 | overall=succeeded
 **界面的时效提示（只提示、不阻止）**：`preflightAgeLabel` 常显「结论来自 3 分钟前」，`preflightStaleNote` 在超过 `PREFLIGHT_STALE_MINUTES = 10` 分钟时给一句「磁盘、草稿库与 CLI 都可能已变，建议重跑预检再开始」。**不自动清空快照**：用户去接了杯水回来，不该发现按钮又变成不可点；内容层的真实过期由主进程闸门拦，时间层面的陈旧只提醒。
 
 **验收**：`tests/delivery-preflight-gate.test.ts` 增至 8 例（指纹不一致拒绝且不建任务、目标未覆盖拒绝并点名、匹配时正常创建）；`tests/preflight-view.test.ts` 增至 16 例（分钟数、「刚才」、9/10 分钟边界、不可解析时间戳不给假结论、时钟倒流不出现负数、阈值可覆盖）。全量 **133 文件 / 888 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.45 参数组合的不变量测试（2026-12-04，第四十六轮）
+
+**为什么不再加界面**：上一轮那个漏洞（只查过 MP4 的快照放行剪映）单看每一条路径的代码都读不出问题，它只在两条路径的**参数搭配**里成立。这类风险靠继续写单路径用例抓不到，只能换测法。
+
+**做法**：`tests/delivery-invariants.test.ts` 用固定种子的线性同余生成 60 组组合——计划状态（validated / locked / draft / rejected）× 目标集（仅 MP4 / 仅剪映 / 两者）× 预检快照（无 / 匹配 / 带 warn / 带 fail / 指纹过期 / 目标未覆盖）× 是否确认提醒，每一组都对下列不变量做断言：
+
+| 不变量 | 断言 |
+| --- | --- |
+| 失败必须是已定义的业务错误 | 抛出的都是 `DeliveryError`，且 `code ∈ DELIVERY_ERROR_CODES` |
+| 行状态合法 | 只出现 `queued/running/verifying/succeeded/failed/cancelled` |
+| 尝试次数不越界 | `attempt <= max_attempts` |
+| 子行与目标不串 | mp4 行没有 `draft_export_id`，剪映行没有 `render_job_id` |
+| 成功时行数与目标一致 | 每个请求目标恰好一行，无计划外目标，`delivery_key` 互不相同 |
+| 拒绝时不落半成品 | 抛错后该计划下 **0 行** |
+| 聚合与行状态一致 | 无行 → `not_started`；有行 → 不能是 `not_started` |
+| 拒绝来自真实守卫 | 组合里必须出现 `invalid_state` 与至少一个 `preflight_*`，防止退化成统一兜底码 |
+
+外加一条确定性用例：同一计划同一目标连调两次 `startDelivery`，行 id 集合与行数都不变（幂等）。
+
+**本次没有抓到新 bug**——这一点也要如实写：它是回归网，不是战绩。上一轮的漏洞已由 `delivery-preflight-gate.test.ts` 的定向用例锁住，本轮的价值在于把「未来某个新参数组合」也纳入同一张网。
+
+**验收**：全量 **134 文件 / 890 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。种子固定，失败可复现，不会成为偶发红灯。
