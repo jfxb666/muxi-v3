@@ -1461,6 +1461,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十九轮：计划表筛选与键盘导航（`src/renderer/src/lib/plan-filter.ts`、`plan-keyboard.ts` + 面板，§25.38）——按「能不能对它做事」分组，行可聚焦、方向键移动 |
 | 2026-12-04 | 第四十轮：失败项可展开并复制成纯文本报告（`src/renderer/src/lib/delivery-report.ts` + 面板 JobCard，§25.39）——证据从 checks[].evidence 摊平，复制失败有兜底 |
 | 2026-12-04 | 第四十一轮：错误码对应可执行的排查清单（`src/renderer/src/lib/delivery-troubleshooting.ts` + 面板，§25.40）——26 个码全覆盖，写不出动作的兜底话被测试禁止 |
+| 2026-12-04 | 第四十二轮：预检问题默认展开、通过项可收起（`src/renderer/src/lib/preflight-view.ts` + 面板，§25.41）——问题永远在屏幕上，`ready` 不在界面重算 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2141,3 +2142,23 @@ PASS | 聚合 | overall=succeeded
 **本轮测试逼出的一处真实不一致**：`capcut_lint_failed` 在 `RETRYABLE_CODES` 里（可重试），但它的清单只说「看 lint 输出 → 若合法则属映射缺陷」，从头到尾没提可以重试。已补成三步：看 lint → 修完后重试（可重试、次数累计）→ 合法却仍失败才是映射缺陷。**同一件事的两个说法不一致，就是产品在骗人。**
 
 **验收**：`tests/delivery-troubleshooting.test.ts` 8 例（覆盖率、数量一致、未知码 null、非占位句、禁用兜底短语、可重试码含「重试」、草稿库那条同时说清移走加密工程与 5.9 模板、预检两条指向预检与确认）。全量 **130 文件 / 847 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.41 预检结果：问题永远展开，通过项默认收起（2026-12-04，第四十二轮）
+
+**问题**：预检跑完有 4–6 条结论，面板原来把它们全部平铺。通过项和失败项一样重，真正要读的两条（草稿库被拒、磁盘只够 1.2 倍）被四行「通过」压住。反过来若全收进折叠，失败就被藏起来了。
+
+**规则**（`preflight-view.ts`，全部为纯函数）：
+
+| 函数 | 作用 | 关键取舍 |
+| --- | --- | --- |
+| `preflightCounts` | `{pass,warn,fail,total}` | 三类之和恒等于 `total`，不出现「6 项里 7 个结论」 |
+| `preflightVerdict(checks, ready)` | 一句结论 | **不在界面重算 `ready`**：`ready` 由服务层判定，界面若自己算会和服务层各说一套 |
+| `preflightProblems` | 折叠时只留 `warn`/`fail` | 通过项是噪音；问题项永不折叠 |
+| `preflightExpandLabel` | 展开按钮文案；`pass===0` 返回 `null` | 没有通过项时不需要展开，问题已全在屏幕上 |
+| `preflightBlocksStart` | 只有 `fail` 挡住开始 | `warn` 交给用户确认，不代替他决定 |
+
+**结论文案的四档**（空集 / 有失败 / 无失败但 `ready=false` / 有提醒 / 全通过）：空集明说「预检没有返回任何检查项」，不冒充「全部通过」——零检查不是通过，是没证据。
+
+**展开态的生命周期**：重新选计划或重跑预检时 `showAllChecks` 复位为 `false`，避免上一份结果的展开态带到下一份。
+
+**验收**：`tests/preflight-view.test.ts` 11 例（四档结论、空集、计数一致、折叠只留问题、全通过时列表为空、无通过项不给按钮、按钮文案与展开态、only-fail 挡开始、三种状态中文标签）。全量 **131 文件 / 858 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

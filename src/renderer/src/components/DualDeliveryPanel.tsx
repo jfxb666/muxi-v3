@@ -8,6 +8,7 @@ import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
+import { PREFLIGHT_STATUS_LABEL, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightVerdict, type PreflightStatus } from "../lib/preflight-view";
 import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
@@ -490,9 +491,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     setDiff(null);
   }, [selectedPlanId]);
   const [preflight, setPreflight] = useState<PreflightResultDto | null>(null);
+  const [showAllChecks, setShowAllChecks] = useState(false);
   useEffect(() => {
     // 计划换了，上一次的预检结论就不再成立。
     setPreflight(null);
+    setShowAllChecks(false);
   }, [selectedPlanId]);
   const [chain, setChain] = useState<PlanChainEntryDto[]>([]);
   useEffect(() => {
@@ -654,17 +657,59 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       )}
 
       {preflight && (
-        <div className="px-3 pt-2 space-y-0.5">
-          {preflight.checks.map((check) => (
-            <div key={check.id} className="flex items-start gap-1.5 text-[10px] leading-snug">
-              <span
-                className="mt-[2px] inline-block w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ background: check.status === "pass" ? "var(--color-mint)" : check.status === "warn" ? "var(--color-warning)" : "var(--color-danger)" }}
-              />
-              <span style={{ color: "var(--color-text-dim)" }}>{check.label}</span>
-              <span style={{ color: check.status === "fail" ? "var(--color-danger)" : "var(--color-text)" }}>{check.message}</span>
-            </div>
-          ))}
+        <div className="px-3 pt-2" data-testid="preflight-panel">
+          {(() => {
+            const counts = preflightCounts(preflight.checks);
+            const problems = preflightProblems(preflight.checks);
+            const shown = showAllChecks ? preflight.checks : problems;
+            const expandLabel = preflightExpandLabel(counts, showAllChecks);
+            return (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px]" style={{ color: preflightBlocksStart(counts) ? "var(--color-danger)" : "var(--color-text)" }}>
+                    {preflightVerdict(preflight.checks, preflight.ready)}
+                  </span>
+                  {expandLabel && (
+                    <button
+                      className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
+                      aria-expanded={showAllChecks}
+                      onClick={() => setShowAllChecks((value) => !value)}
+                    >
+                      {expandLabel}
+                    </button>
+                  )}
+                </div>
+                {shown.length > 0 && (
+                  <div className="mt-1 space-y-0.5">
+                    {shown.map((check) => {
+                      const status = check.status as PreflightStatus;
+                      return (
+                        <div key={check.id} className="flex items-start gap-1.5 text-[10px] leading-snug">
+                          <span
+                            className="mt-[2px] inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{
+                              background: status === "pass" ? "var(--color-mint)" : status === "warn" ? "var(--color-warning)" : "var(--color-danger)",
+                            }}
+                          />
+                          <span className="shrink-0" style={{ color: "var(--color-text-dim)" }}>
+                            {check.label}
+                          </span>
+                          <span style={{ color: status === "fail" ? "var(--color-danger)" : "var(--color-text)" }}>
+                            {check.message}
+                          </span>
+                          {status !== "pass" && (
+                            <span className="ml-auto shrink-0 text-[8.5px]" style={{ color: status === "fail" ? "var(--color-danger)" : "var(--color-warning)" }}>
+                              {PREFLIGHT_STATUS_LABEL[status]}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
