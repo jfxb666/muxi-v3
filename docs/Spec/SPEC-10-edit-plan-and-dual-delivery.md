@@ -1525,6 +1525,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十五轮：段级微调 ±0.5s 与「拆接」提示（`src/renderer/src/lib/plan-segment-nudge.ts` + 编辑器行内按钮，§25.95）——不用再人肉算毫秒出点 |
 | 2026-12-04 | 第九十六轮：批次窗口出现在改之前（`src/renderer/src/lib/plan-window.ts` + 编辑器时长条，§25.96）——不再「保存成功但交付按钮不亮」 |
 | 2026-12-04 | 第九十七轮：段改动本地暂存，基线变了就丢弃（`src/renderer/src/lib/segment-draft-store.ts` + 编辑器静默暂存，§25.97）——切走再切回不会白改一遍 |
+| 2026-12-04 | 第九十八轮：计划行显示批次名与方案标题（`src/renderer/src/lib/plan-origin.ts` + 面板逐批次补标题，§25.98）——选对计划从猜变成读 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3384,3 +3385,15 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 4. **没有 localStorage 就整体降级**（隐私模式/测试环境），编辑本身照常可用——暂存是便利，不是前提。
 
 **证据**：`tests/segment-draft-store.test.ts` 9 例（同版本恢复、无暂存、版本变化丢弃并删键、坏 JSON、五类结构不合法、空清单不写键、多计划互不覆盖、清除只影响该计划、四种说明文案）。全量 **169 文件 / 1169 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.12s）。
+
+### 25.98 计划行要说清「这是哪条方案」（2026-12-04，第九十八轮）
+
+**问题**：计划行只显示 `plan_…` 前 8 位和 `v2`。想改某一段，先得知道这一行对应哪条方案，而答案是猜的——`planId` 是随机 base32，`planVersion` 是**项目级**计数（不按方案归零），两个都不能用来认人。
+
+**做法**：`planOriginLabel({batchId, variantId, batchName, variantTitle})` 拼出「都市逆袭 · 开场打脸」；缺一个就写另一个，只有批次时写「都市逆袭 · 未关联方案」，两个都没有时区分「方案标题未加载」（还在拉）与「不是从方案派生的计划」（本来就没有）——四句话对应四种真实状态，不留空白。
+
+**IPC 成本上的取舍**：标题来自 `batches.variants({batchId})`，只按批次拉。`batchIdsToFetch(plans, loaded, limit=3)` 只返回**本页出现且未加载过**的批次，最多 3 个——既不会每次渲染都重拉，也不会给 20 行各拉一次。拉失败时**不标记为已加载**（下次渲染重试），界面退化成「方案标题未加载」。
+
+**一个必须守住的细节**：`mergeVariantTitles` 不允许空标题覆盖已知标题。方案标题可以被用户清空，若用空串覆盖，标题会在一瞬间消失，看起来像数据丢了。
+
+**证据**：`tests/plan-origin.test.ts` 10 例（四种状态措辞、空白标题按缺失处理、批次去重与上限、空标题不覆盖）。全量 **170 文件 / 1179 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.11s）。

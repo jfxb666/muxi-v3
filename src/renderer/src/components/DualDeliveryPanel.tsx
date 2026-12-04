@@ -14,6 +14,7 @@ import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
+import { batchIdsToFetch, mergeVariantTitles, planOriginLabel } from "../lib/plan-origin";
 import { ROLE_LABELS, segmentRows, segmentSummary } from "../lib/plan-segments";
 import { isActivationKey, isRowMoveKey, nextRowIndex } from "../lib/plan-keyboard";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
@@ -79,6 +80,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [plans, setPlans] = useState<EditPlanRow[]>([]);
   const [planFilter, setPlanFilter] = useState<PlanFilterId>("all");
   const [planTotal, setPlanTotal] = useState(0);
+  const [variantTitles, setVariantTitles] = useState<Record<string, string>>({});
+  const loadedBatchIds = useRef(new Set<string>());
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [aggregate, setAggregate] = useState<AggregateRow | null>(null);
   // 这条方案的历史统计：次数、成败、成功率。重试决策的依据，此前只能靠数队列。
@@ -652,6 +655,28 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
   const anyActive = jobs.some((job) => ACTIVE.has(job.status));
   const visiblePlans = filterPlans(plans, planFilter);
+
+  // 逐个批次补方案标题：只在「本页出现新批次」时各拉一次，不做每行一次 IPC。
+  useEffect(() => {
+    const ids = batchIdsToFetch(plans, loadedBatchIds.current);
+    if (ids.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const batchId of ids) {
+        const result = (await window.muxi.batches.variants({ batchId })) as IpcResult<
+          Array<{ id: string; title: string | null }>
+        >;
+        if (cancelled) return;
+        // 失败不标记为已加载：下次渲染会重试，但界面已退化为「方案标题未加载」。
+        if (!result.ok) continue;
+        loadedBatchIds.current.add(batchId);
+        setVariantTitles((current) => mergeVariantTitles(current, result.data));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [plans]);
   const filterCounts = planFilterCounts(plans);
   const hiddenNotice = hiddenSelectionNotice(selectedPlanId, visiblePlans, planFilter);
   // 三步引导：只指「下一步」，全部走通后自己消失（常驻引导会变成噪音）。
@@ -1024,7 +1049,17 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                       }}
                       style={{ cursor: "pointer", background: active ? "var(--color-surface-2, rgba(255,255,255,0.04))" : undefined }}
                     >
-                      <td className="font-mono text-[9.5px]" title={row.id}>{row.id.slice(5, 13)}…</td>
+                      <td title={row.id}>
+                        <div className="font-mono text-[9.5px]">{row.id.slice(5, 13)}…</div>
+                        <div className="max-w-[200px] truncate text-[9px]" style={{ color: "var(--color-text-dim)" }}>
+                          {planOriginLabel({
+                            batchId: row.batchId,
+                            variantId: row.variantId,
+                            batchName: batches.find((item) => item.id === row.batchId)?.name ?? null,
+                            variantTitle: row.variantId ? variantTitles[row.variantId] ?? null : null,
+                          }).line}
+                        </div>
+                      </td>
                       <td>v{row.planVersion}</td>
                       <td>
                         <Chip tone={meta.tone}>{meta.label}</Chip>
