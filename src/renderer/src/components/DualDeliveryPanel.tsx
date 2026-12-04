@@ -15,7 +15,14 @@ import { reuseNote } from "../lib/delivery-reuse-note";
 import { buildHandoffText } from "../lib/delivery-handoff";
 import { burnChoiceHint, readBurnChoice, saveBurnChoice, type BurnChoice } from "../lib/caption-burn-choice";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
-import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
+import {
+  PLAN_FILTERS,
+  filterPlans,
+  hiddenSelectionNotice,
+  needsCurrentVersionDelivery,
+  planFilterCounts,
+  type PlanFilterId,
+} from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
 import { budgetLine, diskFreeFromPreflight, estimateBudget, formatDiskBytes } from "../lib/delivery-budget";
 import { lastReclaimLine, reclaimPrompt, reclaimSummary } from "../lib/reclaim-confirm";
@@ -435,6 +442,37 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     }
   }
 
+  async function startStaleVersionBatch() {
+    if (staleVersionPlans.length === 0) return;
+    setBusy("start-many");
+    setError(null);
+    setNotice(null);
+    try {
+      const expected: Record<string, string> = {};
+      for (const plan of staleVersionPlans) expected[plan.id] = plan.specSha256;
+      const result = (await window.muxi.delivery.startMany({
+        editPlanIds: staleVersionPlans.map((plan) => plan.id),
+        expectedSpecSha256: expected,
+      })) as IpcResult<{ started: Array<{ editPlanId: string }>; failed: Array<{ code: string; message: string }> }>;
+      if (!result.ok) {
+        setError(result.message || "批量交付失败");
+        return;
+      }
+      const data = result.data;
+      // 局部成功是常态：说清「起来几条、没起来几条」，不假装全成也不整批失败。
+      setNotice(
+        data.failed.length === 0
+          ? `已为 ${data.started.length} 条计划排队交付`
+          : `${data.started.length} 条已排队，${data.failed.length} 条没起来：${data.failed[0]!.message}`,
+      );
+      await loadOverview(selectedPlanId ?? "");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function startDeliveryFlow(mode: "ensure" | "recreate", acknowledge = false) {
     const planId = selectedPlanId;
     if (!planId) return;
@@ -815,6 +853,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 交付是串行的，磁盘是唯一会互相挤压的资源：把「一起点」的真实代价先算出来（§25.114）。
   const budget = estimateBudget(selectedPlans, { freeBytes: diskFreeFromPreflight(preflight) });
   const budgetText = budgetLine(budget);
+  const staleVersionPlans = plans.filter((plan) => needsCurrentVersionDelivery(deliveryCounts.get(plan.id)));
+  const staleBudgetText = budgetLine(estimateBudget(staleVersionPlans));
   const prompt = reclaimPrompt(reclaim, reclaimArmed);
   const lastReclaim = lastReclaimLine(reclaimHistory, Date.now());
   const impactText = impactLine(impact);
@@ -1185,6 +1225,18 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                 </button>
               );
             })}
+            {planFilter === "unverified" && staleVersionPlans.length > 0 && (
+              <button
+                className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+                data-testid="deliver-stale-versions"
+                disabled={busy !== ""}
+                title={`逐条核对每条计划的版本指纹；代价：${staleBudgetText}`}
+                onClick={() => void startStaleVersionBatch()}
+              >
+                {busy === "start-many" ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
+                交付这 {staleVersionPlans.length} 条当前版本
+              </button>
+            )}
             {hiddenNotice && (
               <span className="ml-1 text-[9px]" style={{ color: "var(--color-amber)" }}>
                 {hiddenNotice}

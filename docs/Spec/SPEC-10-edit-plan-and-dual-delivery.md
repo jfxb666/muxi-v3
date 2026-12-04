@@ -1107,6 +1107,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:supersede` | `{ editPlanId, spec, createdBy }` | `EditPlanView`（新行） | 事务内插新行 + 旧行置 `superseded` |
 | `muxi:delivery:preflight` | `{ editPlanId, targets? }` | `PreflightResult` | 计划状态 / 素材 / 输出目录 / 磁盘 / 草稿库 / CLI（§25.16 / §25.23） |
 | `muxi:delivery:start` | `{ editPlanId, targets?, mode?, acknowledgeWarnings? }` | `{ plan, jobs, reused, revived }` | 幂等入口；产物还在就复用（`reused`），产物丢了才重做（`revived`）；快照过期 → `preflight_stale`（§25.51 / §25.120） |
+| `muxi:delivery:startMany` | `{ editPlanIds, expectedSpecSha256?, targets?, mode?, acknowledgeWarnings? }` | `{ started, failed }` | 逐条启动、局部成功；版本指纹由每条计划自己核对，对不上报 `preflight_stale`（§25.132） |
 | `muxi:delivery:get` | `{ jobId }` | `DeliveryJobView` |  |
 | `muxi:delivery:list` | `{ projectId, editPlanId?, statuses?, targets?, limit? }` | `DeliveryJobView[]` | 过滤在 SQL 里做（§25.47） |
 | `muxi:delivery:aggregate` | `{ editPlanId }` | `{ aggregate, mp4, jianying }` | 派生值，不落库 |
@@ -1562,6 +1563,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十九轮：版本格带上当前版本交付数（`planDeliveryHistory.currentVersion` + `plan-version-view.ts`，§25.129）——交付过 ≠ 当前内容被验过 |
 | 2026-12-05 | 第一百三十轮：按钮叫对名字与提示条（`deliverButtonLabel` / `currentVersionNotice`，§25.130）——交付过 ≠ 这一版交付过 |
 | 2026-12-05 | 第一百三十一轮：筛选条加「未验当前版」（`needsCurrentVersionDelivery` / `plan-filter.ts` 的 `factsOf`，§25.131）——版本维度不是状态维度 |
+| 2026-12-05 | 第一百三十二轮：批量交付（`startDeliveries` / `muxi:delivery:startMany`，§25.132）——局部成功，逐条核对版本指纹 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4139,3 +4141,28 @@ WHERE j.id = ?
 **验收**：新建 `tests/plan-filter.test.ts` 7 例（三种 `needsCurrentVersionDelivery` 情形、筛选结果、无事实返回空、计数互不干扰、筛选条文案）。全量 **202 文件 / 1416 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **一处接口代价**：`matchesPlanFilter` / `filterPlans` / `planFilterCounts` 都多了一个可选参数 `factsOf`。可选而不是必填，是因为既有调用点（如渲染测试、其他口径的用例）不该被迫构造交付事实；但这也意味着**忘记传**时 `unverified` 静默为空——所以面板两处调用点（`visiblePlans`、`filterCounts`）都显式传 `deliveryFactsOf`，并由新用例守住「不给事实返回空」这一契约。
+
+### 25.132 批量交付：局部成功，逐条核对「你看到的是哪一版」（2026-12-05，第一百三十二轮）
+
+**问题**：上一轮加了「未验当前版」筛选，能找出「哪几条需要重新交付」，但用户仍要逐条点。20 个变体就是 20 次点击 + 20 次等待。批量入口是必须的。
+
+**但批量会带来两个真问题**，不能只是把循环搬到服务层：
+
+1. **整体回滚 vs 局部成功**：19 条能起、1 条被拒时，如果整批回滚，用户刚排好的 19 条排队状态全没了。→ 逐条 `startDelivery`，各自 try/catch，`{ started, failed }` 分开返回。
+2. **指纹核对失效**：单条交付里，预检快照的 `specSha256` 必须等于计划指纹（防止「预检完又改了内容还继续交付」）。批量场景下一个环境级预检不可能同时等于多条计划的指纹——照搬就会**全部** `preflight_stale`。
+
+**解法**：把「你看到的是哪一版」这件事从预检快照里剥出来，交给每条计划自己做。请求带 `expectedSpecSha256: Record<planId, sha>`（前端展示那一行时看到的指纹），服务端逐条比对，对不上的那条不启动并报 `preflight_stale`；预检快照只保留它本来擅长的部分（目标覆盖 / 未通过 / 需确认），`specSha256` 在传给单条 `startDelivery` 时**显式置空**。
+
+这个改动没有削弱保护，反而更准：原来只有「最近一次预检对应的那一版」被保护，现在**每一条**都被保护。
+
+**幂等与去重**：`editPlanIds` 先去重（同一交付键重复创建会撞唯一约束）；`startDelivery` 自身的幂等（§25.51）仍然生效——已有任务行就不再新建。
+
+**空选择直接报错**（`invalid_input`），而不是返回 `{started: [], failed: []}`：静默成功会让「批量按钮没反应」变成最难查的那类 bug。
+
+**验收**：`tests/delivery-start-many.test.ts` 6 例——两条都起、一条被拒不影响其他、指纹不符那条不启动且不建行、指纹相符照常启动、重复 id 只起一条、空选择报错。全量 **203 文件 / 1422 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**过程中的两个失误**（都是守卫抓的）：
+- 测试里把计划对象当 id 传进 `editPlanIds`（`[good, bad]` 而非 `[good, bad.id]`）——TS 没报，因为数组元素类型宽；是断言把它顶出来的。
+- 改 preload 时用「签名行替换」把 `start` 方法整个换成了 `startMany`，导致 `muxi:delivery:start` 没有暴露者。`tests/ipc-contract-consistency.test.ts` 的「主进程注册的 channel 都在 preload 里暴露」立刻变红——**这正是三处一致性守卫存在的理由**。
+
+**IPC 面**：`muxi:delivery:startMany`（契约 channel 28 → 29，加宿主扩展共 30）。同步改了 `DELIVERY_CHANNEL_LOCK_KEYS`、`_ipcInputLocks`、`DeliveryStartManyInput`、`DeliveryStartManyResultDto`、preload、`global.d.ts` 与本表。

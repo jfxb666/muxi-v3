@@ -430,6 +430,71 @@ function assertPreflightGate(
     throw new DeliveryError("preflight_needs_ack", "预检有 " + warnings.length + " 项提醒，需要确认后继续", { checks: warnings });
   }
 }
+/**
+ * 一次启动多条计划的交付（§25.132）。
+ *
+ * 逐条走 `startDelivery`，**不做整体事务**：19 条能起、1 条被拒时保留 19 条的
+ * 排队状态，把被拒的原因单独返回。批量操作里最容易犯的错就是「一条坏拖累全部」，
+ * 而用户真正需要知道的是「哪几条没起来、为什么」。
+ *
+ * 每条计划带一个 `expectedSpecSha256`：这是前端展示该行时看到的版本指纹。
+ * 它替代了单条交付里「预检快照 sha 必须等于计划 sha」的检查——批量场景下一个环境级
+ * 预检不可能同时等于多条计划的指纹，但「我看到的是哪一版」这件事仍然必须对得上。
+ */
+export interface StartDeliveriesInput {
+  editPlanIds: string[];
+  expectedSpecSha256?: Record<string, string | undefined>;
+  targets?: DeliveryTarget[];
+  mode?: DeliveryMode;
+  preflight?: Parameters<typeof startDelivery>[0]["preflight"];
+  acknowledgeWarnings?: boolean;
+  now?: string;
+}
+
+export interface StartDeliveriesResult {
+  started: Array<{ editPlanId: string; jobIds: string[] }>;
+  failed: Array<{ editPlanId: string; code: string; message: string }>;
+}
+
+export function startDeliveries(input: StartDeliveriesInput): StartDeliveriesResult {
+  const ids = Array.from(new Set(input.editPlanIds ?? []));
+  if (ids.length === 0) {
+    throw new DeliveryError("invalid_input", "没有选中任何计划");
+  }
+  const started: StartDeliveriesResult["started"] = [];
+  const failed: StartDeliveriesResult["failed"] = [];
+  for (const editPlanId of ids) {
+    try {
+      const expected = input.expectedSpecSha256?.[editPlanId];
+      if (expected) {
+        const plan = getEditPlan(editPlanId);
+        if (plan.specSha256 !== expected) {
+          throw new DeliveryError("preflight_stale", "这条计划在你看到之后变过版本，请刷新后再交付", {
+            editPlanId,
+            expected,
+            currentSha: plan.specSha256,
+          });
+        }
+      }
+      // 环境级预检只用于「目标覆盖 / 未通过 / 需确认」，指纹核对改由每条计划自己做。
+      const preflight = input.preflight ? { ...input.preflight, specSha256: undefined } : undefined;
+      const result = startDelivery({
+        editPlanId,
+        targets: input.targets,
+        mode: input.mode,
+        preflight,
+        acknowledgeWarnings: input.acknowledgeWarnings,
+        now: input.now,
+      });
+      started.push({ editPlanId, jobIds: result.jobs.map((job) => job.id) });
+    } catch (err) {
+      const error = toDeliveryError(err);
+      failed.push({ editPlanId, code: error.code, message: error.message });
+    }
+  }
+  return { started, failed };
+}
+
 export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
   const plan = getEditPlan(input.editPlanId);
   if (plan.status !== "validated" && plan.status !== "locked") {

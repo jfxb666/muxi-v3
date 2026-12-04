@@ -105,6 +105,25 @@ export interface EditPlanViewDto {
   isHead: boolean;
 }
 
+/**
+ * 批量交付（§25.132）：一次起多条计划。
+ *
+ * `expectedSpecSha256` 是前端展示每一行时看到的版本指纹；服务端逐条核对，
+ * 对不上的那条不启动并报 `preflight_stale`，其余照常。
+ */
+export interface DeliveryStartManyInput {
+  editPlanIds: string[];
+  expectedSpecSha256?: Record<string, string>;
+  targets?: DeliveryTargetDto[];
+  mode?: DeliveryModeDto;
+  acknowledgeWarnings?: boolean;
+}
+
+export interface DeliveryStartManyResultDto {
+  started: Array<{ editPlanId: string; jobIds: string[] }>;
+  failed: Array<{ editPlanId: string; code: string; message: string }>;
+}
+
 export interface DeliveryJobViewDto {
   id: string;
   projectId: string;

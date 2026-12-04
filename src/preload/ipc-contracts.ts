@@ -95,6 +95,15 @@ export interface DeliveryStartInput {
   acknowledgeWarnings?: boolean;
 }
 
+/** 批量交付（§25.132）：一次起多条计划，逐条核对版本指纹。 */
+export interface DeliveryStartManyInput {
+  editPlanIds: string[];
+  expectedSpecSha256?: Record<string, string>;
+  targets?: DeliveryTargetInput[];
+  mode?: "ensure" | "recreate";
+  acknowledgeWarnings?: boolean;
+}
+
 export interface DeliveryGetInput {
   jobId: string;
 }

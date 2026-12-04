@@ -3,7 +3,7 @@ import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryBaselineInput, DeliveryHealthInput, DeliveryOverviewInput, DeliveryStatsInput,
   DeliveryReclaimHistoryInput, DeliveryReclaimInput, DeliveryReclaimablesInput, DeliveryDiskUsageInput, DeliveryPlanHistoryInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
-  DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
+  DeliveryRetryInput, DeliveryStartInput, DeliveryStartManyInput, EditPlanCreateInput, EditPlanDiffInput,
   EditPlanFromBatchInput, EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
   EditPlanReviseInput, EditPlanSupersedeInput,
 } from "./ipc-contracts";
@@ -307,6 +307,8 @@ const api = {
       invokeDelivery("muxi:delivery:preflight", input),
     start: (input: DeliveryStartInput) =>
       invokeDelivery("muxi:delivery:start", input),
+    startMany: (input: DeliveryStartManyInput) =>
+      invokeDelivery("muxi:delivery:startMany", input),
     get: (input: DeliveryGetInput) => invokeDelivery("muxi:delivery:get", input),
     list: (input: DeliveryListInput) =>
       invokeDelivery("muxi:delivery:list", input),

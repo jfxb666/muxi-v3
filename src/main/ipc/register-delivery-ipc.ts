@@ -29,7 +29,7 @@ import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
-  DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
+  DeliveryRetryInput, DeliveryStartInput, DeliveryStartManyInput, EditPlanCreateInput, EditPlanDiffInput,
   EditPlanFromBatchInput, EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
   EditPlanReviseInput, EditPlanSupersedeInput,
 } from "../../preload/ipc-contracts";
@@ -43,6 +43,7 @@ import {
   listDeliveryJobs,
   retryDelivery,
   retryFailedDeliveries,
+  startDeliveries,
   startDelivery,
 } from "../services/delivery-service";
 import { createDefaultDeliveryPorts } from "../services/delivery-ports";
@@ -202,6 +203,14 @@ const deliveryStartSchema = z.object({
   targets: z.array(z.enum(["mp4", "jianying"])).max(2).optional(),
   mode: z.enum(["ensure", "recreate"]).optional(),
   /** 用户看过预检提醒后仍要开始（SPEC-10 §25.17）。 */
+  acknowledgeWarnings: z.boolean().optional(),
+});
+
+const deliveryStartManySchema = z.object({
+  editPlanIds: z.array(editPlanId).min(1).max(50),
+  expectedSpecSha256: z.record(z.string(), z.string().min(8).max(128)).optional(),
+  targets: z.array(z.enum(["mp4", "jianying"])).min(1).max(2).optional(),
+  mode: z.enum(["ensure", "recreate"]).optional(),
   acknowledgeWarnings: z.boolean().optional(),
 });
 
@@ -383,6 +392,26 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
       // 记住这次结论，供 health 显示「上次检查于…」：用户点过一次预检，就不该再点第二次才看到环境状态。
       rememberProjectPreflight(getEditPlan(input.editPlanId).projectId, result);
       return ok(result);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  handle("muxi:delivery:startMany", async (_event, raw: unknown) => {
+    try {
+      const input = parseInput(deliveryStartManySchema, raw);
+      // 预检只算一次：环境级结论对所有条都成立；版本指纹由每条计划自己核对。
+      const snapshot = await preflightDelivery({ editPlanId: input.editPlanIds[0], targets: input.targets });
+      return ok(
+        startDeliveries({
+          editPlanIds: input.editPlanIds,
+          expectedSpecSha256: input.expectedSpecSha256,
+          targets: input.targets,
+          mode: input.mode,
+          preflight: snapshot,
+          acknowledgeWarnings: input.acknowledgeWarnings,
+        })
+      );
     } catch (err) {
       return fail(err);
     }
@@ -644,6 +673,7 @@ const _ipcInputLocks: {
   supersede: LockInput<EditPlanSupersedeInput, SchemaInputOf<typeof supersedeSchema>>;
   preflight: LockInput<DeliveryPreflightInput, SchemaInputOf<typeof preflightSchema>>;
   start: LockInput<DeliveryStartInput, SchemaInputOf<typeof deliveryStartSchema>>;
+  startMany: LockInput<DeliveryStartManyInput, SchemaInputOf<typeof deliveryStartManySchema>>;
   get: LockInput<DeliveryGetInput, SchemaInputOf<typeof jobIdSchema>>;
   listJobs: LockInput<DeliveryListInput, SchemaInputOf<typeof deliveryListSchema>>;
   aggregate: LockInput<DeliveryAggregateInput, SchemaInputOf<typeof editPlanIdSchema>>;
@@ -676,6 +706,7 @@ const _ipcInputLocks: {
   supersede: true,
   preflight: true,
   start: true,
+  startMany: true,
   get: true,
   listJobs: true,
   aggregate: true,
@@ -729,6 +760,7 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:diagnose": "diagnose",
   "muxi:delivery:exportDiagnostics": "exportDiagnostics",
   "muxi:delivery:audit": "audit",
+  "muxi:delivery:startMany": "startMany",
   "muxi:delivery:baseline": "baseline",
   "muxi:delivery:stats": "stats",
   "muxi:delivery:health": "health",
