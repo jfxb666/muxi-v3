@@ -1500,6 +1500,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十四轮：§15.1 入参表改由 schema 生成并被 `tests/spec-ipc-fields.test.ts` 钉住（§25.73）——删掉「读作」补丁，纠正 17→21 |
 | 2026-12-04 | 第七十五轮：预检边界值表驱动（`delivery-preflight.ts` 注入 `freeBytes`、`tests/delivery-preflight-boundaries.test.ts`，§25.74）——2 倍/1 倍/差 1 字节/读不到五档 |
 | 2026-12-04 | 第七十六轮：时间函数边界表驱动（`tests/delivery-time-boundaries.test.ts`，§25.75）——ETA 5% 与 100% 两个闸口、时钟回拨归零、9 vs 10 分钟阈值 |
+| 2026-12-04 | 第七十七轮：进度只增不减（`recordProgress`、`tests/delivery-progress-monotonic.test.ts`，§25.76）——按段渲染的 percent 回退会让 ETA 从 3 分钟跳到 18 分钟 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2919,3 +2920,31 @@ const forbidden: JobFieldPatch = {
 **一条既有行为被记进用例而不是改掉**：`preflightAgeMinutes` 用 `Math.round`，所以 30 秒显示「1 分钟前」。这在面板上意味着「刚跑完」也可能读作 1 分钟，但它与 `preflightAgeLabel` 的「<1 分钟」分支共同构成一个可接受的口径；改 `Math.floor` 会让「跑了 59 秒」显示为 0 分钟，反而更不像真。记下来，是为了下次有人觉得奇怪时不用重新推一遍。
 
 **验收**：全量 **150 文件 / 1013 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.76 进度只增不减：ETA 跳变比数字难看更糟（2026-12-04，第七十七轮）
+
+上一轮留下的那个接缝，查实了。
+
+**问题**：端口按段渲染，`ffmpegRenderSegments` 的回调会把 `percent` 从 66% 报回 33%（第 3 段开始时又从头算）。原来 `onProgress` 原样写进 `delivery_events`，而 `readProgress` 取最近一条——于是：
+
+- 进度条**往回走**；
+- `estimateRemainingMs` 用 33% 重算，把「还剩 3 分钟」变成「还剩 18 分钟」。
+
+用户看到的是「进度条后退 + 剩余时间暴涨」，只能判定它坏了。
+
+**做法**：`recordProgress(row, progress, now)` 在写事件前读最近一条进度，把回退的 `percent` 夹到已记录的最大值；不带 `percent` 的回调**沿用上次的值**而不是清空（清空会让 ETA 消失，比跳变好一点，但仍然是无故丢失信息）；`NaN` 与负数按「没有新进度」处理。
+
+**为什么不改端口去保证单调**：端口是投影层，它如实转述 ffmpeg 的回调是它的职责；单调性是**存储语义**，属于服务层。在端口里夹会导致同一份端口被别处复用时各写各的规则。
+
+**用例（4 例，全部实测）**：
+
+| 场景 | 断言 |
+| --- | --- |
+| `[0, 33, 66, 33, 66, 90]` | 落库为 `[0, 33, 66, 66, 66, 90]`，且整体单调不减 |
+| `[10, 50, 20]` | `readProgress` 读到 50 |
+| `[{40}, {stage:"qa"}]` | 第二条 `{stage:"qa", percent:40}`，阶段推进但进度不丢 |
+| `[30, NaN, -5]` | 落库 `[30, 30, 30]` |
+
+**测试里的一个必要动作**：`executeDeliveryJob` 只接受 `running`（正常由 driver 的 claim 完成），用例必须先把行置为 running，否则报 `invalid_state`。这本身也是一条好约束——执行器不接受「排队中」的任务。
+
+**验收**：全量 **151 文件 / 1017 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

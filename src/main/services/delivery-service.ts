@@ -148,6 +148,29 @@ function toView(row: DeliveryJobRow): DeliveryJobView {
   };
 }
 
+/**
+ * 写进度：percent 只增不减。
+ *
+ * ffmpeg 按段渲染，段与段之间的回调会把 percent 从高往低报一次（第 2 段开始时又回到 33%）。
+ * 原样记下来的后果不是「数字难看」，而是 ETA 会把「还剩 3 分钟」突然改成「还剩 18 分钟」——
+ * 进度条往前走、剩余时间往后跳，用户只能认为它坏了。回退值一律夹到已记录的最大值。
+ */
+function recordProgress(
+  row: DeliveryJobRow,
+  progress: { stage: string; percent?: number },
+  now: string,
+): void {
+  const previous = readProgress(row.id);
+  const incoming = typeof progress.percent === "number" && Number.isFinite(progress.percent) ? progress.percent : null;
+  const percent =
+    incoming === null
+      ? (previous?.percent ?? null)
+      : previous?.percent != null && incoming < previous.percent
+        ? previous.percent
+        : incoming;
+  recordEvent(row, "progress", { stage: progress.stage, percent }, now);
+}
+
 /** 进度只留最近一条事件：任务表不新增列，也不需要 migration。 */
 function readProgress(jobId: string): DeliveryJobView["progress"] {
   const row = getDatabase()
@@ -565,7 +588,7 @@ export async function executeDeliveryJob(input: ExecuteDeliveryInput): Promise<D
       getDatabase()
         .prepare("UPDATE delivery_jobs SET heartbeat_at = ?, updated_at = ? WHERE id = ? AND status = 'running'")
         .run(now(), now(), job.id);
-      recordEvent(row, "progress", { ...progress }, now());
+      recordProgress(row, progress, now());
     },
   };
 
