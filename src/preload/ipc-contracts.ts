@@ -143,6 +143,10 @@ export interface DeliveryHealthInput {
 }
 
 /** 每条件计划的交付足迹；不传 editPlanIds 就取整个项目。 */
+export interface DeliveryReclaimablesInput {
+  projectId: string;
+}
+
 export interface DeliveryDiskUsageInput {
   projectId: string;
 }

@@ -217,6 +217,23 @@ export interface DiskUsageReportDto {
   at: string;
 }
 
+/** 可清理清单（SPEC-10 §25.116）：只报无引用项，不实现删除。 */
+export interface ReclaimItemDto {
+  kind: "draft" | "render";
+  path: string;
+  bytes: number;
+  reason: string;
+}
+
+export interface ReclaimReportDto {
+  projectId: string;
+  items: ReclaimItemDto[];
+  totalBytes: number;
+  referenced: number;
+  warnings: string[];
+  at: string;
+}
+
 export interface PreflightCheckDto {
   id: string;
   label: string;

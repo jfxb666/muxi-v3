@@ -1117,6 +1117,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
 | `muxi:delivery:stats` | `{ projectId, editPlanId?, target?, sinceDays? }` | `{ total, byStatus, decided, successRate, medianPortMs, windowDays, window }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率；给了 `sinceDays` 才返回窗口内的同口径数字（§25.86 / §25.109） |
 | `muxi:delivery:overview` | `{ projectId, editPlanId?, queueLimit? }` | `{ aggregate, stats, health, queue, at }` | 面板轮询的一次性快照：同一屏的数字来自同一时刻（§25.107） |
+| `muxi:delivery:reclaimables` | `{ projectId }` | `ReclaimReportDto` | 无引用项清单：只报不删，删除留给下一步（§25.116） |
 | `muxi:delivery:diskUsage` | `{ projectId }` | `DiskUsageReportDto` | 成品/草稿/数据库三处占用：只扫不删、有界扫描（§25.115） |
 | `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
@@ -1543,6 +1544,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十三轮：跨计划选择集与影响预检（`src/renderer/src/lib/plan-selection.ts` + 计划表复选框，§25.113）——批量之前先说清每条会怎样 |
 | 2026-12-05 | 第一百一十四轮：并发预算（`src/renderer/src/lib/delivery-budget.ts` + 选择集汇总条，§25.114）——交付是串行的，磁盘是唯一会互相挤压的资源 |
 | 2026-12-05 | 第一百一十五轮：磁盘占用（`src/main/services/delivery-disk-usage.ts` + `muxi:delivery:diskUsage`，§25.115）——「越跑越满」第一次有数字 |
+| 2026-12-05 | 第一百一十六轮：可清理清单（`src/main/services/delivery-reclaim.ts` + `muxi:delivery:reclaimables`，§25.116）——只报无引用项，删除留给下一步 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3762,3 +3764,28 @@ WHERE j.id = ?
 **接口**：`muxi:delivery:diskUsage`（`{projectId}`），channel 面 26 → **27**；`DiskUsageReportDto`、`DeliveryDiskUsageInput`、preload、`global.d.ts`、锁表、§15.1 生成表五处同步。
 
 **验收**：`tests/delivery-disk-usage.test.ts` 5 例（成品/MUXI 草稿分别统计且忽略其它草稿、缺目录记 0 并告警、项目不存在报 `project_missing`、符号链接不跟随、条目超上限报下限值）。全量 **186 文件 / 1288 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.116 可清理清单：先把「无引用」证明出来（2026-12-05，第一百一十六轮）
+
+**问题**：§25.115 量出了占用，但没有回收动作。清理是这个产品里最危险的操作——删错草稿不可逆——而「哪些能删」只有数据库知道。所以本轮**只产出清单，不实现删除**。
+
+**判据只有一条**：磁盘上的路径没有任何数据库行指向它。
+
+| 对象 | 引用来源 | 说明 |
+| --- | --- | --- |
+| 草稿目录 | `draft_exports.draft_path` | 且必须是我们自己的 `MUXI-` 前缀 |
+| 成片文件 | `render_jobs.output_path` | 只扫 `<root>/renders/delivery` |
+
+输出 `ReclaimReport{items[], totalBytes, referenced, warnings, at}`，`items` 按字节降序；`referenced` 记录「有引用因此没进清单」的项数——**清扫的可信度靠这个数字**：如果它恒为 0，要么没有产物，要么判据失效。
+
+**五条判断**：
+
+1. **只报不删**。删除动作必须配二次确认、默认不勾选、且要能回滚（草稿无法回滚，所以更要慢）。
+2. **时间不是引用**。「旧了就能删」是最常见也最贵的错误假设；本轮不按 mtime 判。
+3. **不跟进 workflow 关联**。`.muxi-workflow.json` 里的 `workflowRunId` 可能正在跑；只要数据库有行指向，就不算无引用。
+4. **不把用户自己的工程当候选**。非 `MUXI-` 前缀一律不看，哪怕它确实没有数据库行——那不是我们建的。
+5. **读不到目录要告警，不要沉默**。扫不到草稿库时给 `warnings`，因为「没有可清理项」和「没扫到」是两件事。
+
+**接口与界面**：`muxi:delivery:reclaimables`（`{projectId}`），channel 面 27 → **28**；面板占用行旁显示 `可清理 N 项 · 1.2 GB`（`data-testid="reclaim-candidates"`，`title` 逐项列路径与原因），amber 提醒而非 danger——它只是提议，不是故障。
+
+**验收**：`tests/delivery-reclaim.test.ts` 6 例（草稿有无引用、成片有无引用、按字节降序、忽略用户自己的工程、目录读不到给告警、项目不存在报 `project_missing`）。全量 **187 文件 / 1294 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

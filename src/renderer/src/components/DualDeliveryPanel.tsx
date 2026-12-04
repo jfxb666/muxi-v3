@@ -62,6 +62,7 @@ import type {
   PlanChainEntryDto,
   PreflightResultDto,
   DiskUsageReportDto,
+  ReclaimReportDto,
   EnvironmentHealthDto,
   DeliveryAuditDto,
   DeliveryOverviewDto,
@@ -603,12 +604,18 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [preflight, setPreflight] = useState<PreflightResultDto | null>(null);
   // 磁盘占用：只扫不删，有界扫描；按需刷新，不跟着 3 秒轮询跑（§25.115）。
   const [usage, setUsage] = useState<DiskUsageReportDto | null>(null);
+  // 可清理清单只报「无引用」项；删除按钮刻意还没有（§25.116）。
+  const [reclaim, setReclaim] = useState<ReclaimReportDto | null>(null);
   const [health, setHealth] = useState<EnvironmentHealthDto | null>(null);
   const loadUsage = useCallback(async () => {
     if (!projectId) return;
-    const result = (await window.muxi.delivery.diskUsage({ projectId })) as IpcResult<DiskUsageReportDto>;
-    // 静默失败：占用是辅助信息，读不到不该把面板顶成错误态。
-    if (result.ok) setUsage(result.data);
+    const [usageResult, reclaimResult] = await Promise.all([
+      window.muxi.delivery.diskUsage({ projectId }) as Promise<IpcResult<DiskUsageReportDto>>,
+      window.muxi.delivery.reclaimables({ projectId }) as Promise<IpcResult<ReclaimReportDto>>,
+    ]);
+    // 静默失败：占用与可清理项都是辅助信息，读不到不该把面板顶成错误态。
+    if (usageResult.ok) setUsage(usageResult.data);
+    if (reclaimResult.ok) setReclaim(reclaimResult.data);
   }, [projectId]);
 
   const loadHealth = useCallback(async () => {
@@ -1096,6 +1103,15 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               <button className="mui-btn !px-1.5 !py-0 !text-[9px]" title="重新扫描成品与 MUXI 草稿目录" onClick={() => void loadUsage()}>
                 刷新
               </button>
+              {reclaim && reclaim.items.length > 0 && (
+                <span
+                  data-testid="reclaim-candidates"
+                  title={reclaim.items.map((item) => `${item.path}（${item.reason}）`).join("\n")}
+                  style={{ color: "var(--color-amber)" }}
+                >
+                  {`可清理 ${reclaim.items.length} 项 · ${formatDiskBytes(reclaim.totalBytes)}`}
+                </span>
+              )}
               {usage && usage.warnings.length > 0 && (
                 <span title={usage.warnings.join("；")} style={{ color: "var(--color-amber)" }}>
                   ⚠

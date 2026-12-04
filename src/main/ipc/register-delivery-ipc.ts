@@ -24,6 +24,7 @@ import { deliveryStats, planDeliveryHistory } from "../services/delivery-stats";
 import { deliveryOverview } from "../services/delivery-overview";
 import { healthFor, rememberProjectPreflight } from "../services/delivery-health";
 import { measureDiskUsage } from "../services/delivery-disk-usage";
+import { findReclaimable } from "../services/delivery-reclaim";
 import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
@@ -109,6 +110,8 @@ const statsSchema = z.object({
 });
 type StatsInput = z.infer<typeof statsSchema>;
 const diskUsageSchema = z.object({ projectId: uuid });
+const reclaimablesSchema = z.object({ projectId: uuid });
+type ReclaimablesInput = z.infer<typeof reclaimablesSchema>;
 type DiskUsageInput = z.infer<typeof diskUsageSchema>;
 
 const planHistorySchema = z.object({
@@ -467,6 +470,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
+  handle("muxi:delivery:reclaimables", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(reclaimablesSchema, raw);
+      return ok(findReclaimable({ projectId: input.projectId }));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:diskUsage", (_event, raw: unknown) => {
     try {
       const input = parseInput(diskUsageSchema, raw);
@@ -613,6 +625,7 @@ const _ipcInputLocks: {
   stats: LockInput<StatsInput, SchemaInputOf<typeof statsSchema>>;
   health: LockInput<HealthInput, SchemaInputOf<typeof healthSchema>>;
   overview: LockInput<OverviewInput, SchemaInputOf<typeof overviewSchema>>;
+  reclaimables: LockInput<ReclaimablesInput, SchemaInputOf<typeof reclaimablesSchema>>;
   diskUsage: LockInput<DiskUsageInput, SchemaInputOf<typeof diskUsageSchema>>;
   planHistory: LockInput<PlanHistoryInput, SchemaInputOf<typeof planHistorySchema>>;
 } = {
@@ -642,6 +655,7 @@ const _ipcInputLocks: {
   stats: true,
   health: true,
   overview: true,
+  reclaimables: true,
   diskUsage: true,
   planHistory: true,
 };
@@ -683,6 +697,7 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:stats": "stats",
   "muxi:delivery:health": "health",
   "muxi:delivery:overview": "overview",
+  "muxi:delivery:reclaimables": "reclaimables",
   "muxi:delivery:diskUsage": "diskUsage",
   "muxi:delivery:planHistory": "planHistory",
   "muxi:delivery:executeNext": null,
