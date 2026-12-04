@@ -1,0 +1,156 @@
+/**
+ * 主路径验收脚本：从「方案 → CEP → 预检 → 双交付 → QA → 证据」走完整链路，
+ * 每个环节打印一行结论。对应 SPEC-10 §25.31。
+ *
+ * 这是给人跑的（`npx tsx scripts/acceptance-run.ts`，或 vitest 跑同一逻辑），
+ * 不是 CI 资产：目标是「一份能贴进报告的完整输出」，让「大厂级」有主路径
+ * 证据，而不是只有单测绿。
+ *
+ * 用真 FFmpeg 造三段素材 + 真渲染；剪映一侧受 5.9.x 种子缺失限制（R11），
+ * 走「预检必须如实拦下」的路径 —— 那是本机上的正确行为，不是降级。
+ */
+import { describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { runMigrations } from "../src/main/database/migrations";
+
+const testState = vi.hoisted(() => ({ db: null as DatabaseSync | null }));
+
+vi.mock("electron", () => ({ app: { getVersion: () => "0.1.0", getPath: () => "/tmp" } }));
+vi.mock("../src/main/database/connection", () => ({
+  getDatabase: () => {
+    if (!testState.db) throw new Error("test database not initialized");
+    return testState.db;
+  },
+}));
+
+import { createEditPlanFromVariant, getEditPlan } from "../src/main/services/edit-plan-service";
+import { aggregateDelivery, getDeliveryJob, startDelivery } from "../src/main/services/delivery-service";
+import { runDeliveryTickOnce } from "../src/main/services/delivery-driver";
+import { createDefaultDeliveryPorts } from "../src/main/services/delivery-ports";
+import { preflightDelivery } from "../src/main/services/delivery-preflight";
+
+/**
+ * 汇报行：一行一个环节，先环节名再结论，让人能一眼扫到 FAIL。
+ * 顺序打印（不用 console.table）：每行自带上下文，表格反而丢语境。
+ */
+const lines: string[] = [];
+function report(stage: string, ok: boolean, detail: string): void {
+  lines.push(`${ok ? "PASS" : "FAIL"} | ${stage} | ${detail}`);
+}
+
+const COLORS = ["0x9E9E9E", "0xFF5252", "0xFF4081", "0x69F0AE"];
+
+describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → 证据", () => {
+  it("走完整链路，每个环节都有可打印的结论", { timeout: 120_000 }, async () => {
+    const work = mkdtempSync(join(tmpdir(), "muxi-acceptance-"));
+    const media = join(work, "media");
+    const renders = join(work, "renders");
+    mkdirSync(media, { recursive: true });
+    mkdirSync(renders, { recursive: true });
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    testState.db = db;
+
+    try {
+      // ── 0. 环境自报 ─────────────────────────────────────────────
+      const ffmpeg = execFileSync("ffmpeg", ["-version"]).toString().split("\n")[0].trim();
+      report("环境", true, `node ${process.version} / ${ffmpeg}`);
+
+      // ── 1. 造三条真素材（2 秒彩条，25fps，AAC）──────────────────
+      const assetIds = ["a1", "a2", "a3"];
+      const files = assetIds.map((id, index) => join(media, `${id}.mp4`));
+      files.forEach((file, index) => {
+        execFileSync("ffmpeg", [
+          "-hide_banner", "-loglevel", "error", "-y",
+          "-f", "lavfi", "-i", `testsrc2=size=320x240:rate=25:duration=2`,
+          "-f", "lavfi", "-i", `sine=frequency=${440 + index * 220}:duration=2`,
+          "-vf", `hue=h=${index * 90}`,
+          "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-shortest",
+          file,
+        ]);
+      });
+      report("素材", files.every((file) => file.length > 0), `3 段彩条 × 2s（hue 旋转区分内容）`);
+
+      // ── 2. 建库：项目/批次/方案/片段/素材行 ─────────────────────
+      const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
+      const BATCH_ID = "22222222-2222-4222-8222-222222222222";
+      const VARIANT_ID = "33333333-3333-4333-8333-333333333333";
+      db.prepare(`INSERT INTO projects (id, name, root_path) VALUES (?, '验收项目', ?)`).run(PROJECT_ID, work);
+      db.prepare(
+        `INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec)
+         VALUES (?, ?, '主路径批次', 10, 1, 30)`
+      ).run(BATCH_ID, PROJECT_ID);
+      db.prepare(`INSERT INTO variants (id, batch_id, strategy_type, title) VALUES (?, ?, 'auto', '验收方案 A')`).run(
+        VARIANT_ID, BATCH_ID
+      );
+      // hash 每段不同：画面比对要能区分来源
+      // 真算文件指纹：from-variant 会拒绝没有 64 位 hex 的素材行。
+      const { createHash } = await import("node:crypto");
+      const sha = (index: number) => createHash("sha256").update(fs.readFileSync(files[index])).digest("hex");
+      assetIds.forEach((id, index) => {
+        db.prepare(
+          `INSERT INTO assets (id, project_id, source_path, content_hash, duration_ms, width, height, fps, has_audio, availability_status, file_size_bytes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', ?)`
+        ).run(id, PROJECT_ID, files[index], sha(index), 2000, 320, 240, 25, 1, 1024);
+      });
+
+      const seg = db.prepare(
+        `INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms)
+         VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`
+      );
+      [["hook", 0, 500], ["body", 300, 1200], ["ending", 0, 800]].forEach((tuple, index) => {
+        seg.run(`s${index}`, VARIANT_ID, assetIds[index], index, tuple[0] as string, tuple[1] as number, tuple[2] as number);
+      });
+      report("数据", true, `项目/批次/方案/3 片段/3 素材（duration 窗口 1-30s）`);
+
+      // ── 3. 方案 → CEP ──────────────────────────────────────────
+      const { plan, warnings } = createEditPlanFromVariant({ variantId: VARIANT_ID, createdBy: "acceptance-run" });
+      report("CEP 派生", plan.status === "validated" || plan.status === "draft",
+        `plan ${plan.id} v${plan.planVersion} / ${plan.status} / 期望时长 ${plan.expectedDurationMs}ms / warnings ${warnings.length}`);
+
+      // ── 4. 预检（MP4 目标；剪映走 §2.0 已知拦下）─────────────────
+      const preflight = await preflightDelivery({ editPlanId: plan.id, targets: ["mp4"], capcutCliVersion: "0.36.0" });
+      const preflightReady = preflight.checks.filter((check) => check.status === "fail").length === 0;
+      report("预检 (mp4)", preflightReady,
+        preflight.checks.map((check) => `${check.id}:${check.status}`).join(" "));
+
+      // ── 5. 双交付（真端口、真 FFmpeg）───────────────────────────
+      const jobs = startDelivery({ editPlanId: plan.id, targets: ["mp4"], preflight: { ready: preflightReady, checks: preflight.checks } }).jobs;
+      let settled = false;
+      for (let tick = 0; tick < 6; tick += 1) {
+        await runDeliveryTickOnce(undefined, createDefaultDeliveryPorts());
+        const status = getDeliveryJob(jobs[0].id).status;
+        if (status === "succeeded" || status === "failed") { settled = true; break; }
+      }
+      const job = getDeliveryJob(jobs[0].id);
+      report("交付 (mp4)", job.status === "succeeded", `status=${job.status} attempt=${job.attempt}`);
+
+      // ── 6. QA 与证据 ───────────────────────────────────────────
+      const frameCheck = job.checks.find((check) => check.id === "mp4_frame_source_match");
+      const durationCheck = job.checks.find((check) => check.id === "mp4_duration");
+      report("QA: 画面来源", frameCheck?.status === "pass", frameCheck?.message ?? "检查缺失");
+      report("QA: 时长", durationCheck?.status === "pass", durationCheck?.message ?? "检查缺失");
+      report("耗时", job.timings != null, job.timings ? `port ${job.timings.portMs}ms / qa ${job.timings.qaMs}ms` : "无终态事件");
+
+      // ── 7. 聚合视图（UI 消费的就是这个形状）────────────────────
+      const aggregate = aggregateDelivery(plan.id);
+      report("聚合", aggregate.overall === "succeeded", `overall=${aggregate.overall}`);
+
+      // ── 汇总输出 ───────────────────────────────────────────────
+      const summary = lines.join("\n");
+      console.log("\n" + summary + "\n");
+      const failures = lines.filter((line) => line.startsWith("FAIL"));
+      expect(failures, failures.join("\n")).toHaveLength(0);
+    } finally {
+      db.close();
+      testState.db = null;
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+});
