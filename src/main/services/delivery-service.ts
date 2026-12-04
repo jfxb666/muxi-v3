@@ -992,9 +992,12 @@ function settle(
     recordEvent(row, "verifying", undefined, now);
     beforeSettle();
 
-    const allChecks = appendParityChecks(row, plan, checks, facts);
+    // 「这次好了」需要留痕：从第几次、什么错误恢复过来的（§25.141）。
+    const recovery = recoveryOf(row);
+    const factsWithRecovery = recovery ? { ...facts, recoveredFrom: recovery } : facts;
+    const allChecks = appendParityChecks(row, plan, checks, factsWithRecovery);
     const overall = overallCheckStatus(allChecks);
-    const payload = JSON.stringify({ checks: allChecks, facts });
+    const payload = JSON.stringify({ checks: allChecks, facts: factsWithRecovery });
     if (overall === "fail") {
       getDatabase()
         .prepare(
@@ -1024,6 +1027,31 @@ function settle(
     }
     return toView(getRow(row.id)!);
   });
+}
+
+/**
+ * 本次成功之前，同一份内容（`delivery_key`）失败过几次、最后一次为什么失败。
+ *
+ * 只在**确实重试过**时返回：第一次就成功没有「从什么恢复」可言，写一条 `attempt: 0` 的
+ * 假记录会让「恢复过」这个事实贬值。
+ */
+function recoveryOf(row: DeliveryJobRow): { attempt: number; errorCode: string | null; at: string | null } | null {
+  if (row.attempt <= 1) return null;
+  // 事实源是事件而不是任务行：重试复用同一行（attempt 自增），行上只剩最后一次结果。
+  const events = getDatabase()
+    .prepare(
+      `SELECT payload_json, created_at FROM delivery_events
+        WHERE delivery_job_id = ? AND kind = 'failed'
+        ORDER BY rowid DESC LIMIT 10`
+    )
+    .all(row.id) as unknown as Array<{ payload_json: string | null; created_at: string }>;
+  for (const event of events) {
+    const payload = parseJson<{ code?: string; attempt?: number }>(event.payload_json, {});
+    if (!payload.code || payload.code === "attempts_exhausted") continue;
+    const attempt = typeof payload.attempt === "number" && payload.attempt > 0 ? payload.attempt : row.attempt - 1;
+    return { attempt, errorCode: payload.code, at: event.created_at };
+  }
+  return null;
 }
 
 /**
@@ -1077,7 +1105,12 @@ function failJob(row: DeliveryJobRow, error: unknown, now: string): DeliveryJobV
     )
     .run(finalCode, normalized.message, now, now, row.id);
   // 失败事件带上 details（例如 ffmpeg_exit 的 segmentIndex），诊断包里才能指到具体段。
-  recordEvent(row, "failed", { code: finalCode, retryable, details: normalized.details ?? null }, now);
+  recordEvent(
+    row,
+    "failed",
+    { code: finalCode, retryable, attempt: row.attempt, details: normalized.details ?? null },
+    now
+  );
   if (!retryable && normalized.retryable) {
     recordEvent(row, "failed", { code: "attempts_exhausted" }, now);
   }

@@ -9,6 +9,7 @@ import { timingLine } from "../lib/delivery-timings";
 import type { TimingBaseline } from "../lib/delivery-timings";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { ACTIVE, JOB_STATUS, TARGET_LABEL } from "../lib/delivery-labels";
+import { recoveryNote } from "../lib/delivery-queue";
 import { provenanceLine, provenanceState, provenanceWarning, recreateAvailability } from "../lib/delivery-provenance";
 import { elapsedSince, estimateRemaining, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import type { DeliveryJobViewDto as DeliveryJobRow } from "../../../shared/schemas/delivery-ipc";
@@ -166,6 +167,11 @@ export function DeliveryJobCard({
                   <Chip tone={item.tone}>{item.label}</Chip>
                 </span>
               ))}
+            </div>
+          )}
+          {recoveryNote(job) && (
+            <div className="mt-1 text-[9px]" data-testid="job-recovery" style={{ color: "var(--color-text-dim)" }}>
+              {recoveryNote(job)}
             </div>
           )}
           {job.status === "failed" && (

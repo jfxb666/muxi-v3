@@ -1572,6 +1572,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十八轮：把本次失败和上次成功摆在一起（`delivery-comparison.ts`，§25.138）——同一内容成功过就查环境，内容改过就先看改动 |
 | 2026-12-05 | 第一百三十九轮：同一环境项反复失败时升级成一个动作（`delivery-env-escalation.ts` + `EnvEscalationStrip.tsx`，§25.139）——三次 disk_full 不是三个错误，是一句「腾多少」 |
 | 2026-12-05 | 第一百四十轮：环境项没解决时，重试按钮改成「先处理它」（`delivery-retry-gate.ts`，§25.140）——只拦确有失败卡在它上面的环境项 |
+| 2026-12-05 | 第一百四十一轮：成功时记下从第几次失败恢复（`facts.recoveredFrom` + `recoveryNote`，§25.141）——重试三次成功与一次成功不再长得一样 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4349,3 +4350,20 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-retry-gate.test.ts` 7 例（普通重试带条数、预检命中即拦并带 message、预检项与失败无关则放行、`stale` 不拦、无预检时用重复失败证据、次数用尽时不拦、空队列不产生说明）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **211 文件 / 1465 用例 PASS**；`npm run build` PASS。
+
+### 25.141 「这次好了」需要留痕（2026-12-05，第一百四十一轮）
+
+**问题**：一次成功和重试三次后成功，在库里、卡片上、诊断包里长得一模一样。等下次再坏，没人知道上次是哪个错误、失败几次后恢复的——而这恰恰是判断「这次该先查环境还是先查改动」的关键证据。
+
+**做法**：`settle()` 的成功分支写 `facts.recoveredFrom = { attempt, errorCode, at }`：
+
+- 事实源是 **`delivery_events`**，不是任务行。重试复用同一行（`attempt` 自增），行上只剩最后一次结果——第一版用 `WHERE delivery_key = ? AND id <> ?` 查「上一次失败」，永远查不到自己，测试立刻红了；
+- `failJob` 的 `failed` 事件补了 `attempt`，否则事件里只有错误码、没有「第几次」；
+- 跳过 `attempts_exhausted` 这种收尾事件，它不是一次真实失败；
+- `attempt <= 1` 直接返回 `null`：第一次就成功没有「从什么恢复」可言，写一条 `attempt: 0` 的假记录会让「恢复过」这个事实贬值。
+
+**界面**：`recoveryNote(job)` 在成功卡片上补一行「从第 1 次失败恢复（上次失败：ffmpeg_exit）」。失败中的任务不显示这句——还没恢复。旧事件没记原因时写「未记录」，不编错误码；事实字段坏掉时整句不出现，而不是显示半句话。
+
+**测试**：`tests/delivery-recovery.test.ts` 3 例（首次成功无记录、重试后成功带 `{attempt:1,errorCode:'ffmpeg_exit'}`、两次失败的最后一次不带记录）+ `tests/delivery-recovery-note.test.ts` 5 例（文案、首次成功、失败中、未记录、字段坏掉）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **213 文件 / 1473 用例 PASS**；`npm run build` PASS。

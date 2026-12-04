@@ -271,3 +271,30 @@ function formatMs(ms: number): string {
   if (seconds < 60) return `${seconds.toFixed(1)}s`;
   return `${Math.floor(seconds / 60)}m${Math.round(seconds % 60)}s`;
 }
+
+interface RecoveredFromShape {
+  attempt: number;
+  errorCode: string | null;
+  at: string | null;
+}
+
+function readRecoveredFrom(facts: Record<string, unknown> | null): RecoveredFromShape | null {
+  const value = facts?.recoveredFrom as RecoveredFromShape | undefined;
+  if (!value || typeof value !== "object") return null;
+  if (typeof value.attempt !== "number" || !Number.isFinite(value.attempt)) return null;
+  return value;
+}
+
+/**
+ * 「这次好了」是怎么好的（SPEC-10 §25.141）。
+ *
+ * 成功卡片只写「成功」时，重试三次才成的事实就消失了：下次再坏，没人知道
+ * 上次是什么原因、失败几次后恢复的。第一次就成功的任务不写这句——没有恢复可言。
+ */
+export function recoveryNote(job: DeliveryJobViewDto): string | null {
+  if (job.status !== "succeeded") return null;
+  const recovered = readRecoveredFrom(job.facts);
+  if (!recovered) return null;
+  const reason = recovered.errorCode ? `上次失败：${recovered.errorCode}` : "上次失败原因未记录";
+  return `从第 ${recovered.attempt} 次失败恢复（${reason}）`;
+}
