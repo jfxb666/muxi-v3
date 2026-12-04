@@ -14,6 +14,7 @@ import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
+import { budgetLine, diskFreeFromPreflight, estimateBudget } from "../lib/delivery-budget";
 import {
   impactLine,
   selectionImpact,
@@ -722,10 +723,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     };
   }, [plans]);
   const filterCounts = planFilterCounts(plans);
-  const impact = selectionImpact(
-    plans.filter((plan) => selectedPlanIds.includes(plan.id)),
-    deliveryCounts,
-  );
+  const selectedPlans = plans.filter((plan) => selectedPlanIds.includes(plan.id));
+  const impact = selectionImpact(selectedPlans, deliveryCounts);
+  // 交付是串行的，磁盘是唯一会互相挤压的资源：把「一起点」的真实代价先算出来（§25.114）。
+  const budget = estimateBudget(selectedPlans, { freeBytes: diskFreeFromPreflight(preflight) });
+  const budgetText = budgetLine(budget);
   const impactText = impactLine(impact);
   const visibleSelection = selectionState(selectedPlanIds, visiblePlans.map((plan) => plan.id));
   const hiddenNotice = hiddenSelectionNotice(selectedPlanId, visiblePlans, planFilter);
@@ -1083,6 +1085,17 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               <span style={{ color: impact.blocked > 0 ? "var(--color-amber)" : "var(--color-text-muted)" }}>
                 {impactText}
               </span>
+              {budgetText && (
+                <span
+                  data-testid="plan-budget"
+                  className="text-[9px]"
+                  style={{
+                    color: budget.verdict === "over" ? "var(--color-danger)" : "var(--color-text-dim)",
+                  }}
+                >
+                  {budgetText}
+                </span>
+              )}
               <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
                 批量交付尚未开放：先看清每条会怎样，再一条条开始。
               </span>

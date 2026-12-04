@@ -1540,6 +1540,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十一轮：计划行的交付足迹（`planDeliveryHistory` + `muxi:delivery:planHistory` + `plan-delivery-badge.ts`，§25.111）——选版本时先看交过几次 |
 | 2026-12-05 | 第一百一十二轮：计划表排序（`src/renderer/src/lib/plan-sort.ts` + 面板，§25.112）——三种显式序，「没交过」排在「零失败」之后 |
 | 2026-12-05 | 第一百一十三轮：跨计划选择集与影响预检（`src/renderer/src/lib/plan-selection.ts` + 计划表复选框，§25.113）——批量之前先说清每条会怎样 |
+| 2026-12-05 | 第一百一十四轮：并发预算（`src/renderer/src/lib/delivery-budget.ts` + 选择集汇总条，§25.114）——交付是串行的，磁盘是唯一会互相挤压的资源 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3712,3 +3713,27 @@ WHERE j.id = ?
 **界面**：计划表首列复选框（表头支持全选/半选 `indeterminate`），行内复选框 `stopPropagation` 不触发行选中；筛选行下出现 `data-testid="plan-impact"` 汇总条，含「清除选择」。
 
 **验收**：`tests/plan-selection.test.ts` 8 例（加入/移除、不可见行不被全选、空可见集不改选择、三态、状态分档、失败计数与可重试近似、影响行为空为 null、`allDeliverable` 判活）。全量 **184 文件 / 1274 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.114 并发预算：把「一起点」的代价先算出来（2026-12-05，第一百一十四轮）
+
+**问题**：影响预检（§25.113）说清「每条会怎样」，但没说「一起点会怎样」。用户选 20 条时真正会翻车的是两份资源：**串行时间**（等多久）与**磁盘**（同一块盘上同时铺 20 份成品与草稿拷贝）。
+
+**关键前提**：交付是**串行**的——调度器一次只认领一个任务，端口是单进程的。所以「N 条一起点」不是 N 条并行，而是 N 条时长之和。把这一点算错，预算就会给出乐观 10 倍的结论。
+
+**做法**：`src/renderer/src/lib/delivery-budget.ts`
+
+- `estimateBudget(plans, { freeBytes })` → `{jobs, totalDurationMs, estimatedBytes, serialMs, freeBytes, verdict: "ok"|"tight"|"over"|"unknown"}`；`serialMs = Σ时长 + jobs × JOB_OVERHEAD_MS(5s)`；`estimatedBytes = Σ时长(s) × NOMINAL_BYTES_PER_SECOND(400 KB/s ≈ 3.2 Mbps)`。
+- `diskFreeFromPreflight(preflight)`：只认 `disk_space` 检查项 `evidence.free`，缺失（平台不支持 `statfs` 或还没跑预检）返回 `null`。
+- `budgetLine(estimate)` 三种措辞：`超过当前空闲 X GB——分批交付` / `占当前空闲的一半以上——会挤占其它任务` / `余量充足`；`unknown` 时不猜，只报串行时长与粗估并指出「先对其中一条跑预检」。
+- `formatDiskBytes` / `formatSpan`：`3.0 GB` / `5 MB` / `3 分 20 秒`。
+
+**四条判断**：
+
+1. **串行而不是并行**。这是本轮最容易写错的地方：`serialMs` 必须把每任务固定开销算进去，否则 20 条会少算 100 秒。
+2. **字节数是粗估，不当承诺**。CEP 的 MP4 档位是 CRF 而非码率，同 CRF 下码率随画面复杂度浮动；文档、注释与 UI 都写明「粗估」，真值只有渲染完的产物大小。
+3. **余量未知不给绿灯**。没有 `disk_space` 证据时 `verdict = "unknown"`，文案指明去做一次预检——**没有数据就说没有数据**，不能默认「应该够」。
+4. **命名避让既有实现**。`formatBytes` 已在 `components/ui.tsx` 与页面里存在，本轮命名为 `formatDiskBytes`，`tests/implementation-uniqueness.test.ts` 因此保持绿灯（该守卫就是为阻止同名两份实现而设）。
+
+**界面**：选择集汇总条里加 `data-testid="plan-budget"`，`over` 时用 `--color-danger`。磁盘余量在面板上直接可见后，「为什么这条一直失败：磁盘满了」不再需要翻诊断包。
+
+**验收**：`tests/delivery-budget.test.ts` 9 例（串行含开销、字节折算、余量未知不猜、over/tight/ok 三档、坏时长不产生 NaN、空选择不出结论、只从 `disk_space` 取余量、格式化、三档措辞）。全量 **185 文件 / 1283 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
