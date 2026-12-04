@@ -101,3 +101,41 @@ describe("交付前预检闸门（SPEC-10 §25.17）", () => {
     expect(created.jobs).toHaveLength(1);
   });
 });
+
+describe("预检闸门：内容层过期", () => {
+  it("快照对应的 spec 与当前计划不一致时拒绝，并指出两边指纹", () => {
+    expect(() =>
+      startDelivery({
+        editPlanId: plan.id,
+        targets: ["mp4"],
+        preflight: { ...READY, specSha256: "f".repeat(64) },
+      }),
+    ).toThrow(/另一个版本/);
+    expect(jobCount()).toBe(0);
+  });
+
+  it("快照没有覆盖要交付的目标时拒绝，而不是放行", () => {
+    let error: DeliveryError | null = null;
+    try {
+      startDelivery({
+        editPlanId: plan.id,
+        targets: ["mp4", "jianying"],
+        preflight: { ...READY, specSha256: plan.specSha256, targets: ["mp4"] },
+      });
+    } catch (caught) {
+      error = caught as DeliveryError;
+    }
+    expect(error?.code).toBe("preflight_stale");
+    expect(String(error?.details?.missing)).toContain("jianying");
+    expect(jobCount()).toBe(0);
+  });
+
+  it("快照与当前版本、目标都对得上时正常创建任务", () => {
+    const result = startDelivery({
+      editPlanId: plan.id,
+      targets: ["mp4"],
+      preflight: { ...READY, specSha256: plan.specSha256, targets: ["mp4"] },
+    });
+    expect(result.jobs).toHaveLength(1);
+  });
+});

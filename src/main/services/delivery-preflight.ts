@@ -4,6 +4,7 @@ import { DeliveryError } from "../edit-plan/errors";
 import { getDatabase } from "../database/connection";
 import { resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { getEditPlan, type EditPlanView } from "./edit-plan-service";
+import type { DeliveryTarget } from "../edit-plan/schemas";
 import {
   createDraftCliRunner,
   defaultCapcutCliPath,
@@ -32,6 +33,10 @@ export interface PreflightCheck {
 
 export interface PreflightResult {
   editPlanId: string;
+  /** 这份快照覆盖了哪些目标；startDelivery 会核对，避免拿只查过 MP4 的快照去放行剪映。 */
+  targets: DeliveryTarget[];
+  /** 快照对应的 CEP 内容指纹；计划被改过就必须重跑预检。 */
+  specSha256: string;
   ready: boolean;
   estimatedBytes: number;
   checks: PreflightCheck[];
@@ -298,5 +303,5 @@ export async function preflightDelivery(input: {
   }
 
   const ready = checks.every((check) => check.status !== "fail");
-  return { editPlanId: plan.id, ready, estimatedBytes, checks, checkedAt: now };
+  return { editPlanId: plan.id, targets: [...targets], specSha256: plan.specSha256, ready, estimatedBytes, checks, checkedAt: now };
 }

@@ -144,6 +144,11 @@ const ERROR_COPY: Record<DeliveryErrorCode, DeliveryErrorCopy> = {
     hint: "预检只给了提醒（例如磁盘余量偏紧）。确认无误后可继续，但不会自动放行。",
     retryable: false,
   },
+  preflight_stale: {
+    title: "预检结论已过期",
+    hint: "这份预检对应的是别的版本或没覆盖要交付的目标；重跑一次预检再开始（重试不会绕过）。",
+    retryable: false,
+  },
   internal_error: {
     title: "内部错误",
     hint: "未预期的异常，已记入日志；可以重试，持续出现请反馈。",

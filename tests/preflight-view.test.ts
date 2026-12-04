@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PreflightResultDto } from "../src/shared/schemas/delivery-ipc";
-import { PREFLIGHT_STATUS_LABEL, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightVerdict } from "../src/renderer/src/lib/preflight-view";
+import { PREFLIGHT_STATUS_LABEL, preflightAgeLabel, preflightAgeMinutes, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightStaleNote, preflightVerdict } from "../src/renderer/src/lib/preflight-view";
 
 type Check = PreflightResultDto["checks"][number];
 
@@ -76,5 +76,36 @@ describe("是否挡住开始交付", () => {
     expect(PREFLIGHT_STATUS_LABEL.pass).toBe("通过");
     expect(PREFLIGHT_STATUS_LABEL.warn).toBe("提醒");
     expect(PREFLIGHT_STATUS_LABEL.fail).toBe("失败");
+  });
+});
+
+describe("预检结论的时效", () => {
+  const checkedAt = "2026-12-04T04:00:00.000Z";
+  const at = (minutes: number) => Date.parse(checkedAt) + minutes * 60000;
+
+  it("按分钟给出过去了多久，刚跑完不到一分钟说刚才", () => {
+    expect(preflightAgeLabel(checkedAt, at(0))).toBe("结论来自刚才");
+    expect(preflightAgeLabel(checkedAt, at(0.4))).toBe("结论来自刚才");
+    expect(preflightAgeLabel(checkedAt, at(3))).toBe("结论来自 3 分钟前");
+  });
+
+  it("十分钟内不提示过期，超过才提示", () => {
+    expect(preflightStaleNote(checkedAt, at(9))).toBeNull();
+    expect(preflightStaleNote(checkedAt, at(10))).toContain("建议重跑预检");
+  });
+
+  it("时间戳不可解析时不给假结论", () => {
+    expect(preflightAgeMinutes("not-a-date", at(5))).toBeNull();
+    expect(preflightAgeLabel("not-a-date", at(5))).toBe("结论时间未知");
+    expect(preflightStaleNote("not-a-date", at(5))).toBeNull();
+  });
+
+  it("时钟倒流（结论时间在未来）不算负数分钟", () => {
+    expect(preflightAgeMinutes(checkedAt, at(-5))).toBe(0);
+  });
+
+  it("阈值可由调用方覆盖", () => {
+    expect(preflightStaleNote(checkedAt, at(4), 3)).toContain("建议重跑预检");
+    expect(preflightStaleNote(checkedAt, at(2), 3)).toBeNull();
   });
 });

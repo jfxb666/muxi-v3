@@ -67,3 +67,35 @@ export function preflightExpandLabel(counts: PreflightCounts, expanded: boolean)
 export function preflightBlocksStart(counts: PreflightCounts): boolean {
   return counts.fail > 0;
 }
+
+/**
+ * 预检的时效。
+ *
+ * 预检读的是「此刻的磁盘、草稿库与 CLI」，而交付发生在之后。十分钟内基本还
+ * 成立；超过就只提示，不阻止——用户可能只是去泡了杯咖啡，不该因此被拦。
+ * 内容层的过期（版本/目标不一致）由主进程的闸门拦，不在这里判。
+ */
+export const PREFLIGHT_STALE_MINUTES = 10;
+
+export function preflightAgeMinutes(checkedAt: string, nowMs: number): number | null {
+  const at = Date.parse(checkedAt);
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, Math.round((nowMs - at) / 60000));
+}
+
+export function preflightAgeLabel(checkedAt: string, nowMs: number): string {
+  const minutes = preflightAgeMinutes(checkedAt, nowMs);
+  if (minutes === null) return "结论时间未知";
+  if (minutes < 1) return "结论来自刚才";
+  return "结论来自 " + minutes + " 分钟前";
+}
+
+export function preflightStaleNote(
+  checkedAt: string,
+  nowMs: number,
+  thresholdMinutes: number = PREFLIGHT_STALE_MINUTES,
+): string | null {
+  const minutes = preflightAgeMinutes(checkedAt, nowMs);
+  if (minutes === null || minutes < thresholdMinutes) return null;
+  return "磁盘、草稿库与 CLI 都可能已变，建议重跑预检再开始";
+}

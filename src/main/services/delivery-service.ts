@@ -254,7 +254,16 @@ export interface StartDeliveryInput {
    * 预检快照（SPEC-10 §25.17）。由 IPC 层算好传进来：服务不该碰文件系统与剪映草稿库，
    * 测试也就不必为了避开真实草稿库而绕路。
    */
-  preflight?: { ready: boolean; checks: Array<{ id: string; status: string; message: string }> } | null;
+  preflight?:
+    | {
+        ready: boolean;
+        /** 这份快照覆盖了哪些目标：只查过 MP4 的快照不能放行剪映。 */
+        targets?: string[];
+        /** 快照对应的 spec 指纹：与当前计划不一致就是过期结论。 */
+        specSha256?: string;
+        checks: Array<{ id: string; status: string; message: string }>;
+      }
+    | null;
   /** 用户看到提醒后仍要开始；不传则遇到 warn 直接拒绝。 */
   acknowledgeWarnings?: boolean;
   now?: string;
@@ -273,11 +282,43 @@ export interface StartDeliveryResult {
  * 预检闸门：fail 一律不放行；warn 需要用户显式确认。
  * 放在服务层而不是只放 UI——IPC 可被任何客户端直接调用，「只有按钮会拦」等于没拦。
  */
+/**
+ * 预检闸门。
+ *
+ * 两层：内容层（快照必须对应当前版本、且覆盖要交付的目标，否则 clone 一份旧
+ * 结论就能绕过检查），以及结论层（fail 直接挡、warn 需要显式确认）。
+ * 没有快照时放行：IPC 与测试都可以不传，前端负责先算。
+ */
 function assertPreflightGate(
-  preflight: { ready: boolean; checks: Array<{ id: string; status: string; message: string }> } | null | undefined,
-  acknowledged: boolean | undefined
+  preflight:
+    | {
+        ready: boolean;
+        targets?: string[];
+        specSha256?: string;
+        checks: Array<{ id: string; status: string; message: string }>;
+      }
+    | null
+    | undefined,
+  acknowledged: boolean | undefined,
+  targets: DeliveryTarget[],
+  plan: EditPlanView
 ): void {
   if (!preflight) return;
+  if (preflight.specSha256 && preflight.specSha256 !== plan.specSha256) {
+    throw new DeliveryError("preflight_stale", "预检结论对应的是另一个版本，请重跑预检", {
+      snapshotSha: preflight.specSha256,
+      currentSha: plan.specSha256,
+    });
+  }
+  if (preflight.targets) {
+    const missing = targets.filter((target) => !preflight.targets!.includes(target));
+    if (missing.length > 0) {
+      throw new DeliveryError("preflight_stale", `预检没有覆盖 ${missing.join(" / ")} 目标，请重跑预检`, {
+        missing,
+        covered: preflight.targets,
+      });
+    }
+  }
   const failures = preflight.checks.filter((check) => check.status === "fail");
   if (failures.length > 0) {
     throw new DeliveryError("preflight_failed", "交付前预检未通过，先修掉上面的问题", { checks: failures });
@@ -298,7 +339,7 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
   const targets = input.targets && input.targets.length > 0 ? Array.from(new Set(input.targets)) : (["mp4", "jianying"] as DeliveryTarget[]);
   const mode: DeliveryMode = input.mode === "recreate" ? "recreate" : "ensure";
   const now = input.now ?? new Date().toISOString();
-  assertPreflightGate(input.preflight, input.acknowledgeWarnings);
+  assertPreflightGate(input.preflight, input.acknowledgeWarnings, targets, plan);
 
   return inImmediateTransaction(getDatabase(), () => {
     const jobs: DeliveryJobView[] = [];

@@ -196,6 +196,13 @@ const TABLE: Record<DeliveryErrorCode, TroubleshootingEntry> = {
       "在计划的交付配置里改 draftNameTemplate（占位符只有 ${variantId} 与 ${planVersion}），保存为新版本后重试。",
     ],
   },
+  preflight_stale: {
+    title: "预检结论已经对不上当前状态",
+    steps: [
+      "点「预检」重跑一次：它会按当前版本、当前磁盘与草稿库重新给结论。",
+      "如果刚改过片段或换了基线版本，旧结论自然失效——这正是它拦住交付的原因。",
+    ],
+  },
   internal_error: {
     title: "MUXI 内部错误",
     steps: [

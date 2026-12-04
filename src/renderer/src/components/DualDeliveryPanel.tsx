@@ -10,7 +10,7 @@ import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-re
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { diffDurationText, diffEmptyNotice, diffRowLabel, diffRows, diffStructuralNotes } from "../lib/plan-diff-view";
 import { compareDirectionNote, compareOptions, compareValidation, defaultBaselineId } from "../lib/plan-chain-compare";
-import { PREFLIGHT_STATUS_LABEL, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightVerdict, type PreflightStatus } from "../lib/preflight-view";
+import { PREFLIGHT_STATUS_LABEL, preflightAgeLabel, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightStaleNote, preflightVerdict, type PreflightStatus } from "../lib/preflight-view";
 import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
@@ -719,6 +719,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   <span className="text-[10px]" style={{ color: preflightBlocksStart(counts) ? "var(--color-danger)" : "var(--color-text)" }}>
                     {preflightVerdict(preflight.checks, preflight.ready)}
                   </span>
+                  <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
+                    {preflightAgeLabel(preflight.checkedAt, nowMs)}
+                  </span>
+                  {preflightStaleNote(preflight.checkedAt, nowMs) && (
+                    <span className="text-[9px]" style={{ color: "var(--color-warning)" }}>
+                      {preflightStaleNote(preflight.checkedAt, nowMs)}
+                    </span>
+                  )}
                   {expandLabel && (
                     <button
                       className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"

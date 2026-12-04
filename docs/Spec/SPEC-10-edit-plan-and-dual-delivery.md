@@ -1464,6 +1464,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四十二轮：预检问题默认展开、通过项可收起（`src/renderer/src/lib/preflight-view.ts` + 面板，§25.41）——问题永远在屏幕上，`ready` 不在界面重算 |
 | 2026-12-04 | 第四十三轮：版本差异从一句摘要变成逐段可读（`src/renderer/src/lib/plan-diff-view.ts` + 面板，§25.42）——未知字段原样透出，一致/仅样式变化都说清 |
 | 2026-12-04 | 第四十四轮：版本链上任意两版对比（`src/renderer/src/lib/plan-chain-compare.ts` + 面板基线选择器，§25.43）——默认上一版，方向与不可比原因都写清 |
+| 2026-12-04 | 第四十五轮：预检快照的时效与覆盖面（`delivery-preflight.ts` 带 targets/specSha256 + 闸门核对 + 面板时效文案，§25.44）——旧快照放行等于没预检 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2205,3 +2206,21 @@ PASS | 聚合 | overall=succeeded
 **一处旧文案修正**：头部按钮原为「对比上一版」，现在按用户选的基线走，改名「对比基线」，title 说明默认是上一版——按钮的名字不能比它的行为更窄。
 
 **验收**：`tests/plan-chain-compare.test.ts` 10 例（排除当前、状态标签、链头标签、无可选项、默认上一版、最早版本取最近后续、当前不在链里取链头、空链 null、三种不可比原因、方向文案含空值与相同版本）。全量 **133 文件 / 880 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.44 预检快照必须对得上版本与目标（2026-12-04，第四十五轮）
+
+**漏洞**：`preflightDelivery({ targets: ['mp4'] })` 只查 MP4 相关项（`drafts_dir` / `capcut_cli` 根本不在 checks 里），而 `startDelivery({ targets: ['mp4','jianying'] })` 的闸门只看 `checks` 里有没有 fail。于是**只查过 MP4 的快照可以放行剪映交付**，一致性检查里最该被拦的那类问题被预检自己绕过了。同理，拿着旧版本的快照也能放行新版本的任务。
+
+**修法（服务层，不是界面层）**：`PreflightResult` 增 `targets: DeliveryTarget[]` 与 `specSha256`；`assertPreflightGate(preflight, acknowledged, targets, plan)` 先做内容层核对：
+
+| 情况 | 结果 |
+| --- | --- |
+| `preflight.specSha256` 与当前计划不同 | `preflight_stale`，`details` 带 `snapshotSha` / `currentSha` |
+| 请求的 target 不在 `preflight.targets` 里 | `preflight_stale`，`details.missing` 点名缺哪个 |
+| 都匹配 | 再走原来的 fail / warn 判定 |
+
+新错误码 `preflight_stale`（不可重试）：重试不会让旧结论变新，正确动作是**重跑预检**。文案与排查清单由 `Record<DeliveryErrorCode, …>` 类型锁强制补齐——本轮 `tsc` 一次就同时点出了 `delivery-copy.ts` 与 `delivery-troubleshooting.ts` 两处缺口。
+
+**界面的时效提示（只提示、不阻止）**：`preflightAgeLabel` 常显「结论来自 3 分钟前」，`preflightStaleNote` 在超过 `PREFLIGHT_STALE_MINUTES = 10` 分钟时给一句「磁盘、草稿库与 CLI 都可能已变，建议重跑预检再开始」。**不自动清空快照**：用户去接了杯水回来，不该发现按钮又变成不可点；内容层的真实过期由主进程闸门拦，时间层面的陈旧只提醒。
+
+**验收**：`tests/delivery-preflight-gate.test.ts` 增至 8 例（指纹不一致拒绝且不建任务、目标未覆盖拒绝并点名、匹配时正常创建）；`tests/preflight-view.test.ts` 增至 16 例（分钟数、「刚才」、9/10 分钟边界、不可解析时间戳不给假结论、时钟倒流不出现负数、阈值可覆盖）。全量 **133 文件 / 888 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
