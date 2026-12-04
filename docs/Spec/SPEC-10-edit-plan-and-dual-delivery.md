@@ -1481,6 +1481,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十九轮：**修掉 recreate 的读改写竞态**，并把「终态写入必须带状态谓词」变成断言（`delivery-service.ts`、`tests/delivery-terminal-writes.test.ts`，§25.58）——读与写之间任务可能刚被拉起，重置 attempt 会造出第二个执行者 |
 | 2026-12-04 | 第六十轮：`edit_plans` 的校验/锁定写回也条件化（`edit-plan-service.ts`、`tests/delivery-terminal-writes.test.ts` 扩展到两表，§25.59）——同类竞态在计划服务里还有两处 |
 | 2026-12-04 | 第六十一轮：全仓「缺状态谓词」棘轮（`tests/delivery-terminal-writes.test.ts`，§25.60）——扫描出 44 处，冻结基线只许减 |
+| 2026-12-04 | 第六十二轮：棘轮首次下调 44→35，`render_jobs` 9 处补谓词（`render-service.ts`，§25.61）——认领不到就换人，不并行写同一路径 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2568,3 +2569,26 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **本轮操作教训**：用 shell heredoc 写测试代码时，正则里需要匹配反引号的片段 `(?=`|")` 被 shell 吃掉，变成 `(?= |")`，扫描恒得 0、用例全红却看不出原因。**含反引号或 `${}` 的代码一律用 `edit`/`write` 直接落盘**，不要经 heredoc 传。
 
 **验收**：全量 **142 文件 / 964 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.61 棘轮第一次下调：render_jobs 全部 9 处补谓词（2026-12-04，第六十二轮）
+
+**按上一轮定的顺序做第一块**：`render-service.ts` 里所有改 `render_jobs.status` 的写入。修完 9 处，基线从 **44 → 35**（`render_jobs` 那一条从 9 直接删掉，剩 `clips` 7 处与其它模块）。
+
+| 位置 | 补的条件 | 为什么是这个条件 |
+| --- | --- | --- |
+| `processQueue` 认领 | `AND status = 'queued'` | 队列在内存里，DB 那行可能已被取消/暂停 |
+| `cancelRender`（内存队列） | `AND status = 'queued'` | 同上 |
+| `cancelRender`（`job.status === 'queued'`） | `AND status = 'queued'` | 分支本身就是在判这个状态 |
+| `cancelRender`（已暂停） | `AND status = 'paused'` | 只从暂停迁出，不覆盖别人刚改成 running 的行 |
+| `pauseRender`（内存队列 / queued） | `AND status = 'queued'` | 同上 |
+| `pauseRender`（无 controller 的 running） | `AND status IN ('queued','running')` | 该分支允许两种来源 |
+| `resumeRender` | `AND status IN ('paused','pause_requested')` | 只有暂停态可以继续 |
+| `retryRender` | `AND status IN ('failed','qa_failed','cancelled')` | 与函数开头的 JS 判断同源 |
+
+**认领处多做了一件事**：`changes !== 1` 时不再启动执行器，而是释放 `processing` 并重新入队调度。否则「没认领到」与「开始渲染」会同时发生——一个没人认领的执行器会去写同一份输出路径。
+
+**棘轮的自我校正生效了**：改完代码立刻跑用例，第 2 条（基线里已修掉的条目必须删除）指名 `render-service.ts::render_jobs 基线 9 处，实际 0 处`。**这就是棘轮该有的样子**——不是我在文档里记得改，而是忘了就红。
+
+**没有做的一类**：`updateJob({status: …})` 动态拼 `SET` 的两处（`render-service.ts:334/523`）不在扫描覆盖内，因为它拼的是 `${sets}` 而不是字面量 `status =`。这两处分别在执行器内部与批量收尾处，语义上都是「当前执行者写自己的结果」，但**扫描看不见它们**——已记进 SPEC 的已知盲区，下一轮考虑把 `updateJob` 收紧成只允许非状态字段，或给它单独加校验。
+
+**验收**：全量 **142 文件 / 964 用例 PASS**（渲染相关用例含取消/暂停/重试路径均未回归）；`tsc -b --noEmit` 0 error；`npm run build` PASS。

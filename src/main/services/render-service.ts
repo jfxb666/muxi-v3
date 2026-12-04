@@ -309,7 +309,17 @@ function processQueue(): void {
   const controller = new AbortController();
   activeRenders.set(next.jobId, controller);
   const db = getDatabase();
-  db.prepare("UPDATE render_jobs SET status = 'running', progress_stage = 'rendering', updated_at = datetime('now') WHERE id = ?").run(next.jobId);
+  // 认领要带条件：队列在内存里，DB 里那行可能已经被取消或暂停。
+  const claimed = db
+    .prepare("UPDATE render_jobs SET status = 'running', progress_stage = 'rendering', updated_at = datetime('now') WHERE id = ? AND status = 'queued'")
+    .run(next.jobId);
+  if (Number(claimed.changes) !== 1) {
+    // 没认领到就别起执行器，否则会有一个没人认领的渲染在写同一个输出路径。
+    activeRenders.delete(next.jobId);
+    processing = false;
+    setImmediate(processQueue);
+    return;
+  }
   appendTaskEvent({ taskId: next.jobId, eventType: "started", stage: "rendering", progress: 0 });
 
   executeVariantRender(next, controller.signal)
@@ -610,7 +620,7 @@ export function cancelRender(jobId: string): boolean {
   if (queuedIndex >= 0) {
     pendingQueue.splice(queuedIndex, 1);
     db.prepare(
-      "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', error_code = 'CANCELLED', error_message = '用户取消', updated_at = datetime('now') WHERE id = ?"
+      "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', error_code = 'CANCELLED', error_message = '用户取消', updated_at = datetime('now') WHERE id = ? AND status = 'queued'"
     ).run(jobId);
     setClipStatus("cancelled");
     appendTaskEvent({ taskId: jobId, eventType: "cancelled", stage: "cancelled", message: "排队任务已取消" });
@@ -619,7 +629,7 @@ export function cancelRender(jobId: string): boolean {
 
   if (job.status === "queued") {
     db.prepare(
-      "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', error_code = 'CANCELLED', error_message = '用户取消', updated_at = datetime('now') WHERE id = ?"
+      "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', error_code = 'CANCELLED', error_message = '用户取消', updated_at = datetime('now') WHERE id = ? AND status = 'queued'"
     ).run(jobId);
     setClipStatus("cancelled");
     appendTaskEvent({ taskId: jobId, eventType: "cancelled", stage: "cancelled", message: "排队任务已取消" });
@@ -635,7 +645,7 @@ export function cancelRender(jobId: string): boolean {
 
   if (job.status === "paused") {
     db.prepare(
-      "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', pause_requested = 0, error_code = 'CANCELLED', error_message = '用户取消', checkpoint_ref = NULL, updated_at = datetime('now') WHERE id = ?"
+      "UPDATE render_jobs SET status = 'cancelled', progress_stage = 'cancelled', pause_requested = 0, error_code = 'CANCELLED', error_message = '用户取消', checkpoint_ref = NULL, updated_at = datetime('now') WHERE id = ? AND status = 'paused'"
     ).run(jobId);
     setClipStatus("cancelled");
     appendTaskEvent({ taskId: jobId, eventType: "cancelled", stage: "cancelled", message: "已取消暂停的任务" });
@@ -667,7 +677,7 @@ export function pauseRender(jobId: string): boolean {
   if (queuedIndex >= 0) {
     pendingQueue.splice(queuedIndex, 1);
     db.prepare(
-      "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ?"
+      "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ? AND status = 'queued'"
     ).run(jobId);
     setClipStatus("paused");
     appendTaskEvent({ taskId: jobId, eventType: "paused", stage: "paused", message: "排队任务已暂停" });
@@ -676,7 +686,7 @@ export function pauseRender(jobId: string): boolean {
 
   if (job.status === "queued") {
     db.prepare(
-      "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ?"
+      "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ? AND status = 'queued'"
     ).run(jobId);
     setClipStatus("paused");
     appendTaskEvent({ taskId: jobId, eventType: "paused", stage: "paused", message: "排队任务已暂停" });
@@ -686,7 +696,7 @@ export function pauseRender(jobId: string): boolean {
   const controller = activeRenders.get(jobId);
   if (!controller) {
     db.prepare(
-      "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ?"
+      "UPDATE render_jobs SET status = 'paused', progress_stage = 'paused', pause_requested = 1, updated_at = datetime('now') WHERE id = ? AND status IN ('queued','running')"
     ).run(jobId);
     setClipStatus("paused");
     appendTaskEvent({ taskId: jobId, eventType: "paused", stage: "paused", message: "任务已标记暂停" });
@@ -736,7 +746,7 @@ export function resumeRender(jobId: string): RenderJobRow {
 
   const previousOutput = quarantineRenderArtifacts(job.output_path);
   db.prepare(
-    "UPDATE render_jobs SET status = 'queued', progress_stage = 'queued', pause_requested = 0, error_code = NULL, error_message = NULL, updated_at = datetime('now') WHERE id = ?"
+    "UPDATE render_jobs SET status = 'queued', progress_stage = 'queued', pause_requested = 0, error_code = NULL, error_message = NULL, updated_at = datetime('now') WHERE id = ? AND status IN ('paused','pause_requested')"
   ).run(jobId);
   appendTaskEvent({
     taskId: jobId,
@@ -782,7 +792,7 @@ export function retryRender(jobId: string): RenderJobRow {
   const previousOutput = quarantineRenderArtifacts(job.output_path);
   invalidateApprovals(jobId, "渲染任务重试，原批准失效");
   db.prepare(
-    "UPDATE render_jobs SET status = 'queued', progress_stage = 'queued', progress_percent = 0, error_code = NULL, error_message = NULL, updated_at = datetime('now') WHERE id = ?"
+    "UPDATE render_jobs SET status = 'queued', progress_stage = 'queued', progress_percent = 0, error_code = NULL, error_message = NULL, updated_at = datetime('now') WHERE id = ? AND status IN ('failed','qa_failed','cancelled')"
   ).run(jobId);
   appendTaskEvent({
     taskId: jobId,
