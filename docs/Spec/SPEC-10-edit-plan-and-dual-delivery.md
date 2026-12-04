@@ -1516,6 +1516,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十七轮：环境健康快照（`src/main/services/delivery-health.ts` + `src/renderer/src/lib/delivery-health-view.ts`，§25.87）——没查过 ≠ 正常，过期 ≠ 有问题 |
 | 2026-12-04 | 第八十八轮：队列头一句话（`src/renderer/src/lib/delivery-queue-health.ts`，§25.88）——12 个失败归到同一个原因上，没有证据就不下结论 |
 | 2026-12-04 | 第八十九轮：环境归因表收进 shared（`src/shared/delivery-environment.ts`，§25.89）——队列头与诊断包引用同一张表，不再各抄一份 |
+| 2026-12-04 | 第九十轮：诊断摘要四行（`src/renderer/src/lib/delivery-diagnostic-summary.ts` + `DeliveryDiagnosticSummary`，§25.90）——排障先看四行结论，文件仍在 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3236,3 +3237,29 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 2. `tests/delivery-environment-map.test.ts` 用 `DELIVERY_ERROR_CODES` 反向校验：表里出现的每个码都必须是真实错误码，且环境类码不少于 6 个。前者防重命名后表悄悄失效，后者防有人误删归因。
 
 **验收**：`tests/delivery-environment-map.test.ts` 4 例 + `tests/delivery-diagnostics.test.ts` 新增 3 例（`ffmpeg_exit` 不归因 / 草稿库被拒归到 `draft_library` 且带出 `blocked` 与 `ageMinutes: 10` / 没查过预检时 `lastPreflight` 是 `unknown` 且 `ready: null`）。全量 **160 文件 / 1101 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.90 诊断摘要：先给四行结论，再给文件（2026-12-04，第九十轮）
+
+**问题**：诊断包已经把环境归因、预检结论、数据自洽、历史基准、事件时间线一次带齐，但界面上只有一个「导出 JSON」。排障时第一个动作不该是「下载文件再翻」——那等于把我们的分析工作交给用户。反过来，直接把 JSON 平铺进面板也不对：五块结构、几十个字段，人眼读不动。
+
+**做法**：`src/renderer/src/lib/delivery-diagnostic-summary.ts` 的 `diagnosticSummary(diagnostics)` 把诊断包压成固定四行，顺序即排查顺序：
+
+| 行 | 回答 | 取值 |
+| --- | --- | --- |
+| 环境归因 | 这次怪哪个环境项 | 有归因 → `草稿库（draft_library）` + danger；无 → `与环境无关（ffmpeg_exit）` + neutral |
+| 当前环境 | 现在还好吗 | `有问题 N 项 · 20 分钟前` / `结论已过期 · 2 小时前` / `可用 · 刚刚` / `未检查` |
+| 数据自洽 | 数据本身对不对 | `没有发现问题` / `N 处不一致` |
+| 耗时 | 这次比平时慢多少 | `60s · 平时 31s（1.9 倍）`；样本不足 → `还没有可比的历史` |
+
+四条规则：
+
+1. **非环境类失败必须写「与环境无关」**，而且带上错误码。只写「—」会让用户去翻环境，写清楚他能立刻转向。
+2. **`未检查` 与 `正常` 分开**。没有预检快照就是 neutral 的「未检查」，不借用绿色。
+3. **样本不足不给倍数**。`sufficient: false` 时只报绝对秒数 + 一句「还没有可比的历史」，宁可少说一个数字。
+4. **缺起止时间不编 0 秒**。`startedAt`/`finishedAt` 不全或倒序（时钟回拨）时写「没有完整的起止时间」。
+
+**接线**：新增 `DeliveryDiagnosticSummary` 组件（只排版，判断全在 lib 里，便于单测）。面板原「时间线」按钮共用一次 `muxi:delivery:diagnose` 调用，同时把结果存进 `diagnostics` state 并渲染摘要；收起摘要不影响已展开的时间线，反之亦然——两者回答的是不同问题（「怪什么」与「怎么走到这一步」）。
+
+**取舍**：摘要不做成「自动展开」。失败卡片已经足够长（错误行、检查失败项、证据、重试按钮），再自动插四行会把真正要点的按钮挤出视口。摘要走「点一下才有」的路径，和「诊断包」并列。
+
+**验收**：`tests/delivery-diagnostic-summary.test.ts` 8 例（环境归因两态、未检查、审计不一致、样本不足、1.9 倍与 tone、缺起止时间、四行顺序）+ `tests/delivery-diagnostic-summary.render.test.ts` 1 例（渲染出四行标签与收起入口）。全量 **162 文件 / 1110 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

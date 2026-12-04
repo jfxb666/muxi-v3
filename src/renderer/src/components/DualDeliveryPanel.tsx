@@ -20,6 +20,7 @@ import { DeliveryJobCard } from "./DeliveryJobCard";
 import { DeliveryQueue } from "./DeliveryQueue";
 import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
 import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
+import { DeliveryDiagnosticSummary } from "./DeliveryDiagnosticSummary";
 import type { TimingBaseline } from "../lib/delivery-timings";
 import { statsLine, statsTone } from "../lib/delivery-stats-view";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
@@ -99,6 +100,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [queueJobs, setQueueJobs] = useState<DeliveryJobRow[]>([]);
   const [audit, setAudit] = useState<DeliveryAuditDto | null>(null);
   const [timeline, setTimeline] = useState<{ jobId: string; lines: TimelineLine[] } | null>(null);
+  const [diagnostics, setDiagnostics] = useState<DeliveryDiagnosticsDto | null>(null);
   // 历史耗时基准：项目 + 目标维度，一次取两条；卡片据此把「31.2s」写成倍数。
   const [baselines, setBaselines] = useState<{ mp4: TimingBaseline | null; jianying: TimingBaseline | null }>({
     mp4: null,
@@ -316,6 +318,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         return;
       }
       setTimeline({ jobId: row.id, lines: timelineLines(result.data.events, { limit: 40 }) });
+      setDiagnostics(result.data);
     } finally {
       setBusy("");
     }
@@ -762,6 +765,10 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       {diff && <PlanDiffPanel diff={diff} />}
 
       <DeliveryAuditPanel audit={audit} busy={busy} onRun={() => void runAudit()} />
+
+      {diagnostics && (
+        <DeliveryDiagnosticSummary diagnostics={diagnostics} onClose={() => setDiagnostics(null)} />
+      )}
 
       {timeline && (
         <div className="px-3 pt-1" data-testid="delivery-timeline">
