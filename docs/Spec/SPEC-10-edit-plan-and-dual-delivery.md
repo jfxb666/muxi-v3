@@ -1480,6 +1480,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十八轮：MP4 产物也做磁盘核对，不在磁盘就不投影（`delivery-qa.ts` 的 `mp4_output_present`、`delivery-service.ts` 的投影前置条件、`tests/delivery-projection.test.ts`，§25.57）——上一轮只修了草稿一侧 |
 | 2026-12-04 | 第五十九轮：**修掉 recreate 的读改写竞态**，并把「终态写入必须带状态谓词」变成断言（`delivery-service.ts`、`tests/delivery-terminal-writes.test.ts`，§25.58）——读与写之间任务可能刚被拉起，重置 attempt 会造出第二个执行者 |
 | 2026-12-04 | 第六十轮：`edit_plans` 的校验/锁定写回也条件化（`edit-plan-service.ts`、`tests/delivery-terminal-writes.test.ts` 扩展到两表，§25.59）——同类竞态在计划服务里还有两处 |
+| 2026-12-04 | 第六十一轮：全仓「缺状态谓词」棘轮（`tests/delivery-terminal-writes.test.ts`，§25.60）——扫描出 44 处，冻结基线只许减 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2550,3 +2551,20 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **写这条用例时被自己的断言教育了一次**：我最初断言 `validation_json IS NULL`，跑出来非空——因为 `createEditPlan` 落库时本来就写了一份「语义校验」结果。真正该比的是「这次写回没发生」，所以改成比对写前写后的 `validation_json` 与 `validated_at` 均未变化。**断言要说明的事情，比断言的形式更重要。**
 
 **验收**：全量 **142 文件 / 962 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.60 全仓棘轮：缺状态谓词的写入只许减（2026-12-04，第六十一轮）
+
+**为什么不在本轮全修**：把上一轮的断言从两张表推广到整个 `src/main`，扫描出 **44 处、14 个「文件::表」组合**的「`SET status =` 但 `WHERE` 里不再判 status」（`render-service.ts::render_jobs` 9 处、`workflow-service.ts::workflow_runs` 10 处、`clips` 7 处……）。这些不都是 bug——有的调用方自己做了互斥，有的表没有并发读者。但一次性改 44 处属于跨模块大重构，`AGENTS.md` 明确禁止在没有确认的情况下做，而且会把「交付」这条线拖进无关回归。
+
+**所以用棘轮**：`tests/delivery-terminal-writes.test.ts` 冻结一份基线（每 file::table 的数量），两道用例：
+
+1. 任何组合**不得增加**——新增一处「读后裸写」会指名文件与数量失败；
+2. 基线里**已经修掉的条目必须从基线删除**——否则数字开始撒谎，未来的人会以为这块还没修。
+
+**反证（两个方向都做了）**：把 `render_jobs` 基线从 9 改小到 8 → 第 1 条失败并报「现有 9 处，基线 8 处」；改大到 10 → 第 2 条失败并报「基线 10 处，实际 9 处」。两条都不是摆设。
+
+**下一轮怎么用这份基线**：按模块下调。先做 `render-service.ts` 的取消/暂停/恢复（与交付最相关，9+7 处），每修一处就把基线数字减一——`tests/delivery-terminal-writes.test.ts` 会要求基线与实现同步，忘改数字也会红。
+
+**本轮操作教训**：用 shell heredoc 写测试代码时，正则里需要匹配反引号的片段 `(?=`|")` 被 shell 吃掉，变成 `(?= |")`，扫描恒得 0、用例全红却看不出原因。**含反引号或 `${}` 的代码一律用 `edit`/`write` 直接落盘**，不要经 heredoc 传。
+
+**验收**：全量 **142 文件 / 964 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
