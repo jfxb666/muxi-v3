@@ -883,6 +883,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         health={health}
         filter={queueFilter}
         onFilter={setQueueFilter}
+        onOpenArtifact={(path) => void window.muxi.shell.showItemInFolder(path)}
       />
 
       <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">

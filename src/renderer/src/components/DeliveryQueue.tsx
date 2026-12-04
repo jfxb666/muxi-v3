@@ -1,6 +1,6 @@
-import { Loader2, RotateCcw } from "lucide-react";
+import { FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
-import { queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
+import { artifactPathOf, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
@@ -22,6 +22,7 @@ export function DeliveryQueue({
   health,
   filter,
   onFilter,
+  onOpenArtifact,
 }: {
   jobs: DeliveryJobRow[];
   busy: string;
@@ -31,6 +32,8 @@ export function DeliveryQueue({
   health?: EnvironmentHealthDto | null;
   filter: string | null;
   onFilter: (next: string | null) => void;
+  /** 打开这条任务自己的产物；参数是任务 facts 里的绝对路径。 */
+  onOpenArtifact?: (path: string) => void;
 }) {
   if (jobs.length === 0) return null;
   const stats = queueSummary(jobs);
@@ -93,32 +96,49 @@ export function DeliveryQueue({
         {visible.map((job) => {
           const line = queueLine(job);
           const active = line.planId === selectedPlanId;
+          // 产物路径来自这条任务自己的 facts：历史任务不属于当前选中的版本。
+          const artifact = artifactPathOf(job);
           return (
-            <button
+            <div
               key={line.jobId}
-              type="button"
-              className="block w-full text-left px-2 py-1 border-b last:border-b-0"
+              className="flex items-center gap-1 border-b last:border-b-0"
               style={{
                 borderColor: "var(--color-border, rgba(255,255,255,0.06))",
                 background: active ? "var(--color-surface-2, rgba(255,255,255,0.04))" : undefined,
               }}
-              title={line.detail}
-              onClick={() => onSelectPlan(line.planId)}
             >
-              <span className="flex items-center gap-1.5">
-                <span className="font-mono text-[9px]" style={{ color: "var(--color-text-dim)" }}>…{line.planShort}</span>
-                <Chip tone={line.tone}>{line.target === "mp4" ? "MP4" : "剪映"}</Chip>
-                <span
-                  className="font-mono text-[9px]"
-                  title={line.planIsHead === false ? "这条任务属于已被取代的版本" : undefined}
-                  style={{ color: line.planIsHead === false ? "var(--color-text-dim)" : "var(--color-text-muted)" }}
-                >
-                  {line.versionLabel}
+              <button
+                type="button"
+                className="min-w-0 flex-1 text-left px-2 py-1"
+                title={line.detail}
+                onClick={() => onSelectPlan(line.planId)}
+              >
+                <span className="flex items-center gap-1.5">
+                  <span className="font-mono text-[9px]" style={{ color: "var(--color-text-dim)" }}>…{line.planShort}</span>
+                  <Chip tone={line.tone}>{line.target === "mp4" ? "MP4" : "剪映"}</Chip>
+                  <span
+                    className="font-mono text-[9px]"
+                    title={line.planIsHead === false ? "这条任务属于已被取代的版本" : undefined}
+                    style={{ color: line.planIsHead === false ? "var(--color-text-dim)" : "var(--color-text-muted)" }}
+                  >
+                    {line.versionLabel}
+                  </span>
+                  <span className="text-[9.5px] truncate" style={{ color: "var(--color-text-muted)" }}>{line.headline}</span>
                 </span>
-                <span className="text-[9.5px] truncate" style={{ color: "var(--color-text-muted)" }}>{line.headline}</span>
-              </span>
-              <span className="block text-[9px] truncate" style={{ color: "var(--color-text-dim)" }}>{line.detail}</span>
-            </button>
+                <span className="block text-[9px] truncate" style={{ color: "var(--color-text-dim)" }}>{line.detail}</span>
+              </button>
+              {artifact && onOpenArtifact && (
+                <button
+                  type="button"
+                  className="shrink-0 px-1.5 py-1"
+                  title={`打开产物：${artifact}`}
+                  aria-label="打开产物"
+                  onClick={() => onOpenArtifact(artifact)}
+                >
+                  <FolderOpen size={11} style={{ color: "var(--color-text-dim)" }} />
+                </button>
+              )}
+            </div>
           );
         })}
       </div>

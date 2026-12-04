@@ -45,6 +45,23 @@ export function planVersionLabel(planVersion: number | null, planIsHead: boolean
   return `v${planVersion}`;
 }
 
+/**
+ * 任务成功后产物的路径，取自任务自己的 `facts`（SPEC-10 §25.102）。
+ *
+ * 队列里的历史任务常常不属于当前选中的那一版；用「当前选中计划的产物」去开文件，
+ * 打开的就是另一个版本的东西。所以只认这条任务自己记录的路径。
+ *
+ * 成功以外不返回路径：失败件即使 facts 里残留了路径，那个文件也没有经过一致性校验。
+ */
+export function artifactPathOf(job: DeliveryJobViewDto): string | null {
+  if (job.status !== "succeeded") return null;
+  const facts = job.facts;
+  if (!facts || typeof facts !== "object") return null;
+  const key = job.target === "mp4" ? "outputPath" : "draftPath";
+  const value = (facts as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
 export function queueLine(job: DeliveryJobViewDto): QueueLine {
   // 计划 id 是 plan_<26 base32>：尾 6 位足够在面板里区分相邻版本。
   const planShort = job.editPlanId.slice(-6);

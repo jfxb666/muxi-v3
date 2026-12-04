@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   describeRetryOutcome,
+  artifactPathOf,
   planVersionLabel,
   queueLine,
   queueSummary,
@@ -114,6 +115,21 @@ describe("队列行解释", () => {
   it("队列行带可渲染的版本标签", () => {
     expect(queueLine(job({ status: "failed", planVersion: 2, planIsHead: false })).versionLabel).toBe("v2（历史）");
     expect(queueLine(job({ status: "succeeded", planVersion: 4 })).versionLabel).toBe("v4");
+  });
+
+  it("产物路径只认任务自己的 facts，且只有成功件才给", () => {
+    const mp4 = job({ status: "succeeded", target: "mp4", facts: { outputPath: "D:/out/a.mp4" } });
+    expect(artifactPathOf(mp4)).toBe("D:/out/a.mp4");
+
+    const draft = job({ status: "succeeded", target: "jianying", facts: { draftPath: "D:/drafts/x" } });
+    expect(artifactPathOf(draft)).toBe("D:/drafts/x");
+
+    // 失败件即使残留了路径也不给：那个文件没有过一致性检查。
+    expect(artifactPathOf(job({ status: "failed", facts: { outputPath: "D:/out/a.mp4" } }))).toBeNull();
+    // 空串、错类型的值都不算路径。
+    expect(artifactPathOf(job({ status: "succeeded", facts: { outputPath: "  " } }))).toBeNull();
+    expect(artifactPathOf(job({ status: "succeeded", facts: { outputPath: 42 } }))).toBeNull();
+    expect(artifactPathOf(job({ status: "succeeded", facts: null }))).toBeNull();
   });
 
   it("计划短号取 id 尾部，便于区分相邻版本", () => {

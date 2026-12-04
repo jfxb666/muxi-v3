@@ -1529,6 +1529,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十九轮：列表链头标记（`src/main/services/edit-plan-service.ts` 的 `supersededIds` + 面板版本格，§25.99）——平铺表里也能看出哪个是当前版本 |
 | 2026-12-04 | 第一百轮：列表的链内差异摘要（`src/renderer/src/lib/plan-chain-delta.ts` + 面板来源行，§25.100）——不点开「对比上一版」也能看出这版改了什么 |
 | 2026-12-04 | 第一百零一轮：交付任务带计划版本（`DeliveryJobView.planVersion`/`planIsHead` + 队列版本标签，§25.101）——平铺的队列里也能看出「这是哪一版的结局」 |
+| 2026-12-04 | 第一百零二轮：队列行打开产物（`artifactPathOf` + `DeliveryQueue` 行内按钮，§25.102）——历史版本的成功产物不必先选中那一版才能打开 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3474,3 +3475,20 @@ WHERE j.id = ?
 **一处自我纠正**：第一版把版本标签拼进 `detail`，导致既有两个断言（`（无耗时记录）`、`排队中，尚未开始`）变红。那不是测试过时，而是我混了两件事：`detail` 讲**状态语义**，版本是**身份**。改成独立的 `versionLabel` 字段后，旧断言原样成立，队列行也拿到了可渲染的标签。
 
 **验收**：新增 `tests/delivery-plan-version.test.ts` 3 例（任务带版本且链头为真、计划被取代后旧任务仍记版本号但 `planIsHead=false`、两个版本的任务各带各的版本号不串）；`tests/delivery-queue-lines.test.ts` 增至 14 例（`planVersionLabel` 三态 + 队列行 `versionLabel`）。全量 **173 文件 / 1197 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.102 队列行直接打开产物，不依赖「当前选中哪一版」（2026-12-04，第一百零二轮）
+
+**问题**：产物路径只存在于任务自己的 `facts` 里，而界面只在「选中计划」的卡片上给「打开成片/打开草稿」。于是出现一个别扭的情况：v2 交付成功、计划随后被 v3 取代，用户想看 v2 的成片，得先把 v2 选中——而列表默认选中链头，v2 已经不是了。历史任务的成功产物实际上被藏了起来。
+
+**做法**：`artifactPathOf(job)` 从**这条任务自己**的 `facts` 取路径（mp4 读 `outputPath`，剪映读 `draftPath`），队列行在尾巴上给一个 `FolderOpen` 图标按钮。
+
+四条边界，都有用例：
+
+1. **只认 `succeeded`**：失败件即使 `facts` 里残留路径也不给——那个文件没有过一致性检查，打开它等于替它作证。
+2. **空串、错类型（数字）、`facts` 为 `null`** 一律返回 `null`，不做字符串化兜底。
+3. **目标决定读哪个键**：`mp4` 只读 `outputPath`，`jianying` 只读 `draftPath`。用「有哪个用哪个」会打开另一个目标的产物。
+4. **按钮不嵌套在行按钮里**：行本身原来是一个 `<button>`，再塞按钮是非法 HTML（浏览器会重排 DOM，点击目标失真）。改成外层 `<div>` 包两个并列 `<button>`：左边负责选中（`min-w-0 flex-1`），右边负责打开（`shrink-0`）。
+
+**为什么不做成「打开最近产物」**：产物属于任务，不属于项目。按项目取最近一条会把「别的版本刚导出成功」的成片当成这条任务的产物——用户点开看到的是别人家的片子。
+
+**验收**：`tests/delivery-queue-lines.test.ts` 增至 15 例（`artifactPathOf` 六种输入：正常 mp4、正常剪映、失败件、纯空格、错类型、`facts: null`）。全量 **173 文件 / 1198 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
