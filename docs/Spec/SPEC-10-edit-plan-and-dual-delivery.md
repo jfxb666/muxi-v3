@@ -1094,7 +1094,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | channel | 入参（字段名，`?` 为可选） | 返回 | 说明 |
 | --- | --- | --- | --- |
 | `muxi:editPlans:create` | `{ projectId, batchId?, variantId?, spec, createdBy }` | `EditPlanView` | L1/L2 校验后落库（`draft` 或 `rejected`） |
-| `muxi:editPlans:createFromVariant` | `{ variantId, createdBy, supersedesPlanId? }` | `{ plan, warnings }` | 从方案派生 CEP；批次窗口不满足 → `rejected`（§25.4 / §25.22） |
+| `muxi:editPlans:createFromVariant` | `{ variantId, createdBy, supersedesPlanId?, burnCaptions? }` | `{ plan, warnings }` | 从方案派生 CEP；批次窗口不满足 → `rejected`（§25.4 / §25.22） |
 | `muxi:editPlans:createFromBatch` | `{ batchId, createdBy }` | `{ created, skipped, failed }` | 为一整批里每个就绪方案各派生一份 CEP；逐条不整体事务，已有可用版本或未就绪的方案进 `skipped` 并说明原因（§25.92） |
 | `muxi:editPlans:validate` | `{ editPlanId }` | `EditPlanView` | L1–L4 全跑并写回 `validation_json`；写回带状态谓词（§25.59） |
 | `muxi:editPlans:get` | `{ editPlanId }` | `EditPlanView` |  |
@@ -1555,6 +1555,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十二轮：交接说明（`src/renderer/src/lib/delivery-handoff.ts` + 面板按钮，§25.122）——终态按钮铺满时，缺的是导航 |
 | 2026-12-05 | 第一百二十三轮：CEP 带上字幕（`src/main/edit-plan/captions.ts` + from-variant + 面板，§25.123）——数据一直在库里，缺的是接进 CEP；模式只能是校对用 |
 | 2026-12-05 | 第一百二十四轮：字幕烧录（`src/main/edit-plan/subtitles.ts` + `ffmpegBurnSubtitles` + 端口，§25.124）——单独一遍，路径转义靠四种写法实测 |
+| 2026-12-05 | 第一百二十五轮：烧录开关（`createEditPlanFromVariant({burnCaptions})` + `src/renderer/src/lib/caption-burn-choice.ts`，§25.125）——意图要能记住，否则第二次生成会静默退回 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3981,3 +3982,20 @@ WHERE j.id = ?
 全量 **197 文件 / 1373 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **已知边界**：CEP 目前没有把 `mode` 改成 `burned_in` 的入口（`from-variant` 只写 `oversight_only`），所以烧录路径在真实交付里要等下一轮的面板开关；剪映侧仍然不写字幕轨——那边不是加个参数的事，是适配器不支持字幕轨，属于另一条线。
+
+### 25.125 把「要烧字幕」变成一条可记忆的意图（2026-12-05，第一百二十五轮）
+
+**问题**：上一轮烧录机械装好了，但没人能打开它——`from-variant` 永远写 `oversight_only`。更隐蔽的是：即使加了开关，如果每次生成都要重勾，用户第二次生成时字幕会**静默退回校对用**，看起来像功能失灵，而不是「设置丢了」。
+
+**做法**：`createEditPlanFromVariant({ …, burnCaptions })` + 面板勾选框 + 按项目记忆。
+
+1. **只在有字幕时改模式**。`burnCaptions: true` 但转写为空 → 保持原样。否则 CEP 会声明一件没发生的事，交付时 `mp4_subtitles_burned` 判 fail——**声明与事实必须一致**，这条在 §25.124 已经立过。
+2. **默认不烧**。`readBurnChoice` 对「没存过 / 坏值 / 存储抛错」一律返回 `oversight`：这是唯一不影响产物字节的默认值。
+3. **按项目隔离记忆**（`muxi.cep.burnCaptions.<projectId>`）。纪录片项目要烧、测试项目不要烧，用全局开关就会互相污染。
+4. **提示语说后果而不复述控件**：「生成的 CEP 会把字幕烧进 MP4（需重新编码，耗时略增）；剪映草稿仍不含字幕轨」——最后半句是必要的，否则用户会以为剪映那边也有字幕。
+
+**为什么写进 CEP 而不是渲染时传参**：烧录改变产物字节，属于「这个版本是什么」的一部分。写进 CEP 后，`specSha256` 会随模式变化，`deliveryKey` 也随之变化——烧录版与校对版是两个可区分的交付，而不是同一个 key 的两种渲染结果。
+
+**验收**：`tests/caption-burn-choice.test.ts` 5 例（键隔离、默认保守、坏值/抛错降级、提示语）+ `tests/edit-plan-from-variant.test.ts` +2 例（有字幕→`burned_in`；无字幕→不改写）。全量 **198 文件 / 1380 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**边界**：勾选框只影响**新生成**的 CEP。已有 `oversight_only` 的计划要升级，走「重生成」（会生成新版本，而不是原地改历史）。

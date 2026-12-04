@@ -79,6 +79,7 @@ export interface EditPlanFromVariantInput {
   variantId: string;
   createdBy: string;
   supersedesPlanId?: string | null;
+  burnCaptions?: boolean;
 }
 
 export interface DeliveryPreflightInput {

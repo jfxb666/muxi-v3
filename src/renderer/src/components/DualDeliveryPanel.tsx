@@ -13,6 +13,7 @@ import { compareDirectionNote, compareOptions, compareValidation, defaultBaselin
 import { describeRetryOutcome } from "../lib/delivery-queue";
 import { reuseNote } from "../lib/delivery-reuse-note";
 import { buildHandoffText } from "../lib/delivery-handoff";
+import { burnChoiceHint, readBurnChoice, saveBurnChoice, type BurnChoice } from "../lib/caption-burn-choice";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
@@ -122,6 +123,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   }, [anyRunning]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 字幕烧录意图（§25.125）：初值来自本项目的记忆，生成时随 CEP 一起写进去。
+  const [burnChoice, setBurnChoice] = useState<BurnChoice>(() => {
+    try {
+      return readBurnChoice(window.localStorage, projectId);
+    } catch {
+      return "oversight";
+    }
+  });
   // 预检提醒需要用户二次确认：这里存待确认的那一组 checks，避免“点一次就偷偷放行”。
   const [ackNeeded, setAckNeeded] = useState<{ planId: string; mode: "ensure" | "recreate"; checks: Array<{ id: string; message: string }> } | null>(null);
   const [busy, setBusy] = useState<string>("");
@@ -309,6 +318,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       const result = (await window.muxi.editPlans.createFromVariant({
         variantId: genVariant,
         createdBy: "renderer",
+        burnCaptions: burnChoice === "burn",
       })) as IpcResult<{ plan: EditPlanRow; warnings: string[] }>;
       if (!result.ok) {
         setError(result.message || result.error || "生成 CEP 失败");
@@ -1081,6 +1091,26 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             title="按标题过滤方案，超过 8 个才显示"
           />
         )}
+        <label
+          className="flex items-center gap-1 text-[10px]"
+          title={burnChoiceHint(burnChoice)}
+          data-testid="burn-captions"
+        >
+          <input
+            type="checkbox"
+            checked={burnChoice === "burn"}
+            onChange={(event) => {
+              const next: BurnChoice = event.target.checked ? "burn" : "oversight";
+              setBurnChoice(next);
+              try {
+                saveBurnChoice(window.localStorage, projectId, next);
+              } catch {
+                // 记忆失败不挡主流程。
+              }
+            }}
+          />
+          烧录字幕
+        </label>
         <button
           className="mui-btn !px-2.5 !py-1 !text-[10px]"
           disabled={!genBatch || busy !== ""}

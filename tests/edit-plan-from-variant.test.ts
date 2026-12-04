@@ -251,3 +251,22 @@ describe("字幕（captions）", () => {
     expect(created.checks.some((check) => check.id === "captions_bounds" && check.status === "fail")).toBe(true);
   });
 });
+
+
+describe("烧录意图（§25.125）", () => {
+  it("勾选烧录 + 有字幕 → CEP 写 burned_in", () => {
+    seedAsset("a1");
+    seedSegments([{ assetId: "a1", startMs: 0, endMs: 30_000, role: "hook" }]);
+    seedTranscript("a1", [{ startMs: 1_000, endMs: 2_000, text: "一句话" }]);
+    const result = createEditPlanFromVariant({ variantId: VARIANT_ID, createdBy: "test", burnCaptions: true });
+    expect(result.plan.spec.captions.mode).toBe("burned_in");
+    expect(result.plan.spec.captions.segments).toHaveLength(1);
+  });
+
+  it("勾选烧录但没有字幕 → 不改写（否则声明了没发生的事）", () => {
+    seedAsset("a1");
+    seedSegments([{ assetId: "a1", startMs: 0, endMs: 30_000, role: "hook" }]);
+    const result = createEditPlanFromVariant({ variantId: VARIANT_ID, createdBy: "test", burnCaptions: true });
+    expect(result.plan.spec.captions.mode).toBe("none");
+  });
+});

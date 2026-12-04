@@ -584,13 +584,24 @@ export function createEditPlanFromVariant(input: {
   /** 基于某个既有版本改一版：新行 supersedes 它，旧行转 superseded（内容不动）。 */
   supersedesPlanId?: string | null;
   now?: string;
+  /**
+   * 把字幕升级为「烧进画面」（§25.125）。
+   *
+   * 只有确有字幕时才改：没有字幕还写 burned_in，等于声明了一件没发生的事，
+   * 交付时会被 `mp4_subtitles_burned` 判 fail。
+   */
+  burnCaptions?: boolean;
 }): { plan: EditPlanView; warnings: string[] } {
   const derived = buildCepSpecFromVariant(input.variantId);
+  const spec =
+    input.burnCaptions === true && derived.spec.captions.segments.length > 0
+      ? { ...derived.spec, captions: { ...derived.spec.captions, mode: "burned_in" as const } }
+      : derived.spec;
   const plan = createEditPlan({
     projectId: derived.projectId,
     batchId: derived.batchId,
     variantId: derived.variantId,
-    spec: derived.spec,
+    spec,
     createdBy: input.createdBy,
     supersedesPlanId: input.supersedesPlanId ?? null,
     now: input.now,

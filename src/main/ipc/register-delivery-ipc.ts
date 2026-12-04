@@ -153,6 +153,8 @@ const createFromVariantSchema = z.object({
   createdBy: z.string().min(1).max(120),
   /** 改版：新版本取代这个计划（旧行转 superseded，内容不动）。 */
   supersedesPlanId: editPlanId.nullable().optional(),
+  /** 把已有字幕升级为烧录版（§25.125）。 */
+  burnCaptions: z.boolean().optional(),
 });
 
 const createFromBatchSchema = z.object({
