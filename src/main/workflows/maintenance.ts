@@ -122,7 +122,7 @@ export function invalidateWorkflowStageAndDependents(input: { runId: string; sta
     const now = new Date().toISOString();
     for (const item of affected) {
       db.prepare("DELETE FROM workflow_artifacts WHERE run_id=? AND stage_id=?").run(input.runId, item.row.stage_id);
-      db.prepare("UPDATE workflow_stages SET status='pending',started_at=NULL,finished_at=NULL,error=NULL,validation_json=NULL WHERE run_id=? AND stage_id=?")
+      db.prepare("UPDATE workflow_stages SET status='pending',started_at=NULL,finished_at=NULL,error=NULL,validation_json=NULL WHERE run_id=? AND stage_id=? AND status IN ('pending','ready','blocked','completed','failed','skipped')")
         .run(input.runId, item.row.stage_id);
     }
     db.prepare("UPDATE workflow_runs SET status='queued',current_stage_id=NULL,updated_at=? WHERE id=?").run(now, input.runId);

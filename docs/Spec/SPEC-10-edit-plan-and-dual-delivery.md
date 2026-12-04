@@ -1484,6 +1484,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十二轮：棘轮首次下调 44→35，`render_jobs` 9 处补谓词（`render-service.ts`，§25.61）——认领不到就换人，不并行写同一路径 |
 | 2026-12-04 | 第六十三轮：棘轮 35→28，`clips` 7 处补谓词 + `updateJob` 盲区用类型关掉（`render-service.ts`，§25.62）——`updateJob({status})` 现在是编译错误 |
 | 2026-12-04 | 第六十四轮：棘轮 28→18，`workflow_runs` 10 处收进 `setRunStatus`（`workflow-service.ts`，§25.63）——写窄的条件被两条既有用例撞出来 |
+| 2026-12-04 | 第六十五轮：棘轮 18→12，阶段与识别任务的 6 处状态写入补谓词（`workflow-service.ts` / `maintenance.ts` / `analysis-service.ts`，§25.64）——`analysis_runs` 的实际数量比基线记的多 1 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2651,3 +2652,18 @@ function transitionJobRow(jobId: string, from: string | string[], fields: JobFie
 **两个测试立刻指出了我一开始写窄的条件**：`workflow-dispatcher` 的两条用例（「超出尝试预算」「执行器未注册」）失败在 `expected 'paused' to be 'queued'`——这两个分支在**跑之前**就会触发，那时 run 还是 `queued`。我把来源从 `["running"]` 放宽到 `["queued","running"]`，两条转绿。**这就是条件的价值：写窄了会被真实路径撞出来，写宽了只是白写；写窄且没人撞到，才是静默的坑。**
 
 **验收**：全量 **142 文件 / 964 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。基线剩余 18 处：`analysis_runs` 3、`project_scan_runs` 3、`agent_runs` 2、`export_records` 2、`workflow_stages` 3、`batches` 2、`render_jobs`（recovery-service）1、`agent_action_journal` 1。
+
+## 25.64 棘轮第四次下调 18→12：阶段与识别任务的状态写入（2026-12-04，第六十五轮）
+
+**本轮修掉 6 处**：
+
+| 位置 | 补的条件 | 说明 |
+| --- | --- | --- |
+| `workflow-service.ts` 阶段等待执行器 | `AND status IN ('pending','ready','blocked')` | 该分支已排除 running/completed/failed/skipped，条件与分支同源 |
+| `workflow-service.ts` 阶段完成 | `AND status='running'` | 只有执行中的阶段能被标记完成 |
+| `maintenance.ts` 阶段失效重置 | `AND status IN ('pending','ready','blocked','completed','failed','skipped')` | 函数开头已拒绝「仍有阶段在跑」，条件把这条拒绝再写进 SQL |
+| `analysis-service.ts` 四处写回 | `AND status IN ('queued','running')` | `failed` / `completed` 都只能从进行中来；重启恢复那处原本就带 `WHERE status='running'` |
+
+**一处值得记录的发现**：`analysis-service.ts` 的 `completed` 写回（`:399-403`）没有任何状态条件——识别的最终结论可以被一次迟到的成功响应覆盖掉后来的失败，反之亦然。基线只记了 3 处，实际是 4 处，因为我最初的扫描把它算在「多行模板字符串 + `WHERE id = ?` 后接反引号」的形状里，去重时被合并了；改完再跑基线校验，数字自己对上了，说明**基线校验的正确用法是「改完立刻跑」，让棘轮去核对，而不是靠我数**。
+
+**验收**：全量 **142 文件 / 964 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。剩余 12 处：`project_scan_runs` 3、`agent_runs` 2、`export_records` 2、`batches` 2（batch-service + story-batch-planner）、`render_jobs`（recovery-service）1、`agent_action_journal` 1、`workflow_runs`（maintenance）1。

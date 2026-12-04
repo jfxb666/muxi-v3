@@ -108,15 +108,12 @@ describe("编辑计划的状态谓词", () => {
 const UNGUARDED_STATUS_WRITES_BASELINE: Record<string, number> = {
   "src/main/ai/agent-action-journal.ts::agent_action_journal": 1,
   "src/main/ai/agent-run-store.ts::agent_runs": 2,
-  "src/main/ai/analysis-service.ts::analysis_runs": 3,
   "src/main/services/batch-service.ts::batches": 1,
   "src/main/services/export-service.ts::export_records": 2,
   "src/main/services/recovery-service.ts::render_jobs": 1,
   "src/main/services/scan-service.ts::project_scan_runs": 3,
   "src/main/services/story-batch-planner.ts::batches": 1,
-  "src/main/workflows/maintenance.ts::workflow_stages": 1,
   "src/main/workflows/maintenance.ts::workflow_runs": 1,
-  "src/main/workflows/workflow-service.ts::workflow_stages": 2,
 };
 
 function countUnguardedStatusWrites(): Record<string, number> {

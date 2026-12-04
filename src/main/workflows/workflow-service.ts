@@ -75,7 +75,7 @@ export function waitForWorkflowStageExecutor(input:{runId:string;stageId:string;
   if(row.status!=="completed"&&row.status!=="failed"&&row.status!=="skipped"){
    const reason=input.reason.slice(0,1000);
    const changed=row.status!=="pending"||row.error!==reason;
-   db.prepare("UPDATE workflow_stages SET status='pending',error=? WHERE run_id=? AND stage_id=?").run(reason,input.runId,input.stageId);
+   db.prepare("UPDATE workflow_stages SET status='pending',error=? WHERE run_id=? AND stage_id=? AND status IN ('pending','ready','blocked')").run(reason,input.runId,input.stageId);
    setRunStatus(input.runId,"paused",["queued","running"],new Date().toISOString());
    if(changed)appendEvent(input.runId,"stage.executor_missing",input.stageId,"阶段等待执行器注册，未启动执行",{reason:reason.slice(0,500)});
   }
@@ -155,7 +155,7 @@ export async function completeWorkflowStage(input:{runId:string;stageId:string;a
  if(definition.requiresValidation&&(!input.validation||input.validation.status!=="PASS"||input.validation.checks.length===0||input.validation.checks.some(check=>!check.passed)))throw new Error("该阶段必须先通过独立验证器的全部检查，才能标记完成");
  const now=new Date().toISOString(); db.exec("BEGIN IMMEDIATE");
  try {
-  db.prepare("UPDATE workflow_stages SET status='completed',finished_at=?,error=NULL,validation_json=? WHERE run_id=? AND stage_id=?").run(now,input.validation?JSON.stringify(input.validation):null,input.runId,input.stageId);
+  db.prepare("UPDATE workflow_stages SET status='completed',finished_at=?,error=NULL,validation_json=? WHERE run_id=? AND stage_id=? AND status='running'").run(now,input.validation?JSON.stringify(input.validation):null,input.runId,input.stageId);
   const counts=db.prepare("SELECT SUM(CASE WHEN status NOT IN ('completed','skipped') THEN 1 ELSE 0 END) AS remaining,SUM(CASE WHEN status IN ('failed','blocked') THEN 1 ELSE 0 END) AS failed FROM workflow_stages WHERE run_id=?").get(input.runId) as {remaining:number;failed:number};
   const status:WorkflowRunStatus=counts.remaining===0?(counts.failed>0?"completed_with_errors":"completed"):"running";
   setRunStatus(input.runId,status,["running"],now);

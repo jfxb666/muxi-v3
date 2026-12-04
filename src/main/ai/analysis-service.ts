@@ -299,7 +299,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
 
     if (!result.ok) {
       db.prepare(
-        "UPDATE analysis_runs SET status = 'failed', error_message = ? WHERE id = ?"
+        "UPDATE analysis_runs SET status = 'failed', error_message = ? WHERE id = ? AND status IN ('queued','running')"
       ).run(result.errorSummary ?? "请求失败", analysisRunId);
       return { ok: false, errorSummary: result.errorSummary, httpStatus: result.httpStatus };
     }
@@ -309,7 +309,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
       parsed = JSON.parse(result.content);
     } catch {
       db.prepare(
-        "UPDATE analysis_runs SET status = 'failed', raw_response_excerpt = ?, error_message = '模型返回非 JSON 内容' WHERE id = ?"
+        "UPDATE analysis_runs SET status = 'failed', raw_response_excerpt = ?, error_message = '模型返回非 JSON 内容' WHERE id = ? AND status IN ('queued','running')"
       ).run(result.content.slice(0, 2000), analysisRunId);
       return { ok: false, errorSummary: `模型返回非 JSON 内容: ${result.content.slice(0, 120)}`, httpStatus: result.httpStatus };
     }
@@ -318,7 +318,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
     if (!validated.success) {
       const issues = validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
       db.prepare(
-        "UPDATE analysis_runs SET status = 'failed', raw_response_excerpt = ?, error_message = ? WHERE id = ?"
+        "UPDATE analysis_runs SET status = 'failed', raw_response_excerpt = ?, error_message = ? WHERE id = ? AND status IN ('queued','running')"
       ).run(result.content.slice(0, 2000), `Schema 校验失败: ${issues}`, analysisRunId);
       return { ok: false, errorSummary: `模型输出 Schema 校验失败: ${issues}`, httpStatus: result.httpStatus };
     }
@@ -400,7 +400,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
       `UPDATE analysis_runs
           SET status = 'completed', summary = ?, raw_response_excerpt = ?,
               input_tokens = ?, output_tokens = ?, estimated_cost_usd = ?
-        WHERE id = ?`
+        WHERE id = ? AND status IN ('queued','running')`
     ).run(
       validated.data.summary,
       result.content.slice(0, 2000),
@@ -470,7 +470,7 @@ export async function analyzeAsset(request: AnalysisRequest): Promise<AnalysisRe
     const message = err instanceof Error ? err.message : String(err);
     try {
       db.prepare(
-        "UPDATE analysis_runs SET status = 'failed', error_message = ? WHERE id = ?"
+        "UPDATE analysis_runs SET status = 'failed', error_message = ? WHERE id = ? AND status IN ('queued','running')"
       ).run(message.slice(0, 500), analysisRunId);
     } catch { /* preserve the original failure for the caller */ }
     return { ok: false, errorSummary: message };
