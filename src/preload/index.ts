@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
-  DeliveryAggregateInput, DeliveryAuditInput, DeliveryBaselineInput, DeliveryStatsInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
+  DeliveryAggregateInput, DeliveryAuditInput, DeliveryBaselineInput, DeliveryHealthInput, DeliveryStatsInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
   DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
   EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
@@ -318,6 +318,7 @@ const api = {
     audit: (input: DeliveryAuditInput) => invokeDelivery("muxi:delivery:audit", input),
     baseline: (input: DeliveryBaselineInput) => invokeDelivery("muxi:delivery:baseline", input),
     stats: (input: DeliveryStatsInput) => invokeDelivery("muxi:delivery:stats", input),
+    health: (input: DeliveryHealthInput) => invokeDelivery("muxi:delivery:health", input),
   },
   appVersion: "0.2.3",
 };

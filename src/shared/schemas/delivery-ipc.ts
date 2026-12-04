@@ -218,6 +218,16 @@ export interface DeliveryInconsistencyDto {
 }
 
 /** 交付历史统计：取消不进分母，样本不足时 `successRate` 为 null。 */
+/** 环境健康快照：`unknown` 表示本次会话还没查过，不等于正常。 */
+export interface EnvironmentHealthDto {
+  state: "unknown" | "ready" | "blocked" | "stale";
+  checkedAt: string | null;
+  ageMinutes: number | null;
+  ready: boolean | null;
+  fails: Array<{ id: string; message: string }>;
+  warns: Array<{ id: string; message: string }>;
+}
+
 export interface DeliveryStatsDto {
   total: number;
   byStatus: Record<string, number>;

@@ -1115,6 +1115,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:audit` | `{ projectId? }` | `{ checked, issues[] }` | 只读一致性审计，只报不修（§25.67） |
 | `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
 | `muxi:delivery:stats` | `{ projectId, editPlanId?, target? }` | `{ total, byStatus, decided, successRate, medianPortMs }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率（§25.86） |
+| `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
 
@@ -1512,6 +1513,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十四轮：任务卡耗时带参照系（`src/renderer/src/lib/delivery-timings.ts` + `muxi:delivery:baseline`，§25.84）——把 Diagnostic 里的中位数搬到卡片上 |
 | 2026-12-04 | 第八十五轮：没有进度时的剩余时间（`src/renderer/src/lib/delivery-timing.ts` 的 `estimateRemaining`，§25.85）——用历史中位数兜住前 5%，并标明来源 |
 | 2026-12-04 | 第八十六轮：交付历史统计（`src/main/services/delivery-stats.ts` + `muxi:delivery:stats`，§25.86）——取消不进分母，样本不足不给百分比 |
+| 2026-12-04 | 第八十七轮：环境健康快照（`src/main/services/delivery-health.ts` + `src/renderer/src/lib/delivery-health-view.ts`，§25.87）——没查过 ≠ 正常，过期 ≠ 有问题 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3159,3 +3161,28 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **验收**：`tests/delivery-stats.test.ts` 6 例（样本不足、取消不进分母、进行中只进 total、按计划/目标过滤、中位数、空库）；`tests/delivery-stats-view.test.ts` 6 例（统计行措辞、样本不足、全取消、无任务不出行、零项不写噪音、色调分档）。全量 `npx vitest run` 通过；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **被自己的用例纠正过一次**：`planA` 上还有一个 `jianying` 目标的任务，我按「只算 mp4」写了断言，实际 `decided` 是 4 不是 3。过滤条件是显式传入的，测试里没传就不该假设——断言跟着实现事实改。
+
+## 25.87 环境健康快照：把「没查过」和「一切正常」分开（2026-12-04，第八十七轮）
+
+**问题**：预检是按钮，不是状态。用户点完看到一片绿，关掉面板、吃个饭、插拔一次移动硬盘，回来时那片绿已经不再代表任何东西——但界面还是绿的，因为面板只在打开时请求一次。反过来，一个从没点过预检的用户看到的也是同一个中性面板，他无法区分「没检查」与「检查通过」。
+
+**做法**：`src/main/services/delivery-health.ts` 按项目缓存最近一次预检结论（进程内，不落库），`healthFor(projectId, { now?, staleMinutes? })` 派生四态：
+
+| 状态 | 条件 | UI |
+| --- | --- | --- |
+| `unknown` | 本次会话没查过 | 「环境未检查」+ neutral |
+| `blocked` | 有 `fail` | 「环境有问题（等 N 项）」+ danger，detail 摆第一条失败 |
+| `stale` | 无 fail 但超过 30 分钟 | 「环境结论已过期」+ warning，detail 带「上次检查 N 小时前」 |
+| `ready` | 无 fail 且在阈值内 | 「环境可用」+ mint，带提醒数与年龄 |
+
+三条判定规则（都有对应用例）：
+
+1. **`blocked` 优先于 `stale`**：坏消息不会随时间变好。过期只适用于「当时是好的」。
+2. **`unknown` 绝不渲染成 `mint`**：沉默不是保证。面板首次打开就是 neutral 的「环境未检查」，点过预检才可能变绿。
+3. **`ageMinutes` 是 `number | null` 而不是 `number`**：`checkedAt` 不可解析时给 `null`，让 UI 说「检查时间未知」，而不是编一个 0。时钟回拨同样夹到 0，不出现负数。
+
+**接线**：`muxi:delivery:preflight` 处理器在算完快照后顺手 `rememberProjectPreflight()`——用户点过一次预检，就不该为了看环境状态再点第二次；新增 `muxi:delivery:health`（channel 面 23 → 24）供面板挂载时读取，`runPreflight()` 成功后立即 `loadHealth()` 刷新。渲染层 `src/renderer/src/lib/delivery-health-view.ts` 的 `healthChip()` 只负责措辞，`ageText()` 把分钟数说成人话（<1 分钟「刚刚」、<48 小时按小时、之后按天）。
+
+**取舍**：刻意不落库。环境结论的价值在于「这次会话里，本机的草稿库/磁盘/CLI 此刻是什么样」；进程重启后磁盘可能已经变了，把旧结论持久化只会让下一次启动显示一个更旧的绿灯。要长期趋势有 `delivery_events`，不该靠这张快照。也刻意不把 `stale` 做成自动重新预检：预检会拉起 `capcut` CLI 并扫草稿库，不能在面板挂载时偷偷跑。
+
+**验收**：`tests/delivery-health.test.ts` 8 例（unknown/ready/blocked/stale、阈值注入、`checkedAt` 不可解析、按项目隔离、时钟回拨）+ `tests/delivery-health-view.test.ts` 6 例（四态措辞、多失败计数、`ageText` 边界与非法值）。`muxi:delivery:health` 进 `tests/delivery-ipc.test.ts`（channel 面 24）、`ipc-input-lock`、`SPEC §15.1` 自动生成的入参表。全量 **158 文件 / 1085 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

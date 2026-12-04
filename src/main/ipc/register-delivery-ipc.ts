@@ -20,6 +20,7 @@ import {
 import { preflightDelivery } from "../services/delivery-preflight";
 import { timingBaseline } from "../services/delivery-baseline";
 import { deliveryStats } from "../services/delivery-stats";
+import { healthFor, rememberProjectPreflight } from "../services/delivery-health";
 import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
@@ -102,6 +103,8 @@ const statsSchema = z.object({
   target: z.enum(["mp4", "jianying"]).optional(),
 });
 type StatsInput = z.infer<typeof statsSchema>;
+const healthSchema = z.object({ projectId: uuid });
+type HealthInput = z.infer<typeof healthSchema>;
 
 const createSchema = z.object({
   projectId: uuid,
@@ -324,7 +327,11 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   handle("muxi:delivery:preflight", async (_event, raw: unknown) => {
     try {
-      return ok(await preflightDelivery(parseInput(preflightSchema, raw)));
+      const input = parseInput(preflightSchema, raw);
+      const result = await preflightDelivery(input);
+      // 记住这次结论，供 health 显示「上次检查于…」：用户点过一次预检，就不该再点第二次才看到环境状态。
+      rememberProjectPreflight(getEditPlan(input.editPlanId).projectId, result);
+      return ok(result);
     } catch (err) {
       return fail(err);
     }
@@ -416,6 +423,16 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
 
   // 历史耗时基准：按项目 + 目标取中位数，供任务卡把绝对秒数写成倍数。
   // 交付历史统计：这条方案到底稳不稳。取消不计入分母，样本不足时 successRate 为 null。
+  // 环境健康：上次预检的结论 + 它有多旧。unknown 必须与 ready 区分——没查过不等于正常。
+  handle("muxi:delivery:health", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(healthSchema, raw);
+      return ok(healthFor(input.projectId));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:stats", (_event, raw: unknown) => {
     try {
       const input = parseInput(statsSchema, raw);
@@ -525,6 +542,7 @@ const _ipcInputLocks: {
   audit: LockInput<DeliveryAuditInput, SchemaInputOf<typeof auditSchema>>;
   baseline: LockInput<BaselineInput, SchemaInputOf<typeof baselineSchema>>;
   stats: LockInput<StatsInput, SchemaInputOf<typeof statsSchema>>;
+  health: LockInput<HealthInput, SchemaInputOf<typeof healthSchema>>;
 } = {
   create: true,
   createFromVariant: true,
@@ -549,6 +567,7 @@ const _ipcInputLocks: {
   audit: true,
   baseline: true,
   stats: true,
+  health: true,
 };
 void _ipcInputLocks;
 
@@ -585,5 +604,6 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:audit": "audit",
   "muxi:delivery:baseline": "baseline",
   "muxi:delivery:stats": "stats",
+  "muxi:delivery:health": "health",
   "muxi:delivery:executeNext": null,
 };

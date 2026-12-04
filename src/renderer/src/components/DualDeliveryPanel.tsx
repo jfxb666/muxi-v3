@@ -24,6 +24,7 @@ import type { TimingBaseline } from "../lib/delivery-timings";
 import { statsLine, statsTone } from "../lib/delivery-stats-view";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
+import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 
@@ -45,6 +46,7 @@ import type {
   EditPlanListDto as EditPlanPage,
   PlanChainEntryDto,
   PreflightResultDto,
+  EnvironmentHealthDto,
   DeliveryAuditDto,
   DeliveryStatsDto,
   DeliveryDiagnosticsDto,
@@ -508,6 +510,17 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     setDiff(null);
   }, [selectedPlanId]);
   const [preflight, setPreflight] = useState<PreflightResultDto | null>(null);
+  const [health, setHealth] = useState<EnvironmentHealthDto | null>(null);
+  const loadHealth = useCallback(async () => {
+    if (!projectId) return;
+    const result = (await window.muxi.delivery.health({ projectId })) as IpcResult<EnvironmentHealthDto>;
+    // 静默失败：环境结论是辅助信息，读取失败不该把面板顶成错误态。
+    if (result.ok) setHealth(result.data);
+  }, [projectId]);
+  useEffect(() => {
+    setHealth(null);
+    void loadHealth();
+  }, [loadHealth]);
   useEffect(() => {
     // 计划换了，上一次的预检结论就不再成立。
     setPreflight(null);
@@ -545,11 +558,13 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         return;
       }
       setPreflight(result.data);
-      if (result.data.ready) setNotice("预检通过：素材、输出目录、草稿库与 CLI 都就绪");
+      // 预检即刷新环境结论：用户点过一次，就不该再点第二次才看到环境状态。
+      void loadHealth();
+      if (result.data.ready) setNotice("预检通过：素材、输出目录、草稿库与 CLI 就绪");
     } finally {
       setBusy("");
     }
-  }, [selectedPlanId]);
+  }, [selectedPlanId, loadHealth]);
 
   const runAudit = useCallback(async () => {
     setBusy("audit");
@@ -643,6 +658,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             {aggregate && <Chip tone={anyActive ? "warning" : aggregate.overall === "succeeded" ? "mint" : aggregate.overall === "partial" ? "warning" : "neutral"}>
               {aggregate.overall === "not_started" ? "未开始" : aggregate.overall === "partial" ? "部分成功" : aggregate.overall}
             </Chip>}
+            <Chip tone={healthChip(health).tone} title={healthChip(health).detail}>
+              {healthChip(health).label}
+            </Chip>
             <button
               className="mui-btn !px-2.5 !py-1 !text-[10px]"
               disabled={!plan || busy !== ""}
