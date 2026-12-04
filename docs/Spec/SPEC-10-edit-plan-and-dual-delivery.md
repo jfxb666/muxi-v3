@@ -1470,6 +1470,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四十八轮：拆出交付队列并断言其三条展示规则（`DeliveryQueue.tsx` + `tests/delivery-queue.render.test.ts`，§25.47）——面板 1111 → 1064 行 |
 | 2026-12-04 | 第四十九轮：预检与差异两块拆成组件并补渲染断言（`DeliveryPreflightPanel.tsx`、`PlanDiffPanel.tsx`、`diffSummary`，§25.48）——面板 1064 → 947 行，默认视图只放问题 |
 | 2026-12-04 | 第五十轮：把 CEP 入口的过滤/记忆/默认选择变成被测的产品代码（`src/renderer/src/lib/cep-entry.ts`，§25.49）——上一版测试抄了一份实现，改产品不会变红 |
+| 2026-12-04 | 第五十一轮：「实现只有一份」守卫（`tests/implementation-uniqueness.test.ts`，§25.50）——并做了注入式反证，确认它真的会红 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2332,3 +2333,17 @@ PASS | 聚合 | overall=succeeded
 **验收**：`tests/cep-entry-selector.test.ts` 12 例（全部导入产品实现）；全量 **137 文件 / 925 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **附：并行负载下的超时仍在**：本轮首次全量跑有 4 个 workflow 用例超时（14033 / 9154 / 6254 / 12565ms），原样重跑 137/925 全 PASS。与第 38 轮记录的是同一问题（并行 + 真实 fs/sqlite 的重用例超过默认超时），处理方式仍是串行复跑确认，不放宽阈值。
+
+### 25.50 把「不许再抄一份」变成会变红的用例（2026-12-04，第五十一轮）
+
+**上一轮的教训没有被固化成机制**：`tests/cep-entry-selector.test.ts` 抄实现了 `matchesQuery`，产品改坏它也不会红。改完那一个文件之后，同类风险仍然存在——只是这次靠我读到了。
+
+**做法**：`tests/implementation-uniqueness.test.ts` 扫描 `src/renderer/src/lib` 的全部导出函数名，再扫 `components/`、`pages/`、`hooks/`、`tests/`，凡在某个文件里出现同名 `function` 定义且该文件**没有 import 它**，即判为「重复实现」并指出路径。
+
+**为什么限定 renderer/lib 与这三类目录**：这条规则的成本在误报。主进程的服务名会出现在渲染层的 IPC 包装函数里（例如 `exportDiagnostics` 既是 `src/main/services/diagnostics-service.ts` 的导出，也是面板里调用 IPC 的同名包装），把它们算进来只会训练人忽略这条用例。范围收窄之后，当前仓库**零命中**，所以它是一条干净的守卫，不需要维护例外名单。
+
+**做了注入式反证**（不然没人知道这条用例会不会红）：临时新建 `src/renderer/src/components/ZzDupProbe.ts`，内容是 `function matchesQuery(...)` 的复制品 → 用例失败并指名 `src/renderer/src/components/ZzDupProbe.ts 重复定义 matchesQuery`；删除该文件后立即恢复绿。
+
+**同时防止「扫描失效而恒绿」**：用例先断言 `libExports.size > 30`。如果哪天目录改名或正则失配，扫描结果为空集时用例会先在这一步失败，而不是安静地「零命中通过」。
+
+**验收**：全量 **138 文件 / 926 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
