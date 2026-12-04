@@ -9,6 +9,7 @@ import { deliveryEvidence } from "../lib/delivery-evidence";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { diffDurationText, diffEmptyNotice, diffRowLabel, diffRows, diffStructuralNotes } from "../lib/plan-diff-view";
+import { compareDirectionNote, compareOptions, compareValidation, defaultBaselineId } from "../lib/plan-chain-compare";
 import { PREFLIGHT_STATUS_LABEL, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightVerdict, type PreflightStatus } from "../lib/preflight-view";
 import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
@@ -514,6 +515,15 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     })();
     return () => { alive = false; };
   }, [selectedPlanId, plans.length]);
+  const [baselineId, setBaselineId] = useState<string | null>(null);
+  useEffect(() => {
+    // 链换了就重算默认基线，否则会拿着上一条链的版本去对比（后端只校验同项目）。
+    setBaselineId(defaultBaselineId(chain, selectedPlanId));
+  }, [chain, selectedPlanId]);
+  const baselineOptions = compareOptions(chain, selectedPlanId);
+  const baselineVersion = chain.find((entry) => entry.planId === baselineId)?.planVersion ?? null;
+  const currentVersion = chain.find((entry) => entry.planId === selectedPlanId)?.planVersion ?? null;
+  const directionNote = compareDirectionNote(baselineVersion, currentVersion);
 
   const runPreflight = useCallback(async () => {
     if (!selectedPlanId) return;
@@ -533,12 +543,16 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   }, [selectedPlanId]);
 
   const showDiff = useCallback(async () => {
-    if (!plan?.supersedesPlanId) return;
+    const check = compareValidation(baselineId, selectedPlanId);
+    if (!check.ok) {
+      setError(check.reason);
+      return;
+    }
     setDiffLoading(true);
     try {
       const result = (await window.muxi.editPlans.diff({
-        leftPlanId: plan.supersedesPlanId,
-        rightPlanId: plan.id,
+        leftPlanId: baselineId!,
+        rightPlanId: selectedPlanId!,
       })) as IpcResult<EditPlanDiffDto>;
       if (!result.ok) {
         setError(result.message || result.error || "对比失败");
@@ -548,7 +562,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     } finally {
       setDiffLoading(false);
     }
-  }, [plan]);
+  }, [baselineId, selectedPlanId]);
 
   // aggregate.mp4 / .jianying 是状态字符串，任务行在 aggregate.jobs 里（按 target 取）。
   const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
@@ -624,14 +638,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             >
               {busy === "start" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />} 开始交付
             </button>
-            {plan?.supersedesPlanId && (
+            {baselineId && (
               <button
                 className="mui-btn !px-2.5 !py-1 !text-[10px]"
-                disabled={diffLoading}
-                title="与上一版做段级对比：加减了几段、改了哪几段、顺序与时长变化"
+                disabled={diffLoading || busy !== ""}
+                title="与下方选中的对比基线做段级对比（默认是上一版）：加减了几段、改了哪几段、顺序与时长变化"
                 onClick={() => void showDiff()}
               >
-                {diffLoading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} 对比上一版
+                {diffLoading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} 对比基线
               </button>
             )}
             <button className="mui-btn !px-2.5 !py-1 !text-[10px]" onClick={() => void loadPlans()} title="刷新列表">
@@ -658,6 +672,37 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               {entry.isHead && <span className="ml-1 opacity-70">·</span>}
             </button>
           ))}
+          {baselineOptions.length > 0 && (
+            <label className="ml-1 flex items-center gap-1 text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
+              对比基线
+              <select
+                className="mui-select !px-1.5 !py-0.5 !text-[9.5px]"
+                value={baselineId ?? ""}
+                onChange={(event) => {
+                  setBaselineId(event.target.value || null);
+                  setDiff(null);
+                }}
+                title="同项目的任意两个版本都能对比，不必相邻"
+              >
+                {baselineOptions.map((option) => (
+                  <option key={option.planId} value={option.planId}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {directionNote && (
+            <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>{directionNote}</span>
+          )}
+          {baselineId && (
+            <button
+              className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+              disabled={diffLoading || busy !== ""}
+              title="对比选中的基线与当前版本：加减了几段、改了哪几段、顺序与时长变化"
+              onClick={() => void showDiff()}
+            >
+              {diffLoading ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} 对比
+            </button>
+          )}
         </div>
       )}
 
