@@ -261,6 +261,8 @@ export interface ReclaimReportDto {
 export interface ReclaimRecordDto {
   id: string;
   projectId: string;
+  /** 执行这次删除的操作系统账户与主机（主进程取，渲染层无法伪造）。 */
+  requestedBy: string;
   listToken: string;
   removedCount: number;
   removedBytes: number;

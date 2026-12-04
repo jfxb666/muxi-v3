@@ -1119,7 +1119,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:stats` | `{ projectId, editPlanId?, target?, sinceDays? }` | `{ total, byStatus, decided, successRate, medianPortMs, windowDays, window }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率；给了 `sinceDays` 才返回窗口内的同口径数字（§25.86 / §25.109） |
 | `muxi:delivery:overview` | `{ projectId, editPlanId?, queueLimit? }` | `{ aggregate, stats, health, queue, at }` | 面板轮询的一次性快照：同一屏的数字来自同一时刻（§25.107） |
 | `muxi:delivery:reclaimables` | `{ projectId }` | `ReclaimReportDto` | 无引用项清单 + 清单指纹 `token`（§25.116） |
-| `muxi:delivery:reclaim` | `{ projectId, token, paths }` | `ReclaimRunResultDto` | 带指纹的安全删除：指纹不符整批拒绝（§25.117） |
+| `muxi:delivery:reclaim` | `{ projectId, token, paths, requestedBy? }` | `ReclaimRunResultDto` | 带指纹的安全删除：指纹不符整批拒绝；同一指纹只许成功一次；缺省归因由主进程补（§25.117、§25.136） |
 | `muxi:delivery:reclaimHistory` | `{ projectId, limit? }` | `ReclaimHistoryDto` | 最近若干次清理的审计记录，新的在前（§25.118） |
 | `muxi:delivery:diskUsage` | `{ projectId }` | `DiskUsageReportDto` | 成品/草稿/数据库三处占用：只扫不删、有界扫描（§25.115） |
 | `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
@@ -1567,6 +1567,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十三轮：批量交付的版本指纹必填（`startDeliveries` + IPC schema，§25.133）——缺一条整批拒绝，不降级成无核对 |
 | 2026-12-05 | 第一百三十四轮：重试与重做的边界（`delivery-service.ts` 的 `planVersionDrifted`/`headPlanOf`，§25.134）——计划改过之后，重试被拒并指向重做 |
 | 2026-12-05 | 第一百三十五轮：漂移时说出重做的代价（`delivery-budget.ts` 的 `redoCostLine`，§25.135）——同一套估算口径，不另立经验值 |
+| 2026-12-05 | 第一百三十六轮：清理审计可归因 + 同一清单只许删一次（`operator-identity.ts`、v32 `reclaim-attribution`，§25.136）——从「发生过」到「谁决定的」 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4230,3 +4231,23 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **沉默的条件**：时长缺失、0、负数、NaN 都返回 `null`，卡片不渲染这一行。宁可少一句话，也不给一个凭空的「约 0 秒」。
 
 **测试**：`tests/redo-cost.test.ts` 4 例（口径一致、与 `estimateBudget` 的字节数相同、不含固定开销、非法输入沉默）。**验收**：`tsc` 0 error；全量 **205 文件 / 1432 用例 PASS**；`npm run build` PASS。
+
+### 25.136 审计只说「删了什么」是不够的：归因与一次性指纹（2026-12-05，第一百三十六轮）
+
+**问题**：v31 的 `reclaim_records` 记了结论（删了哪些路径、多少字节、用了哪份清单指纹），但没记**谁**。一台机器上两个系统账户、或两个人先后用同一台机器时，事后没人能说清那次删除是按谁的判断执行的。没有归因的审计只能证明「发生过」，证明不了「谁决定的」。
+
+同时还有一个更隐蔽的漏洞：同一份清单指纹（`token`）可以被重放。第二次调用会重新算清单——如果文件已经不在了，指纹对不上，会被拦；但只要有人在这两步之间把同名文件放回去，第二次删除就会成功，并写下**第二条看起来一样的审计**。那是一条假证据。
+
+**做法**：
+
+1. **归因**（v32：`ALTER TABLE reclaim_records ADD COLUMN requested_by TEXT NOT NULL DEFAULT 'unknown'`）。取值优先级：调用方显式传入（`requestedBy`）→ 主进程侧的 `operatorIdentity()`（`os.userInfo().username + "@" + os.hostname()`）→ `unknown`。空白字符串不算身份。
+2. **一次性指纹**：`reclaim_records` 里已存在同一 `project_id + list_token` 的记录时，再来一次直接抛 `stale_reclaim_list`「这份清单已经执行过一次清理，请重新扫描后再确认」。索引 `idx_reclaim_records_token` 支撑这次查询。
+3. **历史行带上人**：`lastReclaimLine` 末尾追加 ` · alice@design-box`；`unknown` 与空值不写——那串字只会让人以为系统坏了。
+
+**为什么身份来自主进程而不是输入框**：本地桌面软件里，一个「操作人」输入框最终会变成永远没人改的默认值，审计价值归零。系统账户 + 主机名是这台机器上真实存在、且渲染层伪造不了的东西。渲染层仍可显式覆盖（`requestedBy`），那是给将来接多用户后端的口子，不是给用户手填的。
+
+**为什么重放要拦在删除之前而不是依赖指纹**：指纹只保证「你确认过的那批文件没变」，它不保证「这次删除还没发生过」。两件事必须分别守。
+
+**测试**：`tests/reclaim-attribution.test.ts` 4 例（显式身份落库、缺省补身份、空白串不算身份、重放被拒且只留一条审计）。另同步：`tests/migrations.test.ts` 与 `tests/migration-v30.test.ts` 的版本断言 31→32、`tests/spec-ipc-fields.test.ts` 的 §15.1 表行补 `requestedBy?`、`tests/reclaim-confirm.test.ts` 两处历史行断言跟随新格式。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **206 文件 / 1436 用例 PASS**；`npm run build` PASS。

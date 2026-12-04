@@ -169,6 +169,8 @@ export interface DeliveryReclaimInput {
   projectId: string;
   token: string;
   paths: string[];
+  /** 归因（§25.136）：留空则由主进程按系统账户与主机名补齐。 */
+  requestedBy?: string;
 }
 
 export interface DeliveryDiskUsageInput {

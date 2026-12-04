@@ -97,6 +97,7 @@ describe("清理提示", () => {
         {
           id: "r1",
           projectId: "p1",
+          requestedBy: "ops@muxi-box",
           listToken: "c".repeat(64),
           removedCount: 2,
           removedBytes: 2048,
@@ -107,7 +108,7 @@ describe("清理提示", () => {
       ],
       now,
     );
-    expect(line).toBe("上次清理 2 项 · 2 KB · 5 分钟前");
+    expect(line).toBe("上次清理 2 项 · 2 KB · 5 分钟前 · ops@muxi-box");
   });
 
   it("历史行：有被拒项时补一句，时间坏掉不编时间", () => {
@@ -117,6 +118,7 @@ describe("清理提示", () => {
         {
           id: "r2",
           projectId: "p1",
+          requestedBy: "ops@muxi-box",
           listToken: "d".repeat(64),
           removedCount: 1,
           removedBytes: 1024,
@@ -127,7 +129,7 @@ describe("清理提示", () => {
       ],
       now,
     );
-    expect(line).toBe("上次清理 1 项 · 1 KB · 时间未知（1 项被拒）");
+    expect(line).toBe("上次清理 1 项 · 1 KB · 时间未知（1 项被拒） · ops@muxi-box");
   });
 
 });

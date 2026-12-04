@@ -72,6 +72,11 @@ function agoLabel(createdAt: string, nowMs: number): string {
 export function lastReclaimLine(records: ReclaimRecordDto[], nowMs: number): string | null {
   const latest = records[0];
   if (!latest) return null;
-  const base = "上次清理 " + latest.removedCount + " 项 · " + formatDiskBytes(latest.removedBytes) + " · " + agoLabel(latest.createdAt, nowMs);
-  return latest.refused.length > 0 ? base + "（" + latest.refused.length + " 项被拒）" : base;
+  const base =
+    "上次清理 " + latest.removedCount + " 项 · " + formatDiskBytes(latest.removedBytes) + " · " + agoLabel(latest.createdAt, nowMs);
+  const refused = latest.refused.length > 0 ? base + "（" + latest.refused.length + " 项被拒）" : base;
+  // 归因是审计的一半：不写「谁」，这条流水只能证明「发生过」，证明不了「谁决定的」。
+  // 取不到身份（旧记录/受限环境）时不写「unknown」——那串字只会让人以为系统坏了。
+  const who = (latest.requestedBy ?? "").trim();
+  return who && who !== "unknown" ? refused + " · " + who : refused;
 }

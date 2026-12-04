@@ -6,6 +6,7 @@ import { app } from "electron";
 import { DeliveryError } from "../edit-plan/errors";
 import { getDatabase } from "../database/connection";
 import { normalizePathForCompare } from "../edit-plan/errors";
+import { operatorIdentity } from "./operator-identity";
 import { sha256Hex } from "../edit-plan/canonical";
 import { resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { MAX_SCAN_ENTRIES, MUXI_DRAFT_PREFIX } from "./delivery-disk-usage";
@@ -211,6 +212,8 @@ export interface ReclaimRunInput {
   trashRoot?: string;
   /** 回收站保留份数；默认 10。 */
   trashKeep?: number;
+  /** 谁按下的删除。缺省取主进程侧的操作者标识（§25.136）。 */
+  requestedBy?: string;
 }
 
 export interface ReclaimRunResult {
@@ -241,6 +244,14 @@ export function reclaimItems(input: ReclaimRunInput): ReclaimRunResult {
   if (input.paths.length === 0) throw new DeliveryError("invalid_input", "没有选择要清理的项");
   if (input.token !== current.token) {
     throw new DeliveryError("stale_reclaim_list", "可清理清单已变化，请重新扫描后再确认");
+  }
+  // 同一份清单指纹只允许成功执行一次：重放同一 token 等于把已经删掉的路径再删一遍，
+  // 而第二次的「审计」会声称删了同样的东西——那是假证据（§25.136）。
+  const replay = getDatabase()
+    .prepare("SELECT 1 AS seen FROM reclaim_records WHERE project_id = ? AND list_token = ? LIMIT 1")
+    .get(input.projectId, input.token) as unknown as { seen: number } | undefined;
+  if (replay) {
+    throw new DeliveryError("stale_reclaim_list", "这份清单已经执行过一次清理，请重新扫描后再确认");
   }
 
   const allowed = new Map(current.items.map((item) => [normalizePathForCompare(item.path), item] as const));
@@ -288,6 +299,7 @@ export function reclaimItems(input: ReclaimRunInput): ReclaimRunResult {
   const record: ReclaimRecord = {
     id: randomUUID(),
     projectId: input.projectId,
+    requestedBy: input.requestedBy?.trim() || operatorIdentity(),
     listToken: input.token,
     removedCount: removed.length,
     removedBytes: removed.reduce((sum, item) => sum + item.bytes, 0),
@@ -312,6 +324,8 @@ export function reclaimItems(input: ReclaimRunInput): ReclaimRunResult {
 export interface ReclaimRecord {
   id: string;
   projectId: string;
+  /** 执行这次删除的操作系统账户与主机（主进程取，渲染层伪造不了）。 */
+  requestedBy: string;
   /** 用户确认的那份清单指纹（与 report.token 相同）。 */
   listToken: string;
   removedCount: number;
@@ -324,12 +338,14 @@ export interface ReclaimRecord {
 function recordReclaim(record: ReclaimRecord): void {
   getDatabase()
     .prepare(
-      `INSERT INTO reclaim_records (id, project_id, list_token, removed_count, removed_bytes,
-        removed_json, refused_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO reclaim_records (id, project_id, requested_by, list_token, removed_count,
+        removed_bytes, removed_json, refused_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       record.id,
       record.projectId,
+      record.requestedBy,
       record.listToken,
       record.removedCount,
       record.removedBytes,
@@ -344,7 +360,8 @@ export function listReclaimRecords(projectId: string, limit = 20): ReclaimRecord
   const size = Math.max(1, Math.min(200, Math.trunc(limit)));
   const rows = getDatabase()
     .prepare(
-      `SELECT id, project_id, list_token, removed_count, removed_bytes, removed_json, refused_json, created_at
+      `SELECT id, project_id, requested_by, list_token, removed_count, removed_bytes, removed_json,
+              refused_json, created_at
          FROM reclaim_records WHERE project_id = ? ORDER BY rowid DESC LIMIT ?`,
     )
     .all(projectId, size) as unknown as Array<Record<string, unknown>>;
@@ -352,6 +369,7 @@ export function listReclaimRecords(projectId: string, limit = 20): ReclaimRecord
   return rows.map((row) => ({
     id: String(row.id),
     projectId: String(row.project_id),
+    requestedBy: String(row.requested_by ?? "unknown"),
     listToken: String(row.list_token),
     removedCount: Number(row.removed_count),
     removedBytes: Number(row.removed_bytes),

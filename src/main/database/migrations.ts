@@ -1109,6 +1109,19 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         ON reclaim_records(project_id, created_at DESC);
     `,
   },
+  {
+    version: 32,
+    name: "reclaim-attribution",
+    sql: `
+      -- v32：清理的归因（SPEC-10 §25.136）。
+      -- v31 只记「删了什么」，两台机器/两个账户共用一台机器时，
+      -- 事后没人能说清那次删除是按谁的判断执行的。
+      ALTER TABLE reclaim_records ADD COLUMN requested_by TEXT NOT NULL DEFAULT 'unknown';
+      -- 同一份清单指纹只允许执行一次删除：重放同一 token 等于把已删的路径再删一遍。
+      CREATE INDEX IF NOT EXISTS idx_reclaim_records_token
+        ON reclaim_records(project_id, list_token);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

@@ -121,6 +121,8 @@ const reclaimSchema = z.object({
   // 指纹：不校验格式细节，交给服务端比对；这里只挡住明显不成形的输入。
   token: z.string().min(16).max(128),
   paths: z.array(z.string().min(1).max(4096)).min(1).max(200),
+  // 归因（§25.136）：缺省由主进程按系统账户与主机名补齐，渲染层不需要（也不该）编一个。
+  requestedBy: z.string().min(1).max(160).optional(),
 });
 type ReclaimablesInput = z.infer<typeof reclaimablesSchema>;
 type ReclaimInput = z.infer<typeof reclaimSchema>;
