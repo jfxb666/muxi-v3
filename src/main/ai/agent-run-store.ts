@@ -15,7 +15,7 @@ export function insertAgentRun(run:PersistedAgentRun):void {
  .run(run.id,run.projectId,run.tool,run.status,run.progress,run.currentStep,run.result?JSON.stringify(run.result):null,run.error??null,run.createdAt,run.updatedAt);
 }
 export function saveAgentRun(run:PersistedAgentRun):void {
- getDatabase().prepare("UPDATE agent_runs SET status=?,progress=?,current_step=?,result_json=?,error=?,updated_at=? WHERE id=?")
+ getDatabase().prepare("UPDATE agent_runs SET status=?,progress=?,current_step=?,result_json=?,error=?,updated_at=? WHERE id=? AND status NOT IN ('completed','completed_with_errors','cancelled','failed')")
  .run(run.status,run.progress,run.currentStep,run.result?JSON.stringify(run.result):null,run.error??null,run.updatedAt,run.id);
 }
 export function persistAgentRunEvent(run:PersistedAgentRun,event:PersistedAgentRunEvent):void {
@@ -62,7 +62,7 @@ export function recoverInterruptedAgentRuns():number {
   const now=new Date().toISOString(),message="应用重启导致 Agent 任务中断；原任务记录与事件已保留，请检查关联扫描/证据任务后重新启动";
   db.exec("BEGIN IMMEDIATE");
   try {
-   db.prepare("UPDATE agent_runs SET status='failed',error=?,current_step=?,updated_at=? WHERE id=?").run(message,message,now,row.id);
+   db.prepare("UPDATE agent_runs SET status='failed',error=?,current_step=?,updated_at=? WHERE id=? AND status IN ('queued','running')").run(message,message,now,row.id);
    appendAgentRunEvent(row.id,{id:randomUUID(),at:now,type:"error",message});
    db.exec("COMMIT");
   } catch(error) {

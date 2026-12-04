@@ -125,7 +125,7 @@ export function invalidateWorkflowStageAndDependents(input: { runId: string; sta
       db.prepare("UPDATE workflow_stages SET status='pending',started_at=NULL,finished_at=NULL,error=NULL,validation_json=NULL WHERE run_id=? AND stage_id=? AND status IN ('pending','ready','blocked','completed','failed','skipped')")
         .run(input.runId, item.row.stage_id);
     }
-    db.prepare("UPDATE workflow_runs SET status='queued',current_stage_id=NULL,updated_at=? WHERE id=?").run(now, input.runId);
+    db.prepare("UPDATE workflow_runs SET status='queued',current_stage_id=NULL,updated_at=? WHERE id=? AND status <> 'cancelled'").run(now, input.runId);
     appendMaintenanceEvent(input.runId, "run.stages_invalidated", input.stageId, "阶段及其下游阶段已失效，等待重新执行", {
       reason: input.reason, invalidatedStageIds: affected.map(item => item.row.stage_id)
     });

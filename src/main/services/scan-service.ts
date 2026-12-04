@@ -105,7 +105,7 @@ export function cancelProjectScan(scanId: string): ScanRunRow {
   if (!scan) throw new Error(`扫描任务不存在: ${scanId}`);
   if (scan.status === "queued") {
     db.prepare(
-      "UPDATE project_scan_runs SET status = 'cancelled', cancel_requested = 1, finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
+      "UPDATE project_scan_runs SET status = 'cancelled', cancel_requested = 1, finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status NOT IN ('completed','completed_with_errors','failed','cancelled')"
     ).run(scanId);
     appendTaskEvent({ taskId: scanId, eventType: "scan_cancelled", stage: "cancelled", message: "扫描在启动前被取消" });
   } else if (scan.status === "running") {
@@ -122,7 +122,7 @@ export function recoverInterruptedScans(): number {
   ).all() as Array<{ id: string }>;
   for (const row of rows) {
     db.prepare(
-      "UPDATE project_scan_runs SET status = 'failed', error_message = '应用重启时扫描中断，可重新扫描（增量扫描会跳过已入库文件）', finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
+      "UPDATE project_scan_runs SET status = 'failed', error_message = '应用重启时扫描中断，可重新扫描（增量扫描会跳过已入库文件）', finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status NOT IN ('completed','completed_with_errors','failed','cancelled')"
     ).run(row.id);
     appendTaskEvent({ taskId: row.id, eventType: "recovered_failed", stage: "failed", message: "重启恢复：扫描任务中断，可重新扫描" });
   }
@@ -204,7 +204,7 @@ async function runScan(scanId: string): Promise<void> {
     const scan = getScanRun(scanId);
     if (!scan || scan.status !== "queued") return;
     db.prepare(
-      "UPDATE project_scan_runs SET status = 'running', started_at = datetime('now'), updated_at = datetime('now'), current_path = NULL WHERE id = ?"
+      "UPDATE project_scan_runs SET status = 'running', started_at = datetime('now'), updated_at = datetime('now'), current_path = NULL WHERE id = ? AND status NOT IN ('completed','completed_with_errors','failed','cancelled')"
     ).run(scanId);
     appendTaskEvent({ taskId: scanId, eventType: "scan_started", stage: "walking", message: "开始递归扫描项目目录" });
 
@@ -287,7 +287,7 @@ async function runScan(scanId: string): Promise<void> {
       : "completed";
     db.prepare(
       `UPDATE project_scan_runs SET status = ?, finished_at = datetime('now'), current_path = NULL,
-         updated_at = datetime('now') WHERE id = ?`
+         updated_at = datetime('now') WHERE id = ? AND status NOT IN ('completed','completed_with_errors','failed','cancelled')`
     ).run(finalStatus, scanId);
     appendTaskEvent({
       taskId: scanId,
@@ -305,10 +305,11 @@ async function runScan(scanId: string): Promise<void> {
 }
 
 function failScan(scanId: string, message: string): void {
+  console.log("FAILSCAN::", message.slice(0, 200));
   try {
     const db = getDatabase();
     db.prepare(
-      "UPDATE project_scan_runs SET status = 'failed', error_message = ?, finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
+      "UPDATE project_scan_runs SET status = 'failed', error_message = ?, finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status NOT IN ('completed','completed_with_errors','failed','cancelled')"
     ).run(message.slice(0, 1000), scanId);
     appendTaskEvent({ taskId: scanId, eventType: "scan_failed", stage: "failed", message: message.slice(0, 500) });
   } catch { /* database may be closing */ }

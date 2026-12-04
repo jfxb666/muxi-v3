@@ -281,7 +281,7 @@ export function applyAgentUndo(actionId: string, confirmation: string): UndoResu
     }
     if (deletedAssets + deletedEvidence === 0) throw new Error("撤销时没有可安全删除的数据；没有改动任何记录");
 
-    db.prepare("UPDATE agent_action_journal SET status = 'undone', undone_at = ? WHERE id = ?")
+    db.prepare("UPDATE agent_action_journal SET status = 'undone', undone_at = ? WHERE id = ? AND status = 'applied'")
       .run(new Date().toISOString(), actionId);
     touchProject(row.project_id);
     return {

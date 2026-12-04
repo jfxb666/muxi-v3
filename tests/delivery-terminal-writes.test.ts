@@ -105,16 +105,7 @@ describe("编辑计划的状态谓词", () => {
  * 要改其中一个模块时，顺手把它那一行补上谓词，基线数字手动下调——
  * 这正是"只许减"的意思：数字只有在真的修好之后才允许变小。
  */
-const UNGUARDED_STATUS_WRITES_BASELINE: Record<string, number> = {
-  "src/main/ai/agent-action-journal.ts::agent_action_journal": 1,
-  "src/main/ai/agent-run-store.ts::agent_runs": 2,
-  "src/main/services/batch-service.ts::batches": 1,
-  "src/main/services/export-service.ts::export_records": 2,
-  "src/main/services/recovery-service.ts::render_jobs": 1,
-  "src/main/services/scan-service.ts::project_scan_runs": 3,
-  "src/main/services/story-batch-planner.ts::batches": 1,
-  "src/main/workflows/maintenance.ts::workflow_runs": 1,
-};
+const UNGUARDED_STATUS_WRITES_BASELINE: Record<string, number> = {};
 
 function countUnguardedStatusWrites(): Record<string, number> {
   const counts: Record<string, number> = {};

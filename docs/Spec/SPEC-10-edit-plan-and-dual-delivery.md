@@ -1485,6 +1485,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十三轮：棘轮 35→28，`clips` 7 处补谓词 + `updateJob` 盲区用类型关掉（`render-service.ts`，§25.62）——`updateJob({status})` 现在是编译错误 |
 | 2026-12-04 | 第六十四轮：棘轮 28→18，`workflow_runs` 10 处收进 `setRunStatus`（`workflow-service.ts`，§25.63）——写窄的条件被两条既有用例撞出来 |
 | 2026-12-04 | 第六十五轮：棘轮 18→12，阶段与识别任务的 6 处状态写入补谓词（`workflow-service.ts` / `maintenance.ts` / `analysis-service.ts`，§25.64）——`analysis_runs` 的实际数量比基线记的多 1 |
+| 2026-12-04 | 第六十六轮：棘轮清零 12→0（8 个模块、12 处），并把三个自己改出的回归写进文档（§25.65）——窄条件比宽条件危险 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2667,3 +2668,27 @@ function transitionJobRow(jobId: string, from: string | string[], fields: JobFie
 **一处值得记录的发现**：`analysis-service.ts` 的 `completed` 写回（`:399-403`）没有任何状态条件——识别的最终结论可以被一次迟到的成功响应覆盖掉后来的失败，反之亦然。基线只记了 3 处，实际是 4 处，因为我最初的扫描把它算在「多行模板字符串 + `WHERE id = ?` 后接反引号」的形状里，去重时被合并了；改完再跑基线校验，数字自己对上了，说明**基线校验的正确用法是「改完立刻跑」，让棘轮去核对，而不是靠我数**。
 
 **验收**：全量 **142 文件 / 964 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。剩余 12 处：`project_scan_runs` 3、`agent_runs` 2、`export_records` 2、`batches` 2（batch-service + story-batch-planner）、`render_jobs`（recovery-service）1、`agent_action_journal` 1、`workflow_runs`（maintenance）1。
+
+## 25.65 棘轮清零 12→0：剩下的 12 处，以及我自己改出来的 3 个回归（2026-12-04，第六十六轮）
+
+**收尾这一轮把最后 12 处全部补上**，基线清空为 `{}`。从此这条守卫的含义变成：**任何新增的裸写状态都会失败**，不再有「历史欠账」。
+
+| 位置 | 补的条件 |
+| --- | --- |
+| `agent-action-journal` 撤销 | `AND status = 'applied'` |
+| `agent-run-store` 通用更新 / 中断失败 | `AND status NOT IN (终态四态)` / `AND status IN ('queued','running')` |
+| `batch-service`、`story-batch-planner` 质量门槛写回 | `AND status NOT IN ('rendered','archived')` |
+| `export-service` 成功 / 失败 | `AND status NOT IN ('exported','failed','cancelled')` |
+| `recovery-service` 重启失败 | `AND status NOT IN ('completed','qa_failed','failed','cancelled')` |
+| `scan-service` 取消 / 中断 / 开始 / 收尾 | 除终态外均允许写入 |
+| `maintenance` 失效后重开 run | `AND status <> 'cancelled'` |
+
+**这一轮真正值得写下来的是我改出的三个回归**，全部由既有用例当场抓住：
+
+1. **`UPDATE assets … AND status NOT IN (…)` → 运行时 `no such column: status`**：`assets` 表根本没有 `status` 列（它是 `availability_status`）。原因是我用全局字符串替换改条件，把同文件里 `assets` 的那条语句一起改了。教训：**改 SQL 条件必须逐条看表结构**，批量替换在 SQL 上等于盲改。
+2. **`workflow_runs` 失效重开被拦**：我先写成 `status IN ('queued','running','paused')`，而失效操作恰恰发生在 run 已 `completed` 的时候——用例报 `expected 'queued', got 'completed'`。放宽为「除已取消外都能重开」。
+3. **`render_jobs` 重启恢复被拦**：先写成 `IN ('queued','running')`，但 QA 中断的任务状态是 `qa_checking`，正是这条恢复要处理的场景。改为除终态外都允许。
+
+**三条共同的教训**：窄条件比宽条件更危险——写宽只是白做一次判断，写窄会让功能静默失效，而**只有当既有用例恰好覆盖那条路径时才会暴露**。这三条都是既有用例替我发现的，不是我想出来的。反过来说，这也是为什么「补谓词」不能只靠读代码。
+
+**验收**：全量 **142 文件 / 964 用例 PASS**（首跑 3 个 workflow 用例并行超时 9.4s，重跑全绿）；`tsc -b --noEmit` 0 error；`npm run build` PASS。

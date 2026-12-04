@@ -156,7 +156,7 @@ export async function exportRender(input: ExportInput): Promise<ExportRecordRow>
 
     db.prepare(
       `UPDATE export_records SET status = 'exported', file_size_bytes = ?, content_hash = ?,
-         completed_at = datetime('now') WHERE id = ?`
+         completed_at = datetime('now') WHERE id = ? AND status NOT IN ('exported','failed','cancelled')`
     ).run(stat.size, digest, id);
     if (movedOriginal) {
       try { fs.rmSync(backupPath, { force: true }); movedOriginal = false; } catch { /* keep backup */ }
@@ -181,7 +181,7 @@ export async function exportRender(input: ExportInput): Promise<ExportRecordRow>
       } catch { /* keep backup */ }
     }
     db.prepare(
-      "UPDATE export_records SET status = 'failed', error_message = ? WHERE id = ?"
+      "UPDATE export_records SET status = 'failed', error_message = ? WHERE id = ? AND status NOT IN ('exported','failed','cancelled')"
     ).run(message.slice(0, 1000), id);
     appendTaskEvent({ taskId: job.id, eventType: "export_failed", stage: "failed", message: message.slice(0, 500) });
     log.warn(`导出失败: ${sanitizeLogMessage(message)}`);

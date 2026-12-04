@@ -410,7 +410,7 @@ export function generateStoryBatchPlan(
       nextStep,
       variantCount: baseline.variantCount,
     };
-    db.prepare("UPDATE batches SET status = ?, estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, quality_report = ?, updated_at = datetime('now') WHERE id = ?")
+    db.prepare("UPDATE batches SET status = ?, estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, quality_report = ?, updated_at = datetime('now') WHERE id = ? AND status NOT IN ('rendered','archived')")
       .run(
         // 门槛没过不等于方案作废：方案照样保留给人看，但批次不能自称"可渲染"，必须先把质量讲清楚。
         qualityGate.passed ? "ready_to_render" : "quality_below_threshold",

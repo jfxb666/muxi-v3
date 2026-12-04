@@ -382,7 +382,7 @@ export function generateBatchPlan(batchId: string, options: { onlyIfEmpty?: bool
     const baseline = buildQualityBaseline(batchId, db);
     qualityGate = evaluateQualityGate(baseline, batch.quality_threshold, detectQualityCapabilities(batchId, db));
     db.prepare(
-      "UPDATE batches SET status = ?, estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, quality_report = ?, updated_at = datetime('now') WHERE id = ?"
+      "UPDATE batches SET status = ?, estimated_capacity_min = ?, estimated_capacity_max = ?, estimated_reason = ?, quality_report = ?, updated_at = datetime('now') WHERE id = ? AND status NOT IN ('rendered','archived')"
     ).run(
       qualityGate.passed ? "ready_to_render" : "quality_below_threshold",
       Math.max(0, Math.floor(totalVariantCount.count * 0.8)),

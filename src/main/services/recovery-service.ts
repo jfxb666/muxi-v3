@@ -29,7 +29,7 @@ export function recoverInterruptedJobs(): RecoveryReport {
         : "应用重启时任务中断；发现遗留输出，未确认为本次结果，已标记失败，重试会重新渲染"
       : "应用重启时任务中断，可重试";
     db.prepare(
-      "UPDATE render_jobs SET status = 'failed', progress_stage = 'failed', error_code = 'APP_RESTART', error_message = ?, updated_at = datetime('now') WHERE id = ?"
+      "UPDATE render_jobs SET status = 'failed', progress_stage = 'failed', error_code = 'APP_RESTART', error_message = ?, updated_at = datetime('now') WHERE id = ? AND status NOT IN ('completed','qa_failed','failed','cancelled')"
     ).run(message, job.id);
     appendTaskEvent({
       taskId: job.id,
