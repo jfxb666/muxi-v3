@@ -7,6 +7,7 @@ import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, Progres
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
+import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 
@@ -539,9 +540,37 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // aggregate.mp4 / .jianying 是状态字符串，任务行在 aggregate.jobs 里（按 target 取）。
   const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
   const anyActive = jobs.some((job) => ACTIVE.has(job.status));
+  // 三步引导：只指「下一步」，全部走通后自己消失（常驻引导会变成噪音）。
+  const steps = onboardingSteps({
+    planCount: planTotal,
+    selectedPlanId,
+    planStatus: plan?.status ?? null,
+    overall: aggregate?.overall ?? null,
+  });
 
   return (
     <Panel className="mb-3">
+      {!onboardingComplete(steps) && (
+        <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2.5" data-testid="cep-onboarding">
+          {steps.map((step, index) => (
+            <span
+              key={step.id}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px]"
+              title={step.detail}
+              style={{
+                background: step.done ? "var(--color-mint-dim)" : step.current ? "var(--color-amber-dim)" : "var(--color-surface-2)",
+                color: step.done ? "var(--color-mint)" : step.current ? "var(--color-amber)" : "var(--color-text-dim)",
+              }}
+            >
+              {step.done ? <CheckCircle2 size={9} /> : <span className="font-mono">{index + 1}</span>}
+              {step.label}
+            </span>
+          ))}
+          <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
+            {steps.find((step) => step.current)?.detail}
+          </span>
+        </div>
+      )}
       <PanelHead
         title="双交付（CEP）"
         icon={ClipboardList}

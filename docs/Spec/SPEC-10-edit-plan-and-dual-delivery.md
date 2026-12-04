@@ -1457,6 +1457,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十五轮：CEP 入口选择器的过滤与记忆（`DualDeliveryPanel.tsx` + `tests/cep-entry-selector.test.ts`，§25.34）——批次 >8 才显示过滤框，选择记忆按项目存 localStorage |
 | 2026-12-04 | 第三十六轮：项目交付队列（`listDeliveryJobs` 过滤 + `delivery-queue.ts` + 面板队列区，§25.35）——过滤放进 SQL，避免长尾失败把在跑的任务挤出窗口 |
 | 2026-12-04 | 第三十七轮：批量重试可重试失败件（`retryFailedDeliveries` + `muxi:delivery:retryFailed` + 队列按钮，§25.36）——只碰 failed，跳过项必须带原因 |
+| 2026-12-04 | 第三十八轮：首次使用三步引导（`src/renderer/src/lib/delivery-onboarding.ts` + 面板引导条，§25.37）——只指下一步，走通后自动消失 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2063,3 +2064,22 @@ PASS | 聚合 | overall=succeeded
 **界面**：队列头部在存在候选时出现「重试可重试的失败件（N）」，N 由 `retryableFailedJobs()` 在渲染层算，判定规则与后端逐字一致（多放行一条，用户点下去就收到 `attempts_exhausted`；少放行一条，那条任务永远没人处理）。返回后把 `describeRetryOutcome()` 的一句话写进提示：`已重新排队 2 条；跳过 1 条（次数已用尽）；跳过 2 条（错误重跑也不会变）`。
 
 **验收**：`tests/delivery-queue-query.test.ts` 9 例（原 5 例 + 批量重试 4 例：重排/跳过原因/不碰取消与成功/单计划范围/事件标记 `bulk`）；`tests/delivery-queue-lines.test.ts` 12 例（原 9 例 + 候选判定一致性、空结果文案、跳过原因文案）；契约 channel 面 19 → **20**（`tests/delivery-ipc.test.ts` 同步）。全量 **126 文件 / 813 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.37 首次使用引导：指出下一步，而不是罗列全部能力（2026-12-04，第三十八轮）
+
+**问题**：导出页的双交付面板跑起来之后，新用户看到的是三个下拉框、一张计划表、两条交付卡、队列和十几个按钮。控件本身的顺序（生成 → 校验 → 预检 → 交付）不等于**用户该做的顺序**：没有 CEP 时「预检」是灰的，校验没通过时「开始交付」会失败，而这些都只在点击之后才暴露。
+
+**做法**：`onboardingSteps({ planCount, selectedPlanId, planStatus, overall })` 返回三步（`plan` / `validate` / `deliver`），每步带 `label`、`detail`、`done`、`current`；面板顶部的圆角 chip 条只把 `current` 那一步的 `detail` 展开成一句话，`onboardingComplete()` 为真时整条消失。
+
+**四条判定规则**（都有对应用例）：
+
+1. `plan` 完成 = 有计划**且**已选中——只看到表里有行、没选中，仍然不知道该点什么；
+2. `validate` 完成 = 选中计划状态为 `validated` 或 `locked`（锁定只锁内容，不代表性不可交付）；
+3. `planStatus === 'rejected'` 时 `detail` 明确写「校验未通过：按提示回去改片段，或重新生成」，而不是含糊的「去校验」；
+4. `deliver` 完成 = `overall` 存在且不是 `not_started`——**失败也算走完**。失败之后用户需要的是错误码与重试，不是重新被教一遍怎么开始。
+
+**取舍**：引导条不常驻。它只服务第一次走通，走通后消失；常驻的引导条会变成和被引导内容抢注意力的噪音，而真正的常驻信息（队列、状态 chip、证据 chip）已经在各自位置。
+
+**验收**：`tests/cep-onboarding.test.ts` 6 例（初始指向生成、有表未选、选中已校验、被拒文案、失败也算走完、locked 与 validated 等价）。全量 **127 文件 / 819 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**附：并行负载下的已知抖动**：本轮首次全量跑有 3 个 workflow 用例超时（`workflow stage invalidation` 6490ms、`workflow artifact garbage collection` 的「never deletes during a preview」19218ms 与「deletes only the confirmed candidate set」7383ms），紧接着原样重跑 **127/819 全 PASS**。这是从基线起就存在的“并行 + 真实 fs/sqlite 的重用例超过默认超时”问题，不是本轮改动引入；处理方式仍是串行复跑确认（`--no-file-parallelism`），而不是放宽阈值。
