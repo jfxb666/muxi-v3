@@ -1,66 +1,82 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
+import {
+  matchesQuery,
+  parseEntryMemory,
+  pickBatchId,
+  pickVariantId,
+  serializeEntryMemory,
+} from "../src/renderer/src/lib/cep-entry";
 
-// 面板里的过滤与记忆逻辑抽成了纯函数才能测；组件本身靠 build/tsc 保证形状。
-// matchesQuery 的语义：大小写不敏感子串；空查询放行全部。
-function matchesQuery(text: string, query: string): boolean {
-  if (!query.trim()) return true;
-  return text.toLowerCase().includes(query.trim().toLowerCase());
-}
+// 这组用例从产品代码导入实现。上一版把 matchesQuery 在测试里抄了一遍再测，
+// 结果产品改了、测试照旧绿——那种测试只能证明「我抄的版本是对的」。
 
-// localStorage 记忆的读写语义：损坏的 JSON 当作没有记忆，而不是抛错。
-function readMemory(text: string | null): { batchId: string; variantId: string } | null {
-  if (!text) return null;
-  try {
-    const parsed = JSON.parse(text) as { batchId?: string; variantId?: string };
-    if (parsed && typeof parsed.batchId === "string" && typeof parsed.variantId === "string") {
-      return { batchId: parsed.batchId, variantId: parsed.variantId };
-    }
-  } catch {
-    // 与面板一致：坏数据当没有。
-  }
-  return null;
-}
-
-describe("CEP 入口选择器：过滤与记忆", () => {
-  it("空查询放行全部", () => {
-    expect(matchesQuery("任何名字", "   ")).toBe(true);
-    expect(matchesQuery("anything", "")).toBe(true);
-  });
-
+describe("过滤口径", () => {
   it("大小写不敏感的子串匹配", () => {
-    expect(matchesQuery("MUXI 爆点组 v2", "爆点")).toBe(true);
-    expect(matchesQuery("Batch Alpha", "alpha")).toBe(true);
-    expect(matchesQuery("Batch Alpha", "ALPHA")).toBe(true);
+    expect(matchesQuery("短剧-A组", "a组")).toBe(true);
+    expect(matchesQuery("Short Drama B", "DRAMA")).toBe(true);
+    expect(matchesQuery("批次三", "四")).toBe(false);
   });
 
-  it("不含子串就滤掉", () => {
-    expect(matchesQuery("Batch Alpha", "beta")).toBe(false);
-  });
-
-  it("恢复合法记忆", () => {
-    expect(readMemory('{"batchId":"b1","variantId":"v1"}')).toEqual({ batchId: "b1", variantId: "v1" });
-  });
-
-  it("损坏或形状不对的记忆当作没有，不抛错", () => {
-    expect(readMemory(null)).toBeNull();
-    expect(readMemory("{not json")).toBeNull();
-    expect(readMemory('{"batchId":"b1"}')).toBeNull();
-    expect(readMessage_missing_variant()).toBeNull();
-  });
-
-  it("记忆优先于列表默认值（顺序语义）", () => {
-    // 面板里 setGenBatch(current || stored?.batchId || first)：
-    // 记忆存在时它赢，记忆不存在时才落到第一个批次。
-    const stored = readMemory('{"batchId":"b9","variantId":"v9"}');
-    const firstBatch = "b1";
-    const initial = "";
-    expect(initial || stored?.batchId || firstBatch).toBe("b9");
-    const none = readMemory("{bad");
-    expect(initial || none?.batchId || firstBatch).toBe(firstBatch);
+  it("空查询与纯空白放行全部", () => {
+    expect(matchesQuery("任意", "")).toBe(true);
+    expect(matchesQuery("任意", "   ")).toBe(true);
   });
 });
 
-function readMessage_missing_variant(): { batchId: string; variantId: string } | null {
-  // 形状不对（缺 variantId）应当返回 null，与 readMemory 相同语义。
-  return readMemory('{"batchId":"b1","variantId":123}');
-}
+describe("记忆格式", () => {
+  it("读写互逆，且只保留两个字段", () => {
+    const text = serializeEntryMemory({ batchId: "b1", variantId: "v1" });
+    expect(parseEntryMemory(text)).toEqual({ batchId: "b1", variantId: "v1" });
+    expect(JSON.parse(serializeEntryMemory({ batchId: "b1", variantId: "v1" }))).toEqual({ batchId: "b1", variantId: "v1" });
+  });
+
+  it("损坏的 JSON、缺字段、类型不对都当作没有记忆", () => {
+    expect(parseEntryMemory("{oops")).toBeNull();
+    expect(parseEntryMemory(null)).toBeNull();
+    expect(parseEntryMemory("")).toBeNull();
+    expect(parseEntryMemory('{"batchId":"b1"}')).toBeNull();
+    expect(parseEntryMemory('{"batchId":1,"variantId":"v1"}')).toBeNull();
+    expect(parseEntryMemory('"just a string"')).toBeNull();
+  });
+});
+
+describe("默认批次", () => {
+  const batches = [{ id: "b1" }, { id: "b2" }];
+
+  it("当前值仍然存在就保留（切批次后不该被记忆拽回去）", () => {
+    expect(pickBatchId("b2", { batchId: "b1", variantId: "v1" }, batches)).toBe("b2");
+  });
+
+  it("当前值为空时用记忆", () => {
+    expect(pickBatchId("", { batchId: "b2", variantId: "v9" }, batches)).toBe("b2");
+  });
+
+  it("记忆里的批次已被删除时退回第一个，而不是返回一个不存在的 id", () => {
+    expect(pickBatchId("", { batchId: "b_gone", variantId: "v1" }, batches)).toBe("b1");
+  });
+
+  it("没有批次时返回空串，调用方据此显示「（无批次）」", () => {
+    expect(pickBatchId("", { batchId: "b1", variantId: "v1" }, [])).toBe("");
+  });
+});
+
+describe("默认方案", () => {
+  const variants = [{ id: "v1" }, { id: "v2" }];
+
+  it("当前值仍然存在就保留", () => {
+    expect(pickVariantId("v2", { batchId: "b1", variantId: "v1" }, "b1", variants)).toBe("v2");
+  });
+
+  it("记忆里的方案属于当前批次时优先于第一个", () => {
+    expect(pickVariantId("", { batchId: "b1", variantId: "v2" }, "b1", variants)).toBe("v2");
+  });
+
+  it("记忆里的方案属于别的批次时不采用——否则会静默带入另一个批次的方案", () => {
+    expect(pickVariantId("", { batchId: "b_other", variantId: "v2" }, "b1", variants)).toBe("v1");
+  });
+
+  it("方案被删掉时退回第一个；批次里没有方案时返回空串", () => {
+    expect(pickVariantId("", { batchId: "b1", variantId: "v_gone" }, "b1", variants)).toBe("v1");
+    expect(pickVariantId("", null, "b1", [])).toBe("");
+  });
+});

@@ -18,6 +18,7 @@ import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } fr
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 import { DeliveryJobCard } from "./DeliveryJobCard";
 import { DeliveryQueue } from "./DeliveryQueue";
+import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { PlanDiffPanel } from "./PlanDiffPanel";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
@@ -163,21 +164,15 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       const result = (await window.muxi.batches.list({ projectId })) as IpcResult<Array<{ id: string; name: string }>>;
       if (cancelled || !result.ok) return;
       setBatches(result.data.map((row) => ({ id: row.id, name: row.name })));
-      // 先恢复上次的选择，再考虑默认第一个：记忆优先于列表顺序。
-      let stored: { batchId: string; variantId: string } | null = null;
+      // 记忆先读、再判兼容：批次被删掉时不能拿不存在的 id 当选中值。
+      let stored = null as ReturnType<typeof parseEntryMemory>;
       try {
-        const text = window.localStorage.getItem(memoryKey);
-        if (text) {
-          const parsed = JSON.parse(text) as { batchId?: string; variantId?: string };
-          if (parsed && typeof parsed.batchId === "string" && typeof parsed.variantId === "string") {
-            stored = { batchId: parsed.batchId, variantId: parsed.variantId };
-          }
-        }
+        stored = parseEntryMemory(window.localStorage.getItem(memoryKey));
       } catch {
-        // 记忆损坏就当没有，不影响功能。
+        // localStorage 本身不可用（隐私模式）时同样按「没有记忆」处理。
       }
       setMemory(stored);
-      setGenBatch((current) => current || stored?.batchId || result.data[0]?.id || "");
+      setGenBatch((current) => pickBatchId(current, stored, result.data));
     })();
     return () => {
       cancelled = true;
@@ -196,19 +191,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       >;
       if (cancelled || !result.ok) return;
       setVariants(result.data.map((row) => ({ id: row.id, title: row.title ?? row.id.slice(0, 8) })));
-      const preferred = memory?.batchId === genBatch ? memory.variantId : "";
-      setGenVariant((current) => current || preferred || result.data[0]?.id || "");
+      // 记忆里的方案只有在它属于当前批次时才可用，否则会把别的批次的选择带过来。
+      setGenVariant((current) => pickVariantId(current, memory, genBatch, result.data));
     })();
     return () => {
       cancelled = true;
     };
   }, [genBatch, memory]);
 
-  // 简单子串过滤就够：这个入口的目的是“找到那个批次”，不是全文检索。
-  function matchesQuery(text: string, query: string): boolean {
-    if (!query.trim()) return true;
-    return text.toLowerCase().includes(query.trim().toLowerCase());
-  }
   async function createFromVariant() {
     if (!genVariant) return;
     setBusy("generate");
@@ -694,7 +684,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             setGenBatch(event.target.value);
             setGenVariant("");
             try {
-              window.localStorage.setItem(memoryKey, JSON.stringify({ batchId: event.target.value, variantId: "" }));
+              window.localStorage.setItem(memoryKey, serializeEntryMemory({ batchId: event.target.value, variantId: "" }));
             } catch {
               // localStorage 不可用（隐私模式等）就跳过记忆，不挡主流程。
             }
@@ -723,7 +713,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           onChange={(event) => {
             setGenVariant(event.target.value);
             try {
-              window.localStorage.setItem(memoryKey, JSON.stringify({ batchId: genBatch, variantId: event.target.value }));
+              window.localStorage.setItem(memoryKey, serializeEntryMemory({ batchId: genBatch, variantId: event.target.value }));
             } catch {
               // 同上：记忆失败不挡主流程。
             }

@@ -1469,6 +1469,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四十七轮：拆出任务卡并做服务端渲染测试（`DeliveryJobCard.tsx` + `delivery-labels.ts` + `tests/delivery-job-card.render.test.ts`，§25.46）——按钮矩阵从「只能人工点」变成断言 |
 | 2026-12-04 | 第四十八轮：拆出交付队列并断言其三条展示规则（`DeliveryQueue.tsx` + `tests/delivery-queue.render.test.ts`，§25.47）——面板 1111 → 1064 行 |
 | 2026-12-04 | 第四十九轮：预检与差异两块拆成组件并补渲染断言（`DeliveryPreflightPanel.tsx`、`PlanDiffPanel.tsx`、`diffSummary`，§25.48）——面板 1064 → 947 行，默认视图只放问题 |
+| 2026-12-04 | 第五十轮：把 CEP 入口的过滤/记忆/默认选择变成被测的产品代码（`src/renderer/src/lib/cep-entry.ts`，§25.49）——上一版测试抄了一份实现，改产品不会变红 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2310,3 +2311,24 @@ PASS | 聚合 | overall=succeeded
 **验收**：`tests/delivery-panels.render.test.ts` 11 例（默认只放问题、结论按 fail 变色、只有提醒时的措辞、刚跑过/过期的时效、零检查不冒充通过；差异的结论常显、明细默认收起、未变段数单列、完全一致的说明、样式/交付参数 chip）。全量 **137 文件 / 919 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **教训**：用行首缩进 `      )}` 定位 JSX 块尾才可靠；我第一次用 `startWith` 匹配 `)}` 把块切坏，`tsc` 立刻报 `Expected corresponding JSX closing tag`，`git checkout --` 回到 HEAD 再按精确缩进重做。
+
+### 25.49 测试抄了一份实现，等于没测（2026-12-04，第五十轮）
+
+**发现**：`tests/cep-entry-selector.test.ts` 开头写着「面板里的过滤与记忆逻辑抽成了纯函数才能测」，然后**在测试文件里把 `matchesQuery` 和记忆解析重新写了一遍**再断言。产品代码里那份当时还留在面板内部（`DualDeliveryPanel.tsx` 里的局部函数与内联 `localStorage` 代码）。两份实现，一份测另一份：产品改坏了测试照样绿。
+
+**修法**：真正抽出 `src/renderer/src/lib/cep-entry.ts`，面板改为导入，测试改为导入——同一份代码。顺手补了此前不存在的默认选择规则：
+
+| 函数 | 规则 |
+| --- | --- |
+| `parseEntryMemory(raw)` | 损坏 JSON / 缺字段 / 字段类型不对 / 空串 / `null` 一律当作**没有记忆** |
+| `pickBatchId(current, stored, batches)` | 当前值仍存在 > 记忆（且该批次仍存在）> 第一个 > 空串 |
+| `pickVariantId(current, stored, batchId, variants)` | 当前值仍存在 > 记忆（**且属于当前批次**）> 第一个 > 空串 |
+
+**两条此前只靠「碰巧没出事」的规则，现在写死了**：
+
+1. 记忆里的批次被删掉后，**不能**把那个不存在的 id 当作选中值——否则下拉框显示空白、提交时是空串，用户以为选上了；
+2. 记忆里的方案属于另一个批次时**不采用**——否则切批次会把上一个批次的方案静默带过来。
+
+**验收**：`tests/cep-entry-selector.test.ts` 12 例（全部导入产品实现）；全量 **137 文件 / 925 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**附：并行负载下的超时仍在**：本轮首次全量跑有 4 个 workflow 用例超时（14033 / 9154 / 6254 / 12565ms），原样重跑 137/925 全 PASS。与第 38 轮记录的是同一问题（并行 + 真实 fs/sqlite 的重用例超过默认超时），处理方式仍是串行复跑确认，不放宽阈值。
