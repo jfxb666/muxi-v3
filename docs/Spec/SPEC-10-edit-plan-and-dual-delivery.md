@@ -1515,6 +1515,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十六轮：交付历史统计（`src/main/services/delivery-stats.ts` + `muxi:delivery:stats`，§25.86）——取消不进分母，样本不足不给百分比 |
 | 2026-12-04 | 第八十七轮：环境健康快照（`src/main/services/delivery-health.ts` + `src/renderer/src/lib/delivery-health-view.ts`，§25.87）——没查过 ≠ 正常，过期 ≠ 有问题 |
 | 2026-12-04 | 第八十八轮：队列头一句话（`src/renderer/src/lib/delivery-queue-health.ts`，§25.88）——12 个失败归到同一个原因上，没有证据就不下结论 |
+| 2026-12-04 | 第八十九轮：环境归因表收进 shared（`src/shared/delivery-environment.ts`，§25.89）——队列头与诊断包引用同一张表，不再各抄一份 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3214,3 +3215,24 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **验收**：`tests/delivery-queue-health.test.ts` 9 例（分组排序、成功件不计、四态话术、blocked 同源/不同源、ready 反向结论、安静情形）。接线时队列组件接收 `health` 并在统计行上方渲染 chip + 一句 detail（`data-testid="queue-health"`）。全量 **159 文件 / 1094 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **顺带修掉的一处测试缺陷**：`tests/delivery-health.test.ts` 的「按项目分别缓存」用了默认 `now`（真实时钟）去比对固定的 `checkedAt`，白天跑绿、晚上跑红——它测的其实是「记录 8 小时后过期」，而不是「按项目隔离」。已改为显式传 `now`，并留下注释说明为什么必须传。
+
+## 25.89 「哪个错误码属于哪个环境项」只写一次（2026-12-04，第八十九轮）
+
+**问题**：上一轮我在渲染层写了一张「错误码 → 预检检查 id」的表，用来把队列里十几个失败归到同一原因上。但那其实是**领域知识**，不是展示细节：诊断包同样需要它（「本次失败的环境归因」），将来的统计/告警也需要它。抄两份的后果很具体——新增一个环境类错误码时只有一处知道，于是队列头说「这些失败与环境无关」，而诊断包说「环境：草稿库」，两边结论互相矛盾，用户只能更迷惑。
+
+**做法**：`src/shared/delivery-environment.ts` 作为唯一来源，导出
+
+- `EnvironmentCheckRef { id, label }`；
+- `environmentCheckForCode(code): EnvironmentCheckRef | null`（白名单，未收录的码返回 `null`）；
+- `codesForEnvironmentCheck(checkId): string[]`（反查：某个环境项坏了会怎么表现）。
+
+映射 6 条：`capcut_unsupported_library → draft_library`、`capcut_spawn_failed → capcut_cli`、`disk_full → disk_space`、`source_missing`/`source_hash_mismatch → sources_present`、`io_transient → mp4_output_writable`。渲染层 `delivery-queue-health.ts` 删掉自己的两份常量改为引用；主进程诊断包新增 `environment`（本次任务的归因）与 `lastPreflight`（本项目最近一次预检结论与年龄，来自 `healthFor`）。
+
+**为什么不把整张表塞进 `delivery-ipc.ts`**：那里是**线上契约**（IPC/DTO），表的一致性是产品判断而非传输格式。契约文件每加一个字段都要同步 preload 与 `global.d.ts`，而这张表只在两端内部使用；分开放，改归因不带契约变更，改契约不碰归因。
+
+**测试里的两条硬约束**：
+
+1. `codesForEnvironmentCheck("sources_present")` 必须返回 `["source_hash_mismatch", "source_missing"]`——反查要稳定顺序，否则 UI 上错别字级别的抖动会被当成回归；
+2. `tests/delivery-environment-map.test.ts` 用 `DELIVERY_ERROR_CODES` 反向校验：表里出现的每个码都必须是真实错误码，且环境类码不少于 6 个。前者防重命名后表悄悄失效，后者防有人误删归因。
+
+**验收**：`tests/delivery-environment-map.test.ts` 4 例 + `tests/delivery-diagnostics.test.ts` 新增 3 例（`ffmpeg_exit` 不归因 / 草稿库被拒归到 `draft_library` 且带出 `blocked` 与 `ageMinutes: 10` / 没查过预检时 `lastPreflight` 是 `unknown` 且 `ready: null`）。全量 **160 文件 / 1101 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

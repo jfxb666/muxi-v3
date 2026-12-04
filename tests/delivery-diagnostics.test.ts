@@ -25,6 +25,7 @@ import { DeliveryError } from "../src/main/edit-plan/errors";
 import { createEditPlan } from "../src/main/services/edit-plan-service";
 import { startDelivery } from "../src/main/services/delivery-service";
 import { buildDeliveryDiagnostics, writeDeliveryDiagnostics } from "../src/main/services/delivery-diagnostics";
+import { forgetEnvironmentHealth, rememberProjectPreflight } from "../src/main/services/delivery-health";
 
 let db: DatabaseSync;
 let userData = "";
@@ -198,5 +199,38 @@ describe("诊断包里的历史基准", () => {
     }
     const diag = buildDeliveryDiagnostics(jobId);
     expect(diag.baseline).toMatchObject({ sufficient: true, samples: 3, medianPortMs: 6000 });
+  });
+});
+
+describe("环境归因", () => {
+  it("ffmpeg_exit 不是环境类：environment 为 null，不硬凑原因", () => {
+    const diag = buildDeliveryDiagnostics(failedJob());
+    expect(diag.environment).toBeNull();
+  });
+
+  it("草稿库被拒时归到 draft_library，并带出本项目最近一次预检", () => {
+    const jobId = failedJob();
+    db.prepare("UPDATE delivery_jobs SET error_code = 'capcut_unsupported_library' WHERE id = ?").run(jobId);
+    rememberProjectPreflight("p1", {
+      editPlanId: "plan_q7fk3m2pa4xb6t5rczwd8nj3yh",
+      targets: ["mp4", "jianying"],
+      specSha256: "a".repeat(64),
+      ready: false,
+      estimatedBytes: 1024,
+      checks: [{ id: "draft_library", label: "草稿库", status: "fail", message: "没有 5.9.x 种子" }],
+      checkedAt: "2026-12-04T00:00:00.000Z",
+    } as unknown as Parameters<typeof rememberProjectPreflight>[1]);
+
+    const diag = buildDeliveryDiagnostics(jobId, new Date("2026-12-04T00:10:00.000Z"));
+    expect(diag.environment).toEqual({ id: "draft_library", label: "草稿库" });
+    expect(diag.lastPreflight?.state).toBe("blocked");
+    expect(diag.lastPreflight?.ageMinutes).toBe(10);
+  });
+
+  it("没查过预检时 lastPreflight 是 unknown，不假装正常", () => {
+    forgetEnvironmentHealth();
+    const diag = buildDeliveryDiagnostics(failedJob());
+    expect(diag.lastPreflight?.state).toBe("unknown");
+    expect(diag.lastPreflight?.ready).toBeNull();
   });
 });

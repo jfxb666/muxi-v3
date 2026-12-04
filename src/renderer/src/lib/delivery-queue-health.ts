@@ -10,6 +10,7 @@
  */
 
 import type { DeliveryJobViewDto, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
+import { environmentCheckForCode } from "../../../shared/delivery-environment";
 import { ageText } from "./delivery-health-view";
 
 export type QueueHealthTone = "mint" | "warning" | "danger" | "neutral";
@@ -20,24 +21,6 @@ export interface QueueHealthLine {
   tone: QueueHealthTone;
 }
 
-/** 错误码 → 预检检查 id。没有对应的码就不归因，宁可不说。 */
-const CHECK_BY_CODE: Record<string, string> = {
-  capcut_unsupported_library: "draft_library",
-  capcut_spawn_failed: "capcut_cli",
-  disk_full: "disk_space",
-  source_missing: "sources_present",
-  source_hash_mismatch: "sources_present",
-  io_transient: "mp4_output_writable",
-};
-
-const CHECK_LABEL: Record<string, string> = {
-  draft_library: "草稿库",
-  capcut_cli: "剪映 CLI",
-  disk_space: "磁盘余量",
-  sources_present: "素材可读",
-  mp4_output_writable: "输出目录",
-};
-
 /** 失败件里能归因到环境项的，按检查 id 分组计数。 */
 export function environmentFailures(jobs: DeliveryJobViewDto[]): Array<{ check: string; label: string; count: number; codes: string[] }> {
   const groups = new Map<string, { count: number; codes: Set<string> }>();
@@ -45,17 +28,17 @@ export function environmentFailures(jobs: DeliveryJobViewDto[]): Array<{ check: 
     if (job.status !== "failed") continue;
     const code = job.error?.code;
     if (!code) continue;
-    const check = CHECK_BY_CODE[code];
-    if (!check) continue;
-    const group = groups.get(check) ?? { count: 0, codes: new Set<string>() };
+    const ref = environmentCheckForCode(code);
+    if (!ref) continue;
+    const group = groups.get(ref.id) ?? { count: 0, codes: new Set<string>() };
     group.count += 1;
     group.codes.add(code);
-    groups.set(check, group);
+    groups.set(ref.id, group);
   }
   return [...groups.entries()]
     .map(([check, group]) => ({
       check,
-      label: CHECK_LABEL[check] ?? check,
+      label: environmentCheckForCode(group.codes.values().next().value ?? null)?.label ?? check,
       count: group.count,
       codes: [...group.codes],
     }))

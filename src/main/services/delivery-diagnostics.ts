@@ -5,6 +5,8 @@ import { getDatabase } from "../database/connection";
 import { auditDeliveryJobs, type DeliveryAuditResult } from "./delivery-consistency";
 import { timingBaseline, type TimingBaseline } from "./delivery-baseline";
 import { getEditPlan } from "./edit-plan-service";
+import { healthFor, type EnvironmentHealth } from "./delivery-health";
+import { environmentCheckForCode, type EnvironmentCheckRef } from "../../shared/delivery-environment";
 import { DeliveryError } from "../edit-plan/errors";
 
 /**
@@ -75,6 +77,15 @@ export interface DeliveryDiagnostics {
    * 界面据此说「还没有可比的历史」，而不是把 1 次样本当基准。
    */
   baseline: TimingBaseline;
+  /**
+   * 本次失败归到哪个环境检查项（若它的错误码是环境类）。
+   *
+   * 归因表在 `src/shared/delivery-environment.ts`：队列头、诊断包、将来的告警引用同一张表，
+   * 避免「新增一个环境码只有一处知道」导致两边结论互相矛盾。非环境类错误码为 null。
+   */
+  environment: EnvironmentCheckRef | null;
+  /** 本项目最近一次预检的结论与年龄；没查过是 `unknown`，不是「正常」。 */
+  lastPreflight: EnvironmentHealth | null;
 }
 
 interface JobRow {
@@ -191,6 +202,8 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
       target: row.target,
       excludeJobId: row.id,
     }),
+    environment: environmentCheckForCode(row.error_code),
+    lastPreflight: healthFor(row.project_id, { now: now.toISOString() }),
   };
 }
 

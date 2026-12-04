@@ -290,4 +290,8 @@ export interface DeliveryDiagnosticsDto {
   audit: DeliveryAuditDto;
   /** 同项目同目标的历史耗时基准；`sufficient: false` 表示样本不足，不要拿它下结论。 */
   baseline: { samples: number; medianPortMs: number | null; medianQaMs: number | null; sufficient: boolean };
+  /** 本次失败归到哪个环境检查项（错误码 → 检查项的单一来源在 `shared/delivery-environment.ts`）。 */
+  environment: { id: string; label: string } | null;
+  /** 本项目最近一次预检结论；`unknown` 表示没查过，不等于正常。 */
+  lastPreflight: EnvironmentHealthDto | null;
 }
