@@ -1490,6 +1490,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十八轮：交付数据自洽审计（`delivery-consistency.ts` + `muxi:delivery:audit`，§25.67）——只报不修，新增 channel 被三道守卫同时逼同步 |
 | 2026-12-04 | 第六十九轮：自检接进面板（`DeliveryAuditPanel.tsx` + `delivery-audit-view.ts`，§25.68）——只报告不改写，按误导程度排序 |
 | 2026-12-04 | 第七十轮：诊断包带自洽审计（`delivery-diagnostics.ts`、`delivery-ipc.ts`，§25.69）——一次回答「为什么失败」与「数据对不对」 |
+| 2026-12-04 | 第七十一轮：主路径自检 10→12 行（`tests/acceptance-run.test.ts`，§25.70）——自检与诊断包字段完整性进入真交付验收 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2783,3 +2784,18 @@ const forbidden: JobFieldPatch = {
 2. `DeliveryDiagnosticsDto` 里 `checks` 是 `unknown[]`（失败任务往往还没产生 check），所以新增的 `audit` 用具体类型 `DeliveryAuditDto`——一个字段该松该紧，取决于它是否真的可能为空。
 
 **验收**：`tests/delivery-diagnostics.test.ts` 4 → 6 例（审计字段存在；矛盾数据进入诊断包）；全量 **145 文件 / 984 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.70 主路径自检从 10 行扩到 12 行（2026-12-04，第七十一轮）
+
+上一轮把审计塞进诊断包，但**主路径自检（`npm run acceptance`）没覆盖它**——那意味着「跑通一条真交付」这句话里，仍然只有单测能证明数据自洽与诊断包完整。
+
+**新增两行**：
+
+| 行 | 断言什么 | 本轮实测输出 |
+| --- | --- | --- |
+| `自检` | `audit.checked >= 1` 且 `issues.length === 0`（不一致时把 kind 拼出来） | 检查 1 条交付任务，不一致 0 项 |
+| `诊断包` | `schemaVersion===1`、`audit` 存在且是数组、`checks` 是数组、`job.id`/`plan.id` 对得上 | schema v1 / checks 8 项 / audit 0 项 / events 10 条 |
+
+**为什么把「诊断包字段完整」也放进主路径**：诊断包是用户报障时唯一能带走的东西。它的字段一旦少一个，用户在对话里贴给我的是**一份读不全的 JSON**，而我这边没有任何办法补——这属于「必须在真交付之后立刻验证」的事，不能只靠单测里的构造数据。
+
+**验收**：`npm run acceptance` **exit 0，12 行全 PASS**（新增两行在内）；全量 **145 文件 / 984 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

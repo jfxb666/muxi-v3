@@ -33,6 +33,8 @@ import { aggregateDelivery, getDeliveryJob, startDelivery } from "../src/main/se
 import { runDeliveryTickOnce } from "../src/main/services/delivery-driver";
 import { createDefaultDeliveryPorts } from "../src/main/services/delivery-ports";
 import { preflightDelivery } from "../src/main/services/delivery-preflight";
+import { auditDeliveryJobs } from "../src/main/services/delivery-consistency";
+import { buildDeliveryDiagnostics } from "../src/main/services/delivery-diagnostics";
 
 /**
  * 汇报行：一行一个环节，先环节名再结论，让人能一眼扫到 FAIL。
@@ -141,6 +143,30 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
       // ── 7. 聚合视图（UI 消费的就是这个形状）────────────────────
       const aggregate = aggregateDelivery(plan.id);
       report("聚合", aggregate.overall === "succeeded", `overall=${aggregate.overall}`);
+
+      // ── 8. 数据自洽：跑完一条完整交付后，库里不该有状态与产物矛盾 ──
+      const audit = auditDeliveryJobs({ projectId: PROJECT_ID });
+      const auditDetail = `检查 ${audit.checked} 条交付任务，不一致 ${audit.issues.length} 项`;
+      report(
+        "自检",
+        audit.checked >= 1 && audit.issues.length === 0,
+        auditDetail + (audit.issues.length === 0 ? "" : `（${audit.issues.map((issue) => issue.kind).join(",")}）`),
+      );
+
+      // ── 9. 诊断包：报障时唯一能带走的东西，字段必须齐 ──────────────
+      const diagnostics = buildDeliveryDiagnostics(job.id, new Date());
+      const diagnosticsComplete =
+        diagnostics.schemaVersion === 1 &&
+        diagnostics.audit != null &&
+        Array.isArray(diagnostics.audit.issues) &&
+        Array.isArray(diagnostics.checks) &&
+        diagnostics.job.id === job.id &&
+        diagnostics.plan.id === plan.id;
+      report(
+        "诊断包",
+        diagnosticsComplete,
+        `schema v${diagnostics.schemaVersion} / checks ${diagnostics.checks.length} 项 / audit ${diagnostics.audit.issues.length} 项 / events ${diagnostics.events.length} 条`,
+      );
 
       // ── 汇总输出 ───────────────────────────────────────────────
       const summary = lines.join("\n");
