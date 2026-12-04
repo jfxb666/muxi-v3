@@ -1466,6 +1466,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四十四轮：版本链上任意两版对比（`src/renderer/src/lib/plan-chain-compare.ts` + 面板基线选择器，§25.43）——默认上一版，方向与不可比原因都写清 |
 | 2026-12-04 | 第四十五轮：预检快照的时效与覆盖面（`delivery-preflight.ts` 带 targets/specSha256 + 闸门核对 + 面板时效文案，§25.44）——旧快照放行等于没预检 |
 | 2026-12-04 | 第四十六轮：startDelivery 的组合不变量测试（`tests/delivery-invariants.test.ts`，固定种子 60 组，§25.45）——把「参数搭配」当风险面来测，而不是只测单条路径 |
+| 2026-12-04 | 第四十七轮：拆出任务卡并做服务端渲染测试（`DeliveryJobCard.tsx` + `delivery-labels.ts` + `tests/delivery-job-card.render.test.ts`，§25.46）——按钮矩阵从「只能人工点」变成断言 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2248,3 +2249,28 @@ PASS | 聚合 | overall=succeeded
 **本次没有抓到新 bug**——这一点也要如实写：它是回归网，不是战绩。上一轮的漏洞已由 `delivery-preflight-gate.test.ts` 的定向用例锁住，本轮的价值在于把「未来某个新参数组合」也纳入同一张网。
 
 **验收**：全量 **134 文件 / 890 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。种子固定，失败可复现，不会成为偶发红灯。
+
+### 25.46 任务卡的按钮矩阵现在有断言（2026-12-04，第四十七轮）
+
+**问题**：面板 1300 行里 `JobCard` 一个人占 200 行，「哪个按钮在哪个状态下出现」这条规则此前只有人工点过。它的 lib 层（错误文案、证据 chip、检查报告）都有用例，唯独组合后的 JSX 没有——而 JSX 恰是最容易在改文案时被顺手改坏的地方。
+
+**做法（两层）**：
+
+1. **拆分**：`JobCard` 独立成 `src/renderer/src/components/DeliveryJobCard.tsx`（217 行），面板回落到 1111 行；状态词表与阈值抽到 `src/renderer/src/lib/delivery-labels.ts`（`PLAN_STATUS`、`JOB_STATUS`、`TARGET_LABEL`、`ACTIVE`、`formatDuration`）。抽词表时**刻意保持原文案**（`校验失败`、`排队中` 的 warning 色、`M:SS` 格式），重构不夹带改文案。
+2. **服务端渲染断言**：`renderToStaticMarkup`（`react-dom/server`，不引入 jsdom / testing-library 这类新依赖）渲染 10 种状态，断言按钮的存在与缺席，且**只认按钮标签**（`重试</button>`）而不是整段 HTML 里出现「重试」——错误提示文案里本来就有「清理磁盘后再重试」，用整串匹配会把真实按钮和无害文案混为一谈。
+
+**被断言钉住的矩阵**：
+
+| 状态 | 重试 | 取消 | 诊断包 | 重新生成 | 打开成片/草稿 | 排查清单 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 无任务 | — | — | — | — | — | — |
+| 排队中 | — | ✅ | — | — | — | — |
+| 执行中 | — | ✅ | — | — | — | — |
+| 失败（可重试且未用尽） | ✅ | — | ✅ | — | — | ✅ |
+| 失败（次数用尽 / 不可重试） | — | — | ✅ | — | — | ✅ |
+| 已成功 | — | — | — | ✅ | ✅ | — |
+| 已取消 | — | — | ✅ | ✅ | — | — |
+
+**测试纠正了我一处判断**：我原以为「排队中不该有取消」，实际卡片允许撤回排队任务——这是对的（尚未开始，撤回有意义），重试才只对失败有意义。断言改成跟随行为，并在用例名里写清理由。
+
+**验收**：`tests/delivery-job-card.render.test.ts` 10 例；全量 **135 文件 / 900 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
