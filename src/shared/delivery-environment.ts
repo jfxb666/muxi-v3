@@ -42,3 +42,11 @@ export function codesForEnvironmentCheck(checkId: string): string[] {
     .map(([code]) => code)
     .sort();
 }
+
+/** 环境检查项的短名；未登记时回退成 checkId，避免界面出现空白标签。 */
+export function environmentCheckLabel(checkId: string): string {
+  for (const ref of Object.values(CHECK_BY_CODE)) {
+    if (ref.id === checkId) return ref.label;
+  }
+  return checkId;
+}

@@ -1571,6 +1571,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十七轮：诊断包带上清理记录与「第一嫌疑人」提示（`delivery-diagnostics.ts`、`delivery-reclaim-hint.ts`，§25.137）——产物不见了，先看是不是刚被清理 |
 | 2026-12-05 | 第一百三十八轮：把本次失败和上次成功摆在一起（`delivery-comparison.ts`，§25.138）——同一内容成功过就查环境，内容改过就先看改动 |
 | 2026-12-05 | 第一百三十九轮：同一环境项反复失败时升级成一个动作（`delivery-env-escalation.ts` + `EnvEscalationStrip.tsx`，§25.139）——三次 disk_full 不是三个错误，是一句「腾多少」 |
+| 2026-12-05 | 第一百四十轮：环境项没解决时，重试按钮改成「先处理它」（`delivery-retry-gate.ts`，§25.140）——只拦确有失败卡在它上面的环境项 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4322,3 +4323,29 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **210 文件 / 1458 用例 PASS**；`npm run build` PASS。
 
 **一条被测试纠正的判断**：我最初把「环境恢复过就不喊」实现成「按时间排序取最后一条」，结果是只要最新一条是失败就喊——而真正该比的是「最后一次成功」的时间点。写成 `latestSuccessMs` 之后，用例「失败之后成功过，就不再升级」才真的通过。
+
+### 25.140 重试按钮该知道环境项还没解决（2026-12-05，第一百四十轮）
+
+**问题**：上一轮让队列说出了「同一件事说了三遍」。但按钮还在原地：环境项没解决时点「重试可重试的失败件」，只会把同一个失败再走一遍。用户点三次，得到三次相同结果，然后开始怀疑按钮坏了——他怀疑的不是环境，是软件。
+
+**做法**：`src/renderer/src/lib/delivery-retry-gate.ts` 的 `retryGate({ jobs, health, escalation })` 给出按钮此刻该是什么：
+
+| 条件 | `kind` | 按钮文案 | 点击行为 |
+| --- | --- | --- | --- |
+| 无拦截 | `ready` | 「重试可重试的失败件（N）」 | 照常重试 |
+| 预检点名某项，且确有失败卡在它上面 | `blocked_by_preflight` | 「先处理「磁盘余量」（2 条卡在这里）」 | 不出队，把预检那句话显示出来 |
+| 预检过期/没跑，但有重复失败证据 | `blocked_by_environment` | 「先处理「磁盘余量」（3 条卡在这里）」 | 把上一轮的量化动作显示出来 |
+
+三条边界是刻意的：
+
+1. **只拦「确有失败卡在它上面」的环境项**。预检说草稿库有问题、而失败全是 `ffmpeg_exit` 时照常重试——拿别的结论当借口，是另一种撒谎；
+2. **`state` 不是 `blocked` 就不算数**（`stale`/`unknown` 都不拦）。过期的结论只能参考，不能当闸门；
+3. **次数用尽的失败不算「卡住」**：`attempt === maxAttempts` 的那些本来就不在可重试集合里，让它们撑起一个拦截提示等于骗人。
+
+`environmentCheckLabel(checkId)` 放在 `src/shared/delivery-environment.ts`：错误码到检查项是正向映射，「检查项叫什么」需要反向查，界面不该自己维护第二份名字表。
+
+**界面**：`DeliveryQueue` 现在自己算 gate（它已经有 `jobs` 与 `health`），新增可选 `escalation` 与 `onRetryBlocked`；被拦时按钮 `title` 就是那句说明，点击把说明交回面板的 notice 区。
+
+**测试**：`tests/delivery-retry-gate.test.ts` 7 例（普通重试带条数、预检命中即拦并带 message、预检项与失败无关则放行、`stale` 不拦、无预检时用重复失败证据、次数用尽时不拦、空队列不产生说明）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **211 文件 / 1465 用例 PASS**；`npm run build` PASS。

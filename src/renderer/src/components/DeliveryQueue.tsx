@@ -2,8 +2,10 @@ import { FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
 import { artifactPathOf, heartbeatNote, queueLine, queueSummary, retryableFailedJobs, siblingNote } from "../lib/delivery-queue";
 import { queueHealthLine } from "../lib/delivery-queue-health";
+import { retryGate } from "../lib/delivery-retry-gate";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
+import type { EnvEscalation } from "../lib/delivery-env-escalation";
 
 /**
  * 项目级交付队列。
@@ -18,8 +20,10 @@ export function DeliveryQueue({
   busy,
   selectedPlanId,
   onRetryAll,
+  onRetryBlocked,
   onSelectPlan,
   health,
+  escalation,
   filter,
   onFilter,
   onOpenArtifact,
@@ -29,8 +33,12 @@ export function DeliveryQueue({
   busy: string;
   selectedPlanId: string;
   onRetryAll: () => void;
+  /** 环境项没解决时，按钮把动作交回面板去说明，而不是再失败一次。 */
+  onRetryBlocked?: (note: string) => void;
   onSelectPlan: (planId: string) => void;
   health?: EnvironmentHealthDto | null;
+  /** 重复失败证据；预检过期时仍能拦住无意义重试。 */
+  escalation?: EnvEscalation | null;
   filter: string | null;
   onFilter: (next: string | null) => void;
   /** 打开这条任务自己的产物；参数是任务 facts 里的绝对路径。 */
@@ -40,7 +48,7 @@ export function DeliveryQueue({
 }) {
   if (jobs.length === 0) return null;
   const stats = queueSummary(jobs);
-  const retryable = retryableFailedJobs(jobs).length;
+  const gate = retryGate({ jobs, health, escalation });
   const healthLine = queueHealthLine({ health, jobs });
   const groups = failureBreakdown(jobs);
   const breakdown = breakdownLine(groups);
@@ -50,14 +58,14 @@ export function DeliveryQueue({
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>项目交付队列</span>
-        {retryable > 0 && (
+        {retryableFailedJobs(jobs).length > 0 && (
           <button
             className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
             disabled={busy !== ""}
-            title="只重排后端判定可重试、且次数未用尽的失败件；其余会被跳过并说明原因"
-            onClick={onRetryAll}
+            title={gate.note ?? "只重排后端判定可重试、且次数未用尽的失败件；其余会被跳过并说明原因"}
+            onClick={() => (gate.kind === "ready" ? onRetryAll() : onRetryBlocked?.(gate.note ?? ""))}
           >
-            {busy === "retryAll" ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} 重试可重试的失败件（{retryable}）
+            {busy === "retryAll" ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} {gate.label}
           </button>
         )}
         <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>

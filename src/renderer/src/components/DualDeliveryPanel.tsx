@@ -1098,8 +1098,10 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         busy={busy}
         selectedPlanId={selectedPlanId}
         onRetryAll={() => void retryAllFailed()}
+        onRetryBlocked={(note) => setNotice(note)}
         onSelectPlan={(planId) => setSelectedPlanId(planId)}
         health={health}
+        escalation={escalation}
         filter={queueFilter}
         onFilter={setQueueFilter}
         onOpenArtifact={(path) => void window.muxi.shell.showItemInFolder(path)}
