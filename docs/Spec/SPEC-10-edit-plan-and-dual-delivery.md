@@ -1117,7 +1117,8 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
 | `muxi:delivery:stats` | `{ projectId, editPlanId?, target?, sinceDays? }` | `{ total, byStatus, decided, successRate, medianPortMs, windowDays, window }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率；给了 `sinceDays` 才返回窗口内的同口径数字（§25.86 / §25.109） |
 | `muxi:delivery:overview` | `{ projectId, editPlanId?, queueLimit? }` | `{ aggregate, stats, health, queue, at }` | 面板轮询的一次性快照：同一屏的数字来自同一时刻（§25.107） |
-| `muxi:delivery:reclaimables` | `{ projectId }` | `ReclaimReportDto` | 无引用项清单：只报不删，删除留给下一步（§25.116） |
+| `muxi:delivery:reclaimables` | `{ projectId }` | `ReclaimReportDto` | 无引用项清单 + 清单指纹 `token`（§25.116） |
+| `muxi:delivery:reclaim` | `{ projectId, token, paths }` | `ReclaimRunResultDto` | 带指纹的安全删除：指纹不符整批拒绝（§25.117） |
 | `muxi:delivery:diskUsage` | `{ projectId }` | `DiskUsageReportDto` | 成品/草稿/数据库三处占用：只扫不删、有界扫描（§25.115） |
 | `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
@@ -1545,6 +1546,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十四轮：并发预算（`src/renderer/src/lib/delivery-budget.ts` + 选择集汇总条，§25.114）——交付是串行的，磁盘是唯一会互相挤压的资源 |
 | 2026-12-05 | 第一百一十五轮：磁盘占用（`src/main/services/delivery-disk-usage.ts` + `muxi:delivery:diskUsage`，§25.115）——「越跑越满」第一次有数字 |
 | 2026-12-05 | 第一百一十六轮：可清理清单（`src/main/services/delivery-reclaim.ts` + `muxi:delivery:reclaimables`，§25.116）——只报无引用项，删除留给下一步 |
+| 2026-12-05 | 第一百一十七轮：带指纹的安全删除（`src/main/services/delivery-reclaim.ts` + `muxi:delivery:reclaim`，§25.117）——清单变了就一项都不删 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3789,3 +3791,25 @@ WHERE j.id = ?
 **接口与界面**：`muxi:delivery:reclaimables`（`{projectId}`），channel 面 27 → **28**；面板占用行旁显示 `可清理 N 项 · 1.2 GB`（`data-testid="reclaim-candidates"`，`title` 逐项列路径与原因），amber 提醒而非 danger——它只是提议，不是故障。
 
 **验收**：`tests/delivery-reclaim.test.ts` 6 例（草稿有无引用、成片有无引用、按字节降序、忽略用户自己的工程、目录读不到给告警、项目不存在报 `project_missing`）。全量 **187 文件 / 1294 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.117 安全删除：让「用户确认的那份清单」成为唯一依据（2026-12-05，第一百一十七轮）
+
+**问题**：§25.116 只报不删。要做删除，就得先回答一个竞态：用户看到的清单是 2 分钟前的，这 2 分钟里可能有新产物落盘、也可能有任务把某个草稿变成「有引用」。如果删除时按当前磁盘状态判，等于让用户在不知情的情况下删掉新东西。
+
+**做法：清单指纹。** `findReclaimable` 返回的每一项都是 `kind:归一化路径:字节`，对这串排序后求 SHA-256 得到 `token`（`reclaimToken`）。`reclaimItems` 执行时**重算一遍清单**，指纹必须与调用方带回的一致，否则抛 `stale_reclaim_list` 且**一项都不删**。
+
+三道闸门，任何一条不过都只拒绝、不删除：
+
+1. **指纹一致**——用户确认的是他看过的那份清单；
+2. **路径在当前清单内**——传进来的任意路径（哪怕在磁盘上真实存在）一律记 `refused`，不做二次判断；
+3. **逐项删除**——单项失败只记 `refused`，不中断其它项，返回 `removed` / `removedBytes` / `refused`。
+
+**为什么不是「按时间窗」或「按大小阈值」**：两者都只是概率判据。产物是否被引用是**确定事实**，能查就查，查不到才降级为拒绝——这比任何启发式都更接近「不删错」。
+
+**为什么 token 绑字节**：只绑路径的话，「同一路径被新任务覆盖成新文件」这种情形会漏过去；绑字节能让任何内容变化都使指纹失效。代价是**目录内文件变动也会让指纹失效**，这在删除场景是可接受的保守。
+
+**界面：两段式，没有自动超时。** 第一次点击只是「武装」（按钮变红、`label` 变成「确认删除 N 项」、`detail` 列出前三个路径并写明草稿无法恢复），第二次点击才真正执行；失焦立刻解除武装（`onBlur`），避免「点了别的按钮再回来点一下」的误删。清单超过三项只预览前三项并给出总数「…共 N 项」。
+
+**验收**：`tests/delivery-reclaim-run.test.ts` 6 例（指纹一致删除并返回字节数、清单变了整批拒绝、只删清单内路径其余记 refused、有引用产物删不掉、扫描后被外部删掉同样指纹失效、空选择报 `invalid_input`）；`tests/reclaim-confirm.test.ts` 7 例（提示两段文案、预览裁剪、结果摘要的三种情形）。全量 **189 文件 / 1307 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**新增错误码**：`stale_reclaim_list`（不可重试）——同时补进了 `delivery-copy` 与 `delivery-troubleshooting` 两张表，靠的还是 §25.25 那个「`Record<DeliveryErrorCode, …>` 漏一条 tsc 直接报错」的机制。

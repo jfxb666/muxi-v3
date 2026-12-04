@@ -4,6 +4,7 @@ import path from "node:path";
 import { DeliveryError } from "../edit-plan/errors";
 import { getDatabase } from "../database/connection";
 import { normalizePathForCompare } from "../edit-plan/errors";
+import { sha256Hex } from "../edit-plan/canonical";
 import { resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { MAX_SCAN_ENTRIES, MUXI_DRAFT_PREFIX } from "./delivery-disk-usage";
 
@@ -35,6 +36,8 @@ export interface ReclaimItem {
 export interface ReclaimReport {
   projectId: string;
   items: ReclaimItem[];
+  /** 清单指纹：删除时必须原样带回来，防止「清单是旧的、删的是新的」竞态。 */
+  token: string;
   totalBytes: number;
   /** 有引用、因此**不在**清单里的项数——用来证明清扫没有漏判。 */
   referenced: number;
@@ -173,9 +176,89 @@ export function findReclaimable(input: FindReclaimableInput): ReclaimReport {
   return {
     projectId: input.projectId,
     items,
+    token: reclaimToken(items),
     totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
     referenced,
     warnings,
+    at: input.now ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * 清单指纹：对「类型 + 归一化路径 + 字节」排序后求 SHA-256。
+ * 用户确认的必须是他看过的那份清单——路径集合或大小一变，指纹就变。
+ */
+export function reclaimToken(items: ReclaimItem[]): string {
+  const lines = items
+    .map((item) => `${item.kind}:${normalizePathForCompare(item.path)}:${item.bytes}`)
+    .sort();
+  return sha256Hex(lines.join("\n"));
+}
+
+export interface ReclaimRunInput {
+  projectId: string;
+  /** 来自 ReclaimReport.token。 */
+  token: string;
+  /** 用户逐项勾选的路径。 */
+  paths: string[];
+  now?: string;
+  draftsRoot?: string;
+  rendersRoot?: string;
+}
+
+export interface ReclaimRunResult {
+  projectId: string;
+  removed: Array<{ path: string; bytes: number }>;
+  removedBytes: number;
+  /** 请求里被拒绝的路径（不在清单内 / 清单已失效 / 删除失败）。 */
+  refused: Array<{ path: string; reason: string }>;
+  at: string;
+}
+
+/**
+ * 执行清理（SPEC-10 §25.117）。三条闸门，任何一条不过都只拒绝、不删除：
+ * 1. 重新算一遍清单，指纹必须与调用方带回的一致（清单可能已过期）；
+ * 2. 只删**当前清单里存在**的路径（防止传入任意路径）；
+ * 3. 逐项删除，单项失败只记 refused，不中断其它项。
+ */
+export function reclaimItems(input: ReclaimRunInput): ReclaimRunResult {
+  const current = findReclaimable({
+    projectId: input.projectId,
+    draftsRoot: input.draftsRoot,
+    rendersRoot: input.rendersRoot,
+    now: input.now,
+  });
+
+  if (input.paths.length === 0) throw new DeliveryError("invalid_input", "没有选择要清理的项");
+  if (input.token !== current.token) {
+    throw new DeliveryError("stale_reclaim_list", "可清理清单已变化，请重新扫描后再确认");
+  }
+
+  const allowed = new Map(current.items.map((item) => [normalizePathForCompare(item.path), item] as const));
+  const removed: ReclaimRunResult["removed"] = [];
+  const refused: ReclaimRunResult["refused"] = [];
+
+  for (const requested of input.paths) {
+    const key = normalizePathForCompare(requested);
+    const item = allowed.get(key);
+    if (!item) {
+      refused.push({ path: requested, reason: "不在当前可清理清单内" });
+      continue;
+    }
+    try {
+      fs.rmSync(item.path, { recursive: item.kind === "draft", force: false });
+      removed.push({ path: item.path, bytes: item.bytes });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      refused.push({ path: item.path, reason: `删除失败：${message}` });
+    }
+  }
+
+  return {
+    projectId: input.projectId,
+    removed,
+    removedBytes: removed.reduce((sum, item) => sum + item.bytes, 0),
+    refused,
     at: input.now ?? new Date().toISOString(),
   };
 }

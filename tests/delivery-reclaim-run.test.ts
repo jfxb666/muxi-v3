@@ -1,0 +1,162 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({ db: null as DatabaseSync | null }));
+
+vi.mock("electron", () => ({
+  app: { getPath: () => process.cwd(), getAppPath: () => process.cwd() },
+}));
+
+vi.mock("../src/main/database/connection", () => ({
+  getDatabase: () => state.db,
+  getDatabasePath: () => ":memory:",
+}));
+
+import { runMigrations } from "../src/main/database/migrations";
+import { findReclaimable, reclaimItems } from "../src/main/services/delivery-reclaim";
+import { MUXI_DRAFT_PREFIX } from "../src/main/services/delivery-disk-usage";
+
+let root: string;
+let draftsRoot: string;
+let rendersRoot: string;
+
+function makeDraft(name: string, bytes: number): string {
+  const dir = path.join(draftsRoot, `${MUXI_DRAFT_PREFIX}${name}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "draft_content.json"), Buffer.alloc(bytes, 1));
+  return dir;
+}
+
+function makeRender(relative: string, bytes: number): string {
+  const full = path.join(root, relative);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, Buffer.alloc(bytes, 3));
+  return full;
+}
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-reclaim-run-"));
+  draftsRoot = path.join(root, "drafts");
+  rendersRoot = path.join(root, "project", "renders", "delivery");
+  fs.mkdirSync(draftsRoot, { recursive: true });
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
+  runMigrations(db);
+  state.db = db;
+  db.prepare("INSERT INTO projects (id, name, root_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(
+    "p1",
+    "项目一",
+    path.join(root, "project"),
+    "2026-12-05T00:00:00.000Z",
+    "2026-12-05T00:00:00.000Z",
+  );
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+  state.db?.close();
+  state.db = null;
+});
+
+describe("执行清理", () => {
+  it("指纹一致时删掉勾选项，返回字节数", () => {
+    const orphan = makeDraft("ORPHAN-v1", 1024);
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+
+    const result = reclaimItems({
+      projectId: "p1",
+      token: report.token,
+      paths: [orphan],
+      draftsRoot,
+      rendersRoot,
+    });
+
+    expect(fs.existsSync(orphan)).toBe(false);
+    expect(result.removed).toEqual([{ path: orphan, bytes: 1024 }]);
+    expect(result.removedBytes).toBe(1024);
+    expect(result.refused).toEqual([]);
+  });
+
+  it("清单变了（指纹不符）一项都不删", () => {
+    const orphan = makeDraft("ORPHAN-v1", 512);
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+
+    // 扫描之后又多了一个可清理项：用户确认的是旧清单。
+    makeDraft("LATE-v1", 256);
+
+    expect(() =>
+      reclaimItems({ projectId: "p1", token: report.token, paths: [orphan], draftsRoot, rendersRoot }),
+    ).toThrowError(/清单已变化/);
+    expect(fs.existsSync(orphan)).toBe(true);
+  });
+
+  it("只删清单内的路径，其它路径被拒绝", () => {
+    const orphan = makeDraft("ORPHAN-v1", 100);
+    // 用户自己的工程（非 MUXI- 前缀）永远不在清单里，因此也永远删不掉。
+    const outsider = path.join(draftsRoot, "我的短剧");
+    fs.mkdirSync(outsider, { recursive: true });
+    fs.writeFileSync(path.join(outsider, "draft_content.json"), Buffer.alloc(100, 1));
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+
+    const result = reclaimItems({
+      projectId: "p1",
+      token: report.token,
+      paths: [orphan, outsider],
+      draftsRoot,
+      rendersRoot,
+    });
+
+    expect(result.removed.map((item) => item.path)).toEqual([orphan]);
+    expect(result.refused).toEqual([{ path: outsider, reason: "不在当前可清理清单内" }]);
+    expect(fs.existsSync(outsider)).toBe(true);
+  });
+
+  it("有引用的产物不在清单里，因此也删不掉", () => {
+    const kept = makeRender("project/renders/delivery/plan_a/a.mp4", 2048);
+    state.db
+      ?.prepare(
+        "INSERT INTO assets (id, project_id, source_path, has_audio, availability_status, created_at, updated_at) VALUES ('a1', 'p1', ?, 1, 'available', '2026-12-05T00:00:00.000Z', '2026-12-05T00:00:00.000Z')",
+      )
+      .run(kept);
+    state.db
+      ?.prepare(
+        "INSERT INTO clips (id, project_id, asset_id, name, start_ms, end_ms, status, created_at, updated_at) VALUES ('c1', 'p1', 'a1', '片段', 0, 1000, 'derived', '2026-12-05T00:00:00.000Z', '2026-12-05T00:00:00.000Z')",
+      )
+      .run();
+    state.db
+      ?.prepare(
+        "INSERT INTO render_jobs (id, clip_id, project_id, output_path, status, created_at, updated_at) VALUES ('r1', 'c1', 'p1', ?, 'succeeded', '2026-12-05T00:00:00.000Z', '2026-12-05T00:00:00.000Z')",
+      )
+      .run(kept);
+
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+    expect(report.items).toEqual([]);
+
+    const result = reclaimItems({ projectId: "p1", token: report.token, paths: [kept], draftsRoot, rendersRoot });
+    expect(result.removed).toEqual([]);
+    expect(result.refused[0]?.reason).toBe("不在当前可清理清单内");
+    expect(fs.existsSync(kept)).toBe(true);
+  });
+
+  it("清单里的目录在确认前被外部删掉时，指纹失效、整批拒绝（保守）",
+    () => {
+      const orphan = makeDraft("ORPHAN-v1", 64);
+      const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+      fs.rmSync(orphan, { recursive: true, force: true });
+
+      expect(() =>
+        reclaimItems({ projectId: "p1", token: report.token, paths: [orphan], draftsRoot, rendersRoot }),
+      ).toThrowError(/清单已变化/);
+    });
+
+  it("空选择直接拒绝", () => {
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+    expect(() => reclaimItems({ projectId: "p1", token: report.token, paths: [], draftsRoot, rendersRoot })).toThrowError(
+      /没有选择要清理的项/,
+    );
+  });
+});

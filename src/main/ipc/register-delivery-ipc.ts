@@ -24,7 +24,7 @@ import { deliveryStats, planDeliveryHistory } from "../services/delivery-stats";
 import { deliveryOverview } from "../services/delivery-overview";
 import { healthFor, rememberProjectPreflight } from "../services/delivery-health";
 import { measureDiskUsage } from "../services/delivery-disk-usage";
-import { findReclaimable } from "../services/delivery-reclaim";
+import { findReclaimable, reclaimItems } from "../services/delivery-reclaim";
 import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
@@ -111,7 +111,14 @@ const statsSchema = z.object({
 type StatsInput = z.infer<typeof statsSchema>;
 const diskUsageSchema = z.object({ projectId: uuid });
 const reclaimablesSchema = z.object({ projectId: uuid });
+const reclaimSchema = z.object({
+  projectId: uuid,
+  // 指纹：不校验格式细节，交给服务端比对；这里只挡住明显不成形的输入。
+  token: z.string().min(16).max(128),
+  paths: z.array(z.string().min(1).max(4096)).min(1).max(200),
+});
 type ReclaimablesInput = z.infer<typeof reclaimablesSchema>;
+type ReclaimInput = z.infer<typeof reclaimSchema>;
 type DiskUsageInput = z.infer<typeof diskUsageSchema>;
 
 const planHistorySchema = z.object({
@@ -479,6 +486,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
+  handle("muxi:delivery:reclaim", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(reclaimSchema, raw);
+      return ok(reclaimItems(input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:diskUsage", (_event, raw: unknown) => {
     try {
       const input = parseInput(diskUsageSchema, raw);
@@ -626,6 +642,7 @@ const _ipcInputLocks: {
   health: LockInput<HealthInput, SchemaInputOf<typeof healthSchema>>;
   overview: LockInput<OverviewInput, SchemaInputOf<typeof overviewSchema>>;
   reclaimables: LockInput<ReclaimablesInput, SchemaInputOf<typeof reclaimablesSchema>>;
+  reclaim: LockInput<ReclaimInput, SchemaInputOf<typeof reclaimSchema>>;
   diskUsage: LockInput<DiskUsageInput, SchemaInputOf<typeof diskUsageSchema>>;
   planHistory: LockInput<PlanHistoryInput, SchemaInputOf<typeof planHistorySchema>>;
 } = {
@@ -656,6 +673,7 @@ const _ipcInputLocks: {
   health: true,
   overview: true,
   reclaimables: true,
+  reclaim: true,
   diskUsage: true,
   planHistory: true,
 };
@@ -698,6 +716,7 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:health": "health",
   "muxi:delivery:overview": "overview",
   "muxi:delivery:reclaimables": "reclaimables",
+  "muxi:delivery:reclaim": "reclaim",
   "muxi:delivery:diskUsage": "diskUsage",
   "muxi:delivery:planHistory": "planHistory",
   "muxi:delivery:executeNext": null,

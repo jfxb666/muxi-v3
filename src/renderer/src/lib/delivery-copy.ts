@@ -134,6 +134,11 @@ const ERROR_COPY: Record<DeliveryErrorCode, DeliveryErrorCopy> = {
     hint: "库里没有可读的剪映 5.9.x 工程、或存在加密/不可读工程时，原生导出会被守卫整体拦下。移走 11.x 加密工程或换一个草稿库后重试。",
     retryable: false,
   },
+  stale_reclaim_list: {
+    title: "清理清单已失效",
+    hint: "确认之后清单又变了（有新产物落盘或已有任务引用），为免删错，这次一项都没删。请重新扫描可清理项再确认。",
+    retryable: false,
+  },
   preflight_failed: {
     title: "交付前预检没通过",
     hint: "按预检列表修掉标红项（素材、输出目录、草稿库、磁盘余量）再开始；重试不会绕过预检。",

@@ -142,9 +142,16 @@ export interface DeliveryHealthInput {
   projectId: string;
 }
 
-/** 每条件计划的交付足迹；不传 editPlanIds 就取整个项目。 */
+/** 扫描可清理项。 */
 export interface DeliveryReclaimablesInput {
   projectId: string;
+}
+
+/** 执行清理：token 来自上一次扫描，paths 是用户逐项勾选的路径。 */
+export interface DeliveryReclaimInput {
+  projectId: string;
+  token: string;
+  paths: string[];
 }
 
 export interface DeliveryDiskUsageInput {

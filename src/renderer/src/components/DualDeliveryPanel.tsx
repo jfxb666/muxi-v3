@@ -15,6 +15,7 @@ import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding"
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
 import { budgetLine, diskFreeFromPreflight, estimateBudget, formatDiskBytes } from "../lib/delivery-budget";
+import { reclaimPrompt, reclaimSummary } from "../lib/reclaim-confirm";
 import {
   impactLine,
   selectionImpact,
@@ -63,6 +64,7 @@ import type {
   PreflightResultDto,
   DiskUsageReportDto,
   ReclaimReportDto,
+  ReclaimRunResultDto,
   EnvironmentHealthDto,
   DeliveryAuditDto,
   DeliveryOverviewDto,
@@ -604,8 +606,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [preflight, setPreflight] = useState<PreflightResultDto | null>(null);
   // 磁盘占用：只扫不删，有界扫描；按需刷新，不跟着 3 秒轮询跑（§25.115）。
   const [usage, setUsage] = useState<DiskUsageReportDto | null>(null);
-  // 可清理清单只报「无引用」项；删除按钮刻意还没有（§25.116）。
+  // 可清理清单只报「无引用」项；删除是两段式（§25.117）。
   const [reclaim, setReclaim] = useState<ReclaimReportDto | null>(null);
+  const [reclaimArmed, setReclaimArmed] = useState(false);
   const [health, setHealth] = useState<EnvironmentHealthDto | null>(null);
   const loadUsage = useCallback(async () => {
     if (!projectId) return;
@@ -617,6 +620,24 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     if (usageResult.ok) setUsage(usageResult.data);
     if (reclaimResult.ok) setReclaim(reclaimResult.data);
   }, [projectId]);
+
+  const runReclaim = useCallback(async () => {
+    if (!projectId || !reclaim) return;
+    const result = (await window.muxi.delivery.reclaim({
+      projectId,
+      token: reclaim.token,
+      paths: reclaim.items.map((item) => item.path),
+    })) as IpcResult<ReclaimRunResultDto>;
+    setReclaimArmed(false);
+    if (!result.ok) {
+      setNotice(result.error);
+      // 清单已失效时服务端一项都没删，重新扫描让用户看到新清单。
+      void loadUsage();
+      return;
+    }
+    setNotice(reclaimSummary(result.data));
+    void loadUsage();
+  }, [loadUsage, projectId, reclaim]);
 
   const loadHealth = useCallback(async () => {
     if (!projectId) return;
@@ -747,6 +768,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 交付是串行的，磁盘是唯一会互相挤压的资源：把「一起点」的真实代价先算出来（§25.114）。
   const budget = estimateBudget(selectedPlans, { freeBytes: diskFreeFromPreflight(preflight) });
   const budgetText = budgetLine(budget);
+  const prompt = reclaimPrompt(reclaim, reclaimArmed);
   const impactText = impactLine(impact);
   const visibleSelection = selectionState(selectedPlanIds, visiblePlans.map((plan) => plan.id));
   const hiddenNotice = hiddenSelectionNotice(selectedPlanId, visiblePlans, planFilter);
@@ -1103,14 +1125,20 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               <button className="mui-btn !px-1.5 !py-0 !text-[9px]" title="重新扫描成品与 MUXI 草稿目录" onClick={() => void loadUsage()}>
                 刷新
               </button>
-              {reclaim && reclaim.items.length > 0 && (
-                <span
+              {prompt.visible && (
+                <button
                   data-testid="reclaim-candidates"
-                  title={reclaim.items.map((item) => `${item.path}（${item.reason}）`).join("\n")}
-                  style={{ color: "var(--color-amber)" }}
+                  className="mui-btn !px-1.5 !py-0 !text-[9px]"
+                  title={prompt.detail}
+                  style={{
+                    color: prompt.armed ? "var(--color-danger)" : "var(--color-amber)",
+                    borderColor: prompt.armed ? "var(--color-danger)" : "var(--color-amber)",
+                  }}
+                  onClick={() => (prompt.armed ? void runReclaim() : setReclaimArmed(true))}
+                  onBlur={() => setReclaimArmed(false)}
                 >
-                  {`可清理 ${reclaim.items.length} 项 · ${formatDiskBytes(reclaim.totalBytes)}`}
-                </span>
+                  {prompt.label}
+                </button>
               )}
               {usage && usage.warnings.length > 0 && (
                 <span title={usage.warnings.join("；")} style={{ color: "var(--color-amber)" }}>

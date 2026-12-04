@@ -17,6 +17,7 @@ export const DELIVERY_ERROR_CODES = [
   "disk_full",
   "capcut_spawn_failed",
   "capcut_lint_failed",
+  "stale_reclaim_list",
   "capcut_unsupported_library",
   "recovered_interrupted",
   "qa_failed",
@@ -228,9 +229,19 @@ export interface ReclaimItemDto {
 export interface ReclaimReportDto {
   projectId: string;
   items: ReclaimItemDto[];
+  /** 清单指纹；执行清理时原样带回。 */
+  token: string;
   totalBytes: number;
   referenced: number;
   warnings: string[];
+  at: string;
+}
+
+export interface ReclaimRunResultDto {
+  projectId: string;
+  removed: Array<{ path: string; bytes: number }>;
+  removedBytes: number;
+  refused: Array<{ path: string; reason: string }>;
   at: string;
 }
 

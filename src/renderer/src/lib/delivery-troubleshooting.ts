@@ -100,6 +100,14 @@ const TABLE: Record<DeliveryErrorCode, TroubleshootingEntry> = {
       "整理完回到面板点「预检」，草稿库一项转绿再开始交付。",
     ],
   },
+  stale_reclaim_list: {
+    title: "确认之后清单又变了",
+    steps: [
+      "重新点一次可清理项扫描，核对新旧两份清单的差异。",
+      "只勾选你确认过的那几项再执行——指纹不匹配时服务端一项都不会删。",
+      "如果反复失效，先等正在跑的交付任务结束，再扫描。",
+    ],
+  },
   recovered_interrupted: {
     title: "上次运行被中断",
     steps: [
