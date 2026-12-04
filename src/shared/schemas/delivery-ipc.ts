@@ -32,6 +32,7 @@ export const DELIVERY_ERROR_CODES = [
   "preflight_failed",
   "preflight_needs_ack",
   "preflight_stale",
+  "job_version_drift",
   "project_missing",
   "draft_name_invalid",
   "internal_error",

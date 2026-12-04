@@ -58,13 +58,22 @@ function seedJob(input: {
     input.planId,
     input.target,
     input.id + "-key",
-    "a".repeat(64),
+    planSha256(input.planId),
     input.status,
     input.attempt ?? 1,
     input.errorCode ?? null,
     input.createdAt,
     input.createdAt
   );
+}
+
+/** 任务的指纹必须等于它计划当时的指纹——真实写入路径就是这么来的（§25.134）。 */
+function planSha256(planId: string): string {
+  const row = db.prepare("SELECT spec_sha256 FROM edit_plans WHERE id = ?").get(planId) as unknown as
+    | { spec_sha256: string }
+    | undefined;
+  if (!row) throw new Error("plan not found: " + planId);
+  return row.spec_sha256;
 }
 
 function twoPlans(): { first: string; second: string } {

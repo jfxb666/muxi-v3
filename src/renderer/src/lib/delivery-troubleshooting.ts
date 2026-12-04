@@ -204,6 +204,14 @@ const TABLE: Record<DeliveryErrorCode, TroubleshootingEntry> = {
       "在计划的交付配置里改 draftNameTemplate（占位符只有 ${variantId} 与 ${planVersion}），保存为新版本后重试。",
     ],
   },
+  job_version_drift: {
+    title: "任务版本与计划当前内容不一致",
+    steps: [
+      "看「版本链」：这条任务对应的是哪一版、计划现在是哪一版",
+      "如果只是想再跑一次：用「用当前版本重做」，它会按当前内容重建任务",
+      "如果旧内容仍要留证据：先导出诊断包，再重做（重做会清空这条任务的检查结果）",
+    ],
+  },
   preflight_stale: {
     title: "预检结论已经对不上当前状态",
     steps: [

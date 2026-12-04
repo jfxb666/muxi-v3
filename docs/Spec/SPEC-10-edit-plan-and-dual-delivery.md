@@ -1565,6 +1565,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十一轮：筛选条加「未验当前版」（`needsCurrentVersionDelivery` / `plan-filter.ts` 的 `factsOf`，§25.131）——版本维度不是状态维度 |
 | 2026-12-05 | 第一百三十二轮：批量交付（`startDeliveries` / `muxi:delivery:startMany`，§25.132）——局部成功，逐条核对版本指纹 |
 | 2026-12-05 | 第一百三十三轮：批量交付的版本指纹必填（`startDeliveries` + IPC schema，§25.133）——缺一条整批拒绝，不降级成无核对 |
+| 2026-12-05 | 第一百三十四轮：重试与重做的边界（`delivery-service.ts` 的 `planVersionDrifted`/`headPlanOf`，§25.134）——计划改过之后，重试被拒并指向重做 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4186,3 +4187,31 @@ WHERE j.id = ?
 **验收**：`tests/delivery-start-many.test.ts` 6 → 8 例（新增「缺一条指纹整批拒绝」「多余指纹不影响」），既有 6 例改为用 `shasOf()` 从库里取真实指纹构造。全量 **203 文件 / 1424 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **一处连带修正**：`StartDeliveriesInput.expectedSpecSha256` 之前是 `Record<string, string | undefined>`，必填后保留 `| undefined` 会让「键存在但值 undefined」通过类型检查；服务层因此改用 `expectedMap[editPlanId]!`（先查缺失，再断言非空），不靠类型系统兜住运行期漏洞。
+
+### 25.134 重试与重做不是同一件事：计划改过之后，重试被拒（2026-12-05，第一百三十四轮）
+
+**问题**：`retryDelivery` 的语义是「把同一条任务重新排队」。它落的还是那一行 `delivery_jobs`，`spec_sha256` 也是旧的。可用户的意图通常是「现在这份内容再跑一次」——如果计划改过版，重试只会把**过时内容**再验一遍：等 30 秒，拿到一份旧内容的成片，还以为是现在这份。界面上两个按钮挨着（「重试」「用当前版本重做」），语义却完全不同。
+
+**判定**：
+
+```
+drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
+```
+
+其中 `head` 是任务所属计划所在**版本链的链头**。这里有一个容易写错的坑：`reviseEditPlan` 不改行，它**新建一行**并让旧行变成 `superseded`（§8.2 的不可变版本管理）。所以「计划改过没有」必须顺着 `supersedes_plan_id` 往下走；只看任务自己那一行，指纹永远相等——检查等于没写。第一版实现就是这么错的，用例直接顶出「expected function to throw, but it didn't」。
+
+**三条路径的行为**：
+
+| 路径 | 计划改过 | 行为 |
+| --- | --- | --- |
+| 手动重试 `retryDelivery` | 是 | 抛 `job_version_drift`：「这条任务跑的是旧版本内容：重试只会把过时内容再验一遍，请用当前版本重做」 |
+| 批量重试 `retryFailedDeliveries` | 是 | 进 `skipped`，`reason: "plan_changed"`（与「次数用尽」「不可重试」区分开，用户才知道该做什么） |
+| 自动重试 `retryDueDeliveries` | 是 | **跳过**：后台不该悄悄重跑旧内容，把决定留给人 |
+
+**为什么自动重试也拦**：可重试码 + 退避是给「环境抖动」设计的（`io_transient`、`ffmpeg_exit`）。内容变了不属于抖动——它需要重新派生、重新预检、重新决定交付目标。让驱动静默重跑，等于把一次内容变更伪装成一次重试。
+
+**边界**：计划行读不到（被删）时不算漂移，交给后续正常路径报具体错误——诊断层不该替执行层下结论。链上出现环时按行数兜底跳出，不会因为一次误写把 IPC 打死。
+
+**测试**：`tests/delivery-retry-drift.test.ts` 4 例（改版后重试被拒且状态仍是 failed、未改版重试照常、批量里漂移件标 `plan_changed` 其余照常、自动重试不碰漂移件）。另修了一处**夹具失真**：`tests/delivery-queue-query.test.ts` 直接 INSERT 任务时把 `spec_sha256` 写成 `"a".repeat(64)`，真实写入路径永远等于计划指纹——夹具必须照生产来，否则新规则一上线就把三个老用例打成红。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **204 文件 / 1428 用例 PASS**；`npm run build` PASS。

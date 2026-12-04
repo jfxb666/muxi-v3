@@ -1109,11 +1109,56 @@ export function retryBackoffMs(attempt: number): number {
   return RETRY_BACKOFF_MS[index]!;
 }
 
+/**
+ * 一个计划所在版本链的**链头**（最新那一版）。
+ *
+ * 改版不改行：`reviseEditPlan` 会新建一行并让旧行变成 `superseded`。
+ * 所以「计划内容改过没有」必须顺着 `supersedes_plan_id` 往下走，而不是看自己那一行
+ * （看自己那一行永远相等，等于没检查）。
+ */
+function headPlanOf(planId: string): { id: string; specSha256: string } | null {
+  const db = getDatabase();
+  const rows = db
+    .prepare("SELECT id, spec_sha256, supersedes_plan_id FROM edit_plans WHERE project_id = (SELECT project_id FROM edit_plans WHERE id = ?)")
+    .all(planId) as unknown as Array<{ id: string; spec_sha256: string; supersedes_plan_id: string | null }>;
+  if (rows.length === 0) return null;
+  const successorOf = new Map(rows.map((row) => [row.supersedes_plan_id ?? "", row]));
+  let current = rows.find((row) => row.id === planId) ?? null;
+  if (!current) return null;
+  // 环保护：链上最多走 rows.length 步。
+  for (let step = 0; step < rows.length; step += 1) {
+    const next = successorOf.get(current.id);
+    if (!next) break;
+    current = next;
+  }
+  return { id: current.id, specSha256: current.spec_sha256 };
+}
+
+/**
+ * 这条任务跑的是不是计划**当前**的内容（§25.134）。
+ *
+ * 重试与重做的边界：重试会把**同一条任务**重新排队，落的还是旧的 `spec_sha256`。
+ * 如果计划内容已经改过，重试只会把过时内容再验一遍——用户等 30 秒，拿到的
+ * 是一份「旧内容的成片」，还以为它就是现在这份。这种情况必须让他去重做。
+ */
+function planVersionDrifted(row: DeliveryJobRow): boolean {
+  const head = headPlanOf(row.edit_plan_id);
+  // 计划读不到（被删）时不在这里断言漂移：让后续的正常路径报具体原因。
+  return head ? head.specSha256 !== row.spec_sha256 : false;
+}
+
 export function retryDelivery(input: { jobId: string; now?: string }): DeliveryJobView {
   const row = getRow(input.jobId);
   if (!row) throw new DeliveryError("delivery_not_found", `交付任务不存在：${input.jobId}`);
   if (row.status !== "failed" && row.status !== "cancelled") {
     throw new DeliveryError("invalid_state", `只有 failed/cancelled 任务可重试，当前 ${row.status}`, { jobId: row.id });
+  }
+  if (planVersionDrifted(row)) {
+    throw new DeliveryError(
+      "job_version_drift",
+      "这条任务跑的是旧版本内容：重试只会把过时内容再验一遍，请用当前版本重做",
+      { jobSha: row.spec_sha256 },
+    );
   }
   if (row.attempt >= row.max_attempts) {
     throw new DeliveryError("attempts_exhausted", "重试次数已用尽", { attempt: row.attempt, maxAttempts: row.max_attempts });
@@ -1149,7 +1194,7 @@ export interface RetryFailedInput {
 
 export interface RetryFailedResult {
   retried: string[];
-  skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
+  skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" | "plan_changed" }>;
 }
 
 export function retryFailedDeliveries(input: RetryFailedInput): RetryFailedResult {
@@ -1168,6 +1213,11 @@ export function retryFailedDeliveries(input: RetryFailedInput): RetryFailedResul
     for (const row of rows) {
       if (row.attempt >= row.max_attempts) {
         skipped.push({ jobId: row.id, reason: "attempts_exhausted" });
+        continue;
+      }
+      // 版本漂移优先于「可不可重试」：即使错误码本身可重试，重跑旧内容也没意义（§25.134）。
+      if (planVersionDrifted(row)) {
+        skipped.push({ jobId: row.id, reason: "plan_changed" });
         continue;
       }
       if (!isRetryableCode(row.error_code as DeliveryErrorCode)) {
@@ -1429,6 +1479,8 @@ export function retryDueDeliveries(now = new Date().toISOString()): string[] {
   const due: string[] = [];
   for (const row of rows) {
     if (!isRetryableCode(row.error_code as DeliveryErrorCode)) continue;
+    // 自动重试也不能重跑旧内容：漂移的任务留给人决定「重试还是重做」（§25.134）。
+    if (planVersionDrifted(row)) continue;
     const backoff = retryBackoffMs(row.attempt);
     const updatedAt = Date.parse(row.updated_at);
     if (Number.isNaN(updatedAt)) continue;
