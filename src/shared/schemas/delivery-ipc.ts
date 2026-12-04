@@ -199,6 +199,24 @@ export interface PlanChainDto {
   plans: PlanChainEntryDto[];
 }
 
+/** 磁盘占用（SPEC-10 §25.115）：只扫、不删，有界扫描。 */
+export interface DiskUsageAreaDto {
+  path: string;
+  bytes: number;
+  files: number;
+  missing: boolean;
+}
+
+export interface DiskUsageReportDto {
+  projectId: string;
+  renders: DiskUsageAreaDto;
+  drafts: DiskUsageAreaDto & { drafts: number };
+  databaseBytes: number;
+  totalBytes: number;
+  warnings: string[];
+  at: string;
+}
+
 export interface PreflightCheckDto {
   id: string;
   label: string;

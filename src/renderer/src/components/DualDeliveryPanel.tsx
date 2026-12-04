@@ -14,7 +14,7 @@ import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
-import { budgetLine, diskFreeFromPreflight, estimateBudget } from "../lib/delivery-budget";
+import { budgetLine, diskFreeFromPreflight, estimateBudget, formatDiskBytes } from "../lib/delivery-budget";
 import {
   impactLine,
   selectionImpact,
@@ -61,6 +61,7 @@ import type {
   EditPlanListDto as EditPlanPage,
   PlanChainEntryDto,
   PreflightResultDto,
+  DiskUsageReportDto,
   EnvironmentHealthDto,
   DeliveryAuditDto,
   DeliveryOverviewDto,
@@ -600,7 +601,16 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     setDiff(null);
   }, [selectedPlanId]);
   const [preflight, setPreflight] = useState<PreflightResultDto | null>(null);
+  // 磁盘占用：只扫不删，有界扫描；按需刷新，不跟着 3 秒轮询跑（§25.115）。
+  const [usage, setUsage] = useState<DiskUsageReportDto | null>(null);
   const [health, setHealth] = useState<EnvironmentHealthDto | null>(null);
+  const loadUsage = useCallback(async () => {
+    if (!projectId) return;
+    const result = (await window.muxi.delivery.diskUsage({ projectId })) as IpcResult<DiskUsageReportDto>;
+    // 静默失败：占用是辅助信息，读不到不该把面板顶成错误态。
+    if (result.ok) setUsage(result.data);
+  }, [projectId]);
+
   const loadHealth = useCallback(async () => {
     if (!projectId) return;
     const result = (await window.muxi.delivery.health({ projectId })) as IpcResult<EnvironmentHealthDto>;
@@ -609,7 +619,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   }, [projectId]);
   useEffect(() => {
     setHealth(null);
+    setUsage(null);
     void loadHealth();
+    void loadUsage();
   }, [loadHealth]);
   useEffect(() => {
     // 计划换了，上一次的预检结论就不再成立。
@@ -1074,6 +1086,21 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   </button>
                 );
               })}
+            </span>
+            <span className="ml-2 flex items-center gap-1 text-[9px]" data-testid="disk-usage">
+              <span style={{ color: "var(--color-text-dim)" }}>
+                {usage
+                  ? `占用 ${formatDiskBytes(usage.totalBytes)}（成品 ${formatDiskBytes(usage.renders.bytes)} · 草稿 ${formatDiskBytes(usage.drafts.bytes)} · 库 ${formatDiskBytes(usage.databaseBytes)}）`
+                  : "占用未读取"}
+              </span>
+              <button className="mui-btn !px-1.5 !py-0 !text-[9px]" title="重新扫描成品与 MUXI 草稿目录" onClick={() => void loadUsage()}>
+                刷新
+              </button>
+              {usage && usage.warnings.length > 0 && (
+                <span title={usage.warnings.join("；")} style={{ color: "var(--color-amber)" }}>
+                  ⚠
+                </span>
+              )}
             </span>
           </div>
           {impactText && (

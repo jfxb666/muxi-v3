@@ -1117,6 +1117,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
 | `muxi:delivery:stats` | `{ projectId, editPlanId?, target?, sinceDays? }` | `{ total, byStatus, decided, successRate, medianPortMs, windowDays, window }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率；给了 `sinceDays` 才返回窗口内的同口径数字（§25.86 / §25.109） |
 | `muxi:delivery:overview` | `{ projectId, editPlanId?, queueLimit? }` | `{ aggregate, stats, health, queue, at }` | 面板轮询的一次性快照：同一屏的数字来自同一时刻（§25.107） |
+| `muxi:delivery:diskUsage` | `{ projectId }` | `DiskUsageReportDto` | 成品/草稿/数据库三处占用：只扫不删、有界扫描（§25.115） |
 | `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
@@ -1541,6 +1542,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十二轮：计划表排序（`src/renderer/src/lib/plan-sort.ts` + 面板，§25.112）——三种显式序，「没交过」排在「零失败」之后 |
 | 2026-12-05 | 第一百一十三轮：跨计划选择集与影响预检（`src/renderer/src/lib/plan-selection.ts` + 计划表复选框，§25.113）——批量之前先说清每条会怎样 |
 | 2026-12-05 | 第一百一十四轮：并发预算（`src/renderer/src/lib/delivery-budget.ts` + 选择集汇总条，§25.114）——交付是串行的，磁盘是唯一会互相挤压的资源 |
+| 2026-12-05 | 第一百一十五轮：磁盘占用（`src/main/services/delivery-disk-usage.ts` + `muxi:delivery:diskUsage`，§25.115）——「越跑越满」第一次有数字 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3737,3 +3739,26 @@ WHERE j.id = ?
 **界面**：选择集汇总条里加 `data-testid="plan-budget"`，`over` 时用 `--color-danger`。磁盘余量在面板上直接可见后，「为什么这条一直失败：磁盘满了」不再需要翻诊断包。
 
 **验收**：`tests/delivery-budget.test.ts` 9 例（串行含开销、字节折算、余量未知不猜、over/tight/ok 三档、坏时长不产生 NaN、空选择不出结论、只从 `disk_space` 取余量、格式化、三档措辞）。全量 **185 文件 / 1283 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.115 磁盘占用：把「越跑越满」量成三个数字（2026-12-05，第一百一十五轮）
+
+**问题**：每次交付都在同一块盘上多写三样东西——成品 MP4、剪映草稿里的媒体拷贝、数据库行。用户唯一能察觉的方式是资源管理器变红。而交付失败里「磁盘满」是真实原因之一（错误码 `disk_full`），却没有任何地方能提前看到占用。
+
+**做法**：`src/main/services/delivery-disk-usage.ts` 的 `measureDiskUsage({ projectId, now?, draftsRoot?, databasePath? })` → `DiskUsageReport{renders, drafts, databaseBytes, totalBytes, warnings, at}`：
+
+- `renders`：`<project.root_path>/renders` 递归统计字节与文件数；
+- `drafts`：**只统计 `MUXI-` 前缀的草稿目录**，用户的其它剪映工程不算我们的占用（`drafts` 计数 + 字节）；
+- `databaseBytes`：`muxi.db` + `-wal` + `-shm` 三件套；
+- 三种降级：目录不存在 → 该区 `missing: true` 且记 0；条目超 `MAX_SCAN_ENTRIES(5000)` → 报下限值并告警；符号链接**不跟随**（防止统计到项目外，也防止环）。
+
+**五条判断**：
+
+1. **只扫、不删**。清理是 §12 恢复流程与用户手动的事；测量服务一旦能删，就会在压力下被顺手用来「腾空间」，而删错草稿是不可逆的。
+2. **有界扫描**。深度 `MAX_SCAN_DEPTH=4`、条目 `MAX_SCAN_ENTRIES=5000`：用户把素材堆在 `renders` 下层时，主进程不能因此卡死。
+3. **只算 MUXI 自己的草稿**。把用户剪映里几十个工程算进来，会让「我们占了多少」这个数字失去意义，也会让人误删别人的东西。
+4. **坏路径不致命**。读不到就记 0 + `warnings`，面板显示 `⚠` 并把原因挂在 `title` 上——占用是辅助信息，不该把主流程顶成错误态。
+5. **UI 按需刷新，不进 3 秒轮询**。扫描是 IO 密集操作，跟着轮询跑等于每 3 秒遍历一次磁盘；只在挂载与点「刷新」时跑。
+
+**接口**：`muxi:delivery:diskUsage`（`{projectId}`），channel 面 26 → **27**；`DiskUsageReportDto`、`DeliveryDiskUsageInput`、preload、`global.d.ts`、锁表、§15.1 生成表五处同步。
+
+**验收**：`tests/delivery-disk-usage.test.ts` 5 例（成品/MUXI 草稿分别统计且忽略其它草稿、缺目录记 0 并告警、项目不存在报 `project_missing`、符号链接不跟随、条目超上限报下限值）。全量 **186 文件 / 1288 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
