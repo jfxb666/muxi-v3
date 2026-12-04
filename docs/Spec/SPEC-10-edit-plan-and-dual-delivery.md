@@ -1514,6 +1514,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十五轮：没有进度时的剩余时间（`src/renderer/src/lib/delivery-timing.ts` 的 `estimateRemaining`，§25.85）——用历史中位数兜住前 5%，并标明来源 |
 | 2026-12-04 | 第八十六轮：交付历史统计（`src/main/services/delivery-stats.ts` + `muxi:delivery:stats`，§25.86）——取消不进分母，样本不足不给百分比 |
 | 2026-12-04 | 第八十七轮：环境健康快照（`src/main/services/delivery-health.ts` + `src/renderer/src/lib/delivery-health-view.ts`，§25.87）——没查过 ≠ 正常，过期 ≠ 有问题 |
+| 2026-12-04 | 第八十八轮：队列头一句话（`src/renderer/src/lib/delivery-queue-health.ts`，§25.88）——12 个失败归到同一个原因上，没有证据就不下结论 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3186,3 +3187,30 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **取舍**：刻意不落库。环境结论的价值在于「这次会话里，本机的草稿库/磁盘/CLI 此刻是什么样」；进程重启后磁盘可能已经变了，把旧结论持久化只会让下一次启动显示一个更旧的绿灯。要长期趋势有 `delivery_events`，不该靠这张快照。也刻意不把 `stale` 做成自动重新预检：预检会拉起 `capcut` CLI 并扫草稿库，不能在面板挂载时偷偷跑。
 
 **验收**：`tests/delivery-health.test.ts` 8 例（unknown/ready/blocked/stale、阈值注入、`checkedAt` 不可解析、按项目隔离、时钟回拨）+ `tests/delivery-health-view.test.ts` 6 例（四态措辞、多失败计数、`ageText` 边界与非法值）。`muxi:delivery:health` 进 `tests/delivery-ipc.test.ts`（channel 面 24）、`ipc-input-lock`、`SPEC §15.1` 自动生成的入参表。全量 **158 文件 / 1085 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.88 队列头一句话：把 12 个失败归到同一个原因上（2026-12-04，第八十八轮）
+
+**问题**：队列行回答「这一条为什么停」，但一次环境变化会让十几条同时失败。用户看到的是 12 行红字，每行都写着 `capcut_unsupported_library`，却没有任何地方告诉他「这些是同一件事」以及「修哪里」。更糟的是相反情形：环境已经修好了，队列里还留着昨天的失败，用户会以为环境仍然坏着，或者反过来，去修一个其实没坏的环境。
+
+**做法**：`src/renderer/src/lib/delivery-queue-health.ts` 把失败件的错误码归到预检的检查 id 上，再与最近一次健康快照对齐：
+
+| 错误码 | 归到检查 | 依据 |
+| --- | --- | --- |
+| `capcut_unsupported_library` | `draft_library` | 草稿库不满足适配器前置（5.9.x 种子、可读） |
+| `capcut_spawn_failed` | `capcut_cli` | CLI 起不来 |
+| `disk_full` | `disk_space` | 磁盘余量不足 |
+| `source_missing` / `source_hash_mismatch` | `sources_present` | 素材不可读或指纹不符 |
+| `io_transient` | `mp4_output_writable` | 输出目录写不进 |
+
+`environmentFailures(jobs)` 按检查 id 分组计数并排序，`queueHealthLine({health, jobs})` 出四种话术：
+
+1. **`blocked`** → danger：「环境有问题：N 项」+ 第一条失败详情 + 「队列里 M 个失败与它同源」；若同源为零，明确写「与队列里的失败没有直接对应」——**不硬套**。
+2. **`unknown`** → warning 且只说「可能」：「环境未检查 · N 个失败可能与环境有关」，给「先跑一次预检再重试」。没有证据就不下结论。
+3. **`stale`** → warning，带「上次检查 1 小时前」并要求重新预检；若队列里还有环境类失败，一并说清。
+4. **`ready`** → 只在有历史失败时出现，且是**反向**结论：「当前环境检查通过——这些失败不是当前环境造成的，更像是当时的瞬时问题，可以直接重试」。避免用户去修没坏的东西。
+
+**取舍**：没有对应检查 id 的码（`spec_invalid`、`ffmpeg_exit` 等）不参与归因。归因表是**白名单**而不是猜测：说错原因比不说原因更贵。整行在没有可说的话时返回 `null`（`ready` 且无环境类失败、`unknown` 且无环境类失败），队列不额外占高度。
+
+**验收**：`tests/delivery-queue-health.test.ts` 9 例（分组排序、成功件不计、四态话术、blocked 同源/不同源、ready 反向结论、安静情形）。接线时队列组件接收 `health` 并在统计行上方渲染 chip + 一句 detail（`data-testid="queue-health"`）。全量 **159 文件 / 1094 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**顺带修掉的一处测试缺陷**：`tests/delivery-health.test.ts` 的「按项目分别缓存」用了默认 `now`（真实时钟）去比对固定的 `checkedAt`，白天跑绿、晚上跑红——它测的其实是「记录 8 小时后过期」，而不是「按项目隔离」。已改为显式传 `now`，并留下注释说明为什么必须传。

@@ -803,6 +803,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         selectedPlanId={selectedPlanId}
         onRetryAll={() => void retryAllFailed()}
         onSelectPlan={(planId) => setSelectedPlanId(planId)}
+        health={health}
       />
 
       <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">

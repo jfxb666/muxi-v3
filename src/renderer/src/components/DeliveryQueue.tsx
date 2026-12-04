@@ -1,7 +1,8 @@
 import { Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
 import { queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
-import type { DeliveryJobViewDto as DeliveryJobRow } from "../../../shared/schemas/delivery-ipc";
+import { queueHealthLine } from "../lib/delivery-queue-health";
+import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
 
 /**
  * 项目级交付队列。
@@ -17,16 +18,19 @@ export function DeliveryQueue({
   selectedPlanId,
   onRetryAll,
   onSelectPlan,
+  health,
 }: {
   jobs: DeliveryJobRow[];
   busy: string;
   selectedPlanId: string;
   onRetryAll: () => void;
   onSelectPlan: (planId: string) => void;
+  health?: EnvironmentHealthDto | null;
 }) {
   if (jobs.length === 0) return null;
   const stats = queueSummary(jobs);
   const retryable = retryableFailedJobs(jobs).length;
+  const healthLine = queueHealthLine({ health, jobs });
 
   return (
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
@@ -46,6 +50,12 @@ export function DeliveryQueue({
           {["进行中 " + stats.active, "失败 " + stats.failed, "成功 " + stats.succeeded, "共 " + stats.total].join(" · ")}
         </span>
       </div>
+      {healthLine && (
+        <div className="mt-1 flex flex-wrap items-baseline gap-1.5" data-testid="queue-health">
+          <Chip tone={healthLine.tone}>{healthLine.headline}</Chip>
+          <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }} title={healthLine.detail}>{healthLine.detail}</span>
+        </div>
+      )}
       <div className="mt-1 max-h-44 overflow-auto rounded" style={{ border: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
         {jobs.map((job) => {
           const line = queueLine(job);

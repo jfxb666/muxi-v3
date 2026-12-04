@@ -76,8 +76,9 @@ describe("环境健康快照", () => {
   it("按项目分别缓存，互不覆盖", () => {
     rememberProjectPreflight("p1", result(["fail"]));
     rememberProjectPreflight("p2", result(["pass"]));
-    expect(healthFor("p1").state).toBe("blocked");
-    expect(healthFor("p2").state).toBe("ready");
+    // 必须显式给 now：不给就是真实时钟，固定的 checkedAt 会一路变成 stale。
+    expect(healthFor("p1", { now: "2026-12-04T10:01:00.000Z" }).state).toBe("blocked");
+    expect(healthFor("p2", { now: "2026-12-04T10:01:00.000Z" }).state).toBe("ready");
   });
 
   it("时钟回拨时 ageMinutes 不为负", () => {
