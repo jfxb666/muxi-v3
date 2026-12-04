@@ -74,7 +74,7 @@ interface RenderPreset {
 }
 
 /** 允许通过 updateJob 直接改的字段：身份、创建时间与状态都不在其中（状态走 transitionJob）。 */
-type JobFieldPatch = Partial<Omit<RenderJobRow, "id" | "status" | "created_at">>;
+export type JobFieldPatch = Partial<Omit<RenderJobRow, "id" | "status" | "created_at">>;
 
 interface QueueItem {
   jobId: string;
@@ -337,7 +337,7 @@ function processQueue(): void {
 }
 
 /** 只改非状态字段。动态拼 `SET` 时源码里没有字面量 `status =`，全仓扫描看不见它，所以 status 从类型里去掉。 */
-function updateJobFields(jobId: string, fields: JobFieldPatch): void {
+export function updateJobFields(jobId: string, fields: JobFieldPatch): void {
   const db = getDatabase();
   const sets = Object.keys(fields).map((k) => `${k} = ?`).join(", ");
   db.prepare(`UPDATE render_jobs SET ${sets}, updated_at = datetime('now') WHERE id = ?`).run(...Object.values(fields), jobId);

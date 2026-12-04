@@ -1486,6 +1486,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十四轮：棘轮 28→18，`workflow_runs` 10 处收进 `setRunStatus`（`workflow-service.ts`，§25.63）——写窄的条件被两条既有用例撞出来 |
 | 2026-12-04 | 第六十五轮：棘轮 18→12，阶段与识别任务的 6 处状态写入补谓词（`workflow-service.ts` / `maintenance.ts` / `analysis-service.ts`，§25.64）——`analysis_runs` 的实际数量比基线记的多 1 |
 | 2026-12-04 | 第六十六轮：棘轮清零 12→0（8 个模块、12 处），并把三个自己改出的回归写进文档（§25.65）——窄条件比宽条件危险 |
+| 2026-12-04 | 第六十七轮：`JobFieldPatch` 编译期上锁 + 子行回填带状态（`render-service.ts`、`delivery-service.ts`、`tests/render-job-field-patch.test.ts`，§25.66）——`@ts-expect-error` 把「不许写状态」变成可执行断言 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2692,3 +2693,35 @@ function transitionJobRow(jobId: string, from: string | string[], fields: JobFie
 **三条共同的教训**：窄条件比宽条件更危险——写宽只是白做一次判断，写窄会让功能静默失效，而**只有当既有用例恰好覆盖那条路径时才会暴露**。这三条都是既有用例替我发现的，不是我想出来的。反过来说，这也是为什么「补谓词」不能只靠读代码。
 
 **验收**：全量 **142 文件 / 964 用例 PASS**（首跑 3 个 workflow 用例并行超时 9.4s，重跑全绿）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.66 把「状态不许走顺手字段」写成编译期约束 + 回填子行也带状态（2026-12-04，第六十七轮）
+
+**两件事**，都接着上一轮的棘轮。
+
+### 一、`JobFieldPatch` 上锁
+
+`JobFieldPatch = Partial<Omit<RenderJobRow, "id" | "status" | "created_at">>` 现在 `export`，并配了 `tests/render-job-field-patch.test.ts`：
+
+```ts
+const forbidden: JobFieldPatch = {
+  // @ts-expect-error 状态必须走 transitionJob，不能经 updateJobFields 直写
+  status: "running",
+};
+```
+
+**为什么非要写这条**：`updateJobFields` 拼的是 `SET ${fields}`，源码里没有字面量 `status =`，全仓文本扫描看不见它——这一块的可信度完全建立在「类型里没有 status」之上。有人为省事把 status 加回类型，扫描依旧绿，而 bug 回来了。`@ts-expect-error` 把「不允许」变成可执行断言：类型放松 → `tsc` 报 unused directive。
+
+写的时候踩到一个 TypeScript 细节：同一对象字面量里多条 `@ts-expect-error` 只有第一条会命中（TS 对每个字面量只报一个「多余属性」错误），把 `id` 与 `created_at` 拆成两个字面量才各自生效。
+
+### 二、回填子行也带状态谓词
+
+两处「把产物行挂到任务上」的写入此前是裸写：
+
+| 位置 | 原写法 | 现在 |
+| --- | --- | --- |
+| `finishJianying` 回填 `draft_export_id` | `WHERE id = ?` | `AND status IN ('running','verifying')` |
+| `projectMp4Delivery` 回填 `render_job_id` | `WHERE id = ?` | `AND status = 'succeeded'` |
+
+**为什么这不是洁癖**：`settle()` 的条件更新在「任务已被取消」时会整段跳过，而回填发生在那之前（剪映）或之后（MP4）。裸写会让一个 `cancelled` 的任务挂着一份产物行——聚合视图里就会出现「已取消但有成片」，而 `aggregateDelivery` 是按任务行状态算的，用户看到的是自相矛盾的两句话。
+
+**验收**：全量 **143 文件 / 966 用例 PASS**；`tsc -b --noEmit` 0 error（含两条 `@ts-expect-error` 生效）；`npm run build` PASS。

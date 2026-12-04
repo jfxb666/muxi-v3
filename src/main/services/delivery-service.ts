@@ -732,7 +732,10 @@ function finishJianying(
     sequence: result.sequence,
   };
   return settle(row, plan, checks, facts, now, () => {
-    getDatabase().prepare("UPDATE delivery_jobs SET draft_export_id = ? WHERE id = ?").run(draftExportId, row.id);
+    // 回填子行也要带状态：settle 的条件更新若因取消而未生效，这里就不该再挂草稿行。
+    getDatabase()
+      .prepare("UPDATE delivery_jobs SET draft_export_id = ? WHERE id = ? AND status IN ('running','verifying')")
+      .run(draftExportId, row.id);
     // 草稿的结构证据必须留在 draft_exports 上，否则事后无法解释"当时为什么判 pass"。
     getDatabase()
       .prepare("UPDATE draft_exports SET checks_json = ? WHERE id = ?")
@@ -1152,7 +1155,8 @@ function projectMp4Delivery(
      VALUES (?, ?, ?, ?, 2, ?)`
   ).run(randomUUID(), renderJobId, overallStatus, JSON.stringify(checks), plan.id);
 
-  db.prepare("UPDATE delivery_jobs SET render_job_id = ? WHERE id = ?").run(renderJobId, job.id);
+  // 投影发生在 job 已是 succeeded 之后；条件写保证「已取消的任务」不会被挂上产物行。
+  db.prepare("UPDATE delivery_jobs SET render_job_id = ? WHERE id = ? AND status = 'succeeded'").run(renderJobId, job.id);
 }
 
 /**
