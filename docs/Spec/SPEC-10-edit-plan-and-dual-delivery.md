@@ -1473,6 +1473,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十一轮：「实现只有一份」守卫（`tests/implementation-uniqueness.test.ts`，§25.50）——并做了注入式反证，确认它真的会红 |
 | 2026-12-04 | 第五十二轮：**修掉「预检按钮点了必然 TypeError」**，并加三处 channel 一致性守卫（`src/preload/index.ts`、`tests/ipc-contract-consistency.test.ts`，§25.51）——preload 少一个方法，tsc 不会报，只有用户点下去才报 |
 | 2026-12-04 | 第五十三轮：入参契约收成一份，并用类型级闸门挡住「界面传了、后端收不到」（`src/preload/ipc-contracts.ts`、`register-delivery-ipc.ts` 末尾锁，§25.52）——zod 静默丢弃未知字段，这类错误以前只有用户点了才知道 |
+| 2026-12-04 | 第五十四轮：给入参锁本身加守卫（`tests/ipc-input-lock.test.ts`，§25.53）——删掉那行断言 tsc 不报，只有用例会红；注入式反证通过 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2399,3 +2400,17 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **新增运行时用例**（`tests/delivery-ipc.test.ts` 追加 4 例，走真实注册的 handler）：枚举写错 → `invalid_input` 且 `details` 指向 `mode`；`targets: ["dvd"]` → 指向 `targets`；缺 `variantId` → 指向该字段；`statuses: ["paused"]` 被拒。**注意**：`delivery:start` 的 handler 是 async（预检要 await），直接读 `.ok` 会得到 `undefined`——用例里必须 `await`。
 
 **验收**：全量 **139 文件 / 934 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.53 守卫也要被守卫（2026-12-04，第五十四轮）
+
+**上一轮的锁有个空档**：`_ipcInputLocks` 里的 19 行 `LockInput<…>` 是编译期断言，但**删掉任意一行，`tsc` 依旧通过**——断言消失时没有任何东西会反对。等于「上了一把锁，但锁是挂在门框上的装饰」。
+
+**做法**：`tests/ipc-input-lock.test.ts` 从 `register-delivery-ipc.ts` 文本里取两个集合——`parseInput(schema, …)` 实际用到的 schema，与 `LockInput<DTO, SchemaInputOf<typeof schema>>` 声明过锁的 schema——要求两者**完全相等**；另加一条「锁不许指向不存在的 schema」（改名漏改会红）。
+
+**注入式反证**：手动删掉 `chain: LockInput<EditPlanRefInput, SchemaInputOf<typeof chainSchema>>;` 这一行 → 用例失败并指出 `chainSchema` 缺失；恢复后立即绿。**确认过它会红才留下。**
+
+**这条用例覆盖不到什么（如实写明）**：它的粒度是 **schema**，不是 channel。`jobIdSchema` 同时服务 `get`/`cancel`/`retry`/`diagnose`/`exportDiagnostics`；若某天只剩其中一条 channel 带锁，集合比较仍然相等。要做到逐 channel，得解析 handler 块与锁表的键名对应关系——那需要给每个 handler 显式声明它用的锁键，属另一轮的设计改动，不在本轮硬凑。
+
+**第一版的两次假失败也记一笔**：①锁里用的是 `SchemaInputOf<typeof schema>` 别名，正则按 `z.input<typeof …>` 匹配得到空集；②`reviseSegmentSchema`、`deliveryStatusSchema` 是别的 schema 的**子结构**，从不进入 `parseInput`，把它们算作「孤儿 schema」只会长期挂一个假失败。两处都按「实现的事实」修正断言，而不是为了让用例绿去改实现。
+
+**验收**：全量 **140 文件 / 937 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
