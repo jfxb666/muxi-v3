@@ -255,4 +255,6 @@ export interface DeliveryDiagnosticsDto {
   /** 失败任务通常没有 checks（失败发生在端口执行阶段，check 尚未产生）。 */
   checks: unknown[];
   events: Array<{ kind: string; at: string; payload: unknown }>;
+  /** 同一项目的数据自洽审计：「这条为什么失败」之外，还要能回答「这条数据本身对不对」。 */
+  audit: DeliveryAuditDto;
 }

@@ -111,4 +111,31 @@ describe("交付诊断包（SPEC-10 §25.19）", () => {
       expect((err as DeliveryError).code).toBe("delivery_not_found");
     }
   });
+
+  it("诊断包里带着同一项目的自洽审计，报障时不必另跑一次", () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "test" });
+    db.prepare("UPDATE edit_plans SET status = 'validated' WHERE id = ?").run(plan.id);
+    const job = startDelivery({ editPlanId: plan.id, targets: ["mp4"] }).jobs[0]!;
+
+    const diagnostics = buildDeliveryDiagnostics(job.id, new Date("2026-12-04T10:00:00.000Z"));
+
+    expect(diagnostics.audit.checked).toBeGreaterThanOrEqual(1);
+    expect(Array.isArray(diagnostics.audit.issues)).toBe(true);
+  });
+
+  it("任务自身状态矛盾时，审计会把它列进诊断包", () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "test" });
+    db.prepare("UPDATE edit_plans SET status = 'validated' WHERE id = ?").run(plan.id);
+    const job = startDelivery({ editPlanId: plan.id, targets: ["mp4"] }).jobs[0]!;
+    // 造一条「已取消却挂着产物」的历史数据。外键会挡住悬空 id，
+    // 而审计要防的正是「外键被关掉/手工改库」之后的数据，所以这里也关掉。
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.prepare("UPDATE delivery_jobs SET status = 'cancelled', render_job_id = 'rj-missing' WHERE id = ?").run(job.id);
+    db.exec("PRAGMA foreign_keys = ON");
+
+    const diagnostics = buildDeliveryDiagnostics(job.id, new Date("2026-12-04T10:00:00.000Z"));
+
+    const kinds = diagnostics.audit.issues.map((issue) => issue.kind);
+    expect(kinds).toContain("cancelled_with_artifact");
+  });
 });

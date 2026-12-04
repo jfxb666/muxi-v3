@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import { getDatabase } from "../database/connection";
+import { auditDeliveryJobs, type DeliveryAuditResult } from "./delivery-consistency";
 import { getEditPlan } from "./edit-plan-service";
 import { DeliveryError } from "../edit-plan/errors";
 
@@ -57,6 +58,13 @@ export interface DeliveryDiagnostics {
    */
   checks: unknown[];
   events: DeliveryDiagnosticsEvent[];
+  /**
+   * 同一项目的数据自洽审计。
+   *
+   * 报障时最常见的两句是「这条为什么失败」与「这条数据本身对不对」，分开跑会漏掉后者。
+   * 因此诊断包一次带齐；审计是只读的，生成诊断包不会改动任何任务。
+   */
+  audit: DeliveryAuditResult;
 }
 
 interface JobRow {
@@ -156,6 +164,7 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
     },
     checks: Array.isArray(payload.checks) ? payload.checks : [],
     events,
+    audit: auditDeliveryJobs({ projectId: row.project_id }),
   };
 }
 

@@ -1489,6 +1489,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十七轮：`JobFieldPatch` 编译期上锁 + 子行回填带状态（`render-service.ts`、`delivery-service.ts`、`tests/render-job-field-patch.test.ts`，§25.66）——`@ts-expect-error` 把「不许写状态」变成可执行断言 |
 | 2026-12-04 | 第六十八轮：交付数据自洽审计（`delivery-consistency.ts` + `muxi:delivery:audit`，§25.67）——只报不修，新增 channel 被三道守卫同时逼同步 |
 | 2026-12-04 | 第六十九轮：自检接进面板（`DeliveryAuditPanel.tsx` + `delivery-audit-view.ts`，§25.68）——只报告不改写，按误导程度排序 |
+| 2026-12-04 | 第七十轮：诊断包带自洽审计（`delivery-diagnostics.ts`、`delivery-ipc.ts`，§25.69）——一次回答「为什么失败」与「数据对不对」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2769,3 +2770,16 @@ const forbidden: JobFieldPatch = {
 **未登记的类型原样透出**（不吞、不猜），并在 hint 里提示连同诊断包反馈——审计应该能发现「我们还没想到的不一致」，而不是只认识自己写的三种。
 
 **验收**：`tests/delivery-audit-panel.test.ts` 11 例（措辞三态、未知类型透出、排序、单行格式、渲染四态）；全量 **145 文件 / 982 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.69 一份诊断包同时回答两个问题（2026-12-04，第七十轮）
+
+**报障时用户其实在问两件事**：「这条为什么失败」和「这条数据本身对不对」。上一轮的审计能回答后者，但它是一个单独的按钮——导出诊断包时不会带上。于是照着诊断包排查的人，永远看不到那句「数据自相矛盾」。
+
+**改法**：`buildDeliveryDiagnostics` 的返回体加 `audit`（同一项目的 `auditDeliveryJobs`），DTO 同步加字段。审计是只读的，**生成诊断包不会改动任何任务**——这条写进字段注释，因为「导出诊断包顺手修数据」是绝对不能发生的事。
+
+**顺手记下的两条测试事实**：
+
+1. `delivery_jobs.render_job_id` 有外键 → 想造「已取消却挂着产物」的样本必须先 `PRAGMA foreign_keys = OFF`。这与上一轮一致：审计防的是**手工改库/外键被关掉**之后的数据，不是我们自己的写入路径；
+2. `DeliveryDiagnosticsDto` 里 `checks` 是 `unknown[]`（失败任务往往还没产生 check），所以新增的 `audit` 用具体类型 `DeliveryAuditDto`——一个字段该松该紧，取决于它是否真的可能为空。
+
+**验收**：`tests/delivery-diagnostics.test.ts` 4 → 6 例（审计字段存在；矛盾数据进入诊断包）；全量 **145 文件 / 984 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
