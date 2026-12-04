@@ -1,4 +1,11 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type {
+  DeliveryAggregateInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
+  DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
+  DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
+  EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
+  EditPlanReviseInput, EditPlanSupersedeInput,
+} from "./ipc-contracts";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -273,57 +280,41 @@ const api = {
   },
   // 交付类 IPC 的信封比其他分组更宽（带机器可读的 code），所以用专门的 invokeDelivery。
   editPlans: {
-    create: (input: { projectId: string; batchId?: string | null; variantId?: string | null; spec: unknown; createdBy: string }) =>
+    create: (input: EditPlanCreateInput) =>
       invokeDelivery("muxi:editPlans:create", input),
-    validate: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:validate", input),
-    get: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:get", input),
-    list: (input: { projectId: string; variantId?: string | null; limit?: number; offset?: number }) =>
+    validate: (input: EditPlanRefInput) => invokeDelivery("muxi:editPlans:validate", input),
+    get: (input: EditPlanRefInput) => invokeDelivery("muxi:editPlans:get", input),
+    list: (input: EditPlanListInput) =>
       invokeDelivery("muxi:editPlans:list", input),
-    regenerate: (input: { editPlanId: string; createdBy: string }) =>
+    regenerate: (input: EditPlanRegenerateInput) =>
       invokeDelivery("muxi:editPlans:regenerate", input),
-    chain: (input: { editPlanId: string }) =>
+    chain: (input: EditPlanRefInput) =>
       invokeDelivery("muxi:editPlans:chain", input),
-    diff: (input: { leftPlanId: string; rightPlanId: string }) =>
+    diff: (input: EditPlanDiffInput) =>
       invokeDelivery("muxi:editPlans:diff", input),
-    revise: (input: {
-      editPlanId: string;
-      segments: Array<{
-        assetId: string;
-        srcInMs: number;
-        srcOutMs: number;
-        role?: "hook" | "body" | "ending" | "outro";
-        audioMode?: "source" | "mute";
-      }>;
-      createdBy: string;
-    }) => invokeDelivery("muxi:editPlans:revise", input),
-    lock: (input: { editPlanId: string }) => invokeDelivery("muxi:editPlans:lock", input),
-    supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) =>
+    revise: (input: EditPlanReviseInput) => invokeDelivery("muxi:editPlans:revise", input),
+    lock: (input: EditPlanRefInput) => invokeDelivery("muxi:editPlans:lock", input),
+    supersede: (input: EditPlanSupersedeInput) =>
       invokeDelivery("muxi:editPlans:supersede", input),
-    createFromVariant: (input: { variantId: string; createdBy: string; supersedesPlanId?: string | null }) =>
+    createFromVariant: (input: EditPlanFromVariantInput) =>
       invokeDelivery("muxi:editPlans:createFromVariant", input),
   },
   delivery: {
-    preflight: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying"> }) =>
+    preflight: (input: DeliveryPreflightInput) =>
       invokeDelivery("muxi:delivery:preflight", input),
-    start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate"; acknowledgeWarnings?: boolean }) =>
+    start: (input: DeliveryStartInput) =>
       invokeDelivery("muxi:delivery:start", input),
-    get: (input: { jobId: string }) => invokeDelivery("muxi:delivery:get", input),
-    list: (input: {
-      projectId: string;
-      editPlanId?: string | null;
-      statuses?: Array<"queued" | "running" | "verifying" | "succeeded" | "failed" | "cancelled">;
-      targets?: Array<"mp4" | "jianying">;
-      limit?: number;
-    }) =>
+    get: (input: DeliveryGetInput) => invokeDelivery("muxi:delivery:get", input),
+    list: (input: DeliveryListInput) =>
       invokeDelivery("muxi:delivery:list", input),
-    aggregate: (input: { editPlanId: string }) =>
+    aggregate: (input: DeliveryAggregateInput) =>
       invokeDelivery("muxi:delivery:aggregate", input),
-    cancel: (input: { jobId: string }) => invokeDelivery("muxi:delivery:cancel", input),
-    retry: (input: { jobId: string }) => invokeDelivery("muxi:delivery:retry", input),
-    retryFailed: (input: { projectId: string; editPlanId?: string | null }) =>
+    cancel: (input: DeliveryCancelInput) => invokeDelivery("muxi:delivery:cancel", input),
+    retry: (input: DeliveryRetryInput) => invokeDelivery("muxi:delivery:retry", input),
+    retryFailed: (input: DeliveryRetryFailedInput) =>
       invokeDelivery("muxi:delivery:retryFailed", input),
-    diagnose: (input: { jobId: string }) => invokeDelivery("muxi:delivery:diagnose", input),
-    exportDiagnostics: (input: { jobId: string }) => invokeDelivery("muxi:delivery:exportDiagnostics", input),
+    diagnose: (input: DeliveryDiagnoseInput) => invokeDelivery("muxi:delivery:diagnose", input),
+    exportDiagnostics: (input: DeliveryExportDiagnosticsInput) => invokeDelivery("muxi:delivery:exportDiagnostics", input),
   },
   appVersion: "0.2.3",
 };

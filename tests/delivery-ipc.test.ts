@@ -140,3 +140,32 @@ describe("边界与资源不存在", () => {
     expect((fetched.data as { specSha256: string }).specSha256).toBe(plan.specSha256);
   });
 });
+
+describe("入参契约由 zod 在边界执行", () => {
+  it("枚举值写错时报 invalid_input 并指到具体字段，而不是 internal_error", async () => {
+    const result = (await call("muxi:delivery:start", { editPlanId: UNKNOWN_PLAN, mode: "resume" })) as Record<string, unknown>;
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("invalid_input");
+    expect(JSON.stringify(result.details)).toContain("mode");
+  });
+
+  it("targets 里出现未知目标同样被拦下", async () => {
+    const result = (await call("muxi:delivery:start", { editPlanId: UNKNOWN_PLAN, targets: ["dvd"] })) as Record<string, unknown>;
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("invalid_input");
+    expect(JSON.stringify(result.details)).toContain("targets");
+  });
+
+  it("缺少必填字段时错误里带出该字段名，界面据此能指到输入框", () => {
+    const result = call("muxi:editPlans:createFromVariant", { createdBy: "test" });
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("invalid_input");
+    expect(JSON.stringify(result.details)).toContain("variantId");
+  });
+
+  it("delivery:list 的 statuses 只接受已知状态", () => {
+    const result = call("muxi:delivery:list", { projectId: PROJECT_ID, statuses: ["paused"] });
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("invalid_input");
+  });
+});

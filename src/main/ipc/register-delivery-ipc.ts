@@ -18,6 +18,13 @@ import {
   createEditPlanFromVariant,
 } from "../services/edit-plan-service";
 import { preflightDelivery } from "../services/delivery-preflight";
+import type {
+  DeliveryAggregateInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
+  DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
+  DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
+  EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
+  EditPlanReviseInput, EditPlanSupersedeInput,
+} from "../../preload/ipc-contracts";
 import { buildDeliveryDiagnostics, writeDeliveryDiagnostics } from "../services/delivery-diagnostics";
 import {
   aggregateDelivery,
@@ -426,3 +433,63 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 }
+// ── 编译期入参闸门 ─────────────────────────────────────────────────────────────
+// 渲染层（preload / global.d.ts）能传的字段，主进程的 zod schema 必须一个不少地收下。
+// zod 的 object 默认**静默丢弃**未知字段，所以「界面上传了、后端没收到」不会报错，
+// 只表现为功能不生效（第 52 轮的 preflight 就是这样丢的）。
+//
+// 注意不能用 `{} as DTO` 赋值：类型断言不触发多余属性检查，多一个字段照样过。
+// 这里用双向可赋值性做类型级比较，`true` 赋给 `never` 才会真正报错。
+type SchemaInputOf<T extends z.ZodType> = z.input<T>;
+/**
+ * 双向可赋值性抓不到「DTO 多一个可选字段」——结构子类型允许它。所以先比**键集合**：
+ * DTO 有而 schema 没有的键，一律判死；键覆盖之后才比字段类型。
+ */
+type LockInput<DTO, S> = Exclude<keyof DTO, keyof S> extends never
+  ? DTO extends S
+    ? true
+    : never
+  : never;
+
+const _ipcInputLocks: {
+  create: LockInput<EditPlanCreateInput, SchemaInputOf<typeof createSchema>>;
+  createFromVariant: LockInput<EditPlanFromVariantInput, SchemaInputOf<typeof createFromVariantSchema>>;
+  validate: LockInput<EditPlanRefInput, SchemaInputOf<typeof editPlanIdSchema>>;
+  list: LockInput<EditPlanListInput, SchemaInputOf<typeof listSchema>>;
+  regenerate: LockInput<EditPlanRegenerateInput, SchemaInputOf<typeof regenerateSchema>>;
+  chain: LockInput<EditPlanRefInput, SchemaInputOf<typeof chainSchema>>;
+  diff: LockInput<EditPlanDiffInput, SchemaInputOf<typeof diffSchema>>;
+  revise: LockInput<EditPlanReviseInput, SchemaInputOf<typeof reviseSchema>>;
+  supersede: LockInput<EditPlanSupersedeInput, SchemaInputOf<typeof supersedeSchema>>;
+  preflight: LockInput<DeliveryPreflightInput, SchemaInputOf<typeof preflightSchema>>;
+  start: LockInput<DeliveryStartInput, SchemaInputOf<typeof deliveryStartSchema>>;
+  get: LockInput<DeliveryGetInput, SchemaInputOf<typeof jobIdSchema>>;
+  listJobs: LockInput<DeliveryListInput, SchemaInputOf<typeof deliveryListSchema>>;
+  aggregate: LockInput<DeliveryAggregateInput, SchemaInputOf<typeof editPlanIdSchema>>;
+  cancel: LockInput<DeliveryCancelInput, SchemaInputOf<typeof jobIdSchema>>;
+  retry: LockInput<DeliveryRetryInput, SchemaInputOf<typeof jobIdSchema>>;
+  retryFailed: LockInput<DeliveryRetryFailedInput, SchemaInputOf<typeof retryFailedSchema>>;
+  diagnose: LockInput<DeliveryDiagnoseInput, SchemaInputOf<typeof jobIdSchema>>;
+  exportDiagnostics: LockInput<DeliveryExportDiagnosticsInput, SchemaInputOf<typeof jobIdSchema>>;
+} = {
+  create: true,
+  createFromVariant: true,
+  validate: true,
+  list: true,
+  regenerate: true,
+  chain: true,
+  diff: true,
+  revise: true,
+  supersede: true,
+  preflight: true,
+  start: true,
+  get: true,
+  listJobs: true,
+  aggregate: true,
+  cancel: true,
+  retry: true,
+  retryFailed: true,
+  diagnose: true,
+  exportDiagnostics: true,
+};
+void _ipcInputLocks;

@@ -1,6 +1,13 @@
 export {};
 
 declare global {
+import type {
+  DeliveryAggregateInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
+  DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
+  DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
+  EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
+  EditPlanReviseInput, EditPlanSupersedeInput,
+} from "../../../preload/ipc-contracts";
   interface Window {
     muxi: {
       projects: {
@@ -245,60 +252,44 @@ declare global {
         showItemInFolder: (path: string) => Promise<unknown>;
       };
       editPlans: {
-        create: (input: { projectId: string; batchId?: string | null; variantId?: string | null; spec: unknown; createdBy: string }) =>
+        create: (input: EditPlanCreateInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
-        validate: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
-        get: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
-        list: (input: { projectId: string; variantId?: string | null; limit?: number; offset?: number }) =>
+        validate: (input: EditPlanRefInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        get: (input: EditPlanRefInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        list: (input: EditPlanListInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanListDto>>;
-        regenerate: (input: { editPlanId: string; createdBy: string }) =>
+        regenerate: (input: EditPlanRegenerateInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").CreateEditPlanFromVariantResultDto>>;
-        chain: (input: { editPlanId: string }) =>
+        chain: (input: EditPlanRefInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").PlanChainDto>>;
-        diff: (input: { leftPlanId: string; rightPlanId: string }) =>
+        diff: (input: EditPlanDiffInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanDiffDto>>;
-        revise: (input: {
-          editPlanId: string;
-          segments: Array<{
-            assetId: string;
-            srcInMs: number;
-            srcOutMs: number;
-            role?: "hook" | "body" | "ending" | "outro";
-            audioMode?: "source" | "mute";
-          }>;
-          createdBy: string;
-        }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
-        lock: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
-        supersede: (input: { editPlanId: string; spec: unknown; createdBy: string }) =>
+        revise: (input: EditPlanReviseInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        lock: (input: EditPlanRefInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        supersede: (input: EditPlanSupersedeInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
-        createFromVariant: (input: { variantId: string; createdBy: string; supersedesPlanId?: string | null }) =>
+        createFromVariant: (input: EditPlanFromVariantInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").CreateEditPlanFromVariantResultDto>>;
       };
       delivery: {
-        preflight: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying"> }) =>
+        preflight: (input: DeliveryPreflightInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").PreflightResultDto>>;
-        start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate"; acknowledgeWarnings?: boolean }) =>
+        start: (input: DeliveryStartInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ jobs: import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[] }>>;
-        get: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
-        list: (input: {
-          projectId: string;
-          editPlanId?: string | null;
-          statuses?: Array<"queued" | "running" | "verifying" | "succeeded" | "failed" | "cancelled">;
-          targets?: Array<"mp4" | "jianying">;
-          limit?: number;
-        }) =>
+        get: (input: DeliveryGetInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
+        list: (input: DeliveryListInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[]>>;
-        aggregate: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryAggregateDto>>;
-        cancel: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
-        retry: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
-        retryFailed: (input: { projectId: string; editPlanId?: string | null }) => Promise<
+        aggregate: (input: DeliveryAggregateInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryAggregateDto>>;
+        cancel: (input: DeliveryCancelInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
+        retry: (input: DeliveryRetryInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
+        retryFailed: (input: DeliveryRetryFailedInput) => Promise<
           import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{
             retried: string[];
             skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
           }>
         >;
-        diagnose: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryDiagnosticsDto>>;
-        exportDiagnostics: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ path: string }>>;
+        diagnose: (input: DeliveryDiagnoseInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryDiagnosticsDto>>;
+        exportDiagnostics: (input: DeliveryExportDiagnosticsInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ path: string }>>;
       };
       appVersion: string;
     };

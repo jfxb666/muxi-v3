@@ -1472,6 +1472,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十轮：把 CEP 入口的过滤/记忆/默认选择变成被测的产品代码（`src/renderer/src/lib/cep-entry.ts`，§25.49）——上一版测试抄了一份实现，改产品不会变红 |
 | 2026-12-04 | 第五十一轮：「实现只有一份」守卫（`tests/implementation-uniqueness.test.ts`，§25.50）——并做了注入式反证，确认它真的会红 |
 | 2026-12-04 | 第五十二轮：**修掉「预检按钮点了必然 TypeError」**，并加三处 channel 一致性守卫（`src/preload/index.ts`、`tests/ipc-contract-consistency.test.ts`，§25.51）——preload 少一个方法，tsc 不会报，只有用户点下去才报 |
+| 2026-12-04 | 第五十三轮：入参契约收成一份，并用类型级闸门挡住「界面传了、后端收不到」（`src/preload/ipc-contracts.ts`、`register-delivery-ipc.ts` 末尾锁，§25.52）——zod 静默丢弃未知字段，这类错误以前只有用户点了才知道 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2373,3 +2374,28 @@ PASS | 聚合 | overall=succeeded
 **解析方式**：用花括号配平截取 `namespace: { … }` 块，再按 `name: (…)` 取方法名——不写死缩进（preload 4 空格、`global.d.ts` 8 空格），也不用整文件正则（会被嵌套对象带偏）。第一版就是靠写死 `^\s{8}` 得到空集，才反过来暴露缩进差异。
 
 **验收**：全量 **139 文件 / 930 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.52 入参：一份契约 + 一个会红的类型闸门（2026-12-04，第五十三轮）
+
+**问题（第 52 轮的同一个根因，换了一侧）**：出参已经收口到 `delivery-ipc.ts`，但**入参**仍在三处各写一遍——preload 的内联类型、`global.d.ts` 的内联类型、主进程的 zod schema。而 zod 的 `z.object` 默认**静默丢弃未知字段**，所以「界面上传了 `acknowledgeWarnings`、schema 里没有」不会报错，只会表现为功能不生效。
+
+**做法**：
+
+1. 新增 `src/preload/ipc-contracts.ts`，声明 20 个入参接口（`EditPlanCreateInput`、`DeliveryStartInput`、`ReviseSegmentInputDto` 等），**零 import**——目标是/状态联合类型在这里重述一份；
+2. preload 与 `global.d.ts` 的方法签名改用这些接口；
+3. 主进程 `register-delivery-ipc.ts` 末尾加编译期闸门：
+
+```ts
+type LockInput<DTO, S> = Exclude<keyof DTO, keyof S> extends never ? (DTO extends S ? true : never) : never;
+const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<typeof deliveryStartSchema>>, … };
+```
+
+**为什么不用 `{} as DTO` 赋值**：类型断言不触发多余属性检查——第一版就是这么写的，临时给 `DeliveryStartInput` 加 `tmpProbeField?: string` 后 `tsc` 依然通过。改成「先比键集合（`Exclude<keyof DTO, keyof S>`），再比字段类型」，同样的注入立刻报 `TS2322: Type 'true' is not assignable to type 'never'`。**这道闸门是反证过的，不是写完就算。**
+
+**为什么文件在 `src/preload` 而不是 `src/shared`**：preload 的 `tsconfig.preload.json` 里 `rootDir: "src/preload"`，引用目录外文件直接 `TS6059`；而这份契约恰恰要被 preload 引用。放在 shared 时 build 先在 preload 编译这一步失败，移到 `src/preload` 后三处（preload / global.d.ts / main）都能引用，且不改变任何产物路径。
+
+**顺手排掉一个会掩盖问题的隐患**：`src/shared/schemas/delivery-ipc.js` 与 `…-input.js` 两个**编译产物残留在源码目录**，Vite 解析 import 时优先命中 `.js`，于是 `npm run build` 报「DELIVERY_ERROR_CODES is not exported」——明明是 `.ts` 里有的东西。删掉后再 build 通过。以后 `tsc` 若误带 emit，会以「Vite 找不到导出」这种刺眼方式暴露，而不是静默用旧产物。
+
+**新增运行时用例**（`tests/delivery-ipc.test.ts` 追加 4 例，走真实注册的 handler）：枚举写错 → `invalid_input` 且 `details` 指向 `mode`；`targets: ["dvd"]` → 指向 `targets`；缺 `variantId` → 指向该字段；`statuses: ["paused"]` 被拒。**注意**：`delivery:start` 的 handler 是 async（预检要 await），直接读 `.ok` 会得到 `undefined`——用例里必须 `await`。
+
+**验收**：全量 **139 文件 / 934 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
