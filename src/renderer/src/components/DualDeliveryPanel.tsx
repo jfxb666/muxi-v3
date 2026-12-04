@@ -110,6 +110,12 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [variants, setVariants] = useState<Array<{ id: string; title: string }>>([]);
   const [genBatch, setGenBatch] = useState("");
   const [genVariant, setGenVariant] = useState("");
+  // 批次多了以后翻下拉等于滚动找茬：给两个选择器各配一个过滤框。
+  const [batchQuery, setBatchQuery] = useState("");
+  const [variantQuery, setVariantQuery] = useState("");
+  // 记住上次选到哪（每项目一份），下次进来直接站在同一个工作现场。
+  const memoryKey = `muxi.cep.entry.${projectId}`;
+  const [memory, setMemory] = useState<{ batchId: string; variantId: string } | null>(null);
   const loadSeq = useRef(0);
   const selectedRef = useRef("");
   const aggregateRef = useRef<AggregateRow | null>(null);
@@ -158,12 +164,26 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       const result = (await window.muxi.batches.list({ projectId })) as IpcResult<Array<{ id: string; name: string }>>;
       if (cancelled || !result.ok) return;
       setBatches(result.data.map((row) => ({ id: row.id, name: row.name })));
-      setGenBatch((current) => current || result.data[0]?.id || "");
+      // 先恢复上次的选择，再考虑默认第一个：记忆优先于列表顺序。
+      let stored: { batchId: string; variantId: string } | null = null;
+      try {
+        const text = window.localStorage.getItem(memoryKey);
+        if (text) {
+          const parsed = JSON.parse(text) as { batchId?: string; variantId?: string };
+          if (parsed && typeof parsed.batchId === "string" && typeof parsed.variantId === "string") {
+            stored = { batchId: parsed.batchId, variantId: parsed.variantId };
+          }
+        }
+      } catch {
+        // 记忆损坏就当没有，不影响功能。
+      }
+      setMemory(stored);
+      setGenBatch((current) => current || stored?.batchId || result.data[0]?.id || "");
     })();
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, memoryKey]);
 
   useEffect(() => {
     if (!genBatch) {
@@ -177,13 +197,19 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       >;
       if (cancelled || !result.ok) return;
       setVariants(result.data.map((row) => ({ id: row.id, title: row.title ?? row.id.slice(0, 8) })));
-      setGenVariant((current) => current || result.data[0]?.id || "");
+      const preferred = memory?.batchId === genBatch ? memory.variantId : "";
+      setGenVariant((current) => current || preferred || result.data[0]?.id || "");
     })();
     return () => {
       cancelled = true;
     };
-  }, [genBatch]);
+  }, [genBatch, memory]);
 
+  // 简单子串过滤就够：这个入口的目的是“找到那个批次”，不是全文检索。
+  function matchesQuery(text: string, query: string): boolean {
+    if (!query.trim()) return true;
+    return text.toLowerCase().includes(query.trim().toLowerCase());
+  }
   async function createFromVariant() {
     if (!genVariant) return;
     setBusy("generate");
@@ -586,25 +612,59 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           onChange={(event) => {
             setGenBatch(event.target.value);
             setGenVariant("");
+            try {
+              window.localStorage.setItem(memoryKey, JSON.stringify({ batchId: event.target.value, variantId: "" }));
+            } catch {
+              // localStorage 不可用（隐私模式等）就跳过记忆，不挡主流程。
+            }
           }}
           title="选择一组策划"
         >
           {batches.length === 0 && <option value="">（无批次）</option>}
-          {batches.map((row) => (
-            <option key={row.id} value={row.id}>{row.name}</option>
-          ))}
+          {batches
+            .filter((row) => matchesQuery(row.name, batchQuery))
+            .map((row) => (
+              <option key={row.id} value={row.id}>{row.name}</option>
+            ))}
         </select>
+        {batches.length > 8 && (
+          <input
+            className="mui-input !py-1 !text-[10px] w-28"
+            placeholder="过滤批次…"
+            value={batchQuery}
+            onChange={(event) => setBatchQuery(event.target.value)}
+            title="按名称过滤批次，超过 8 个才显示"
+          />
+        )}
         <select
           className="mui-input !py-1 !text-[10px]"
           value={genVariant}
-          onChange={(event) => setGenVariant(event.target.value)}
+          onChange={(event) => {
+            setGenVariant(event.target.value);
+            try {
+              window.localStorage.setItem(memoryKey, JSON.stringify({ batchId: genBatch, variantId: event.target.value }));
+            } catch {
+              // 同上：记忆失败不挡主流程。
+            }
+          }}
           title="选择要交付的方案"
         >
           {variants.length === 0 && <option value="">（该批次无方案）</option>}
-          {variants.map((row) => (
-            <option key={row.id} value={row.id}>{row.title}</option>
-          ))}
+          {variants
+            .filter((row) => matchesQuery(row.title, variantQuery))
+            .map((row) => (
+              <option key={row.id} value={row.id}>{row.title}</option>
+            ))}
         </select>
+        {variants.length > 8 && (
+          <input
+            className="mui-input !py-1 !text-[10px] w-28"
+            placeholder="过滤方案…"
+            value={variantQuery}
+            onChange={(event) => setVariantQuery(event.target.value)}
+            title="按标题过滤方案，超过 8 个才显示"
+          />
+        )}
         <button
           className="mui-btn !px-2.5 !py-1 !text-[10px]"
           disabled={!genVariant || busy !== ""}

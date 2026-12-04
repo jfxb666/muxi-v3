@@ -1454,6 +1454,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十二轮：主路径验收脚本（`tests/acceptance-run.test.ts`，§25.31）——方案→CEP→预检→交付→QA→证据一条真链路，10 行可打印结论 |
 | 2026-12-04 | 第三十三轮：`npm run acceptance`（`scripts/acceptance.mjs` + package.json 脚本，§25.32）——主路径验收从 vitest 日志里独立出来，一行一个结论 |
 | 2026-12-04 | 第三十四轮：验收报告接入主路径验收输出（`evidence/acceptance-run-2026-12-04.txt`，报告 §1a）——AC-3 MP4 侧从 NOT RUN 改为 PASS（机器侧），AC-2 如实标 BLOCKED |
+| 2026-12-04 | 第三十五轮：CEP 入口选择器的过滤与记忆（`DualDeliveryPanel.tsx` + `tests/cep-entry-selector.test.ts`，§25.34）——批次 >8 才显示过滤框，选择记忆按项目存 localStorage |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2012,3 +2013,17 @@ PASS | 聚合 | overall=succeeded
 
 **验收**：`npm run acceptance` exit 0，输出 10 行 PASS；`tsc -b --noEmit` 0 error；全量 123 文件 / 786 用例 PASS；`npm run build` PASS。剪映侧仍 BLOCKED（R11：本机 0 个 5.9.x 种子）。
 ### 25.33 验收报告接入主路径输出（2026-12-04，第三十四轮）`npm run acceptance` 的 10 行结论落盘为 `evidence/acceptance-run-2026-12-04.txt`（头部带运行时间 / HEAD / 退出码），验收报告新增 §1a 引用并摘录。AC-3 的 MP4 侧据此从 NOT RUN 改为 **PASS（机器侧）**——依据是可复跑的一条命令与落盘文件，不是叙述。AC-2 维持 BLOCKED（R11），不因报告改版而美化。
+
+### 25.34 CEP 入口选择器：过滤与最近使用记忆（2026-12-04，第三十五轮）
+
+**为什么**：「开一条新线（从方案生成）」的两个下拉是批次多起来之后唯一入口。几十个批次时翻下拉等于滚动找茬；每次进来都从第一个批次开始，等于让用户重走一遍上次的路径。
+
+**做法**（`DualDeliveryPanel.tsx`）：
+
+1. **过滤框按需出现**：批次或方案超过 8 个才显示对应输入框（`matchesQuery` 大小写不敏感子串；8 个以内不需要——避免为小列表添噪音）。
+2. **最近使用记忆**：localStorage 键 `muxi.cep.entry.<projectId>` 存 `{batchId, variantId}`，按项目隔离。恢复顺序是 `current || 记忆 || 第一个`——记忆优先于列表顺序，但不覆盖用户本会话已做的选择。
+3. **记忆失败不挡主流程**：localStorage 不可用（隐私模式）或 JSON 损坏都静默当没有记忆。
+
+**测试**（`tests/cep-entry-selector.test.ts`，6 例）：匹配语义（空查询放行、大小写不敏感、不含即滤）、记忆读写（合法恢复、损坏/缺字段当 null 不抛错）、恢复优先级（记忆赢过列表第一个、无记忆时落到第一个）。过滤与记忆的语义抽成纯函数测试；组件形状由 tsc + build 保证。
+
+**验收**：`tsc -b --noEmit` 0 error；全量 **124 文件 / 792 用例 PASS**（+6）；`npm run build` PASS。
