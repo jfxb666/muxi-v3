@@ -1499,6 +1499,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十三轮：半自动漂移扫描（`tests/spec-identifiers.test.ts`，§25.72）——抓到文档 5 处 `deliveryJobId` 与实现 `jobId` 不一致 |
 | 2026-12-04 | 第七十四轮：§15.1 入参表改由 schema 生成并被 `tests/spec-ipc-fields.test.ts` 钉住（§25.73）——删掉「读作」补丁，纠正 17→21 |
 | 2026-12-04 | 第七十五轮：预检边界值表驱动（`delivery-preflight.ts` 注入 `freeBytes`、`tests/delivery-preflight-boundaries.test.ts`，§25.74）——2 倍/1 倍/差 1 字节/读不到五档 |
+| 2026-12-04 | 第七十六轮：时间函数边界表驱动（`tests/delivery-time-boundaries.test.ts`，§25.75）——ETA 5% 与 100% 两个闸口、时钟回拨归零、9 vs 10 分钟阈值 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2892,3 +2893,29 @@ const forbidden: JobFieldPatch = {
 **写用例时撞到两个类型事实**（都是我记错了，实现是对的）：`DraftLibraryProbeResult` 必填 `scanned`/`total`/`ok` 三个字段——`ok` 不是「探测成功」而是「四项都为空」，而 `compatibleSeeds` 是另外一条独立判断（库里可作模板的 5.9 工程数）。
 
 **验收**：`tests/delivery-preflight-boundaries.test.ts` 7 例；全量 **149 文件 / 997 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.75 时间边界：宁可不说，也不说错（2026-12-04，第七十六轮）
+
+三个时间函数都直接变成界面上给人看的一句话，而它们的输入来自系统时钟与进度回调——两者都可能给出荒谬值。`tests/delivery-time-boundaries.test.ts` 16 例把它们钉住。
+
+**`estimateRemainingMs`：只在进度够时才开口**
+
+| 输入 | 结果 | 理由 |
+| --- | --- | --- |
+| `percent = 4` | `null` | 2% 时该公式把误差放大十几倍，报出来就是误导 |
+| `percent = 5` | `95000`（elapsed 5000） | 阈值用 `>=`，恰好 5% 就值得说 |
+| `percent = 100` | `null` | 已完成不该显示「还差 0」 |
+| `elapsedMs = null` / `percent = null` | `null` | 缺一侧就不猜 |
+| `NaN` / `Infinity` | `null` | 非有限数不进入文案 |
+
+**`elapsedSince`：时钟回拨不显示负数**。`startedAt` 晚于 `now` 时返回 0；不可解析返回 `null`（而不是猜 0，那会让「已等 0 秒」顶替「不知道等了多久」）。
+
+**`formatDuration`**：负数与 `NaN` 显示破折号；999ms 走毫秒档、1000ms 走秒档；整分钟不写 0 秒（`2 分`），跨小时补零（`1 时 05 分`）。
+
+**`preflightAgeMinutes`：未来时间归零**。结论时间在未来（时钟被改到过去）时返回 0 而不是负数，标签落到「结论来自刚才」；不可解析返回 `null`，标签「结论时间未知」，且**不提示重跑**——不知道为什么旧，就不该催人重跑。
+
+**阈值是「到点才算旧」**：9 分钟不提示、10 分钟才提示（`preflightStaleNote` 用 `minutes < threshold` 判空）。
+
+**一条既有行为被记进用例而不是改掉**：`preflightAgeMinutes` 用 `Math.round`，所以 30 秒显示「1 分钟前」。这在面板上意味着「刚跑完」也可能读作 1 分钟，但它与 `preflightAgeLabel` 的「<1 分钟」分支共同构成一个可接受的口径；改 `Math.floor` 会让「跑了 59 秒」显示为 0 分钟，反而更不像真。记下来，是为了下次有人觉得奇怪时不用重新推一遍。
+
+**验收**：全量 **150 文件 / 1013 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
