@@ -1452,6 +1452,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十轮：耗时可见（§25.29）——终态事件记 `portMs`/`qaMs`，卡片显示「已用/约剩/用时」，进度 <5% 时不给估算 |
 | 2026-12-04 | 第三十一轮：画面比对的覆盖范围必须自证（§25.30）——`checked/skipped/unverified` 三分离，「没核到」降 warn 而不是判 fail |
 | 2026-12-04 | 第三十二轮：主路径验收脚本（`tests/acceptance-run.test.ts`，§25.31）——方案→CEP→预检→交付→QA→证据一条真链路，10 行可打印结论 |
+| 2026-12-04 | 第三十三轮：`npm run acceptance`（`scripts/acceptance.mjs` + package.json 脚本，§25.32）——主路径验收从 vitest 日志里独立出来，一行一个结论 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -1994,3 +1995,18 @@ PASS | 聚合 | overall=succeeded
 **写这条脚本踩到的两个坑**（都不是脚本错，是主路径事实）：① `variant_segments` 引用 `assets`，但 `from-variant` 又要求 `assets.content_hash` 是真 64 位 hex——所以**必须先造文件、算真 SHA、再插行**，顺序不能反；② 主路径里 `assets.duration_ms` 填多少毫秒都行，但 CEP 的 `expectedDurationMs` 是片段区间算出来的（2200ms），与素材总时长无关。第一条如果跳过，`createEditPlanFromVariant` 会在「素材缺少 SHA-256 指纹」处正确拒绝——这本身证明该守卫活着。
 
 **验收**：`npx vitest run tests/acceptance-run.test.ts` 1 例 PASS（908ms，含真渲染）；全量 123 文件 / 786 用例 PASS（2026-12-04 实测）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.32 `npm run acceptance`：把主路径验收从测试日志里独立出来（2026-12-04，第三十三轮）
+
+**为什么**：主路径验收脚本（§25.31）的 10 行结论原本只活在 vitest 输出中间——前后是 786 个用例的噪音。验收时人要贴进报告的是那 10 行，不是翻一整段流水。
+
+**做法**：`scripts/acceptance.mjs` 用 `execFileSync(npx.cmd, ["vitest","run","tests/acceptance-run.test.ts","--reporter=basic","--silent"], {shell:true})` 单文件运行，退出码透传。`package.json` 加 `"acceptance": "node scripts/acceptance.mjs"`。
+
+**两个实现取舍（都写了注释）**：
+
+1. **不做独立进程直跑服务层**。服务层经连接层依赖 Electron 的 `app.getPath("userData")`，该 mock 由测试文件自己完成；独立进程做不到，也不值得为「脱离 vitest」复刻一套环境。取舍是「干净输出 + 退出码」，不是「脱离测试运行器」。
+2. **`--silent` 模式下测试的 stdout 会被 vitest 吞掉**：汇总同时写 stderr（`process.stderr.write(summary)`），stdout/stderr 双保险，无论哪个通道被劫持，10 行都在。
+
+**Windows 坑（踩了三次才明白）**：`execFileSync("npx.cmd", args)` 不带 `shell:true` 会 `spawnSync npx.cmd EINVAL`——.cmd 批处理必须经 shell 解释。这是 Node 安全文档里 `.bat/.cmd` 直 exec 的已知限制，不是我们的脚本错。
+
+**验收**：`npm run acceptance` exit 0，输出 10 行 PASS；`tsc -b --noEmit` 0 error；全量 123 文件 / 786 用例 PASS；`npm run build` PASS。剪映侧仍 BLOCKED（R11：本机 0 个 5.9.x 种子）。

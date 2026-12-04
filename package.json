@@ -24,7 +24,8 @@
     "release:asr-smoke": "node scripts/packaged-asr-check.mjs",
     "release:install-smoke": "node scripts/installer-smoke.mjs",
     "release:version": "node scripts/bump-version.mjs",
-    "release:new": "node scripts/publish-release.mjs"
+    "release:new": "node scripts/publish-release.mjs",
+    "acceptance": "node scripts/acceptance.mjs"
   },
   "dependencies": {
     "electron-log": "^5.4.4",

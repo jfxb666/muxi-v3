@@ -144,7 +144,10 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
 
       // ── 汇总输出 ───────────────────────────────────────────────
       const summary = lines.join("\n");
+      // eslint-disable-next-line no-console
       console.log("\n" + summary + "\n");
+      // vitest 静默模式下 stdout 仍可能被吞，同时写 stderr（免报告丢行）。
+      process.stderr.write(summary + "\n");
       const failures = lines.filter((line) => line.startsWith("FAIL"));
       expect(failures, failures.join("\n")).toHaveLength(0);
     } finally {
