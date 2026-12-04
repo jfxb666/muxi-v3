@@ -15,6 +15,7 @@ import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding"
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { batchIdsToFetch, mergeVariantTitles, planOriginLabel } from "../lib/plan-origin";
+import { planChainDeltas } from "../lib/plan-chain-delta";
 import { ROLE_LABELS, segmentRows, segmentSummary } from "../lib/plan-segments";
 import { isActivationKey, isRowMoveKey, nextRowIndex } from "../lib/plan-keyboard";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
@@ -655,6 +656,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
   const anyActive = jobs.some((job) => ACTIVE.has(job.status));
   const visiblePlans = filterPlans(plans, planFilter);
+  // 只在**当前页**内算差异：跨页比较需要把整条链取回来，那是「对比上一版」按钮的活。
+  const chainDeltas = planChainDeltas(visiblePlans);
 
   // 逐个批次补方案标题：只在「本页出现新批次」时各拉一次，不做每行一次 IPC。
   useEffect(() => {
@@ -1059,6 +1062,15 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                             variantTitle: row.variantId ? variantTitles[row.variantId] ?? null : null,
                           }).line}
                         </div>
+                        {chainDeltas.get(row.id) && (
+                          <div
+                            className="max-w-[200px] truncate text-[9px]"
+                            title={`相对上一版：${chainDeltas.get(row.id)}`}
+                            style={{ color: "var(--color-text-muted)" }}
+                          >
+                            {chainDeltas.get(row.id)}
+                          </div>
+                        )}
                       </td>
                       <td className="whitespace-nowrap">
                         v{row.planVersion}

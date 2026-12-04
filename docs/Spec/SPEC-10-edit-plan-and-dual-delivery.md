@@ -1527,6 +1527,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十七轮：段改动本地暂存，基线变了就丢弃（`src/renderer/src/lib/segment-draft-store.ts` + 编辑器静默暂存，§25.97）——切走再切回不会白改一遍 |
 | 2026-12-04 | 第九十八轮：计划行显示批次名与方案标题（`src/renderer/src/lib/plan-origin.ts` + 面板逐批次补标题，§25.98）——选对计划从猜变成读 |
 | 2026-12-04 | 第九十九轮：列表链头标记（`src/main/services/edit-plan-service.ts` 的 `supersededIds` + 面板版本格，§25.99）——平铺表里也能看出哪个是当前版本 |
+| 2026-12-04 | 第一百轮：列表的链内差异摘要（`src/renderer/src/lib/plan-chain-delta.ts` + 面板来源行，§25.100）——不点开「对比上一版」也能看出这版改了什么 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3426,3 +3427,23 @@ function supersededIds(ids: string[]): Set<string> {
 **验收**：`tests/edit-plan-head.test.ts` 4 例（被取代后旧版 `isHead=false` 且 `status='superseded'`、单取历史版本也是 false、两条独立链各有一个链头、按方案过滤时字段仍是布尔）。全量 **171 文件 / 1183 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **一个被编译器抓住的改造事故**：给 `EditPlanView` 加必填字段后，`tests/delivery-jianying-mapping.test.ts` 的工厂对象同时有 `envelope.supersedesPlanId` 和顶层 `supersedesPlanId`，我的批量替换把 `isHead` 插进了 **envelope** 里（TS2353 直接报出「envelope 没有 isHead」）。结构性对象里同名字段重复时，按字符串替换必然出错——要么用行号，要么先看上下文再替换。
+
+### 25.100 列表里的「比上一版改了什么」（2026-12-04，第一百轮）
+
+**问题**：上一轮给了 `isHead`——能看出哪个是当前版本，但看不出**当前版本改了什么**。要回答这个，用户得点开「对比上一版」，而那条路径要一次 IPC、一次点击，最后看到的还是同一张表。列表既然已经在屏幕上，就该顺手回答。
+
+**做法**：`src/renderer/src/lib/plan-chain-delta.ts` 的 `planChainDeltas(plans)`，给整页每个版本算出「相对它前驱」的一行摘要：
+
+- 分链键：`variant:<id>` → 没有方案退到 `batch:<id>` → 两者都没有则 `solo:<planId>`（**自成一链**，拿别的计划当它的上一版是错的）；
+- 链内按 `planVersion` 排序，每个对比它的前驱；
+- `describePlanDelta(prev, cur)` 的判定顺序：没有前驱 → `首版`；`specSha256` 相同 → `与上一版完全相同`（**sha 优先**，形状不同也不必再说）；否则比较段数与总时长，都没有变化但 sha 变了 → `片段内容有调整`。
+
+**为什么只比段数与时长**：列表的 `spec` 是 `Record<string, unknown>`，逐字段 diff 在这里做不到准确，做不到就不要编。`片段内容有调整` 是诚实的下界——它说的是「有变化，但列表里看不出是哪一处」，点进「对比上一版」才是看细节的地方。
+
+**一处实现细节**：`formatSeconds` 直接复用 `plan-window.ts` 的，不另写一份。第一版我在新文件里又写了一个（还不带 `.0` 的剥离），等于让两个模块对同一格式给出两种输出——lib 内部也不该有第二份实现。
+
+**接线**：面板在 `visiblePlans` 上算一次 `chainDeltas`，计划表第二列（来源行）下面多一行 muted 小字，`title` 给全量文案。**只在当前页内算**：跨页比较要把整条链取回来，那正是「对比上一版」按钮的职责。
+
+**验收**：`tests/plan-chain-delta.test.ts` 9 例（形状提取、无前驱、sha 优先、段数变化、时长变化、只改内容、按链排序、跨链不串、无方案无批次各成一链）。全量 **172 文件 / 1192 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**被测试纠正的 fixture**：工厂里 `variantId: overrides.variantId ?? "v1"` 会把显式传入的 `null` 兜回 `"v1"`，于是「无方案无批次」的两个计划挤进了同一条链，断言「首版」失败。`??` 分不清「没传」与「传了 null」——构造器里必须用 `"key" in overrides`。
