@@ -32,6 +32,24 @@ function declaredSchemas(): Set<string> {
   return new Set([...SOURCE.matchAll(/const (\w+Schema)\s*=/g)].map((match) => match[1]!));
 }
 
+function handlerChannels(): Set<string> {
+  return new Set([...SOURCE.matchAll(/handle\("(muxi:[^"]+)"/g)].map((match) => match[1]!));
+}
+
+function mappedChannels(): Set<string> {
+  const start = SOURCE.indexOf("DELIVERY_CHANNEL_LOCK_KEYS");
+  const end = SOURCE.indexOf("};", start);
+  const block = SOURCE.slice(start, end);
+  return new Set([...block.matchAll(/"(muxi:[^"]+)":\s*(?:"([a-zA-Z]+)"|null)/g)].map((match) => match[1]!));
+}
+
+function mappedKeys(): Array<string | null> {
+  const start = SOURCE.indexOf("DELIVERY_CHANNEL_LOCK_KEYS");
+  const end = SOURCE.indexOf("};", start);
+  const block = SOURCE.slice(start, end);
+  return [...block.matchAll(/"(muxi:[^"]+)":\s*(?:"([a-zA-Z]+)"|null)/g)].map((match) => match[2] ?? null);
+}
+
 describe("入参锁覆盖每个被 handler 使用的 schema", () => {
   it("用到的 schema 与声明了锁的 schema 完全一致——漏一个就等于那个 channel 没有闸门", () => {
     const used = [...schemasUsedByHandlers()].sort();
@@ -55,4 +73,22 @@ describe("入参锁覆盖每个被 handler 使用的 schema", () => {
       expect(lockedEntries).toBeGreaterThan(15);
       expect(lockedEntries).toBeGreaterThanOrEqual(covered);
     });
+
+  it("每个注册的 channel 都在映射表里有位置——粒度落到 channel，而不是 schema", () => {
+    const handlers = [...handlerChannels()].sort();
+    const mapped = [...mappedChannels()].sort();
+    expect(handlers.length).toBeGreaterThan(20);
+    expect(mapped).toEqual(handlers);
+  });
+
+  it("映射到的锁键都真实存在；只有宿主内部的 channel 允许为 null", () => {
+    const keys = mappedKeys();
+    const lockedKeys = new Set(SOURCE.slice(SOURCE.indexOf("const _ipcInputLocks")).match(/^\s{2}(\w+):\s*LockInput</gm)?.map((line) => line.trim().split(":")[0]!) ?? []);
+    const nullChannels = [...SOURCE.matchAll(/"(muxi:[^"]+)":\s*null/g)].map((match) => match[1]!);
+    expect(nullChannels).toEqual(["muxi:delivery:executeNext"]);
+    for (const key of keys) {
+      if (key === null) continue;
+      expect(lockedKeys.has(key)).toBe(true);
+    }
+  });
 });

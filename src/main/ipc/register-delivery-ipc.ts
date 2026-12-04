@@ -455,6 +455,7 @@ const _ipcInputLocks: {
   create: LockInput<EditPlanCreateInput, SchemaInputOf<typeof createSchema>>;
   createFromVariant: LockInput<EditPlanFromVariantInput, SchemaInputOf<typeof createFromVariantSchema>>;
   validate: LockInput<EditPlanRefInput, SchemaInputOf<typeof editPlanIdSchema>>;
+  lock: LockInput<EditPlanRefInput, SchemaInputOf<typeof editPlanIdSchema>>;
   list: LockInput<EditPlanListInput, SchemaInputOf<typeof listSchema>>;
   regenerate: LockInput<EditPlanRegenerateInput, SchemaInputOf<typeof regenerateSchema>>;
   chain: LockInput<EditPlanRefInput, SchemaInputOf<typeof chainSchema>>;
@@ -475,6 +476,7 @@ const _ipcInputLocks: {
   create: true,
   createFromVariant: true,
   validate: true,
+  lock: true,
   list: true,
   regenerate: true,
   chain: true,
@@ -493,3 +495,36 @@ const _ipcInputLocks: {
   exportDiagnostics: true,
 };
 void _ipcInputLocks;
+
+/**
+ * channel → 入参锁键。
+ *
+ * 上一轮的守卫只比「schema 集合」，粒度停在 schema：`editPlans:lock` 与 `validate` 共用
+ * `editPlanIdSchema`，所以少一条锁也能过。这里把粒度落到 channel——键名由
+ * `keyof typeof _ipcInputLocks` 约束，写错一个字母 `tsc` 直接报；`null` 只用于宿主内部
+ * 且没有入参的 channel（`muxi:delivery:executeNext`）。
+ */
+export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLocks | null> = {
+  "muxi:editPlans:create": "create",
+  "muxi:editPlans:createFromVariant": "createFromVariant",
+  "muxi:editPlans:validate": "validate",
+  "muxi:editPlans:lock": "lock",
+  "muxi:editPlans:get": "validate",
+  "muxi:editPlans:list": "list",
+  "muxi:editPlans:regenerate": "regenerate",
+  "muxi:editPlans:chain": "chain",
+  "muxi:editPlans:diff": "diff",
+  "muxi:editPlans:revise": "revise",
+  "muxi:editPlans:supersede": "supersede",
+  "muxi:delivery:preflight": "preflight",
+  "muxi:delivery:start": "start",
+  "muxi:delivery:get": "get",
+  "muxi:delivery:list": "listJobs",
+  "muxi:delivery:aggregate": "aggregate",
+  "muxi:delivery:cancel": "cancel",
+  "muxi:delivery:retry": "retry",
+  "muxi:delivery:retryFailed": "retryFailed",
+  "muxi:delivery:diagnose": "diagnose",
+  "muxi:delivery:exportDiagnostics": "exportDiagnostics",
+  "muxi:delivery:executeNext": null,
+};

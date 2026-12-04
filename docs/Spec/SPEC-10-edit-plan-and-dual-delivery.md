@@ -1474,6 +1474,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十二轮：**修掉「预检按钮点了必然 TypeError」**，并加三处 channel 一致性守卫（`src/preload/index.ts`、`tests/ipc-contract-consistency.test.ts`，§25.51）——preload 少一个方法，tsc 不会报，只有用户点下去才报 |
 | 2026-12-04 | 第五十三轮：入参契约收成一份，并用类型级闸门挡住「界面传了、后端收不到」（`src/preload/ipc-contracts.ts`、`register-delivery-ipc.ts` 末尾锁，§25.52）——zod 静默丢弃未知字段，这类错误以前只有用户点了才知道 |
 | 2026-12-04 | 第五十四轮：给入参锁本身加守卫（`tests/ipc-input-lock.test.ts`，§25.53）——删掉那行断言 tsc 不报，只有用例会红；注入式反证通过 |
+| 2026-12-04 | 第五十五轮：锁粒度落到 channel，补齐 `editPlans:lock` 缺失的断言（`DELIVERY_CHANNEL_LOCK_KEYS`，§25.54）——schema 级比较放过了共用 schema 的 channel |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2414,3 +2415,21 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **第一版的两次假失败也记一笔**：①锁里用的是 `SchemaInputOf<typeof schema>` 别名，正则按 `z.input<typeof …>` 匹配得到空集；②`reviseSegmentSchema`、`deliveryStatusSchema` 是别的 schema 的**子结构**，从不进入 `parseInput`，把它们算作「孤儿 schema」只会长期挂一个假失败。两处都按「实现的事实」修正断言，而不是为了让用例绿去改实现。
 
 **验收**：全量 **140 文件 / 937 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.54 schema 级比较放过了谁：`editPlans:lock` 一直没有入参锁（2026-12-04，第五十五轮）
+
+**上一轮我自己写下的限制成真了**：`tests/ipc-input-lock.test.ts` 比的是「schema 集合」，而 `muxi:editPlans:lock` 与 `muxi:editPlans:validate` 共用 `editPlanIdSchema`。于是 lock 这一侧即使**完全没有锁条目**，集合比较依然相等——用例绿，保护却不存在。
+
+**做法**：在 `register-delivery-ipc.ts` 增加显式映射 `DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLocks | null>`，22 个 channel 逐条写明用哪把锁（`editPlans:lock` 补上 `lock` 这一条，锁到 `editPlanIdSchema`）；`null` 只给宿主内部、无入参的 `muxi:delivery:executeNext`。键名由 `keyof typeof _ipcInputLocks` 约束——写错一个字，`tsc` 直接报。
+
+**用例从 3 例扩到 5 例**：
+
+1. 被 handler 解析的 schema 集合 == 声明了锁的 schema 集合；
+2. 锁不指向不存在的 schema；
+3. 锁表不是占位（条目数 ≥ 覆盖的 schema 数）；
+4. **注册的 channel 集合 == 映射表键集合**（本轮新增，粒度落到 channel）；
+5. 映射到的锁键都真实存在，且唯一的 `null` 只能是 `muxi:delivery:executeNext`。
+
+**注入式反证（第二次）**：删掉 `"muxi:editPlans:lock": "lock",` 这一行 → 第 4 条失败并指出 channel 数量不符；恢复后全绿。
+
+**验收**：全量 **140 文件 / 939 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
