@@ -73,6 +73,9 @@ interface RenderPreset {
   aspectRatio: string;
 }
 
+/** 允许通过 updateJob 直接改的字段：身份、创建时间与状态都不在其中（状态走 transitionJob）。 */
+type JobFieldPatch = Partial<Omit<RenderJobRow, "id" | "status" | "created_at">>;
+
 interface QueueItem {
   jobId: string;
   clipId: string;
@@ -333,16 +336,48 @@ function processQueue(): void {
     });
 }
 
+/** 只改非状态字段。动态拼 `SET` 时源码里没有字面量 `status =`，全仓扫描看不见它，所以 status 从类型里去掉。 */
+function updateJobFields(jobId: string, fields: JobFieldPatch): void {
+  const db = getDatabase();
+  const sets = Object.keys(fields).map((k) => `${k} = ?`).join(", ");
+  db.prepare(`UPDATE render_jobs SET ${sets}, updated_at = datetime('now') WHERE id = ?`).run(...Object.values(fields), jobId);
+}
+
+/** 状态迁移：必须说明「允许从哪些状态来」，且只在真的迁移成功时返回 true。 */
+function transitionJobRow(jobId: string, from: string | string[], fields: JobFieldPatch & { status: string }): boolean {
+  const db = getDatabase();
+  const allowed = Array.isArray(from) ? from : [from];
+  const { status, ...rest } = fields;
+  const sets = Object.keys(rest).map((k) => `${k} = ?`).join(", ");
+  const placeholders = allowed.map(() => "?").join(", ");
+  const statement =
+    sets.length > 0
+      ? `UPDATE render_jobs SET status = ?, ${sets}, updated_at = datetime('now') WHERE id = ? AND status IN (${placeholders})`
+      : `UPDATE render_jobs SET status = ?, updated_at = datetime('now') WHERE id = ? AND status IN (${placeholders})`;
+  const result = db
+    .prepare(statement)
+    .run(status, ...Object.values(rest), jobId, ...allowed);
+  return Number(result.changes) === 1;
+}
+
 async function executeVariantRender(item: QueueItem, signal: AbortSignal): Promise<void> {
   const db = getDatabase();
   const partialPath = item.outputPath + ".partial";
   const workingDir = item.outputPath + ".segments";
   let completedSegments = item.resumeCompleted;
 
-  const updateJob = (fields: Partial<RenderJobRow>) => {
-    const sets = Object.keys(fields).map((k) => `${k} = ?`).join(", ");
-    db.prepare(`UPDATE render_jobs SET ${sets}, updated_at = datetime('now') WHERE id = ?`).run(...Object.values(fields), item.jobId);
-  };
+  /**
+   * 只改非状态字段。
+   *
+   * 状态写入必须走 `transitionJob`：动态拼 `SET ${fields}` 时源码里没有字面量
+   * `status =`，全仓扫描（tests/delivery-terminal-writes.test.ts）看不见它——
+   * 这正是上一轮留下的盲区。把 status 从类型里去掉，同一类遗漏就变成编译错误。
+   */
+  const updateJob = (fields: JobFieldPatch) => updateJobFields(item.jobId, fields);
+
+  /** 状态迁移：必须说明「允许从哪些状态来」。 */
+  const transitionJob = (from: string | string[], fields: JobFieldPatch & { status: string }) =>
+    transitionJobRow(item.jobId, from, fields);
 
   try {
     let lastEventPercent = -10;
@@ -387,7 +422,7 @@ async function executeVariantRender(item: QueueItem, signal: AbortSignal): Promi
     db.prepare("INSERT INTO qa_reports (id, render_job_id, overall_status, checks) VALUES (?, ?, ?, ?)").run(
       qaId, item.jobId, qaResult.overallStatus, JSON.stringify(qaResult.checks)
     );
-    updateJob({ status: qaResult.overallStatus === "failed" ? "qa_failed" : "completed", progress_stage: "done", progress_percent: 100, checkpoint_ref: null });
+    transitionJob("running", { status: qaResult.overallStatus === "failed" ? "qa_failed" : "completed", progress_stage: "done", progress_percent: 100, checkpoint_ref: null });
     appendTaskEvent({
       taskId: item.jobId, eventType: "completed", stage: "done", progress: 100,
       message: `QA: ${qaResult.overallStatus} · ${item.segments.length} 段 · ${(result.durationMs / 1000).toFixed(1)}s`,
@@ -399,7 +434,7 @@ async function executeVariantRender(item: QueueItem, signal: AbortSignal): Promi
     if (message === "FFMPEG_CANCELLED") {
       const row = db.prepare("SELECT pause_requested FROM render_jobs WHERE id = ?").get(item.jobId) as { pause_requested: number } | undefined;
       if (row?.pause_requested) {
-        updateJob({
+        transitionJob("running", {
           status: "paused",
           progress_stage: "paused",
           error_code: null,
@@ -408,12 +443,12 @@ async function executeVariantRender(item: QueueItem, signal: AbortSignal): Promi
         });
         appendTaskEvent({ taskId: item.jobId, eventType: "paused", stage: "paused", message: `已在第 ${completedSegments}/${item.segments.length} 段后暂停` });
       } else {
-        updateJob({ status: "cancelled", progress_stage: "cancelled", error_code: "CANCELLED", error_message: "用户取消", checkpoint_ref: null });
+        transitionJob("running", { status: "cancelled", progress_stage: "cancelled", error_code: "CANCELLED", error_message: "用户取消", checkpoint_ref: null });
         appendTaskEvent({ taskId: item.jobId, eventType: "cancelled", stage: "cancelled", message: "渲染被取消" });
         try { fs.rmSync(workingDir, { recursive: true, force: true }); } catch { /* ignore */ }
       }
     } else {
-      updateJob({ status: "failed", progress_stage: "failed", error_code: "RENDER_ERROR", error_message: message.slice(0, 500) });
+      transitionJob("running", { status: "failed", progress_stage: "failed", error_code: "RENDER_ERROR", error_message: message.slice(0, 500) });
       appendTaskEvent({ taskId: item.jobId, eventType: "failed", stage: "failed", message: message.slice(0, 200) });
       try { fs.rmSync(workingDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
@@ -490,7 +525,7 @@ export function startRender(input: StartRenderInput): RenderJobRow {
       });
     }
 
-    db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ?").run(clip.id);
+    db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ? AND status IN ('derived','paused','render_failed','cancelled')").run(clip.id);
     appendTaskEvent({ taskId: jobId, eventType: "queued", stage: "queued", message: "渲染任务已排队" });
   });
 
@@ -527,14 +562,12 @@ async function executeRender(
   const db = getDatabase();
   const partialPath = outputPath + ".partial";
 
-  const updateJob = (fields: Partial<RenderJobRow>) => {
-    const sets = Object.keys(fields).map((k) => `${k} = ?`).join(", ");
-    const values = Object.values(fields);
-    db.prepare(`UPDATE render_jobs SET ${sets}, updated_at = datetime('now') WHERE id = ?`).run(...values, jobId);
-  };
+  const updateJob = (fields: JobFieldPatch) => updateJobFields(jobId, fields);
+  const transitionJob = (from: string | string[], fields: JobFieldPatch & { status: string }) =>
+    transitionJobRow(jobId, from, fields);
 
   try {
-    updateJob({ status: "running", progress_stage: "rendering", progress_percent: 0 });
+    transitionJob("running", { status: "running", progress_stage: "rendering", progress_percent: 0 });
     appendTaskEvent({ taskId: jobId, eventType: "started", stage: "rendering", progress: 0, message: "FFmpeg 启动" });
 
     await ffmpegRenderClip({
@@ -553,7 +586,7 @@ async function executeRender(
     });
 
     fs.renameSync(partialPath, outputPath);
-    updateJob({ status: "qa_checking", progress_stage: "qa", progress_percent: 100 });
+    transitionJob("running", { status: "qa_checking", progress_stage: "qa", progress_percent: 100 });
     appendTaskEvent({ taskId: jobId, eventType: "render_done", stage: "qa", progress: 100, message: "渲染完成，开始 QA" });
 
     const qaResult: QaResult = await runQaChecks({
@@ -568,8 +601,8 @@ async function executeRender(
     );
 
     const finalStatus = qaResult.overallStatus === "failed" ? "qa_failed" : "completed";
-    updateJob({ status: finalStatus, progress_stage: "done", checkpoint_ref: null });
-    db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ?").run(
+    transitionJob(["running", "qa_checking"], { status: finalStatus, progress_stage: "done", checkpoint_ref: null });
+    db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ? AND status = 'rendering'").run(
       finalStatus === "completed" ? "rendered" : "render_failed", clipId
     );
     appendTaskEvent({
@@ -584,19 +617,19 @@ async function executeRender(
     if (message === "FFMPEG_CANCELLED") {
       const row = db.prepare("SELECT pause_requested FROM render_jobs WHERE id = ?").get(jobId) as { pause_requested: number } | undefined;
       if (row?.pause_requested) {
-        updateJob({ status: "paused", progress_stage: "paused", error_code: null, error_message: null });
+        transitionJob(["running", "qa_checking"], { status: "paused", progress_stage: "paused", error_code: null, error_message: null });
         appendTaskEvent({ taskId: jobId, eventType: "paused", stage: "paused", message: "渲染已暂停，继续时将重新执行当前片段" });
         clipStatus = "paused";
       } else {
-        updateJob({ status: "cancelled", progress_stage: "cancelled", error_code: "CANCELLED", error_message: "用户取消" });
+        transitionJob(["running", "qa_checking"], { status: "cancelled", progress_stage: "cancelled", error_code: "CANCELLED", error_message: "用户取消" });
         appendTaskEvent({ taskId: jobId, eventType: "cancelled", stage: "cancelled", message: "渲染被取消" });
         clipStatus = "cancelled";
       }
     } else {
-      updateJob({ status: "failed", progress_stage: "failed", error_code: "RENDER_ERROR", error_message: message.slice(0, 500) });
+      transitionJob(["running", "qa_checking"], { status: "failed", progress_stage: "failed", error_code: "RENDER_ERROR", error_message: message.slice(0, 500) });
       appendTaskEvent({ taskId: jobId, eventType: "failed", stage: "failed", message: message.slice(0, 200) });
     }
-    db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ?").run(clipStatus, clipId);
+    db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ? AND status = 'rendering'").run(clipStatus, clipId);
   } finally {
     activeRenders.delete(jobId);
   }
@@ -612,7 +645,7 @@ export function cancelRender(jobId: string): boolean {
 
   const setClipStatus = (status: string) => {
     if (!job.variant_id) {
-      db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, job.clip_id);
+      db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('rendering','paused')").run(status, job.clip_id);
     }
   };
 
@@ -669,7 +702,7 @@ export function pauseRender(jobId: string): boolean {
 
   const setClipStatus = (status: string) => {
     if (!job.variant_id) {
-      db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, job.clip_id);
+      db.prepare("UPDATE clips SET status = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('rendering','paused')").run(status, job.clip_id);
     }
   };
 
@@ -762,7 +795,7 @@ export function resumeRender(jobId: string): RenderJobRow {
   }
 
   if (!clip || !asset) throw new Error("恢复任务状态异常，请重试");
-  db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ?").run(clip.id);
+  db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ? AND status IN ('derived','paused','render_failed','cancelled')").run(clip.id);
   const controller = new AbortController();
   activeRenders.set(jobId, controller);
   executeRender(jobId, clip.id, asset.source_path, job.output_path, clip.start_ms, clip.end_ms, !!asset.has_audio, controller.signal).catch((err) => {
@@ -817,7 +850,7 @@ export function retryRender(jobId: string): RenderJobRow {
   if (!clip) throw new Error(`关联片段不存在: ${job.clip_id}`);
   const asset = getAssetById(clip.asset_id);
   if (!asset) throw new Error(`素材不存在: ${clip.asset_id}`);
-  db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ?").run(clip.id);
+  db.prepare("UPDATE clips SET status = 'rendering', updated_at = datetime('now') WHERE id = ? AND status IN ('derived','paused','render_failed','cancelled')").run(clip.id);
 
   const controller = new AbortController();
   activeRenders.set(jobId, controller);

@@ -1482,6 +1482,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十轮：`edit_plans` 的校验/锁定写回也条件化（`edit-plan-service.ts`、`tests/delivery-terminal-writes.test.ts` 扩展到两表，§25.59）——同类竞态在计划服务里还有两处 |
 | 2026-12-04 | 第六十一轮：全仓「缺状态谓词」棘轮（`tests/delivery-terminal-writes.test.ts`，§25.60）——扫描出 44 处，冻结基线只许减 |
 | 2026-12-04 | 第六十二轮：棘轮首次下调 44→35，`render_jobs` 9 处补谓词（`render-service.ts`，§25.61）——认领不到就换人，不并行写同一路径 |
+| 2026-12-04 | 第六十三轮：棘轮 35→28，`clips` 7 处补谓词 + `updateJob` 盲区用类型关掉（`render-service.ts`，§25.62）——`updateJob({status})` 现在是编译错误 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2592,3 +2593,39 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **没有做的一类**：`updateJob({status: …})` 动态拼 `SET` 的两处（`render-service.ts:334/523`）不在扫描覆盖内，因为它拼的是 `${sets}` 而不是字面量 `status =`。这两处分别在执行器内部与批量收尾处，语义上都是「当前执行者写自己的结果」，但**扫描看不见它们**——已记进 SPEC 的已知盲区，下一轮考虑把 `updateJob` 收紧成只允许非状态字段，或给它单独加校验。
 
 **验收**：全量 **142 文件 / 964 用例 PASS**（渲染相关用例含取消/暂停/重试路径均未回归）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.62 棘轮第二次下调 35→28，并关掉 `updateJob` 的盲区（2026-12-04，第六十三轮）
+
+**两件事一起做**：`clips` 的 7 处补谓词（35 → 28），以及把上一轮记下的「动态拼 `SET` 导致扫描看不见」的盲区用类型堵死。
+
+### 1) `updateJob` 不再是后门
+
+`updateJob({status: …})` 拼的是 `SET ${fields}`，源码里没有字面量 `status =`，所以全仓扫描对它视而不见。改法：
+
+```ts
+type JobFieldPatch = Partial<Omit<RenderJobRow, "id" | "status" | "created_at">>;
+function updateJobFields(jobId: string, fields: JobFieldPatch): void
+function transitionJobRow(jobId: string, from: string | string[], fields: JobFieldPatch & { status: string }): boolean
+```
+
+- `updateJob` 的参数类型**不含 status**，想写状态就只能走 `transitionJob`；
+- `transitionJob` 必须声明「允许从哪些状态来」，并在 `changes !== 1` 时返回 `false`；
+- 两个执行器（单片段 `executeRender`、多段 `executeVariantRender`）各自保留 `const updateJob = …` 的别名，函数体统一到模块级，避免两份 SQL 各写一遍。
+
+**这一改立刻逼出 4 处编译错误**（`TS2353: 'status' does not exist in type …`），全部是原先藏在动态 SET 里的状态写入。它们各补了来源状态：QA 结论 `running → qa_failed/completed`、暂停/取消/失败 `running → paused/cancelled/failed`，批量执行器里则是 `running|qa_checking → 终态`。
+
+### 2) `clips` 的 7 处
+
+| 位置 | 条件 |
+| --- | --- |
+| 开始渲染（两处入口） | `AND status IN ('derived','paused','render_failed','cancelled')` |
+| 执行器收尾（单片段 / 批量） | `AND status = 'rendering'` |
+| 取消/暂停片段（两处） | `AND status IN ('rendering','paused')` |
+
+**为什么「开始渲染」允许 `paused`/`render_failed`/`cancelled` 进**：继续一个暂停任务、重试一个失败任务，都要让片段重新进入 `rendering`；只允许 `derived` 会把这两条路径堵死。
+
+### 3) 棘轮再次自证
+
+删掉 `render-service.ts::clips` 基线条目后，第 1 条用例报「现有 1 处，基线 0 处」——我漏改了一处（`clips` 收尾那行的 `clipStatus` 写入）。补上后 8 例全绿，基线总数 **35 → 28**。
+
+**验收**：全量 **142 文件 / 964 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

@@ -112,7 +112,6 @@ const UNGUARDED_STATUS_WRITES_BASELINE: Record<string, number> = {
   "src/main/services/batch-service.ts::batches": 1,
   "src/main/services/export-service.ts::export_records": 2,
   "src/main/services/recovery-service.ts::render_jobs": 1,
-  "src/main/services/render-service.ts::clips": 7,
   "src/main/services/scan-service.ts::project_scan_runs": 3,
   "src/main/services/story-batch-planner.ts::batches": 1,
   "src/main/workflows/maintenance.ts::workflow_stages": 1,
