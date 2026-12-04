@@ -18,6 +18,7 @@ import {
   createEditPlanFromVariant,
 } from "../services/edit-plan-service";
 import { preflightDelivery } from "../services/delivery-preflight";
+import { timingBaseline } from "../services/delivery-baseline";
 import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
@@ -89,6 +90,11 @@ const editPlanId = z.string().regex(PLAN_ID_PATTERN, "editPlanId 必须是 plan_
 const editPlanIdSchema = z.object({ editPlanId });
 const jobIdSchema = z.object({ jobId: uuid });
 const auditSchema = z.object({ projectId: uuid.optional() });
+const baselineSchema = z.object({
+  projectId: uuid,
+  target: z.enum(["mp4", "jianying"]),
+});
+type BaselineInput = z.infer<typeof baselineSchema>;
 
 const createSchema = z.object({
   projectId: uuid,
@@ -401,6 +407,16 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
+  // 历史耗时基准：按项目 + 目标取中位数，供任务卡把绝对秒数写成倍数。
+  handle("muxi:delivery:baseline", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(baselineSchema, raw);
+      return ok(timingBaseline({ projectId: input.projectId, target: input.target }));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:audit", (_event, raw: unknown) => {
     try {
       const input = parseInput(auditSchema, raw);
@@ -484,6 +500,7 @@ const _ipcInputLocks: {
   diagnose: LockInput<DeliveryDiagnoseInput, SchemaInputOf<typeof jobIdSchema>>;
   exportDiagnostics: LockInput<DeliveryExportDiagnosticsInput, SchemaInputOf<typeof jobIdSchema>>;
   audit: LockInput<DeliveryAuditInput, SchemaInputOf<typeof auditSchema>>;
+  baseline: LockInput<BaselineInput, SchemaInputOf<typeof baselineSchema>>;
 } = {
   create: true,
   createFromVariant: true,
@@ -506,6 +523,7 @@ const _ipcInputLocks: {
   diagnose: true,
   exportDiagnostics: true,
   audit: true,
+  baseline: true,
 };
 void _ipcInputLocks;
 
@@ -540,5 +558,6 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:diagnose": "diagnose",
   "muxi:delivery:exportDiagnostics": "exportDiagnostics",
   "muxi:delivery:audit": "audit",
+  "muxi:delivery:baseline": "baseline",
   "muxi:delivery:executeNext": null,
 };

@@ -4,6 +4,8 @@ import { Chip, formatDateTime, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
+import { timingLine } from "../lib/delivery-timings";
+import type { TimingBaseline } from "../lib/delivery-timings";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { ACTIVE, JOB_STATUS, TARGET_LABEL } from "../lib/delivery-labels";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
@@ -25,6 +27,7 @@ export function DeliveryJobCard({
   onRecreate,
   onDiagnose,
   onTimeline,
+  baseline,
 }: {
   target: "mp4" | "jianying";
   job: DeliveryJobRow | null;
@@ -35,6 +38,8 @@ export function DeliveryJobCard({
   onRecreate: () => void;
   onDiagnose: () => void;
   onTimeline: () => void;
+  /** 同项目同目标的历史耗时基准；`null` 表示还没有累计够样本。 */
+  baseline?: TimingBaseline | null;
 }) {
   const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
   const running = job ? ACTIVE.has(job.status) : false;
@@ -78,7 +83,15 @@ export function DeliveryJobCard({
           </div>
           <div className="mt-1.5 text-[9.5px]" style={{ color: "var(--color-text-muted)" }}>
             {job.status === "succeeded"
-              ? `已完成${job.finishedAt ? ` · ${formatDateTime(job.finishedAt)}` : ""}${job.timings ? ` · 用时 ${formatElapsed(job.timings.portMs + job.timings.qaMs)}` : ""}`
+              ? `已完成${job.finishedAt ? ` · ${formatDateTime(job.finishedAt)}` : ""}${
+                  timingLine({
+                    portMs: job.timings?.portMs,
+                    qaMs: job.timings?.qaMs,
+                    baseline,
+                  })
+                    ? ` · ${timingLine({ portMs: job.timings?.portMs, qaMs: job.timings?.qaMs, baseline })}`
+                    : ""
+                }`
               : job.status === "failed"
               ? `${deliveryErrorCopy(job.error?.code).title}${job.error?.message ? `：${job.error.message}` : ""}`
               : job.status === "cancelled"

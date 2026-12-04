@@ -20,6 +20,7 @@ import { DeliveryJobCard } from "./DeliveryJobCard";
 import { DeliveryQueue } from "./DeliveryQueue";
 import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
 import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
+import type { TimingBaseline } from "../lib/delivery-timings";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { PlanDiffPanel } from "./PlanDiffPanel";
@@ -92,6 +93,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [queueJobs, setQueueJobs] = useState<DeliveryJobRow[]>([]);
   const [audit, setAudit] = useState<DeliveryAuditDto | null>(null);
   const [timeline, setTimeline] = useState<{ jobId: string; lines: TimelineLine[] } | null>(null);
+  // 历史耗时基准：项目 + 目标维度，一次取两条；卡片据此把「31.2s」写成倍数。
+  const [baselines, setBaselines] = useState<{ mp4: TimingBaseline | null; jianying: TimingBaseline | null }>({
+    mp4: null,
+    jianying: null,
+  });
   // 从「整组策划」结果生成 CEP：此前界面完全没有入口，面板永远是空列表。
   const [batches, setBatches] = useState<Array<{ id: string; name: string }>>([]);
   const [variants, setVariants] = useState<Array<{ id: string; title: string }>>([]);
@@ -141,6 +147,19 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     setAggregate(result.data);
   }, [call]);
 
+  // 基准随队列刷新：新任务成功会改变中位数，所以它不能只在挂载时读一次。
+  const loadBaselines = useCallback(async () => {
+    const targets = ["mp4", "jianying"] as const;
+    const results = await Promise.all(
+      targets.map((target) => call<TimingBaseline>(() => window.muxi.delivery.baseline({ projectId, target }))),
+    );
+    // 读失败保持上一次的值：基准是辅助信息，不该把面板顶成错误态。
+    setBaselines((previous) => ({
+      mp4: results[0]?.ok ? results[0].data : previous.mp4,
+      jianying: results[1]?.ok ? results[1].data : previous.jianying,
+    }));
+  }, [call, projectId]);
+
   const loadQueue = useCallback(async () => {
     const result = (await window.muxi.delivery.list({ projectId, limit: 40 })) as IpcResult<DeliveryJobRow[]>;
     // 队列是辅助视图：读失败不该把面板顶成错误态，用户仍可在计划卡片上操作。
@@ -151,6 +170,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   useEffect(() => {
     void loadPlans();
     void loadQueue();
+    void loadBaselines();
   }, [loadPlans, loadQueue]);
 
   // 只在队列里真有事在跑时才轮询；全部终态就停，避免空转。
@@ -417,7 +437,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         return;
       }
       setNotice(describeRetryOutcome(result.data));
-      await Promise.all([loadQueue(), selectedPlanId ? loadDelivery(selectedPlanId) : Promise.resolve()]);
+      await Promise.all([
+        loadQueue(),
+        loadBaselines(),
+        selectedPlanId ? loadDelivery(selectedPlanId) : Promise.resolve(),
+      ]);
     } finally {
       setBusy("");
     }
@@ -963,6 +987,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   onRetry={() => job && void run(`retry-${job.id}`, () => window.muxi.delivery.retry({ jobId: job.id }))}
                   onCancel={() => job && void run(`cancel-${job.id}`, () => window.muxi.delivery.cancel({ jobId: job.id }))}
                   onDiagnose={() => job && void exportDiagnostics(job)}
+                  baseline={baselines[target]}
                   onTimeline={() => job && void loadTimeline(job)}
                   onRecreate={() => void startDeliveryFlow("recreate")}
                 />

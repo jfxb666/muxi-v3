@@ -1113,6 +1113,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:diagnose` | `{ jobId }` | `DeliveryDiagnostics` | 只读聚合，含同项目审计（§25.19 / §25.69） |
 | `muxi:delivery:exportDiagnostics` | `{ jobId }` | `{ path }` | 写 `<userData>/diagnostics/*.json`，不上传（§25.19） |
 | `muxi:delivery:audit` | `{ projectId? }` | `{ checked, issues[] }` | 只读一致性审计，只报不修（§25.67） |
+| `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
 
@@ -1507,6 +1508,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十一轮：卡片时间线（`delivery-timeline.ts`、`DeliveryJobCard.tsx`、`DualDeliveryPanel.tsx`，§25.80）——读成人话，编号取 `seq` 相对位置 |
 | 2026-12-04 | 第八十二轮：步间隔与慢步标记（`delivery-timeline.ts`、`DualDeliveryPanel.tsx`，§25.81）——慢步常在中间；时钟回拨给 null 不给负数 |
 | 2026-12-04 | 第八十三轮：历史耗时基准（`src/main/services/delivery-baseline.ts` + 诊断包 `baseline` 字段，§25.83）——把绝对值换成同项目同目标的中位数倍数 |
+| 2026-12-04 | 第八十四轮：任务卡耗时带参照系（`src/renderer/src/lib/delivery-timings.ts` + `muxi:delivery:baseline`，§25.84）——把 Diagnostic 里的中位数搬到卡片上 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3091,3 +3093,28 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **验收**：`tests/delivery-baseline.test.ts` 8 例；`tests/delivery-diagnostics.test.ts` 加 2 例（样本不足 → `sufficient: false`；三次成功后 `medianPortMs: 6000` 且不含当前任务）。全量 **154 文件 / 1051 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **过程中修掉的两个自己的错**：测试 seed 直接插 `delivery_jobs` 时给了不存在的 `edit_plan_id`，被外键拦住（必须先 `createEditPlan` 拿真 id）；`compareToBaseline(-1, …)` 原本返回 `normal`，因为只判了 `Number.isFinite`。
+
+## 25.84 任务卡上的耗时带上参照系（2026-12-04，第 84 轮）
+
+**问题**：第 83 轮把基准算出来了，但它只躺在诊断包 JSON 里。任务卡上仍然写着「用时 31.7s」，用户得去导出诊断包、翻到 `baseline` 字段、自己做除法。算出来不显示，等于没算。
+
+**做法**：
+
+| 层 | 落点 |
+| --- | --- |
+| 主进程 | `muxi:delivery:baseline`（`{ projectId, target }` → `TimingBaseline`），channel 面 21 → 22 |
+| preload | `delivery.baseline(input)`；`DeliveryBaselineInput` 进 `src/preload/ipc-contracts.ts` |
+| 共享 DTO | `TimingBaselineDto`（诊断包与卡片共用同一个形状） |
+| 渲染层 | `src/renderer/src/lib/delivery-timings.ts`：`formatMs` / `baselineNote` / `timingLine` |
+| 卡片 | 「已完成 · 14:03 · 交付 31.2s · 检查 480ms · 平时的 3.9 倍（偏慢）」 |
+
+**四条措辞规则**：
+
+1. 没有基准写「还没有可比的历史」，**不省略这一句**——省略会让人以为这台机器的耗时本来就该这么长；
+2. 达到中位数 1.5 倍写「（偏慢）」，不到一半写「（偏快）」，中间写「与平时接近」；
+3. 完全没有测量值（`portMs` 缺失）返回 `null`，由调用方写「（无耗时记录）」，不写 `0ms`；
+4. 基准随队列刷新（新任务成功会改变中位数），读失败保持上一次的值——基准是辅助信息，不该把面板顶成错误态。
+
+**验收**：`tests/delivery-timings.test.ts` 9 例（`formatMs` 边界、3.9 倍、偏快、接近、无基准、非法值、缺 `qaMs`、缺 `portMs`）；`tests/delivery-ipc.test.ts` channel 面 22；`tests/ipc-input-lock.test.ts` 与新 channel 同步（`baseline: true` 入锁表，`muxi:delivery:baseline → "baseline"`）。全量 `npx vitest run` 通过；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**这一轮暴露的守卫价值**：加一个 channel 触发了三道既有守卫报错——channel 面计数（21→22）、入参锁映射（`DELIVERY_CHANNEL_LOCK_KEYS` 缺一行就红）、`global.d.ts` 的命名空间方法。它们不是阻碍，是提醒「新 channel 要在四处同时落地」，正是第 52 轮 `preflight` 丢失的那种错。

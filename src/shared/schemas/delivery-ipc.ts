@@ -217,6 +217,14 @@ export interface DeliveryInconsistencyDto {
   detail: string;
 }
 
+/** 历史耗时基准：诊断包与任务卡共用同一个形状。 */
+export interface TimingBaselineDto {
+  samples: number;
+  medianPortMs: number | null;
+  medianQaMs: number | null;
+  sufficient: boolean;
+}
+
 export interface DeliveryAuditDto {
   checked: number;
   issues: DeliveryInconsistencyDto[];
