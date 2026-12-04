@@ -55,7 +55,7 @@ function call(channel: string, payload: unknown): Record<string, unknown> {
 }
 
 describe("channel 面", () => {
-  it("注册 25 个契约 channel + 1 个宿主扩展", () => {
+  it("注册 26 个契约 channel + 1 个宿主扩展", () => {
     expect([...handlers.keys()].sort()).toEqual(
       [
         "muxi:delivery:aggregate",
@@ -64,6 +64,7 @@ describe("channel 面", () => {
         "muxi:delivery:stats",
         "muxi:delivery:health",
         "muxi:delivery:overview",
+        "muxi:delivery:planHistory",
         "muxi:delivery:cancel",
         "muxi:delivery:diagnose",
         "muxi:delivery:executeNext",

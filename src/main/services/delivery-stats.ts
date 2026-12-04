@@ -185,3 +185,67 @@ function medianPortMs(input: { projectId: string; editPlanId?: string; target?: 
     ? Math.round(sorted[middle]!)
     : Math.round((sorted[middle - 1]! + sorted[middle]!) / 2);
 }
+
+/** 一条计划的交付足迹（SPEC-10 §25.111）。 */
+export interface PlanDeliveryCount {
+  planId: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  /** 最近一次任务的状态；没有任务时为 null。 */
+  lastStatus: DeliveryStatusCount | null;
+  lastAt: string | null;
+}
+
+/**
+ * 每条方案被交付过几次、最后一次成没成。
+ *
+ * 面板原来只知道「这条计划存在」，不知道「交过几次」。选版本时最该看的就是这个：
+ * 校验通过但交过三次全失败，和一次没交过，风险完全不同。
+ *
+ * 一次查询：聚合与「最近一条」用同一个窗口完成。逐行查会变成 30 次往返，
+ * 而这正是上一轮刚在队列里修掉的那类问题。
+ */
+export function planDeliveryHistory(input: {
+  projectId: string;
+  editPlanIds?: string[];
+}): PlanDeliveryCount[] {
+  const ids = input.editPlanIds && input.editPlanIds.length > 0 ? input.editPlanIds : null;
+  const sql = [
+    "WITH agg AS (",
+    "  SELECT edit_plan_id AS planId,",
+    "         COUNT(*) AS total,",
+    "         SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,",
+    "         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,",
+    "         MAX(rowid) AS lastRow",
+    "    FROM delivery_jobs",
+    "   WHERE project_id = ? AND edit_plan_id IS NOT NULL",
+    ids ? "     AND edit_plan_id IN (" + ids.map(() => "?").join(", ") + ")" : "",
+    "   GROUP BY edit_plan_id",
+    ")",
+    "SELECT a.planId, a.total, a.succeeded, a.failed, l.status AS lastStatus, l.created_at AS lastAt",
+    "  FROM agg a JOIN delivery_jobs l ON l.rowid = a.lastRow",
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n");
+
+  const rows = getDatabase()
+    .prepare(sql)
+    .all(input.projectId, ...(ids ?? [])) as unknown as Array<{
+    planId: string;
+    total: number;
+    succeeded: number | null;
+    failed: number | null;
+    lastStatus: string | null;
+    lastAt: string | null;
+  }>;
+
+  return rows.map((row) => ({
+    planId: row.planId,
+    total: row.total,
+    succeeded: row.succeeded ?? 0,
+    failed: row.failed ?? 0,
+    lastStatus: (row.lastStatus as DeliveryStatusCount | null) ?? null,
+    lastAt: row.lastAt,
+  }));
+}

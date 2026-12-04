@@ -14,6 +14,7 @@ import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
+import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
 import { batchIdsToFetch, mergeVariantTitles, planOriginLabel } from "../lib/plan-origin";
 import { planChainDeltas } from "../lib/plan-chain-delta";
 import { ROLE_LABELS, segmentRows, segmentSummary } from "../lib/plan-segments";
@@ -80,6 +81,8 @@ const PLAN_PAGE_SIZE = 30;
 export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 注意：hooks 必须在任何 return 之前——空 projectId 的守卫放在调用点（ExportPage）。
   const [plans, setPlans] = useState<EditPlanRow[]>([]);
+  // 计划行的交付足迹：一次请求拿全项目，不逐行查（§25.111）。
+  const [deliveryCounts, setDeliveryCounts] = useState<Map<string, import("../../../shared/schemas/delivery-ipc").PlanDeliveryCountDto>>(new Map());
   const [planFilter, setPlanFilter] = useState<PlanFilterId>("all");
   const [planTotal, setPlanTotal] = useState(0);
   const [variantTitles, setVariantTitles] = useState<Record<string, string>>({});
@@ -145,6 +148,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       return;
     }
     setPlans(result.data.plans);
+    void window.muxi.delivery
+      .planHistory({ projectId })
+      .then((history) => {
+        if (history.ok) setDeliveryCounts(indexDeliveryCounts(history.data));
+      })
+      .catch(() => {
+        // 足迹是加分项：取不到就不显示徽标，不打扰主流程。
+      });
     setPlanTotal(result.data.total);
     if (!selectedRef.current && result.data.plans.length > 0) setSelectedPlanId(result.data.plans[0].id);
   }, [call, projectId]);
@@ -1106,6 +1117,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                       </td>
                       <td>
                         <Chip tone={meta.tone}>{meta.label}</Chip>
+                        {(() => {
+                          const badge = planDeliveryBadge(deliveryCounts.get(row.id));
+                          return badge ? (
+                            <div className="mt-0.5" data-testid="plan-delivery-badge">
+                              <Chip tone={badge.tone}>{badge.label}</Chip>
+                            </div>
+                          ) : null;
+                        })()}
                         {planNeedsAttention(row) && (
                           <div
                             className="mt-0.5 max-w-[220px] truncate text-[9px]"

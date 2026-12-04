@@ -20,7 +20,7 @@ import {
 } from "../services/edit-plan-service";
 import { preflightDelivery } from "../services/delivery-preflight";
 import { timingBaseline } from "../services/delivery-baseline";
-import { deliveryStats } from "../services/delivery-stats";
+import { deliveryStats, planDeliveryHistory } from "../services/delivery-stats";
 import { deliveryOverview } from "../services/delivery-overview";
 import { healthFor, rememberProjectPreflight } from "../services/delivery-health";
 import { auditDeliveryJobs } from "../services/delivery-consistency";
@@ -107,6 +107,11 @@ const statsSchema = z.object({
   sinceDays: z.number().int().min(1).max(365).optional(),
 });
 type StatsInput = z.infer<typeof statsSchema>;
+const planHistorySchema = z.object({
+  projectId: uuid,
+  editPlanIds: z.array(editPlanId).min(1).max(200).optional(),
+});
+type PlanHistoryInput = z.infer<typeof planHistorySchema>;
 const healthSchema = z.object({ projectId: uuid });
 type HealthInput = z.infer<typeof healthSchema>;
 const overviewSchema = z.object({
@@ -458,6 +463,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
+  handle("muxi:delivery:planHistory", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(planHistorySchema, raw);
+      return ok(planDeliveryHistory(input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:stats", (_event, raw: unknown) => {
     try {
       const input = parseInput(statsSchema, raw);
@@ -586,6 +600,7 @@ const _ipcInputLocks: {
   stats: LockInput<StatsInput, SchemaInputOf<typeof statsSchema>>;
   health: LockInput<HealthInput, SchemaInputOf<typeof healthSchema>>;
   overview: LockInput<OverviewInput, SchemaInputOf<typeof overviewSchema>>;
+  planHistory: LockInput<PlanHistoryInput, SchemaInputOf<typeof planHistorySchema>>;
 } = {
   create: true,
   createFromVariant: true,
@@ -613,6 +628,7 @@ const _ipcInputLocks: {
   stats: true,
   health: true,
   overview: true,
+  planHistory: true,
 };
 void _ipcInputLocks;
 
@@ -652,5 +668,6 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:stats": "stats",
   "muxi:delivery:health": "health",
   "muxi:delivery:overview": "overview",
+  "muxi:delivery:planHistory": "planHistory",
   "muxi:delivery:executeNext": null,
 };

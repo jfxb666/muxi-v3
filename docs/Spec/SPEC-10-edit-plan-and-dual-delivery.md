@@ -1117,6 +1117,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
 | `muxi:delivery:stats` | `{ projectId, editPlanId?, target?, sinceDays? }` | `{ total, byStatus, decided, successRate, medianPortMs, windowDays, window }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率；给了 `sinceDays` 才返回窗口内的同口径数字（§25.86 / §25.109） |
 | `muxi:delivery:overview` | `{ projectId, editPlanId?, queueLimit? }` | `{ aggregate, stats, health, queue, at }` | 面板轮询的一次性快照：同一屏的数字来自同一时刻（§25.107） |
+| `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
@@ -1536,6 +1537,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百零三轮：进度事件裁剪（`pruneProgressEvents` + driver 启动时调用，§25.108）——遥测可以丢，审计不能 |
 | 2026-12-05 | 第一百零四轮：交付统计加时间窗口（`deliveryStats({ sinceDays })` + `windowLine`，§25.109）——总量会被历史稀释 |
 | 2026-12-05 | 第一百零五轮：交付来源证据行（`src/renderer/src/lib/delivery-provenance.ts`，§25.110）——只有指纹能把成片钉到版本上 |
+| 2026-12-05 | 第一百零六轮：计划行的交付足迹（`planDeliveryHistory` + `muxi:delivery:planHistory` + `plan-delivery-badge.ts`，§25.111）——选版本时先看交过几次 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3644,3 +3646,21 @@ WHERE j.id = ?
 **为什么不显示完整 64 位**：这一行是给人肉眼核对的，完整哈希会挤满卡片且无法比较。需要完整值的地方是诊断包（`specSha256` 原样在 JSON 里），不是界面。
 
 **验收**：`tests/delivery-provenance.test.ts` 10 例（证据行格式、历史版本标注、链头未知、版本缺失、坏指纹、坏计划 id、一致/不一致/未知、警告文案、空任务）+ `tests/delivery-job-card.render.test.ts` 增 3 例渲染断言。全量 **180 文件 / 1247 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.111 计划行的交付足迹：选版本时先看它交过几次（2026-12-05，第一百零六轮）
+
+**问题**：面板的版本表只知道「这条计划存在」，不知道「交过几次、上次成没成」。选版本时这恰恰是最该看的：一个校验通过但三次全失败的版本，和一个一次没交过的版本，风险完全不同——前者该先看错误码，后者该先跑一次。
+
+**做法**：`planDeliveryHistory({ projectId, editPlanIds? })` → `PlanDeliveryCount[]`，**一次查询**（`WITH agg AS (… GROUP BY edit_plan_id)` + `MAX(rowid)` 回连取最近一条），IPC `muxi:delivery:planHistory`（channel 面 25 → 26）；`src/renderer/src/lib/plan-delivery-badge.ts` 的 `planDeliveryBadge` / `indexDeliveryCounts`；计划行状态格下显示 `交过 3 次 · 上次失败`（danger）/ `上次成功`（mint）/ `上次取消`（neutral）/ `正在交付`（warning）。
+
+**五条判断**：
+
+1. **最近一次按 `rowid` 取，不按 `created_at`**：时间戳可由注入的 `now` 回拨，排序会给出错误结局。这是第 78 轮在事件表上踩过的同一个坑，这次直接按 `rowid` 写，并留了一条「后写入但时间更早」的用例。
+2. **一次查询，不逐行查**：计划表一屏 30 行，逐行查就是 30 次往返——正是上一轮在队列里刚修掉的那类问题。
+3. **一次都没交过时不出徽标**：满屏「未交付」是噪音，用户知道那是默认状态。
+4. **结局未知只报次数**：`lastStatus` 不在词表里时写 `交过 3 次`，不猜「上次成功/失败」。
+5. **`cancelled` 是中性事实**：用户主动取消不是失败，徽标用 neutral 而不是 danger。
+
+**取不到足迹时静默降级**：这是加分项，请求失败就不显示徽标，不打扰主流程（主流程的失败已经有 toast 与错误码）。
+
+**验收**：`tests/plan-delivery-history.test.ts` 5 例（聚合与最近结局、无记录不出现、按 id 收窄、按 rowid 取最近、跨项目隔离）+ `tests/plan-delivery-badge.test.ts` 6 例（次数与结局、进行中、取消、零次、结局未知、索引）。全量 **182 文件 / 1258 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

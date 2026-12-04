@@ -236,6 +236,16 @@ export interface EnvironmentHealthDto {
 }
 
 /** 时间窗口内的同一套口径（SPEC-10 §25.109）。 */
+/** 一条计划的交付足迹（SPEC-10 §25.111）。 */
+export interface PlanDeliveryCountDto {
+  planId: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  lastStatus: string | null;
+  lastAt: string | null;
+}
+
 export interface DeliveryStatsWindowDto {
   days: number;
   total: number;

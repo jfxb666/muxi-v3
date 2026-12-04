@@ -142,6 +142,12 @@ export interface DeliveryHealthInput {
   projectId: string;
 }
 
+/** 每条件计划的交付足迹；不传 editPlanIds 就取整个项目。 */
+export interface DeliveryPlanHistoryInput {
+  projectId: string;
+  editPlanIds?: string[];
+}
+
 export interface DeliveryStatsInput {
   projectId: string;
   editPlanId?: string | null;
