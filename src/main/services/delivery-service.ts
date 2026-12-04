@@ -171,13 +171,19 @@ function recordProgress(
   recordEvent(row, "progress", { stage: progress.stage, percent }, now);
 }
 
-/** 进度只留最近一条事件：任务表不新增列，也不需要 migration。 */
+/**
+ * 进度只留最近一条事件：任务表不新增列，也不需要 migration。
+ *
+ * 排序用 rowid 而不是 created_at：事件是只追加的，rowid 就是写入顺序；
+ * 而 created_at 来自注入的 `now`，同一毫秒内多条、或调用方把时钟往回拨，
+ * 按时间倒序会取到更早写入的那条——进度看起来「退回去了」。
+ */
 function readProgress(jobId: string): DeliveryJobView["progress"] {
   const row = getDatabase()
     .prepare(
       `SELECT payload_json, created_at FROM delivery_events
         WHERE delivery_job_id = ? AND kind = 'progress'
-        ORDER BY created_at DESC, rowid DESC LIMIT 1`
+        ORDER BY rowid DESC LIMIT 1`
     )
     .get(jobId) as { payload_json: string | null; created_at: string } | undefined;
   if (!row) return null;

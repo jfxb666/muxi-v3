@@ -1501,6 +1501,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十五轮：预检边界值表驱动（`delivery-preflight.ts` 注入 `freeBytes`、`tests/delivery-preflight-boundaries.test.ts`，§25.74）——2 倍/1 倍/差 1 字节/读不到五档 |
 | 2026-12-04 | 第七十六轮：时间函数边界表驱动（`tests/delivery-time-boundaries.test.ts`，§25.75）——ETA 5% 与 100% 两个闸口、时钟回拨归零、9 vs 10 分钟阈值 |
 | 2026-12-04 | 第七十七轮：进度只增不减（`recordProgress`、`tests/delivery-progress-monotonic.test.ts`，§25.76）——按段渲染的 percent 回退会让 ETA 从 3 分钟跳到 18 分钟 |
+| 2026-12-04 | 第七十八轮：进度读取按写入顺序（`readProgress` 改 `rowid`、`tests/delivery-event-order.test.ts`，§25.77）——时钟回拨时按时间倒序会取到旧进度 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2948,3 +2949,27 @@ const forbidden: JobFieldPatch = {
 **测试里的一个必要动作**：`executeDeliveryJob` 只接受 `running`（正常由 driver 的 claim 完成），用例必须先把行置为 running，否则报 `invalid_state`。这本身也是一条好约束——执行器不接受「排队中」的任务。
 
 **验收**：全量 **151 文件 / 1017 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.77 进度读取按写入顺序，而不是时间戳（2026-12-04，第七十八轮）
+
+上一轮的单调夹紧还有一个前提没验：**「最近一条」是按什么算的**。
+
+`readProgress` 原来是 `ORDER BY created_at DESC, rowid DESC`。事件是只追加的，`rowid` 就是写入顺序；`created_at` 却来自可注入的 `now`：
+
+- 同一毫秒内写两条不同 `percent`，两者 `created_at` 相同，靠 `rowid` 兜底才对；
+- 调用方把时钟往回拨（或系统时间被校正），后写入的事件时间戳更早，**按时间倒序会取到更早写入的那条**——刚被夹紧的单调性在读取端又被破坏。
+
+改为 `ORDER BY rowid DESC LIMIT 1`：语义变成「最后写入的进度」，与「事件表只追加」这一事实一致，也不依赖时钟。
+
+**用例（4 例）**，其中最关键是第二条：
+
+| 场景 | 断言 |
+| --- | --- |
+| 同毫秒 10% → 20% | 读到 20% |
+| 10%（10:00:05）→ 20%（10:00:01，后写） | 读到 **20%** |
+| 55% 后写入 `stage:"qa"` | `{stage:"qa", percent:55}` |
+| 从未报过进度 | `progress === null`（不编造 0%） |
+
+**做了注入式反证**：把排序改回 `created_at DESC, rowid DESC`，第二条用例立刻红（拿到 10%，也就是「进度退回去」）；改回 `rowid` 后全绿。一条不会因为改回旧实现而变红的用例，只是说明了当前实现而已。
+
+**验收**：全量 **152 文件 / 1021 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
