@@ -109,16 +109,20 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
   const row = db.prepare("SELECT * FROM delivery_jobs WHERE id = ?").get(jobId) as JobRow | undefined;
   if (!row) throw new DeliveryError("delivery_not_found", `交付任务不存在：${jobId}`, { jobId });
   const plan = getEditPlan(row.edit_plan_id);
+  // 取**最后** MAX_EVENTS 条：`ORDER BY created_at ASC LIMIT 200` 拿到的是最早的 200 条，
+  // 出了问题的长任务恰恰会把关键事件挤出窗口。rowid 即写入顺序，再翻成升序给人看。
   const events = (
     db
       .prepare(
         `SELECT kind, created_at, payload_json FROM delivery_events
           WHERE delivery_job_id = ?
-          ORDER BY created_at ASC, rowid ASC
+          ORDER BY rowid DESC
           LIMIT ?`
       )
       .all(jobId, MAX_EVENTS) as unknown as EventRow[]
-  ).map((event) => ({ kind: event.kind, at: event.created_at, payload: parseJson(event.payload_json) }));
+  )
+    .reverse()
+    .map((event) => ({ kind: event.kind, at: event.created_at, payload: parseJson(event.payload_json) }));
 
   const payload = (parseJson(row.checks_json) ?? {}) as { checks?: unknown; facts?: unknown };
   const lastProgress = [...events].reverse().find((event) => event.kind === "progress");

@@ -1502,6 +1502,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十六轮：时间函数边界表驱动（`tests/delivery-time-boundaries.test.ts`，§25.75）——ETA 5% 与 100% 两个闸口、时钟回拨归零、9 vs 10 分钟阈值 |
 | 2026-12-04 | 第七十七轮：进度只增不减（`recordProgress`、`tests/delivery-progress-monotonic.test.ts`，§25.76）——按段渲染的 percent 回退会让 ETA 从 3 分钟跳到 18 分钟 |
 | 2026-12-04 | 第七十八轮：进度读取按写入顺序（`readProgress` 改 `rowid`、`tests/delivery-event-order.test.ts`，§25.77）——时钟回拨时按时间倒序会取到旧进度 |
+| 2026-12-04 | 第七十九轮：`readTimings` 与诊断包事件窗口（`delivery-service.ts`、`delivery-diagnostics.ts`，§25.78）——升序 `LIMIT 200` 取到的是最早的 200 条 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2973,3 +2974,33 @@ const forbidden: JobFieldPatch = {
 **做了注入式反证**：把排序改回 `created_at DESC, rowid DESC`，第二条用例立刻红（拿到 10%，也就是「进度退回去」）；改回 `rowid` 后全绿。一条不会因为改回旧实现而变红的用例，只是说明了当前实现而已。
 
 **验收**：全量 **152 文件 / 1021 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.78 另外两处「取最近一条」：耗时与诊断包的事件窗口（2026-12-04，第七十九轮）
+
+上一轮只修了 `readProgress`。同类写法还有两处，各自坏法不同。
+
+### 一、`readTimings` 也按时间戳倒序
+
+`kind IN ('succeeded','failed') ORDER BY created_at DESC, rowid DESC LIMIT 1` —— 同样的时钟回拨问题，后果是**卡片上显示的耗时来自另一条终态事件**（比如重试前那次失败）。改为 `ORDER BY rowid DESC`。
+
+用例：先写 `failed`（`10:00:05`，100ms/10ms），再写 `succeeded`（`10:00:01`，200ms/20ms）→ 必须读到 200/20。**注入式反证**：把排序改回 `created_at DESC`，这条立刻红。
+
+另加一条：终态事件里没有 `timings` 时返回 `null`，**不给 0ms**——`0ms` 会被读成「瞬间完成」，那是另一种撒谎。
+
+### 二、诊断包拿错了 200 条
+
+```sql
+ORDER BY created_at ASC, rowid ASC LIMIT 200
+```
+
+`LIMIT` 跟升序一起用，取到的是**最早**的 200 条。而诊断包是为**出问题的长任务**准备的：跑得最久的那个任务，恰恰会把 `failed` 与最后的进度挤出窗口——导出的文件里全是开头的 `created`、`claimed`。
+
+改为 `ORDER BY rowid DESC LIMIT 200` 再 `.reverse()`：**最后** 200 条，呈现仍按写入顺序。
+
+原来的用例 `事件按时间升序，且限制在 200 条以内` 是照着旧实现写的（它喂的时间戳本身回绕，只断言「按时间戳排序」）。已改成断言真正想保证的事：插入 260 条 → 保留 `i=60..259`，即最后 200 条，`percent` 恰好是连续递增的 200 个值。
+
+### 顺带确认的一致性
+
+诊断包的 `lastStage` 用 `[...events].reverse().find(kind === "progress")`。事件现在按写入顺序返回，它和 `readProgress`（`rowid DESC` 取一条）口径一致——界面显示阶段与诊断包阶段不会再打架。
+
+**验收**：全量 **152 文件 / 1023 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

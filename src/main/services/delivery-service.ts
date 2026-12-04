@@ -1282,7 +1282,8 @@ export function reconcileOrphanDrafts(options: {
 function readTimings(jobId: string): { portMs: number; qaMs: number } | null {
   const event = getDatabase()
     .prepare(
-      "SELECT payload_json FROM delivery_events WHERE delivery_job_id = ? AND kind IN ('succeeded','failed') ORDER BY created_at DESC, rowid DESC LIMIT 1"
+      // 与 readProgress 同一口径：终态事件也是只追加，取最后写入的那条（created_at 可被时钟影响）。
+      "SELECT payload_json FROM delivery_events WHERE delivery_job_id = ? AND kind IN ('succeeded','failed') ORDER BY rowid DESC LIMIT 1"
     )
     .get(jobId) as { payload_json: string | null } | undefined;
   const payload = parseJson<{ timings?: { portMs?: number; qaMs?: number } }>(event?.payload_json ?? null, {});

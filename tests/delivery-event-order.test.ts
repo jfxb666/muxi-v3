@@ -48,6 +48,29 @@ function insertProgress(jobId: string, percent: number, createdAt: string, stage
   ).run("ev_" + percent + "_" + Math.random().toString(36).slice(2), jobId, JSON.stringify({ stage, percent }), createdAt);
 }
 
+function insertTerminal(jobId: string, kind: string, timings: { portMs: number; qaMs: number }, createdAt: string): void {
+  db.prepare(
+    "INSERT INTO delivery_events (id, project_id, delivery_job_id, kind, schema_version, payload_json, created_at) VALUES (?, 'p1', ?, ?, 1, ?, ?)",
+  ).run("term_" + Math.random().toString(36).slice(2), jobId, kind, JSON.stringify({ timings }), createdAt);
+}
+
+describe("耗时读取同样按写入顺序", () => {
+  it("时钟回拨时，取后写入的那条终态事件里的耗时", () => {
+    const jobId = seedJob();
+    insertTerminal(jobId, "failed", { portMs: 100, qaMs: 10 }, "2026-12-04T10:00:05.000Z");
+    insertTerminal(jobId, "succeeded", { portMs: 200, qaMs: 20 }, "2026-12-04T10:00:01.000Z");
+    expect(getDeliveryJob(jobId).timings).toEqual({ portMs: 200, qaMs: 20 });
+  });
+
+  it("终态事件缺 timings 时返回 null，而不是给 0ms（0 会被读成「瞬间完成」）", () => {
+    const jobId = seedJob();
+    db.prepare(
+      "INSERT INTO delivery_events (id, project_id, delivery_job_id, kind, schema_version, payload_json, created_at) VALUES (?, 'p1', ?, 'failed', 1, ?, ?)",
+    ).run("bare", jobId, JSON.stringify({ code: "ffmpeg_exit" }), "2026-12-04T10:00:03.000Z");
+    expect(getDeliveryJob(jobId).timings).toBeNull();
+  });
+});
+
 describe("进度读取按写入顺序，而不是时间戳", () => {
   it("同一毫秒内两条进度：取后写入的那条", () => {
     const jobId = seedJob();

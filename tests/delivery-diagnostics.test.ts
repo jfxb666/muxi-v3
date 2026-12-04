@@ -88,9 +88,14 @@ describe("交付诊断包（SPEC-10 §25.19）", () => {
       ).run(`x${i}`, "p1", jobId, "progress", JSON.stringify({ stage: "rendering", percent: i }), `2026-12-04T00:02:${String(i % 60).padStart(2, "0")}.000Z`);
     }
     const diag = buildDeliveryDiagnostics(jobId);
-    expect(diag.events.length).toBeLessThanOrEqual(200);
-    const times = diag.events.map((event) => event.at);
-    expect([...times].sort()).toEqual(times);
+    expect(diag.events.length).toBe(200);
+    // 保留的是**最后** 200 条：i=60..259。若按时间升序取前 200 条，会丢掉最新事件。
+    const percents = diag.events
+      .filter((event) => event.kind === "progress")
+      .map((event) => (event.payload as { percent?: number }).percent);
+    expect(percents).toEqual(Array.from({ length: 200 }, (_, index) => index + 60));
+    // 顺序 = 写入顺序；这里故意让时间戳回绕，断言的是「不按时间戳重排」。
+    expect(diag.events[diag.events.length - 1]!.kind).toBe("progress");
   });
 
   it("写入 <userData>/diagnostics 并留下可读 JSON", () => {
