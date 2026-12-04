@@ -111,3 +111,17 @@ export function diffEmptyNotice(diff: EditPlanDiffDto): string | null {
     ? "两版内容完全一致（段表、样式、交付参数都没变）"
     : "段表没有加减改，只有样式或交付参数不同";
 }
+
+/**
+ * 结论行：只看用户关心的加减、改动、重排与时长。从面板里搬过来的（原来叫 describeDiff），
+ * 因为它是这段文字的唯一来源，应该和 diffRows 放在一起、一起被测试。
+ */
+export function diffSummary(diff: EditPlanDiffDto): string {
+  const parts: string[] = [];
+  if (diff.segments.added.length > 0) parts.push("+" + diff.segments.added.length + " 段");
+  if (diff.segments.removed.length > 0) parts.push("−" + diff.segments.removed.length + " 段");
+  if (diff.segments.changed.length > 0) parts.push("改 " + diff.segments.changed.length + " 段");
+  if (diff.segments.reordered) parts.push("顺序变了");
+  if (parts.length === 0) parts.push(diff.identicalContent ? "与上一版完全一致" : "内容未变段表");
+  return "v" + diff.left.planVersion + " → v" + diff.right.planVersion + "：" + parts.join(" / ");
+}

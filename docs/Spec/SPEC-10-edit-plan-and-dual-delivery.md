@@ -1468,6 +1468,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四十六轮：startDelivery 的组合不变量测试（`tests/delivery-invariants.test.ts`，固定种子 60 组，§25.45）——把「参数搭配」当风险面来测，而不是只测单条路径 |
 | 2026-12-04 | 第四十七轮：拆出任务卡并做服务端渲染测试（`DeliveryJobCard.tsx` + `delivery-labels.ts` + `tests/delivery-job-card.render.test.ts`，§25.46）——按钮矩阵从「只能人工点」变成断言 |
 | 2026-12-04 | 第四十八轮：拆出交付队列并断言其三条展示规则（`DeliveryQueue.tsx` + `tests/delivery-queue.render.test.ts`，§25.47）——面板 1111 → 1064 行 |
+| 2026-12-04 | 第四十九轮：预检与差异两块拆成组件并补渲染断言（`DeliveryPreflightPanel.tsx`、`PlanDiffPanel.tsx`、`diffSummary`，§25.48）——面板 1064 → 947 行，默认视图只放问题 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2292,3 +2293,20 @@ PASS | 聚合 | overall=succeeded
 **测试纠正我的两处记忆偏差**：计划短号取的是 id **末八位**（`…8nj3yh`）而不是前八位；失败行的「第几次」在 headline，detail 是处置结论。断言按实现改，实现未动——这两条都是既有行为，不是新设计。
 
 **验收**：`tests/delivery-queue.render.test.ts` 8 例；全量 **136 文件 / 908 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.48 面板的最后两块渲染也有了断言（2026-12-04，第四十九轮）
+
+**拆分**：`DeliveryPreflightPanel.tsx`（预检）与 `PlanDiffPanel.tsx`（版本差异）各自持有自己的展开状态，面板 1064 → **947 行**；`describeDiff` 从面板搬到 `plan-diff-view.ts` 改名 `diffSummary`——它是那段文字的唯一来源，应该和 `diffRows` 放在一起被测试。面板只剩「拉数据 + 布局」。
+
+**两个默认视图的取舍，现在都有断言**：
+
+| 面板 | 默认显示 | 收起的是什么 | 为什么 |
+| --- | --- | --- | --- |
+| 预检 | 结论行 + 失败/提醒项 | 通过项 | 6 项里 4 项绿色时，要处理的那一行会被绿色淹掉 |
+| 差异 | 结论行（加减改 + 时长）+ 结构性说明 | 逐段明细 | 20 段的版本一展开就把下面的交付卡挤出屏幕 |
+
+**顺带发现的既有行为**：`preflightAgeMinutes` 用 `Math.round` 取整，30 秒前会显示「1 分钟前」而不是「刚才」。这不是 bug（不误导任何人），所以只把测试对准 5 秒前，并在用例注释里写明这一取整——把「已知的取整行为」写下来，比让它下次被当成 bug 改掉要好。
+
+**验收**：`tests/delivery-panels.render.test.ts` 11 例（默认只放问题、结论按 fail 变色、只有提醒时的措辞、刚跑过/过期的时效、零检查不冒充通过；差异的结论常显、明细默认收起、未变段数单列、完全一致的说明、样式/交付参数 chip）。全量 **137 文件 / 919 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**教训**：用行首缩进 `      )}` 定位 JSX 块尾才可靠；我第一次用 `startWith` 匹配 `)}` 把块切坏，`tsc` 立刻报 `Expected corresponding JSX closing tag`，`git checkout --` 回到 HEAD 再按精确缩进重做。

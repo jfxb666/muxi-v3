@@ -8,9 +8,8 @@ import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
-import { diffDurationText, diffEmptyNotice, diffRowLabel, diffRows, diffStructuralNotes } from "../lib/plan-diff-view";
+
 import { compareDirectionNote, compareOptions, compareValidation, defaultBaselineId } from "../lib/plan-chain-compare";
-import { PREFLIGHT_STATUS_LABEL, preflightAgeLabel, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightStaleNote, preflightVerdict, type PreflightStatus } from "../lib/preflight-view";
 import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
@@ -19,6 +18,8 @@ import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } fr
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 import { DeliveryJobCard } from "./DeliveryJobCard";
 import { DeliveryQueue } from "./DeliveryQueue";
+import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
+import { PlanDiffPanel } from "./PlanDiffPanel";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 
 /**
@@ -55,19 +56,6 @@ function extractPreflightChecks(details: unknown): Array<{ id: string; message: 
       return Boolean(item) && typeof (item as { id?: unknown }).id === "string";
     })
     .map((item) => ({ id: item.id, message: String(item.message ?? "") }));
-}
-
-/** 把差异折算成一行中文：只看用户关心的加减、改动、重排与时长。 */
-function describeDiff(diff: EditPlanDiffDto): string {
-  const parts: string[] = [];
-  if (diff.segments.added.length > 0) parts.push(`+${diff.segments.added.length} 段`);
-  if (diff.segments.removed.length > 0) parts.push(`−${diff.segments.removed.length} 段`);
-  if (diff.segments.changed.length > 0) parts.push(`改 ${diff.segments.changed.length} 段`);
-  if (diff.segments.reordered) parts.push("顺序变了");
-  if (parts.length === 0) parts.push(diff.identicalContent ? "与上一版完全一致" : `内容未变段表`);
-  const seconds = (diff.duration.deltaMs / 1000).toFixed(1);
-  const delta = diff.duration.deltaMs === 0 ? "时长不变" : `时长 ${diff.duration.deltaMs > 0 ? "+" : "−"}${Math.abs(Number(seconds))}s`;
-  return `v${diff.left.planVersion} → v${diff.right.planVersion}：${parts.join(" / ")}；${delta}`;
 }
 
 
@@ -466,20 +454,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const plan = plans.find((item) => item.id === selectedPlanId) ?? null;
   const [diff, setDiff] = useState<EditPlanDiffDto | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
-  const [showDiffRows, setShowDiffRows] = useState(false);
-  const rows = diff ? diffRows(diff) : [];
-  const emptyNotice = diff ? diffEmptyNotice(diff) : null;
-  const notes = diff ? diffStructuralNotes(diff) : [];
   useEffect(() => {
     // 切换计划后旧的差异不再对应当前版本，清掉避免误读。
     setDiff(null);
   }, [selectedPlanId]);
   const [preflight, setPreflight] = useState<PreflightResultDto | null>(null);
-  const [showAllChecks, setShowAllChecks] = useState(false);
   useEffect(() => {
     // 计划换了，上一次的预检结论就不再成立。
     setPreflight(null);
-    setShowAllChecks(false);
   }, [selectedPlanId]);
   const [chain, setChain] = useState<PlanChainEntryDto[]>([]);
   useEffect(() => {
@@ -684,108 +666,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         </div>
       )}
 
-      {preflight && (
-        <div className="px-3 pt-2" data-testid="preflight-panel">
-          {(() => {
-            const counts = preflightCounts(preflight.checks);
-            const problems = preflightProblems(preflight.checks);
-            const shown = showAllChecks ? preflight.checks : problems;
-            const expandLabel = preflightExpandLabel(counts, showAllChecks);
-            return (
-              <>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px]" style={{ color: preflightBlocksStart(counts) ? "var(--color-danger)" : "var(--color-text)" }}>
-                    {preflightVerdict(preflight.checks, preflight.ready)}
-                  </span>
-                  <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
-                    {preflightAgeLabel(preflight.checkedAt, nowMs)}
-                  </span>
-                  {preflightStaleNote(preflight.checkedAt, nowMs) && (
-                    <span className="text-[9px]" style={{ color: "var(--color-warning)" }}>
-                      {preflightStaleNote(preflight.checkedAt, nowMs)}
-                    </span>
-                  )}
-                  {expandLabel && (
-                    <button
-                      className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
-                      aria-expanded={showAllChecks}
-                      onClick={() => setShowAllChecks((value) => !value)}
-                    >
-                      {expandLabel}
-                    </button>
-                  )}
-                </div>
-                {shown.length > 0 && (
-                  <div className="mt-1 space-y-0.5">
-                    {shown.map((check) => {
-                      const status = check.status as PreflightStatus;
-                      return (
-                        <div key={check.id} className="flex items-start gap-1.5 text-[10px] leading-snug">
-                          <span
-                            className="mt-[2px] inline-block w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{
-                              background: status === "pass" ? "var(--color-mint)" : status === "warn" ? "var(--color-warning)" : "var(--color-danger)",
-                            }}
-                          />
-                          <span className="shrink-0" style={{ color: "var(--color-text-dim)" }}>
-                            {check.label}
-                          </span>
-                          <span style={{ color: status === "fail" ? "var(--color-danger)" : "var(--color-text)" }}>
-                            {check.message}
-                          </span>
-                          {status !== "pass" && (
-                            <span className="ml-auto shrink-0 text-[8.5px]" style={{ color: status === "fail" ? "var(--color-danger)" : "var(--color-warning)" }}>
-                              {PREFLIGHT_STATUS_LABEL[status]}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            );
-          })()}
-        </div>
-      )}
+      {preflight && <DeliveryPreflightPanel preflight={preflight} nowMs={nowMs} />}
 
-      {diff && (
-        <div className="px-3 pt-2" data-testid="plan-diff">
-          <div className="flex flex-wrap items-center gap-2 text-[10px]">
-            <span style={{ color: "var(--color-text)" }}>{describeDiff(diff)}</span>
-            <span style={{ color: "var(--color-text-dim)" }}>{diffDurationText(diff)}</span>
-            {diff.styleChanged && <Chip tone="warning">画布/样式不同</Chip>}
-            {diff.deliveryChanged && <Chip tone="warning">交付参数不同</Chip>}
-            {rows.length > 0 && (
-              <button
-                className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
-                aria-expanded={showDiffRows}
-                onClick={() => setShowDiffRows((value) => !value)}
-              >
-                {showDiffRows ? "收起逐段差异" : "逐段差异（" + rows.length + "）"}
-              </button>
-            )}
-          </div>
-          {emptyNotice && (
-            <div className="mt-1 text-[9px]" style={{ color: "var(--color-text-dim)" }}>{emptyNotice}</div>
-          )}
-          {notes.length > 0 && (
-            <div className="mt-1 text-[9px]" style={{ color: "var(--color-text-dim)" }}>{notes.join(" · ")}</div>
-          )}
-          {showDiffRows && rows.length > 0 && (
-            <ul className="mt-1 space-y-0.5">
-              {rows.map((row) => (
-                <li key={row.kind + row.index + row.text} className="text-[9px]" style={{ color: "var(--color-text-muted)" }}>
-                  <span className="font-mono mr-1" style={{ color: row.kind === "added" ? "var(--color-mint)" : row.kind === "removed" ? "var(--color-danger)" : "var(--color-warning)" }}>
-                    #{row.index + 1} {diffRowLabel(row.kind)}
-                  </span>
-                  {row.text}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      {diff && <PlanDiffPanel diff={diff} />}
 
       {error && (
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-error)" }}>{error}</div>
