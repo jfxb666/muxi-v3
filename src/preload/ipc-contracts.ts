@@ -70,6 +70,11 @@ export interface EditPlanSupersedeInput {
   createdBy: string;
 }
 
+export interface EditPlanFromBatchInput {
+  batchId: string;
+  createdBy: string;
+}
+
 export interface EditPlanFromVariantInput {
   variantId: string;
   createdBy: string;

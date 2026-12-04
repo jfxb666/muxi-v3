@@ -16,6 +16,7 @@ import {
   supersedeEditPlan,
   validateEditPlan,
   createEditPlanFromVariant,
+  createEditPlansFromBatch,
 } from "../services/edit-plan-service";
 import { preflightDelivery } from "../services/delivery-preflight";
 import { timingBaseline } from "../services/delivery-baseline";
@@ -26,7 +27,7 @@ import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
   DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
-  EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
+  EditPlanFromBatchInput, EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
   EditPlanReviseInput, EditPlanSupersedeInput,
 } from "../../preload/ipc-contracts";
 import { buildDeliveryDiagnostics, writeDeliveryDiagnostics } from "../services/delivery-diagnostics";
@@ -119,6 +120,11 @@ const createFromVariantSchema = z.object({
   createdBy: z.string().min(1).max(120),
   /** 改版：新版本取代这个计划（旧行转 superseded，内容不动）。 */
   supersedesPlanId: editPlanId.nullable().optional(),
+});
+
+const createFromBatchSchema = z.object({
+  batchId: uuid,
+  createdBy: z.string().min(1).max(120),
 });
 
 const supersedeSchema = z.object({
@@ -221,6 +227,16 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
         supersedesPlanId: input.supersedesPlanId ?? null,
       });
       return ok({ plan, warnings });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // 整批派生：一次为一批里所有就绪方案生成各自的 CEP。
+  handle("muxi:editPlans:createFromBatch", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(createFromBatchSchema, raw);
+      return ok(createEditPlansFromBatch({ batchId: input.batchId, createdBy: input.createdBy }));
     } catch (err) {
       return fail(err);
     }
@@ -521,6 +537,7 @@ type LockInput<DTO, S> = Exclude<keyof DTO, keyof S> extends never
 const _ipcInputLocks: {
   create: LockInput<EditPlanCreateInput, SchemaInputOf<typeof createSchema>>;
   createFromVariant: LockInput<EditPlanFromVariantInput, SchemaInputOf<typeof createFromVariantSchema>>;
+  createFromBatch: LockInput<EditPlanFromBatchInput, SchemaInputOf<typeof createFromBatchSchema>>;
   validate: LockInput<EditPlanRefInput, SchemaInputOf<typeof editPlanIdSchema>>;
   lock: LockInput<EditPlanRefInput, SchemaInputOf<typeof editPlanIdSchema>>;
   list: LockInput<EditPlanListInput, SchemaInputOf<typeof listSchema>>;
@@ -546,6 +563,7 @@ const _ipcInputLocks: {
 } = {
   create: true,
   createFromVariant: true,
+  createFromBatch: true,
   validate: true,
   lock: true,
   list: true,
@@ -582,6 +600,7 @@ void _ipcInputLocks;
 export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLocks | null> = {
   "muxi:editPlans:create": "create",
   "muxi:editPlans:createFromVariant": "createFromVariant",
+  "muxi:editPlans:createFromBatch": "createFromBatch",
   "muxi:editPlans:validate": "validate",
   "muxi:editPlans:lock": "lock",
   "muxi:editPlans:get": "validate",

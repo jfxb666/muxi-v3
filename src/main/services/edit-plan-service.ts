@@ -576,3 +576,75 @@ export function createEditPlanFromVariant(input: {
   });
   return { plan, warnings: derived.warnings };
 }
+
+/** 一批里可以派生 CEP 的方案状态：`ready` 是 planner 落库时的值，`approved` 留给人工放行。 */
+const BATCH_READY_VARIANT_STATUSES = ["ready", "approved"];
+/** 已有这些状态的版本，就不必再派生一条同内容的新线。 */
+const ACTIVE_PLAN_STATUSES = ["draft", "validated", "locked"];
+
+export interface BatchPlanOutcome {
+  created: EditPlanView[];
+  skipped: Array<{ variantId: string; reason: "already_planned" | "variant_not_ready"; detail: string }>;
+  failed: Array<{ variantId: string; code: string; message: string }>;
+}
+
+/**
+ * 为一整批里每个「就绪」的方案各派生一条 CEP（SPEC-10 §25.92）。
+ *
+ * 三个刻意选择：
+ * 1. **不整体事务**：19 条好、1 条坏时，用户要的是那 19 条落库。单条失败进 `failed`，
+ *    批次继续；每条 `createEditPlan` 自己仍是原子的。
+ * 2. **幂等靠跳过而非覆盖**：某方案已有 draft/validated/locked 的版本时跳过并说明原因，
+ *    不新造一条同内容的线——否则批量点两次就多出 20 条没人交付的空版本。
+ * 3. **失败不中断、也不静默**：错误码与消息原样带回，界面可以逐条显示「第 7 条为什么没成」。
+ */
+export function createEditPlansFromBatch(input: {
+  batchId: string;
+  createdBy: string;
+  now?: string;
+}): BatchPlanOutcome {
+  const db = getDatabase();
+  const rows = db
+    .prepare("SELECT id, status, title FROM variants WHERE batch_id = ? ORDER BY created_at ASC, rowid ASC")
+    .all(input.batchId) as unknown as Array<{ id: string; status: string; title: string }>;
+
+  const outcome: BatchPlanOutcome = { created: [], skipped: [], failed: [] };
+  const findActive = db.prepare(
+    `SELECT id FROM edit_plans
+      WHERE variant_id = ? AND status IN (${ACTIVE_PLAN_STATUSES.map(() => "?").join(", ")})
+      ORDER BY plan_version DESC LIMIT 1`
+  );
+
+  for (const row of rows) {
+    if (!BATCH_READY_VARIANT_STATUSES.includes(row.status)) {
+      outcome.skipped.push({
+        variantId: row.id,
+        reason: "variant_not_ready",
+        detail: `方案状态是 ${row.status}，只有 ready/approved 才批量派生`,
+      });
+      continue;
+    }
+    const existing = findActive.get(row.id, ...ACTIVE_PLAN_STATUSES) as { id: string } | undefined;
+    if (existing) {
+      outcome.skipped.push({
+        variantId: row.id,
+        reason: "already_planned",
+        detail: `已有可用版本 ${existing.id}，如需改内容请在该版本上「重生成」`,
+      });
+      continue;
+    }
+    try {
+      const { plan } = createEditPlanFromVariant({ variantId: row.id, createdBy: input.createdBy, now: input.now });
+      outcome.created.push(plan);
+    } catch (err) {
+      const error = err instanceof DeliveryError ? err : null;
+      outcome.failed.push({
+        variantId: row.id,
+        code: error?.code ?? "internal_error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return outcome;
+}

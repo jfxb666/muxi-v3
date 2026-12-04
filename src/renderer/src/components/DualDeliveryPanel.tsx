@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  CheckCircle2, ClipboardList, Film, FolderOpen, Loader2, Play, RefreshCcw, RotateCcw, Scissors,
+  CheckCircle2, ClipboardList, Film, FolderOpen, Layers, Loader2, Play, RefreshCcw, RotateCcw, Scissors,
   ShieldAlert, ShieldCheck, Square, XCircle,
 } from "lucide-react";
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
@@ -258,6 +258,38 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           ? `已生成 CEP v${result.data.plan.planVersion}（${result.data.plan.status}）。提示：${result.data.warnings[0]}`
           : `已生成 CEP v${result.data.plan.planVersion}（${result.data.plan.status}），可以点「校验」。`
       );
+      await loadPlans();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  // 整批派生：一次为这批里每个就绪方案各生成一份 CEP。
+  // 逐条失败不打断（服务层不整体事务），把结果说清楚：成了几条、跳了几条、哪条为什么没成。
+  async function createFromBatch() {
+    if (!genBatch) return;
+    setBusy("generate-batch");
+    setError(null);
+    setNotice(null);
+    try {
+      const result = (await window.muxi.editPlans.createFromBatch({
+        batchId: genBatch,
+        createdBy: "renderer",
+      })) as IpcResult<{
+        created: EditPlanRow[];
+        skipped: Array<{ variantId: string; reason: string; detail: string }>;
+        failed: Array<{ variantId: string; code: string; message: string }>;
+      }>;
+      if (!result.ok) {
+        setError(result.message || result.error || "批量生成 CEP 失败");
+        return;
+      }
+      const { created, skipped, failed } = result.data;
+      if (created.length > 0) setSelectedPlanId(created[0]!.id);
+      const parts = [`生成 ${created.length} 条`];
+      if (skipped.length > 0) parts.push(`跳过 ${skipped.length} 条（${skipped[0]!.reason === "already_planned" ? "已有可用版本" : "方案未就绪"}）`);
+      if (failed.length > 0) parts.push(`失败 ${failed.length} 条：${failed[0]!.code} ${failed[0]!.message}`);
+      setNotice(parts.join("；"));
       await loadPlans();
     } finally {
       setBusy("");
@@ -877,6 +909,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             title="按标题过滤方案，超过 8 个才显示"
           />
         )}
+        <button
+          className="mui-btn !px-2.5 !py-1 !text-[10px]"
+          disabled={!genBatch || busy !== ""}
+          onClick={() => void createFromBatch()}
+          title="为这批里每个已就绪方案各派生一份 CEP；已有可用版本的方案会跳过，未就绪的也会跳过并说明原因"
+        >
+          {busy === "generate-batch" ? <Loader2 size={12} className="animate-spin" /> : <Layers size={12} />} 整批生成
+        </button>
         <button
           className="mui-btn !px-2.5 !py-1 !text-[10px]"
           disabled={!genVariant || busy !== ""}

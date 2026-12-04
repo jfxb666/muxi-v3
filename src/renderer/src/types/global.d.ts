@@ -5,7 +5,7 @@ import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
   DeliveryRetryInput, DeliveryStartInput, EditPlanCreateInput, EditPlanDiffInput,
-  EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
+  EditPlanFromBatchInput, EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
   EditPlanReviseInput, EditPlanSupersedeInput,
 } from "../../../preload/ipc-contracts";
   interface Window {
@@ -268,6 +268,8 @@ import type {
         lock: (input: EditPlanRefInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         supersede: (input: EditPlanSupersedeInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        createFromBatch: (input: EditPlanFromBatchInput) =>
+          Promise<DeliveryEnvelope<{ created: EditPlanViewDto[]; skipped: Array<{ variantId: string; reason: string; detail: string }>; failed: Array<{ variantId: string; code: string; message: string }> }>>;
         createFromVariant: (input: EditPlanFromVariantInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").CreateEditPlanFromVariantResultDto>>;
       };

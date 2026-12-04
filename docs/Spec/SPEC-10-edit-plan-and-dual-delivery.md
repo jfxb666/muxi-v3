@@ -1095,6 +1095,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | --- | --- | --- | --- |
 | `muxi:editPlans:create` | `{ projectId, batchId?, variantId?, spec, createdBy }` | `EditPlanView` | L1/L2 校验后落库（`draft` 或 `rejected`） |
 | `muxi:editPlans:createFromVariant` | `{ variantId, createdBy, supersedesPlanId? }` | `{ plan, warnings }` | 从方案派生 CEP；批次窗口不满足 → `rejected`（§25.4 / §25.22） |
+| `muxi:editPlans:createFromBatch` | `{ batchId, createdBy }` | `{ created, skipped, failed }` | 为一整批里每个就绪方案各派生一份 CEP；逐条不整体事务，已有可用版本或未就绪的方案进 `skipped` 并说明原因（§25.92） |
 | `muxi:editPlans:validate` | `{ editPlanId }` | `EditPlanView` | L1–L4 全跑并写回 `validation_json`；写回带状态谓词（§25.59） |
 | `muxi:editPlans:get` | `{ editPlanId }` | `EditPlanView` |  |
 | `muxi:editPlans:list` | `{ projectId, variantId?, limit?, offset? }` | `{ plans, total }` | `limit ≤ 200`，`offset` 用于分页（§25.11） |
@@ -1518,6 +1519,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十九轮：环境归因表收进 shared（`src/shared/delivery-environment.ts`，§25.89）——队列头与诊断包引用同一张表，不再各抄一份 |
 | 2026-12-04 | 第九十轮：诊断摘要四行（`src/renderer/src/lib/delivery-diagnostic-summary.ts` + `DeliveryDiagnosticSummary`，§25.90）——排障先看四行结论，文件仍在 |
 | 2026-12-04 | 第九十一轮：按原因聚合失败（`src/renderer/src/lib/delivery-failure-breakdown.ts`，§25.91）——「12 个失败，其中 9 个是草稿库」可直接读出来并可点选 |
+| 2026-12-04 | 第九十二轮：整批派生 CEP（`createEditPlansFromBatch` + `muxi:editPlans:createFromBatch` + 面板「整批生成」，§25.92）——一条坏掉不拖累其余，已在计划的方案跳过而不是再堆一条空版本 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3281,3 +3283,21 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **取舍**：`unknown`（失败但没有错误码）单独成组而不是并入「其它」。它能被数出来，就说明有路径没设置 `error_code`——这是要修的缺陷信号，不该被平均掉。
 
 **验收**：`tests/delivery-failure-breakdown.test.ts` 6 例（归组与计数、`unknown` 不被吞、同数量排序、汇总一句话、toggle、筛选）+ `tests/delivery-queue.render.test.ts` 新增 3 例（chip 与一句话、筛选后只渲染该类并给「显示全部」、无失败不显示聚合行）。第一次跑红了两处，都是我写的期望与实现不一致——排序期望漏了「可修优先」，断言用 `groups[1]` 的位置写法也太脆，已改成按键查找。全量 **163 文件 / 1119 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.92 整批派生 CEP：一条坏掉不拖累其余（2026-12-04，第九十二轮）
+
+**问题**：一个批次里 20 条方案，要逐条进面板、选批次、选方案、点「生成」20 次。这不是「操作繁琐」，而是**这活没人干**：人会在第 3 条就放弃，于是整批只有 3 条有 CEP，其余 17 条永远停在「未生成」。
+
+**做法**：`createEditPlansFromBatch({ batchId, createdBy })` 遍历该批 `variants`，对 `status ∈ {ready, approved}` 的方案各调一次 `createEditPlanFromVariant`，返回 `{ created, skipped, failed }`。
+
+**三个刻意选择**：
+
+1. **不整体事务**。19 条好、1 条缺素材时，用户要的是那 19 条落库，而不是回滚成 0 条让他猜是哪条坏。每条 `createEditPlan` 自己仍是原子的，单条失败进 `failed` 并带 `code`/`message`，批次继续。
+2. **幂等靠跳过，不靠覆盖**。该方案已有 `draft`/`validated`/`locked` 的版本时跳过，`detail` 里写清「已有可用版本 `plan_xxx`，如需改内容请在该版本上『重生成』」。否则批量点两次就多出 20 条没人交付的空版本，而 `plan_version` 又是项目级计数，链头会被撑爆。
+3. **未就绪不是失败**。`draft`/`rejected` 等状态的方案进 `skipped` 且 `reason: \`variant_not_ready\``，措辞是「方案状态是 draft，只有 ready/approved 才批量派生」；把它们算成 `failed` 会让用户去修一个根本没错的东西。
+
+**界面**：入口行加「整批生成」按钮（`Layers` 图标），结果一句话说清三件事——「生成 5 条；跳过 14 条（已有可用版本）；失败 1 条：source_missing 素材不可用」。成功时自动选中第一条新建的计划。
+
+**证据**：`tests/edit-plan-batch.test.ts` 6 例（按创建顺序生成、已有版本被跳过并指路、未就绪不算失败、坏一条不拖累其余、素材不可用报 `source_missing`、批次不存在返回空结果）；`tests/delivery-ipc.test.ts` channel 面加 `muxi:editPlans:createFromBatch`（25 个契约 channel + 1 宿主扩展）；`tests/spec-ipc-fields.test.ts` 校验 §15.1 表行与 schema 一致。
+
+**踩到的两个测试事实**：`variant_segments` 没有 `created_at` 列；`assets.source_path` 必须是绝对路径（否则 `relativeMediaPath` 判「素材不在项目目录内」→ `spec_invalid`）——测试 fixture 写相对路径时，症状是「派生永远失败」，而不是路径相关的报错。

@@ -74,6 +74,7 @@ describe("channel 面", () => {
         "muxi:delivery:preflight",
         "muxi:delivery:start",
         "muxi:editPlans:create",
+        "muxi:editPlans:createFromBatch",
         "muxi:editPlans:chain",
         "muxi:editPlans:createFromVariant",
         "muxi:editPlans:diff",
