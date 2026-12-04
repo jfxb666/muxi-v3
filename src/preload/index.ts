@@ -46,8 +46,6 @@ const api = {
     recheck: (input: { assetId: string }) => invoke("muxi:assets:recheck", input),
   },
   scan: {
-    preflight: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying"> }) =>
-      invokeDelivery("muxi:delivery:preflight", input),
     start: (input: { projectId: string; mode?: "incremental" | "full" }) => invoke("muxi:scan:start", input),
     status: (input: { scanId: string }) => invoke("muxi:scan:status", input),
     latest: (input: { projectId: string }) => invoke("muxi:scan:latest", input),
@@ -305,6 +303,8 @@ const api = {
       invokeDelivery("muxi:editPlans:createFromVariant", input),
   },
   delivery: {
+    preflight: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying"> }) =>
+      invokeDelivery("muxi:delivery:preflight", input),
     start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate"; acknowledgeWarnings?: boolean }) =>
       invokeDelivery("muxi:delivery:start", input),
     get: (input: { jobId: string }) => invokeDelivery("muxi:delivery:get", input),

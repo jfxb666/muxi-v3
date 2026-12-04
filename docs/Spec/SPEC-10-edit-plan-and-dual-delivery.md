@@ -1471,6 +1471,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四十九轮：预检与差异两块拆成组件并补渲染断言（`DeliveryPreflightPanel.tsx`、`PlanDiffPanel.tsx`、`diffSummary`，§25.48）——面板 1064 → 947 行，默认视图只放问题 |
 | 2026-12-04 | 第五十轮：把 CEP 入口的过滤/记忆/默认选择变成被测的产品代码（`src/renderer/src/lib/cep-entry.ts`，§25.49）——上一版测试抄了一份实现，改产品不会变红 |
 | 2026-12-04 | 第五十一轮：「实现只有一份」守卫（`tests/implementation-uniqueness.test.ts`，§25.50）——并做了注入式反证，确认它真的会红 |
+| 2026-12-04 | 第五十二轮：**修掉「预检按钮点了必然 TypeError」**，并加三处 channel 一致性守卫（`src/preload/index.ts`、`tests/ipc-contract-consistency.test.ts`，§25.51）——preload 少一个方法，tsc 不会报，只有用户点下去才报 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2347,3 +2348,28 @@ PASS | 聚合 | overall=succeeded
 **同时防止「扫描失效而恒绿」**：用例先断言 `libExports.size > 30`。如果哪天目录改名或正则失配，扫描结果为空集时用例会先在这一步失败，而不是安静地「零命中通过」。
 
 **验收**：全量 **138 文件 / 926 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.51 三处同名不同源：preload 少一个方法，只有点下去才知道（2026-12-04，第五十二轮）
+
+**发现过程**：`tests/ipc-contract-consistency.test.ts` 比对三份文本的方法名集合，报出 `delivery.preflight` 在 `global.d.ts` 里有、在 `src/preload/index.ts` 的 `delivery` 命名空间里没有。
+
+**根因**：`preflight` 在 preload 里被写进了**上一行的 `scan` 命名空间**——两行放在一起、缩进一致，`invokeDelivery("muxi:delivery:preflight")` 的字符串又是对的，所以读代码时看不出异常。结果：
+
+- `window.muxi.scan.preflight` 存在，但 `scan` 是新加的、没人调用；
+- `window.muxi.delivery.preflight` **undefined**，而面板第 483 行正是 `window.muxi.delivery.preflight(...)`；
+- 用户点「预检」→ `TypeError: window.muxi.delivery.preflight is not a function`。
+
+**为什么 `tsc` 抓不到**：preload 的实现侧没有类型标注（`invokeDelivery` 返回 `Promise<…>`），`global.d.ts` 是手写的 `window.muxi` 声明，两者之间没有强制关系。缺一个方法属于「实现少一个成员」，而 TypeScript 只检查声明侧。
+
+**修法**：把 `preflight` 从 `scan` 移到 `delivery`，`scan` 只剩扫描相关方法。
+
+**新增守卫**（`tests/ipc-contract-consistency.test.ts`，4 例）：
+
+1. 主进程注册的每个 `muxi:editPlans:*` / `muxi:delivery:*` channel 都在 preload 里暴露（宿主内部的 `muxi:delivery:executeNext` 白名单）；
+2. preload 暴露的每个 channel 都在主进程注册过——否则就是「点了必然 `No handler registered`」；
+3. 两个命名空间的方法名在 preload 与 `global.d.ts` 里**完全一致**（本轮靠这条抓到 bug）；
+4. channel 命名符合 `muxi:<namespace>:<action>`。
+
+**解析方式**：用花括号配平截取 `namespace: { … }` 块，再按 `name: (…)` 取方法名——不写死缩进（preload 4 空格、`global.d.ts` 8 空格），也不用整文件正则（会被嵌套对象带偏）。第一版就是靠写死 `^\s{8}` 得到空集，才反过来暴露缩进差异。
+
+**验收**：全量 **139 文件 / 930 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
