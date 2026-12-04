@@ -841,6 +841,65 @@ export function retryDelivery(input: { jobId: string; now?: string }): DeliveryJ
   return toView(getRow(row.id)!);
 }
 
+/**
+ * 批量重试：一次把「还能重试的失败件」重新排队（SPEC §25.36）。
+ *
+ * 只碰 `failed`，不碰 `cancelled`——取消是用户的决定，不该被一次批量操作推翻。
+ * 每一条要么被重排、要么带着原因进 skipped：静默跳过会让用户以为全都重试了。
+ * 整体一个事务：批量操作最怕「重排了一半」这种中间态。
+ */
+export interface RetryFailedInput {
+  projectId: string;
+  editPlanId?: string;
+  now?: string;
+}
+
+export interface RetryFailedResult {
+  retried: string[];
+  skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
+}
+
+export function retryFailedDeliveries(input: RetryFailedInput): RetryFailedResult {
+  const now = input.now ?? new Date().toISOString();
+  return inImmediateTransaction(getDatabase(), () => {
+    const rows = (input.editPlanId
+      ? getDatabase()
+          .prepare("SELECT * FROM delivery_jobs WHERE edit_plan_id = ? AND status = 'failed' ORDER BY created_at ASC")
+          .all(input.editPlanId)
+      : getDatabase()
+          .prepare("SELECT * FROM delivery_jobs WHERE project_id = ? AND status = 'failed' ORDER BY created_at ASC")
+          .all(input.projectId)) as unknown as DeliveryJobRow[];
+
+    const retried: string[] = [];
+    const skipped: RetryFailedResult["skipped"] = [];
+    for (const row of rows) {
+      if (row.attempt >= row.max_attempts) {
+        skipped.push({ jobId: row.id, reason: "attempts_exhausted" });
+        continue;
+      }
+      if (!isRetryableCode(row.error_code as DeliveryErrorCode)) {
+        skipped.push({ jobId: row.id, reason: "not_retryable" });
+        continue;
+      }
+      const changes = getDatabase()
+        .prepare(
+          `UPDATE delivery_jobs
+              SET status = 'queued', error_code = NULL, error_message = NULL, finished_at = NULL, updated_at = ?
+            WHERE id = ? AND status = 'failed'`
+        )
+        .run(now, row.id).changes;
+      if (changes !== 1) {
+        // 行在事务内被别人动过（例如另一处 retry）：不记重试，避免事件与状态不一致。
+        skipped.push({ jobId: row.id, reason: "not_retryable" });
+        continue;
+      }
+      recordEvent(row, "retry_scheduled", { attempt: row.attempt, from: "failed", bulk: true }, now);
+      retried.push(row.id);
+    }
+    return { retried, skipped };
+  });
+}
+
 export interface RecoveryResult {
   requeued: string[];
   exhausted: string[];

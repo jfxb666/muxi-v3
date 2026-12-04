@@ -1456,6 +1456,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十四轮：验收报告接入主路径验收输出（`evidence/acceptance-run-2026-12-04.txt`，报告 §1a）——AC-3 MP4 侧从 NOT RUN 改为 PASS（机器侧），AC-2 如实标 BLOCKED |
 | 2026-12-04 | 第三十五轮：CEP 入口选择器的过滤与记忆（`DualDeliveryPanel.tsx` + `tests/cep-entry-selector.test.ts`，§25.34）——批次 >8 才显示过滤框，选择记忆按项目存 localStorage |
 | 2026-12-04 | 第三十六轮：项目交付队列（`listDeliveryJobs` 过滤 + `delivery-queue.ts` + 面板队列区，§25.35）——过滤放进 SQL，避免长尾失败把在跑的任务挤出窗口 |
+| 2026-12-04 | 第三十七轮：批量重试可重试失败件（`retryFailedDeliveries` + `muxi:delivery:retryFailed` + 队列按钮，§25.36）——只碰 failed，跳过项必须带原因 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2046,3 +2047,19 @@ PASS | 聚合 | overall=succeeded
 **轮询**：只在队列里确有 `queued/running/verifying` 时 3s 刷新；全部终态即停，页面隐藏时跳过。
 
 **验收**：`tests/delivery-queue-query.test.ts` 5 例（状态过滤、目标过滤、组合过滤、单计划视图不串计划、排序与截断语义未变）；`tests/delivery-queue-lines.test.ts` 9 例（成功/无耗时/失败可重试/次数用尽/不可重试/取消/进行中/排队/短号与摘要）。全量 **126 文件 / 806 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.36 批量重试：只碰 failed，跳过必须带原因（2026-12-04，第三十七轮）
+
+**为什么**：队列能看出「哪条挂了」之后，5 条失败仍要逐张卡片点重试。批量操作的诱惑是一键全刷，但全刷会把**不可重试的错误**（`spec_invalid`、`disk_full`、`capcut_unsupported_library`）和**次数已用尽的**任务也重排一遍：前者注定再失败一次、后者把最后一个尝试额度浪费在同样的环境问题上。
+
+**语义**（`retryFailedDeliveries`）：
+
+- 只处理 `status='failed'`；**不碰 `cancelled`**——取消是用户的决定，批量操作没有资格推翻它；
+- 每条的判定与单条 `retryDelivery` 完全一致：`attempt < max_attempts` 且 `error_code` 在 `RETRYABLE_CODES` 内；
+- 通过的置 `queued` 并清空错误字段，记 `retry_scheduled {bulk:true, from:'failed', attempt}`；
+- 不通过的进 `skipped` 并带 `reason`：`attempts_exhausted` 或 `not_retryable`；**不做静默跳过**——静默跳过会让用户以为全都重试了；
+- 整体一个 `BEGIN IMMEDIATE` 事务：批量操作最怕「重排了一半」的中间态。
+
+**界面**：队列头部在存在候选时出现「重试可重试的失败件（N）」，N 由 `retryableFailedJobs()` 在渲染层算，判定规则与后端逐字一致（多放行一条，用户点下去就收到 `attempts_exhausted`；少放行一条，那条任务永远没人处理）。返回后把 `describeRetryOutcome()` 的一句话写进提示：`已重新排队 2 条；跳过 1 条（次数已用尽）；跳过 2 条（错误重跑也不会变）`。
+
+**验收**：`tests/delivery-queue-query.test.ts` 9 例（原 5 例 + 批量重试 4 例：重排/跳过原因/不碰取消与成功/单计划范围/事件标记 `bulk`）；`tests/delivery-queue-lines.test.ts` 12 例（原 9 例 + 候选判定一致性、空结果文案、跳过原因文案）；契约 channel 面 19 → **20**（`tests/delivery-ipc.test.ts` 同步）。全量 **126 文件 / 813 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

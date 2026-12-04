@@ -291,6 +291,12 @@ declare global {
         aggregate: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryAggregateDto>>;
         cancel: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
         retry: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
+        retryFailed: (input: { projectId: string; editPlanId?: string | null }) => Promise<
+          import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{
+            retried: string[];
+            skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
+          }>
+        >;
         diagnose: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryDiagnosticsDto>>;
         exportDiagnostics: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ path: string }>>;
       };

@@ -6,7 +6,7 @@ import {
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
-import { queueLine, queueSummary } from "../lib/delivery-queue";
+import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 
@@ -172,6 +172,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
 
   // 只在队列里真有事在跑时才轮询；全部终态就停，避免空转。
   const anyQueueActive = queueJobs.some((job) => ACTIVE.has(job.status));
+  // 批量重试的候选：只含后端判定可重试且次数未用尽的失败件。
+  const retryableCount = retryableFailedJobs(queueJobs).length;
   useEffect(() => {
     if (!anyQueueActive) return;
     const timer = window.setInterval(() => {
@@ -409,6 +411,26 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     };
   }, [selectedPlanId, loadDelivery]);
 
+  async function retryAllFailed() {
+    setBusy("retryAll");
+    setError(null);
+    setNotice(null);
+    try {
+      const result = (await window.muxi.delivery.retryFailed({ projectId })) as IpcResult<{
+        retried: string[];
+        skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
+      }>;
+      if (!result.ok) {
+        setError(result.message || result.error || "批量重试失败");
+        return;
+      }
+      setNotice(describeRetryOutcome(result.data));
+      await Promise.all([loadQueue(), selectedPlanId ? loadDelivery(selectedPlanId) : Promise.resolve()]);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function validatePlan() {
     if (!selectedPlanId) return;
     setBusy("validate");
@@ -630,6 +652,16 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         <div className="px-3 pt-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>项目交付队列</span>
+            {retryableCount > 0 && (
+              <button
+                className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+                disabled={busy !== ""}
+                title="只重排后端判定可重试、且次数未用尽的失败件；其余会被跳过并说明原因"
+                onClick={() => void retryAllFailed()}
+              >
+                {busy === "retryAll" ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} 重试可重试的失败件（{retryableCount}）
+              </button>
+            )}
             <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
               {(() => {
                 const stats = queueSummary(queueJobs);

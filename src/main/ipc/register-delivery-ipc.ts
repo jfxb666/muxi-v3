@@ -27,6 +27,7 @@ import {
   getDeliveryJob,
   listDeliveryJobs,
   retryDelivery,
+  retryFailedDeliveries,
   startDelivery,
 } from "../services/delivery-service";
 import { createDefaultDeliveryPorts } from "../services/delivery-ports";
@@ -139,6 +140,12 @@ const deliveryStartSchema = z.object({
 });
 
 const deliveryStatusSchema = z.enum(["queued", "running", "verifying", "succeeded", "failed", "cancelled"]);
+
+/** 批量重试只针对「还能重试的失败件」；projectId 必填，editPlanId 可选（点面）。 */
+const retryFailedSchema = z.object({
+  projectId: uuid,
+  editPlanId: editPlanId.nullable().optional(),
+});
 
 const deliveryListSchema = z.object({
   projectId: uuid,
@@ -389,6 +396,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     try {
       const { jobId } = parseInput(jobIdSchema, raw);
       return ok(retryDelivery({ jobId }));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  handle("muxi:delivery:retryFailed", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(retryFailedSchema, raw);
+      return ok(retryFailedDeliveries({ projectId: input.projectId, editPlanId: input.editPlanId ?? undefined }));
     } catch (err) {
       return fail(err);
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { queueLine, queueSummary } from "../src/renderer/src/lib/delivery-queue";
+import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../src/renderer/src/lib/delivery-queue";
 import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
 
 /**
@@ -113,5 +113,34 @@ describe("队列行解释", () => {
       job({ id: "f", status: "queued" }),
     ];
     expect(queueSummary(jobs)).toEqual({ total: 6, active: 3, failed: 1, succeeded: 1, cancelled: 1 });
+  });
+
+  it("可重试候选与后端判定一致：retryable 且次数未用尽", () => {
+    const jobs = [
+      job({ id: "a", status: "failed", attempt: 1, error: { code: "ffmpeg_exit", message: "x", retryable: true } }),
+      job({ id: "b", status: "failed", attempt: 3, error: { code: "ffmpeg_exit", message: "x", retryable: true } }),
+      job({ id: "c", status: "failed", attempt: 1, error: { code: "spec_invalid", message: "x", retryable: false } }),
+      job({ id: "d", status: "succeeded" }),
+      job({ id: "e", status: "cancelled" }),
+    ];
+    expect(retryableFailedJobs(jobs).map((item) => item.id)).toEqual(["a"]);
+  });
+
+  it("没有失败件时批量重试返回「没有可重试」而不是空字符串", () => {
+    expect(describeRetryOutcome({ retried: [], skipped: [] })).toBe("没有可重试的失败任务");
+  });
+
+  it("批量重试的描述把「重排几条」与「为什么跳过」都说清楚", () => {
+    const text = describeRetryOutcome({
+      retried: ["a", "b"],
+      skipped: [
+        { jobId: "c", reason: "attempts_exhausted" },
+        { jobId: "d", reason: "not_retryable" },
+        { jobId: "e", reason: "not_retryable" },
+      ],
+    });
+    expect(text).toContain("已重新排队 2 条");
+    expect(text).toContain("跳过 1 条（次数已用尽）");
+    expect(text).toContain("跳过 2 条（错误重跑也不会变）");
   });
 });

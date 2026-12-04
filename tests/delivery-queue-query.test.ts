@@ -14,7 +14,7 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { createEditPlan } from "../src/main/services/edit-plan-service";
-import { listDeliveryJobs } from "../src/main/services/delivery-service";
+import { getDeliveryJob, listDeliveryJobs, retryFailedDeliveries } from "../src/main/services/delivery-service";
 
 /**
  * 队列过滤必须在 SQL 里完成（SPEC §25.35）。
@@ -44,12 +44,15 @@ function seedJob(input: {
   target: "mp4" | "jianying";
   status: string;
   createdAt: string;
+  errorCode?: string | null;
+  attempt?: number;
+  retryable?: boolean;
 }): void {
   db.prepare(
     `INSERT INTO delivery_jobs
        (id, project_id, edit_plan_id, target, delivery_key, spec_sha256, profile_version,
-        status, mode, attempt, max_attempts, created_at, updated_at)
-     VALUES (?, 'p1', ?, ?, ?, ?, 1, ?, 'ensure', 1, 3, ?, ?)`
+        status, mode, attempt, max_attempts, error_code, created_at, updated_at)
+     VALUES (?, 'p1', ?, ?, ?, ?, 1, ?, 'ensure', ?, 3, ?, ?, ?)`
   ).run(
     input.id,
     input.planId,
@@ -57,6 +60,8 @@ function seedJob(input: {
     input.id + "-key",
     "a".repeat(64),
     input.status,
+    input.attempt ?? 1,
+    input.errorCode ?? null,
     input.createdAt,
     input.createdAt
   );
@@ -106,6 +111,59 @@ describe("交付队列查询：过滤与范围", () => {
 
     const scoped = listDeliveryJobs({ projectId: "p1", editPlanId: first, statuses: ["failed"] });
     expect(scoped.map((job) => job.id)).toEqual(["j1"]);
+  });
+
+  it("批量重试只重排可重试的失败件，并如实报告跳过原因", () => {
+    const { first, second } = twoPlans();
+    seedJob({ id: "r1", planId: first, target: "mp4", status: "failed", createdAt: "2026-12-04T01:00:00.000Z", errorCode: "ffmpeg_exit", retryable: true, attempt: 1 });
+    seedJob({ id: "r2", planId: second, target: "jianying", status: "failed", createdAt: "2026-12-04T02:00:00.000Z", errorCode: "spec_invalid", retryable: false, attempt: 1 });
+    seedJob({ id: "r3", planId: first, target: "mp4", status: "failed", createdAt: "2026-12-04T03:00:00.000Z", errorCode: "ffmpeg_exit", retryable: true, attempt: 3 });
+
+    const result = retryFailedDeliveries({ projectId: "p1", now: "2026-12-04T04:00:00.000Z" });
+    expect(result.retried).toEqual(["r1"]);
+    expect(result.skipped).toEqual([
+      { jobId: "r2", reason: "not_retryable" },
+      { jobId: "r3", reason: "attempts_exhausted" },
+    ]);
+
+    expect(getDeliveryJob("r1").status).toBe("queued");
+    expect(getDeliveryJob("r1").error).toBeNull();
+    expect(getDeliveryJob("r2").status).toBe("failed");
+    expect(getDeliveryJob("r3").status).toBe("failed");
+  });
+
+  it("批量重试不碰已成功的任务，也不推翻用户主动取消", () => {
+    const { first } = twoPlans();
+    seedJob({ id: "c1", planId: first, target: "mp4", status: "cancelled", createdAt: "2026-12-04T01:00:00.000Z" });
+    seedJob({ id: "c2", planId: first, target: "mp4", status: "succeeded", createdAt: "2026-12-04T02:00:00.000Z" });
+
+    const result = retryFailedDeliveries({ projectId: "p1" });
+    expect(result.retried).toEqual([]);
+    expect(result.skipped).toEqual([]);
+    expect(getDeliveryJob("c1").status).toBe("cancelled");
+    expect(getDeliveryJob("c2").status).toBe("succeeded");
+  });
+
+  it("批量重试在单计划视图里只动这个计划", () => {
+    const { first, second } = twoPlans();
+    seedJob({ id: "p1job", planId: first, target: "mp4", status: "failed", createdAt: "2026-12-04T01:00:00.000Z", errorCode: "io_transient", retryable: true });
+    seedJob({ id: "p2job", planId: second, target: "mp4", status: "failed", createdAt: "2026-12-04T02:00:00.000Z", errorCode: "io_transient", retryable: true });
+
+    const result = retryFailedDeliveries({ projectId: "p1", editPlanId: first });
+    expect(result.retried).toEqual(["p1job"]);
+    expect(getDeliveryJob("p2job").status).toBe("failed");
+  });
+
+  it("批量重试留下可追溯的事件，标明是批量操作", () => {
+    const { first } = twoPlans();
+    seedJob({ id: "e1", planId: first, target: "mp4", status: "failed", createdAt: "2026-12-04T01:00:00.000Z", errorCode: "ffmpeg_exit", retryable: true });
+    retryFailedDeliveries({ projectId: "p1", now: "2026-12-04T05:00:00.000Z" });
+
+    const event = db
+      .prepare("SELECT kind, payload_json FROM delivery_events WHERE delivery_job_id = ? ORDER BY created_at DESC LIMIT 1")
+      .get("e1") as { kind: string; payload_json: string };
+    expect(event.kind).toBe("retry_scheduled");
+    expect(JSON.parse(event.payload_json)).toMatchObject({ bulk: true, from: "failed" });
   });
 
   it("新增最早的记录仍在，说明过滤没有改变排序或截断语义", () => {

@@ -100,6 +100,33 @@ export function queueSummary(jobs: DeliveryJobViewDto[]): {
   return { total: jobs.length, active, failed, succeeded, cancelled };
 }
 
+/**
+ * 还能重试的失败件：判定与后端 `retryDelivery` 完全一致（retryable + 次数未用尽）。
+ *
+ * 前端不另立规则的理由很实际：这里多放行一条，用户点下去就会收到
+ * `attempts_exhausted` 的报错；少放行一条，那条任务就永远没人处理。
+ */
+export function retryableFailedJobs(jobs: DeliveryJobViewDto[]): DeliveryJobViewDto[] {
+  return jobs.filter(
+    (job) => job.status === "failed" && job.error?.retryable === true && job.attempt < job.maxAttempts,
+  );
+}
+
+/** 批量重试的结果描述：重排了几条、跳过了几条、为什么跳过。 */
+export function describeRetryOutcome(result: {
+  retried: string[];
+  skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
+}): string {
+  const exhausted = result.skipped.filter((item) => item.reason === "attempts_exhausted").length;
+  const notRetryable = result.skipped.filter((item) => item.reason === "not_retryable").length;
+  const parts: string[] = [];
+  if (result.retried.length > 0) parts.push("已重新排队 " + result.retried.length + " 条");
+  if (exhausted > 0) parts.push("跳过 " + exhausted + " 条（次数已用尽）");
+  if (notRetryable > 0) parts.push("跳过 " + notRetryable + " 条（错误重跑也不会变）");
+  if (parts.length === 0) return "没有可重试的失败任务";
+  return parts.join("；");
+}
+
 function formatMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
