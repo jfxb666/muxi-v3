@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Minus, Plus, RotateCcw, Save, X } from "lucide-react";
 import { breaksJoin, nudgeOutPoint } from "../lib/plan-segment-nudge";
 import { formatSeconds, type BatchWindow, windowFill, windowState } from "../lib/plan-window";
+import { clearDraft, loadDraft, restoreNote, saveDraft, type DraftStoreLike } from "../lib/segment-draft-store";
 
 /**
  * 段级改版编辑器（SPEC-10 §25.12）。
@@ -83,12 +84,48 @@ export function EditPlanSegmentEditor({
   onSave: (segments: DraftSegment[]) => void;
 }) {
   const [draft, setDraft] = useState<DraftSegment[]>(() => segmentsOfPlan(plan));
+  const [restored, setRestored] = useState("");
+  const store = useMemo<DraftStoreLike | null>(() => {
+    // 测试或隐私模式下没有 localStorage：暂存功能整体降级，不影响编辑本身。
+    try {
+      return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
+    } catch {
+      return null;
+    }
+  }, []);
 
   // 选中别的计划时重置草稿；同一计划校验/交付后（spec 未变）不打断用户正在做的编辑。
   useEffect(() => {
-    setDraft(segmentsOfPlan(plan));
+    const base = segmentsOfPlan(plan);
+    setDraft(base);
+    setRestored("");
+    if (!store) return;
+    // 只认「同一计划 + 同一基线版本」的暂存：基线换了就别把旧改动盖到新内容上。
+    const loaded = loadDraft(store, { planId: plan.id, planVersion: plan.planVersion });
+    if (loaded.draft) {
+      setDraft(loaded.draft.segments);
+      setRestored(restoreNote(loaded.reason));
+    } else {
+      const note = restoreNote(loaded.reason);
+      if (note) setRestored(note);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan.id]);
+  }, [plan.id, plan.planVersion]);
+
+  // 改动静默暂存；回到基线就清除，避免「看着没改却提示可恢复」。
+  useEffect(() => {
+    if (!store) return;
+    if (sameAsPlan(plan, draft)) {
+      clearDraft(store, plan.id);
+      return;
+    }
+    saveDraft(store, {
+      planId: plan.id,
+      planVersion: plan.planVersion,
+      savedAt: new Date().toISOString(),
+      segments: draft,
+    });
+  }, [store, plan, draft]);
 
   const dirty = useMemo(() => !sameAsPlan(plan, draft), [plan, draft]);
   const windowStateOfDraft = windowState(totalMs(draft), batchWindowMs ?? null);
@@ -114,6 +151,11 @@ export function EditPlanSegmentEditor({
 
   return (
     <div className="mt-2 rounded-md border p-2" style={{ borderColor: "var(--color-border, rgba(255,255,255,0.08))" }}>
+      {restored ? (
+        <div className="mb-1 text-[9px]" style={{ color: "var(--color-text-dim)" }} data-testid="draft-restored">
+          {restored}
+        </div>
+      ) : null}
       <div className="flex items-center justify-between gap-2">
         <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
           片段结构（v{plan.planVersion} 的基线，改完另存为新版本；共 {draft.length} 段 / {seconds(totalMs(draft))}）
