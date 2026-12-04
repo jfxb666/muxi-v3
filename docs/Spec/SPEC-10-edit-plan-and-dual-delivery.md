@@ -1475,6 +1475,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十三轮：入参契约收成一份，并用类型级闸门挡住「界面传了、后端收不到」（`src/preload/ipc-contracts.ts`、`register-delivery-ipc.ts` 末尾锁，§25.52）——zod 静默丢弃未知字段，这类错误以前只有用户点了才知道 |
 | 2026-12-04 | 第五十四轮：给入参锁本身加守卫（`tests/ipc-input-lock.test.ts`，§25.53）——删掉那行断言 tsc 不报，只有用例会红；注入式反证通过 |
 | 2026-12-04 | 第五十五轮：锁粒度落到 channel，补齐 `editPlans:lock` 缺失的断言（`DELIVERY_CHANNEL_LOCK_KEYS`，§25.54）——schema 级比较放过了共用 schema 的 channel |
+| 2026-12-04 | 第五十六轮：状态机的「不可能迁移」用例（`tests/delivery-state-transitions.test.ts`，§25.55）——含真并发取消的迟到写入场景 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2433,3 +2434,29 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **注入式反证（第二次）**：删掉 `"muxi:editPlans:lock": "lock",` 这一行 → 第 4 条失败并指出 channel 数量不符；恢复后全绿。
 
 **验收**：全量 **140 文件 / 939 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.55 证明「走不通的路真的走不通」（2026-12-04，第五十六轮）
+
+**此前的用例证明的是正向路径**：能开、能跑、能重试、能恢复。缺的是反面——终态会不会被改写、取消会不会被迟到的成功覆盖、批量与单条判定会不会分歧。
+
+**9 例，全部对着真实 sqlite 跑**：
+
+| 用例 | 守住什么 |
+| --- | --- |
+| 已成功 / 已取消的任务不被认领 | 终态不进队列 |
+| 取消终态任务是空操作 | 不抛错、不改写结论、**不留 `cancelled` 事件** |
+| 排队中的任务不能「重试」 | 没跑过的任务谈不上「再跑一次」 |
+| 已成功的任务不能「重试」 | 成功不该被重新排队 |
+| **端口在跑时取消** | 迟到的成功结果不落成 `succeeded`、不落 `checks_json` |
+| 恢复只碰 running/verifying | 终态原样不动 |
+| 重试排期只处理到期失败件 | 不碰终态、不碰未到期 |
+| 批量与单条重试结论一致 | 同一份判定不出现两种答案 |
+
+**并发取消那条是这轮真正的新增**：端口卡在一个测试控制的 gate 上（`entered()` 后 `await gate`），主线程先 `cancelDelivery`，再放行端口。断言 `executeDeliveryJob` 最终返回的视图是 `cancelled`，且 `checks_json` 仍为 `NULL`。它验证的是 `settle()` 里那条 `UPDATE … WHERE id = ? AND status IN ('running','verifying')` 的条件更新——把 `IN` 写宽一格，这条用例会红。
+
+**测试纠正了我两处假设**：
+
+1. `cancelDelivery` 对终态**不抛错**（幂等设计，重复点不该报错）——所以断言从「必须 throw」改成「不抛错 + 状态不变 + 无事件」；
+2. `retryDueDeliveries` 的退避基准是 `updated_at` 而不是 `started_at`——我一开始改 `started_at`，用例红在「没被重排」，这正好逼我把基准写进注释。
+
+**验收**：全量 **141 文件 / 948 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
