@@ -357,10 +357,25 @@ export interface DeliveryAuditDto {
   issues: DeliveryInconsistencyDto[];
 }
 
+export interface DeliveryFingerprintItemDto {
+  id: string;
+  status: string;
+  message: string;
+  expected?: string;
+  actual?: string;
+}
+
+export interface DeliveryFingerprintDto {
+  status: string;
+  items: DeliveryFingerprintItemDto[];
+}
+
 export interface DeliveryDiagnosticsDto {
   schemaVersion: 1;
   generatedAt: string;
   app: { version: string; platform: string; arch: string; capcutCliVersion: string | null };
+  /** 交付指纹核对（§25.126）：任务、计划、可重算结果三者的一致性。 */
+  fingerprint: DeliveryFingerprintDto;
   plan: {
     id: string;
     planVersion: number;

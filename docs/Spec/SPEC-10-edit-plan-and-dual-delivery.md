@@ -1556,6 +1556,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十三轮：CEP 带上字幕（`src/main/edit-plan/captions.ts` + from-variant + 面板，§25.123）——数据一直在库里，缺的是接进 CEP；模式只能是校对用 |
 | 2026-12-05 | 第一百二十四轮：字幕烧录（`src/main/edit-plan/subtitles.ts` + `ffmpegBurnSubtitles` + 端口，§25.124）——单独一遍，路径转义靠四种写法实测 |
 | 2026-12-05 | 第一百二十五轮：烧录开关（`createEditPlanFromVariant({burnCaptions})` + `src/renderer/src/lib/caption-burn-choice.ts`，§25.125）——意图要能记住，否则第二次生成会静默退回 |
+| 2026-12-05 | 第一百二十六轮：交付指纹核对（`src/main/services/delivery-fingerprint.ts` + 诊断包，§25.126）——三者都能重算，所以可证伪 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3999,3 +4000,26 @@ WHERE j.id = ?
 **验收**：`tests/caption-burn-choice.test.ts` 5 例（键隔离、默认保守、坏值/抛错降级、提示语）+ `tests/edit-plan-from-variant.test.ts` +2 例（有字幕→`burned_in`；无字幕→不改写）。全量 **198 文件 / 1380 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **边界**：勾选框只影响**新生成**的 CEP。已有 `oversight_only` 的计划要升级，走「重生成」（会生成新版本，而不是原地改历史）。
+
+### 25.126 交付指纹核对：让「这条任务交付的是哪一版」可以被事后证伪（2026-12-05，第一百二十六轮）
+
+**问题**：`delivery_jobs` 里存着 `spec_sha256`、`delivery_key`、`profile_version`，`edit_plans` 里存着那份 spec 本身。此前没有任何地方把两者对起来——于是「任务 A 交付的到底是计划 P 的第几版」只能靠相信日志。
+
+**关键点**：这三者**都能从计划独立重算**。所以核对不需要信任任何一条记录：重算一遍再比。
+
+| 核对项 | 怎么算 | 什么时候会不同 |
+| --- | --- | --- |
+| `spec_sha` | `job.spec_sha256` vs `plan.spec_sha256` | 任务跑的是旧版本，或计划被换过 |
+| `spec_recompute` | `sha256(canonicalJson(plan.spec))` vs `plan.spec_sha256` | `spec_json` 被改过而指纹没重算（**真实的篡改会在这里露馅**） |
+| `delivery_key` | `deliveryKeyOf(job.specSha256, target, profileDigestOf(plan.spec, target))` vs `job.delivery_key` | 同一份 spec 用了两套交付参数 |
+| `profile_version` | `plan.spec.delivery.profileVersion` vs `job.profile_version` | 渲染/草稿参数代际不一致 |
+
+**三态而不是两态**：`consistent` / `drifted` / `unknown`。形状不认识时给 `unknown` ——「不知道」和「没问题」是两件事，混在一起就等于撒谎。
+
+**只报不修**。发现不一致就把 job 的指纹改成计划的值，只会让真正的漂移在同一秒里消失。核对结果是证据，不是修复指令。
+
+**落点**：诊断包新增 `fingerprint` 字段（`DeliveryDiagnostics.fingerprint` + DTO `DeliveryFingerprintDto`）。这样导出诊断包时，**「我交付的是哪一版、有没有被改过」**和错误码、事件时间线在同一个文件里。
+
+**验收**：`tests/delivery-fingerprint.test.ts` 6 例（全对、旧版本、spec 被改、参数不同、参数版本不同、形状不认识→unknown）。全量 **199 文件 / 1386 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**下一步**：把这个结论搬到界面上（队列行/诊断摘要各一行），并允许对 `drifted` 的任务做「用当前版本重做」——复用的是既有的 `mode: recreate` 通道。

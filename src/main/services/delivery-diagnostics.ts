@@ -8,6 +8,7 @@ import { getEditPlan } from "./edit-plan-service";
 import { healthFor, type EnvironmentHealth } from "./delivery-health";
 import { environmentCheckForCode, type EnvironmentCheckRef } from "../../shared/delivery-environment";
 import { DeliveryError } from "../edit-plan/errors";
+import { reconcileDeliveryFingerprint, type FingerprintReport } from "./delivery-fingerprint";
 
 /**
  * 交付失败的可诊断包（SPEC-10 §25.19）。
@@ -28,6 +29,7 @@ export interface DeliveryDiagnosticsEvent {
 }
 
 export interface DeliveryDiagnostics {
+  /** 交付指纹核对（§25.126）。 */
   schemaVersion: 1;
   generatedAt: string;
   app: { version: string; platform: string; arch: string; capcutCliVersion: string | null };
@@ -40,6 +42,7 @@ export interface DeliveryDiagnostics {
     variantId: string | null;
     batchId: string | null;
   };
+  fingerprint: FingerprintReport;
   job: {
     id: string;
     target: string;
@@ -98,6 +101,8 @@ interface JobRow {
   attempt: number;
   max_attempts: number;
   delivery_key: string;
+  spec_sha256: string;
+  profile_version: number;
   started_at: string | null;
   finished_at: string | null;
   render_job_id: string | null;
@@ -168,6 +173,15 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
       arch: process.arch,
       capcutCliVersion: readCapcutCliVersion(),
     },
+    fingerprint: reconcileDeliveryFingerprint({
+      job: {
+        target: row.target as "mp4" | "jianying",
+        specSha256: row.spec_sha256,
+        deliveryKey: row.delivery_key,
+        profileVersion: row.profile_version,
+      },
+      plan: { specSha256: plan.specSha256, spec: plan.spec },
+    }),
     plan: {
       id: plan.id,
       planVersion: plan.planVersion,
