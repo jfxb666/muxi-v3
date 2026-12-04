@@ -280,7 +280,13 @@ declare global {
         start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate"; acknowledgeWarnings?: boolean }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ jobs: import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[] }>>;
         get: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
-        list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) =>
+        list: (input: {
+          projectId: string;
+          editPlanId?: string | null;
+          statuses?: Array<"queued" | "running" | "verifying" | "succeeded" | "failed" | "cancelled">;
+          targets?: Array<"mp4" | "jianying">;
+          limit?: number;
+        }) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[]>>;
         aggregate: (input: { editPlanId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryAggregateDto>>;
         cancel: (input: { jobId: string }) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;

@@ -138,9 +138,13 @@ const deliveryStartSchema = z.object({
   acknowledgeWarnings: z.boolean().optional(),
 });
 
+const deliveryStatusSchema = z.enum(["queued", "running", "verifying", "succeeded", "failed", "cancelled"]);
+
 const deliveryListSchema = z.object({
   projectId: uuid,
   editPlanId: editPlanId.nullable().optional(),
+  statuses: z.array(deliveryStatusSchema).min(1).max(6).optional(),
+  targets: z.array(z.enum(["mp4", "jianying"])).min(1).max(2).optional(),
   limit: z.number().int().min(1).max(200).optional(),
 });
 
@@ -330,7 +334,13 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     try {
       const input = parseInput(deliveryListSchema, raw);
       return ok(
-        listDeliveryJobs({ projectId: input.projectId, editPlanId: input.editPlanId ?? undefined, limit: input.limit })
+        listDeliveryJobs({
+          projectId: input.projectId,
+          editPlanId: input.editPlanId ?? undefined,
+          statuses: input.statuses,
+          targets: input.targets,
+          limit: input.limit,
+        })
       );
     } catch (err) {
       return fail(err);

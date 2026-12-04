@@ -308,7 +308,13 @@ const api = {
     start: (input: { editPlanId: string; targets?: Array<"mp4" | "jianying">; mode?: "ensure" | "recreate"; acknowledgeWarnings?: boolean }) =>
       invokeDelivery("muxi:delivery:start", input),
     get: (input: { jobId: string }) => invokeDelivery("muxi:delivery:get", input),
-    list: (input: { projectId: string; editPlanId?: string | null; limit?: number }) =>
+    list: (input: {
+      projectId: string;
+      editPlanId?: string | null;
+      statuses?: Array<"queued" | "running" | "verifying" | "succeeded" | "failed" | "cancelled">;
+      targets?: Array<"mp4" | "jianying">;
+      limit?: number;
+    }) =>
       invokeDelivery("muxi:delivery:list", input),
     aggregate: (input: { editPlanId: string }) =>
       invokeDelivery("muxi:delivery:aggregate", input),

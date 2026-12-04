@@ -173,15 +173,45 @@ export function getDeliveryJob(id: string): DeliveryJobView {
   return toView(row);
 }
 
-export function listDeliveryJobs(input: { projectId: string; editPlanId?: string; limit?: number }): DeliveryJobView[] {
+/**
+ * 交付队列查询（SPEC §15.1 `muxi:delivery:list`）。
+ *
+ * 过滤放在 SQL 里而不是界面里：队列是全项目的，失败的旧任务会一直堆在
+ * 前面，只取 50 条再让界面筛，会把用户真正关心的「还在跑的那两个」挤掉。
+ */
+export interface ListDeliveryJobsInput {
+  projectId: string;
+  editPlanId?: string;
+  statuses?: DeliveryStatus[];
+  targets?: DeliveryTarget[];
+  limit?: number;
+}
+
+export function listDeliveryJobs(input: ListDeliveryJobsInput): DeliveryJobView[] {
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
-  const rows = input.editPlanId
-    ? (getDatabase()
-        .prepare("SELECT * FROM delivery_jobs WHERE edit_plan_id = ? ORDER BY created_at DESC LIMIT ?")
-        .all(input.editPlanId, limit) as unknown as DeliveryJobRow[])
-    : (getDatabase()
-        .prepare("SELECT * FROM delivery_jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?")
-        .all(input.projectId, limit) as unknown as DeliveryJobRow[]);
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (input.editPlanId) {
+    where.push("edit_plan_id = ?");
+    params.push(input.editPlanId);
+  } else {
+    where.push("project_id = ?");
+    params.push(input.projectId);
+  }
+  if (input.statuses && input.statuses.length > 0) {
+    where.push(`status IN (${input.statuses.map(() => "?").join(", ")})`);
+    params.push(...input.statuses);
+  }
+  if (input.targets && input.targets.length > 0) {
+    where.push(`target IN (${input.targets.map(() => "?").join(", ")})`);
+    params.push(...input.targets);
+  }
+
+  params.push(limit);
+  const rows = getDatabase()
+    .prepare(`SELECT * FROM delivery_jobs WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT ?`)
+    .all(...params) as unknown as DeliveryJobRow[];
   return rows.map(toView);
 }
 

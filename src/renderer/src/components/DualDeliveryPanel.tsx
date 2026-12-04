@@ -6,6 +6,7 @@ import {
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
+import { queueLine, queueSummary } from "../lib/delivery-queue";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 
@@ -105,6 +106,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [ackNeeded, setAckNeeded] = useState<{ planId: string; mode: "ensure" | "recreate"; checks: Array<{ id: string; message: string }> } | null>(null);
   const [busy, setBusy] = useState<string>("");
   const [loading, setLoading] = useState(true);
+  // 项目级交付队列：面板只显示「选中的那个计划」的两条任务，
+  // 20 个变体里到底哪一条挂了，此前在界面上看不出来。
+  const [queueJobs, setQueueJobs] = useState<DeliveryJobRow[]>([]);
   // 从「整组策划」结果生成 CEP：此前界面完全没有入口，面板永远是空列表。
   const [batches, setBatches] = useState<Array<{ id: string; name: string }>>([]);
   const [variants, setVariants] = useState<Array<{ id: string; title: string }>>([]);
@@ -154,9 +158,27 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     setAggregate(result.data);
   }, [call]);
 
+  const loadQueue = useCallback(async () => {
+    const result = (await window.muxi.delivery.list({ projectId, limit: 40 })) as IpcResult<DeliveryJobRow[]>;
+    // 队列是辅助视图：读失败不该把面板顶成错误态，用户仍可在计划卡片上操作。
+    if (!result.ok) return;
+    setQueueJobs(result.data);
+  }, [projectId]);
+
   useEffect(() => {
     void loadPlans();
-  }, [loadPlans]);
+    void loadQueue();
+  }, [loadPlans, loadQueue]);
+
+  // 只在队列里真有事在跑时才轮询；全部终态就停，避免空转。
+  const anyQueueActive = queueJobs.some((job) => ACTIVE.has(job.status));
+  useEffect(() => {
+    if (!anyQueueActive) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadQueue();
+    }, 3_000);
+    return () => window.clearInterval(timer);
+  }, [anyQueueActive, loadQueue]);
 
   useEffect(() => {
     let cancelled = false;
@@ -602,6 +624,51 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       )}
       {notice && (
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-mint)" }}>{notice}</div>
+      )}
+
+      {queueJobs.length > 0 && (
+        <div className="px-3 pt-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>项目交付队列</span>
+            <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
+              {(() => {
+                const stats = queueSummary(queueJobs);
+                return [
+                  "进行中 " + stats.active,
+                  "失败 " + stats.failed,
+                  "成功 " + stats.succeeded,
+                  "共 " + stats.total,
+                ].join(" · ");
+              })()}
+            </span>
+          </div>
+          <div className="mt-1 max-h-44 overflow-auto rounded" style={{ border: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
+            {queueJobs.map((job) => {
+              const line = queueLine(job);
+              const active = line.planId === selectedPlanId;
+              return (
+                <button
+                  key={line.jobId}
+                  type="button"
+                  className="block w-full text-left px-2 py-1 border-b last:border-b-0"
+                  style={{
+                    borderColor: "var(--color-border, rgba(255,255,255,0.06))",
+                    background: active ? "var(--color-surface-2, rgba(255,255,255,0.04))" : undefined,
+                  }}
+                  title={line.detail}
+                  onClick={() => setSelectedPlanId(line.planId)}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span className="font-mono text-[9px]" style={{ color: "var(--color-text-dim)" }}>…{line.planShort}</span>
+                    <Chip tone={line.tone}>{line.target === "mp4" ? "MP4" : "剪映"}</Chip>
+                    <span className="text-[9.5px] truncate" style={{ color: "var(--color-text-muted)" }}>{line.headline}</span>
+                  </span>
+                  <span className="block text-[9px] truncate" style={{ color: "var(--color-text-dim)" }}>{line.detail}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">

@@ -1455,6 +1455,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十三轮：`npm run acceptance`（`scripts/acceptance.mjs` + package.json 脚本，§25.32）——主路径验收从 vitest 日志里独立出来，一行一个结论 |
 | 2026-12-04 | 第三十四轮：验收报告接入主路径验收输出（`evidence/acceptance-run-2026-12-04.txt`，报告 §1a）——AC-3 MP4 侧从 NOT RUN 改为 PASS（机器侧），AC-2 如实标 BLOCKED |
 | 2026-12-04 | 第三十五轮：CEP 入口选择器的过滤与记忆（`DualDeliveryPanel.tsx` + `tests/cep-entry-selector.test.ts`，§25.34）——批次 >8 才显示过滤框，选择记忆按项目存 localStorage |
+| 2026-12-04 | 第三十六轮：项目交付队列（`listDeliveryJobs` 过滤 + `delivery-queue.ts` + 面板队列区，§25.35）——过滤放进 SQL，避免长尾失败把在跑的任务挤出窗口 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2027,3 +2028,21 @@ PASS | 聚合 | overall=succeeded
 **测试**（`tests/cep-entry-selector.test.ts`，6 例）：匹配语义（空查询放行、大小写不敏感、不含即滤）、记忆读写（合法恢复、损坏/缺字段当 null 不抛错）、恢复优先级（记忆赢过列表第一个、无记忆时落到第一个）。过滤与记忆的语义抽成纯函数测试；组件形状由 tsc + build 保证。
 
 **验收**：`tsc -b --noEmit` 0 error；全量 **124 文件 / 792 用例 PASS**（+6）；`npm run build` PASS。
+
+### 25.35 项目交付队列：过滤在 SQL，解释在前端（2026-12-04，第三十六轮）
+
+**为什么**：面板一直只显示「选中的那个计划」的两张卡片。20 个变体一起交付时，用户在界面上无法回答最基本的问题——**哪一条挂了**、**还有几条在跑**。`muxi:delivery:list` 早就存在，但没有任何界面用它。
+
+**一个正确的实现细节**：过滤必须放进 SQL。若先取最近 50 条再由界面筛「进行中」，昨晚那批失败任务会把今天真正在跑的两条挤出窗口，用户看到「没有任务」——比看不到更糟。因此 `listDeliveryJobs` 增加了 `statuses[]` / `targets[]`，拼进 `WHERE`；`limit` 语义不变（仍是取多少条）。
+
+**分层**：
+
+- 主进程 `listDeliveryJobs`：只做查询与过滤，不认识中文；
+- 渲染层 `src/renderer/src/lib/delivery-queue.ts`：`queueLine(job)` 把一行翻成 `{headline, detail, tone}`，`queueSummary(jobs)` 只计数；
+- 面板：队列区列最近 40 条，点一行即选中对应计划（沿用已有的计划选择语义，不引入第二套导航）。
+
+**三条不撒谎规则**（都进了断言）：①「能不能重试」只由后端 `retryable` + `attempt < maxAttempts` 决定；②进行中必须显示 `第 N/M 次尝试`，否则「卡住」与「第一次跑」长得一样；③没有 `timings` 就写「无耗时记录」，不显示 `0ms` 冒充很快。
+
+**轮询**：只在队列里确有 `queued/running/verifying` 时 3s 刷新；全部终态即停，页面隐藏时跳过。
+
+**验收**：`tests/delivery-queue-query.test.ts` 5 例（状态过滤、目标过滤、组合过滤、单计划视图不串计划、排序与截断语义未变）；`tests/delivery-queue-lines.test.ts` 9 例（成功/无耗时/失败可重试/次数用尽/不可重试/取消/进行中/排队/短号与摘要）。全量 **126 文件 / 806 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
