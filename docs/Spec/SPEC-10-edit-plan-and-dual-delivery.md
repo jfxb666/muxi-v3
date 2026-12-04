@@ -1534,10 +1534,11 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零二轮：队列行打开产物（`artifactPathOf` + `DeliveryQueue` 行内按钮，§25.102）——历史版本的成功产物不必先选中那一版才能打开 |
 | 2026-12-04 | 第一百零三轮：队列里的兄弟目标（`siblingJob`/`siblingNote` + 行内 chip，§25.103）——一个成功一个失败时，行内就能看见另一侧的结局 |
 | 2026-12-04 | 第一百零七轮：面板快照（`src/main/services/delivery-overview.ts` + `muxi:delivery:overview`，§25.107）——一屏四个数字不再来自四个时刻 |
-| 2026-12-05 | 第一百零三轮：进度事件裁剪（`pruneProgressEvents` + driver 启动时调用，§25.108）——遥测可以丢，审计不能 |
-| 2026-12-05 | 第一百零四轮：交付统计加时间窗口（`deliveryStats({ sinceDays })` + `windowLine`，§25.109）——总量会被历史稀释 |
-| 2026-12-05 | 第一百零五轮：交付来源证据行（`src/renderer/src/lib/delivery-provenance.ts`，§25.110）——只有指纹能把成片钉到版本上 |
-| 2026-12-05 | 第一百零六轮：计划行的交付足迹（`planDeliveryHistory` + `muxi:delivery:planHistory` + `plan-delivery-badge.ts`，§25.111）——选版本时先看交过几次 |
+| 2026-12-05 | 第一百零八轮：进度事件裁剪（`pruneProgressEvents` + driver 启动时调用，§25.108）——遥测可以丢，审计不能 |
+| 2026-12-05 | 第一百零九轮：交付统计加时间窗口（`deliveryStats({ sinceDays })` + `windowLine`，§25.109）——总量会被历史稀释 |
+| 2026-12-05 | 第一百一十轮：交付来源证据行（`src/renderer/src/lib/delivery-provenance.ts`，§25.110）——只有指纹能把成片钉到版本上 |
+| 2026-12-05 | 第一百一十一轮：计划行的交付足迹（`planDeliveryHistory` + `muxi:delivery:planHistory` + `plan-delivery-badge.ts`，§25.111）——选版本时先看交过几次 |
+| 2026-12-05 | 第一百一十二轮：计划表排序（`src/renderer/src/lib/plan-sort.ts` + 面板，§25.112）——三种显式序，「没交过」排在「零失败」之后 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3595,7 +3596,7 @@ WHERE j.id = ?
 
 **遗留**：快照里四块是**顺序读**（`aggregate` → `stats` → `health` → `queue`），没有包在同一个事务里。它们之间仍可能差几毫秒——对界面无感，但如果将来要拿快照做自动化断言（例如验收脚本比对四块的一致性），应该用 `inImmediateTransaction` 包起来，或者干脆在读时加 `PRAGMA read_uncommitted` 的取舍。现在不做，是因为写事务极短（都是单行 UPDATE），包事务只会增加锁竞争。
 
-### 25.108 进度事件裁剪：遥测可以丢，「为什么」不能丢（2026-12-05，第一百零三轮）
+### 25.108 进度事件裁剪：遥测可以丢，「为什么」不能丢（2026-12-05，第一百零八轮）
 
 **问题**：`delivery_events` 没有上限。一条长任务每几秒写一条 `progress`，十分钟就是几百条；一个项目跑上几十次，表会到百万行，而每次读进度、读时长、算基准都要扫它。生产环境里这类表最后都会变成「谁也不敢删、谁也不敢查」。
 
@@ -3612,7 +3613,7 @@ WHERE j.id = ?
 
 **验收**：`tests/delivery-event-retention.test.ts` 4 例（只留最新 N 条且最新那条仍在、六种审计事件一条不动、按任务分别计数、`keepPerJob: 0` 不删任何东西）。全量 **178 文件 / 1226 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
-### 25.109 交付统计的时间窗口：总量会被历史稀释（2026-12-05，第一百零四轮）
+### 25.109 交付统计的时间窗口：总量会被历史稀释（2026-12-05，第一百零九轮）
 
 **问题**：面板那块 chip 报的是**全部历史**的成功率。一条方案早期失败两次、后来稳定交付二十次，总量显示 91%——用户此刻想知道的却是「最近还稳不稳」。总量只增不减，越用越钝。
 
@@ -3630,7 +3631,7 @@ WHERE j.id = ?
 
 **验收**：`tests/delivery-stats-window.test.ts` 5 例（无窗口时不返回、窗口内外对照、窗口样本不足给 null、窗口空、按 created_at 划窗口）+ `tests/delivery-stats-view.test.ts` 增 3 例窗口行文案。全量 **179 文件 / 1234 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
-### 25.110 交付来源证据行：只有指纹能把成片钉到版本上（2026-12-05，第一百零五轮）
+### 25.110 交付来源证据行：只有指纹能把成片钉到版本上（2026-12-05，第一百一十轮）
 
 **问题**：`delivery_jobs.spec_sha256` 从第十轮起就在 DTO 里，界面一次都没显示过。于是「这条成片是用哪一版 CEP 渲的」只能去数据库里查，而用户在面板上选的是某个版本——**两者是否同一份内容，界面从不回答**。
 
@@ -3647,7 +3648,7 @@ WHERE j.id = ?
 
 **验收**：`tests/delivery-provenance.test.ts` 10 例（证据行格式、历史版本标注、链头未知、版本缺失、坏指纹、坏计划 id、一致/不一致/未知、警告文案、空任务）+ `tests/delivery-job-card.render.test.ts` 增 3 例渲染断言。全量 **180 文件 / 1247 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
-### 25.111 计划行的交付足迹：选版本时先看它交过几次（2026-12-05，第一百零六轮）
+### 25.111 计划行的交付足迹：选版本时先看它交过几次（2026-12-05，第一百一十一轮）
 
 **问题**：面板的版本表只知道「这条计划存在」，不知道「交过几次、上次成没成」。选版本时这恰恰是最该看的：一个校验通过但三次全失败的版本，和一个一次没交过的版本，风险完全不同——前者该先看错误码，后者该先跑一次。
 
@@ -3664,3 +3665,26 @@ WHERE j.id = ?
 **取不到足迹时静默降级**：这是加分项，请求失败就不显示徽标，不打扰主流程（主流程的失败已经有 toast 与错误码）。
 
 **验收**：`tests/plan-delivery-history.test.ts` 5 例（聚合与最近结局、无记录不出现、按 id 收窄、按 rowid 取最近、跨项目隔离）+ `tests/plan-delivery-badge.test.ts` 6 例（次数与结局、进行中、取消、零次、结局未知、索引）。全量 **182 文件 / 1258 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.112 计划表排序：让「哪条最该先看」由数据决定（2026-12-05，第一百一十二轮）
+
+**问题**：计划表能筛（§25.95）、能标交付足迹（§25.111），但**没有排序依据**——用户只能一行行读，自己找「反复失败的版本」。一屏 30 行、一个批次 20 个方案时，这是最贵的操作。
+
+**做法**：`src/renderer/src/lib/plan-sort.ts` 提供三种显式序，按钮组在筛选行右端（`data-testid="plan-sort"`），状态 `planSort`，默认 `version`：
+
+| 序 | 用途 | 排序键 | 归零位置 |
+| --- | --- | --- | --- |
+| `version` | 找最新那版 | `planVersion` 倒序 | — |
+| `failures` | 找最不稳的方案 | 失败次数倒序 | 没有交付记录的排**最后** |
+| `recent` | 找刚动过的版本 | 最近一次交付时间倒序 | 没有交付记录的排**最后** |
+
+**四条判断**：
+
+1. **「没交过」不是「零失败」**。`failures` 序里，`null`（无记录）恒排在数字之后，无论方向；把它排最前会让人以为这些方案最稳——恰好相反，它连一次都没跑通。
+2. **先筛后排**。`sortPlans(filterPlans(plans, filter), counts, sort)`：排序不改变筛选结果，只改阅读顺序；反过来写会让人以为「换了排序就多了几条」。
+3. **稳定排序 + `planVersion` 做 tie-break**。同一失败次数下新版本先看；同键多次点击顺序不变，否则无法对比。
+4. **不改动入参数组**（`[...plans]`）。React 里就地 `sort` 会改到上一轮的数组，轮询刷新时状态与视图会错位。
+
+**降级**：`counts` 为 `null`/`undefined`（足迹 IPC 未返回或失败）时，`failures`/`recent` 退化为 `version` 序——不显示错误，优先可用。
+
+**验收**：`tests/plan-sort.test.ts` 8 例（默认序且不改入参、失败次数与版本 tie-break、无记录排最后、最近交付序、同键稳定性、空表与缺映射、`topPlanId`、选项与校验）。全量 **183 文件 / 1266 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

@@ -13,6 +13,7 @@ import { compareDirectionNote, compareOptions, compareValidation, defaultBaselin
 import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
+import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
 import { batchIdsToFetch, mergeVariantTitles, planOriginLabel } from "../lib/plan-origin";
@@ -84,6 +85,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 计划行的交付足迹：一次请求拿全项目，不逐行查（§25.111）。
   const [deliveryCounts, setDeliveryCounts] = useState<Map<string, import("../../../shared/schemas/delivery-ipc").PlanDeliveryCountDto>>(new Map());
   const [planFilter, setPlanFilter] = useState<PlanFilterId>("all");
+  // 一屏几十行时「哪条最该先看」靠排序，不靠读（§25.112）。
+  const [planSort, setPlanSort] = useState<PlanSort>("version");
   const [planTotal, setPlanTotal] = useState(0);
   const [variantTitles, setVariantTitles] = useState<Record<string, string>>({});
   const loadedBatchIds = useRef(new Set<string>());
@@ -683,7 +686,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // aggregate.mp4 / .jianying 是状态字符串，任务行在 aggregate.jobs 里（按 target 取）。
   const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
   const anyActive = jobs.some((job) => ACTIVE.has(job.status));
-  const visiblePlans = filterPlans(plans, planFilter);
+  // 先筛后排：排序不改变筛选结果，只改读的顺序。
+  const visiblePlans = sortPlans(filterPlans(plans, planFilter), deliveryCounts, planSort);
   // 只在**当前页**内算差异：跨页比较需要把整条链取回来，那是「对比上一版」按钮的活。
   const chainDeltas = planChainDeltas(visiblePlans);
 
@@ -1034,6 +1038,26 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                 {hiddenNotice}
               </span>
             )}
+            <span className="ml-auto flex items-center gap-1" data-testid="plan-sort">
+              <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>排序</span>
+              {PLAN_SORTS.map((entry) => {
+                const active = entry.value === planSort;
+                return (
+                  <button
+                    key={entry.value}
+                    className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+                    aria-pressed={active}
+                    style={{
+                      background: active ? "var(--color-mint-dim)" : undefined,
+                      color: active ? "var(--color-mint)" : undefined,
+                    }}
+                    onClick={() => setPlanSort(entry.value)}
+                  >
+                    {entry.label}
+                  </button>
+                );
+              })}
+            </span>
           </div>
           <div className="mui-table-wrap !border-0">
             <table>
