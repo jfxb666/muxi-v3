@@ -45,6 +45,7 @@ function render(job: DeliveryJobViewDto | null, target: "mp4" | "jianying" = "mp
       onCancel: () => {},
       onRecreate: () => {},
       onDiagnose: () => {},
+    onTimeline: () => {},
     }),
   );
 }

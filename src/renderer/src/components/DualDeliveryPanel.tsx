@@ -19,6 +19,7 @@ import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEdito
 import { DeliveryJobCard } from "./DeliveryJobCard";
 import { DeliveryQueue } from "./DeliveryQueue";
 import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
+import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { PlanDiffPanel } from "./PlanDiffPanel";
@@ -43,6 +44,7 @@ import type {
   PlanChainEntryDto,
   PreflightResultDto,
   DeliveryAuditDto,
+  DeliveryDiagnosticsDto,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
@@ -89,6 +91,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 20 个变体里到底哪一条挂了，此前在界面上看不出来。
   const [queueJobs, setQueueJobs] = useState<DeliveryJobRow[]>([]);
   const [audit, setAudit] = useState<DeliveryAuditDto | null>(null);
+  const [timeline, setTimeline] = useState<{ jobId: string; lines: TimelineLine[] } | null>(null);
   // 从「整组策划」结果生成 CEP：此前界面完全没有入口，面板永远是空列表。
   const [batches, setBatches] = useState<Array<{ id: string; name: string }>>([]);
   const [variants, setVariants] = useState<Array<{ id: string; title: string }>>([]);
@@ -262,6 +265,27 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       }
       setNotice(`诊断包已写入 ${result.data.path}`);
       await window.muxi.shell.showItemInFolder(result.data.path);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /**
+   * 时间线：诊断包里的事件表读成人话。
+   *
+   * 放在**查看**而不是导出之后，是因为排障时最常见的动作是「这条为什么失败」——
+   * 让用户先导出一个 JSON 再自己打开找，等于把我们的工作交给他。
+   */
+  async function loadTimeline(row: DeliveryJobRow) {
+    setBusy(`timeline-${row.id}`);
+    setError(null);
+    try {
+      const result = (await window.muxi.delivery.diagnose({ jobId: row.id })) as IpcResult<DeliveryDiagnosticsDto>;
+      if (!result.ok) {
+        setError(result.message || result.error || "读取时间线失败");
+        return;
+      }
+      setTimeline({ jobId: row.id, lines: timelineLines(result.data.events, { limit: 40 }) });
     } finally {
       setBusy("");
     }
@@ -680,6 +704,24 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
 
       <DeliveryAuditPanel audit={audit} busy={busy} onRun={() => void runAudit()} />
 
+      {timeline && (
+        <div className="px-3 pt-1" data-testid="delivery-timeline">
+          <div className="flex items-center gap-2">
+            <span className="text-[9.5px]" style={{ color: "var(--color-text-muted)" }}>
+              最近 {timeline.lines.length} 步（按写入顺序）
+            </span>
+            <button className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]" onClick={() => setTimeline(null)}>收起</button>
+          </div>
+          <ol className="mt-0.5 space-y-0.5">
+            {timeline.lines.map((line) => (
+              <li key={line.step} className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
+                <span className="font-mono">第 {line.step} 步</span> · {line.text}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
       {error && (
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-error)" }}>{error}</div>
       )}
@@ -912,6 +954,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   onRetry={() => job && void run(`retry-${job.id}`, () => window.muxi.delivery.retry({ jobId: job.id }))}
                   onCancel={() => job && void run(`cancel-${job.id}`, () => window.muxi.delivery.cancel({ jobId: job.id }))}
                   onDiagnose={() => job && void exportDiagnostics(job)}
+                  onTimeline={() => job && void loadTimeline(job)}
                   onRecreate={() => void startDeliveryFlow("recreate")}
                 />
               );

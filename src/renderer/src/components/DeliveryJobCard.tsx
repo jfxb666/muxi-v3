@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ClipboardList, Film, FolderOpen, Loader2, RefreshCcw, RotateCcw, Scissors, Square, XCircle } from "lucide-react";
+import { ClipboardList, Film, FolderOpen, History, Loader2, RefreshCcw, RotateCcw, Scissors, Square, XCircle } from "lucide-react";
 import { Chip, formatDateTime, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
@@ -24,6 +24,7 @@ export function DeliveryJobCard({
   onCancel,
   onRecreate,
   onDiagnose,
+  onTimeline,
 }: {
   target: "mp4" | "jianying";
   job: DeliveryJobRow | null;
@@ -33,6 +34,7 @@ export function DeliveryJobCard({
   onCancel: () => void;
   onRecreate: () => void;
   onDiagnose: () => void;
+  onTimeline: () => void;
 }) {
   const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
   const running = job ? ACTIVE.has(job.status) : false;
@@ -197,6 +199,17 @@ export function DeliveryJobCard({
                 title="把任务、计划、检查与事件时间线导成一个 JSON（本地文件，不上传）"
               >
                 {busy.startsWith("diag") ? <Loader2 size={10} className="animate-spin" /> : <ClipboardList size={10} />} 诊断包
+              </button>
+            )}
+            {/* 时间线：失败/取消时最常见的追问是「它到底走到哪一步」，不必先导出 JSON。 */}
+            {(job.status === "failed" || job.status === "cancelled") && (
+              <button
+                className="mui-btn !px-2 !py-1 !text-[9.5px]"
+                disabled={busy !== ""}
+                onClick={onTimeline}
+                title="按写入顺序列出这次交付走到哪一步（同毫秒事件靠序列号分先后）"
+              >
+                {busy.startsWith("timeline") ? <Loader2 size={10} className="animate-spin" /> : <History size={10} />} 时间线
               </button>
             )}
             {(job.status === "succeeded" || job.status === "cancelled") && (

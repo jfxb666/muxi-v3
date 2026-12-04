@@ -1504,6 +1504,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十八轮：进度读取按写入顺序（`readProgress` 改 `rowid`、`tests/delivery-event-order.test.ts`，§25.77）——时钟回拨时按时间倒序会取到旧进度 |
 | 2026-12-04 | 第七十九轮：`readTimings` 与诊断包事件窗口（`delivery-service.ts`、`delivery-diagnostics.ts`，§25.78）——升序 `LIMIT 200` 取到的是最早的 200 条 |
 | 2026-12-04 | 第八十轮：事件序列号（`delivery-diagnostics.ts`、`delivery-ipc.ts`，§25.79）——同毫秒事件靠 `seq`(rowid) 分先后，窗口截断不重编号 |
+| 2026-12-04 | 第八十一轮：卡片时间线（`delivery-timeline.ts`、`DeliveryJobCard.tsx`、`DualDeliveryPanel.tsx`，§25.80）——读成人话，编号取 `seq` 相对位置 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3027,3 +3028,18 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **为什么不做成展示层的「第 N 步」**：诊断包是 JSON，消费方不只是界面；`seq` 是事实，`第 3 步` 是渲染选择，后者留给界面。
 
 **验收**：全量 **152 文件 / 1025 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.80 把事件表读成人话：卡片上的「时间线」（2026-12-04，第八十一轮）
+
+上一轮把 `seq` 带进了诊断包。它落在 JSON 里只能我们自己看——而失败时用户的第一句追问是「它到底走到哪一步」。让他先导出 JSON 再自己打开找，等于把我们的工作交给他。
+
+新增 `src/renderer/src/lib/delivery-timeline.ts`：
+
+- `describeDiagnosticEvent(event)`：`progress` 带阶段与取整百分比（缺百分比只说阶段，不编 0%）、`failed` 带错误码、`retry_scheduled` 带第几次、`created` 带目标、**未登记的 kind 原样显示**（吞掉新的 kind 会让新加的事件在界面里消失）；
+- `timelineLines(events, { limit })`：按 `seq` 排序取最后 N 条，**编号取 `seq` 相对位置**——截断窗口后下标会从 1 重来，那会把「第 87 步」显示成「第 1 步」。
+
+卡片（`DeliveryJobCard.tsx`）在 `failed` / `cancelled` 时出现「时间线」按钮；面板 `loadTimeline` 调 `muxi:delivery:diagnose` 取事件并渲染成 `第 N 步 · 交付失败：ffmpeg_exit` 的列表，点「收起」清空。
+
+**为什么复用 `diagnose` 而不是新开 channel**：诊断包里的 `events` 就是这份数据，再开一个 channel 意味着两处窗口大小、两处排序、两套 DTO。展示层只做「读成人话」，取数走已有入口。
+
+**验收**：全量 **153 文件 / 1035 用例 PASS**（`delivery-timeline` 10 例 + 卡片渲染新增 2 例）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
