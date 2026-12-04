@@ -5,6 +5,8 @@ import {
   planVersionLabel,
   queueLine,
   queueSummary,
+  siblingJob,
+  siblingNote,
   retryableFailedJobs,
 } from "../src/renderer/src/lib/delivery-queue";
 import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
@@ -132,6 +134,37 @@ describe("队列行解释", () => {
     expect(artifactPathOf(job({ status: "succeeded", facts: null }))).toBeNull();
   });
 
+  it("兄弟目标取同计划另一目标的最近一条", () => {
+    const mp4 = job({ id: "j1", target: "mp4", createdAt: "2026-12-04T01:00:00.000Z" });
+    const oldDraft = job({ id: "j2", target: "jianying", status: "failed", createdAt: "2026-12-04T01:00:01.000Z" });
+    const newDraft = job({ id: "j3", target: "jianying", status: "succeeded", createdAt: "2026-12-04T01:00:05.000Z" });
+    const other = job({ id: "j4", editPlanId: "plan_zzzzzzzzzzzzzzzzzzzzzzzzzz", target: "jianying" });
+
+    expect(siblingJob([mp4, oldDraft, newDraft, other], mp4)?.id).toBe("j3");
+  });
+
+  it("兄弟目标标签带语气：一个成功一个失败时两边都能看出对方", () => {
+    const mp4 = job({ id: "j1", target: "mp4", status: "succeeded" });
+    const draft = job({ id: "j2", target: "jianying", status: "failed" });
+
+    const noteForMp4 = siblingNote([mp4, draft], mp4);
+    expect(noteForMp4).toMatchObject({ target: "jianying", label: "剪映 失败", tone: "danger" });
+
+    const noteForDraft = siblingNote([mp4, draft], draft);
+    expect(noteForDraft).toMatchObject({ target: "mp4", label: "MP4 成功", tone: "mint" });
+  });
+
+  it("没有兄弟任务时不给注记，也不编一个「未开始」", () => {
+    const mp4 = job({ id: "j1", target: "mp4" });
+    expect(siblingJob([mp4], mp4)).toBeNull();
+    expect(siblingNote([mp4], mp4)).toBeNull();
+  });
+
+  it("同计划的第三条任务不会串到别的计划上", () => {
+    const a = job({ id: "j1", editPlanId: "plan_aaaaaaaaaaaaaaaaaaaaaaaaaa", target: "mp4" });
+    const b = job({ id: "j2", editPlanId: "plan_bbbbbbbbbbbbbbbbbbbbbbbbbb", target: "jianying" });
+    expect(siblingJob([a, b], a)).toBeNull();
+  });
   it("计划短号取 id 尾部，便于区分相邻版本", () => {
     const line = queueLine(job({ editPlanId: "plan_aaaaaaaaaaaaaaaaaaaaaaaaaa" }));
     expect(line.planShort).toBe("aaaaaa");

@@ -62,6 +62,59 @@ export function artifactPathOf(job: DeliveryJobViewDto): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
+/**
+ * 同一计划、另一个目标的最近一条任务（SPEC-10 §25.103）。
+ *
+ * 双交付的两条任务在平铺队列里相隔很远，于是「MP4 成功而剪映失败」看起来
+ * 像两条不相干的记录。把兄弟目标的状态挂上来，才能回答那个真问题：是这个版本
+ * 有问题，还是只有一个目标出了问题。
+ *
+ * 只取**最近**一条：同一目标可能有多次重试，旧的那次失败已经不说明现状。
+ */
+export function siblingJob(jobs: DeliveryJobViewDto[], job: DeliveryJobViewDto): DeliveryJobViewDto | null {
+  const other = job.target === "mp4" ? "jianying" : "mp4";
+  const candidates = jobs.filter((item) => item.editPlanId === job.editPlanId && item.target === other);
+  if (candidates.length === 0) return null;
+  return candidates.reduce((latest, item) => (item.createdAt > latest.createdAt ? item : latest));
+}
+
+/** 兄弟目标的一句话：`剪映 失败` / `MP4 成功`，带语气。没有兄弟任务时返回 `null`。 */
+export interface SiblingNote {
+  target: "mp4" | "jianying";
+  status: DeliveryStatusDto;
+  label: string;
+  tone: "mint" | "warning" | "danger" | "neutral";
+}
+
+const STATUS_LABEL: Record<DeliveryStatusDto, string> = {
+  queued: "排队",
+  running: "进行中",
+  verifying: "检查中",
+  succeeded: "成功",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+const STATUS_TONE: Record<DeliveryStatusDto, SiblingNote["tone"]> = {
+  queued: "neutral",
+  running: "warning",
+  verifying: "warning",
+  succeeded: "mint",
+  failed: "danger",
+  cancelled: "neutral",
+};
+
+export function siblingNote(jobs: DeliveryJobViewDto[], job: DeliveryJobViewDto): SiblingNote | null {
+  const sibling = siblingJob(jobs, job);
+  if (!sibling) return null;
+  return {
+    target: sibling.target,
+    status: sibling.status,
+    label: `${TARGET_LABEL[sibling.target]} ${STATUS_LABEL[sibling.status]}`,
+    tone: STATUS_TONE[sibling.status],
+  };
+}
+
 export function queueLine(job: DeliveryJobViewDto): QueueLine {
   // 计划 id 是 plan_<26 base32>：尾 6 位足够在面板里区分相邻版本。
   const planShort = job.editPlanId.slice(-6);

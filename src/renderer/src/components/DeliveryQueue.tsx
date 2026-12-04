@@ -1,6 +1,6 @@
 import { FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
-import { artifactPathOf, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
+import { artifactPathOf, queueLine, queueSummary, retryableFailedJobs, siblingNote } from "../lib/delivery-queue";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
@@ -98,6 +98,8 @@ export function DeliveryQueue({
           const active = line.planId === selectedPlanId;
           // 产物路径来自这条任务自己的 facts：历史任务不属于当前选中的版本。
           const artifact = artifactPathOf(job);
+          // 兄弟目标的状态：让「一个成功一个失败」在行内就能看见。
+          const sibling = siblingNote(jobs, job);
           return (
             <div
               key={line.jobId}
@@ -124,6 +126,7 @@ export function DeliveryQueue({
                     {line.versionLabel}
                   </span>
                   <span className="text-[9.5px] truncate" style={{ color: "var(--color-text-muted)" }}>{line.headline}</span>
+                {sibling && <Chip tone={sibling.tone}>{sibling.label}</Chip>}
                 </span>
                 <span className="block text-[9px] truncate" style={{ color: "var(--color-text-dim)" }}>{line.detail}</span>
               </button>
