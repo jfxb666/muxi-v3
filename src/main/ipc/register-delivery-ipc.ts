@@ -19,6 +19,7 @@ import {
 } from "../services/edit-plan-service";
 import { preflightDelivery } from "../services/delivery-preflight";
 import { timingBaseline } from "../services/delivery-baseline";
+import { deliveryStats } from "../services/delivery-stats";
 import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
@@ -95,6 +96,12 @@ const baselineSchema = z.object({
   target: z.enum(["mp4", "jianying"]),
 });
 type BaselineInput = z.infer<typeof baselineSchema>;
+const statsSchema = z.object({
+  projectId: uuid,
+  editPlanId: editPlanId.nullable().optional(),
+  target: z.enum(["mp4", "jianying"]).optional(),
+});
+type StatsInput = z.infer<typeof statsSchema>;
 
 const createSchema = z.object({
   projectId: uuid,
@@ -408,6 +415,22 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
   });
 
   // 历史耗时基准：按项目 + 目标取中位数，供任务卡把绝对秒数写成倍数。
+  // 交付历史统计：这条方案到底稳不稳。取消不计入分母，样本不足时 successRate 为 null。
+  handle("muxi:delivery:stats", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(statsSchema, raw);
+      return ok(
+        deliveryStats({
+          projectId: input.projectId,
+          editPlanId: input.editPlanId ?? undefined,
+          target: input.target,
+        }),
+      );
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:baseline", (_event, raw: unknown) => {
     try {
       const input = parseInput(baselineSchema, raw);
@@ -501,6 +524,7 @@ const _ipcInputLocks: {
   exportDiagnostics: LockInput<DeliveryExportDiagnosticsInput, SchemaInputOf<typeof jobIdSchema>>;
   audit: LockInput<DeliveryAuditInput, SchemaInputOf<typeof auditSchema>>;
   baseline: LockInput<BaselineInput, SchemaInputOf<typeof baselineSchema>>;
+  stats: LockInput<StatsInput, SchemaInputOf<typeof statsSchema>>;
 } = {
   create: true,
   createFromVariant: true,
@@ -524,6 +548,7 @@ const _ipcInputLocks: {
   exportDiagnostics: true,
   audit: true,
   baseline: true,
+  stats: true,
 };
 void _ipcInputLocks;
 
@@ -559,5 +584,6 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:exportDiagnostics": "exportDiagnostics",
   "muxi:delivery:audit": "audit",
   "muxi:delivery:baseline": "baseline",
+  "muxi:delivery:stats": "stats",
   "muxi:delivery:executeNext": null,
 };

@@ -127,6 +127,12 @@ export interface DeliveryExportDiagnosticsInput {
 }
 
 /** 交付数据自洽审计：只读，可按项目缩小范围。 */
+export interface DeliveryStatsInput {
+  projectId: string;
+  editPlanId?: string | null;
+  target?: "mp4" | "jianying";
+}
+
 export interface DeliveryBaselineInput {
   projectId: string;
   target: "mp4" | "jianying";

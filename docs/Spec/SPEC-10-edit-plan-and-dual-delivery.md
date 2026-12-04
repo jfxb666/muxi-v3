@@ -1114,6 +1114,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:exportDiagnostics` | `{ jobId }` | `{ path }` | 写 `<userData>/diagnostics/*.json`，不上传（§25.19） |
 | `muxi:delivery:audit` | `{ projectId? }` | `{ checked, issues[] }` | 只读一致性审计，只报不修（§25.67） |
 | `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
+| `muxi:delivery:stats` | `{ projectId, editPlanId?, target? }` | `{ total, byStatus, decided, successRate, medianPortMs }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率（§25.86） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
 
@@ -1510,6 +1511,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十三轮：历史耗时基准（`src/main/services/delivery-baseline.ts` + 诊断包 `baseline` 字段，§25.83）——把绝对值换成同项目同目标的中位数倍数 |
 | 2026-12-04 | 第八十四轮：任务卡耗时带参照系（`src/renderer/src/lib/delivery-timings.ts` + `muxi:delivery:baseline`，§25.84）——把 Diagnostic 里的中位数搬到卡片上 |
 | 2026-12-04 | 第八十五轮：没有进度时的剩余时间（`src/renderer/src/lib/delivery-timing.ts` 的 `estimateRemaining`，§25.85）——用历史中位数兜住前 5%，并标明来源 |
+| 2026-12-04 | 第八十六轮：交付历史统计（`src/main/services/delivery-stats.ts` + `muxi:delivery:stats`，§25.86）——取消不进分母，样本不足不给百分比 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3139,3 +3141,21 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **卡片的三种措辞**：`约剩 6 秒`（progress）、`约剩 29 秒（按历史中位数）`（baseline）、`已超过平时用时`（exceeded）。第三种尤其要紧——剩余 0 秒若照字面显示，会让人以为马上出结果，而真相是这次比平时慢。
 
 **验收**：`tests/delivery-time-boundaries.test.ts` 新增 7 例（进度优先、<5% 回退、无进度但有基准、超时标记、100% 不预测、中位数不可用、已用缺失）；`tests/delivery-panels.render.test.ts` 与 `delivery-timings` 仍全绿。全量 **154 文件 / 1059 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.86 交付历史统计：这条方案到底稳不稳（2026-12-04，第 86 轮）
+
+**问题**：`delivery_jobs` 里有全部历史结果，界面只显示「最近 40 条」。用户要判断「这条方案该不该继续投入」，得自己数：「交过 12 次，成功 9、失败 2、取消 1」——这本来是一条 SQL 就能给出的事实。
+
+**做法**：`src/main/services/delivery-stats.ts` 的 `deliveryStats({ projectId, editPlanId?, target? })` → `{ total, byStatus, decided, successRate, medianPortMs }`，走 `GROUP BY status`；IPC `muxi:delivery:stats`（channel 面 22 → 23）；面板在标题栏显示 chip：`交付 12 次 · 成功 9 · 失败 2 · 取消 1 · 成功率 82%`。
+
+**三条口径（刻意写死，避免各处各算一套）**：
+
+1. **`cancelled` 不计入分母**。用户主动取消不是失败；否则「反复改一版就取消」会把一条正常方案压成低成功率，反而误导「该放弃它」。
+2. **分母是 `succeeded + failed`，少于 3 次时 `successRate: null`**，界面写「样本不足（1 次判定）」。`1/1` 是 100%，但它说明的是运气，不是稳定性——把它显示成 100% 比不给数字更糟。
+3. **一次判定都没有时**写「还没有判定过成败」，与「样本不足」区分：前者是全都取消/在跑，后者是数据不够。
+
+**色调分档**：≥90% 绿、≥60% 黄、其余红、`null` 中性。中性不是「正常」，是「不下结论」。
+
+**验收**：`tests/delivery-stats.test.ts` 6 例（样本不足、取消不进分母、进行中只进 total、按计划/目标过滤、中位数、空库）；`tests/delivery-stats-view.test.ts` 6 例（统计行措辞、样本不足、全取消、无任务不出行、零项不写噪音、色调分档）。全量 `npx vitest run` 通过；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**被自己的用例纠正过一次**：`planA` 上还有一个 `jianying` 目标的任务，我按「只算 mp4」写了断言，实际 `decided` 是 4 不是 3。过滤条件是显式传入的，测试里没传就不该假设——断言跟着实现事实改。

@@ -217,6 +217,15 @@ export interface DeliveryInconsistencyDto {
   detail: string;
 }
 
+/** 交付历史统计：取消不进分母，样本不足时 `successRate` 为 null。 */
+export interface DeliveryStatsDto {
+  total: number;
+  byStatus: Record<string, number>;
+  decided: number;
+  successRate: number | null;
+  medianPortMs: number | null;
+}
+
 /** 历史耗时基准：诊断包与任务卡共用同一个形状。 */
 export interface TimingBaselineDto {
   samples: number;

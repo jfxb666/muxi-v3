@@ -21,6 +21,7 @@ import { DeliveryQueue } from "./DeliveryQueue";
 import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
 import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
 import type { TimingBaseline } from "../lib/delivery-timings";
+import { statsLine, statsTone } from "../lib/delivery-stats-view";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { PlanDiffPanel } from "./PlanDiffPanel";
@@ -45,6 +46,7 @@ import type {
   PlanChainEntryDto,
   PreflightResultDto,
   DeliveryAuditDto,
+  DeliveryStatsDto,
   DeliveryDiagnosticsDto,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
@@ -74,6 +76,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [planTotal, setPlanTotal] = useState(0);
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [aggregate, setAggregate] = useState<AggregateRow | null>(null);
+  // 这条方案的历史统计：次数、成败、成功率。重试决策的依据，此前只能靠数队列。
+  const [stats, setStats] = useState<DeliveryStatsDto | null>(null);
   // 耗时显示要有"现在"。只在有任务跑的时候每秒推进一次，静止时不动。
   const [nowMs, setNowMs] = useState(() => Date.now());
   const anyRunning = (aggregate?.jobs ?? []).some((job) => job.status === "running" || job.status === "verifying");
@@ -138,14 +142,18 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       setAggregate(null);
       return;
     }
-    const result = await call<AggregateRow>(() => window.muxi.delivery.aggregate({ editPlanId: planId }));
+    const [result, statsResult] = await Promise.all([
+      call<AggregateRow>(() => window.muxi.delivery.aggregate({ editPlanId: planId })),
+      call<DeliveryStatsDto>(() => window.muxi.delivery.stats({ projectId, editPlanId: planId })),
+    ]);
+    if (statsResult.ok) setStats(statsResult.data);
     if (planId !== selectedRef.current) return;
     if (!result.ok) {
       setError(result.message || result.error || "读取交付状态失败");
       return;
     }
     setAggregate(result.data);
-  }, [call]);
+  }, [call, projectId]);
 
   // 基准随队列刷新：新任务成功会改变中位数，所以它不能只在挂载时读一次。
   const loadBaselines = useCallback(async () => {
@@ -623,6 +631,15 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         meta={plans.length > 0 ? (planTotal > plans.length ? `${plans.length}/${planTotal} 个计划` : `${plans.length} 个计划`) : "尚未生成编辑计划"}
         actions={(
           <>
+            {stats && statsLine(stats) && (
+              <span
+                className="text-[9.5px]"
+                title="取消不计入分母；判定少于 3 次时不给成功率"
+                style={{ color: "var(--color-text-dim)" }}
+              >
+                <Chip tone={statsTone(stats)}>{statsLine(stats)}</Chip>
+              </span>
+            )}
             {aggregate && <Chip tone={anyActive ? "warning" : aggregate.overall === "succeeded" ? "mint" : aggregate.overall === "partial" ? "warning" : "neutral"}>
               {aggregate.overall === "not_started" ? "未开始" : aggregate.overall === "partial" ? "部分成功" : aggregate.overall}
             </Chip>}
