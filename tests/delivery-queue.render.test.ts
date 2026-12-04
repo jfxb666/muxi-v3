@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
+import { DeliveryQueue } from "../src/renderer/src/components/DeliveryQueue";
+
+function job(overrides: Partial<DeliveryJobViewDto>): DeliveryJobViewDto {
+  return {
+    id: "job_1",
+    projectId: "p1",
+    editPlanId: "plan_q7fk3m2pa4xb6t5rczwd8nj3yh",
+    target: "mp4",
+    status: "queued",
+    mode: "ensure",
+    attempt: 0,
+    maxAttempts: 3,
+    deliveryKey: "k".repeat(64),
+    specSha256: "a".repeat(64),
+    profileVersion: 1,
+    renderJobId: null,
+    draftExportId: null,
+    checks: [],
+    facts: null,
+    error: null,
+    startedAt: null,
+    finishedAt: null,
+    createdAt: "2026-12-04T09:59:40.000Z",
+    updatedAt: "2026-12-04T09:59:40.000Z",
+    progress: null,
+    timings: null,
+    ...overrides,
+  } as DeliveryJobViewDto;
+}
+
+function render(jobs: DeliveryJobViewDto[], selectedPlanId = ""): string {
+  return renderToStaticMarkup(
+    h(DeliveryQueue, {
+      jobs,
+      busy: "",
+      selectedPlanId,
+      onRetryAll: () => {},
+      onSelectPlan: () => {},
+    }),
+  );
+}
+
+const failed = job({
+  id: "job_failed",
+  status: "failed",
+  attempt: 1,
+  error: { code: "ffmpeg_exit", message: "第 2 段渲染失败", retryable: true },
+});
+const succeeded = job({ id: "job_ok", status: "succeeded", target: "jianying", attempt: 1 });
+const queued = job({ id: "job_queued", status: "queued" });
+
+describe("交付队列：空与统计", () => {
+  it("没有任务时整块不渲染，避免面板底部出现空框", () => {
+    expect(render([])).toBe("");
+  });
+
+  it("统计给出进行中/失败/成功/总数，四个数字都在", () => {
+    const html = render([queued, failed, succeeded]);
+    expect(html).toContain("进行中 1");
+    expect(html).toContain("失败 1");
+    expect(html).toContain("成功 1");
+    expect(html).toContain("共 3");
+  });
+});
+
+describe("交付队列：一键重试的入口", () => {
+  it("有可重试失败件时出现按钮，并写明条数", () => {
+    const html = render([failed, succeeded]);
+    expect(html).toContain("重试可重试的失败件（1）");
+  });
+
+  it("次数用尽后按钮不出现——点它也不会有任何效果", () => {
+    const exhausted = job({
+      id: "job_exhausted",
+      status: "failed",
+      attempt: 3,
+      error: { code: "ffmpeg_exit", message: "又挂了", retryable: true },
+    });
+    const html = render([exhausted]);
+    expect(html).not.toContain("重试可重试的失败件");
+    expect(html).toContain("失败 1");
+  });
+
+  it("不可重试的错误不计入一键重试", () => {
+    const fatal = job({
+      id: "job_fatal",
+      status: "failed",
+      attempt: 1,
+      error: { code: "disk_full", message: "磁盘满", retryable: false },
+    });
+    expect(render([fatal])).not.toContain("重试可重试的失败件");
+  });
+});
+
+describe("交付队列：每行说清是哪条、哪一侧、为什么停", () => {
+  it("行内显示计划短号与目标标签，MP4 与剪映可区分", () => {
+    const html = render([failed, succeeded]);
+    expect(html).toContain("…8nj3yh");
+    expect(html).toContain(">MP4</span>");
+    expect(html).toContain(">剪映</span>");
+  });
+
+  it("失败行带错误标题与第几次尝试，不只写「失败」", () => {
+    const html = render([failed]);
+    // 失败行的 headline 是「MP4 失败（第 1/3 次）」，detail 是该错误码的处置结论
+    expect(html).toContain("第 1/3 次");
+    expect(html).toContain("ffmpeg_exit：第 2 段渲染失败");
+  });
+
+  it("排队行说明还没开始，而不是显示一个假的进度", () => {
+    const html = render([queued]);
+    expect(html).toContain("排队中");
+    expect(html).not.toContain("%");
+  });
+});

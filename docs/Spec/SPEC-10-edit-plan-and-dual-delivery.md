@@ -1467,6 +1467,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第四十五轮：预检快照的时效与覆盖面（`delivery-preflight.ts` 带 targets/specSha256 + 闸门核对 + 面板时效文案，§25.44）——旧快照放行等于没预检 |
 | 2026-12-04 | 第四十六轮：startDelivery 的组合不变量测试（`tests/delivery-invariants.test.ts`，固定种子 60 组，§25.45）——把「参数搭配」当风险面来测，而不是只测单条路径 |
 | 2026-12-04 | 第四十七轮：拆出任务卡并做服务端渲染测试（`DeliveryJobCard.tsx` + `delivery-labels.ts` + `tests/delivery-job-card.render.test.ts`，§25.46）——按钮矩阵从「只能人工点」变成断言 |
+| 2026-12-04 | 第四十八轮：拆出交付队列并断言其三条展示规则（`DeliveryQueue.tsx` + `tests/delivery-queue.render.test.ts`，§25.47）——面板 1111 → 1064 行 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2274,3 +2275,20 @@ PASS | 聚合 | overall=succeeded
 **测试纠正了我一处判断**：我原以为「排队中不该有取消」，实际卡片允许撤回排队任务——这是对的（尚未开始，撤回有意义），重试才只对失败有意义。断言改成跟随行为，并在用例名里写清理由。
 
 **验收**：`tests/delivery-job-card.render.test.ts` 10 例；全量 **135 文件 / 900 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.47 队列的三条展示规则，现在有断言（2026-12-04，第四十八轮）
+
+**为什么是队列**：它是唯一同时回答「哪条、哪一侧、什么状态、试了几次、为什么停」的地方，也是最近改得最密的一块（第 36 轮加过滤、第 37 轮加一键重试）。改得密而没断言，等于把风险留给下次。
+
+**拆分**：`DeliveryQueue.tsx`（77 行）接管整块，空列表时 `return null`——面板不再需要 `{queueJobs.length > 0 && …}` 这层判断，少一处可能写反的条件。面板随之 1111 → 1064 行。顺手删掉面板里已无引用的 `retryableFailedJobs`/`queueSummary`/`queueLine` 导入与 `retryableCount`（`noUnusedLocals` 未开，编译器不会提醒，只有读代码才会发现）。
+
+**被断言的展示规则**：
+
+1. **可重试数量由后端判定**：`attempt=3`（次数用尽）与 `retryable:false`（不可重试）都不出现「重试可重试的失败件」按钮；只有「failed + retryable + 未用尽」才出现并带条数。按钮消失比按钮点了没反应更好；
+2. **进行中必须写第几次尝试**：失败行 headline 是 `MP4 失败（第 1/3 次）`，detail 是该错误码的具体处置（`ffmpeg_exit：第 2 段渲染失败——可以重试`）；「卡住」和「第一次跑」不能长得一样；
+3. **没进度就不编造**：排队行只说「排队中」，断言其 HTML 里不含 `%`；
+4. 空列表整块不渲染，避免面板底部留一个空框。
+
+**测试纠正我的两处记忆偏差**：计划短号取的是 id **末八位**（`…8nj3yh`）而不是前八位；失败行的「第几次」在 headline，detail 是处置结论。断言按实现改，实现未动——这两条都是既有行为，不是新设计。
+
+**验收**：`tests/delivery-queue.render.test.ts` 8 例；全量 **136 文件 / 908 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

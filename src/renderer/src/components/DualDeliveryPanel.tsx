@@ -11,13 +11,14 @@ import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { diffDurationText, diffEmptyNotice, diffRowLabel, diffRows, diffStructuralNotes } from "../lib/plan-diff-view";
 import { compareDirectionNote, compareOptions, compareValidation, defaultBaselineId } from "../lib/plan-chain-compare";
 import { PREFLIGHT_STATUS_LABEL, preflightAgeLabel, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightStaleNote, preflightVerdict, type PreflightStatus } from "../lib/preflight-view";
-import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
+import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { isActivationKey, isRowMoveKey, nextRowIndex } from "../lib/plan-keyboard";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 import { DeliveryJobCard } from "./DeliveryJobCard";
+import { DeliveryQueue } from "./DeliveryQueue";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 
 /**
@@ -160,7 +161,6 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 只在队列里真有事在跑时才轮询；全部终态就停，避免空转。
   const anyQueueActive = queueJobs.some((job) => ACTIVE.has(job.status));
   // 批量重试的候选：只含后端判定可重试且次数未用尽的失败件。
-  const retryableCount = retryableFailedJobs(queueJobs).length;
   useEffect(() => {
     if (!anyQueueActive) return;
     const timer = window.setInterval(() => {
@@ -794,60 +794,13 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-mint)" }}>{notice}</div>
       )}
 
-      {queueJobs.length > 0 && (
-        <div className="px-3 pt-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>项目交付队列</span>
-            {retryableCount > 0 && (
-              <button
-                className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
-                disabled={busy !== ""}
-                title="只重排后端判定可重试、且次数未用尽的失败件；其余会被跳过并说明原因"
-                onClick={() => void retryAllFailed()}
-              >
-                {busy === "retryAll" ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} 重试可重试的失败件（{retryableCount}）
-              </button>
-            )}
-            <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
-              {(() => {
-                const stats = queueSummary(queueJobs);
-                return [
-                  "进行中 " + stats.active,
-                  "失败 " + stats.failed,
-                  "成功 " + stats.succeeded,
-                  "共 " + stats.total,
-                ].join(" · ");
-              })()}
-            </span>
-          </div>
-          <div className="mt-1 max-h-44 overflow-auto rounded" style={{ border: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
-            {queueJobs.map((job) => {
-              const line = queueLine(job);
-              const active = line.planId === selectedPlanId;
-              return (
-                <button
-                  key={line.jobId}
-                  type="button"
-                  className="block w-full text-left px-2 py-1 border-b last:border-b-0"
-                  style={{
-                    borderColor: "var(--color-border, rgba(255,255,255,0.06))",
-                    background: active ? "var(--color-surface-2, rgba(255,255,255,0.04))" : undefined,
-                  }}
-                  title={line.detail}
-                  onClick={() => setSelectedPlanId(line.planId)}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className="font-mono text-[9px]" style={{ color: "var(--color-text-dim)" }}>…{line.planShort}</span>
-                    <Chip tone={line.tone}>{line.target === "mp4" ? "MP4" : "剪映"}</Chip>
-                    <span className="text-[9.5px] truncate" style={{ color: "var(--color-text-muted)" }}>{line.headline}</span>
-                  </span>
-                  <span className="block text-[9px] truncate" style={{ color: "var(--color-text-dim)" }}>{line.detail}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <DeliveryQueue
+        jobs={queueJobs}
+        busy={busy}
+        selectedPlanId={selectedPlanId}
+        onRetryAll={() => void retryAllFailed()}
+        onSelectPlan={(planId) => setSelectedPlanId(planId)}
+      />
 
       <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">
         <span style={{ color: "var(--color-text-dim)" }}>开一条新线（从方案生成）</span>
