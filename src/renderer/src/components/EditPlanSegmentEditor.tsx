@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, RotateCcw, Save, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Minus, Plus, RotateCcw, Save, X } from "lucide-react";
+import { breaksJoin, nudgeOutPoint } from "../lib/plan-segment-nudge";
 
 /**
  * 段级改版编辑器（SPEC-10 §25.12）。
@@ -95,6 +96,13 @@ export function EditPlanSegmentEditor({
     setDraft(next);
   }
 
+  // 微调步长固定在 500ms：比「自己算出点」安全，也比拖拽好测（拖拽要真鼠标）。
+  const NUDGE_STEP_MS = 500;
+
+  function nudge(index: number, deltaMs: number) {
+    setDraft(nudgeOutPoint(draft, index, deltaMs).segments);
+  }
+
   function remove(index: number) {
     setDraft(draft.filter((_, position) => position !== index));
   }
@@ -180,6 +188,22 @@ export function EditPlanSegmentEditor({
                     </button>
                   </td>
                   <td className="text-right whitespace-nowrap">
+                    <button
+                      className="mui-btn !px-1 !py-0.5 !text-[9.5px]"
+                      disabled={busy}
+                      title="出点往前 0.5 秒（最短保留 0.5 秒）"
+                      onClick={() => nudge(index, -NUDGE_STEP_MS)}
+                    >
+                      <Minus size={10} />
+                    </button>
+                    <button
+                      className="mui-btn !px-1 !py-0.5 !text-[9.5px]"
+                      disabled={busy}
+                      title="出点往后 0.5 秒（最长 8 分钟）"
+                      onClick={() => nudge(index, NUDGE_STEP_MS)}
+                    >
+                      <Plus size={10} />
+                    </button>
                     <button className="mui-btn !px-1 !py-0.5 !text-[9.5px]" disabled={busy || index === 0} title="上移" onClick={() => move(index, -1)}>
                       <ArrowUp size={10} />
                     </button>
@@ -200,6 +224,15 @@ export function EditPlanSegmentEditor({
                       <X size={10} />
                     </button>
                     {joined ? <span title="与下一段首尾相接，交付时按连贯处理" className="ml-1 text-[8.5px]" style={{ color: "var(--color-text-dim)" }}>接</span> : null}
+                    {!joined && breaksJoin(segmentsOfPlan(plan), index) ? (
+                      <span
+                        title="基线里这一段与下一段是首尾相接的，你挪了出点，交付时会按硬切处理"
+                        className="ml-1 text-[8.5px]"
+                        style={{ color: "var(--color-warning, #d19a66)" }}
+                      >
+                        拆接
+                      </span>
+                    ) : null}
                   </td>
                 </tr>
               );

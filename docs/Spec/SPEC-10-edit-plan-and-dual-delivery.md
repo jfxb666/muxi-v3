@@ -1522,6 +1522,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十二轮：整批派生 CEP（`createEditPlansFromBatch` + `muxi:editPlans:createFromBatch` + 面板「整批生成」，§25.92）——一条坏掉不拖累其余，已在计划的方案跳过而不是再堆一条空版本 |
 | 2026-12-04 | 第九十三轮：计划表直接说清「为什么不能交付」（`src/renderer/src/lib/plan-blockers.ts` + 表格行内提示，§25.93）——rejected 不再是只有两个字的状态 |
 | 2026-12-04 | 第九十四轮：片段来源只读表（`src/renderer/src/lib/plan-segments.ts` + 面板「片段来源」，§25.94）——成片第几段用了哪条素材的哪一段，不用再回方案页对照 |
+| 2026-12-04 | 第九十五轮：段级微调 ±0.5s 与「拆接」提示（`src/renderer/src/lib/plan-segment-nudge.ts` + 编辑器行内按钮，§25.95）——不用再人肉算毫秒出点 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3332,3 +3333,19 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 4. **概况为空时返回 `null` 而不是「0 段」**，界面上写「这个计划还没有片段」——`0 段` 读起来像解析失败。
 
 **证据**：`tests/plan-segments.test.ts` 9 例（排序与文件名翻译、缺来源标记、非法区间计数、缺省值、spec 非对象不抛错、两种概况措辞）。全量首跑有 2 个 workflow 用例并行超时（`自动调度执行` 8441ms、`workflow stage invalidation` 5998ms），`--no-file-parallelism` 复跑分别 16/16 与 26/26 全 PASS——仍是既有的负载抖动，不是本轮改动。渲染层其余用例 **165 文件全过**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.03s）。
+
+### 25.95 段级微调：挪 0.5 秒，而不是让人算毫秒（2026-12-04，第九十五轮）
+
+**问题**：段级编辑器只能整条保存，「第 2 段多留 0.8 秒」要人肉算出新的 `srcOutMs` 再改数字。区间是毫秒，少打一位就是 8 秒——这类改动的失败方式（交付后才发现某段短了一截）比错误本身更贵。
+
+**做法**：`nudgeOutPoint(segments, index, deltaMs)` 只改该段出点，步长固定 500ms；边界直接照抄服务端 `[MIN_SEGMENT_MS=500, MAX_SEGMENT_MS=480000]`，界面不会允许做出必然被 L2 拒掉的草稿。返回 `{segments, applied, reason}`：`applied` 是**实际**生效的偏移，夹取时与请求值不同；`reason ∈ ok|min_duration|max_duration|out_of_range`。
+
+**三个刻意选择**：
+
+1. **夹取而不是拒绝**。段长 700ms 时点「−0.5s」，正确结果是 500ms（`applied: -200`），而不是「操作无效」。只有已经贴在下限时才 `applied: 0` + `min_duration`——这两种情况在界面上含义不同：一种是「照做了但没做满」，一种是「已经到底了」。
+2. **纯函数、不改入参**。编辑器拿返回值替换草稿，基线 spec 永远不动；测试可以直接断言传入数组没被修改。
+3. **拆接要明说**。服务端按「同素材且 `prev.srcOutMs === cur.srcInMs`」推导 continuity，所以往后挪出点会把它和下一段的「接」拆掉。`breaksJoin(segments, index)` 用同一条规则预演，界面在该行标出「拆接」——不说的话用户以为还是连贯的，交付时才发现多了一处硬切。
+
+**证据**：`tests/plan-segment-nudge.test.ts` 10 例（只改目标段、夹到下限/上限、越界原样返回、纯函数不改入参、`breaksJoin` 的正反例）。全量 **167 文件 / 1151 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.11s）。
+
+**一处断言修正**：第一版用例把「900ms 段点 −0.5s」写成 `applied: 0`，实际是夹到 500ms（`applied: -400`）。是断言错了，不是实现错了——如果按断言改实现，用户点两次就会以为按钮坏了。
