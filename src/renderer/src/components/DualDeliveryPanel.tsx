@@ -101,6 +101,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [audit, setAudit] = useState<DeliveryAuditDto | null>(null);
   const [timeline, setTimeline] = useState<{ jobId: string; lines: TimelineLine[] } | null>(null);
   const [diagnostics, setDiagnostics] = useState<DeliveryDiagnosticsDto | null>(null);
+  const [queueFilter, setQueueFilter] = useState<string | null>(null);
   // 历史耗时基准：项目 + 目标维度，一次取两条；卡片据此把「31.2s」写成倍数。
   const [baselines, setBaselines] = useState<{ mp4: TimingBaseline | null; jianying: TimingBaseline | null }>({
     mp4: null,
@@ -811,6 +812,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         onRetryAll={() => void retryAllFailed()}
         onSelectPlan={(planId) => setSelectedPlanId(planId)}
         health={health}
+        filter={queueFilter}
+        onFilter={setQueueFilter}
       />
 
       <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">

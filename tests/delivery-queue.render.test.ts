@@ -32,7 +32,7 @@ function job(overrides: Partial<DeliveryJobViewDto>): DeliveryJobViewDto {
   } as DeliveryJobViewDto;
 }
 
-function render(jobs: DeliveryJobViewDto[], selectedPlanId = ""): string {
+function render(jobs: DeliveryJobViewDto[], selectedPlanId = "", filter: string | null = null): string {
   return renderToStaticMarkup(
     h(DeliveryQueue, {
       jobs,
@@ -40,6 +40,8 @@ function render(jobs: DeliveryJobViewDto[], selectedPlanId = ""): string {
       selectedPlanId,
       onRetryAll: () => {},
       onSelectPlan: () => {},
+      filter,
+      onFilter: () => {},
     }),
   );
 }
@@ -115,5 +117,37 @@ describe("交付队列：每行说清是哪条、哪一侧、为什么停", () =
     const html = render([queued]);
     expect(html).toContain("排队中");
     expect(html).not.toContain("%");
+  });
+});
+
+describe("按原因聚合的筛选", () => {
+  it("失败件按原因聚合成 chip，并给出「其中 N 个是…」的一句话", () => {
+    const html = render([
+      job({ id: "j1", status: "failed", error: { code: "capcut_unsupported_library", message: "库不满足", retryable: false } }),
+      job({ id: "j2", status: "failed", error: { code: "capcut_unsupported_library", message: "库不满足", retryable: false } }),
+      job({ id: "j3", status: "failed", error: { code: "ffmpeg_exit", message: "退出码 1", retryable: true } }),
+    ]);
+    expect(html).toContain("failure-breakdown");
+    expect(html).toContain("3 个失败，其中 2 个是草稿库，另有 1 个其它原因");
+    expect(html).toContain("草稿库 2");
+    expect(html).toContain("ffmpeg_exit 1");
+  });
+
+  it("选中某一类时只渲染该类失败件，并提供「显示全部」", () => {
+    const html = render(
+      [
+        job({ id: "j1", status: "failed", error: { code: "capcut_unsupported_library", message: "库不满足", retryable: false } }),
+        job({ id: "j2", status: "failed", error: { code: "ffmpeg_exit", message: "退出码 1", retryable: true } }),
+      ],
+      "",
+      "env:draft_library",
+    );
+    expect(html).toContain("显示全部（2）");
+    expect(html).toContain("库不满足");
+    expect(html).not.toContain("退出码 1");
+  });
+
+  it("没有失败时不显示聚合行", () => {
+    expect(render([job({ id: "j1", status: "succeeded", error: null })])).not.toContain("failure-breakdown");
   });
 });

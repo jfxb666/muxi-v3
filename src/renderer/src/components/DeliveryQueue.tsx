@@ -2,6 +2,7 @@ import { Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
 import { queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { queueHealthLine } from "../lib/delivery-queue-health";
+import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
 
 /**
@@ -19,6 +20,8 @@ export function DeliveryQueue({
   onRetryAll,
   onSelectPlan,
   health,
+  filter,
+  onFilter,
 }: {
   jobs: DeliveryJobRow[];
   busy: string;
@@ -26,11 +29,16 @@ export function DeliveryQueue({
   onRetryAll: () => void;
   onSelectPlan: (planId: string) => void;
   health?: EnvironmentHealthDto | null;
+  filter: string | null;
+  onFilter: (next: string | null) => void;
 }) {
   if (jobs.length === 0) return null;
   const stats = queueSummary(jobs);
   const retryable = retryableFailedJobs(jobs).length;
   const healthLine = queueHealthLine({ health, jobs });
+  const groups = failureBreakdown(jobs);
+  const breakdown = breakdownLine(groups);
+  const visible = filterByGroup(jobs, filter);
 
   return (
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
@@ -56,8 +64,33 @@ export function DeliveryQueue({
           <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }} title={healthLine.detail}>{healthLine.detail}</span>
         </div>
       )}
+      {breakdown && (
+        <div className="mt-1 flex flex-wrap items-center gap-1" data-testid="failure-breakdown">
+          <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }} title="按原因聚合：点一下只看这一类，再点取消">
+            {breakdown}
+          </span>
+          {groups.map((group) => (
+            <button
+              key={group.key}
+              type="button"
+              title={group.fixable ? "这一类通常修一次就全好" : "这一类只能逐条排查"}
+              onClick={() => onFilter(toggleGroupFilter(filter, group.key))}
+              style={{ opacity: filter && filter !== group.key ? 0.55 : 1 }}
+            >
+              <Chip tone={group.fixable ? "warning" : "danger"}>
+                {group.label} {group.count}
+              </Chip>
+            </button>
+          ))}
+          {filter && (
+            <button className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]" onClick={() => onFilter(null)}>
+              显示全部（{jobs.length}）
+            </button>
+          )}
+        </div>
+      )}
       <div className="mt-1 max-h-44 overflow-auto rounded" style={{ border: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
-        {jobs.map((job) => {
+        {visible.map((job) => {
           const line = queueLine(job);
           const active = line.planId === selectedPlanId;
           return (

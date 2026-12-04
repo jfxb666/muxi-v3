@@ -1517,6 +1517,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十八轮：队列头一句话（`src/renderer/src/lib/delivery-queue-health.ts`，§25.88）——12 个失败归到同一个原因上，没有证据就不下结论 |
 | 2026-12-04 | 第八十九轮：环境归因表收进 shared（`src/shared/delivery-environment.ts`，§25.89）——队列头与诊断包引用同一张表，不再各抄一份 |
 | 2026-12-04 | 第九十轮：诊断摘要四行（`src/renderer/src/lib/delivery-diagnostic-summary.ts` + `DeliveryDiagnosticSummary`，§25.90）——排障先看四行结论，文件仍在 |
+| 2026-12-04 | 第九十一轮：按原因聚合失败（`src/renderer/src/lib/delivery-failure-breakdown.ts`，§25.91）——「12 个失败，其中 9 个是草稿库」可直接读出来并可点选 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3263,3 +3264,20 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **取舍**：摘要不做成「自动展开」。失败卡片已经足够长（错误行、检查失败项、证据、重试按钮），再自动插四行会把真正要点的按钮挤出视口。摘要走「点一下才有」的路径，和「诊断包」并列。
 
 **验收**：`tests/delivery-diagnostic-summary.test.ts` 8 例（环境归因两态、未检查、审计不一致、样本不足、1.9 倍与 tone、缺起止时间、四行顺序）+ `tests/delivery-diagnostic-summary.render.test.ts` 1 例（渲染出四行标签与收起入口）。全量 **162 文件 / 1110 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.91 按原因聚合失败：从「12 行红字」到「先修哪一个」（2026-12-04，第九十一轮）
+
+**问题**：队列按时间排，同因失败会散落各处。20 条交付里 12 条挂了，用户要一行行读才能得出「其中 9 条是同一个草稿库问题」。而这恰好是最该一眼看到的结论——因为它意味着**修一次就能全好**。
+
+**做法**：`src/renderer/src/lib/delivery-failure-breakdown.ts`
+
+- `failureBreakdown(jobs)`：只为 `failed` 归组，键的优先级是「环境项 → 错误码 → `unknown`」。环境项来自上一轮的单一来源 `shared/delivery-environment.ts`，所以 `capcut_unsupported_library` 与 `source_hash_mismatch` 会分别落到草稿库、素材可读，而 `ffmpeg_exit` 单独成组。
+- 排序：数量降序 → **可修的（环境类）优先** → 按分组键（不是本地化标签）升序。用键排是因为标签会随语言/ICU 版本变化，而排序结果必须是稳定的，否则每次升级界面顺序都跳。
+- `breakdownLine(groups)`：一类时「2 个失败，全部是磁盘余量」；多类时「3 个失败，其中 2 个是磁盘余量，另有 1 个其它原因」——先说主因，再说其余。
+- `toggleGroupFilter` / `filterByGroup`：点 chip 只看这一类，再点取消；筛选态下显示「显示全部（N）」。
+
+**界面**：队列头上方多一行——一句话 + 可点击 chip（环境类用 warning 色、非环境类用 danger 色，`title` 说明「修一次就全好」还是「只能逐条排查」）；未选中的 chip 降到 0.55 透明度，让当前筛选一目了然。
+
+**取舍**：`unknown`（失败但没有错误码）单独成组而不是并入「其它」。它能被数出来，就说明有路径没设置 `error_code`——这是要修的缺陷信号，不该被平均掉。
+
+**验收**：`tests/delivery-failure-breakdown.test.ts` 6 例（归组与计数、`unknown` 不被吞、同数量排序、汇总一句话、toggle、筛选）+ `tests/delivery-queue.render.test.ts` 新增 3 例（chip 与一句话、筛选后只渲染该类并给「显示全部」、无失败不显示聚合行）。第一次跑红了两处，都是我写的期望与实现不一致——排序期望漏了「可修优先」，断言用 `groups[1]` 的位置写法也太脆，已改成按键查找。全量 **163 文件 / 1119 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
