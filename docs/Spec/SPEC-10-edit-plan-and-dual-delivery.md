@@ -1477,6 +1477,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十五轮：锁粒度落到 channel，补齐 `editPlans:lock` 缺失的断言（`DELIVERY_CHANNEL_LOCK_KEYS`，§25.54）——schema 级比较放过了共用 schema 的 channel |
 | 2026-12-04 | 第五十六轮：状态机的「不可能迁移」用例（`tests/delivery-state-transitions.test.ts`，§25.55）——含真并发取消的迟到写入场景 |
 | 2026-12-04 | 第五十七轮：扫描对坏目录逐条容错 + 隔离失败不再谎报（`delivery-service.ts` 的 `quarantineDraftPath` / `reconcileOrphanDrafts`、`tests/delivery-recovery-scan.test.ts`，§25.56）——改名没成功却记「已隔离」，等于给人工排查递假证据 |
+| 2026-12-04 | 第五十八轮：MP4 产物也做磁盘核对，不在磁盘就不投影（`delivery-qa.ts` 的 `mp4_output_present`、`delivery-service.ts` 的投影前置条件、`tests/delivery-projection.test.ts`，§25.57）——上一轮只修了草稿一侧 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2487,3 +2488,21 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **连带修正两个「靠假路径蒙对」的旧用例**：`tests/delivery-scenarios.test.ts` 与 `tests/delivery-review-fixes.test.ts` 里的端口只回传字符串路径、磁盘上没有目录，之前因为「谎报隔离」才通过。现在端口真的 `mkdirSync`，大小写冲突那条也改成真实目录（大写落盘、历史行存小写）——**改的是假夹具，不是实现**。
 
 **验收**：全量 **141 文件 / 952 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.57 「端口说写好了」不是证据：MP4 也要核磁盘（2026-12-04，第五十八轮）
+
+**上一轮只修了草稿一侧**：剪映草稿的 `draft_path_exists` 已经改成 `existsSyncSafe`，但 MP4 侧的 `buildMp4Checks({ exists: result.sizeBytes > 0 })` 仍在替端口背书——端口回一句「4096 字节」，就记为「成片存在」，随后 `projectMp4Delivery` 还会写一条 `render_jobs` 行指向那个不存在的文件。**库里有一条 succeeded 的渲染记录，磁盘上没有文件**，正是上一轮定性为「假证据」的那类问题。
+
+**改法（不去推翻端口结论，而是独立核对）**：
+
+- `Mp4Facts` 增 `outputOnDisk?: boolean`；`finishMp4` 用 `existsSyncSafe(result.outputPath)` 算它；
+- 新增 A 类检查 **`mp4_output_present`**：磁盘上没有 → `warn`（消息明确写「端口报告写入成功，但磁盘上找不到成片」），有 → `pass`；`undefined`（没核对）不出现；
+- `projectMp4Delivery` 增加前置：路径不在磁盘 → 记 `artifact_projection_skipped{reason:'output_missing'}` 并返回，**不写 `render_jobs`/`qa_reports`**。
+
+**为什么是 warn 而不是 fail**：端口契约本身是「写成功了才回报」，把它判成失败等于推翻契约；这里要表达的是「我独立看到的东西对不上」，所以既不拦交付，也不给它盖通过章。用户看到的是黄灯 + 一句能执行的话。
+
+**两条新用例**：文件被删后交付仍按端口结论 `succeeded`、`mp4_output_present` 为 `warn`、`renderJobId` 为 `null`、事件 `reason=output_missing`、`render_jobs` 行数为 0；文件在时该检查为 `pass` 且投影照常发生。
+
+**这轮也顺手做了我承诺的那次扫描**：把伪造端口的 `outputPath` 从 `C:/tmp/renders/...` 改到临时目录并**真写一个 4KB 文件**（`tests/delivery-projection.test.ts`），因为投影现在要求文件真实存在。其余用例的假路径不影响其断言（它们不查投影），保持原样并在 SPEC 记下这个边界——不为了整洁去改 20 处无关夹具。
+
+**验收**：全量 **141 文件 / 954 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

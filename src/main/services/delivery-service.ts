@@ -604,8 +604,12 @@ function finishMp4(
   portMs = 0,
 ): DeliveryJobView {
   const qaStart = Date.now();
+  // 端口契约是「写成功了才回报」，但回报不等于磁盘还在：用户可能清理了输出目录。
+  // 这里独立核对一次，让证据链自己说话，而不是替端口背书。
+  const outputOnDisk = existsSyncSafe(result.outputPath);
   const checks = buildMp4Checks({
     exists: result.sizeBytes > 0,
+    outputOnDisk,
     sizeBytes: result.sizeBytes,
     expectedDurationMs: plan.expectedDurationMs,
     actualDurationMs: result.durationMs,
@@ -1097,6 +1101,11 @@ function projectMp4Delivery(
 ): void {
   const first = plan.spec.segments[0];
   if (!first) return;
+  // 「成功」的成片必须真的在磁盘上，否则投影出来的 render_jobs 行是在替一个不存在的文件作证。
+  if (!existsSyncSafe(result.outputPath)) {
+    recordEvent(job, 'artifact_projection_skipped', { reason: 'output_missing', outputPath: result.outputPath }, now);
+    return;
+  }
   const db = getDatabase();
   // clips.asset_id 是外键：素材行可能已被删除（CEP 是历史快照）。
   // 投影是「让成片进入既有审批链路」的增值动作，不能因为它让交付本身失败。

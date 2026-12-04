@@ -44,6 +44,8 @@ export interface Mp4Facts {
   rate: RationalFps;
   expectedSequence: readonly string[];
   actualSequence: readonly string[];
+  /** 成片文件在磁盘上真实存在；undefined 表示这次没有做磁盘核对（不能当通过）。 */
+  outputOnDisk?: boolean;
   /** true 表示段序来自产物解复用；false/缺省表示只是把 CEP 段序回显了一遍（不能算证据）。 */
   sequenceVerified?: boolean;
   /** 逐段的「成片帧 vs 素材帧」比对结果；null/缺省表示没测到（不能当通过）。 */
@@ -58,6 +60,18 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
     facts.exists
       ? make("mp4_file_exists", "A", "pass", "MP4 产物存在")
       : make("mp4_file_exists", "A", "fail", "MP4 产物不存在")
+  );
+  // 端口契约是「写成功了才回报」，但回报不等于文件还在：用户可能清理了输出目录。
+  // 这条只做独立核对，不推翻端口结论（所以是 warn 而不是 fail），但绝不能说成通过。
+  checks.push(
+    facts.outputOnDisk === false
+      ? make(
+          "mp4_output_present",
+          "A",
+          "warn",
+          "端口报告写入成功，但磁盘上找不到成片；重新生成一次，或确认输出目录没被清理"
+        )
+      : make("mp4_output_present", "A", "pass", "成片文件在磁盘上存在")
   );
   checks.push(
     facts.sizeBytes > 0

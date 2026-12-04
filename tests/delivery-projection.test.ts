@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -35,6 +35,7 @@ const ASSET_ID = "a1";
 let db: DatabaseSync;
 let plan: EditPlanView;
 let draftRoot = "";
+let mp4Path = "";
 
 function seedAsset(id: string): void {
   db.prepare(
@@ -49,7 +50,7 @@ function ports(): DeliveryPorts {
   return {
     mp4: async () => ({
       renderJobId: null,
-      outputPath: "C:/tmp/renders/delivery/cep.mp4",
+      outputPath: mp4Path,
       sizeBytes: 4096,
       durationMs: plan.expectedDurationMs,
       sequence,
@@ -80,6 +81,9 @@ function claim(target: "mp4" | "jianying") {
 
 beforeEach(() => {
   draftRoot = mkdtempSync(join(tmpdir(), "muxi-proj-"));
+  // 端口「写成功了」= 文件真的落盘；否则投影的前置条件不成立（§25.57）。
+  mp4Path = join(draftRoot, "cep.mp4");
+  writeFileSync(mp4Path, Buffer.alloc(4096, 7));
   mkdirSync(join(draftRoot, "muxi_batch_v1"), { recursive: true });
   db = new DatabaseSync(":memory:");
   runMigrations(db);
@@ -93,6 +97,40 @@ afterEach(() => {
   db.close();
   testState.db = null;
   rmSync(draftRoot, { recursive: true, force: true });
+});
+
+
+describe("端口说成功、磁盘上没有：不替它背书", () => {
+  it("文件不在时交付仍按端口结论 succeeded，但留下 warn 且不投影 render_jobs", async () => {
+    rmSync(mp4Path, { force: true });
+    const job = claim("mp4");
+    await executeDeliveryJob({ jobId: job.id, ports: ports(), now: "2026-12-04T00:00:10.000Z" });
+
+    const stored = getDeliveryJob(job.id);
+    expect(stored.status).toBe("succeeded");
+    expect(stored.renderJobId).toBeNull();
+
+    const present = stored.checks.find((check) => check.id === "mp4_output_present");
+    expect(present?.status).toBe("warn");
+    expect(present?.message).toContain("找不到成片");
+
+    const skipped = db
+      .prepare("SELECT payload_json FROM delivery_events WHERE delivery_job_id = ? AND kind = 'artifact_projection_skipped'")
+      .get(job.id) as { payload_json: string } | undefined;
+    expect(skipped).toBeDefined();
+    expect(JSON.parse(skipped!.payload_json).reason).toBe("output_missing");
+
+    const rows = db.prepare("SELECT COUNT(*) AS c FROM render_jobs").get() as { c: number };
+    expect(rows.c).toBe(0);
+  });
+
+  it("文件在时该检查为 pass，且投影照常发生", async () => {
+    const job = claim("mp4");
+    await executeDeliveryJob({ jobId: job.id, ports: ports(), now: "2026-12-04T00:00:10.000Z" });
+    const stored = getDeliveryJob(job.id);
+    expect(stored.checks.find((check) => check.id === "mp4_output_present")?.status).toBe("pass");
+    expect(stored.renderJobId).toBeTruthy();
+  });
 });
 
 describe("MP4 交付 → render_jobs / qa_reports（既有审批链路）", () => {
@@ -111,7 +149,7 @@ describe("MP4 交付 → render_jobs / qa_reports（既有审批链路）", () =
       | undefined;
     expect(renderJob).toBeDefined();
     expect(renderJob!.status).toBe("succeeded");
-    expect(renderJob!.output_path).toBe("C:/tmp/renders/delivery/cep.mp4");
+    expect(renderJob!.output_path).toBe(mp4Path);
     expect(renderJob!.progress_percent).toBe(100);
     expect(renderJob!.edit_plan_id).toBe(plan.id);
   });
