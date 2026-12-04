@@ -131,7 +131,20 @@ function parseJson<T>(raw: string | null, fallback: T): T {
   }
 }
 
-function toView(row: DeliveryJobRow): DeliveryJobView {
+/**
+ * 列表路径的批量回查结果。
+ *
+ * 为什么要这个：面板每 3 秒轮询一次，40 行 × 4 次回查就是 160 次 prepare。
+ * 回查本身不慢，慢的是「每行都问一遍」这件事——数据没变，问的次数不该随行数增长。
+ */
+interface JobExtras {
+  progress: DeliveryJobView["progress"];
+  timings: DeliveryJobView["timings"];
+  planVersion: number | null;
+  planIsHead: boolean | null;
+}
+
+function toView(row: DeliveryJobRow, extras?: JobExtras): DeliveryJobView {
   if (!DELIVERY_STATUSES.has(row.status as DeliveryStatus)) {
     throw new DeliveryError("internal_error", `delivery_jobs.status 非法：${row.status}`, { id: row.id });
   }
@@ -159,11 +172,11 @@ function toView(row: DeliveryJobRow): DeliveryJobView {
     finishedAt: row.finished_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    progress: readProgress(row.id),
-    timings: readTimings(row.id),
+    progress: extras ? extras.progress : readProgress(row.id),
+    timings: extras ? extras.timings : readTimings(row.id),
     heartbeatAt: row.heartbeat_at,
-    planVersion: readPlanVersion(row.id),
-    planIsHead: readPlanIsHead(row.id),
+    planVersion: extras ? extras.planVersion : readPlanVersion(row.id),
+    planIsHead: extras ? extras.planIsHead : readPlanIsHead(row.id),
   };
 }
 
@@ -295,7 +308,9 @@ export function listDeliveryJobs(input: ListDeliveryJobsInput): DeliveryJobView[
   const rows = getDatabase()
     .prepare(`SELECT * FROM delivery_jobs WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT ?`)
     .all(...params) as unknown as DeliveryJobRow[];
-  return rows.map(toView);
+  // 一次查完这批任务的进展/耗时/版本，而不是逐行回查（面板每 3 秒轮询一次）。
+  const extras = readExtras(rows.map((row) => row.id));
+  return rows.map((row) => toView(row, extras.get(row.id)));
 }
 
 /**
@@ -1162,6 +1177,91 @@ export function requeueStaleDeliveries(
   });
 }
 
+/**
+ * 一次查完一批任务的最新进展、终态耗时与所属计划版本。
+ *
+ * 三条口径与单行版完全一致（都是 rowid 倒序取最新一条），否则面板与详情会给出不同的答案。
+ * SQLite 的窗口函数让「每组取最新一条」变成一次查询，不需要每行往返。
+ */
+function readExtras(ids: string[]): Map<string, JobExtras> {
+  const result = new Map<string, JobExtras>();
+  if (ids.length === 0) return result;
+  const placeholders = ids.map(() => "?").join(", ");
+
+  const progressRows = getDatabase()
+    .prepare(
+      [
+        "SELECT delivery_job_id, payload_json, created_at FROM (",
+        "  SELECT delivery_job_id, payload_json, created_at,",
+        "         ROW_NUMBER() OVER (PARTITION BY delivery_job_id ORDER BY rowid DESC) AS rn",
+        "    FROM delivery_events",
+        `   WHERE kind = 'progress' AND delivery_job_id IN (${placeholders})`,
+        ") WHERE rn = 1",
+      ].join("\n"),
+    )
+    .all(...ids) as unknown as Array<{ delivery_job_id: string; payload_json: string | null; created_at: string }>;
+
+  const terminalRows = getDatabase()
+    .prepare(
+      [
+        "SELECT delivery_job_id, payload_json FROM (",
+        "  SELECT delivery_job_id, payload_json,",
+        "         ROW_NUMBER() OVER (PARTITION BY delivery_job_id ORDER BY rowid DESC) AS rn",
+        "    FROM delivery_events",
+        `   WHERE kind IN ('succeeded','failed') AND delivery_job_id IN (${placeholders})`,
+        ") WHERE rn = 1",
+      ].join("\n"),
+    )
+    .all(...ids) as unknown as Array<{ delivery_job_id: string; payload_json: string | null }>;
+
+  const planRows = getDatabase()
+    .prepare(
+      [
+        "SELECT j.id AS job_id, p.plan_version AS plan_version,",
+        "       CASE WHEN p.id IS NULL THEN NULL",
+        "            WHEN EXISTS (SELECT 1 FROM edit_plans c WHERE c.supersedes_plan_id = p.id) THEN 0",
+        "            ELSE 1 END AS is_head",
+        "  FROM delivery_jobs j LEFT JOIN edit_plans p ON p.id = j.edit_plan_id",
+        ` WHERE j.id IN (${placeholders})`,
+      ].join("\n"),
+    )
+    .all(...ids) as unknown as Array<{ job_id: string; plan_version: number | null; is_head: number | null }>;
+
+  const progressById = new Map(progressRows.map((row) => [row.delivery_job_id, row]));
+  const terminalById = new Map(terminalRows.map((row) => [row.delivery_job_id, row]));
+  const planById = new Map(planRows.map((row) => [row.job_id, row]));
+
+  for (const id of ids) {
+    const progressRow = progressById.get(id);
+    let progress: DeliveryJobView["progress"] = null;
+    if (progressRow) {
+      const payload = parseJson<{ stage?: string; percent?: number }>(progressRow.payload_json, {});
+      progress = {
+        stage: payload.stage ?? "running",
+        percent: typeof payload.percent === "number" && Number.isFinite(payload.percent) ? payload.percent : null,
+        at: progressRow.created_at,
+      };
+    }
+
+    const payload = parseJson<{ timings?: { portMs?: number; qaMs?: number } }>(
+      terminalById.get(id)?.payload_json ?? null,
+      {},
+    );
+    const timings =
+      payload.timings && typeof payload.timings.portMs === "number" && typeof payload.timings.qaMs === "number"
+        ? { portMs: payload.timings.portMs, qaMs: payload.timings.qaMs }
+        : null;
+
+    const planRow = planById.get(id);
+    const planVersion = planRow?.plan_version ?? null;
+    const isHead = planRow?.is_head === null || planRow?.is_head === undefined ? null : planRow.is_head === 1;
+
+    result.set(id, { progress, timings, planVersion, planIsHead: isHead });
+  }
+
+  return result;
+}
+
 /** 把到期的可重试失败重新排进队列（由宿主定时器调用，例如 5s 一次）。 */
 export function retryDueDeliveries(now = new Date().toISOString()): string[] {
   const rows = getDatabase()
@@ -1221,7 +1321,8 @@ export function aggregateDelivery(editPlanId: string): DeliveryAggregateView {
   const rows = getDatabase()
     .prepare("SELECT * FROM delivery_jobs WHERE edit_plan_id = ? ORDER BY created_at DESC")
     .all(plan.id) as unknown as DeliveryJobRow[];
-  const jobs = rows.map(toView);
+  const extras = readExtras(rows.map((row) => row.id));
+  const jobs = rows.map((row) => toView(row, extras.get(row.id)));
   const latest = (target: DeliveryTarget): DeliveryStatus | null => jobs.find((job) => job.target === target)?.status ?? null;
   const mp4 = latest("mp4");
   const jianying = latest("jianying");

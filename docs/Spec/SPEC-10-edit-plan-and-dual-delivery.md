@@ -1531,6 +1531,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零一轮：交付任务带计划版本（`DeliveryJobView.planVersion`/`planIsHead` + 队列版本标签，§25.101）——平铺的队列里也能看出「这是哪一版的结局」 |
 | 2026-12-04 | 第一百零二轮：队列行打开产物（`artifactPathOf` + `DeliveryQueue` 行内按钮，§25.102）——历史版本的成功产物不必先选中那一版才能打开 |
 | 2026-12-04 | 第一百零三轮：队列里的兄弟目标（`siblingJob`/`siblingNote` + 行内 chip，§25.103）——一个成功一个失败时，行内就能看见另一侧的结局 |
+| 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
 
@@ -3550,3 +3551,21 @@ WHERE j.id = ?
 **取舍**。没有选「进度百分比长时间不动」作为判据：百分比来自 `progress` 事件，而某些阶段（如 `capcut projects` 扫库）本来就不产生百分比，用它判断会误报。心跳是执行者按固定点刷新的，与阶段无关，更接近「还活着」这件事本身。
 
 **验收**：`tests/delivery-heartbeat-note.test.ts` 7 例；`tests/delivery-queue-lines.test.ts` 的 `DeliveryJobViewDto` 工厂补 `heartbeatAt`。全量 **175 文件 / 1215 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.106 列表的批量回查：让代价与行数脱钩（2026-12-05，第一百零六轮）
+
+**问题**。`listDeliveryJobs` 每行调四次单行查询（`readProgress`、`readTimings`、`readPlanVersion`、`readPlanIsHead`）。面板每 3 秒轮询一次，40 行就是 160 次 `prepare`。单次都不慢，可数据没变，问的次数却随行数线性增长——这类开销在开发机上永远看不出来，在只有 20 个变体的项目里也只是「有点卡」，但它是**会随使用时间变坏**的那种成本：事件表越写越大，每行取最新一条的代价就越高。
+
+**做法**。`readExtras(ids)` 用三条查询拿全一批：`ROW_NUMBER() OVER (PARTITION BY delivery_job_id ORDER BY rowid DESC)` 取每组最新一条进展、最新一条终态、以及计划版本与链头。`toView(row, extras?)` 接受预取结果，单条路径（`getDeliveryJob`、`claimNextDeliveryJob`、`executeDeliveryJob`）保持逐行回查——它们本来就只处理一行，批量没有意义。
+
+**关键约束：口径必须一致**。批量版与单行版都按 `rowid` 倒序取最新，而不是 `created_at`。这条在 §25.78 已经踩过一次（`created_at` 来自可注入的 `now`，时钟回拨会取到旧进度），如果批量版改用时序字段，面板与详情页会给出两个不同的答案——那比慢更糟。用例里故意把两条 `progress` 事件的 `created_at` 写反，断言取到的是后写入的那条。
+
+**验收**。`tests/delivery-list-extras.test.ts` 三例：
+
+1. 8 行与 24 行的列表都只产生 **4 次** `prepare`（1 条列表 SQL + 3 条批量回查）——改动前分别是 33 与 97 次；
+2. 批量结果与单行版口径一致（进度取最后写入、无终态事件时 `timings` 为 `null`、版本与链头仍正确）；
+3. 空列表只花 1 次（`readExtras` 对空 id 列表直接返回，不拼 SQL）。
+
+全量 **176 文件 / 1218 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**遗留**：`listDeliveryJobs` 仍是「先按 `limit` 取行，再批量回查」，这是对的；但 `projectId` 上没有复合索引覆盖 `status + created_at` 的排序，行数上万后排序会变成扫描。当前 `idx_delivery_jobs_status(project_id, status, updated_at)` 帮不上 `ORDER BY created_at DESC`，等有真实数据量再补 v31。
