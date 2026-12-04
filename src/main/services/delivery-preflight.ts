@@ -139,6 +139,8 @@ export async function preflightDelivery(input: {
   draftsDir?: string | null;
   /** 测试注入：覆盖 capcut-cli 版本探测结果。 */
   capcutCliVersion?: string | null;
+  /** 测试注入：覆盖磁盘余量探测（默认 `statfsSync`，测试里不能依赖本机真实空间）。 */
+  freeBytes?: () => number | null;
   /** 测试注入：替换草稿库体检（默认真的拉起 capcut-cli）。 */
   libraryProbe?: (draftsDir: string) => Promise<DraftLibraryProbeResult>;
   now?: string;
@@ -191,7 +193,7 @@ export async function preflightDelivery(input: {
             evidence: { outputDir },
           }
     );
-    const free = freeDiskBytes(projectRoot);
+    const free = input.freeBytes ? input.freeBytes() : freeDiskBytes(projectRoot);
     checks.push(
       free === null
         ? { id: "disk_space", label: "磁盘余量", status: "warn", message: "读不到磁盘余量（平台不支持 statfs）" }

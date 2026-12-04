@@ -1498,6 +1498,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十二轮：SPEC 与代码漂移守卫（`tests/spec-drift.test.ts`，§25.71）——16 条结论逐条对应符号，注入式反证过 |
 | 2026-12-04 | 第七十三轮：半自动漂移扫描（`tests/spec-identifiers.test.ts`，§25.72）——抓到文档 5 处 `deliveryJobId` 与实现 `jobId` 不一致 |
 | 2026-12-04 | 第七十四轮：§15.1 入参表改由 schema 生成并被 `tests/spec-ipc-fields.test.ts` 钉住（§25.73）——删掉「读作」补丁，纠正 17→21 |
+| 2026-12-04 | 第七十五轮：预检边界值表驱动（`delivery-preflight.ts` 注入 `freeBytes`、`tests/delivery-preflight-boundaries.test.ts`，§25.74）——2 倍/1 倍/差 1 字节/读不到五档 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2869,3 +2870,25 @@ const forbidden: JobFieldPatch = {
 **反证**：把 `muxi:editPlans:get` 那行改成 `{ editPlanId, projectId }` → 用例红并逐字指出「表 [editPlanId, projectId] / 代码 [editPlanId]」；还原后转绿。
 
 **验收**：全量 **148 文件 / 990 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.74 预检的边界值，才是它值钱的地方（2026-12-04，第七十五轮）
+
+预检此前只有 happy path 被覆盖：素材在、目录可写、磁盘够。但它存在的意义恰恰是**卡在边界上**——差一点点的磁盘余量该不该放人过去。
+
+**先加一个测试注入点**：`preflightDelivery({ freeBytes })`。理由：磁盘余量用 `statfsSync` 读本机真实空间，测试里既不可控也没意义；`draftsDir` 与 `capcutCliVersion` 早就是注入的，补这一项与它们同类，注释写明「测试注入」。
+
+**`disk_space` 四个边界（全部实测）**：
+
+| 可用空间 | 结论 | 为什么这么定 |
+| --- | --- | --- |
+| 恰好 2 倍预估 | `pass` | 用 `>=` 而不是 `>`：等于就该过 |
+| 2 倍减 1 字节 | `warn`，文案含「不足预估值的两倍」 | 够用但要提醒 |
+| 恰好 1 倍 | `warn` | 够用就是够用，不是 fail |
+| 1 倍减 1 字节 | `fail`，文案含「小于预估」 | 写到一半没空间的典型情形 |
+| 读不到（`null`） | `warn`，文案「读不到磁盘余量」 | 没有证据 ≠ 有反证 |
+
+**`drafts_dir` / `draft_library` 两种坏情况**：路径其实是普通文件 → `fail`；目录可写且库里有 5.9 种子 → `drafts_dir` 与 `draft_library` 都是 `pass`。
+
+**写用例时撞到两个类型事实**（都是我记错了，实现是对的）：`DraftLibraryProbeResult` 必填 `scanned`/`total`/`ok` 三个字段——`ok` 不是「探测成功」而是「四项都为空」，而 `compatibleSeeds` 是另外一条独立判断（库里可作模板的 5.9 工程数）。
+
+**验收**：`tests/delivery-preflight-boundaries.test.ts` 7 例；全量 **149 文件 / 997 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
