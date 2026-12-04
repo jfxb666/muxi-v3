@@ -1105,11 +1105,11 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行已 superseded → `invalid_state`；locked 可被取代但内容不变 |
 | `muxi:delivery:preflight` | `{ editPlanId, targets? }` | `PreflightResult` | 交付前预检：计划状态 / 素材可读 / 输出目录 / 磁盘 / 草稿库 / CLI；不重算哈希（§25.16） |
 | `muxi:delivery:start` | `{ projectId, planId, targets: ('mp4'\|'jianying')[], mode: 'ensure'\|'recreate' }` | `{ jobs: DeliveryJobView[] }` | 幂等入口 |
-| `muxi:delivery:get` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | |
+| `muxi:delivery:get` | `{ jobId }` | `DeliveryJobView` | |
 | `muxi:delivery:list` | `{ projectId, planId?, status?, limit }` | `DeliveryJobView[]` | |
 | `muxi:delivery:aggregate` | `{ projectId, planId }` | `{ aggregate, mp4?, jianying? }` | 派生值，不落库 |
-| `muxi:delivery:cancel` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | mp4 附带 `cancelRender` |
-| `muxi:delivery:retry` | `{ projectId, deliveryJobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码直接拒 `not_retryable` |
+| `muxi:delivery:cancel` | `{ jobId }` | `DeliveryJobView` | mp4 附带 `cancelRender` |
+| `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码直接拒 `not_retryable` |
 | `muxi:delivery:executeNext` | 无 | `DeliveryJobView \| null` | **实现扩展**（13 个契约 channel 之外）：认领队首 queued 任务并同步跑完；队列空时返回 `null` |
 
 **实现对齐说明（2026-12-03）**：落地时入参形态收敛为 `{ editPlanId }`（`editPlans:*`）与 `{ jobId }`（`delivery:get/cancel/retry`）——服务层从行里反查 `project_id` 并做归属校验，所以上表的 `{ projectId, planId }` 读作 `{ editPlanId }`。§15.2 中 `muxi:render:startVariant` 增加可选 `editPlanId` 尚未接线（render 侧仍走既有 variant 路径），列为下一阶段任务，不在本次实现范围内。
@@ -1130,7 +1130,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 ### 15.4 安全边界（`AGENTS.md` §4）
 
 1. 全部新 channel 走 `withTrustedSender`（:82），入参与返回值双向 zod。
-2. 路径类入参（`planId`/`deliveryJobId`）一律按"ID 查库再取路径"，**不接受 UI 传路径**。
+2. 路径类入参（`editPlanId`/`jobId`）一律按"ID 查库再取路径"，**不接受 UI 传路径**。
 3. `spec` 入参大小上限 512 KiB（I14），超限直接拒（防 IPC 滥用）。
 4. 不执行模型生成的命令：CEP 里没有任何 shell/命令字段（I11 禁止自由字段）。
 5. `draft_exports.quarantined_path` 由 main 侧生成，不来自 IPC。
@@ -1172,7 +1172,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | key | 内容 | 说明 |
 | --- | --- | --- |
 | `edit_plans` | `{ plans: EditPlanView[] }` | 编译器产出快照 |
-| `delivery_manifest` | `{ planId, targets[{target,deliveryJobId,status}] }` | 触发结果 |
+| `delivery_manifest` | `{ editPlanId, targets[{target,jobId,status}] }` | 触发结果 |
 | `delivery_qa` | 跨输出 parity 报告 | C 类检查（§13.2） |
 
 `【事实】` artifact key 唯一约束 `idx_workflow_artifacts_unique_key` 在 v14 :524-525，新增 key 需登记在 key 常量处（避免字符串散落）。
@@ -1492,6 +1492,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十轮：诊断包带自洽审计（`delivery-diagnostics.ts`、`delivery-ipc.ts`，§25.69）——一次回答「为什么失败」与「数据对不对」 |
 | 2026-12-04 | 第七十一轮：主路径自检 10→12 行（`tests/acceptance-run.test.ts`，§25.70）——自检与诊断包字段完整性进入真交付验收 |
 | 2026-12-04 | 第七十二轮：SPEC 与代码漂移守卫（`tests/spec-drift.test.ts`，§25.71）——16 条结论逐条对应符号，注入式反证过 |
+| 2026-12-04 | 第七十三轮：半自动漂移扫描（`tests/spec-identifiers.test.ts`，§25.72）——抓到文档 5 处 `deliveryJobId` 与实现 `jobId` 不一致 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2820,3 +2821,24 @@ const forbidden: JobFieldPatch = {
 **这张表怎么维护**：新增一小节并声称「已修」时，顺手加一行。它不会自动覆盖全部结论，但会让**被写进表里的结论**无法悄悄回退——比起一份没人核对的清单，这已经是有牙齿的版本。
 
 **验收**：`tests/spec-drift.test.ts` 2 例（16 条结论 + 小节存在性）；全量 **146 文件 / 986 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.72 半自动漂移扫描：文档里的名字必须在代码里活着（2026-12-04，第七十三轮）
+
+上一轮的对照表是手挑的 16 条，容易漏。这一轮不挑：`tests/spec-identifiers.test.ts` 把 SPEC 里所有 `` `标识符` `` 抽出来（动词前缀 + camelCase，长度 ≥ 6），再去 `src/` 与 `tests/` 里找，**找不到就红**。
+
+**第一跑抓到 5 处 `deliveryJobId`——这是文档级 bug，不是笔误**：§15.1 的入参表写着 `{ projectId, deliveryJobId }`，而实现校验的是 `{ jobId }`（且不需要 `projectId`）。照文档写客户端的人会直接拿到 `invalid_input`，而我们的 IPC 一致性测试只比对**方法名**、不比对**字段名**，所以一直没暴露。已按实现修正三处表格与两处行文。
+
+**白名单只有两条，且理由写在注释里**：
+
+| 名字 | 为什么留 |
+| --- | --- |
+| `retryableCount` | §25.47 在讲「这个局部变量被删掉了」，提到它正是为了说清删了什么 |
+| `startWith` | §25.48 记录我第一次用错 `startsWith` 的匹配方式 |
+
+**规则**：文档在叙述「某物已被删除 / 当时写错」时必然提到不存在的名字。白名单只接受这种历史叙述，**不接受「还没实现所以先写着」**——那属于下一句就会过期的承诺。
+
+**注入式反证**：往 SPEC 末尾追加一句含「一个代码里不存在的函数名」（故意用新造的动词前缀 + camelCase）的话 → 用例红并指名那个词；删除后转绿。**这条反证本身也说明了扫描的边界**：只要文档写出一个字母串，它就会被当成「应当存在的名字」，所以记录反证过程时不要把那串原样留在文档里。
+
+**扫描自检**：先断言抽出的标识符数量 > 60。正则失效时会给空集，那样「零缺失」毫无意义——这条断言让扫描哑火变成失败，而不是通过。
+
+**验收**：全量 **147 文件 / 987 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
