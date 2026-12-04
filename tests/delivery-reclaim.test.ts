@@ -5,10 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ db: null as DatabaseSync | null }));
+const state = vi.hoisted(() => ({ db: null as DatabaseSync | null, userData: "" }));
 
 vi.mock("electron", () => ({
-  app: { getPath: () => process.cwd(), getAppPath: () => process.cwd() },
+  // userData 必须是临时目录：默认落点会把快照写进仓库根的 reclaim-trash/（测试残留）
+  app: { getPath: () => state.userData || process.cwd(), getAppPath: () => process.cwd() },
 }));
 
 vi.mock("../src/main/database/connection", () => ({
@@ -32,6 +33,7 @@ function writeFile(relative: string, bytes: number): string {
 }
 
 beforeEach(() => {
+  state.userData = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-userdata-"));
   root = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-reclaim-"));
   draftsRoot = path.join(root, "drafts");
   rendersRoot = path.join(root, "project", "renders", "delivery");
@@ -51,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(state.userData, { recursive: true, force: true });
   state.db?.close();
   state.db = null;
 });
