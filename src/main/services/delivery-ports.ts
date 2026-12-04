@@ -3,9 +3,15 @@ import path from "node:path";
 import { getDatabase } from "../database/connection";
 import { DeliveryError, type DeliveryErrorCode } from "../edit-plan/errors";
 import type { CepOverlay, CepSpec } from "../edit-plan/schemas";
-import { ffmpegRenderSegments, ffprobeMedia, SegmentRenderError } from "../media/ffmpeg";
+import {
+  ffmpegBurnSubtitles,
+  ffmpegRenderSegments,
+  ffprobeMedia,
+  SegmentRenderError,
+} from "../media/ffmpeg";
 import { verifySegmentFrames } from "./mp4-frame-probe";
 import { deriveTimeline } from "../edit-plan/time";
+import { burnDecision, srtPathFor, toSrt } from "../edit-plan/subtitles";
 import {
   createNativeJianyingDrafts,
   type NativeTimelineOutro,
@@ -158,6 +164,23 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         throw new DeliveryError("ffmpeg_exit", message);
       }
 
+      // 字幕（§25.124）：只有 CEP 明确写 burned_in 且确有字幕时才烧，烧完覆盖原成片。
+      const burn = burnDecision({ mode: spec.captions.mode, captionCount: spec.captions.segments.length });
+      let srtPath: string | null = null;
+      if (burn.burn) {
+        srtPath = srtPathFor(outputPath);
+        fs.writeFileSync(srtPath, toSrt(spec.captions.segments), "utf8");
+        const burned = `${outputPath}.burned.mp4`;
+        context.onProgress({ stage: "burning_subtitles", percent: 0 });
+        try {
+          await ffmpegBurnSubtitles({ inputPath: outputPath, srtPath, outputPath: burned, signal: context.signal });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new DeliveryError("ffmpeg_exit", `字幕烧录失败：${message}`);
+        }
+        fs.rmSync(outputPath, { force: true });
+        fs.renameSync(burned, outputPath);
+      }
       const probe = await ffprobeMedia(outputPath).catch(() => null);
       // 画面来源证据：逐段取「成片中点那一帧」与「声明素材对应偏移处那一帧」比对。
       // 不用场景检测：实测 testsrc→smptebars 这类切换 scene 分数测不出来（阈值降到 0.02 仍漏），
@@ -190,6 +213,8 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         sequence: spec.segments.map((segment) => segment.assetId),
         sequenceSource: "spec",
         frameMatches: frames ? frames.matches : null,
+        subtitlesBurned: burn.burn,
+        srtPath,
         frameCoverage,
       };
     },

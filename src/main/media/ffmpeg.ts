@@ -400,3 +400,64 @@ export async function ffmpegRenderSegments(options: RenderSegmentsOptions): Prom
   }
 }
 
+
+export interface BurnSubtitlesOptions {
+  inputPath: string;
+  srtPath: string;
+  outputPath: string;
+  fontSize?: number;
+  marginV?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * 把 SRT 烧进画面（§25.124）。
+ *
+ * 单独一遍而不是并进 `ffmpegRenderSegments`：烧录要在**拼接完成之后**做，字幕时间才
+ * 对齐整条时间线；并进拼接那一遍会按段各烧一次，跨界字幕会被切成两半。
+ */
+export async function ffmpegBurnSubtitles(options: BurnSubtitlesOptions): Promise<void> {
+  const { inputPath, srtPath, outputPath, fontSize = 18, marginV = 36, signal } = options;
+  if (signal?.aborted) throw new Error("FFMPEG_CANCELLED");
+  const style = [
+    `FontSize=${fontSize}`,
+    `Outline=1`,
+    `Shadow=0`,
+    `MarginV=${marginV}`,
+    "Alignment=2",
+  ].join(",");
+  const filter = `subtitles=@SRT@:force_style='${style}'`.replace("@SRT@", escapeSubtitlesPath(srtPath));
+  await new Promise<void>((resolve, reject) => {
+    const args = [
+      "-y", "-hide_banner", "-nostdin",
+      "-i", inputPath,
+      "-vf", filter,
+      "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+      "-c:a", "copy",
+      "-movflags", "+faststart",
+      "-f", "mp4",
+      outputPath,
+    ];
+    const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
+    let stderrTail = "";
+    const abortHandler = () => proc.kill("SIGKILL");
+    signal?.addEventListener("abort", abortHandler, { once: true });
+    proc.stderr.on("data", (chunk) => (stderrTail = (stderrTail + chunk.toString()).slice(-2000)));
+    proc.on("error", (err) => {
+      signal?.removeEventListener("abort", abortHandler);
+      reject(new Error(`FFmpeg 字幕烧录启动失败: ${err.message}`));
+    });
+    proc.on("close", (code) => {
+      signal?.removeEventListener("abort", abortHandler);
+      if (signal?.aborted) reject(new Error("FFMPEG_CANCELLED"));
+      else if (code !== 0) reject(new Error(`FFmpeg 字幕烧录退出码 ${code}: ${stderrTail.slice(-500)}`));
+      else resolve();
+    });
+  });
+}
+
+/** filtergraph 里的文件名：先转正斜杠，再转义 `:` 与 `'`，整体加单引号。 */
+function escapeSubtitlesPath(filePath: string): string {
+  const normalized = path.resolve(filePath).replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  return `'${normalized}'`;
+}

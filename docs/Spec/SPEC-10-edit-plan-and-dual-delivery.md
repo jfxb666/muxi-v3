@@ -1554,6 +1554,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十一轮：复用/重做讲给用户听（`src/renderer/src/lib/delivery-reuse-note.ts`，§25.121）——省下的渲染要说，重做的原因更要说 |
 | 2026-12-05 | 第一百二十二轮：交接说明（`src/renderer/src/lib/delivery-handoff.ts` + 面板按钮，§25.122）——终态按钮铺满时，缺的是导航 |
 | 2026-12-05 | 第一百二十三轮：CEP 带上字幕（`src/main/edit-plan/captions.ts` + from-variant + 面板，§25.123）——数据一直在库里，缺的是接进 CEP；模式只能是校对用 |
+| 2026-12-05 | 第一百二十四轮：字幕烧录（`src/main/edit-plan/subtitles.ts` + `ffmpegBurnSubtitles` + 端口，§25.124）——单独一遍，路径转义靠四种写法实测 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3949,3 +3950,34 @@ WHERE j.id = ?
 **验收**：`tests/edit-plan-captions.test.ts` 10 例（平移、跨界裁剪、片段外丢弃、空白丢弃、缺证据、交错排序、概况、越界、重叠）+ `tests/edit-plan-from-variant.test.ts` +3 例（写入 `oversight_only`、无转写时告警、越界被 `captions_bounds` 拦成 rejected）+ `tests/plan-segments.test.ts` +3 例。全量 **194 文件 / 1357 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **已知边界（下一阶段）**：能带字幕，但还不能**烧录**字幕。要烧录需要：`mp4` 端口把 `captions.segments` 转成 SRT 并作为 `-vf subtitles=` 滤镜输入，剪映侧则要真正写一条字幕轨（当前适配器不支持）。两者都会改变「CEP → 产物」的字节级结果，应当单独一轮做，并同时补 A 类检查（字幕区域暗场/文字像素统计）。
+
+### 25.124 把字幕真的烧进 MP4：单独一遍、路径转义靠实测（2026-12-05，第一百二十四轮）
+
+**问题**：上一轮把转写接进了 CEP，但模式只能写 `oversight_only`——**能带字幕，不能有字幕画面**。要烧就得改产物字节，因此必须由 CEP 明确声明，而不是「看起来用户想要」。
+
+**烧录条件**（`burnDecision`）：`captions.segments.length > 0` **且** `mode === "burned_in"`。三态都有用例：声明并烧（pass）、烧了没旁挂 SRT（warn）、声明 burned_in 却没烧（**fail**——接口承诺没兑现）、没声明则不生成这条检查（校对用字幕不是缺陷）。
+
+**为什么单独一遍**：烧录必须在**拼接完成之后**做。并进 `ffmpegRenderSegments` 会按段各烧一次，跨界字幕被切成两半，且段内时间基不同。所以新增 `ffmpegBurnSubtitles({inputPath, srtPath, outputPath})`，写完再 `rename` 覆盖原成片，旁挂 `.srt` 留在同目录供人工复核。
+
+**路径转义是这一轮最贵的经验**。`subtitles` 滤镜的 `filename` 参数里，冒号是参数分隔符，Windows 盘符必踩。手动实测四种写法：
+
+| 写法 | 结果 |
+| --- | --- |
+| `subtitles=C:/x/y.srt` | Invalid argument |
+| `subtitles='C:/x/y.srt'` | Invalid argument |
+| `subtitles=C\:/x/y.srt` | Invalid argument |
+| `subtitles='C\:/x/y.srt'` | **成功** |
+
+即：**引号在内、转义冒号在外**都要有。`escapeSubtitlesPath` 按此实现（反斜杠转正斜杠 → `:` 转 `\:` → `'` 转 `\'` → 整体加单引号），并有纯函数用例锁住形状。
+
+**验收**：
+
+| 用例 | 证明了什么 |
+| --- | --- |
+| `tests/delivery-subtitle-burn.test.ts`（真 FFmpeg） | 纯色底 + SRT 烧录后：成片可解码、时长漂移 ≤40ms、**同一时刻缩略帧平均通道差 > 0.5**（像素真的变了，滤镜生效而不是静默跳过） |
+| `tests/edit-plan-subtitles.test.ts` 11 例 | SRT 时间格式、换行压平、空白/零长度跳过、编号连续、空清单返回空串、烧录三态、旁挂路径、转义形状 |
+| `tests/delivery-subtitle-qa.test.ts` 4 例 | `mp4_subtitles_burned` 四态 |
+
+全量 **197 文件 / 1373 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**已知边界**：CEP 目前没有把 `mode` 改成 `burned_in` 的入口（`from-variant` 只写 `oversight_only`），所以烧录路径在真实交付里要等下一轮的面板开关；剪映侧仍然不写字幕轨——那边不是加个参数的事，是适配器不支持字幕轨，属于另一条线。

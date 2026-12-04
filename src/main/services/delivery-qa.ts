@@ -48,6 +48,10 @@ export interface Mp4Facts {
   outputOnDisk?: boolean;
   /** true 表示段序来自产物解复用；false/缺省表示只是把 CEP 段序回显了一遍（不能算证据）。 */
   sequenceVerified?: boolean;
+  subtitlesBurned?: boolean;
+  srtPath?: string | null;
+  /** CEP 是否声明要烧字幕（burned_in 且有字幕）。 */
+  captionsRequested?: boolean;
   /** 逐段的「成片帧 vs 素材帧」比对结果；null/缺省表示没测到（不能当通过）。 */
   frameMatches?: readonly { index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }[] | null;
   /** 覆盖范围：没有它就只能说「核过的都对」，不能说「都对」。 */
@@ -171,6 +175,22 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
         unverified,
         total: coverage?.total ?? null,
       },
+    });
+  }
+  // 字幕（§25.124）：声明 burned_in 就必须真的烧过，且旁挂 SRT 在盘上。
+  if (facts.captionsRequested) {
+    const burned = facts.subtitlesBurned === true;
+    const srt = typeof facts.srtPath === "string" && facts.srtPath.length > 0;
+    checks.push({
+      id: "mp4_subtitles_burned",
+      level: "A",
+      status: burned && srt ? "pass" : burned ? "warn" : "fail",
+      message: burned
+        ? srt
+          ? "字幕已烧进画面，旁挂 SRT 已留存"
+          : "字幕已烧进画面，但没有旁挂 SRT（无法复核文案）"
+        : "CEP 声明 burned_in，但产物里没有字幕烧录",
+      evidence: { burned, srtPath: facts.srtPath ?? null },
     });
   }
   return checks;

@@ -592,6 +592,9 @@ export interface Mp4PortResult {
   frameMatches?: Array<{ index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }> | null;
   /** 画面比对的覆盖范围：核了哪些段、跳过哪些、哪些没核到。 */
   frameCoverage?: { checked: number[]; skipped: number[]; unverified: number[]; total: number } | null;
+  /** 字幕是否真的烧进画面；旁挂 SRT 路径留作核对。 */
+  subtitlesBurned?: boolean;
+  srtPath?: string | null;
 }
 
 export interface JianyingPortResult {
@@ -771,6 +774,9 @@ function finishMp4(
     sequenceVerified: result.sequenceSource === "probed",
     frameMatches: result.frameMatches ?? null,
     frameCoverage: result.frameCoverage ?? null,
+    subtitlesBurned: result.subtitlesBurned === true,
+    srtPath: result.srtPath ?? null,
+    captionsRequested: plan.spec.captions.mode === "burned_in" && plan.spec.captions.segments.length > 0,
   });
   return settle(
     row,
