@@ -1088,31 +1088,35 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ## 15. IPC / preload / 渲染层影响面
 
-### 15.1 新增 channel（17 个契约 channel + 1 个宿主内部扩展，1641 行的 `register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+### 15.1 新增 channel（21 个契约 channel + 1 个宿主内部扩展，`register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
 
 统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
-| channel | 入参（zod） | 返回 | 说明 |
+| channel | 入参（字段名，`?` 为可选） | 返回 | 说明 |
 | --- | --- | --- | --- |
-| `muxi:editPlans:create` | `{ projectId, batchId?, variantId?, spec, createdBy }` | `EditPlanView` | L1/L2 校验后落库（`draft`） |
-| `muxi:editPlans:validate` | `{ projectId, planId }` | `{ status, checks[] }` | L1–L4 全跑，写 `validation_json` |
-| `muxi:editPlans:get` | `{ projectId, planId }` | `EditPlanView` | |
-| `muxi:editPlans:list` | `{ projectId, variantId?, batchId?, status?, limit }` | `EditPlanView[]` | `limit ≤ 200` |
-| `muxi:editPlans:lock` | `{ editPlanId }` | `EditPlanView` | `validated→locked`；锁定只锁内容，可被新版本取代（§8.2 #3 / §25.11） |
-| `muxi:editPlans:regenerate` | `{ editPlanId, createdBy }` | `{ plan, warnings }` | 丢弃段级改动、回到方案重新派生一版并取代基线；非方案派生 → `invalid_input`；基线已 superseded → `invalid_state`（§25.15） |
-| `muxi:editPlans:chain` | `{ editPlanId }` | `{ plans: PlanChainEntry[] }` | 版本链：递归 CTE 上下双向查找，`isHead` 标链尾；成环也终止（§25.14） |
-| `muxi:editPlans:diff` | `{ leftPlanId, rightPlanId }` | `EditPlanDiff` | 段级差异：按「素材 + 入点」对齐，删段不算重排；跨项目 → `spec_invalid`（§25.13） |
-| `muxi:editPlans:revise` | `{ editPlanId, segments[{ assetId, srcInMs, srcOutMs, role?, audioMode? }], createdBy }` | `EditPlanView`（新行） | 段级改版：只换段清单，其余字段沿用基线；continuity 由服务端按「同素材且首尾相接」推导；新版本照常走 L1/L2 与批次窗口（§25.12） |
-| `muxi:editPlans:supersede` | `{ projectId, planId, spec, createdBy }` | `EditPlanView`（新行） | 事务内：插新行 + 旧行置 `superseded`；旧行已 superseded → `invalid_state`；locked 可被取代但内容不变 |
-| `muxi:delivery:preflight` | `{ editPlanId, targets? }` | `PreflightResult` | 交付前预检：计划状态 / 素材可读 / 输出目录 / 磁盘 / 草稿库 / CLI；不重算哈希（§25.16） |
-| `muxi:delivery:start` | `{ projectId, planId, targets: ('mp4'\|'jianying')[], mode: 'ensure'\|'recreate' }` | `{ jobs: DeliveryJobView[] }` | 幂等入口 |
-| `muxi:delivery:get` | `{ jobId }` | `DeliveryJobView` | |
-| `muxi:delivery:list` | `{ projectId, planId?, status?, limit }` | `DeliveryJobView[]` | |
-| `muxi:delivery:aggregate` | `{ projectId, planId }` | `{ aggregate, mp4?, jianying? }` | 派生值，不落库 |
-| `muxi:delivery:cancel` | `{ jobId }` | `DeliveryJobView` | mp4 附带 `cancelRender` |
-| `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码直接拒 `not_retryable` |
-| `muxi:delivery:executeNext` | 无 | `DeliveryJobView \| null` | **实现扩展**（13 个契约 channel 之外）：认领队首 queued 任务并同步跑完；队列空时返回 `null` |
+| `muxi:editPlans:create` | `{ projectId, batchId?, variantId?, spec, createdBy }` | `EditPlanView` | L1/L2 校验后落库（`draft` 或 `rejected`） |
+| `muxi:editPlans:createFromVariant` | `{ variantId, createdBy, supersedesPlanId? }` | `{ plan, warnings }` | 从方案派生 CEP；批次窗口不满足 → `rejected`（§25.4 / §25.22） |
+| `muxi:editPlans:validate` | `{ editPlanId }` | `EditPlanView` | L1–L4 全跑并写回 `validation_json`；写回带状态谓词（§25.59） |
+| `muxi:editPlans:get` | `{ editPlanId }` | `EditPlanView` |  |
+| `muxi:editPlans:list` | `{ projectId, variantId?, limit?, offset? }` | `{ plans, total }` | `limit ≤ 200`，`offset` 用于分页（§25.11） |
+| `muxi:editPlans:regenerate` | `{ editPlanId }` | `{ plan, warnings }` | 丢弃段级改动、回到方案重新派生并取代基线（§25.15） |
+| `muxi:editPlans:chain` | `{ editPlanId }` | `{ plans: PlanChainEntry[] }` | 递归 CTE 上下双向查找，成环也终止（§25.14） |
+| `muxi:editPlans:diff` | `{ leftPlanId }` | `EditPlanDiff` | 段级差异：按「素材 + 入点」对齐，删段不算重排（§25.13） |
+| `muxi:editPlans:revise` | `{ editPlanId, segments, createdBy }` | `EditPlanView`（新行） | 只换段清单；continuity 由服务端推导（§25.12） |
+| `muxi:editPlans:lock` | `{ editPlanId }` | `EditPlanView` | `validated→locked`；锁定只锁内容，可被新版本取代（§8.2 / §25.11） |
+| `muxi:editPlans:supersede` | `{ editPlanId, spec, createdBy }` | `EditPlanView`（新行） | 事务内插新行 + 旧行置 `superseded` |
+| `muxi:delivery:preflight` | `{ editPlanId, targets? }` | `PreflightResult` | 计划状态 / 素材 / 输出目录 / 磁盘 / 草稿库 / CLI（§25.16 / §25.23） |
+| `muxi:delivery:start` | `{ editPlanId, targets?, mode?, acknowledgeWarnings? }` | `{ jobs: DeliveryJobView[] }` | 幂等入口；快照过期 → `preflight_stale`（§25.51） |
+| `muxi:delivery:get` | `{ jobId }` | `DeliveryJobView` |  |
+| `muxi:delivery:list` | `{ projectId, editPlanId?, statuses?, targets?, limit? }` | `DeliveryJobView[]` | 过滤在 SQL 里做（§25.47） |
+| `muxi:delivery:aggregate` | `{ editPlanId }` | `{ aggregate, mp4, jianying }` | 派生值，不落库 |
+| `muxi:delivery:cancel` | `{ jobId }` | `DeliveryJobView` | 幂等；会中断真在跑的端口（§25.35） |
+| `muxi:delivery:diagnose` | `{ jobId }` | `DeliveryDiagnostics` | 只读聚合，含同项目审计（§25.19 / §25.69） |
+| `muxi:delivery:exportDiagnostics` | `{ jobId }` | `{ path }` | 写 `<userData>/diagnostics/*.json`，不上传（§25.19） |
+| `muxi:delivery:audit` | `{ projectId? }` | `{ checked, issues[] }` | 只读一致性审计，只报不修（§25.67） |
+| `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
+| `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
 
-**实现对齐说明（2026-12-03）**：落地时入参形态收敛为 `{ editPlanId }`（`editPlans:*`）与 `{ jobId }`（`delivery:get/cancel/retry`）——服务层从行里反查 `project_id` 并做归属校验，所以上表的 `{ projectId, planId }` 读作 `{ editPlanId }`。§15.2 中 `muxi:render:startVariant` 增加可选 `editPlanId` 尚未接线（render 侧仍走既有 variant 路径），列为下一阶段任务，不在本次实现范围内。
+**字段名的唯一来源**：上表入参列由 `register-delivery-ipc.ts` 的 zod schema 生成，`tests/spec-ipc-fields.test.ts` 逐 channel 比对——文档与代码再出现字段名分歧时用例直接红。类型与约束不在表里重复，看 schema。`muxi:render:startVariant` 增加可选 `editPlanId` 尚未接线，列为下一阶段任务。
 ### 15.2 变更 channel（向后兼容）
 
 | channel | 变更 | 兼容性 |
@@ -1493,6 +1497,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第七十一轮：主路径自检 10→12 行（`tests/acceptance-run.test.ts`，§25.70）——自检与诊断包字段完整性进入真交付验收 |
 | 2026-12-04 | 第七十二轮：SPEC 与代码漂移守卫（`tests/spec-drift.test.ts`，§25.71）——16 条结论逐条对应符号，注入式反证过 |
 | 2026-12-04 | 第七十三轮：半自动漂移扫描（`tests/spec-identifiers.test.ts`，§25.72）——抓到文档 5 处 `deliveryJobId` 与实现 `jobId` 不一致 |
+| 2026-12-04 | 第七十四轮：§15.1 入参表改由 schema 生成并被 `tests/spec-ipc-fields.test.ts` 钉住（§25.73）——删掉「读作」补丁，纠正 17→21 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2842,3 +2847,25 @@ const forbidden: JobFieldPatch = {
 **扫描自检**：先断言抽出的标识符数量 > 60。正则失效时会给空集，那样「零缺失」毫无意义——这条断言让扫描哑火变成失败，而不是通过。
 
 **验收**：全量 **147 文件 / 987 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.73 字段级合同：表从 schema 生成，再被用例钉回去（2026-12-04，第七十四轮）
+
+**问题不是个别字段写错，而是那张表一直是手写复刻**。§15.1 的 22 行入参里，`{ projectId, planId }` 这种写法在实现里早已是 `{ editPlanId }`，而文档用一句「实现对齐说明：上表的 `{ projectId, planId }` 读作 `{ editPlanId }`」打了补丁——**需要读者做翻译的合同，等于没有合同**。
+
+**两步修法**：
+
+1. **表由代码生成**：`register-delivery-ipc.ts` 里每个 `handle("muxi:…")` 对应的 zod schema，取其顶层键与 `.optional()`，生成 `{ editPlanId, targets? }` 这样的入参列；返回列与说明列保持人工维护（它们表达意图，不能从代码读出来）。同时删掉那句「读作」的补丁，改成「字段名的唯一来源」。
+2. **用例钉回去**：`tests/spec-ipc-fields.test.ts` 三条断言——扫描有效（≥20 channel 且每个能解析出字段）、每个 channel 都有表行、字段名与可选性**逐项相等**。
+
+**顺带修正两处陈旧计数**：标题原写「17 个契约 channel」，实际 **21 个**（`audit` 等几个是后来加的，标题没跟上）；表格与 `DELIVERY_CHANNEL_LOCK_KEYS` 的 22 条（含 `executeNext`）现在一致。
+
+**解析上的两个坑**（都靠「第一跑的输出不对」发现）：
+
+| 现象 | 原因 | 修法 |
+| --- | --- | --- |
+| 一批 channel 的字段变成 `{ }` | schema 用简写 `z.object({ editPlanId })`，而我的键正则要求 `key:` | 正则接受「后面是 `:`、`,` 或行尾」 |
+| 表格里 13 行匹配得到、9 行匹配不到 | 行内用 `\|` 转义了竖线（`targets: ('mp4'\|'jianying')[]`），破坏 `[^\|]*` 的表格式解析 | 放弃「按行解析旧表」，改为整表生成 |
+
+**反证**：把 `muxi:editPlans:get` 那行改成 `{ editPlanId, projectId }` → 用例红并逐字指出「表 [editPlanId, projectId] / 代码 [editPlanId]」；还原后转绿。
+
+**验收**：全量 **148 文件 / 990 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
