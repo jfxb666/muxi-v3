@@ -147,6 +147,12 @@ export interface DeliveryReclaimablesInput {
   projectId: string;
 }
 
+/** 清理审计：最近若干次清理。 */
+export interface DeliveryReclaimHistoryInput {
+  projectId: string;
+  limit?: number;
+}
+
 /** 执行清理：token 来自上一次扫描，paths 是用户逐项勾选的路径。 */
 export interface DeliveryReclaimInput {
   projectId: string;

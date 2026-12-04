@@ -76,7 +76,7 @@ describe("v30 edit-plan-and-dual-delivery", () => {
   it("重复执行 runMigrations 幂等，不重复建表", () => {
     runMigrations(db);
     const versions = (db.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as { c: number }).c;
-    expect(versions).toBe(30);
+    expect(versions).toBe(31);
   });
 
   it("外键完整：foreign_key_check 为空", () => {

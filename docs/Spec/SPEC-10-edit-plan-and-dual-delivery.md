@@ -1119,6 +1119,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:overview` | `{ projectId, editPlanId?, queueLimit? }` | `{ aggregate, stats, health, queue, at }` | 面板轮询的一次性快照：同一屏的数字来自同一时刻（§25.107） |
 | `muxi:delivery:reclaimables` | `{ projectId }` | `ReclaimReportDto` | 无引用项清单 + 清单指纹 `token`（§25.116） |
 | `muxi:delivery:reclaim` | `{ projectId, token, paths }` | `ReclaimRunResultDto` | 带指纹的安全删除：指纹不符整批拒绝（§25.117） |
+| `muxi:delivery:reclaimHistory` | `{ projectId, limit? }` | `ReclaimHistoryDto` | 最近若干次清理的审计记录，新的在前（§25.118） |
 | `muxi:delivery:diskUsage` | `{ projectId }` | `DiskUsageReportDto` | 成品/草稿/数据库三处占用：只扫不删、有界扫描（§25.115） |
 | `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
@@ -1547,6 +1548,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十五轮：磁盘占用（`src/main/services/delivery-disk-usage.ts` + `muxi:delivery:diskUsage`，§25.115）——「越跑越满」第一次有数字 |
 | 2026-12-05 | 第一百一十六轮：可清理清单（`src/main/services/delivery-reclaim.ts` + `muxi:delivery:reclaimables`，§25.116）——只报无引用项，删除留给下一步 |
 | 2026-12-05 | 第一百一十七轮：带指纹的安全删除（`src/main/services/delivery-reclaim.ts` + `muxi:delivery:reclaim`，§25.117）——清单变了就一项都不删 |
+| 2026-12-05 | 第一百一十八轮：清理审计留痕（`reclaim_records` v31 + `muxi:delivery:reclaimHistory`，§25.118）——删了什么、多大、按哪份清单 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3813,3 +3815,20 @@ WHERE j.id = ?
 **验收**：`tests/delivery-reclaim-run.test.ts` 6 例（指纹一致删除并返回字节数、清单变了整批拒绝、只删清单内路径其余记 refused、有引用产物删不掉、扫描后被外部删掉同样指纹失效、空选择报 `invalid_input`）；`tests/reclaim-confirm.test.ts` 7 例（提示两段文案、预览裁剪、结果摘要的三种情形）。全量 **189 文件 / 1307 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **新增错误码**：`stale_reclaim_list`（不可重试）——同时补进了 `delivery-copy` 与 `delivery-troubleshooting` 两张表，靠的还是 §25.25 那个「`Record<DeliveryErrorCode, …>` 漏一条 tsc 直接报错」的机制。
+
+### 25.118 清理审计：删了什么要能查得到（2026-12-05，第一百一十八轮）
+
+**问题**：§25.117 的删除结果只落在界面一行提示里，重开面板就没了。清理是唯一不可回滚的动作，「谁在什么时候删了哪几项、多大、依据哪份清单」必须留痕——否则出了问题连复盘的材料都没有。
+
+**做法**：migration **v31** 新增 `reclaim_records`（`project_id` FK CASCADE、`list_token`、`removed_count`、`removed_bytes`、`removed_json`、`refused_json`、`created_at`）+ `idx_reclaim_records_project(project_id, created_at DESC)`。`reclaimItems` 在**确有删除**时写一条，`listReclaimRecords(projectId, limit=20)` 用 `rowid DESC` 读回。
+
+**四条判断**：
+
+1. **只记结论，不记文件内容**。审计要能回答「删了几个、多少字节、路径是什么」，不需要把草稿内容拷一份——那既不合规也没用。
+2. **空操作不写流水**。一项都没删时库里不留行：审计的价值在「发生过删除」，堆满「什么也没做」的记录反而稀释信号。
+3. **`list_token` 必存**。事后能核对「当时删的是不是用户确认的那份清单」，这是 §25.117 指纹机制唯一的外部证据。
+4. **坏 JSON 不让接口整体失败**。`removed_json` / `refused_json` 解析失败按空数组返回，条数仍能从 `removed_count` 看出——审计数据损坏是「部分信息丢失」，不是「没有发生」。
+
+**界面**：面板占用行旁追加「上次清理 2 项 · 2 KB · 5 分钟前」（`data-testid="reclaim-history"`），有被拒项时补「（N 项被拒）」。相对时间只到分钟级——清理是低频动作，秒级精度没有信息量。
+
+**验收**：`tests/delivery-reclaim-run.test.ts` 9 例（新增：成功后写审计且指纹/字节与结果一致；空操作不写；按时间倒序且遵守 `limit`）；`tests/reclaim-confirm.test.ts` 10 例（新增：无记录返回 null、条数/字节/相对时间、被拒项与不可解析时间）。全量 **189 文件 / 1313 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

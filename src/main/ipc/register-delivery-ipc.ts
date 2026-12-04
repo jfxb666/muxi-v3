@@ -24,7 +24,7 @@ import { deliveryStats, planDeliveryHistory } from "../services/delivery-stats";
 import { deliveryOverview } from "../services/delivery-overview";
 import { healthFor, rememberProjectPreflight } from "../services/delivery-health";
 import { measureDiskUsage } from "../services/delivery-disk-usage";
-import { findReclaimable, reclaimItems } from "../services/delivery-reclaim";
+import { findReclaimable, listReclaimRecords, reclaimItems } from "../services/delivery-reclaim";
 import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
@@ -111,6 +111,10 @@ const statsSchema = z.object({
 type StatsInput = z.infer<typeof statsSchema>;
 const diskUsageSchema = z.object({ projectId: uuid });
 const reclaimablesSchema = z.object({ projectId: uuid });
+const reclaimHistorySchema = z.object({
+  projectId: uuid,
+  limit: z.number().int().min(1).max(200).optional(),
+});
 const reclaimSchema = z.object({
   projectId: uuid,
   // 指纹：不校验格式细节，交给服务端比对；这里只挡住明显不成形的输入。
@@ -119,6 +123,7 @@ const reclaimSchema = z.object({
 });
 type ReclaimablesInput = z.infer<typeof reclaimablesSchema>;
 type ReclaimInput = z.infer<typeof reclaimSchema>;
+type ReclaimHistoryInput = z.infer<typeof reclaimHistorySchema>;
 type DiskUsageInput = z.infer<typeof diskUsageSchema>;
 
 const planHistorySchema = z.object({
@@ -495,6 +500,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
+  handle("muxi:delivery:reclaimHistory", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(reclaimHistorySchema, raw);
+      return ok({ projectId: input.projectId, records: listReclaimRecords(input.projectId, input.limit ?? 20) });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:diskUsage", (_event, raw: unknown) => {
     try {
       const input = parseInput(diskUsageSchema, raw);
@@ -643,6 +657,7 @@ const _ipcInputLocks: {
   overview: LockInput<OverviewInput, SchemaInputOf<typeof overviewSchema>>;
   reclaimables: LockInput<ReclaimablesInput, SchemaInputOf<typeof reclaimablesSchema>>;
   reclaim: LockInput<ReclaimInput, SchemaInputOf<typeof reclaimSchema>>;
+  reclaimHistory: LockInput<ReclaimHistoryInput, SchemaInputOf<typeof reclaimHistorySchema>>;
   diskUsage: LockInput<DiskUsageInput, SchemaInputOf<typeof diskUsageSchema>>;
   planHistory: LockInput<PlanHistoryInput, SchemaInputOf<typeof planHistorySchema>>;
 } = {
@@ -674,6 +689,7 @@ const _ipcInputLocks: {
   overview: true,
   reclaimables: true,
   reclaim: true,
+  reclaimHistory: true,
   diskUsage: true,
   planHistory: true,
 };
@@ -717,6 +733,7 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:overview": "overview",
   "muxi:delivery:reclaimables": "reclaimables",
   "muxi:delivery:reclaim": "reclaim",
+  "muxi:delivery:reclaimHistory": "reclaimHistory",
   "muxi:delivery:diskUsage": "diskUsage",
   "muxi:delivery:planHistory": "planHistory",
   "muxi:delivery:executeNext": null,

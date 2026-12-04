@@ -15,7 +15,7 @@ import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding"
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
 import { budgetLine, diskFreeFromPreflight, estimateBudget, formatDiskBytes } from "../lib/delivery-budget";
-import { reclaimPrompt, reclaimSummary } from "../lib/reclaim-confirm";
+import { lastReclaimLine, reclaimPrompt, reclaimSummary } from "../lib/reclaim-confirm";
 import {
   impactLine,
   selectionImpact,
@@ -64,6 +64,8 @@ import type {
   PreflightResultDto,
   DiskUsageReportDto,
   ReclaimReportDto,
+  ReclaimHistoryDto,
+  ReclaimRecordDto,
   ReclaimRunResultDto,
   EnvironmentHealthDto,
   DeliveryAuditDto,
@@ -609,16 +611,19 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 可清理清单只报「无引用」项；删除是两段式（§25.117）。
   const [reclaim, setReclaim] = useState<ReclaimReportDto | null>(null);
   const [reclaimArmed, setReclaimArmed] = useState(false);
+  const [reclaimHistory, setReclaimHistory] = useState<ReclaimRecordDto[]>([]);
   const [health, setHealth] = useState<EnvironmentHealthDto | null>(null);
   const loadUsage = useCallback(async () => {
     if (!projectId) return;
-    const [usageResult, reclaimResult] = await Promise.all([
+    const [usageResult, reclaimResult, historyResult] = await Promise.all([
       window.muxi.delivery.diskUsage({ projectId }) as Promise<IpcResult<DiskUsageReportDto>>,
       window.muxi.delivery.reclaimables({ projectId }) as Promise<IpcResult<ReclaimReportDto>>,
+      window.muxi.delivery.reclaimHistory({ projectId, limit: 5 }) as Promise<IpcResult<ReclaimHistoryDto>>,
     ]);
     // 静默失败：占用与可清理项都是辅助信息，读不到不该把面板顶成错误态。
     if (usageResult.ok) setUsage(usageResult.data);
     if (reclaimResult.ok) setReclaim(reclaimResult.data);
+    if (historyResult.ok) setReclaimHistory(historyResult.data.records);
   }, [projectId]);
 
   const runReclaim = useCallback(async () => {
@@ -769,6 +774,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const budget = estimateBudget(selectedPlans, { freeBytes: diskFreeFromPreflight(preflight) });
   const budgetText = budgetLine(budget);
   const prompt = reclaimPrompt(reclaim, reclaimArmed);
+  const lastReclaim = lastReclaimLine(reclaimHistory, Date.now());
   const impactText = impactLine(impact);
   const visibleSelection = selectionState(selectedPlanIds, visiblePlans.map((plan) => plan.id));
   const hiddenNotice = hiddenSelectionNotice(selectedPlanId, visiblePlans, planFilter);
@@ -1139,6 +1145,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                 >
                   {prompt.label}
                 </button>
+              )}
+              {lastReclaim && (
+                <span data-testid="reclaim-history" style={{ color: "var(--color-text-dim)" }}>
+                  {lastReclaim}
+                </span>
               )}
               {usage && usage.warnings.length > 0 && (
                 <span title={usage.warnings.join("；")} style={{ color: "var(--color-amber)" }}>

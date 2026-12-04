@@ -1087,6 +1087,28 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_render_jobs_edit_plan ON render_jobs(edit_plan_id);
     `,
   },
+  {
+    version: 31,
+    name: "reclaim-audit-trail",
+    sql: `
+      -- v31：清理审计（SPEC-10 §25.118）。
+      -- 清理是唯一不可回滚的操作，所以「谁在什么时候删了哪几项」必须留痕；
+      -- 只记结论不记文件内容，路径按原样存（归一化留给查询方）。
+      CREATE TABLE IF NOT EXISTS reclaim_records (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        -- 被确认的那份清单指纹；事后可据此核对「删的是不是他看过的那批」。
+        list_token TEXT NOT NULL,
+        removed_count INTEGER NOT NULL,
+        removed_bytes INTEGER NOT NULL,
+        removed_json TEXT NOT NULL,
+        refused_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_reclaim_records_project
+        ON reclaim_records(project_id, created_at DESC);
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): void {

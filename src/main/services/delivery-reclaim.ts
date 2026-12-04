@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import { DeliveryError } from "../edit-plan/errors";
@@ -254,11 +255,89 @@ export function reclaimItems(input: ReclaimRunInput): ReclaimRunResult {
     }
   }
 
-  return {
+  const at = input.now ?? new Date().toISOString();
+  const record: ReclaimRecord = {
+    id: randomUUID(),
     projectId: input.projectId,
-    removed,
+    listToken: input.token,
+    removedCount: removed.length,
     removedBytes: removed.reduce((sum, item) => sum + item.bytes, 0),
+    removed,
     refused,
-    at: input.now ?? new Date().toISOString(),
+    createdAt: at,
   };
+
+  // 审计：删了就在库里留一条。空操作不写——「没有删除任何项」不需要流水。
+  if (removed.length > 0) recordReclaim(record);
+
+  return {
+    projectId: record.projectId,
+    removed: record.removed,
+    removedBytes: record.removedBytes,
+    refused: record.refused,
+    at: record.createdAt,
+  };
+}
+
+export interface ReclaimRecord {
+  id: string;
+  projectId: string;
+  /** 用户确认的那份清单指纹（与 report.token 相同）。 */
+  listToken: string;
+  removedCount: number;
+  removedBytes: number;
+  removed: Array<{ path: string; bytes: number }>;
+  refused: Array<{ path: string; reason: string }>;
+  createdAt: string;
+}
+
+function recordReclaim(record: ReclaimRecord): void {
+  getDatabase()
+    .prepare(
+      `INSERT INTO reclaim_records (id, project_id, list_token, removed_count, removed_bytes,
+        removed_json, refused_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      record.id,
+      record.projectId,
+      record.listToken,
+      record.removedCount,
+      record.removedBytes,
+      JSON.stringify(record.removed),
+      JSON.stringify(record.refused),
+      record.createdAt,
+    );
+}
+
+/** 最近若干次清理（新的在前）。`rowid` 兜住同一毫秒内的先后。 */
+export function listReclaimRecords(projectId: string, limit = 20): ReclaimRecord[] {
+  const size = Math.max(1, Math.min(200, Math.trunc(limit)));
+  const rows = getDatabase()
+    .prepare(
+      `SELECT id, project_id, list_token, removed_count, removed_bytes, removed_json, refused_json, created_at
+         FROM reclaim_records WHERE project_id = ? ORDER BY rowid DESC LIMIT ?`,
+    )
+    .all(projectId, size) as unknown as Array<Record<string, unknown>>;
+
+  return rows.map((row) => ({
+    id: String(row.id),
+    projectId: String(row.project_id),
+    listToken: String(row.list_token),
+    removedCount: Number(row.removed_count),
+    removedBytes: Number(row.removed_bytes),
+    removed: parseJsonArray<{ path: string; bytes: number }>(row.removed_json),
+    refused: parseJsonArray<{ path: string; reason: string }>(row.refused_json),
+    createdAt: String(row.created_at),
+  }));
+}
+
+function parseJsonArray<T>(value: unknown): T[] {
+  if (typeof value !== "string") return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    // 审计数据坏了不该让历史接口整体失败：坏行按空处理，靠 removed_count 仍能看出发生过。
+    return [];
+  }
 }

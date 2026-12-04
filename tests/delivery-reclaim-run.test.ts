@@ -17,7 +17,7 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { runMigrations } from "../src/main/database/migrations";
-import { findReclaimable, reclaimItems } from "../src/main/services/delivery-reclaim";
+import { findReclaimable, listReclaimRecords, reclaimItems } from "../src/main/services/delivery-reclaim";
 import { MUXI_DRAFT_PREFIX } from "../src/main/services/delivery-disk-usage";
 
 let root: string;
@@ -158,5 +158,40 @@ describe("执行清理", () => {
     expect(() => reclaimItems({ projectId: "p1", token: report.token, paths: [], draftsRoot, rendersRoot })).toThrowError(
       /没有选择要清理的项/,
     );
+  });
+
+  it("删除成功后写入审计记录，指纹与字节数与结果一致", () => {
+    const orphan = makeDraft("ORPHAN-v1", 777);
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+    const result = reclaimItems({ projectId: "p1", token: report.token, paths: [orphan], draftsRoot, rendersRoot });
+
+    const records = listReclaimRecords("p1");
+    expect(records).toHaveLength(1);
+    expect(records[0]?.listToken).toBe(report.token);
+    expect(records[0]?.removedCount).toBe(1);
+    expect(records[0]?.removedBytes).toBe(result.removedBytes);
+    expect(records[0]?.removed).toEqual(result.removed);
+  });
+
+  it("一项都没删时不写审计（空操作不需要流水）", () => {
+    const orphan = makeDraft("ORPHAN-v1", 10);
+    const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+    reclaimItems({ projectId: "p1", token: report.token, paths: [path.join(draftsRoot, "不存在")], draftsRoot, rendersRoot });
+    expect(listReclaimRecords("p1")).toEqual([]);
+    expect(fs.existsSync(orphan)).toBe(true);
+  });
+
+  it("审计按时间倒序返回并遵守 limit", () => {
+    const a = makeDraft("A-v1", 1);
+    const b = makeDraft("B-v1", 2);
+    for (const target of [a, b]) {
+      const report = findReclaimable({ projectId: "p1", draftsRoot, rendersRoot });
+      reclaimItems({ projectId: "p1", token: report.token, paths: [target], draftsRoot, rendersRoot });
+    }
+
+    const all = listReclaimRecords("p1");
+    expect(all).toHaveLength(2);
+    expect(all[0]?.removed[0]?.path).toBe(b);
+    expect(listReclaimRecords("p1", 1)).toHaveLength(1);
   });
 });

@@ -237,6 +237,22 @@ export interface ReclaimReportDto {
   at: string;
 }
 
+export interface ReclaimRecordDto {
+  id: string;
+  projectId: string;
+  listToken: string;
+  removedCount: number;
+  removedBytes: number;
+  removed: Array<{ path: string; bytes: number }>;
+  refused: Array<{ path: string; reason: string }>;
+  createdAt: string;
+}
+
+export interface ReclaimHistoryDto {
+  projectId: string;
+  records: ReclaimRecordDto[];
+}
+
 export interface ReclaimRunResultDto {
   projectId: string;
   removed: Array<{ path: string; bytes: number }>;

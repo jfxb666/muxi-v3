@@ -66,6 +66,7 @@ describe("channel 面", () => {
         "muxi:delivery:overview",
         "muxi:delivery:reclaimables",
         "muxi:delivery:reclaim",
+        "muxi:delivery:reclaimHistory",
         "muxi:delivery:diskUsage",
         "muxi:delivery:planHistory",
         "muxi:delivery:cancel",

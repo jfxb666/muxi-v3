@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ReclaimReportDto, ReclaimRunResultDto } from "../src/shared/schemas/delivery-ipc";
-import { reclaimPrompt, reclaimSummary } from "../src/renderer/src/lib/reclaim-confirm";
+import { lastReclaimLine, reclaimPrompt, reclaimSummary } from "../src/renderer/src/lib/reclaim-confirm";
 
 function report(paths: string[], bytes = 1024): ReclaimReportDto {
   return {
@@ -84,4 +84,50 @@ describe("清理提示", () => {
     };
     expect(reclaimSummary(result)).toBe("没有删除任何项（1 项被拒绝）");
   });
+
+
+  it("历史行：没有记录时不说话", () => {
+    expect(lastReclaimLine([], Date.now())).toBeNull();
+  });
+
+  it("历史行：给条数、字节与相对时间", () => {
+    const now = Date.parse("2026-12-05T10:00:00.000Z");
+    const line = lastReclaimLine(
+      [
+        {
+          id: "r1",
+          projectId: "p1",
+          listToken: "c".repeat(64),
+          removedCount: 2,
+          removedBytes: 2048,
+          removed: [{ path: "/d/a", bytes: 2048 }],
+          refused: [],
+          createdAt: "2026-12-05T09:55:00.000Z",
+        },
+      ],
+      now,
+    );
+    expect(line).toBe("上次清理 2 项 · 2 KB · 5 分钟前");
+  });
+
+  it("历史行：有被拒项时补一句，时间坏掉不编时间", () => {
+    const now = Date.parse("2026-12-05T10:00:00.000Z");
+    const line = lastReclaimLine(
+      [
+        {
+          id: "r2",
+          projectId: "p1",
+          listToken: "d".repeat(64),
+          removedCount: 1,
+          removedBytes: 1024,
+          removed: [{ path: "/d/a", bytes: 1024 }],
+          refused: [{ path: "/d/z", reason: "删除失败" }],
+          createdAt: "not-a-date",
+        },
+      ],
+      now,
+    );
+    expect(line).toBe("上次清理 1 项 · 1 KB · 时间未知（1 项被拒）");
+  });
+
 });

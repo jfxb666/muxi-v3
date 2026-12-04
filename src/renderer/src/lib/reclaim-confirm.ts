@@ -1,4 +1,4 @@
-import type { ReclaimReportDto, ReclaimRunResultDto } from "../../../shared/schemas/delivery-ipc";
+import type { ReclaimRecordDto, ReclaimReportDto, ReclaimRunResultDto } from "../../../shared/schemas/delivery-ipc";
 import { formatDiskBytes } from "./delivery-budget";
 
 /**
@@ -55,4 +55,23 @@ export function reclaimSummary(result: ReclaimRunResultDto): string {
   }
   const removed = `已删除 ${result.removed.length} 项（${formatDiskBytes(result.removedBytes)}）`;
   return result.refused.length > 0 ? `${removed}，${result.refused.length} 项被拒绝` : removed;
+}
+/** 粗粒度相对时间：清理是低频动作，秒级精度没有意义。 */
+function agoLabel(createdAt: string, nowMs: number): string {
+  const at = Date.parse(createdAt);
+  if (Number.isNaN(at)) return "时间未知";
+  const minutes = Math.max(0, Math.round((nowMs - at) / 60000));
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return minutes + " 分钟前";
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return hours + " 小时前";
+  return Math.round(hours / 24) + " 天前";
+}
+
+/** 上一次清理的一句话；没有清理过就返回 null（界面不写「从未」以外的东西）。 */
+export function lastReclaimLine(records: ReclaimRecordDto[], nowMs: number): string | null {
+  const latest = records[0];
+  if (!latest) return null;
+  const base = "上次清理 " + latest.removedCount + " 项 · " + formatDiskBytes(latest.removedBytes) + " · " + agoLabel(latest.createdAt, nowMs);
+  return latest.refused.length > 0 ? base + "（" + latest.refused.length + " 项被拒）" : base;
 }
