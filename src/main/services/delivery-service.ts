@@ -362,15 +362,22 @@ export function startDelivery(input: StartDeliveryInput): StartDeliveryResult {
 
       if (existing) {
         if (mode === "recreate" && ["succeeded", "failed", "cancelled"].includes(existing.status)) {
-          getDatabase()
+          // 条件里再判一次终态：读与写之间任务可能刚被重试/恢复拉起，
+          // 那时重置 attempt 会把它从 running 打回 queued，产生第二个并行执行者。
+          const reset = getDatabase()
             .prepare(
               `UPDATE delivery_jobs
                   SET status = 'queued', mode = 'recreate', attempt = 0,
                       checks_json = NULL, error_code = NULL, error_message = NULL,
                       started_at = NULL, finished_at = NULL, heartbeat_at = NULL, updated_at = ?
-                WHERE id = ?`
+                WHERE id = ? AND status IN ('succeeded','failed','cancelled')`
             )
             .run(now, existing.id);
+          if (Number(reset.changes) !== 1) {
+            // 没重置成功说明它已经不在终态：按现状返回，别谎报「已重新排队」。
+            jobs.push(toView(getRow(existing.id)!));
+            continue;
+          }
           recordEvent(existing, "recreate_requested", { target }, now);
           jobs.push(toView(getRow(existing.id)!));
         } else {

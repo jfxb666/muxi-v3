@@ -182,6 +182,25 @@ describe("取消不会被迟到的写入覆盖", () => {
   });
 });
 
+describe("重新生成只在终态上生效", () => {
+  it("任务还在跑时点「重新生成」不会把它打回队列，也不改写 attempt", () => {
+    const { planId, jobs } = planWithJob();
+    const jobId = jobs[0]!.id;
+    forceStatus(jobId, "running");
+    db.prepare("UPDATE delivery_jobs SET attempt = 2 WHERE id = ?").run(jobId);
+
+    const result = startDelivery({ editPlanId: planId, targets: ["mp4"], mode: "recreate" });
+
+    expect(result.jobs[0]!.status).toBe("running");
+    expect(jobRow(jobId).status).toBe("running");
+    expect(jobRow(jobId).attempt).toBe(2);
+    const events = db
+      .prepare("SELECT COUNT(*) AS c FROM delivery_events WHERE delivery_job_id = ? AND kind = 'recreate_requested'")
+      .get(jobId) as { c: number };
+    expect(events.c).toBe(0);
+  });
+});
+
 describe("恢复只碰「跑了一半」的任务", () => {
   it("running 与 verifying 被退回排队，终态原样不动", () => {
     const { jobs } = planWithJob(["mp4", "jianying"]);

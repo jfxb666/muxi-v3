@@ -1478,6 +1478,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第五十六轮：状态机的「不可能迁移」用例（`tests/delivery-state-transitions.test.ts`，§25.55）——含真并发取消的迟到写入场景 |
 | 2026-12-04 | 第五十七轮：扫描对坏目录逐条容错 + 隔离失败不再谎报（`delivery-service.ts` 的 `quarantineDraftPath` / `reconcileOrphanDrafts`、`tests/delivery-recovery-scan.test.ts`，§25.56）——改名没成功却记「已隔离」，等于给人工排查递假证据 |
 | 2026-12-04 | 第五十八轮：MP4 产物也做磁盘核对，不在磁盘就不投影（`delivery-qa.ts` 的 `mp4_output_present`、`delivery-service.ts` 的投影前置条件、`tests/delivery-projection.test.ts`，§25.57）——上一轮只修了草稿一侧 |
+| 2026-12-04 | 第五十九轮：**修掉 recreate 的读改写竞态**，并把「终态写入必须带状态谓词」变成断言（`delivery-service.ts`、`tests/delivery-terminal-writes.test.ts`，§25.58）——读与写之间任务可能刚被拉起，重置 attempt 会造出第二个执行者 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2506,3 +2507,23 @@ const _ipcInputLocks = { start: true as LockInput<DeliveryStartInput, z.input<ty
 **这轮也顺手做了我承诺的那次扫描**：把伪造端口的 `outputPath` 从 `C:/tmp/renders/...` 改到临时目录并**真写一个 4KB 文件**（`tests/delivery-projection.test.ts`），因为投影现在要求文件真实存在。其余用例的假路径不影响其断言（它们不查投影），保持原样并在 SPEC 记下这个边界——不为了整洁去改 20 处无关夹具。
 
 **验收**：全量 **141 文件 / 954 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.58 唯一一条没有状态谓词的终态写入（2026-12-04，第五十九轮）
+
+**发现方式**：把「终态写入必须带 `WHERE … AND status = '…'`」写成源码级断言后，扫描立刻点出唯一一处例外——`startDelivery` 里 `mode: "recreate"` 的重置语句只有 `WHERE id = ?`。
+
+**为什么它危险**：JS 侧先读 `existing.status` 判断在终态，再发 UPDATE。两步之间任务可能被**恢复扫描**或**重试**刚拉回 `queued`/`running`；此时裸 UPDATE 会把 `attempt` 清零、状态改回 `queued`，于是同一任务出现两个并行执行者——一个已经认领在跑，一个又被排队。
+
+**改法**：`WHERE id = ? AND status IN ('succeeded','failed','cancelled')`，并检查 `changes`；不等于 1 说明它已不在终态，按现状返回视图，**不记 `recreate_requested`**——宁可如实说「没有重新排队」，也不能谎报。
+
+**三类证据**（都在本轮跑过）：
+
+| 类型 | 内容 |
+| --- | --- |
+| 源码级 | `tests/delivery-terminal-writes.test.ts` 3 例：扫描有效（≥4 条改状态的语句）、每条都在 WHERE 里再判 status、状态字面量在允许集合内 |
+| 行为级 | `delivery-state-transitions.test.ts` 新增「任务还在跑时点重新生成 → 仍 running、attempt 不变、无 `recreate_requested` 事件」 |
+| 回归级 | 既有 18 例 `delivery-service` 用例全绿（recreate 的正常路径没被改坏） |
+
+**为什么源码级断言也要写清楚局限**：它只能说明「没有裸写终态的语句」，不能证明并发正确。行为侧那一条才真正把「不该发生的重置」钉住，两者缺一不可。
+
+**验收**：全量 **142 文件 / 958 用例 PASS**（首跑有 3 个 workflow 用例并行超时 11060/14088/13188ms，原样重跑全绿——已知抖动，不放宽阈值）；`tsc -b --noEmit` 0 error；`npm run build` PASS。
