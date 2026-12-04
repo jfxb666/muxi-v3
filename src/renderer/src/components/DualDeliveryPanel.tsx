@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  CheckCircle2, ClipboardList, Film, FolderOpen, Layers, Loader2, Play, RefreshCcw, RotateCcw, Scissors,
-  ShieldAlert, ShieldCheck, Square, XCircle, ClipboardCopy,
+  CheckCircle2, ClipboardList, Film, FolderOpen, Layers, Loader2, Play, RefreshCcw, RotateCcw,
+  Scissors, ShieldAlert, ShieldCheck, Square, XCircle, ClipboardCopy,
 } from "lucide-react";
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
@@ -14,6 +14,8 @@ import { describeRetryOutcome } from "../lib/delivery-queue";
 import { reuseNote } from "../lib/delivery-reuse-note";
 import { buildHandoffText } from "../lib/delivery-handoff";
 import { comparisonNote } from "../lib/delivery-comparison";
+import { escalateEnvironment } from "../lib/delivery-env-escalation";
+import { EnvEscalationStrip } from "./EnvEscalationStrip";
 import { burnChoiceHint, readBurnChoice, saveBurnChoice, type BurnChoice } from "../lib/caption-burn-choice";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import {
@@ -856,6 +858,14 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const budgetText = budgetLine(budget);
   const staleVersionPlans = plans.filter((plan) => needsCurrentVersionDelivery(deliveryCounts.get(plan.id)));
   const staleBudgetText = budgetLine(estimateBudget(staleVersionPlans));
+  // 同一个环境项反复失败时，队列自己不会说「这是同一件事」（§25.139）。
+  const escalation = escalateEnvironment(queueJobs, {
+    disk: {
+      requiredBytes: budget.estimatedBytes,
+      freeBytes: diskFreeFromPreflight(preflight),
+      reclaimableBytes: reclaim?.totalBytes ?? null,
+    },
+  });
   const prompt = reclaimPrompt(reclaim, reclaimArmed);
   const lastReclaim = lastReclaimLine(reclaimHistory, Date.now());
   const impactText = impactLine(impact);
@@ -1080,6 +1090,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       {notice && (
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-mint)" }}>{notice}</div>
       )}
+
+      {escalation && <EnvEscalationStrip escalation={escalation} />}
 
       <DeliveryQueue
         jobs={queueJobs}

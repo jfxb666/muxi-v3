@@ -1570,6 +1570,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十六轮：清理审计可归因 + 同一清单只许删一次（`operator-identity.ts`、v32 `reclaim-attribution`，§25.136）——从「发生过」到「谁决定的」 |
 | 2026-12-05 | 第一百三十七轮：诊断包带上清理记录与「第一嫌疑人」提示（`delivery-diagnostics.ts`、`delivery-reclaim-hint.ts`，§25.137）——产物不见了，先看是不是刚被清理 |
 | 2026-12-05 | 第一百三十八轮：把本次失败和上次成功摆在一起（`delivery-comparison.ts`，§25.138）——同一内容成功过就查环境，内容改过就先看改动 |
+| 2026-12-05 | 第一百三十九轮：同一环境项反复失败时升级成一个动作（`delivery-env-escalation.ts` + `EnvEscalationStrip.tsx`，§25.139）——三次 disk_full 不是三个错误，是一句「腾多少」 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4291,3 +4292,33 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 
 **测试**：`tests/delivery-comparison.test.ts` 6 例（只认同计划同目标且更早、多次成功取最近、同内容指向环境、内容改过先看改动、指纹不全不下结论、无历史/时间坏掉不编用时）。
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **208 文件 / 1449 用例 PASS**；`npm run build` PASS。
+
+### 25.139 同一个原因说三遍也只是一个原因（2026-12-05，第一百三十九轮）
+
+**问题**：队列里三条 `disk_full` 失败，看起来是三条互不相关的错误。用户会分别点三次重试，得到三次同样的失败。等到他自己意识到「这是同一件事」时，已经浪费了三个回合。而真正需要的不是第三条错误说明，是一句量化的建议：腾多少、在哪腾。
+
+**做法**：`src/renderer/src/lib/delivery-env-escalation.ts` 的 `escalateEnvironment(jobs, { disk })`，把同一环境项的重复失败升级成一个动作：
+
+- `REPEAT_THRESHOLD = 3`——两次还能当偶发，三次就不能了；
+- 只统计**环境类**错误码（`environmentCheckForCode` 有映射的六个码），内容类失败（`ffmpeg_exit` 等）再多也不升级；
+- 只统计**最后一次成功之后**的失败：成功过说明环境已经恢复，此时继续喊会训练用户忽略提示；
+- 多个环境项都超阈值时，报失败最多的那一个。
+
+**量化**（`disk_space` 专用，`diskAction`）：
+
+| 已知 | 输出 |
+| --- | --- |
+| 需要 3.0 GB、只剩 1.0 GB、可清理 4.0 GB | 「这次要写 3.0 GB，磁盘只剩 1.0 GB：至少腾出 2.0 GB（可清理清单里有 4.0 GB）」 |
+| 需要 100 B、剩 1 MB | 「磁盘还剩 1.0 MB，够这次的 100 B：失败可能不是空间不足」 |
+| 只有剩余空间 | 「磁盘只剩 1.0 GB：先腾出空间再重试」 |
+| 什么都没测到 | 「磁盘空间不足：先腾出空间再重试」——**不编数字** |
+
+「空间其实够」这条是刻意写的：重复失败会让用户去删文件，而删文件不解决问题时，删掉的代价是纯损失。
+
+**界面**：提示条放在队列上方（`data-testid="env-escalation"`），一条标题（几次、哪一项）+ 一行动作。渲染拆成独立组件 `EnvEscalationStrip`——面板要 mock 一整套 IPC 才能渲染，而取值逻辑已经在 lib 里单独测过，剩下的只是摆放。
+
+**测试**：`tests/delivery-env-escalation.test.ts` 8 例（两次不升级、内容类不升级、成功过不升级、量化腾空数字、空间够时反向提示、无数字不编数字、多项取最多、空队列/全成功不报）+ `tests/env-escalation-strip.render.test.ts` 1 例（`renderToStaticMarkup`）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **210 文件 / 1458 用例 PASS**；`npm run build` PASS。
+
+**一条被测试纠正的判断**：我最初把「环境恢复过就不喊」实现成「按时间排序取最后一条」，结果是只要最新一条是失败就喊——而真正该比的是「最后一次成功」的时间点。写成 `latestSuccessMs` 之后，用例「失败之后成功过，就不再升级」才真的通过。
