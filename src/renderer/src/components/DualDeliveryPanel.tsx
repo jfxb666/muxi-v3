@@ -14,6 +14,13 @@ import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
+import {
+  impactLine,
+  selectionImpact,
+  selectionState,
+  toggleAll,
+  togglePlan,
+} from "../lib/plan-selection";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
 import { batchIdsToFetch, mergeVariantTitles, planOriginLabel } from "../lib/plan-origin";
@@ -87,6 +94,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const [planFilter, setPlanFilter] = useState<PlanFilterId>("all");
   // 一屏几十行时「哪条最该先看」靠排序，不靠读（§25.112）。
   const [planSort, setPlanSort] = useState<PlanSort>("version");
+  // 跨计划选择集：批量操作前先把「这 N 条各自会怎样」摆出来（§25.113）。
+  const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
   const [planTotal, setPlanTotal] = useState(0);
   const [variantTitles, setVariantTitles] = useState<Record<string, string>>({});
   const loadedBatchIds = useRef(new Set<string>());
@@ -713,6 +722,12 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     };
   }, [plans]);
   const filterCounts = planFilterCounts(plans);
+  const impact = selectionImpact(
+    plans.filter((plan) => selectedPlanIds.includes(plan.id)),
+    deliveryCounts,
+  );
+  const impactText = impactLine(impact);
+  const visibleSelection = selectionState(selectedPlanIds, visiblePlans.map((plan) => plan.id));
   const hiddenNotice = hiddenSelectionNotice(selectedPlanId, visiblePlans, planFilter);
   // 三步引导：只指「下一步」，全部走通后自己消失（常驻引导会变成噪音）。
   const steps = onboardingSteps({
@@ -1059,10 +1074,40 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               })}
             </span>
           </div>
+          {impactText && (
+            <div
+              className="flex flex-wrap items-center gap-2 rounded-md px-2 py-1 text-[9.5px]"
+              data-testid="plan-impact"
+              style={{ background: "var(--color-surface-2, rgba(255,255,255,0.04))" }}
+            >
+              <span style={{ color: impact.blocked > 0 ? "var(--color-amber)" : "var(--color-text-muted)" }}>
+                {impactText}
+              </span>
+              <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
+                批量交付尚未开放：先看清每条会怎样，再一条条开始。
+              </span>
+              <button className="mui-btn !px-2 !py-0.5 !text-[9px]" onClick={() => setSelectedPlanIds([])}>
+                清除选择
+              </button>
+            </div>
+          )}
           <div className="mui-table-wrap !border-0">
             <table>
               <thead>
                 <tr>
+                  <th className="w-6">
+                    <input
+                      type="checkbox"
+                      aria-label="全选当前筛选"
+                      data-testid="plan-select-all"
+                      checked={visibleSelection === "all"}
+                      ref={(node) => {
+                        if (node) node.indeterminate = visibleSelection === "some";
+                      }}
+                      disabled={visiblePlans.length === 0}
+                      onChange={() => setSelectedPlanIds(toggleAll(selectedPlanIds, visiblePlans.map((plan) => plan.id)))}
+                    />
+                  </th>
                   <th>计划</th>
                   <th>版本</th>
                   <th>状态</th>
@@ -1074,7 +1119,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
               <tbody>
                 {visiblePlans.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="text-center text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+                    <td colSpan={7} className="text-center text-[10px]" style={{ color: "var(--color-text-dim)" }}>
                       当前筛选下没有计划；切到「全部」看看。
                     </td>
                   </tr>
@@ -1107,6 +1152,16 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                       }}
                       style={{ cursor: "pointer", background: active ? "var(--color-surface-2, rgba(255,255,255,0.04))" : undefined }}
                     >
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`选择计划 ${row.id}`}
+                          data-testid={`plan-select-${row.id}`}
+                          checked={selectedPlanIds.includes(row.id)}
+                          onClick={(event) => event.stopPropagation()}
+                          onChange={() => setSelectedPlanIds(togglePlan(selectedPlanIds, row.id))}
+                        />
+                      </td>
                       <td title={row.id}>
                         <div className="font-mono text-[9.5px]">{row.id.slice(5, 13)}…</div>
                         <div className="max-w-[200px] truncate text-[9px]" style={{ color: "var(--color-text-dim)" }}>

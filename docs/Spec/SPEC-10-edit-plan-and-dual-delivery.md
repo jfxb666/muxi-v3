@@ -1539,6 +1539,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十轮：交付来源证据行（`src/renderer/src/lib/delivery-provenance.ts`，§25.110）——只有指纹能把成片钉到版本上 |
 | 2026-12-05 | 第一百一十一轮：计划行的交付足迹（`planDeliveryHistory` + `muxi:delivery:planHistory` + `plan-delivery-badge.ts`，§25.111）——选版本时先看交过几次 |
 | 2026-12-05 | 第一百一十二轮：计划表排序（`src/renderer/src/lib/plan-sort.ts` + 面板，§25.112）——三种显式序，「没交过」排在「零失败」之后 |
+| 2026-12-05 | 第一百一十三轮：跨计划选择集与影响预检（`src/renderer/src/lib/plan-selection.ts` + 计划表复选框，§25.113）——批量之前先说清每条会怎样 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3688,3 +3689,26 @@ WHERE j.id = ?
 **降级**：`counts` 为 `null`/`undefined`（足迹 IPC 未返回或失败）时，`failures`/`recent` 退化为 `version` 序——不显示错误，优先可用。
 
 **验收**：`tests/plan-sort.test.ts` 8 例（默认序且不改入参、失败次数与版本 tie-break、无记录排最后、最近交付序、同键稳定性、空表与缺映射、`topPlanId`、选项与校验）。全量 **183 文件 / 1266 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.113 跨计划选择集与影响预检：批量之前先看清每条会怎样（2026-12-05，第一百一十三轮）
+
+**问题**：计划表能筛、能排、能标足迹，但操作是「选中一条、处理一条」。二十个方案要重试时，用户只能点二十次。而**批量按钮真正的危险不是点错，是看不见**：三条选中项可能分别是「可交付」「待校验」「被拒」，同一个按钮在它们身上是三种结果。
+
+**做法**：`src/renderer/src/lib/plan-selection.ts` 提供选择集与影响预检，本轮只做「看清」，不做批量执行：
+
+- `togglePlan(selected, id)`、`toggleAll(selected, visibleIds)`、`selectionState(selected, visibleIds): "none"|"some"|"all"`；
+- `selectionImpact(selected, counts): PlanImpact{total, deliverable, needsValidation, blocked, withFailures, retryableFailures, neverDelivered}`；
+- `impactLine(impact)` 一句话，按严重程度排序：`已选 3 条 · 可交付 2 · 被拒 1（交付必然失败） · 有失败记录 2 · 其中可重试 1 · 从未交付 1`；
+- `allDeliverable(impact)` 供批量按钮判活。
+
+**五条判断**：
+
+1. **`toggleAll` 只作用于可见集合**。筛选后「全选」不能把看不见的行也选上——批量操作的作用范围必须与用户眼前的东西一致，否则是隐形越权。反向也成立：再点一次只清可见的，隐藏的选中项保留。
+2. **「被拒」要说后果，不只说状态**。`blocked` 的文案是「被拒 N（交付必然失败）」：状态词本身不吓人，后果才说明为什么不该选它。
+3. **`neverDelivered` 单独计数**。从未交付的计划排进批量，多半是第一次真跑——它和「交过但失败」的风险完全不同，混在一起会让人低估首批任务。
+4. **「可重试」是近似，闸门仍在服务端**。这里用「有失败且最近一次不是成功」判断，真正的 `attempt < max_attempts` 与错误码可重试性只有服务端知道；文档与注释都写清这一点，避免前端结论被当成承诺。
+5. **本轮不提供批量执行**。按钮区明确写「批量交付尚未开放：先看清每条会怎样，再一条条开始」——先建立可信的影响视图，再谈批量，顺序反过来就是拿用户数据做实验。
+
+**界面**：计划表首列复选框（表头支持全选/半选 `indeterminate`），行内复选框 `stopPropagation` 不触发行选中；筛选行下出现 `data-testid="plan-impact"` 汇总条，含「清除选择」。
+
+**验收**：`tests/plan-selection.test.ts` 8 例（加入/移除、不可见行不被全选、空可见集不改选择、三态、状态分档、失败计数与可重试近似、影响行为空为 null、`allDeliverable` 判活）。全量 **184 文件 / 1274 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
