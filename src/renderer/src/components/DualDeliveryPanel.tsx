@@ -7,6 +7,7 @@ import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, Progres
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
+import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
@@ -1029,6 +1030,9 @@ function JobCard({
   const failureLines = failedCheckLines(job?.checks ?? []);
   const [showFailures, setShowFailures] = useState(false);
   const [copied, setCopied] = useState<"idle" | "ok" | "fail">("idle");
+  const [showSteps, setShowSteps] = useState(false);
+  // 一句话说「发生了什么」在卡片上，具体动作收进排查清单——两者不该抢同一行。
+  const guide = job?.status === "failed" ? troubleshootingFor(job.error?.code) : null;
   // 只有终态才谈证据：排队中的任务没有 checks，显示「未校验」会吓人。
   const evidence = job && ["succeeded", "failed", "cancelled"].includes(job.status) ? deliveryEvidence(job.checks, target) : [];
   const Icon = target === "mp4" ? Film : Scissors;
@@ -1081,6 +1085,25 @@ function JobCard({
           {job.status === "failed" && (
             <div className="mt-1 text-[9px]" style={{ color: "var(--color-text-dim)" }}>
               {deliveryErrorCopy(job.error?.code).hint}
+            </div>
+          )}
+          {guide && (
+            <div className="mt-1" data-testid="troubleshooting">
+              <button
+                className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
+                aria-expanded={showSteps}
+                onClick={() => setShowSteps((value) => !value)}
+                title="这个错误码对应的一到三步可执行动作"
+              >
+                {showSteps ? "收起排查清单" : "排查清单（" + guide.steps.length + " 步）"}
+              </button>
+              {showSteps && (
+                <ol className="mt-1 ml-4 list-decimal space-y-0.5 text-[9px]" style={{ color: "var(--color-text-muted)" }}>
+                  {guide.steps.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ol>
+              )}
             </div>
           )}
           {failureLines.length > 0 && (

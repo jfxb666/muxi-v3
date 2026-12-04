@@ -1460,6 +1460,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十八轮：首次使用三步引导（`src/renderer/src/lib/delivery-onboarding.ts` + 面板引导条，§25.37）——只指下一步，走通后自动消失 |
 | 2026-12-04 | 第三十九轮：计划表筛选与键盘导航（`src/renderer/src/lib/plan-filter.ts`、`plan-keyboard.ts` + 面板，§25.38）——按「能不能对它做事」分组，行可聚焦、方向键移动 |
 | 2026-12-04 | 第四十轮：失败项可展开并复制成纯文本报告（`src/renderer/src/lib/delivery-report.ts` + 面板 JobCard，§25.39）——证据从 checks[].evidence 摊平，复制失败有兜底 |
+| 2026-12-04 | 第四十一轮：错误码对应可执行的排查清单（`src/renderer/src/lib/delivery-troubleshooting.ts` + 面板，§25.40）——26 个码全覆盖，写不出动作的兜底话被测试禁止 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2122,3 +2123,21 @@ PASS | 聚合 | overall=succeeded
 **为什么报告不带 events**：事件时间线在 `诊断包`（`delivery-diagnostics.ts`）里，那是一份 JSON 文件；检查报告是**粘进对话**用的一小段文本，两者用途不同，不互相膨胀。
 
 **验收**：`tests/delivery-report.test.ts` 10 例（摊平规则、只挑 fail、未知状态不计入、标题行、关键字段、sha 截断、无失败项、clipboard 缺失/抛错兜底）。全量 **129 文件 / 839 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.40 每个错误码都要有一到三步能被做出来的动作（2026-12-04，第四十一轮）
+
+**问题**：卡片上原来只有一行 hint（「这个错误是什么」）。可用户真正卡住的是「现在点哪儿」。验收清单里那张「错误码 → 第一动作」表在文档里，界面没有，等于每次出事都要去翻文件。
+
+**分工**：`delivery-copy.ts` 给**发生了什么**（一行 hint，卡片上）；`delivery-troubleshooting.ts` 给**接下来怎么做**（1–4 步，展开看）。同一个错误码驱动两者，但一行塞不下动作，动作也不该占满卡片。
+
+**写作标准（已用测试固化）**：
+
+1. 每步都必须能在界面上点得到，或能在文件管理器里做得到；
+2. 不写「联系支持」「查看日志」「重启试试看」这类用户无法执行的兜底句——测试直接禁掉这四个短语；
+3. 可重试的错误码，清单里必须出现「重试」（否则用户不知道还能再试）；
+4. 每份清单 1–4 步，每步长度 > 8，避免退化成标签；
+5. `Record<DeliveryErrorCode, TroubleshootingEntry>` 类型锁：**新增错误码而没写清单，`tsc` 直接报错**（本轮就是这样发现漏了 `draft_name_invalid`）。
+
+**本轮测试逼出的一处真实不一致**：`capcut_lint_failed` 在 `RETRYABLE_CODES` 里（可重试），但它的清单只说「看 lint 输出 → 若合法则属映射缺陷」，从头到尾没提可以重试。已补成三步：看 lint → 修完后重试（可重试、次数累计）→ 合法却仍失败才是映射缺陷。**同一件事的两个说法不一致，就是产品在骗人。**
+
+**验收**：`tests/delivery-troubleshooting.test.ts` 8 例（覆盖率、数量一致、未知码 null、非占位句、禁用兜底短语、可重试码含「重试」、草稿库那条同时说清移走加密工程与 5.9 模板、预检两条指向预检与确认）。全量 **130 文件 / 847 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
