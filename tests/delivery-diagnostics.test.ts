@@ -234,3 +234,38 @@ describe("环境归因", () => {
     expect(diag.lastPreflight?.ready).toBeNull();
   });
 });
+
+describe("诊断包里的清理记录（§25.137）", () => {
+  it("带上最近的清理审计，让「产物不见了」有第一嫌疑人", () => {
+    const jobId = failedJob();
+    db.prepare(
+      `INSERT INTO reclaim_records (id, project_id, requested_by, list_token, removed_count, removed_bytes,
+        removed_json, refused_json, created_at) VALUES (?, 'p1', ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      "rec-1",
+      "alice@design-box",
+      "t".repeat(64),
+      2,
+      2048,
+      JSON.stringify([{ path: "C:/drafts/MUXI-a", bytes: 2048 }]),
+      "[]",
+      "2026-12-05T09:00:00.000Z",
+    );
+
+    const diag = buildDeliveryDiagnostics(jobId, new Date("2026-12-05T10:00:00.000Z"));
+
+    expect(diag.reclaim.records).toHaveLength(1);
+    expect(diag.reclaim.records[0]).toMatchObject({
+      requestedBy: "alice@design-box",
+      removedCount: 2,
+      removedBytes: 2048,
+    });
+    expect(diag.reclaim.lastAt).toBe("2026-12-05T09:00:00.000Z");
+  });
+
+  it("没清理过就是空数组 + null，不编一条空记录", () => {
+    const diag = buildDeliveryDiagnostics(failedJob());
+    expect(diag.reclaim.records).toEqual([]);
+    expect(diag.reclaim.lastAt).toBeNull();
+  });
+});

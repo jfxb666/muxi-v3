@@ -9,6 +9,7 @@ import { healthFor, type EnvironmentHealth } from "./delivery-health";
 import { environmentCheckForCode, type EnvironmentCheckRef } from "../../shared/delivery-environment";
 import { DeliveryError } from "../edit-plan/errors";
 import { reconcileDeliveryFingerprint, type FingerprintReport } from "./delivery-fingerprint";
+import { listReclaimRecords } from "./delivery-reclaim";
 
 /**
  * 交付失败的可诊断包（SPEC-10 §25.19）。
@@ -73,6 +74,17 @@ export interface DeliveryDiagnostics {
    * 因此诊断包一次带齐；审计是只读的，生成诊断包不会改动任何任务。
    */
   audit: DeliveryAuditResult;
+  /** 这个项目最近的清理记录（§25.137）：成片/草稿「不见了」常常是有人刚清理过。 */
+  reclaim: {
+    records: Array<{
+      id: string;
+      requestedBy: string;
+      removedCount: number;
+      removedBytes: number;
+      createdAt: string;
+    }>;
+    lastAt: string | null;
+  };
   /**
    * 同项目、同目标最近若干次成功交付的耗时中位数。
    *
@@ -122,6 +134,8 @@ interface EventRow {
 
 /** 事件最多 200 条：诊断包是给人看的，不是审计归档（审计在 delivery_events 里）。 */
 const MAX_EVENTS = 200;
+/** 诊断包里带几条清理审计：够看清「最近一次」就够，不搬整部流水（§25.137）。 */
+const RECLAIM_RECORDS_IN_DIAGNOSTICS = 5;
 
 function parseJson(raw: string | null): unknown {
   if (!raw) return null;
@@ -217,6 +231,16 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
       excludeJobId: row.id,
     }),
     environment: environmentCheckForCode(row.error_code),
+    reclaim: (() => {
+      const records = listReclaimRecords(row.project_id, RECLAIM_RECORDS_IN_DIAGNOSTICS).map((record) => ({
+        id: record.id,
+        requestedBy: record.requestedBy,
+        removedCount: record.removedCount,
+        removedBytes: record.removedBytes,
+        createdAt: record.createdAt,
+      }));
+      return { records, lastAt: records[0]?.createdAt ?? null };
+    })(),
     lastPreflight: healthFor(row.project_id, { now: now.toISOString() }),
   };
 }

@@ -1568,6 +1568,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十四轮：重试与重做的边界（`delivery-service.ts` 的 `planVersionDrifted`/`headPlanOf`，§25.134）——计划改过之后，重试被拒并指向重做 |
 | 2026-12-05 | 第一百三十五轮：漂移时说出重做的代价（`delivery-budget.ts` 的 `redoCostLine`，§25.135）——同一套估算口径，不另立经验值 |
 | 2026-12-05 | 第一百三十六轮：清理审计可归因 + 同一清单只许删一次（`operator-identity.ts`、v32 `reclaim-attribution`，§25.136）——从「发生过」到「谁决定的」 |
+| 2026-12-05 | 第一百三十七轮：诊断包带上清理记录与「第一嫌疑人」提示（`delivery-diagnostics.ts`、`delivery-reclaim-hint.ts`，§25.137）——产物不见了，先看是不是刚被清理 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4251,3 +4252,20 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/reclaim-attribution.test.ts` 4 例（显式身份落库、缺省补身份、空白串不算身份、重放被拒且只留一条审计）。另同步：`tests/migrations.test.ts` 与 `tests/migration-v30.test.ts` 的版本断言 31→32、`tests/spec-ipc-fields.test.ts` 的 §15.1 表行补 `requestedBy?`、`tests/reclaim-confirm.test.ts` 两处历史行断言跟随新格式。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **206 文件 / 1436 用例 PASS**；`npm run build` PASS。
+
+### 25.137 「产物不见了」的第一嫌疑人，不是编码器（2026-12-05，第一百三十七轮）
+
+**问题**：交付失败报障里最常见的因果链不是渲染出错，而是**有人刚清理过目录**——成片被当成孤儿删了、草稿目录被移走，下一次交付才发现文件不存在。而错误码（`ffmpeg_exit`、`io_transient`）会把人往编码器方向带。诊断包里原本完全不提清理这件事。
+
+**做法**：
+
+1. `buildDeliveryDiagnostics` 带 `reclaim: { records[], lastAt }`，取本项目最近 **5** 条（`RECLAIM_RECORDS_IN_DIAGNOSTICS`）。诊断包是给人看的，不是流水导出：够看清「最近一次」就够。
+2. `reclaimHint(diagnostics, nowMs)`：24 小时内的清理才提示（`RECLAIM_HINT_WINDOW_MS`），文案带上时间、操作者、条数与字节，并直说「产物不见了先看这条」。
+3. 摘要从五行变六行（`reclaim` 插在 `audit` 之后、`timing` 之前）——只在有 hint 时出现，其余情况不占位。
+
+**为什么只在时间窗内说**：三个月前的一次清理与今天的失败无关。把无关的旧事摆在摘要里，就是稀释真信号。
+**为什么时钟回拨当成「刚刚」**：时间戳异常时宁可多提一句，也不要因为算不出来而沉默——这正是最需要提示的场景。
+**为什么身份取 `unknown` 时不写**：`unknown` 写进句子只会让人以为系统坏了；缺人就只说时间与数量。
+
+**测试**：`tests/delivery-reclaim-hint.test.ts` 5 例（窗口内文案、窗口外沉默、无身份、无记录/坏时间、时钟回拨）、`tests/delivery-diagnostics.test.ts` +2 例（审计进诊断包、无清理时是空数组 + null）。
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **207 文件 / 1443 用例 PASS**；`npm run build` PASS。

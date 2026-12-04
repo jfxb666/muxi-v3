@@ -1,4 +1,5 @@
 import type { DeliveryDiagnosticsDto } from "../../../shared/schemas/delivery-ipc";
+import { reclaimHint } from "./delivery-reclaim-hint";
 
 /**
  * 诊断包的五段摘要：让人不必打开 JSON 就知道该往哪修。
@@ -11,7 +12,7 @@ import type { DeliveryDiagnosticsDto } from "../../../shared/schemas/delivery-ip
 export type SummaryTone = "mint" | "warning" | "danger" | "neutral";
 
 export interface SummaryLine {
-  key: "environment" | "preflight" | "fingerprint" | "audit" | "timing";
+  key: "environment" | "preflight" | "fingerprint" | "audit" | "timing" | "reclaim";
   label: string;
   value: string;
   tone: SummaryTone;
@@ -33,7 +34,10 @@ function elapsedSeconds(startedAt: string | null, finishedAt: string | null): nu
   return Math.round((finished - started) / 100) / 10;
 }
 
-export function diagnosticSummary(diagnostics: DeliveryDiagnosticsDto): SummaryLine[] {
+export function diagnosticSummary(
+  diagnostics: DeliveryDiagnosticsDto,
+  options: { nowMs?: number } = {},
+): SummaryLine[] {
   const lines: SummaryLine[] = [];
 
   // 1) 这次怪哪个环境项
@@ -94,7 +98,11 @@ export function diagnosticSummary(diagnostics: DeliveryDiagnosticsDto): SummaryL
     tone: issues.length === 0 ? "mint" : "danger",
   });
 
-  // 4) 这次比平时慢多少
+  // 4) 有人刚清理过吗（§25.137）：产物「不见了」的第一嫌疑人，比错误码更靠前。
+  const hint = reclaimHint(diagnostics, options.nowMs ?? Date.now());
+  if (hint) lines.push({ key: "reclaim", label: "最近清理", value: hint, tone: "warning" });
+
+  // 5) 这次比平时慢多少
   const elapsed = elapsedSeconds(diagnostics.job.startedAt, diagnostics.job.finishedAt);
   const baseline = diagnostics.baseline;
   if (elapsed === null) {

@@ -439,6 +439,22 @@ export interface DeliveryDiagnosticsDto {
   baseline: { samples: number; medianPortMs: number | null; medianQaMs: number | null; sufficient: boolean };
   /** 本次失败归到哪个环境检查项（错误码 → 检查项的单一来源在 `shared/delivery-environment.ts`）。 */
   environment: { id: string; label: string } | null;
+  /**
+   * 这个项目最近的清理记录（§25.137）。
+   *
+   * 成片/草稿「不见了」的失败，最常见的原因不是渲染出错，而是有人刚清理过目录。
+   * 诊断包里不提这件事，用户就会顺着错误码往编码器方向查。
+   */
+  reclaim: {
+    records: Array<{
+      id: string;
+      requestedBy: string;
+      removedCount: number;
+      removedBytes: number;
+      createdAt: string;
+    }>;
+    lastAt: string | null;
+  };
   /** 本项目最近一次预检结论；`unknown` 表示没查过，不等于正常。 */
   lastPreflight: EnvironmentHealthDto | null;
 }
