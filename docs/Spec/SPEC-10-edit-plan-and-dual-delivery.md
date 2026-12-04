@@ -1531,6 +1531,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零一轮：交付任务带计划版本（`DeliveryJobView.planVersion`/`planIsHead` + 队列版本标签，§25.101）——平铺的队列里也能看出「这是哪一版的结局」 |
 | 2026-12-04 | 第一百零二轮：队列行打开产物（`artifactPathOf` + `DeliveryQueue` 行内按钮，§25.102）——历史版本的成功产物不必先选中那一版才能打开 |
 | 2026-12-04 | 第一百零三轮：队列里的兄弟目标（`siblingJob`/`siblingNote` + 行内 chip，§25.103）——一个成功一个失败时，行内就能看见另一侧的结局 |
+| 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3509,3 +3510,24 @@ WHERE j.id = ?
 **为什么不做成「按版本聚合成分组行」**：那会重排整个队列，把「最新发生了什么」变成「版本分组树」，而队列的首要职责是时间顺序。加一个 chip 拿到同样信息的 90%，且不改变已有的阅读顺序。
 
 **验收**：`tests/delivery-queue-lines.test.ts` 增至 19 例（取最近一条而非最早、两个方向的标签与语气、无兄弟时不注记、不同计划不串）。全量 **173 文件 / 1202 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.104 心跳过期：进程还活着、子进程已死（2026-12-05，第一百零四轮）
+
+**问题**。崩溃恢复（§12）只在启动时扫一次 `running`/`verifying`。可更常见的故障不是主进程崩溃，而是主进程活着、ffmpeg 或 capcut-cli 卡死、被系统杀掉、或者干脆不返回。这时任务行永远是 `running`，界面永远显示「rendering 42%」，队列头被它占着，用户既看不出卡住，也无从重试——因为「重试」只对 `failed` 有效。
+
+`delivery_jobs.heartbeat_at` 从 v30 起就在写（认领、`progress`、`settle` 三处），但**没有任何人读它**。这一轮把这条已经存在的数据接上。
+
+**做法**。`requeueStaleDeliveries({ now?, staleAfterMs? })`：心跳超过 `STALE_HEARTBEAT_MS = 15 * 60_000` 的 `running`/`verifying` 任务退回 `queued`（`started_at`/`heartbeat_at` 清空），次数用尽的直接收敛 `failed(attempts_exhausted)`，两种情况都写 `recovered_interrupted` 事件。调度器 `tick()` 在 `retryDueDeliveries()` 之前调用它，于是窗口从「下次启动」缩到「15 分钟」。
+
+**四条边界**，每条都有用例：
+
+1. **本进程正在跑的绝不退回**。它们有活的 `AbortController`，心跳由 `onProgress` 续着；误退回会让同一任务被两个执行者同时写同一份产物。判定就是 `runningControllers.has(row.id)`。
+2. **心跳缺失时退到 `updated_at` / `started_at` 兜底**。老行、或没跑到 `progress` 就卡住的行，心跳是 `NULL`，只认 `heartbeat_at` 会让它们永远被忽略。
+3. **时间戳全坏就跳过**。`Date.parse` 给出 `NaN` 时不敢断言「过期」——退回一个也许还在跑的任务，比让它多挂一轮危险得多。
+4. **退回不消耗 `attempt`**。次数只由认领事务消耗（§10.2），否则一次环境抖动会把三次机会白白烧掉一半。
+
+**取舍**：15 分钟是拍的，不是测出来的。它要大于任何正常单条交付，又要小于用户的耐心；真正的判据应当是「同一个阶段连续 N 轮 `progress` 没有推进」，但那需要给每个阶段存上一次推进时间，属于另一件事。这一轮先给出「能自愈」这一步，阈值留给实测再调。
+
+**验收**：`tests/delivery-stale-heartbeat.test.ts` 6 例（退回并留原因、14 分钟不动、阈值可注入、次数用尽收敛、心跳缺失的兜底、坏时间戳跳过）。全量 **174 文件 / 1208 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**遗留**：`DeliveryJobView` 还不带 `heartbeatAt`，界面目前看不到「多久没心跳」。下一步应该在队列行显示「已 12 分钟没有心跳」，让用户在被自动退回之前就知道那条任务有问题。

@@ -3,6 +3,7 @@ import {
   executeDeliveryJob,
   reconcileOrphanDrafts,
   recoverInterruptedDeliveries,
+  requeueStaleDeliveries,
   retryDueDeliveries,
 } from "./delivery-service";
 import { createDefaultDeliveryPorts } from "./delivery-ports";
@@ -36,6 +37,11 @@ async function tick(log: DeliveryDriverOptions["log"], ports?: DeliveryPorts): P
   if (ticking) return false;
   ticking = true;
   try {
+    // 0) 心跳过期的任务先退回队列：进程还活着但子进程卡死的任务，靠启动恢复扫不到。
+    const stale = requeueStaleDeliveries();
+    if (stale.requeued.length > 0 || stale.exhausted.length > 0) {
+      log?.info(`心跳过期：requeued=${stale.requeued.length} exhausted=${stale.exhausted.length}`);
+    }
     // 1) 到期的可重试失败先回到队列（退避由 retryDueDeliveries 判断）。
     retryDueDeliveries();
     // 2) 认领一条并跑完；返回 false 表示队列为空。

@@ -1079,6 +1079,80 @@ export function recoverInterruptedDeliveries(now = new Date().toISOString()): Re
   });
 }
 
+/** 心跳超过这个时间没更新，就认为执行它的进程已经不在了（SPEC-10 §25.104）。 */
+export const STALE_HEARTBEAT_MS = 15 * 60_000;
+
+/**
+ * 把心跳过期的 running/verifying 任务退回队列。
+ *
+ * 崩溃恢复只在启动时扫一次；但主进程还活着、子进程（ffmpeg / capcut-cli）卡死或被杀，
+ * 任务会永远停在「rendering 42%」。这条路径把窗口从「下次启动」缩到「15 分钟」。
+ *
+ * 三条边界：
+ * 1. **本进程正在跑的绝不退回**——它有活的 AbortController，心跳由 onProgress 续着，
+ *    误退回会让同一任务被两个执行者同时写；
+ * 2. 心跳缺失时退到 updated_at / started_at 兜底，避免老行因为「没有心跳」永远不被处理；
+ * 3. 次数用尽的直接收敛成 failed(attempts_exhausted)，而不是无限退回。
+ */
+export function requeueStaleDeliveries(
+  options: { now?: string; staleAfterMs?: number } = {},
+): { requeued: string[]; exhausted: string[] } {
+  const now = options.now ?? new Date().toISOString();
+  const staleAfterMs = Math.max(options.staleAfterMs ?? STALE_HEARTBEAT_MS, 0);
+  const nowMs = Date.parse(now);
+
+  return inImmediateTransaction(getDatabase(), () => {
+    const rows = getDatabase()
+      .prepare("SELECT * FROM delivery_jobs WHERE status IN ('running','verifying')")
+      .all() as unknown as DeliveryJobRow[];
+    const requeued: string[] = [];
+    const exhausted: string[] = [];
+
+    for (const row of rows) {
+      // 本进程正在执行：心跳由它自己续，不是过期。
+      if (runningControllers.has(row.id)) continue;
+      const last = row.heartbeat_at ?? row.updated_at ?? row.started_at;
+      const lastMs = last ? Date.parse(last) : Number.NaN;
+      if (Number.isFinite(nowMs) && Number.isFinite(lastMs)) {
+        if (nowMs - lastMs <= staleAfterMs) continue;
+      } else if (!Number.isFinite(lastMs)) {
+        // 时间戳全是坏的：不敢判断「过期」，跳过比乱退安全。
+        continue;
+      }
+
+      if (row.attempt >= row.max_attempts) {
+        getDatabase()
+          .prepare(
+            [
+              "UPDATE delivery_jobs",
+              "   SET status = 'failed', error_code = 'attempts_exhausted',",
+              "       error_message = '心跳停止且重试次数已用尽', finished_at = ?, updated_at = ?",
+              " WHERE id = ? AND status IN ('running','verifying')",
+            ].join(" "),
+          )
+          .run(now, now, row.id);
+        recordEvent(row, "failed", { code: "attempts_exhausted", during: "stale_heartbeat" }, now);
+        exhausted.push(row.id);
+        continue;
+      }
+
+      getDatabase()
+        .prepare(
+          [
+            "UPDATE delivery_jobs",
+            "   SET status = 'queued', started_at = NULL, heartbeat_at = NULL, updated_at = ?",
+            " WHERE id = ? AND status IN ('running','verifying')",
+          ].join(" "),
+        )
+        .run(now, row.id);
+      recordEvent(row, "recovered_interrupted", { from: row.status, reason: "stale_heartbeat" }, now);
+      requeued.push(row.id);
+    }
+
+    return { requeued, exhausted };
+  });
+}
+
 /** 把到期的可重试失败重新排进队列（由宿主定时器调用，例如 5s 一次）。 */
 export function retryDueDeliveries(now = new Date().toISOString()): string[] {
   const rows = getDatabase()
