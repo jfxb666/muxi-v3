@@ -38,6 +38,20 @@ export function diskFreeFromPreflight(preflight: PreflightResultDto | null | und
   return typeof free === "number" && Number.isFinite(free) && free >= 0 ? free : null;
 }
 
+/**
+ * 重做一次要花的代价（§25.135）。
+ *
+ * 漂移提示只说"这条是旧版本"，用户的下一个问题必然是"那现在重做要多久、占多少盘"。
+ * 两个数都来自已有的估算口径（`NOMINAL_BYTES_PER_SECOND` / `formatSpan`），
+ * 不另立一套经验值——同一个东西用两套数字解释，早晚会互相矛盾。
+ */
+export function redoCostLine(durationMs: number | null | undefined): string | null {
+  const ms = Number(durationMs);
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const bytes = Math.round((ms / 1000) * NOMINAL_BYTES_PER_SECOND);
+  return "重做会重新渲染 " + formatSpan(ms) + " · 粗估 " + formatDiskBytes(bytes);
+}
+
 export function estimateBudget(
   plans: EditPlanViewDto[],
   options: { freeBytes?: number | null } = {},

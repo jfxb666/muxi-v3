@@ -1564,6 +1564,7 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                   onDiagnose={() => job && void exportDiagnostics(job)}
                   baseline={baselines[target]}
                   selectedPlanSha={plan?.specSha256 ?? null}
+                  selectedPlanDurationMs={plan?.expectedDurationMs ?? null}
                   onTimeline={() => job && void loadTimeline(job)}
                   onRecreate={() => void startDeliveryFlow("recreate")}
                 />

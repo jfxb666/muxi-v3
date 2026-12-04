@@ -4,6 +4,7 @@ import { Chip, formatDateTime, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
+import { redoCostLine } from "../lib/delivery-budget";
 import { timingLine } from "../lib/delivery-timings";
 import type { TimingBaseline } from "../lib/delivery-timings";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
@@ -30,6 +31,7 @@ export function DeliveryJobCard({
   onTimeline,
   baseline,
   selectedPlanSha,
+  selectedPlanDurationMs,
 }: {
   target: "mp4" | "jianying";
   job: DeliveryJobRow | null;
@@ -44,6 +46,8 @@ export function DeliveryJobCard({
   baseline?: TimingBaseline | null;
   /** 面板上当前选中的计划指纹；用来判断这条交付用的是不是它。 */
   selectedPlanSha?: string | null;
+  /** 选中计划的时长（毫秒）：漂移提示要顺带说出「重做要多久」。 */
+  selectedPlanDurationMs?: number | null;
 }) {
   const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
   const running = job ? ACTIVE.has(job.status) : false;
@@ -68,6 +72,8 @@ export function DeliveryJobCard({
   const provenanceHint = provenanceOff
     ? provenanceWarning(job, { planVersion: job?.planVersion ?? 0, specSha256: selectedPlanSha ?? "" })
     : null;
+  // 只说「不一致」等于把决定丢回去；顺带给出重做的代价，用户才好在同一行决断。
+  const redoCost = provenanceOff ? redoCostLine(selectedPlanDurationMs) : null;
   // 失败项默认只摊前两条；更多的与证据收进展开区，避免卡片被一条长错误撑开。
   const failureLines = failedCheckLines(job?.checks ?? []);
   const [showFailures, setShowFailures] = useState(false);
@@ -111,6 +117,11 @@ export function DeliveryJobCard({
             >
               {provenance}
               {provenanceOff && <span>· 与当前选中版本不一致</span>}
+            </div>
+          )}
+          {redoCost && (
+            <div className="text-[9px]" style={{ color: "var(--color-text-dim)" }} data-testid="redo-cost">
+              {redoCost}
             </div>
           )}
 

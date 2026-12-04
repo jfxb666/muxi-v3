@@ -1566,6 +1566,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十二轮：批量交付（`startDeliveries` / `muxi:delivery:startMany`，§25.132）——局部成功，逐条核对版本指纹 |
 | 2026-12-05 | 第一百三十三轮：批量交付的版本指纹必填（`startDeliveries` + IPC schema，§25.133）——缺一条整批拒绝，不降级成无核对 |
 | 2026-12-05 | 第一百三十四轮：重试与重做的边界（`delivery-service.ts` 的 `planVersionDrifted`/`headPlanOf`，§25.134）——计划改过之后，重试被拒并指向重做 |
+| 2026-12-05 | 第一百三十五轮：漂移时说出重做的代价（`delivery-budget.ts` 的 `redoCostLine`，§25.135）——同一套估算口径，不另立经验值 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4215,3 +4216,17 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-retry-drift.test.ts` 4 例（改版后重试被拒且状态仍是 failed、未改版重试照常、批量里漂移件标 `plan_changed` 其余照常、自动重试不碰漂移件）。另修了一处**夹具失真**：`tests/delivery-queue-query.test.ts` 直接 INSERT 任务时把 `spec_sha256` 写成 `"a".repeat(64)`，真实写入路径永远等于计划指纹——夹具必须照生产来，否则新规则一上线就把三个老用例打成红。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **204 文件 / 1428 用例 PASS**；`npm run build` PASS。
+
+### 25.135 只说「不一致」等于把决定丢回去：顺带给出重做的代价（2026-12-05，第一百三十五轮）
+
+**问题**：§25.134 会让卡片在漂移时说「这条用的是旧版本内容」。但用户的下一个问题必然是「那现在重做要多久、占多少盘」——而这两个数我们本来就有（§25.114 的预算估算），只是没在这条路径上说。把决定所需的信息拆成两处，等于让用户自己拼。
+
+**做法**：`redoCostLine(durationMs)` 返回「重做会重新渲染 48 秒 · 粗估 18.8 MB」，卡片只在漂移时渲染它（`data-testid="redo-cost"`）。
+
+**为什么必须复用同一套口径**：`NOMINAL_BYTES_PER_SECOND`（400 KB/s）与 `formatSpan`/`formatDiskBytes` 都来自 §25.114。同一个东西用两套经验值解释，早晚会在界面上互相矛盾——比如筛选条的批量估算说 19 MB、单卡说 22 MB，用户会不知道信哪个。
+
+**只报渲染那一段**：`redoCostLine` 不把 `JOB_OVERHEAD_MS`（5 秒/任务的起进程与落库开销）算进去。批量预算是「串行总代价」，单条重做问的是「这一条要渲染多久」。两个数字口径不同是有意的，用例把它钉住（`line` 不能包含 `formatSpan(15000)`）。
+
+**沉默的条件**：时长缺失、0、负数、NaN 都返回 `null`，卡片不渲染这一行。宁可少一句话，也不给一个凭空的「约 0 秒」。
+
+**测试**：`tests/redo-cost.test.ts` 4 例（口径一致、与 `estimateBudget` 的字节数相同、不含固定开销、非法输入沉默）。**验收**：`tsc` 0 error；全量 **205 文件 / 1432 用例 PASS**；`npm run build` PASS。
