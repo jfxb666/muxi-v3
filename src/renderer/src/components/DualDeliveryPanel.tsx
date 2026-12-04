@@ -13,6 +13,7 @@ import { compareDirectionNote, compareOptions, compareValidation, defaultBaselin
 import { describeRetryOutcome } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
+import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { isActivationKey, isRowMoveKey, nextRowIndex } from "../lib/plan-keyboard";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
@@ -1017,7 +1018,18 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                     >
                       <td className="font-mono text-[9.5px]" title={row.id}>{row.id.slice(5, 13)}…</td>
                       <td>v{row.planVersion}</td>
-                      <td><Chip tone={meta.tone}>{meta.label}</Chip></td>
+                      <td>
+                        <Chip tone={meta.tone}>{meta.label}</Chip>
+                        {planNeedsAttention(row) && (
+                          <div
+                            className="mt-0.5 max-w-[220px] truncate text-[9px]"
+                            title={planBlockers(row).map((item) => `${item.id} [${item.level}] ${item.message}`).join("\n") || "这条计划还没有校验记录"}
+                            style={{ color: "var(--color-text-dim)" }}
+                          >
+                            {blockerLine(row) ?? "尚未校验（点「校验」看原因）"}
+                          </div>
+                        )}
+                      </td>
                       <td>{formatDuration(row.expectedDurationMs)}</td>
                       <td className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{formatDateTime(row.createdAt)}</td>
                       <td className="text-right">

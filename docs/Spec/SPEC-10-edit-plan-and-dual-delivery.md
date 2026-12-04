@@ -1520,6 +1520,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十轮：诊断摘要四行（`src/renderer/src/lib/delivery-diagnostic-summary.ts` + `DeliveryDiagnosticSummary`，§25.90）——排障先看四行结论，文件仍在 |
 | 2026-12-04 | 第九十一轮：按原因聚合失败（`src/renderer/src/lib/delivery-failure-breakdown.ts`，§25.91）——「12 个失败，其中 9 个是草稿库」可直接读出来并可点选 |
 | 2026-12-04 | 第九十二轮：整批派生 CEP（`createEditPlansFromBatch` + `muxi:editPlans:createFromBatch` + 面板「整批生成」，§25.92）——一条坏掉不拖累其余，已在计划的方案跳过而不是再堆一条空版本 |
+| 2026-12-04 | 第九十三轮：计划表直接说清「为什么不能交付」（`src/renderer/src/lib/plan-blockers.ts` + 表格行内提示，§25.93）——rejected 不再是只有两个字的状态 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3301,3 +3302,17 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **证据**：`tests/edit-plan-batch.test.ts` 6 例（按创建顺序生成、已有版本被跳过并指路、未就绪不算失败、坏一条不拖累其余、素材不可用报 `source_missing`、批次不存在返回空结果）；`tests/delivery-ipc.test.ts` channel 面加 `muxi:editPlans:createFromBatch`（25 个契约 channel + 1 宿主扩展）；`tests/spec-ipc-fields.test.ts` 校验 §15.1 表行与 schema 一致。
 
 **踩到的两个测试事实**：`variant_segments` 没有 `created_at` 列；`assets.source_path` 必须是绝对路径（否则 `relativeMediaPath` 判「素材不在项目目录内」→ `spec_invalid`）——测试 fixture 写相对路径时，症状是「派生永远失败」，而不是路径相关的报错。
+
+### 25.93 `rejected` 要带理由：把 `plan.checks` 放到表格行里（2026-12-04，第九十三轮）
+
+**问题**：状态 chip 只说「rejected」。用户看到它有三条路——点「校验」重跑一遍（对 `batch_duration_window` 这种「方案本来就超预算」的失败不会给出任何新信息，只是多一次往返）、换一条方案重来（把本来能修的片段丢掉）、或者干脆去翻诊断包。而真正的答案**已经随着计划一起返回**在 `plan.checks` 里，只是界面上没人展示。
+
+**做法**：`planBlockers(plan)` 取 `status === 'fail'` 的检查（`warn` 不算阻断——素材尺寸被缩放过不该拦交付）；`blockerLine(plan)` 生成一行「`batch_duration_window`：90000ms 超出 [30000, 60000]（共 2 项）」，多项时带总数，避免用户以为只有一条；`planNeedsAttention(plan)` 只对 `rejected`/`draft` 返回真。表格的状态单元格在该函数为真时多渲染一行小字，`title` 里给出全部阻断项（`id [level] message` 逐行）。
+
+**三个边界**：
+
+1. `draft` 没有检查记录时不写「没有原因」，而写「尚未校验（点『校验』看原因）」——「没有阻断项」与「还没有人检查过」是两件事，混成一句会把未校验读成通过；
+2. `validated`/`locked` 即使带 warn 也不显示这行小字：它们是正常可交付状态，再提示就是噪音；
+3. `superseded` 不提示：历史版本的「为什么失败」不影响今天该做什么。
+
+**证据**：`tests/plan-blockers.test.ts` 7 例（只挑 fail、无检查项、单项与多项措辞、四个状态是否需要提示）。全量 **165 文件 / 1132 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.06s）。
