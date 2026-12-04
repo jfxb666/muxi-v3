@@ -37,7 +37,7 @@ function seedPlan(): string {
   return createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "test", now: NOW }).id;
 }
 
-function seedJob(planId: string, status: string, createdAt = NOW): void {
+function seedJob(planId: string, status: string, createdAt = NOW, specSha = "a".repeat(64)): void {
   const db = testState.db!;
   const id = `job-${status}-${Math.random().toString(36).slice(2, 10)}`;
   db.prepare(
@@ -46,7 +46,7 @@ function seedJob(planId: string, status: string, createdAt = NOW): void {
       "  attempt, max_attempts, created_at, updated_at)",
       "VALUES (?, 'p1', ?, 'mp4', ?, ?, ?, 1, 0, 3, ?, ?)",
     ].join("\n"),
-  ).run(id, planId, status, id, "a".repeat(64), createdAt, createdAt);
+  ).run(id, planId, status, id, specSha, createdAt, createdAt);
 }
 
 describe("每条件计划的交付足迹（SPEC-10 §25.111）", () => {
@@ -101,5 +101,27 @@ describe("每条件计划的交付足迹（SPEC-10 §25.111）", () => {
     seedJob(plan, "succeeded");
 
     expect(planDeliveryHistory({ projectId: "p2" })).toEqual([]);
+  });
+});
+
+describe("currentVersion：其中几次跑的是计划当前内容（§25.129）", () => {
+  it("按计划自身指纹统计：历史版本的任务算总数但不算 currentVersion", () => {
+    const plan = seedPlan();
+    const currentSha = (testState.db!.prepare("SELECT spec_sha256 FROM edit_plans WHERE id = ?").get(plan) as { spec_sha256: string }).spec_sha256;
+    seedJob(plan, "succeeded", "2026-12-05T01:00:00.000Z", currentSha);
+    seedJob(plan, "succeeded", "2026-12-05T02:00:00.000Z", currentSha);
+    seedJob(plan, "failed", "2026-12-05T03:00:00.000Z", "b".repeat(64));
+
+    const [row] = planDeliveryHistory({ projectId: "p1" });
+    expect(row.total).toBe(3);
+    expect(row.currentVersion).toBe(2);
+  });
+
+  it("全部是历史版本时 currentVersion 为 0（这一版一次都没被真正验过）", () => {
+    const plan = seedPlan();
+    seedJob(plan, "succeeded", "2026-12-05T01:00:00.000Z", "b".repeat(64));
+    const [row] = planDeliveryHistory({ projectId: "p1" });
+    expect(row.total).toBe(1);
+    expect(row.currentVersion).toBe(0);
   });
 });

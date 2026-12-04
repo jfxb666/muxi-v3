@@ -192,6 +192,8 @@ export interface PlanDeliveryCount {
   total: number;
   succeeded: number;
   failed: number;
+  /** 其中几次跑的是该计划**当前**的 CEP 内容（按 spec_sha256 比对）。 */
+  currentVersion: number;
   /** 最近一次任务的状态；没有任务时为 null。 */
   lastStatus: DeliveryStatusCount | null;
   lastAt: string | null;
@@ -213,17 +215,18 @@ export function planDeliveryHistory(input: {
   const ids = input.editPlanIds && input.editPlanIds.length > 0 ? input.editPlanIds : null;
   const sql = [
     "WITH agg AS (",
-    "  SELECT edit_plan_id AS planId,",
+    "  SELECT j.edit_plan_id AS planId,",
     "         COUNT(*) AS total,",
-    "         SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,",
-    "         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,",
-    "         MAX(rowid) AS lastRow",
-    "    FROM delivery_jobs",
-    "   WHERE project_id = ? AND edit_plan_id IS NOT NULL",
-    ids ? "     AND edit_plan_id IN (" + ids.map(() => "?").join(", ") + ")" : "",
-    "   GROUP BY edit_plan_id",
+    "         SUM(CASE WHEN j.status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,",
+    "         SUM(CASE WHEN j.status = 'failed' THEN 1 ELSE 0 END) AS failed,",
+    "         SUM(CASE WHEN j.spec_sha256 = p.spec_sha256 THEN 1 ELSE 0 END) AS currentVersion,",
+    "         MAX(j.rowid) AS lastRow",
+    "    FROM delivery_jobs j LEFT JOIN edit_plans p ON p.id = j.edit_plan_id",
+    "   WHERE j.project_id = ? AND j.edit_plan_id IS NOT NULL",
+    ids ? "     AND j.edit_plan_id IN (" + ids.map(() => "?").join(", ") + ")" : "",
+    "   GROUP BY j.edit_plan_id",
     ")",
-    "SELECT a.planId, a.total, a.succeeded, a.failed, l.status AS lastStatus, l.created_at AS lastAt",
+    "SELECT a.planId, a.total, a.succeeded, a.failed, a.currentVersion, l.status AS lastStatus, l.created_at AS lastAt",
     "  FROM agg a JOIN delivery_jobs l ON l.rowid = a.lastRow",
   ]
     .filter((line) => line.length > 0)
@@ -236,6 +239,7 @@ export function planDeliveryHistory(input: {
     total: number;
     succeeded: number | null;
     failed: number | null;
+    currentVersion: number | null;
     lastStatus: string | null;
     lastAt: string | null;
   }>;
@@ -245,6 +249,7 @@ export function planDeliveryHistory(input: {
     total: row.total,
     succeeded: row.succeeded ?? 0,
     failed: row.failed ?? 0,
+    currentVersion: row.currentVersion ?? 0,
     lastStatus: (row.lastStatus as DeliveryStatusCount | null) ?? null,
     lastAt: row.lastAt,
   }));

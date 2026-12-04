@@ -304,6 +304,7 @@ export interface PlanDeliveryCountDto {
   total: number;
   succeeded: number;
   failed: number;
+  currentVersion: number;
   lastStatus: string | null;
   lastAt: string | null;
 }

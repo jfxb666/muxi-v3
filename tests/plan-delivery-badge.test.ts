@@ -8,6 +8,7 @@ function count(overrides: Partial<PlanDeliveryCountDto> = {}): PlanDeliveryCount
     total: 3,
     succeeded: 2,
     failed: 1,
+    currentVersion: 2,
     lastStatus: "failed",
     lastAt: "2026-12-05T01:00:00.000Z",
     ...overrides,

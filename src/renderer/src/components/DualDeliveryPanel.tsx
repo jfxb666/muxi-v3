@@ -28,6 +28,7 @@ import {
 } from "../lib/plan-selection";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
+import { versionDeliveryNote, versionDeliveryTone } from "../lib/plan-version-view";
 import { batchIdsToFetch, mergeVariantTitles, planOriginLabel } from "../lib/plan-origin";
 import { planChainDeltas } from "../lib/plan-chain-delta";
 import { captionNote, ROLE_LABELS, segmentRows, segmentSummary } from "../lib/plan-segments";
@@ -1354,6 +1355,20 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                             历史
                           </span>
                         )}
+                        {(() => {
+                          const note = versionDeliveryNote(deliveryCounts.get(row.id));
+                          if (!note) return null;
+                          const tone = versionDeliveryTone(deliveryCounts.get(row.id));
+                          return (
+                            <div
+                              className="text-[9px]"
+                              data-testid="plan-version-delivery"
+                              style={{ color: tone === "warning" ? "var(--color-warning, #d97706)" : "var(--color-text-dim)" }}
+                            >
+                              {note}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td>
                         <Chip tone={meta.tone}>{meta.label}</Chip>
