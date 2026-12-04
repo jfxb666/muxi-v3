@@ -8,6 +8,7 @@ import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
+import { diffDurationText, diffEmptyNotice, diffRowLabel, diffRows, diffStructuralNotes } from "../lib/plan-diff-view";
 import { PREFLIGHT_STATUS_LABEL, preflightBlocksStart, preflightCounts, preflightExpandLabel, preflightProblems, preflightVerdict, type PreflightStatus } from "../lib/preflight-view";
 import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
@@ -486,6 +487,10 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   const plan = plans.find((item) => item.id === selectedPlanId) ?? null;
   const [diff, setDiff] = useState<EditPlanDiffDto | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
+  const [showDiffRows, setShowDiffRows] = useState(false);
+  const rows = diff ? diffRows(diff) : [];
+  const emptyNotice = diff ? diffEmptyNotice(diff) : null;
+  const notes = diff ? diffStructuralNotes(diff) : [];
   useEffect(() => {
     // 切换计划后旧的差异不再对应当前版本，清掉避免误读。
     setDiff(null);
@@ -714,13 +719,41 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       )}
 
       {diff && (
-        <InlineNote tone="neutral">
-          <div className="flex items-center gap-2">
-            <span>{describeDiff(diff)}</span>
+        <div className="px-3 pt-2" data-testid="plan-diff">
+          <div className="flex flex-wrap items-center gap-2 text-[10px]">
+            <span style={{ color: "var(--color-text)" }}>{describeDiff(diff)}</span>
+            <span style={{ color: "var(--color-text-dim)" }}>{diffDurationText(diff)}</span>
             {diff.styleChanged && <Chip tone="warning">画布/样式不同</Chip>}
             {diff.deliveryChanged && <Chip tone="warning">交付参数不同</Chip>}
+            {rows.length > 0 && (
+              <button
+                className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
+                aria-expanded={showDiffRows}
+                onClick={() => setShowDiffRows((value) => !value)}
+              >
+                {showDiffRows ? "收起逐段差异" : "逐段差异（" + rows.length + "）"}
+              </button>
+            )}
           </div>
-        </InlineNote>
+          {emptyNotice && (
+            <div className="mt-1 text-[9px]" style={{ color: "var(--color-text-dim)" }}>{emptyNotice}</div>
+          )}
+          {notes.length > 0 && (
+            <div className="mt-1 text-[9px]" style={{ color: "var(--color-text-dim)" }}>{notes.join(" · ")}</div>
+          )}
+          {showDiffRows && rows.length > 0 && (
+            <ul className="mt-1 space-y-0.5">
+              {rows.map((row) => (
+                <li key={row.kind + row.index + row.text} className="text-[9px]" style={{ color: "var(--color-text-muted)" }}>
+                  <span className="font-mono mr-1" style={{ color: row.kind === "added" ? "var(--color-mint)" : row.kind === "removed" ? "var(--color-danger)" : "var(--color-warning)" }}>
+                    #{row.index + 1} {diffRowLabel(row.kind)}
+                  </span>
+                  {row.text}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       {error && (
