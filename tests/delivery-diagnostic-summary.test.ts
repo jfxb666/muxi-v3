@@ -35,6 +35,10 @@ function diag(overrides: Record<string, unknown> = {}): DeliveryDiagnosticsDto {
     },
     checks: [],
     events: [],
+    fingerprint: {
+      status: "consistent",
+      items: [{ id: "spec_sha", status: "pass", message: "任务与计划指向同一份 CEP" }],
+    },
     audit: { checked: 3, issues: [] },
     baseline: { samples: 5, medianPortMs: 30000, medianQaMs: 1000, sufficient: true },
     environment: { id: "draft_library", label: "草稿库" },
@@ -94,7 +98,50 @@ describe("诊断摘要四行", () => {
     expect(line(summary, "timing").value).toBe("没有完整的起止时间");
   });
 
-  it("四行顺序固定：环境 → 当前环境 → 数据 → 耗时", () => {
-    expect(diagnosticSummary(diag()).map((item) => item.key)).toEqual(["environment", "preflight", "audit", "timing"]);
+  it("五行顺序固定：环境 → 当前环境 → 指纹 → 数据 → 耗时", () => {
+    expect(diagnosticSummary(diag()).map((item) => item.key)).toEqual([
+      "environment",
+      "preflight",
+      "fingerprint",
+      "audit",
+      "timing",
+    ]);
+  });
+});
+describe("交付指纹摘要（§25.127）", () => {
+  const withFingerprint = (fingerprint: unknown) => diag({ fingerprint });
+
+  it("自洽时明确写「任务 = 计划」，而不是只说「正常」", () => {
+    const entry = line(diagnosticSummary(withFingerprint({
+      status: "consistent",
+      items: [{ id: "spec_sha", status: "pass", message: "任务与计划指向同一份 CEP" }],
+    })), "fingerprint");
+    expect(entry.value).toBe("自洽（任务 = 计划）");
+    expect(entry.tone).toBe("mint");
+  });
+
+  it("漂移时说清是哪一项、两个值差在哪", () => {
+    const entry = line(diagnosticSummary(withFingerprint({
+      status: "drifted",
+      items: [{ id: "spec_sha", status: "fail", message: "任务记录的 CEP 指纹与计划当前指纹不同（任务交付的是旧版本，或计划被改写）" }],
+    })), "fingerprint");
+    expect(entry.value).toContain("不一致");
+    expect(entry.value).toContain("旧版本");
+    expect(entry.tone).toBe("danger");
+  });
+
+  it("无法核对时给 warning，不冒充通过", () => {
+    const entry = line(diagnosticSummary(withFingerprint({
+      status: "unknown",
+      items: [{ id: "delivery_key", status: "warn", message: "无法从计划重算交付键" }],
+    })), "fingerprint");
+    expect(entry.value).toContain("无法核对");
+    expect(entry.tone).toBe("warning");
+  });
+
+  it("DNS 字段缺失时给 neutral，不崩", () => {
+    const entry = line(diagnosticSummary(withFingerprint(undefined)), "fingerprint");
+    expect(entry.value).toBe("没有可核对的字段");
+    expect(entry.tone).toBe("neutral");
   });
 });

@@ -1,17 +1,17 @@
 import type { DeliveryDiagnosticsDto } from "../../../shared/schemas/delivery-ipc";
 
 /**
- * 诊断包的四行摘要：让人不必打开 JSON 就知道该往哪修。
+ * 诊断包的五段摘要：让人不必打开 JSON 就知道该往哪修。
  *
  * 文件仍然要能导出（贴给别人、作为附件），但排障时第一个动作不该是「下载文件再翻」。
- * 四行分别回答：这次怪哪个环境项 / 现在环境还好吗 / 数据本身对不对 / 这次比平时慢多少。
+ * 五行分别回答：这次怪哪个环境项 / 现在环境还好吗 / 这是哪一版 / 数据本身对不对 / 这次比平时慢多少。
  * 每行都遵守同一条规则：**没有证据就说没有证据**，不说「正常」。
  */
 
 export type SummaryTone = "mint" | "warning" | "danger" | "neutral";
 
 export interface SummaryLine {
-  key: "environment" | "preflight" | "audit" | "timing";
+  key: "environment" | "preflight" | "fingerprint" | "audit" | "timing";
   label: string;
   value: string;
   tone: SummaryTone;
@@ -70,6 +70,21 @@ export function diagnosticSummary(diagnostics: DeliveryDiagnosticsDto): SummaryL
     lines.push({ key: "preflight", label: "当前环境", value: `可用 · ${ageText(preflight.ageMinutes)}`, tone: "mint" });
   }
 
+  // 3) 任务交付的到底是哪一版（§25.127）：先确定结论属于哪一版，再谈这版本身对不对。
+  const fingerprint = diagnostics.fingerprint;
+  if (!fingerprint || !Array.isArray(fingerprint.items) || fingerprint.items.length === 0) {
+    lines.push({ key: "fingerprint", label: "交付指纹", value: "没有可核对的字段", tone: "neutral" });
+  } else if (fingerprint.status === "consistent") {
+    lines.push({ key: "fingerprint", label: "交付指纹", value: "自洽（任务 = 计划）", tone: "mint" });
+  } else {
+    const first = fingerprint.items.find((item) => item.status === "fail") ?? fingerprint.items.find((item) => item.status === "warn");
+    lines.push({
+      key: "fingerprint",
+      label: "交付指纹",
+      value: fingerprint.status === "drifted" ? `不一致：${first?.message ?? "未知项"}` : `无法核对：${first?.message ?? "缺少可比字段"}` ,
+      tone: fingerprint.status === "drifted" ? "danger" : "warning",
+    });
+  }
   // 3) 数据本身对不对
   const issues = diagnostics.audit?.issues ?? [];
   lines.push({

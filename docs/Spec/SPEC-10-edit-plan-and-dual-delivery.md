@@ -1557,6 +1557,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十四轮：字幕烧录（`src/main/edit-plan/subtitles.ts` + `ffmpegBurnSubtitles` + 端口，§25.124）——单独一遍，路径转义靠四种写法实测 |
 | 2026-12-05 | 第一百二十五轮：烧录开关（`createEditPlanFromVariant({burnCaptions})` + `src/renderer/src/lib/caption-burn-choice.ts`，§25.125）——意图要能记住，否则第二次生成会静默退回 |
 | 2026-12-05 | 第一百二十六轮：交付指纹核对（`src/main/services/delivery-fingerprint.ts` + 诊断包，§25.126）——三者都能重算，所以可证伪 |
+| 2026-12-05 | 第一百二十七轮：指纹进摘要（`src/renderer/src/lib/delivery-diagnostic-summary.ts`，§25.127）——先确定结论属于哪一版，再谈这版对不对 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4023,3 +4024,28 @@ WHERE j.id = ?
 **验收**：`tests/delivery-fingerprint.test.ts` 6 例（全对、旧版本、spec 被改、参数不同、参数版本不同、形状不认识→unknown）。全量 **199 文件 / 1386 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **下一步**：把这个结论搬到界面上（队列行/诊断摘要各一行），并允许对 `drifted` 的任务做「用当前版本重做」——复用的是既有的 `mode: recreate` 通道。
+
+### 25.127 把指纹核对摆到排障面上：先确定结论属于哪一版（2026-12-05，第一百二十七轮）
+
+**问题**：上一轮的 `reconcileDeliveryFingerprint` 只活在诊断包的 JSON 里。排障时第一动作不该是「下载文件再翻字段」——四行摘要已经告诉人「怪哪个环境项 / 环境还好吗 / 数据对不对 / 比平时慢多少」，唯独没回答**「这些结论属于哪一版」**。
+
+**做法**：`diagnosticSummary` 从四段变五段，`fingerprint` 插在 `audit` **之前**。
+
+顺序是刻意的：先说「这是哪一版」，再说「这一版本身对不对」。反过来读会得出错误结论——「数据自洽」对一个交付了旧版本的任务来说毫无安慰价值。
+
+四态话术：
+
+| 情况 | 文案 | tone |
+| --- | --- | --- |
+| `consistent` | 「自洽（任务 = 计划）」 | mint |
+| `drifted` | 「不一致：<第一项 fail 的原因>」 | danger |
+| `unknown` | 「无法核对：<第一项 warn 的原因>」 | warning |
+| 字段缺失 | 「没有可核对的字段」 | neutral |
+
+**「自洽（任务 = 计划）」比「正常」更重要**：它说的是**两个东西对得上**，而不是「系统觉得没问题」。前者可以被重算验证，后者只是态度。
+
+**组件不用改**：`DeliveryDiagnosticSummary` 是 `lines.map(...)`，新增一行自动出现——这也是当初写成「数据驱动的行数组」而不是四段 JSX 的回报。
+
+**验收**：`tests/delivery-diagnostic-summary.test.ts` 12 例（原 8 例更新顺序断言 + 新增指纹四态）。全量 **199 文件 / 1390 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**下一步**：`drifted` 的任务允许「用当前版本重做」。通道已经存在（`startDelivery({mode:"recreate"})`），缺的是把「哪一条 drifted」变成可点的一行——面板此刻只能在诊断摘要里看到结论，不能就地重做。
