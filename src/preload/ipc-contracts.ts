@@ -98,7 +98,8 @@ export interface DeliveryStartInput {
 /** 批量交付（§25.132）：一次起多条计划，逐条核对版本指纹。 */
 export interface DeliveryStartManyInput {
   editPlanIds: string[];
-  expectedSpecSha256?: Record<string, string>;
+  /** 必填：每条计划的版本指纹（§25.133）。 */
+  expectedSpecSha256: Record<string, string>;
   targets?: DeliveryTargetInput[];
   mode?: "ensure" | "recreate";
   acknowledgeWarnings?: boolean;

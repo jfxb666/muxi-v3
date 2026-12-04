@@ -1107,7 +1107,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:supersede` | `{ editPlanId, spec, createdBy }` | `EditPlanView`（新行） | 事务内插新行 + 旧行置 `superseded` |
 | `muxi:delivery:preflight` | `{ editPlanId, targets? }` | `PreflightResult` | 计划状态 / 素材 / 输出目录 / 磁盘 / 草稿库 / CLI（§25.16 / §25.23） |
 | `muxi:delivery:start` | `{ editPlanId, targets?, mode?, acknowledgeWarnings? }` | `{ plan, jobs, reused, revived }` | 幂等入口；产物还在就复用（`reused`），产物丢了才重做（`revived`）；快照过期 → `preflight_stale`（§25.51 / §25.120） |
-| `muxi:delivery:startMany` | `{ editPlanIds, expectedSpecSha256?, targets?, mode?, acknowledgeWarnings? }` | `{ started, failed }` | 逐条启动、局部成功；版本指纹由每条计划自己核对，对不上报 `preflight_stale`（§25.132） |
+| `muxi:delivery:startMany` | `{ editPlanIds, expectedSpecSha256, targets?, mode?, acknowledgeWarnings? }` | `{ started, failed }` | 逐条启动、局部成功；版本指纹**必填**、逐条核对，对不上报 `preflight_stale`，缺一条整批 `invalid_input`（§25.132 / §25.133） |
 | `muxi:delivery:get` | `{ jobId }` | `DeliveryJobView` |  |
 | `muxi:delivery:list` | `{ projectId, editPlanId?, statuses?, targets?, limit? }` | `DeliveryJobView[]` | 过滤在 SQL 里做（§25.47） |
 | `muxi:delivery:aggregate` | `{ editPlanId }` | `{ aggregate, mp4, jianying }` | 派生值，不落库 |
@@ -1564,6 +1564,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十轮：按钮叫对名字与提示条（`deliverButtonLabel` / `currentVersionNotice`，§25.130）——交付过 ≠ 这一版交付过 |
 | 2026-12-05 | 第一百三十一轮：筛选条加「未验当前版」（`needsCurrentVersionDelivery` / `plan-filter.ts` 的 `factsOf`，§25.131）——版本维度不是状态维度 |
 | 2026-12-05 | 第一百三十二轮：批量交付（`startDeliveries` / `muxi:delivery:startMany`，§25.132）——局部成功，逐条核对版本指纹 |
+| 2026-12-05 | 第一百三十三轮：批量交付的版本指纹必填（`startDeliveries` + IPC schema，§25.133）——缺一条整批拒绝，不降级成无核对 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4166,3 +4167,22 @@ WHERE j.id = ?
 - 改 preload 时用「签名行替换」把 `start` 方法整个换成了 `startMany`，导致 `muxi:delivery:start` 没有暴露者。`tests/ipc-contract-consistency.test.ts` 的「主进程注册的 channel 都在 preload 里暴露」立刻变红——**这正是三处一致性守卫存在的理由**。
 
 **IPC 面**：`muxi:delivery:startMany`（契约 channel 28 → 29，加宿主扩展共 30）。同步改了 `DELIVERY_CHANNEL_LOCK_KEYS`、`_ipcInputLocks`、`DeliveryStartManyInput`、`DeliveryStartManyResultDto`、preload、`global.d.ts` 与本表。
+
+### 25.133 批量交付的版本指纹改成必填（2026-12-05，第一百三十三轮）
+
+**问题**：上一轮的 `expectedSpecSha256` 是可选参数。UI 每次都传，但契约上它可省略——省略时整批退化成「无版本核对」，比单条交付还弱。这种「当前调用方恰好都传了」的安全是**假安全**：下一个调用方（脚本、测试、未来的其他界面）不会读注释。
+
+**做法**：把它从可选改成**必填**，并在两处都拦：
+
+1. **IPC schema**：`expectedSpecSha256: z.record(z.string(), z.string().min(8).max(128))`（去掉 `.optional()`）。
+2. **服务层**：`startDeliveries` 自己再查一遍 `ids.filter((id) => !expectedMap[id])`，缺任一 → `invalid_input`，`details.missingSpecSha256For` 列出缺哪些。服务层不信任 IPC schema——schema 只挡「形状」，服务要挡「语义」。
+
+**为什么整批拒绝而不是「缺的那条跳过」**：缺指纹意味着**调用方不知道自己看到的是哪一版**，这不只关乎那一条——它说明调用链拿不到版本信息，其余几条的指纹同样可疑。整批拒绝并报出缺哪些，让调用方补上再重来，比放一半过去更安全。
+
+**多余的指纹不报错**：按 id 取，不按数量对。调用方多传一条（例如列表刷新后残留）不影响结果。
+
+**单条交付为什么不用同样处理**：`start` 有预检快照的 `specSha256` 兜底（§25.11），语义等价且不由调用方决定。批量没有这个兜底，所以必须显式要求。
+
+**验收**：`tests/delivery-start-many.test.ts` 6 → 8 例（新增「缺一条指纹整批拒绝」「多余指纹不影响」），既有 6 例改为用 `shasOf()` 从库里取真实指纹构造。全量 **203 文件 / 1424 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**一处连带修正**：`StartDeliveriesInput.expectedSpecSha256` 之前是 `Record<string, string | undefined>`，必填后保留 `| undefined` 会让「键存在但值 undefined」通过类型检查；服务层因此改用 `expectedMap[editPlanId]!`（先查缺失，再断言非空），不靠类型系统兜住运行期漏洞。

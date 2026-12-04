@@ -208,7 +208,8 @@ const deliveryStartSchema = z.object({
 
 const deliveryStartManySchema = z.object({
   editPlanIds: z.array(editPlanId).min(1).max(50),
-  expectedSpecSha256: z.record(z.string(), z.string().min(8).max(128)).optional(),
+  // 必填：批量没有「预检快照 sha」这个兜底，缺指纹就等于没核对（§25.133）。
+  expectedSpecSha256: z.record(z.string(), z.string().min(8).max(128)),
   targets: z.array(z.enum(["mp4", "jianying"])).min(1).max(2).optional(),
   mode: z.enum(["ensure", "recreate"]).optional(),
   acknowledgeWarnings: z.boolean().optional(),

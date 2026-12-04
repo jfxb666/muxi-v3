@@ -443,7 +443,8 @@ function assertPreflightGate(
  */
 export interface StartDeliveriesInput {
   editPlanIds: string[];
-  expectedSpecSha256?: Record<string, string | undefined>;
+  /** 每条计划展示时的版本指纹；必填（§25.133）。 */
+  expectedSpecSha256: Record<string, string | undefined>;
   targets?: DeliveryTarget[];
   mode?: DeliveryMode;
   preflight?: Parameters<typeof startDelivery>[0]["preflight"];
@@ -461,12 +462,22 @@ export function startDeliveries(input: StartDeliveriesInput): StartDeliveriesRes
   if (ids.length === 0) {
     throw new DeliveryError("invalid_input", "没有选中任何计划");
   }
+  // 版本核对在批量里是**必需**的：单条交付靠预检快照 sha 兜底，批量没有这个兜底
+  // （一个环境级预检不可能等于多条计划的指纹）。缺一条指纹就整批拒绝，而不是
+  // 悄悄降级成「无核对」——那正是上一轮留下的风险（§25.133）。
+  const expectedMap = input.expectedSpecSha256 ?? {};
+  const missing = ids.filter((id) => !expectedMap[id]);
+  if (missing.length > 0) {
+    throw new DeliveryError("invalid_input", "批量交付必须为每条计划带上版本指纹", {
+      missingSpecSha256For: missing,
+    });
+  }
   const started: StartDeliveriesResult["started"] = [];
   const failed: StartDeliveriesResult["failed"] = [];
   for (const editPlanId of ids) {
     try {
-      const expected = input.expectedSpecSha256?.[editPlanId];
-      if (expected) {
+      const expected = expectedMap[editPlanId]!;
+      {
         const plan = getEditPlan(editPlanId);
         if (plan.specSha256 !== expected) {
           throw new DeliveryError("preflight_stale", "这条计划在你看到之后变过版本，请刷新后再交付", {

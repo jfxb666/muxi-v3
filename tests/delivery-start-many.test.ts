@@ -35,12 +35,28 @@ function newPlan(createdBy = "tester"): string {
   return createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy }).id;
 }
 
+/** 批量交付必须带版本指纹（§25.133）：这里按库里真实值构造。 */
+function shaOf(planId: string): string {
+  const row = db.prepare("SELECT spec_sha256 AS sha FROM edit_plans WHERE id = ?").get(planId) as { sha: string };
+  return row.sha;
+}
+
+function shasOf(planIds: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const id of planIds) out[id] = shaOf(id);
+  return out;
+}
+
 describe("startDeliveries（§25.132）", () => {
   it("多条计划一次起，每条各建自己的任务行", () => {
     const first = newPlan();
     const second = newPlan();
 
-    const result = startDeliveries({ editPlanIds: [first, second], targets: ["mp4"] });
+    const result = startDeliveries({
+      editPlanIds: [first, second],
+      expectedSpecSha256: shasOf([first, second]),
+      targets: ["mp4"],
+    });
 
     expect(result.failed).toEqual([]);
     expect(result.started.map((entry) => entry.editPlanId)).toEqual([first, second]);
@@ -58,7 +74,11 @@ describe("startDeliveries（§25.132）", () => {
       createdBy: "tester",
     });
 
-    const result = startDeliveries({ editPlanIds: [good, bad.id], targets: ["mp4"] });
+    const result = startDeliveries({
+      editPlanIds: [good, bad.id],
+      expectedSpecSha256: shasOf([good, bad.id]),
+      targets: ["mp4"],
+    });
 
     expect(result.started.map((entry) => entry.editPlanId)).toEqual([good]);
     expect(result.failed).toHaveLength(1);
@@ -82,6 +102,28 @@ describe("startDeliveries（§25.132）", () => {
     expect(listDeliveryJobs({ projectId: "p1" })).toEqual([]);
   });
 
+  it("缺一条指纹就整批拒绝——批量没有「预检快照 sha」兜底（§25.133）", () => {
+    const first = newPlan();
+    const second = newPlan();
+
+    expect(() =>
+      startDeliveries({ editPlanIds: [first, second], expectedSpecSha256: { [first]: shaOf(first) } }),
+    ).toThrow(/版本指纹/);
+    expect(listDeliveryJobs({ projectId: "p1" })).toEqual([]);
+  });
+
+  it("多给的指纹不影响结果（按 id 取，不按数量对）", () => {
+    const planId = newPlan();
+
+    const result = startDeliveries({
+      editPlanIds: [planId],
+      expectedSpecSha256: { [planId]: shaOf(planId), extra: "c".repeat(64) },
+      targets: ["mp4"],
+    });
+
+    expect(result.started).toHaveLength(1);
+  });
+
   it("指纹对得上就照常启动（不是一律拒绝）", () => {
     const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
 
@@ -98,14 +140,18 @@ describe("startDeliveries（§25.132）", () => {
   it("重复 id 只起一条（否则同一个交付键会撞两次）", () => {
     const planId = newPlan();
 
-    const result = startDeliveries({ editPlanIds: [planId, planId], targets: ["mp4"] });
+    const result = startDeliveries({
+      editPlanIds: [planId, planId],
+      expectedSpecSha256: shasOf([planId]),
+      targets: ["mp4"],
+    });
 
     expect(result.started).toHaveLength(1);
     expect(listDeliveryJobs({ projectId: "p1" })).toHaveLength(1);
   });
 
   it("空选择直接报错，而不是静默成功", () => {
-    expect(() => startDeliveries({ editPlanIds: [] })).toThrow(DeliveryError);
-    expect(() => startDeliveries({ editPlanIds: [] })).toThrow(/没有选中任何计划/);
+    expect(() => startDeliveries({ editPlanIds: [], expectedSpecSha256: {} })).toThrow(DeliveryError);
+    expect(() => startDeliveries({ editPlanIds: [], expectedSpecSha256: {} })).toThrow(/没有选中任何计划/);
   });
 });

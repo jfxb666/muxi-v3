@@ -113,7 +113,8 @@ export interface EditPlanViewDto {
  */
 export interface DeliveryStartManyInput {
   editPlanIds: string[];
-  expectedSpecSha256?: Record<string, string>;
+  /** 必填：每条计划的版本指纹（§25.133）。 */
+  expectedSpecSha256: Record<string, string>;
   targets?: DeliveryTargetDto[];
   mode?: DeliveryModeDto;
   acknowledgeWarnings?: boolean;
