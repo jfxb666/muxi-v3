@@ -117,7 +117,6 @@ const UNGUARDED_STATUS_WRITES_BASELINE: Record<string, number> = {
   "src/main/workflows/maintenance.ts::workflow_stages": 1,
   "src/main/workflows/maintenance.ts::workflow_runs": 1,
   "src/main/workflows/workflow-service.ts::workflow_stages": 2,
-  "src/main/workflows/workflow-service.ts::workflow_runs": 10,
 };
 
 function countUnguardedStatusWrites(): Record<string, number> {

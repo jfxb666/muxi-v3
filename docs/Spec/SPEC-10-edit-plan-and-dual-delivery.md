@@ -1483,6 +1483,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第六十一轮：全仓「缺状态谓词」棘轮（`tests/delivery-terminal-writes.test.ts`，§25.60）——扫描出 44 处，冻结基线只许减 |
 | 2026-12-04 | 第六十二轮：棘轮首次下调 44→35，`render_jobs` 9 处补谓词（`render-service.ts`，§25.61）——认领不到就换人，不并行写同一路径 |
 | 2026-12-04 | 第六十三轮：棘轮 35→28，`clips` 7 处补谓词 + `updateJob` 盲区用类型关掉（`render-service.ts`，§25.62）——`updateJob({status})` 现在是编译错误 |
+| 2026-12-04 | 第六十四轮：棘轮 28→18，`workflow_runs` 10 处收进 `setRunStatus`（`workflow-service.ts`，§25.63）——写窄的条件被两条既有用例撞出来 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2629,3 +2630,24 @@ function transitionJobRow(jobId: string, from: string | string[], fields: JobFie
 删掉 `render-service.ts::clips` 基线条目后，第 1 条用例报「现有 1 处，基线 0 处」——我漏改了一处（`clips` 收尾那行的 `clipStatus` 写入）。补上后 8 例全绿，基线总数 **35 → 28**。
 
 **验收**：全量 **142 文件 / 964 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.63 棘轮第三次下调 28→18，`workflow_runs` 10 处收进 `setRunStatus`（2026-12-04，第六十四轮）
+
+**做法**：`workflow-service.ts` 里 10 处 `UPDATE workflow_runs SET status=…` 全部改成 `setRunStatus(runId, to, from[], now)`——一个显式的状态迁移函数，`changes !== 1` 返回 `false`。顺带把 `current_stage_id` 的更新拆成独立语句，因为它不属于状态迁移。
+
+**每处允许的来源（都是从代码路径读出来的，不是猜的）**：
+
+| 场景 | 允许来源 |
+| --- | --- |
+| 阶段等待执行器注册 / 重试次数用尽 | `queued`、`running` |
+| 高风险阶段待批准 | `queued`、`running` |
+| 认领阶段 → running | `queued`、`running`、`paused`、`failed` |
+| 阶段完成 → running/completed | `running` |
+| 阶段失败 → paused | `running` |
+| 阶段重排 → queued | `paused`、`failed`、`completed_with_errors`、`running` |
+| 启动恢复 → paused | `running`、`queued` |
+| 用户暂停 / 等待前置 | `queued`、`running`、`paused` |
+
+**两个测试立刻指出了我一开始写窄的条件**：`workflow-dispatcher` 的两条用例（「超出尝试预算」「执行器未注册」）失败在 `expected 'paused' to be 'queued'`——这两个分支在**跑之前**就会触发，那时 run 还是 `queued`。我把来源从 `["running"]` 放宽到 `["queued","running"]`，两条转绿。**这就是条件的价值：写窄了会被真实路径撞出来，写宽了只是白写；写窄且没人撞到，才是静默的坑。**
+
+**验收**：全量 **142 文件 / 964 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。基线剩余 18 处：`analysis_runs` 3、`project_scan_runs` 3、`agent_runs` 2、`export_records` 2、`workflow_stages` 3、`batches` 2、`render_jobs`（recovery-service）1、`agent_action_journal` 1。
