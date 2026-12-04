@@ -132,6 +132,12 @@ export interface DeliveryExportDiagnosticsInput {
 }
 
 /** 交付数据自洽审计：只读，可按项目缩小范围。 */
+export interface DeliveryOverviewInput {
+  projectId: string;
+  editPlanId?: string | null;
+  queueLimit?: number;
+}
+
 export interface DeliveryHealthInput {
   projectId: string;
 }

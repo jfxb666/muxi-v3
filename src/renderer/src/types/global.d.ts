@@ -296,6 +296,7 @@ import type {
         baseline: (input: import("../../../preload/ipc-contracts").DeliveryBaselineInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").TimingBaselineDto>>;
         stats: (input: import("../../../preload/ipc-contracts").DeliveryStatsInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryStatsDto>>;
         health: (input: import("../../../preload/ipc-contracts").DeliveryHealthInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EnvironmentHealthDto>>;
+        overview: (input: import("../../../preload/ipc-contracts").DeliveryOverviewInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryOverviewDto>>;
       };
       appVersion: string;
     };

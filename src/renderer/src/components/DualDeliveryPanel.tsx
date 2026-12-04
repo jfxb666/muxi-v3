@@ -53,6 +53,7 @@ import type {
   PreflightResultDto,
   EnvironmentHealthDto,
   DeliveryAuditDto,
+  DeliveryOverviewDto,
   DeliveryStatsDto,
   DeliveryDiagnosticsDto,
   EditPlanViewDto as EditPlanRow,
@@ -179,6 +180,22 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     }));
   }, [call, projectId]);
 
+  // 轮询走一次性快照：四个接口各自读库，读的时刻不同，同一屏会自相矛盾。
+  const loadOverview = useCallback(
+    async (planId: string) => {
+      const result = await call<DeliveryOverviewDto>(() =>
+        window.muxi.delivery.overview({ projectId, editPlanId: planId || null, queueLimit: 40 }),
+      );
+      // 快照是辅助视图：读失败保持上一次的值，不把面板顶成错误态。
+      if (!result.ok) return;
+      setStats(result.data.stats);
+      setHealth(result.data.health);
+      setQueueJobs(result.data.queue);
+      if (planId && planId === selectedRef.current) setAggregate(result.data.aggregate);
+    },
+    [call, projectId],
+  );
+
   const loadQueue = useCallback(async () => {
     const result = (await window.muxi.delivery.list({ projectId, limit: 40 })) as IpcResult<DeliveryJobRow[]>;
     // 队列是辅助视图：读失败不该把面板顶成错误态，用户仍可在计划卡片上操作。
@@ -198,10 +215,10 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (!anyQueueActive) return;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void loadQueue();
+      if (document.visibilityState === "visible") void loadOverview(selectedRef.current);
     }, 3_000);
     return () => window.clearInterval(timer);
-  }, [anyQueueActive, loadQueue]);
+  }, [anyQueueActive, loadOverview]);
 
   useEffect(() => {
     let cancelled = false;

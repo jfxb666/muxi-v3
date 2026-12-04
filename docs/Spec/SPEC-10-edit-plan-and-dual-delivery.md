@@ -1116,6 +1116,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:audit` | `{ projectId? }` | `{ checked, issues[] }` | 只读一致性审计，只报不修（§25.67） |
 | `muxi:delivery:baseline` | `{ projectId, target }` | `{ samples, medianPortMs, medianQaMs, sufficient }` | 同项目同目标的历史耗时基准，供卡片把秒数写成倍数（§25.83/§25.84） |
 | `muxi:delivery:stats` | `{ projectId, editPlanId?, target? }` | `{ total, byStatus, decided, successRate, medianPortMs }` | 交付历史统计：取消不进分母，判定 <3 次时不给成功率（§25.86） |
+| `muxi:delivery:overview` | `{ projectId, editPlanId?, queueLimit? }` | `{ aggregate, stats, health, queue, at }` | 面板轮询的一次性快照：同一屏的数字来自同一时刻（§25.107） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
@@ -1531,6 +1532,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零一轮：交付任务带计划版本（`DeliveryJobView.planVersion`/`planIsHead` + 队列版本标签，§25.101）——平铺的队列里也能看出「这是哪一版的结局」 |
 | 2026-12-04 | 第一百零二轮：队列行打开产物（`artifactPathOf` + `DeliveryQueue` 行内按钮，§25.102）——历史版本的成功产物不必先选中那一版才能打开 |
 | 2026-12-04 | 第一百零三轮：队列里的兄弟目标（`siblingJob`/`siblingNote` + 行内 chip，§25.103）——一个成功一个失败时，行内就能看见另一侧的结局 |
+| 2026-12-04 | 第一百零七轮：面板快照（`src/main/services/delivery-overview.ts` + `muxi:delivery:overview`，§25.107）——一屏四个数字不再来自四个时刻 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3569,3 +3571,21 @@ WHERE j.id = ?
 全量 **176 文件 / 1218 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **遗留**：`listDeliveryJobs` 仍是「先按 `limit` 取行，再批量回查」，这是对的；但 `projectId` 上没有复合索引覆盖 `status + created_at` 的排序，行数上万后排序会变成扫描。当前 `idx_delivery_jobs_status(project_id, status, updated_at)` 帮不上 `ORDER BY created_at DESC`，等有真实数据量再补 v31。
+
+## 25.107 面板快照：一屏的数字必须来自同一时刻（2026-12-05，第一百零七轮）
+
+**问题**。面板每 3 秒轮询四个接口：`aggregate`（选中计划的聚合）、`stats`（项目统计）、`list`（队列）、`health`（环境快照）。它们各自读库，读的时刻不同。于是用户可以合法地看到「MP4 还在渲染」而同一行的队列条目已经 `succeeded`，或者健康 chip 说「环境可用」而队列头明明挂着一条 `capcut_unsupported_library`。这不是渲染抖动，是**没有快照**——同一屏上的四个数字来自四个不同的时刻。
+
+**做法**。`deliveryOverview({ projectId, editPlanId?, queueLimit? })` 一次读给出四块内容加一个 `at` 时间戳；IPC `muxi:delivery:overview`（channel 面 24 → 25）；面板的 3 秒轮询改成调它，`aggregate`/`stats`/`list`/`health` 四个接口保留给其他视图与动作后的即时刷新。
+
+**三条规则**：
+
+1. **一个坏 id 不该让整屏变错误**。选中计划被删时 `aggregateDelivery` 抛 `plan_not_found`，快照把它降级成 `aggregate: null`，队列与统计照常返回——用户还能看到别的版本发生了什么。
+2. **统计跟着聚合收窄，而不是各说各的**。第一版把 `editPlanId` 无条件传给 `deliveryStats`，结果坏 id 时队列 2 条、统计 0 次，同一屏自相矛盾。现在只有 `aggregate` 成功时才按计划收窄，否则退回项目级。
+3. **`queueLimit` 夹在 1..200**。轮询路径不能因为一个越界参数把整张表拖出来。
+
+**取舍**：没有把旧接口一次性废掉。`aggregate`、`stats`、`list`、`health` 各自还在被动作路径使用（开始交付后立刻刷状态、审计面板单独读），删掉它们会把「一次动作 → 一次精确刷新」变成「动作 → 全量快照」，反而更慢。快照只服务轮询；两条路径的返回值必须一致，这一点由 `readExtras`（§25.106）与同一批 `read*` 函数保证。
+
+**验收**：`tests/delivery-overview.test.ts` 4 例（四块同刻、坏 id 降级、未选中只给项目级、上限夹取）。三道守卫同时逼我同步：`tests/delivery-ipc.test.ts` 的 channel 面（24 → 25）、`tests/ipc-input-lock.test.ts` 的 channel→锁键映射、`tests/spec-ipc-fields.test.ts` 的 §15.1 表行。全量 **177 文件 / 1222 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**遗留**：快照里四块是**顺序读**（`aggregate` → `stats` → `health` → `queue`），没有包在同一个事务里。它们之间仍可能差几毫秒——对界面无感，但如果将来要拿快照做自动化断言（例如验收脚本比对四块的一致性），应该用 `inImmediateTransaction` 包起来，或者干脆在读时加 `PRAGMA read_uncommitted` 的取舍。现在不做，是因为写事务极短（都是单行 UPDATE），包事务只会增加锁竞争。

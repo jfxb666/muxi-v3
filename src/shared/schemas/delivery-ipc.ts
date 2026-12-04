@@ -243,6 +243,23 @@ export interface DeliveryStatsDto {
   medianPortMs: number | null;
 }
 
+/**
+ * 交付面板的一次性快照（SPEC-10 §25.107）。
+ *
+ * 轮询路径用它代替四个独立接口：同一屏上的数字必须来自同一时刻，
+ * 否则会看到「MP4 还在跑、队列里那条已成功」这种自相矛盾。
+ */
+export interface DeliveryOverviewDto {
+  projectId: string;
+  editPlanId: string | null;
+  /** 选中计划的聚合；计划不存在或未选中时为 null，队列与健康仍然有效。 */
+  aggregate: DeliveryAggregateDto | null;
+  stats: DeliveryStatsDto;
+  health: EnvironmentHealthDto;
+  queue: DeliveryJobViewDto[];
+  at: string;
+}
+
 /** 历史耗时基准：诊断包与任务卡共用同一个形状。 */
 export interface TimingBaselineDto {
   samples: number;
