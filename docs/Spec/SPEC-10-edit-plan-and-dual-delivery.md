@@ -1506,6 +1506,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十轮：事件序列号（`delivery-diagnostics.ts`、`delivery-ipc.ts`，§25.79）——同毫秒事件靠 `seq`(rowid) 分先后，窗口截断不重编号 |
 | 2026-12-04 | 第八十一轮：卡片时间线（`delivery-timeline.ts`、`DeliveryJobCard.tsx`、`DualDeliveryPanel.tsx`，§25.80）——读成人话，编号取 `seq` 相对位置 |
 | 2026-12-04 | 第八十二轮：步间隔与慢步标记（`delivery-timeline.ts`、`DualDeliveryPanel.tsx`，§25.81）——慢步常在中间；时钟回拨给 null 不给负数 |
+| 2026-12-04 | 第八十三轮：历史耗时基准（`src/main/services/delivery-baseline.ts` + 诊断包 `baseline` 字段，§25.83）——把绝对值换成同项目同目标的中位数倍数 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3065,3 +3066,28 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 | 截断到 2 条 | 第一条（真第 2 步）仍带 20s 间隔且 `slow=true` |
 
 **验收**：全量 **153 文件 / 1041 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+## 25.83 历史耗时基准：把「31 秒」变成「平时的 3.9 倍」（2026-12-04，第 83 轮）
+
+**问题**：诊断包会告诉你这次端口用了 31 秒。这句话没有参照系。绝对阈值（比如「超过 10 秒算慢」）在两台机器上含义相反：快的机器上它从不报警，慢的机器上它每条都报警。用户真正要判断的是「对这台机器、这个素材集，这次是不是异常」。
+
+**做法**：`src/main/services/delivery-baseline.ts`。
+
+| 导出 | 语义 |
+| --- | --- |
+| `MIN_BASELINE_SAMPLES = 3` | 少于 3 次成功交付就不下结论 |
+| `SLOW_RATIO = 1.5` | 达到中位数 1.5 倍判「偏慢」 |
+| `timingBaseline({ projectId, target, sampleSize = 10, excludeJobId? })` | 同项目、同目标最近若干次**成功**交付的 `portMs`/`qaMs` 中位数 |
+| `compareToBaseline(valueMs, baseline)` | 给出 `ratio` 与 `verdict: normal \| slow \| unknown` |
+
+三条判定：
+
+1. **样本不足不说谎**：`samples < 3` 时 `sufficient: false`、中位数 `null`。拿 1 次样本当中位数，会让第一次交付永远等于「正常」。
+2. **排除当前任务**：`excludeJobId` 由诊断包调用时传入 `row.id`。否则「这次很慢」会把自己的耗时算进基准，把异常稀释掉。
+3. **负耗时不是「很快」**：`valueMs < 0`、无基准、中位数 ≤ 0 一律 `unknown`。写成 `normal` 会让坏数据看起来健康。
+
+**落点**：诊断包里新增 `baseline` 字段（`DeliveryDiagnosticsDto.baseline` 同步）。这样「31 秒」在 JSON 里就带着参照：`{ samples: 7, medianPortMs: 8000, sufficient: true }`，用户自己就能算出 3.9 倍，不需要我们在文案里猜一个阈值。
+
+**验收**：`tests/delivery-baseline.test.ts` 8 例；`tests/delivery-diagnostics.test.ts` 加 2 例（样本不足 → `sufficient: false`；三次成功后 `medianPortMs: 6000` 且不含当前任务）。全量 **154 文件 / 1051 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**过程中修掉的两个自己的错**：测试 seed 直接插 `delivery_jobs` 时给了不存在的 `edit_plan_id`，被外键拦住（必须先 `createEditPlan` 拿真 id）；`compareToBaseline(-1, …)` 原本返回 `normal`，因为只判了 `Number.isFinite`。

@@ -3,6 +3,7 @@ import path from "node:path";
 import { app } from "electron";
 import { getDatabase } from "../database/connection";
 import { auditDeliveryJobs, type DeliveryAuditResult } from "./delivery-consistency";
+import { timingBaseline, type TimingBaseline } from "./delivery-baseline";
 import { getEditPlan } from "./edit-plan-service";
 import { DeliveryError } from "../edit-plan/errors";
 
@@ -67,6 +68,13 @@ export interface DeliveryDiagnostics {
    * 因此诊断包一次带齐；审计是只读的，生成诊断包不会改动任何任务。
    */
   audit: DeliveryAuditResult;
+  /**
+   * 同项目、同目标最近若干次成功交付的耗时中位数。
+   *
+   * 单看绝对阈值无法回答「这台机器上这次算不算慢」：样本不足时 `sufficient` 为 false，
+   * 界面据此说「还没有可比的历史」，而不是把 1 次样本当基准。
+   */
+  baseline: TimingBaseline;
 }
 
 interface JobRow {
@@ -178,6 +186,11 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
     checks: Array.isArray(payload.checks) ? payload.checks : [],
     events,
     audit: auditDeliveryJobs({ projectId: row.project_id }),
+    baseline: timingBaseline({
+      projectId: row.project_id,
+      target: row.target,
+      excludeJobId: row.id,
+    }),
   };
 }
 

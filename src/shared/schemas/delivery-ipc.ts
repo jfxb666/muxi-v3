@@ -261,4 +261,6 @@ export interface DeliveryDiagnosticsDto {
   events: Array<{ seq: number; kind: string; at: string; payload: unknown }>;
   /** 同一项目的数据自洽审计：「这条为什么失败」之外，还要能回答「这条数据本身对不对」。 */
   audit: DeliveryAuditDto;
+  /** 同项目同目标的历史耗时基准；`sufficient: false` 表示样本不足，不要拿它下结论。 */
+  baseline: { samples: number; medianPortMs: number | null; medianQaMs: number | null; sufficient: boolean };
 }

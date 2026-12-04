@@ -175,3 +175,28 @@ describe("交付诊断包（SPEC-10 §25.19）", () => {
     expect(kinds).toContain("cancelled_with_artifact");
   });
 });
+
+describe("诊断包里的历史基准", () => {
+  it("样本不足时明确标出 sufficient=false", () => {
+    const jobId = failedJob();
+    const diag = buildDeliveryDiagnostics(jobId);
+    expect(diag.baseline).toMatchObject({ sufficient: false, medianPortMs: null });
+  });
+
+  it("同项目三次成功之后才有基准，且不把当前任务算进去", () => {
+    const jobId = failedJob();
+    for (const portMs of [4000, 6000, 8000]) {
+      const id = "seed_" + portMs;
+      const planRow = db.prepare("SELECT edit_plan_id FROM delivery_jobs WHERE id = ?").get(jobId) as { edit_plan_id: string };
+      db.prepare(
+        `INSERT INTO delivery_jobs (id, project_id, edit_plan_id, target, delivery_key, spec_sha256, profile_version, status, attempt, max_attempts, created_at, updated_at)
+         VALUES (?, 'p1', ?, 'mp4', ?, ?, 1, 'succeeded', 1, 3, '2026-12-04T00:00:00.000Z', '2026-12-04T00:00:00.000Z')`,
+      ).run(id, planRow.edit_plan_id, "k_" + id, "b".repeat(64));
+      db.prepare(
+        "INSERT INTO delivery_events (id, project_id, delivery_job_id, kind, schema_version, payload_json, created_at) VALUES (?, 'p1', ?, 'succeeded', 1, ?, '2026-12-04T00:00:01.000Z')",
+      ).run("e_" + id, id, JSON.stringify({ timings: { portMs, qaMs: 100 } }));
+    }
+    const diag = buildDeliveryDiagnostics(jobId);
+    expect(diag.baseline).toMatchObject({ sufficient: true, samples: 3, medianPortMs: 6000 });
+  });
+});
