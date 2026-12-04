@@ -1509,6 +1509,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第八十二轮：步间隔与慢步标记（`delivery-timeline.ts`、`DualDeliveryPanel.tsx`，§25.81）——慢步常在中间；时钟回拨给 null 不给负数 |
 | 2026-12-04 | 第八十三轮：历史耗时基准（`src/main/services/delivery-baseline.ts` + 诊断包 `baseline` 字段，§25.83）——把绝对值换成同项目同目标的中位数倍数 |
 | 2026-12-04 | 第八十四轮：任务卡耗时带参照系（`src/renderer/src/lib/delivery-timings.ts` + `muxi:delivery:baseline`，§25.84）——把 Diagnostic 里的中位数搬到卡片上 |
+| 2026-12-04 | 第八十五轮：没有进度时的剩余时间（`src/renderer/src/lib/delivery-timing.ts` 的 `estimateRemaining`，§25.85）——用历史中位数兜住前 5%，并标明来源 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3118,3 +3119,23 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **验收**：`tests/delivery-timings.test.ts` 9 例（`formatMs` 边界、3.9 倍、偏快、接近、无基准、非法值、缺 `qaMs`、缺 `portMs`）；`tests/delivery-ipc.test.ts` channel 面 22；`tests/ipc-input-lock.test.ts` 与新 channel 同步（`baseline: true` 入锁表，`muxi:delivery:baseline → "baseline"`）。全量 `npx vitest run` 通过；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **这一轮暴露的守卫价值**：加一个 channel 触发了三道既有守卫报错——channel 面计数（21→22）、入参锁映射（`DELIVERY_CHANNEL_LOCK_KEYS` 缺一行就红）、`global.d.ts` 的命名空间方法。它们不是阻碍，是提醒「新 channel 要在四处同时落地」，正是第 52 轮 `preflight` 丢失的那种错。
+
+## 25.85 没有进度时的剩余时间：用历史中位数，并标明来源（2026-12-04，第 85 轮）
+
+**问题**：`estimateRemainingMs` 只在进度 ≥ 5% 时给值——这个克制是对的（2% 会把误差放大十几倍）。但交付**最需要「还要等多久」的时刻，恰恰是前 5%**：用户刚点下「开始交付」，进度条空着，既没有比例也没有参照，只能盯着看。
+
+**做法**：新增 `estimateRemaining({ elapsedMs, percent, baselineMedianMs })`，返回 `{ ms, source, exceeded }`，`source ∈ progress | baseline | none`。
+
+| 情形 | 结果 |
+| --- | --- |
+| 进度 ∈ [5%, 100%) | 走本次比例，`source: "progress"` |
+| 进度 < 5% 或缺失，且有可用中位数 | `中位数 - 已用`，`source: "baseline"` |
+| 已用 ≥ 中位数 | `ms: 0`、`exceeded: true` |
+| 进度 ≥ 100% | 不预测（那是「该出结果了」，不是「还剩 0」） |
+| 中位数缺失/≤0/NaN，或已用时间缺失 | `source: "none"`，不硬算 |
+
+**为什么必须带 `source`**：两个数字的可信度不同。来自本次比例的是「这台机器正在跑这个任务」的证据；来自历史中位数的是「这机器平时跑这类任务」的常态，不谈本次速度。界面据此加后缀「（按历史中位数）」，用户才知道该不该信。
+
+**卡片的三种措辞**：`约剩 6 秒`（progress）、`约剩 29 秒（按历史中位数）`（baseline）、`已超过平时用时`（exceeded）。第三种尤其要紧——剩余 0 秒若照字面显示，会让人以为马上出结果，而真相是这次比平时慢。
+
+**验收**：`tests/delivery-time-boundaries.test.ts` 新增 7 例（进度优先、<5% 回退、无进度但有基准、超时标记、100% 不预测、中位数不可用、已用缺失）；`tests/delivery-panels.render.test.ts` 与 `delivery-timings` 仍全绿。全量 **154 文件 / 1059 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

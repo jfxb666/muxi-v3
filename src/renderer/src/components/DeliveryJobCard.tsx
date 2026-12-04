@@ -8,7 +8,7 @@ import { timingLine } from "../lib/delivery-timings";
 import type { TimingBaseline } from "../lib/delivery-timings";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { ACTIVE, JOB_STATUS, TARGET_LABEL } from "../lib/delivery-labels";
-import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
+import { elapsedSince, estimateRemaining, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import type { DeliveryJobViewDto as DeliveryJobRow } from "../../../shared/schemas/delivery-ipc";
 
 /**
@@ -45,7 +45,15 @@ export function DeliveryJobCard({
   const running = job ? ACTIVE.has(job.status) : false;
   const percent = job?.progress?.percent ?? null;
   const elapsed = job ? elapsedSince(job.startedAt, nowMs) : null;
-  const remaining = job && job.status === "running" ? estimateRemainingMs({ elapsedMs: elapsed, percent }) : null;
+  const remainingEstimate =
+    job && job.status === "running"
+      ? estimateRemaining({ elapsedMs: elapsed, percent, baselineMedianMs: baseline?.sufficient ? baseline.medianPortMs : null })
+      : null;
+  const remainingText = remainingEstimate?.exceeded
+    ? "已超过平时用时"
+    : remainingEstimate?.ms != null
+    ? `约剩 ${formatElapsed(remainingEstimate.ms)}${remainingEstimate.source === "baseline" ? "（按历史中位数）" : ""}`
+    : null;
   const failedChecks = (job?.checks ?? []).filter((check) => check.status === "fail");
   // 失败项默认只摊前两条；更多的与证据收进展开区，避免卡片被一条长错误撑开。
   const failureLines = failedCheckLines(job?.checks ?? []);
@@ -97,7 +105,7 @@ export function DeliveryJobCard({
               : job.status === "cancelled"
               ? "已取消"
               : job.progress
-              ? `${deliveryStageCopy(job.progress.stage)}${percent != null ? ` · ${percent}%` : ""}${elapsed != null ? ` · 已用 ${formatElapsed(elapsed)}` : ""}${remaining != null ? ` · 约剩 ${formatElapsed(remaining)}` : ""}`
+              ? `${deliveryStageCopy(job.progress.stage)}${percent != null ? ` · ${percent}%` : ""}${elapsed != null ? ` · 已用 ${formatElapsed(elapsed)}` : ""}${remainingText != null ? ` · ${remainingText}` : ""}`
               : elapsed != null
               ? `等待执行 · 已用 ${formatElapsed(elapsed)}`
               : "等待执行"}

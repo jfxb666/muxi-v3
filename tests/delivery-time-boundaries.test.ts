@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsedSince, estimateRemainingMs, formatDuration } from "../src/renderer/src/lib/delivery-timing";
+import { elapsedSince, estimateRemaining, estimateRemainingMs, formatDuration } from "../src/renderer/src/lib/delivery-timing";
 import { preflightAgeMinutes, preflightAgeLabel, preflightStaleNote } from "../src/renderer/src/lib/preflight-view";
 
 /**
@@ -96,5 +96,53 @@ describe("预检时效：时钟回拨与阈值", () => {
 
   it("取整到分钟：30 秒会显示 1 分钟前（既有行为，记录在此）", () => {
     expect(preflightAgeMinutes(new Date(NOW - 30_000).toISOString(), NOW)).toBe(1);
+  });
+});
+
+describe("estimateRemaining：没有进度时用历史中位数，并说清来源", () => {
+  it("进度够就走本次比例，不看基准", () => {
+    expect(estimateRemaining({ elapsedMs: 5000, percent: 50, baselineMedianMs: 8000 })).toEqual({
+      ms: 5000,
+      source: "progress",
+      exceeded: false,
+    });
+  });
+
+  it("进度还没到 5% 时改用中位数减去已用", () => {
+    expect(estimateRemaining({ elapsedMs: 2000, percent: 2, baselineMedianMs: 8000 })).toEqual({
+      ms: 6000,
+      source: "baseline",
+      exceeded: false,
+    });
+  });
+
+  it("没有进度但有中位数也给值，来源标成 baseline", () => {
+    expect(estimateRemaining({ elapsedMs: 0, percent: null, baselineMedianMs: 31_000 })).toEqual({
+      ms: 31_000,
+      source: "baseline",
+      exceeded: false,
+    });
+  });
+
+  it("已用时间超过中位数时剩余记 0 并标 exceeded", () => {
+    expect(estimateRemaining({ elapsedMs: 40_000, percent: null, baselineMedianMs: 31_000 })).toEqual({
+      ms: 0,
+      source: "baseline",
+      exceeded: true,
+    });
+  });
+
+  it("本次进度到 100% 时不预测——那是「该出结果了」", () => {
+    expect(estimateRemaining({ elapsedMs: 9000, percent: 100, baselineMedianMs: 31_000 }).ms).toBeNull();
+  });
+
+  it("中位数不可用（0/负数/NaN/缺失）时 source 是 none", () => {
+    for (const median of [0, -1, Number.NaN, null, undefined]) {
+      expect(estimateRemaining({ elapsedMs: 1000, percent: null, baselineMedianMs: median }).source).toBe("none");
+    }
+  });
+
+  it("已用时间缺失时也不拿中位数硬算", () => {
+    expect(estimateRemaining({ elapsedMs: null, percent: null, baselineMedianMs: 31_000 }).source).toBe("none");
   });
 });

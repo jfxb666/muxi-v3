@@ -28,7 +28,7 @@ export function elapsedSince(startedAt: string | null | undefined, nowMs: number
   return Math.max(0, nowMs - started);
 }
 
-/**
+/*
  * 剩余时间的粗估：`elapsed * (100 - percent) / percent`。
  *
  * 只在进度 ≥ 5% 时给值。低于 5% 时这个公式会把误差放大十几倍（42% → 42s，
@@ -40,4 +40,54 @@ export function estimateRemainingMs(input: { elapsedMs: number | null; percent: 
   if (!Number.isFinite(elapsedMs) || !Number.isFinite(percent)) return null;
   if (percent < 5 || percent >= 100) return null;
   return Math.round((elapsedMs * (100 - percent)) / percent);
+}
+
+/**
+ * 剩余时间的粗估，两条来源：
+ *
+ * - `progress`：本次任务自己的进度比例（≥5% 才用，低于 5% 误差会放大十几倍）；
+ * - `baseline`：还没有进度时，用同项目同目标的历史中位数减去已用时间。
+ *
+ * 第二条存在的理由：交付前 5% 恰好是最需要「还要等多久」的时候，而那个时刻
+ * 我们什么比例都没有。历史中位数不谈本次速度，但它至少是这台机器上的常态，
+ * 比「不知道」更有用；`source` 让人看得出这个数字来自历史，而不是来自这次。
+ */
+export type RemainingSource = "progress" | "baseline" | "none";
+
+export interface RemainingEstimate {
+  ms: number | null;
+  source: RemainingSource;
+  /** 已用时间超过历史中位数：剩余记 0，界面应说「已超过平时用时」而不是「约剩 0 秒」。 */
+  exceeded: boolean;
+}
+
+function progressRemaining(input: { elapsedMs: number | null; percent: number | null }): number | null {
+  const { elapsedMs, percent } = input;
+  if (elapsedMs == null || percent == null) return null;
+  if (!Number.isFinite(elapsedMs) || !Number.isFinite(percent)) return null;
+  if (percent < 5 || percent >= 100) return null;
+  return Math.max(0, Math.round((elapsedMs * (100 - percent)) / percent));
+}
+
+export function estimateRemaining(input: {
+  elapsedMs: number | null;
+  percent: number | null;
+  baselineMedianMs?: number | null;
+}): RemainingEstimate {
+  const fromProgress = progressRemaining(input);
+  if (fromProgress !== null) return { ms: fromProgress, source: "progress", exceeded: false };
+
+  const { elapsedMs, baselineMedianMs } = input;
+  const usableBaseline =
+    baselineMedianMs != null && Number.isFinite(baselineMedianMs) && baselineMedianMs > 0;
+  const usableElapsed = elapsedMs != null && Number.isFinite(elapsedMs) && elapsedMs >= 0;
+  // 本次已经跑完 100% 时不预测：那是「该出结果了」，不是「还剩 0」。
+  const finished = input.percent != null && input.percent >= 100;
+  if (usableBaseline && usableElapsed && !finished) {
+    const remaining = Math.round(baselineMedianMs - elapsedMs);
+    if (remaining <= 0) return { ms: 0, source: "baseline", exceeded: true };
+    return { ms: remaining, source: "baseline", exceeded: false };
+  }
+
+  return { ms: null, source: "none", exceeded: false };
 }
