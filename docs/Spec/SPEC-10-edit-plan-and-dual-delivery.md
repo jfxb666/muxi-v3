@@ -1533,6 +1533,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零二轮：队列行打开产物（`artifactPathOf` + `DeliveryQueue` 行内按钮，§25.102）——历史版本的成功产物不必先选中那一版才能打开 |
 | 2026-12-04 | 第一百零三轮：队列里的兄弟目标（`siblingJob`/`siblingNote` + 行内 chip，§25.103）——一个成功一个失败时，行内就能看见另一侧的结局 |
 | 2026-12-04 | 第一百零七轮：面板快照（`src/main/services/delivery-overview.ts` + `muxi:delivery:overview`，§25.107）——一屏四个数字不再来自四个时刻 |
+| 2026-12-05 | 第一百零三轮：进度事件裁剪（`pruneProgressEvents` + driver 启动时调用，§25.108）——遥测可以丢，审计不能 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3589,3 +3590,20 @@ WHERE j.id = ?
 **验收**：`tests/delivery-overview.test.ts` 4 例（四块同刻、坏 id 降级、未选中只给项目级、上限夹取）。三道守卫同时逼我同步：`tests/delivery-ipc.test.ts` 的 channel 面（24 → 25）、`tests/ipc-input-lock.test.ts` 的 channel→锁键映射、`tests/spec-ipc-fields.test.ts` 的 §15.1 表行。全量 **177 文件 / 1222 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **遗留**：快照里四块是**顺序读**（`aggregate` → `stats` → `health` → `queue`），没有包在同一个事务里。它们之间仍可能差几毫秒——对界面无感，但如果将来要拿快照做自动化断言（例如验收脚本比对四块的一致性），应该用 `inImmediateTransaction` 包起来，或者干脆在读时加 `PRAGMA read_uncommitted` 的取舍。现在不做，是因为写事务极短（都是单行 UPDATE），包事务只会增加锁竞争。
+
+### 25.108 进度事件裁剪：遥测可以丢，「为什么」不能丢（2026-12-05，第一百零三轮）
+
+**问题**：`delivery_events` 没有上限。一条长任务每几秒写一条 `progress`，十分钟就是几百条；一个项目跑上几十次，表会到百万行，而每次读进度、读时长、算基准都要扫它。生产环境里这类表最后都会变成「谁也不敢删、谁也不敢查」。
+
+**做法**：`pruneProgressEvents({ keepPerJob = 200 })`，按 `delivery_job_id` 分区、按 `rowid` 倒序保留最新 N 条，**只删 `kind = 'progress'`**。`startDeliveryDriver()` 启动时调一次，删了多少记日志。
+
+**四条判断**（各有对应用例）：
+
+1. **只裁进度，不裁审计**。`created` / `succeeded` / `failed` / `recovered_interrupted` / `recreate_requested` 这些回答的是「为什么走到这一步」，删了就再也解释不了；`progress` 只回答「现在显示哪一步」，留最新一条即可用。
+2. **按任务分区，不按项目也不按时间**。事件量分布极不均匀，一两条长任务能占九成；按时间裁会把短任务的完整现场一起削掉，按项目裁更是无差别砍。
+3. **`keepPerJob` 夹到 ≥ 1**。传 0 是「清理」不是「清空」：一个把遥测删空的入口，迟早被误用。
+4. **启动时裁，不放进 tick**。裁剪是维护动作，不该在每分钟的调度循环里反复扫表。
+
+**为什么不是定时 + 增量**：这里的目标是「表不会无限长」，不是「精确的保留策略」。启动一次足够，且失败只记日志不阻断交付。
+
+**验收**：`tests/delivery-event-retention.test.ts` 4 例（只留最新 N 条且最新那条仍在、六种审计事件一条不动、按任务分别计数、`keepPerJob: 0` 不删任何东西）。全量 **178 文件 / 1226 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

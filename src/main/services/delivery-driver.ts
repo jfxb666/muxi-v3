@@ -2,6 +2,7 @@ import {
   claimNextDeliveryJob,
   executeDeliveryJob,
   reconcileOrphanDrafts,
+  pruneProgressEvents,
   recoverInterruptedDeliveries,
   requeueStaleDeliveries,
   retryDueDeliveries,
@@ -69,6 +70,13 @@ export function startDeliveryDriver(options: DeliveryDriverOptions = {}): { reco
   }
   // 上一次进程可能死在"草稿已写盘、还没插 draft_exports 行"之间：
   // 这种目录会让下一次同名交付被判"目录已存在"，所以启动时先隔离掉（只改名不删）。
+  // 进度事件是遥测，不是审计：跑得越久攒得越多，启动时裁一次就够（§25.108）。
+  try {
+    const pruned = pruneProgressEvents();
+    if (pruned.deleted > 0) log?.info(`裁剪过期进度事件：${pruned.deleted} 条`);
+  } catch (error) {
+    log?.error(`裁剪进度事件失败：${error instanceof Error ? error.message : String(error)}`);
+  }
   const drafts = reconcileOrphanDrafts();
   if (drafts.quarantined.length > 0) {
     log?.info(`隔离上次崩溃遗留的草稿目录：${drafts.quarantined.length} 个`);

@@ -1103,6 +1103,36 @@ export function recoverInterruptedDeliveries(now = new Date().toISOString()): Re
   });
 }
 
+/** 每条任务保留多少条进度事件（SPEC-10 §25.108）。 */
+export const KEEP_PROGRESS_EVENTS = 200;
+
+/**
+ * 裁剪进度事件，只留每条任务最新的若干条。
+ *
+ * 只裁 `progress`：它是遥测，跑得越久写得越多，而且每条的用途只有一个——
+ * 让界面显示「现在到哪一步」。审计线索（created / 终态 / 恢复 / 隔离 / 重建）
+ * 一条都不动：那些是「为什么」，删掉就再也解释不了。
+ *
+ * 为什么按 job 而不是按项目或时间：事件量的分布极不均匀，一两条长任务能占九成。
+ * 按 job 保留最新 N 条，既保住了每条的现场，也不会让短任务的记录被长任务挤掉。
+ */
+export function pruneProgressEvents(options: { keepPerJob?: number } = {}): { deleted: number } {
+  const keep = Math.max(options.keepPerJob ?? KEEP_PROGRESS_EVENTS, 1);
+  const result = getDatabase()
+    .prepare(
+      [
+        "DELETE FROM delivery_events WHERE rowid IN (",
+        "  SELECT rowid FROM (",
+        "    SELECT rowid, ROW_NUMBER() OVER (PARTITION BY delivery_job_id ORDER BY rowid DESC) AS rn",
+        "      FROM delivery_events WHERE kind = 'progress'",
+        "  ) WHERE rn > ?",
+        ")",
+      ].join("\n"),
+    )
+    .run(keep);
+  return { deleted: Number(result.changes ?? 0) };
+}
+
 /** 心跳超过这个时间没更新，就认为执行它的进程已经不在了（SPEC-10 §25.104）。 */
 export const STALE_HEARTBEAT_MS = 15 * 60_000;
 
