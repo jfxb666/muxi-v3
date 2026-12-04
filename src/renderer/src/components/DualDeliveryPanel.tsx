@@ -1060,7 +1060,18 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                           }).line}
                         </div>
                       </td>
-                      <td>v{row.planVersion}</td>
+                      <td className="whitespace-nowrap">
+                        v{row.planVersion}
+                        {row.isHead ? (
+                          <span className="ml-1 text-[10px]" style={{ color: "var(--color-mint)" }}>
+                            链头
+                          </span>
+                        ) : (
+                          <span className="ml-1 text-[10px]" style={{ color: "var(--color-text-muted)" }}>
+                            历史
+                          </span>
+                        )}
+                      </td>
                       <td>
                         <Chip tone={meta.tone}>{meta.label}</Chip>
                         {planNeedsAttention(row) && (

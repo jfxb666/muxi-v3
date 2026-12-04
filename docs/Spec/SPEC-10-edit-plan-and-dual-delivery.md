@@ -1526,6 +1526,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第九十六轮：批次窗口出现在改之前（`src/renderer/src/lib/plan-window.ts` + 编辑器时长条，§25.96）——不再「保存成功但交付按钮不亮」 |
 | 2026-12-04 | 第九十七轮：段改动本地暂存，基线变了就丢弃（`src/renderer/src/lib/segment-draft-store.ts` + 编辑器静默暂存，§25.97）——切走再切回不会白改一遍 |
 | 2026-12-04 | 第九十八轮：计划行显示批次名与方案标题（`src/renderer/src/lib/plan-origin.ts` + 面板逐批次补标题，§25.98）——选对计划从猜变成读 |
+| 2026-12-04 | 第九十九轮：列表链头标记（`src/main/services/edit-plan-service.ts` 的 `supersededIds` + 面板版本格，§25.99）——平铺表里也能看出哪个是当前版本 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -3397,3 +3398,31 @@ ORDER BY created_at ASC, rowid ASC LIMIT 200
 **一个必须守住的细节**：`mergeVariantTitles` 不允许空标题覆盖已知标题。方案标题可以被用户清空，若用空串覆盖，标题会在一瞬间消失，看起来像数据丢了。
 
 **证据**：`tests/plan-origin.test.ts` 10 例（四种状态措辞、空白标题按缺失处理、批次去重与上限、空标题不覆盖）。全量 **170 文件 / 1179 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS（3.11s）。
+
+### 25.99 列表的链头标记：平铺视图里也要能看出「当前版本」（2026-12-04，第九十九轮）
+
+**问题**：`edit_plans` 是平铺表，一个方案改过三次就有三行；`getPlanChain` 能画出链，但列表本身看不出哪一行是「现在的」，用户得点进每条的 `getPlanChain` 或者靠 `plan_version` 数值猜。`superseded` 状态只说明「被取代过」，链头是「没有人取代它」——两者不等价：`draft`/`validated`/`locked` 都可能是链头。
+
+**做法**：`EditPlanView.isHead: boolean`，由 SQL 一次算出，不在前端拼。
+
+```ts
+function supersededIds(ids: string[]): Set<string> {
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = getDatabase()
+    .prepare("SELECT DISTINCT supersedes_plan_id AS id FROM edit_plans WHERE supersedes_plan_id IN (" + placeholders + ")")
+    .all(...ids) as unknown as Array<{ id: string }>;
+  return new Set(rows.map((row) => row.id));
+}
+```
+
+`listEditPlans` 与 `getEditPlan` 各调用一次；`toView(row, isHead)` 带默认值 `true`，创建/校验/改版/重生成路径返回的新版本天然是链头，不需要额外查询。
+
+**为什么按页查而不是逐行 EXISTS**：50 行一页就变成 50 次子查询；一次 `IN (...)` 是常数级。**为什么只在本页 id 上查**：本页之外的行不可能被本页的行取代（取代是单向指针），所以判定边界与分页一致。
+
+**取舍**：`EditPlanPage` 不返回「全项目链头数」。要统计就得扫全表，而列表的职责是「这一页里谁是当前版本」；总数已经在 `total` 里。
+
+**界面**：版本格 `v2 链头`（mint）/ `v1 历史`（muted）。**没有把链头做成默认过滤**——用户排查问题时恰恰需要看到被取代的历史版本，默认藏起来会让人以为记录丢了。
+
+**验收**：`tests/edit-plan-head.test.ts` 4 例（被取代后旧版 `isHead=false` 且 `status='superseded'`、单取历史版本也是 false、两条独立链各有一个链头、按方案过滤时字段仍是布尔）。全量 **171 文件 / 1183 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**一个被编译器抓住的改造事故**：给 `EditPlanView` 加必填字段后，`tests/delivery-jianying-mapping.test.ts` 的工厂对象同时有 `envelope.supersedesPlanId` 和顶层 `supersedesPlanId`，我的批量替换把 `isHead` 插进了 **envelope** 里（TS2353 直接报出「envelope 没有 isHead」）。结构性对象里同名字段重复时，按字符串替换必然出错——要么用行号，要么先看上下文再替换。

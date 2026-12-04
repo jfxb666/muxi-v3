@@ -100,6 +100,8 @@ export interface EditPlanViewDto {
   updatedAt: string;
   lockedAt: string | null;
   supersedesPlanId: string | null;
+  /** 链头：没有任何行取代它。列表平铺时靠它区分「当前版本」与「历史」。 */
+  isHead: boolean;
 }
 
 export interface DeliveryJobViewDto {

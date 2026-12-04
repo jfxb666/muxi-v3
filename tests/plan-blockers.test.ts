@@ -19,7 +19,8 @@ function plan(overrides: Partial<EditPlanViewDto> = {}): EditPlanViewDto {
     createdAt: "2026-12-04T00:00:00.000Z",
     updatedAt: "2026-12-04T00:00:00.000Z",
     lockedAt: null,
-    supersedesPlanId: null,
+    isHead: true,
+  supersedesPlanId: null,
     ...overrides,
   };
 }

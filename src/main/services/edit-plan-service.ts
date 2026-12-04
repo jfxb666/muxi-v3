@@ -63,6 +63,8 @@ export interface EditPlanView {
   updatedAt: string;
   lockedAt: string | null;
   supersedesPlanId: string | null;
+  /** 链头：没有任何行的 `supersedes_plan_id` 指向它。列表平铺时靠它区分「当前版本」与「历史」。 */
+  isHead: boolean;
 }
 
 const PLAN_STATUSES = new Set(["draft", "validated", "rejected", "locked", "superseded"]);
@@ -76,7 +78,23 @@ function parseJson<T>(raw: string | null, fallback: T): T {
   }
 }
 
-function toView(row: EditPlanRow): EditPlanView {
+/**
+ * 一次查出「哪些 id 已经被别的行取代」，避免逐行 EXISTS 的 N+1。
+ *
+ * 只在本页 id 上查：本页之外的行不影响本页的链头判定。
+ */
+function supersededIds(ids: string[]): Set<string> {
+  if (ids.length === 0) return new Set();
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = getDatabase()
+    .prepare(
+      "SELECT DISTINCT supersedes_plan_id AS id FROM edit_plans WHERE supersedes_plan_id IN (" + placeholders + ")",
+    )
+    .all(...ids) as unknown as Array<{ id: string }>;
+  return new Set(rows.map((row) => row.id));
+}
+
+function toView(row: EditPlanRow, isHead = true): EditPlanView {
   if (!PLAN_STATUSES.has(row.status)) {
     throw new DeliveryError("internal_error", `edit_plans.status 非法：${row.status}`, { id: row.id });
   }
@@ -98,6 +116,7 @@ function toView(row: EditPlanRow): EditPlanView {
     updatedAt: row.updated_at,
     lockedAt: row.locked_at,
     supersedesPlanId: row.supersedes_plan_id,
+    isHead,
   };
 }
 
@@ -119,7 +138,8 @@ function assertProject(projectId: string): void {
 }
 
 export function getEditPlan(id: string): EditPlanView {
-  return toView(requireRow(id));
+  const row = requireRow(id);
+  return toView(row, !supersededIds([row.id]).has(row.id));
 }
 
 export interface EditPlanPage {
@@ -153,7 +173,8 @@ export function listEditPlans(input: {
     : (getDatabase()
         .prepare("SELECT COUNT(*) AS c FROM edit_plans WHERE project_id = ?")
         .get(input.projectId) as { c: number });
-  return { plans: rows.map(toView), total: totalRow.c };
+  const replaced = supersededIds(rows.map((row) => row.id));
+  return { plans: rows.map((row) => toView(row, !replaced.has(row.id))), total: totalRow.c };
 }
 
 export interface CreateEditPlanInput {
