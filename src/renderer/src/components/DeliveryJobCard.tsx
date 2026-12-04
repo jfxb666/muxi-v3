@@ -8,7 +8,7 @@ import { timingLine } from "../lib/delivery-timings";
 import type { TimingBaseline } from "../lib/delivery-timings";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { ACTIVE, JOB_STATUS, TARGET_LABEL } from "../lib/delivery-labels";
-import { provenanceLine, provenanceState, provenanceWarning } from "../lib/delivery-provenance";
+import { provenanceLine, provenanceState, provenanceWarning, recreateAvailability } from "../lib/delivery-provenance";
 import { elapsedSince, estimateRemaining, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import type { DeliveryJobViewDto as DeliveryJobRow } from "../../../shared/schemas/delivery-ipc";
 
@@ -64,6 +64,7 @@ export function DeliveryJobCard({
     job !== null && selectedPlanSha
       ? provenanceState(job, { planVersion: job.planVersion ?? 0, specSha256: selectedPlanSha }) === "mismatch"
       : false;
+  const recreate = job ? recreateAvailability({ status: job.status, provenanceOff }) : null;
   const provenanceHint = provenanceOff
     ? provenanceWarning(job, { planVersion: job?.planVersion ?? 0, specSha256: selectedPlanSha ?? "" })
     : null;
@@ -257,9 +258,9 @@ export function DeliveryJobCard({
                 {busy.startsWith("timeline") ? <Loader2 size={10} className="animate-spin" /> : <History size={10} />} 时间线
               </button>
             )}
-            {(job.status === "succeeded" || job.status === "cancelled") && (
-              <button className="mui-btn !px-2 !py-1 !text-[9.5px]" disabled={busy !== ""} onClick={onRecreate} title="同一计划重新生成该目标（覆盖同名草稿会先隔离旧目录）">
-                <RefreshCcw size={10} /> 重新生成
+            {recreate?.enabled && (
+              <button className="mui-btn !px-2 !py-1 !text-[9.5px]" disabled={busy !== ""} onClick={onRecreate} title={recreate.reason ?? "同一计划重新生成该目标（覆盖同名草稿会先隔离旧目录）"}>
+                <RefreshCcw size={10} /> {recreate.label}
               </button>
             )}
           </div>

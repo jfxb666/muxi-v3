@@ -90,3 +90,43 @@ export function provenanceWarning(
   if (provenanceState(job, plan) !== "mismatch") return null;
   return "这条交付用的不是当前选中版本的内容：任务是按旧版本跑的，或选中计划已改过。";
 }
+
+/**
+ * 这条任务现在能不能「重做」，以及按钮该叫什么（§25.128）。
+ *
+ * 两个判断合在一起，因为它们是同一个问题的两面：状态决定**是否有意义**，
+ * 指纹决定**是不是该做的动作**。
+ *
+ * - 已成功/已取消：可以重做（换版本、换环境后重跑）。
+ * - 失败：默认不给「重新生成」——失败件的正确动作是先看诊断/重试；
+ *   但如果它跑的是**旧版本**，重试同一个旧版本毫无意义，此时应给出
+ *   「用当前版本重做」，否则用户只能在面板上反复重试一个已知过期的任务。
+ */
+export interface RecreateAvailabilityInput {
+  status: string;
+  provenanceOff: boolean;
+}
+
+export interface RecreateAvailability {
+  enabled: boolean;
+  label: string;
+  /** 为什么是这个结论；null 表示没有额外说明。 */
+  reason: string | null;
+}
+
+export function recreateAvailability({ status, provenanceOff }: RecreateAvailabilityInput): RecreateAvailability {
+  if (status === "queued" || status === "running" || status === "verifying") {
+    return { enabled: false, label: "重新生成", reason: "任务还在进行，先取消再重做" };
+  }
+  if (status === "succeeded" || status === "cancelled") {
+    return provenanceOff
+      ? { enabled: true, label: "用当前版本重做", reason: "这条任务跑的是旧版本" }
+      : { enabled: true, label: "重新生成", reason: null };
+  }
+  if (status === "failed") {
+    return provenanceOff
+      ? { enabled: true, label: "用当前版本重做", reason: "失败的是旧版本；重试它没有意义" }
+      : { enabled: false, label: "重新生成", reason: "先看诊断与重试，别直接重跑" };
+  }
+  return { enabled: false, label: "重新生成", reason: null };
+}

@@ -1558,6 +1558,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百二十五轮：烧录开关（`createEditPlanFromVariant({burnCaptions})` + `src/renderer/src/lib/caption-burn-choice.ts`，§25.125）——意图要能记住，否则第二次生成会静默退回 |
 | 2026-12-05 | 第一百二十六轮：交付指纹核对（`src/main/services/delivery-fingerprint.ts` + 诊断包，§25.126）——三者都能重算，所以可证伪 |
 | 2026-12-05 | 第一百二十七轮：指纹进摘要（`src/renderer/src/lib/delivery-diagnostic-summary.ts`，§25.127）——先确定结论属于哪一版，再谈这版对不对 |
+| 2026-12-05 | 第一百二十八轮：重做按钮按状态+版本分派（`recreateAvailability`，§25.128）——失败件跑旧版本时，重试它没有意义 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4049,3 +4050,24 @@ WHERE j.id = ?
 **验收**：`tests/delivery-diagnostic-summary.test.ts` 12 例（原 8 例更新顺序断言 + 新增指纹四态）。全量 **199 文件 / 1390 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **下一步**：`drifted` 的任务允许「用当前版本重做」。通道已经存在（`startDelivery({mode:"recreate"})`），缺的是把「哪一条 drifted」变成可点的一行——面板此刻只能在诊断摘要里看到结论，不能就地重做。
+
+### 25.128 失败件跑的是旧版本时，该给的是「用当前版本重做」（2026-12-05，第一百二十八轮）
+
+**问题**：卡片上「重新生成」原本只对 `succeeded` / `cancelled` 出现。于是一个**失败且跑的是旧版本**的任务，用户能做的只有「重试」——而重试同一个旧版本，几乎必然再失败一次。这不是用户操作失误，是我们把错误的按钮给了他。
+
+**判断拆成两件事**（`recreateAvailability({status, provenanceOff})`）：
+
+| 状态 | 版本一致 | 版本漂移（跑的是旧版本） |
+| --- | --- | --- |
+| `succeeded` / `cancelled` | 重新生成（可点） | **用当前版本重做**（可点，说明「跑的是旧版本」） |
+| `failed` | 不给（可点=false）：先看诊断与重试 | **用当前版本重做**（可点，说明「重试它没有意义」） |
+| `queued`/`running`/`verifying` | 不给，说明「先取消再重做」 | 同左 |
+| 其它未知 | 不给 | 不给 |
+
+**为什么成功件也保留旧版本判断**：成功但跑的是旧版本，说明用户改过计划却没重新交付——他想要的不是「再跑一次旧版本」，而是「把新版跑出来」。同一个按钮，两个名字。
+
+**标签即承诺**：「重新生成」= 再来一遍同样的东西；「用当前版本重做」= 换成当前版本再跑。名字不同，用户对结果的预期就不同。
+
+**验收**：`tests/recreate-availability.test.ts` 7 例（含未知状态保守不给、进行中一律不给）。全量 **200 文件 / 1397 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+**边界**：`provenanceOff` 仍只在「选中计划」上下文里成立（需要 `plan.specSha256` 在手）。队列里其它计划的行没有这个判断，所以那里只显示状态与指纹，不显示重做按钮——**宁可不给按钮，也不给一个会跑错版本的按钮**。
