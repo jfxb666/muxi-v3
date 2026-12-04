@@ -1458,6 +1458,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十六轮：项目交付队列（`listDeliveryJobs` 过滤 + `delivery-queue.ts` + 面板队列区，§25.35）——过滤放进 SQL，避免长尾失败把在跑的任务挤出窗口 |
 | 2026-12-04 | 第三十七轮：批量重试可重试失败件（`retryFailedDeliveries` + `muxi:delivery:retryFailed` + 队列按钮，§25.36）——只碰 failed，跳过项必须带原因 |
 | 2026-12-04 | 第三十八轮：首次使用三步引导（`src/renderer/src/lib/delivery-onboarding.ts` + 面板引导条，§25.37）——只指下一步，走通后自动消失 |
+| 2026-12-04 | 第三十九轮：计划表筛选与键盘导航（`src/renderer/src/lib/plan-filter.ts`、`plan-keyboard.ts` + 面板，§25.38）——按「能不能对它做事」分组，行可聚焦、方向键移动 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2083,3 +2084,25 @@ PASS | 聚合 | overall=succeeded
 **验收**：`tests/cep-onboarding.test.ts` 6 例（初始指向生成、有表未选、选中已校验、被拒文案、失败也算走完、locked 与 validated 等价）。全量 **127 文件 / 819 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
 
 **附：并行负载下的已知抖动**：本轮首次全量跑有 3 个 workflow 用例超时（`workflow stage invalidation` 6490ms、`workflow artifact garbage collection` 的「never deletes during a preview」19218ms 与「deletes only the confirmed candidate set」7383ms），紧接着原样重跑 **127/819 全 PASS**。这是从基线起就存在的“并行 + 真实 fs/sqlite 的重用例超过默认超时”问题，不是本轮改动引入；处理方式仍是串行复跑确认（`--no-file-parallelism`），而不是放宽阈值。
+
+### 25.38 计划表的筛选口径与键盘可达性（2026-12-04，第三十九轮）
+
+**问题一：20 个变体时找不到「卡住的几条」。** 计划表原来只按创建时间倒序全量列出，想找出被拒或还是草稿的版本只能逐行看状态列。
+
+**筛选口径按「能不能对它做事」分**，不按时间/版本：
+
+| 筛选 | 成员 | 用户拿它做什么 |
+| --- | --- | --- |
+| 全部 | 所有状态 | 兜底与对账 |
+| 可交付 | `validated` / `locked` | 直接预检并开始交付 |
+| 待处理 | `draft` / `rejected` | 回编排改片段，或重新生成 |
+| 已锁定 | `locked` | 确认哪些版本已定稿 |
+| 已被取代 | `superseded` | 只作历史对照 |
+
+`planFilterCounts()` 给出各分组计数并直接显示在筛选条上，**分组之和不必等于全部**（`locked` 同时属于「可交付」与「已锁定」）；未知状态只出现在「全部」里，不被任何分组静默吞掉。选中计划被筛掉时筛选条旁给一句「当前选中的计划不在此筛选结果里（交付卡仍显示它）」——计划的选中态与可见性是两件事，不能因为看不见就丢失。
+
+**问题二：表格行只能用鼠标选。** `<tr onClick>` 可点但不可聚焦，键盘用户按 Tab 只会落到行内「重生成」按钮上，永远选不中这一行。
+
+**做法**：行 `tabIndex={0}`、`aria-selected`、`onFocus` 即选中；`onKeyDown` 走纯函数 `nextRowIndex(current, count, key)`——`ArrowDown/ArrowUp/Home/End` 返回目标下标，**到边界返回 `null` 且不 `preventDefault`**，让浏览器保留默认滚动行为（把边界当成「什么都不做」比强行吞掉按键更不意外）。`Enter` 与空格是激活键（`isActivationKey`）。
+
+**验收**：`tests/plan-table-ux.test.ts` 10 例（分组成员、lock/superseded 语义、计数、未知状态、被筛掉时的提示、筛选条自带说明、边界不移动、Home/End、空表与越界、激活键）。全量 **128 文件 / 829 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

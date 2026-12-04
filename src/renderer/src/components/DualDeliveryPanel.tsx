@@ -8,6 +8,8 @@ import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { describeRetryOutcome, queueLine, queueSummary, retryableFailedJobs } from "../lib/delivery-queue";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
+import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
+import { isActivationKey, isRowMoveKey, nextRowIndex } from "../lib/plan-keyboard";
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 
@@ -90,6 +92,7 @@ function formatDuration(ms: number): string {
 export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // 注意：hooks 必须在任何 return 之前——空 projectId 的守卫放在调用点（ExportPage）。
   const [plans, setPlans] = useState<EditPlanRow[]>([]);
+  const [planFilter, setPlanFilter] = useState<PlanFilterId>("all");
   const [planTotal, setPlanTotal] = useState(0);
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [aggregate, setAggregate] = useState<AggregateRow | null>(null);
@@ -540,6 +543,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   // aggregate.mp4 / .jianying 是状态字符串，任务行在 aggregate.jobs 里（按 target 取）。
   const jobs = aggregate ? aggregate.jobs.filter((job) => job.target === "mp4" || job.target === "jianying") : [];
   const anyActive = jobs.some((job) => ACTIVE.has(job.status));
+  const visiblePlans = filterPlans(plans, planFilter);
+  const filterCounts = planFilterCounts(plans);
+  const hiddenNotice = hiddenSelectionNotice(selectedPlanId, visiblePlans, planFilter);
   // 三步引导：只指「下一步」，全部走通后自己消失（常驻引导会变成噪音）。
   const steps = onboardingSteps({
     planCount: planTotal,
@@ -815,6 +821,34 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         />
       ) : (
         <div className="p-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-1" data-testid="plan-filter">
+            {PLAN_FILTERS.map((entry) => {
+              const active = entry.id === planFilter;
+              return (
+                <button
+                  key={entry.id}
+                  className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+                  title={entry.hint}
+                  aria-pressed={active}
+                  style={{
+                    background: active ? "var(--color-mint-dim)" : undefined,
+                    color: active ? "var(--color-mint)" : undefined,
+                  }}
+                  onClick={() => setPlanFilter(entry.id)}
+                >
+                  {entry.label}
+                  <span className="ml-1 font-mono" style={{ color: "var(--color-text-dim)" }}>
+                    {filterCounts[entry.id]}
+                  </span>
+                </button>
+              );
+            })}
+            {hiddenNotice && (
+              <span className="ml-1 text-[9px]" style={{ color: "var(--color-amber)" }}>
+                {hiddenNotice}
+              </span>
+            )}
+          </div>
           <div className="mui-table-wrap !border-0">
             <table>
               <thead>
@@ -828,13 +862,39 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
                 </tr>
               </thead>
               <tbody>
-                {plans.map((row) => {
+                {visiblePlans.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="text-center text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+                      当前筛选下没有计划；切到「全部」看看。
+                    </td>
+                  </tr>
+                )}
+                {visiblePlans.map((row, index) => {
                   const meta = PLAN_STATUS[row.status] ?? { label: row.status, tone: "neutral" as const };
                   const active = row.id === selectedPlanId;
                   return (
                     <tr
                       key={row.id}
+                      data-testid={`plan-row-${row.id}`}
+                      tabIndex={0}
+                      aria-selected={active}
                       onClick={() => setSelectedPlanId(row.id)}
+                      onFocus={() => setSelectedPlanId(row.id)}
+                      onKeyDown={(event) => {
+                        if (isActivationKey(event.key)) {
+                          event.preventDefault();
+                          setSelectedPlanId(row.id);
+                          return;
+                        }
+                        if (!isRowMoveKey(event.key)) return;
+                        const next = nextRowIndex(index, visiblePlans.length, event.key);
+                        if (next === null) return;
+                        event.preventDefault();
+                        const target = document.querySelector<HTMLTableRowElement>(
+                          `[data-testid="plan-row-${visiblePlans[next]!.id}"]`,
+                        );
+                        target?.focus();
+                      }}
                       style={{ cursor: "pointer", background: active ? "var(--color-surface-2, rgba(255,255,255,0.04))" : undefined }}
                     >
                       <td className="font-mono text-[9.5px]" title={row.id}>{row.id.slice(5, 13)}…</td>
