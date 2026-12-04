@@ -1552,6 +1552,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百一十九轮：删除前只读快照（`src/main/services/delivery-reclaim-trash.ts`，§25.119）——删错了至少看得见删了什么 |
 | 2026-12-05 | 第一百二十轮：复用成功任务前先确认产物还在（`startDelivery` 返回 `reused`/`revived`，§25.120）——幂等从「不重建行」推进到「不做无用功」 |
 | 2026-12-05 | 第一百二十一轮：复用/重做讲给用户听（`src/renderer/src/lib/delivery-reuse-note.ts`，§25.121）——省下的渲染要说，重做的原因更要说 |
+| 2026-12-05 | 第一百二十二轮：交接说明（`src/renderer/src/lib/delivery-handoff.ts` + 面板按钮，§25.122）——终态按钮铺满时，缺的是导航 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -3903,3 +3904,25 @@ WHERE j.id = ?
 3. **终态不再标「重做」**。任务一旦成功或失败，它的身份是结果而不是过程；继续挂着「重做」会让队列里两条记录看起来像同一条。
 
 **验收**：`tests/delivery-reuse-note.test.ts` 7 例（四种话术 + 三态标记 + ensure 不标）；`tests/delivery-queue-lines.test.ts` 既有 19 例仍绿。全量 **192 文件 / 1334 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 25.122 交付终态的「交接说明」：把按钮铺陈收束成一句话（2026-12-05，第一百二十二轮）
+
+**问题**：到终态时面板把按钮铺满了——打开成片、打开草稿、复制检查报告、诊断包、时间线、重试。单看每个都清楚，合起来没人知道**先做哪件**；而真正的下游动作往往发生在面板之外：把成片交给剪辑、把草稿导入剪映、把失败件丢回队列。
+
+**做法**：`src/renderer/src/lib/delivery-handoff.ts`，只读不写。
+
+| 函数 | 行为 |
+| --- | --- |
+| `handoffSections(input)` | 三节：**产物**（成片路径 / 草稿路径 / 计划 id + 版本）、**检查**（每侧「N 项通过、N 项提醒」或「N 项未通过（前三条）」）、**下一步**（按 `overall` 分派） |
+| `buildHandoffText(input)` | 纯文本、`【交付交接】` 开头、分节用 `-` 而非表格（粘进聊天窗口表格会散） |
+
+`overall` 的六种分派：`succeeded` → 可进剪辑，并提醒「要改内容先锁新版本，别在旧版本上反复重试」；`partial` → 点名失败的那一侧；`failed` → 先看诊断包的环境归因；`cancelled` → 重开会重新排队、不复用取消的结果；`running`/`queued` → 只说在跑，不给结论。
+
+**四点克制**：
+
+1. **没有内容的节不输出**。空标题比没有标题更像故障。
+2. **检查结论只列前三条失败项**。整段错误铺进交接说明，读的人只会跳过。
+3. **运行中不给结论**。中途的 `overall` 是过程量，写进交接会变成「已经交付」的误读。
+4. **不新增操作**。这一节只解释，不代替「开始交付 / 重试 / 诊断包」——按钮已经在那儿，缺的是导航。
+
+**验收**：`tests/delivery-handoff.test.ts` 7 例（全成功、部分成功点名失败侧、全失败指向诊断包、失败项只列前三条、运行中不给结论、文本格式无表格、无内容返回空串）。全量 **193 文件 / 1341 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

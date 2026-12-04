@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2, ClipboardList, Film, FolderOpen, Layers, Loader2, Play, RefreshCcw, RotateCcw, Scissors,
-  ShieldAlert, ShieldCheck, Square, XCircle,
+  ShieldAlert, ShieldCheck, Square, XCircle, ClipboardCopy,
 } from "lucide-react";
 import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
@@ -12,6 +12,7 @@ import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { compareDirectionNote, compareOptions, compareValidation, defaultBaselineId } from "../lib/plan-chain-compare";
 import { describeRetryOutcome } from "../lib/delivery-queue";
 import { reuseNote } from "../lib/delivery-reuse-note";
+import { buildHandoffText } from "../lib/delivery-handoff";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
 import { PLAN_FILTERS, filterPlans, hiddenSelectionNotice, planFilterCounts, type PlanFilterId } from "../lib/plan-filter";
 import { PLAN_SORTS, sortPlans, type PlanSort } from "../lib/plan-sort";
@@ -458,6 +459,25 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     }
   }
 
+  /** 交接说明：只读当前状态、不改库（§25.122）。 */
+  async function copyHandoff() {
+    if (!plan || !aggregate) return;
+    const text = buildHandoffText({
+      planId: plan.id,
+      planVersion: plan.planVersion,
+      overall: aggregate.overall,
+      mp4: aggregate.mp4,
+      jianying: aggregate.jianying,
+      jobs: aggregate.jobs,
+    });
+    if (!text) {
+      setNotice("当前没有可交接的内容");
+      return;
+    }
+    const ok = await copyText(text);
+    setNotice(ok ? "已复制交接说明" : "复制失败（可展开手动选）");
+  }
+
   async function loadMorePlans() {
     setBusy("more");
     try {
@@ -865,8 +885,19 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             >
               {busy === "start" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />} 开始交付
             </button>
-            {baselineId && (
-              <button
+            <button
+              className="mui-btn !px-2.5 !py-1 !text-[10px]"
+              disabled={!plan || !aggregate || busy !== "" || !["succeeded", "partial", "failed", "cancelled"].includes(aggregate.overall)}
+              title={
+                !aggregate || !["succeeded", "partial", "failed", "cancelled"].includes(aggregate.overall)
+                  ? "等两个目标都到终态再交接"
+                  : "复制一段交接说明：产物在哪、检查结论、下一步做什么"
+              }
+              onClick={() => void copyHandoff()}
+            >
+              <ClipboardCopy size={12} /> 交接说明
+            </button>
+            {baselineId && (              <button
                 className="mui-btn !px-2.5 !py-1 !text-[10px]"
                 disabled={diffLoading || busy !== ""}
                 title="与下方选中的对比基线做段级对比（默认是上一版）：加减了几段、改了哪几段、顺序与时长变化"
