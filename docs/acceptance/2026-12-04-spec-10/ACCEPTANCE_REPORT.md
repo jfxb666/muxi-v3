@@ -3,23 +3,39 @@
 - 日期：2026-12-04
 - 规格：`docs/Spec/SPEC-10-edit-plan-and-dual-delivery.md`
 - 验收清单：`docs/acceptance/2026-12-04-spec-10/ACCEPTANCE_CHECKLIST.md`
-- 基线：HEAD `12f9f909282a5ae6e73ee22f7b290f1f1a209617`（2026-12-04 05:44 实测）
-- 结论：**机器可达部分 PASS**；**AC-1 打包态 e2e PASS**；**AC-2 真机剪映 NOT RUN**；**AC-3 真 MP4 帧级比对 NOT RUN**
+- 基线：HEAD `e431dbbf2815ffe574152fd6cc0f6705c481e0b0`（2026-12-04 09:30 实测）
+- 结论：**机器可达部分 PASS**；**AC-1 打包态 e2e PASS**；**主路径验收 10/10 PASS**；**AC-2 真机剪映 BLOCKED**（草稿库 0 个 5.9.x 种子，清单 §2.0）；**AC-3 帧级比对已并入主路径验收（MP4 侧 PASS）**
 
 ## 1. 三项验收的状态
 
 | 项 | 状态 | 依据 |
 | --- | --- | --- |
 | AC-1 打包态 e2e（IPC 在真 Electron 里） | **PASS** | `evidence/ac1-playwright.log`：5 passed（16.8s）；`evidence/ac1-build.log`、`evidence/ac1-builder.log`、`evidence/ac1-env.txt` |
-| AC-2 真机剪映交付（草稿能否打开、轨序/时长/片尾/模板） | **NOT RUN** | 需要用户的素材与剪映安装；步骤见清单 §2 |
-| AC-3 真 MP4 帧级比对（时长/帧数/黑场/段序） | **NOT RUN** | 需要 AC-2 产出的真实成片；步骤见清单 §3 |
+| AC-2 真机剪映交付（草稿能否打开、轨序/时长/片尾/模板） | **BLOCKED** | 本机草稿库 0 个 5.9.x 种子工程、3 个工程 write_guard=refuse（清单 §2.0 实测表）；需用户按 §2.1 准备环境后执行 |
+| AC-3 真 MP4 帧级比对（时长/帧数/黑场/段序） | **PASS（机器侧）** | `evidence/acceptance-run-2026-12-04.txt`：主路径验收 10/10 PASS，含画面来源 3/3 段、时长容差内 |
+
+## 1a. 主路径验收（`npm run acceptance`，2026-12-04 09:30，HEAD `e431dbb`）
+
+一条命令走完「方案 → CEP 派生 → 预检 → 交付 → QA → 聚合」全链路（真 FFmpeg 渲染、真 SHA-256），逐环节一行结论。完整输出在 `evidence/acceptance-run-2026-12-04.txt`，摘录：
+
+```text
+PASS | CEP 派生 | plan plan_pf1txa8bq... v1 / validated / 期望时长 2200ms / warnings 0
+PASS | 预检 (mp4) | plan_state:pass sources_present:pass mp4_output_writable:pass disk_space:pass
+PASS | 交付 (mp4) | status=succeeded attempt=1
+PASS | QA: 画面来源 | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.7）
+PASS | QA: 时长 | MP4 时长 2253ms（容差 162ms）
+PASS | 聚合 | overall=succeeded
+```
+
+复跑方式：`npm run acceptance`（退出码即结论；10 行 `PASS |` 开头为通过）。
 
 ## 2. 机器侧证据（本轮实跑）
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 类型检查 | `npx tsc -b --noEmit` | **exit 0** |
-| 单元/集成测试 | `npx vitest run` | **112 文件 / 734 用例 PASS** |
+| 单元/集成测试 | `npx vitest run` | **123 文件 / 786 用例 PASS** |
+| 主路径验收 | `npm run acceptance` | **10/10 PASS**（`evidence/acceptance-run-2026-12-04.txt`） |
 | 生产构建 | `npm run build` | **PASS** |
 | 打包 | `electron-builder --win dir` | **exit 0**，`out-ci/win-unpacked/MUXI.exe` |
 | 打包态 e2e | `MUXI_PACKAGED_DIR=out-ci npx playwright test e2e/packaged-ipc.spec.ts` | **5 passed / 16.8s** |

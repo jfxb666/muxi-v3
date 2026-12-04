@@ -1,0 +1,15 @@
+SPEC-10 主路径验收 npm run acceptance
+运行时间 2026-12-04 09:30 (+08:00)
+HEAD e431dbbf2815ffe574152fd6cc0f6705c481e0b0
+命令 npm run acceptance (退出码 0)
+——
+PASS | 环境 | node v24.21.0 / ffmpeg version 9.0.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers
+PASS | 素材 | 3 段彩条 × 2s（hue 旋转区分内容）
+PASS | 数据 | 项目/批次/方案/3 片段/3 素材（duration 窗口 1-30s）
+PASS | CEP 派生 | plan plan_pf1txa8bq0vy9ee8sdw8qyv580 v1 / validated / 期望时长 2200ms / warnings 0
+PASS | 预检 (mp4) | plan_state:pass sources_present:pass mp4_output_writable:pass disk_space:pass
+PASS | 交付 (mp4) | status=succeeded attempt=1
+PASS | QA: 画面来源 | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.7）
+PASS | QA: 时长 | MP4 时长 2253ms（容差 162ms）
+PASS | 耗时 | port 655ms / qa 1ms
+PASS | 聚合 | overall=succeeded

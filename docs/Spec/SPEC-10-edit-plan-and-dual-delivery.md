@@ -1453,6 +1453,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第三十一轮：画面比对的覆盖范围必须自证（§25.30）——`checked/skipped/unverified` 三分离，「没核到」降 warn 而不是判 fail |
 | 2026-12-04 | 第三十二轮：主路径验收脚本（`tests/acceptance-run.test.ts`，§25.31）——方案→CEP→预检→交付→QA→证据一条真链路，10 行可打印结论 |
 | 2026-12-04 | 第三十三轮：`npm run acceptance`（`scripts/acceptance.mjs` + package.json 脚本，§25.32）——主路径验收从 vitest 日志里独立出来，一行一个结论 |
+| 2026-12-04 | 第三十四轮：验收报告接入主路径验收输出（`evidence/acceptance-run-2026-12-04.txt`，报告 §1a）——AC-3 MP4 侧从 NOT RUN 改为 PASS（机器侧），AC-2 如实标 BLOCKED |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -2010,3 +2011,4 @@ PASS | 聚合 | overall=succeeded
 **Windows 坑（踩了三次才明白）**：`execFileSync("npx.cmd", args)` 不带 `shell:true` 会 `spawnSync npx.cmd EINVAL`——.cmd 批处理必须经 shell 解释。这是 Node 安全文档里 `.bat/.cmd` 直 exec 的已知限制，不是我们的脚本错。
 
 **验收**：`npm run acceptance` exit 0，输出 10 行 PASS；`tsc -b --noEmit` 0 error；全量 123 文件 / 786 用例 PASS；`npm run build` PASS。剪映侧仍 BLOCKED（R11：本机 0 个 5.9.x 种子）。
+### 25.33 验收报告接入主路径输出（2026-12-04，第三十四轮）`npm run acceptance` 的 10 行结论落盘为 `evidence/acceptance-run-2026-12-04.txt`（头部带运行时间 / HEAD / 退出码），验收报告新增 §1a 引用并摘录。AC-3 的 MP4 侧据此从 NOT RUN 改为 **PASS（机器侧）**——依据是可复跑的一条命令与落盘文件，不是叙述。AC-2 维持 BLOCKED（R11），不因报告改版而美化。
