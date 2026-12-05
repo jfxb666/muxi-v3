@@ -4394,3 +4394,21 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **被自己的守卫拦下两次**：加 channel 后 `tests/delivery-ipc.test.ts` 的「注册 29 个契约 channel」与 `tests/spec-ipc-fields.test.ts` 的「每个注册的 channel 都有表行」同时报红——这正是它们该做的事；补上 SPEC §15.1 表行（channel 面 29 → 30）即恢复。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **215 文件 / 1484 用例 PASS**；`npm run build` PASS。
+
+### 25.143 交付史的一行应该能带你回到那一版（2026-12-05，第一百四十三轮）
+
+**问题**：§25.142 的交付史能回答「交过几次、哪版成的」，但它只是读。用户看到 v1 失败、v2 成功后想回到 v1 看内容，还得自己在计划表里翻——历史与那一版之间断了一截。
+
+**做法**：`src/renderer/src/lib/delivery-chain-jump.ts` 三个纯函数：
+
+- `chainJump(entry, plans)` → `{ planId, inList }`：该版本的计划行是否**当前**在表里；
+- `chainJumpLabel(version, jump)` → 能跳说「查看 vN」，不能跳说「vN 不在当前列表」；
+- `scrollPlanIntoView(planId, scope)` → 选中后找到 `[data-testid="plan-row-<id>"]`、`scrollIntoView({ block: "center" })` 并 `focus()`，返回是否找到。
+
+每条历史行渲染成一个按钮；`inList === false` 时 **disabled** 并在行尾加「（不在当前列表）」，`title` 说明「换个筛选或换批次」。跳失败（行被筛选掉）时 `setNotice` 明确说「vN 不在当前列表里，换个筛选再找」，而不是点了没反应。
+
+**为什么不直接 `document.querySelector` 到底**：行可能存在但 `scrollIntoView`/`focus` 在 jsdom 里不存在；两个方法都判空并返回布尔，调用方才知道该不该提示，测试也能覆盖「行存在但没法滚」这一态。
+
+**测试**：`tests/delivery-chain-jump.test.ts` 7 例（能跳/不在列表文案、选择器与面板 `data-testid` 一致、找到行会滚动并聚焦、找不到返回 false、存在但无 API 不抛错）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **216 文件 / 1491 用例 PASS**；`npm run build` PASS。

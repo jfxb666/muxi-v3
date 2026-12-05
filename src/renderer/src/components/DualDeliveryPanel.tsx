@@ -16,6 +16,7 @@ import { buildHandoffText } from "../lib/delivery-handoff";
 import { comparisonNote } from "../lib/delivery-comparison";
 import { escalateEnvironment } from "../lib/delivery-env-escalation";
 import { chainLines, chainSummary } from "../lib/delivery-chain-view";
+import { chainJump, scrollPlanIntoView } from "../lib/delivery-chain-jump";
 import { EnvEscalationStrip } from "./EnvEscalationStrip";
 import { burnChoiceHint, readBurnChoice, saveBurnChoice, type BurnChoice } from "../lib/caption-burn-choice";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
@@ -932,9 +933,30 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
             </summary>
             {chainHistory && chainHistory.entries.length > 0 && (
               <ul className="mt-1 space-y-0.5 font-mono text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
-                {chainLines(chainHistory, 10).map((line, index) => (
-                  <li key={`${index}-${line}`}>{line}</li>
-                ))}
+                {chainLines(chainHistory, 10).map((line, index) => {
+                  const entry = chainHistory.entries[index]!;
+                  const jump = chainJump(entry, plans);
+                  return (
+                    <li key={`${entry.planId}-${entry.target}-${index}`}>
+                      <button
+                        type="button"
+                        data-testid={`chain-jump-${entry.planId}`}
+                        className="text-left hover:underline disabled:no-underline"
+                        style={{ cursor: jump.inList ? "pointer" : "default", opacity: jump.inList ? 1 : 0.7 }}
+                        disabled={!jump.inList}
+                        title={jump.inList ? "选中这一版并滚动到计划表" : "这一版不在当前计划列表里（换筛选或换批次）"}
+                        onClick={() => {
+                          setSelectedPlanId(entry.planId);
+                          const found = scrollPlanIntoView(entry.planId, document);
+                          if (!found) setNotice(`v${entry.planVersion} 不在当前列表里，换个筛选再找`);
+                        }}
+                      >
+                        {line}
+                        {jump.inList ? "" : "（不在当前列表）"}
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </details>
