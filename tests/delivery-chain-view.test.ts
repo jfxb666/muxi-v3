@@ -56,7 +56,9 @@ describe("方案级交付史的口径", () => {
   it("limit 只截显示，摘要仍按全量计数", () => {
     const entries = [entry({ planVersion: 3 }), entry({ planVersion: 2 }), entry({ planVersion: 1 })];
     const data = history({ entries, versions: [1, 2, 3] });
-    expect(chainLines(data, 2)).toHaveLength(2);
+    // 截断时末行是「还有 N 条未显示」的说明，不是又一条交付记录（§26.114）。
+    expect(chainLines(data, 2)).toHaveLength(3);
+    expect(chainLines(data, 2)[2]).toContain("还有 1 条未显示");
     expect(chainSummary(data)).toContain("3 条");
   });
 
@@ -64,5 +66,35 @@ describe("方案级交付史的口径", () => {
     const lines = chainLines(history({ entries: [entry({ status: "weird", finishedAt: null, startedAt: "bad" })] }));
     expect(lines[0]).toContain("weird");
     expect(lines[0]).toContain("—");
+  });
+});
+
+describe("条数上限要说出来", () => {
+  it("读回正好等于上限时标题注明只读了最近 N 条", () => {
+    const data = history({
+      entries: [entry({ planVersion: 2 }), entry({ planVersion: 2, planId: "p3" })],
+      versions: [2],
+    });
+    expect(chainSummary(data, 2)).toContain("（只读最近 2 条）");
+  });
+
+  it("没到上限时不加这句话", () => {
+    const data = history({ entries: [entry({ planVersion: 2 })], versions: [2] });
+    expect(chainSummary(data, 20)).not.toContain("只读最近");
+  });
+
+  it("列表被截断时末行说明还有几条", () => {
+    const data = history({
+      entries: [entry({ planVersion: 2 }), entry({ planVersion: 2, planId: "p3" }), entry({ planVersion: 2, planId: "p4" })],
+      versions: [2],
+    });
+    const lines = chainLines(data, 2);
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toContain("…还有 1 条未显示");
+  });
+
+  it("没有截断时列表长度就是条数", () => {
+    const data = history({ entries: [entry({ planVersion: 2 })], versions: [2] });
+    expect(chainLines(data, 8)).toHaveLength(1);
   });
 });

@@ -1152,7 +1152,7 @@ export function DualDeliveryPanel({
             onToggle={(event) => void loadChain((event.currentTarget as HTMLDetailsElement).open)}
           >
             <summary className="cursor-pointer select-none" style={{ color: "var(--color-text-dim)" }}>
-              {chainBusy ? "读取交付史…" : chainHistory ? chainSummary(chainHistory) : "交付史（展开看这个方案交过几次）"}
+              {chainBusy ? "读取交付史…" : chainHistory ? chainSummary(chainHistory, 20) : "交付史（展开看这个方案交过几次）"}
             </summary>
             {chainHistory && chainHistory.entries.length > 0 && (
               <ul className="mt-1 space-y-0.5 font-mono text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>

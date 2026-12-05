@@ -1698,6 +1698,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百八十九轮：自检报告写清残留口径（`delivery-audit-view.ts`、§26.111）——逐类明细 + 注明成片不在清理清单里 |
 | 2026-12-05 | 第二百九十轮：清理按钮写明它管不到成片（`reclaim-confirm.ts`、§26.112）——范围说明进悬停清单，两段式都带 |
 | 2026-12-05 | 第二百九十一轮：报告先说哪些能一键清（`cleanup-list.ts`、§26.113）——清单与报告共用 `cleanableIssues` 口径 |
+| 2026-12-05 | 第二百九十二轮：交付史条数上限要说出来（`delivery-chain-view.ts`、§26.114）——读满即可能被截断，标题与列表都标出 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6975,3 +6976,18 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 不做的事：不在这里给「预计能腾 N MB」——体量已经写在残留行里，重复一次会让两个数字在日志里各说各话的可能变大。
 
 `tests/delivery-audit-panel.test.ts` +3 例（分类计数、全可清时不写「其余」、全不可清时直接说「没有」）。
+
+
+## 26.114 交付史的条数上限要说出来
+
+面板读交付史时传 `limit: 20`（`DualDeliveryPanel.tsx` 的 `chainHistory({ editPlanId, limit: 20 })`），服务端就按 20 条截断；标题却写「交付史 20 条（v1–v5）」。**读回正好 20 条时，可能还有更早的记录没读**，标题会被读成「一共 20 条」。同理，展开后只显示 10 条（`chainLines(history, 10)`）也不说还有几条。
+
+改法（`src/renderer/src/lib/delivery-chain-view.ts`）：
+
+- `chainSummary(history, limit?)`：`entries.length >= limit` 时在标题里加「（只读最近 20 条）」——只有「正好读满」才可能被截断，所以这是唯一需要提示的情形；
+- `chainLines(history, limit)`：截断时末行 `…还有 N 条未显示`（它是说明，不是一条交付记录）；
+- 面板传 `chainSummary(chainHistory, 20)`。
+
+同文件既有断言随之更新（`limit 只截显示` 那条原来断言长度 2，现在应为 2 条记录 + 1 行说明）。
+
+`tests/delivery-chain-view.test.ts` +4 例。
