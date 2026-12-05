@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05 17:33 +0800",
+  "generatedAt": "2026-12-05 17:36 +0800",
   "head": "55a8feb",
   "node": "v24.21.0",
   "ffmpeg": "9.0.1-essentials_build-www.gyan.dev Copy",
@@ -24,7 +24,7 @@
     {
       "status": "PASS",
       "stage": "CEP 派生",
-      "detail": "plan plan_6ejjg64fgygwpfh0260twf3smz v1 / validated / 期望时长 2200ms / warnings 1"
+      "detail": "plan plan_bxma590gbhzcrx6fvp5rk98vpc v1 / validated / 期望时长 2200ms / warnings 1"
     },
     {
       "status": "PASS",
@@ -49,7 +49,7 @@
     {
       "status": "PASS",
       "stage": "耗时",
-      "detail": "port 614ms / qa 0ms"
+      "detail": "port 632ms / qa 0ms"
     },
     {
       "status": "PASS",
@@ -64,7 +64,7 @@
     {
       "status": "PASS",
       "stage": "批量执行",
-      "detail": "方案 B a211eb82 status=succeeded attempt=1"
+      "detail": "方案 B 2de1de21 status=succeeded attempt=1"
     },
     {
       "status": "PASS",
@@ -74,7 +74,7 @@
     {
       "status": "PASS",
       "stage": "批量重建",
-      "detail": "任务 a211eb82 mode=recreate attempt=0 status=queued"
+      "detail": "任务 2de1de21 mode=recreate attempt=0 status=queued"
     },
     {
       "status": "PASS",
