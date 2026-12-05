@@ -1088,7 +1088,9 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 
 ## 15. IPC / preload / 渲染层影响面
 
-### 15.1 新增 channel（21 个契约 channel + 1 个宿主内部扩展，`register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+### 15.1 新增 channel（36 个契约 channel + 1 个宿主内部扩展 = 37，`register-ipc.ts` 内，遵循 `muxi:<group>:<action>`）
+
+数量不写死在别处：`tests/channel-sources.test.ts` 把「注册源 / 本节表行 / preload 契约」三处比对，任何一处漂了都红（§26.44）。
 
 统一约定：入参/返回值**双向 zod**；错误统一信封 `{ ok: false, code: DeliveryErrorCode, message, retryable: boolean, details? }`（`DeliveryErrorCode` 见 §17.3），成功为 `{ ok: true, data }`。渲染层不得依赖异常文本。
 | channel | 入参（字段名，`?` 为可选） | 返回 | 说明 |
@@ -1129,6 +1131,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId?, skipCodes? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件；`skipCodes` 由界面按环境升级信号点名，被挡住的进 skipped（§25.36 / §26.30） |
+| `muxi:delivery:executeNext` | `{ editPlanId }` 或 `{ jobId }` | `DeliveryJobView` | **宿主内部**：交付驱动认领并执行一条任务；界面不可调（白名单在 `tests/channel-sources.test.ts`） |
 
 **字段名的唯一来源**：上表入参列由 `register-delivery-ipc.ts` 的 zod schema 生成，`tests/spec-ipc-fields.test.ts` 逐 channel 比对——文档与代码再出现字段名分歧时用例直接红。类型与约束不在表里重复，看 schema。`muxi:render:startVariant` 增加可选 `editPlanId` 尚未接线，列为下一阶段任务。
 ### 15.2 变更 channel（向后兼容）
@@ -1624,6 +1627,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百一十三轮：现状一页纸由责任源生成（`scripts/status.mjs`，§26.41）——不手抄、抽不到就说抽不到 |
 | 2026-12-05 | 第二百一十四轮：收口自检命令（`scripts/verify.mjs`，§26.42）——三步一条命令，顺带修掉 EBUSY 抖动 |
 | 2026-12-05 | 第二百一十五轮：清单错误码表由代码生成（`ACCEPTANCE_CHECKLIST.md`，§26.43）——顺带把测试超时放宽到 20s 并记录理由 |
+| 2026-12-05 | 第二百一十六轮：channel 三处同源比对（`tests/channel-sources.test.ts`，§26.44）——补上表里缺的宿主扩展行 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6028,4 +6032,24 @@ PASS 文档未过期（0.1s）
 **本机实测（2026-12-05 18:12–18:15，HEAD c46b60d）**：`npm run verify` 连跑两次全绿（1787 用例，45–55s）；`npm run build` PASS。
 
 **验收**：`tests/checklist-error-table.test.ts` 3 例（码序一致、逐字一致、文案非空）。全量 **277 文件 / 1787 用例 PASS**。
+
+### 26.44 channel 数三处同源比对（2026-12-05，第二百一十六轮）
+
+**问题**：交付面有几个 channel，三处各有说法——`register-delivery-ipc.ts` 的注册、SPEC §15.1 的表、`src/preload/index.ts` 的契约。上一轮做一页纸时报「37 个」，而 §15.1 的标题写着「21 个契约 channel + 1 个宿主扩展」——一个两周前的数字。外部只要把三个数放在一起，就能质疑「你们到底有几个接口」。
+
+**做法**：`tests/channel-sources.test.ts` 三个断言，各自只认「真正的注册/表行/契约」，不认正文里的提及：
+
+| 源 | 抽取规则 | 结果 |
+| --- | --- | --- |
+| 注册源 | 只认 `handle("muxi:…")` / `withTrustedSender("muxi:…")` 调用 | 37 |
+| SPEC §15.1 | 只认以 `\| \`muxi:` 开头的**表行** | 36 → 补齐后 37 |
+| preload | `"muxi:(editPlans\|delivery):…"` 字符串 | 36（无宿主扩展） |
+
+**比对出的真实不一致（已修）**：`muxi:delivery:executeNext` 注册了、preload 里没有（这是设计——§25.5 第 5 条要求渲染层看不见宿主内部通道），但 **§15.1 的表里也没有它**。于是「37 个 channel」在任何文档里都数不出来。处置：表里补一行并标注「**宿主内部**，界面不可调」，白名单常量 `HOST_ONLY` 只允许这一个；§15.1 标题改为「36 契约 + 1 宿主扩展 = 37」，并写明「数量由本测试守着，别处不再写死」。
+
+**为什么不用「总数断言」**：写 `expect(reg.length).toBe(37)` 会在下次加 channel 时红一次、然后被人改成 38——变成记账，不是守卫。真正要守的是**三处一致**与**宿主扩展必须显式登记**，这两条都不随数量变化。
+
+**坑**：第一版把新行插在 §15.1 标题之后（表格之前），`awk` 统计仍是 36——表行必须落在表内。教训：往表格追加行要锚定一个**已知表行**（本轮用 `retryFailed` 那行），不要锚标题。
+
+**验收**：`tests/channel-sources.test.ts` 3 例（注册源与表行逐名相等、preload 等于除白名单外全部、多出来的必须正是 `HOST_ONLY`）。全量 **278 文件 / 1790 用例 PASS**；`npm run verify` 三步全绿。
 
