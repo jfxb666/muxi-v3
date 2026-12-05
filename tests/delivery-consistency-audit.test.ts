@@ -4,7 +4,7 @@ import { runMigrations } from "../src/main/database/migrations";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MEDIA_REL_PATH, buildCepSpec, seedProject } from "./helpers/cep-fixture";
+import { MEDIA_REL_PATH, buildCepSpec, seedBatch, seedProject } from "./helpers/cep-fixture";
 
 const testState = vi.hoisted(() => ({ db: null as DatabaseSync | null }));
 
@@ -142,5 +142,22 @@ describe("待定口径的实测跟着计划走（§26.82）", () => {
     const audit = auditDeliveryJobs({ projectId: "p1" });
     expect(audit.policy.plans).toBe(0);
     expect(audit.checked).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("素材没登记的代价（§26.83）", () => {
+  it("绑定挂在资产表之外的路径会被数出来", () => {
+    // 登记过的那条要真的在 assets 里：先插一行与它路径完全一致的素材。
+    db.prepare("INSERT INTO assets (id, project_id, source_path, has_audio, availability_status) VALUES ('a1', 'p1', ?, 1, 'available')").run(path.join(testRoot, MEDIA_REL_PATH));
+    db.prepare("INSERT INTO outro_library (id, project_id, name, asset_path, asset_kind) VALUES ('o1', 'p1', '片尾A', 'D:/x/outro.mp4', 'video')").run();
+    db.prepare("INSERT INTO outro_library (id, project_id, name, asset_path, asset_kind) VALUES ('o2', 'p1', '片尾B', ?, 'video')").run(path.join(testRoot, MEDIA_REL_PATH));
+    seedBatch(db, { projectId: "p1", batchId: "b1", variantId: "v1" });
+    seedBatch(db, { projectId: "p1", batchId: "b2", variantId: "v2" });
+    db.prepare("INSERT INTO variant_outro_assignments (id, variant_id, outro_id, assignment_strategy, outro_version, snapshot_json) VALUES ('a1', 'v1', 'o1', 'manual', 1, '{}')").run();
+    db.prepare("INSERT INTO variant_outro_assignments (id, variant_id, outro_id, assignment_strategy, outro_version, snapshot_json) VALUES ('a2', 'v2', 'o2', 'manual', 1, '{}')").run();
+    const audit = auditDeliveryJobs({ projectId: "p1" });
+    expect(audit.overlays.outroBindings).toBe(2);
+    expect(audit.overlays.outroUnregistered).toBe(1);
+    expect(audit.overlays.templateBindings).toBe(0);
   });
 });

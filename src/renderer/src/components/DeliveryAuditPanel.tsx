@@ -4,6 +4,7 @@ import { Chip, InlineNote } from "./ui";
 import { auditIssueLine, auditKindCopy, auditSummary, buildAuditReport, sortAuditIssues } from "../lib/delivery-audit-view";
 import { buildCleanupList } from "../../../shared/cleanup-list";
 import { policyBenchText } from "../../../shared/policy-bench";
+import { overlayBindingText } from "../../../shared/overlay-bench";
 import { auditDelta, auditDeltaText } from "../../../shared/audit-delta";
 import { copyText } from "../lib/delivery-report";
 import type { DeliveryAuditDto } from "../../../shared/schemas/delivery-ipc";
@@ -41,6 +42,7 @@ export function DeliveryAuditPanel({
   const cleanup = audit ? buildCleanupList(audit) : null;
   // 两条待定口径的实测：拍板之前先看数字（§26.82）。
   const benchText = audit?.policy ? policyBenchText(audit.policy) : null;
+  const overlayText = audit?.overlays ? overlayBindingText(audit.overlays) : null;
 
   return (
     <div className="px-3 pt-2" data-testid="delivery-audit">
@@ -108,6 +110,11 @@ export function DeliveryAuditPanel({
             {delta}
           </span>
         </InlineNote>
+      )}
+      {overlayText && (
+        <p className="mt-1 text-[9px] text-ink/55" data-testid="overlay-bench">
+          {overlayText}
+        </p>
       )}
       {benchText && (
         <p className="mt-1 text-[9px] text-ink/55" data-testid="policy-bench">

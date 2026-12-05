@@ -482,6 +482,8 @@ export interface DeliveryAuditDto {
   draftsChecked?: number;
   /** 参与「成片文件还在不在」检查的任务数（§26.50）。 */
   rendersChecked?: number;
+  /** 片尾/模板绑定的素材登记情况（§26.83）。 */
+  overlays?: { outroBindings: number; outroUnregistered: number; templateBindings: number; templateUnregistered: number };
   /** 待定口径的实测：片尾占比与模板缺口（§26.82）。 */
   policy?: { plans: number; withOutro: number; outroMs: number; outroOnMainMs: number; templateShort: number; templateGapMs: number };
   /** 失败草稿残留合计（字节，§26.71）。 */

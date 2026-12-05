@@ -1667,6 +1667,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十三轮：验收补残留两行（`tests/acceptance-run.test.ts`，§26.81）——自检报出失败草稿残留、删掉后不再报，29/29 PASS |
 | 2026-12-05 | 第二百五十四轮：待定口径算成数字（`shared/policy-bench.ts`，§26.82）——拍板前先看片尾占比与模板缺口 |
 | 2026-12-05 | 第二百五十五轮：口径实测的守卫（`tests/delivery-consistency-audit.test.ts`，§26.82）——片尾/模板从 spec 算、脏 spec 不拖垮审计 |
+| 2026-12-05 | 第二百五十六轮：没登记素材的代价（`shared/overlay-bench.ts`，§26.83）——「跳过并告警」变成可数的条数 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6606,3 +6607,15 @@ PASS 文档未过期（0.1s）
 - `policyBenchText(bench)` → 「带片尾 2/3 条，片尾合计 12.0 秒（主轨的 7%）；模板短于主轨 1 条，缺口合计 40.0 秒——循环与否就差这么多」。
 
 自检结果新增 `policy` 字段（`auditDeliveryJobs` 直接读 `edit_plans.spec_json`），面板以 `data-testid="policy-bench"` 显示一行。三条口径：只读 `validated|locked`（与交付口径一致）；解析失败的 spec 跳过而不是当 0；没有片尾也没有模板时明说「暂时不影响结果」，不给空话。
+
+
+## 26.83 「素材没登记就跳过」到底会漏掉多少
+
+§26.3 定了口径：片尾/模板绑定的素材若没在 `assets` 登记，生成 CEP 时跳过并告警。这句告警一直是文字，没人知道它影响几条方案——于是把它数出来。
+
+新增 `src/shared/overlay-bench.ts`：
+- `overlayBindingBench(db, projectId?)`：片尾绑定数 / 模板绑定数 / 各自「素材没登记」的条数。`outro_library.asset_path IS NOT NULL`（纯文本片尾不参与，它本来就不需要素材）；模板绑定全部参与（`asset_path` 非空是表约束）。
+- 登记判定与 `from-variant.ts` 的 `findOverlayAsset` 同口径：与某条 `assets.source_path` 逐字相等。审计不做正反斜杠互换的猜测——猜错了会把「会跳过」说成「不会跳过」，比不说更糟。
+- `overlayBindingText(bench)`：「片尾/模板绑定 5 条，其中 2 条的素材没登记进项目，生成 CEP 时会被跳过并告警」；全登记时明说「不会跳过」（否则用户读不出沉默的含义）。
+
+自检结果新增 `overlays` 字段，面板 `data-testid="overlay-bench"` 显示。至此 §26.2 四条待定事项里，三条都有了数字：片尾占比、模板缺口、未登记素材的绑定数。
