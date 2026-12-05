@@ -1656,6 +1656,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百四十二轮：自检列出失败时留下的草稿目录（`delivery-consistency.ts`，§26.70）——只报不删，顺带修了 projectId 分支漏选 checks_json 的 bug |
 | 2026-12-05 | 第二百四十三轮：残留草稿的体量（`directory-size.ts`、`shared/bytes.ts`，§26.71）——量出来才谈得上要不要清，截断就说「至少」 |
 | 2026-12-05 | 第二百四十四轮：自检条目「在文件夹中打开」（`delivery-consistency.ts`、`DeliveryAuditPanel.tsx`，§26.72）——看到残留在哪，才谈得上删不删 |
+| 2026-12-05 | 第二百四十五轮：可清理清单（`shared/cleanup-list.ts`，§26.73）——按类型分组、带体量，MUXI 仍然不删 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6468,3 +6469,16 @@ PASS 文档未过期（0.1s）
 改法：`DeliveryInconsistency`（与 DTO）加可选 `path`，只在**确实有磁盘位置**时给出——`draft_failed_orphan` 是草稿目录、`plan_draft_orphan` 是旧版草稿目录、`mp4_output_missing` 是成片所在目录（文件已经不在了，定位目录才是可行的动作）。自检面板明细里对带 `path` 的条目渲染「在文件夹中打开」（`data-testid="audit-open-<jobId|planId>"`），走已有的 `muxi:shell:showItemInFolder`。
 
 边界：**仍然只报不删**；行状态矛盾类（`dangling_reference`/`cancelled_with_artifact`/`succeeded_without_artifact`）没有可指的位置，不出现按钮；`path` 是可选字段，旧调用方读到 `undefined` 就当作「指不了」。
+
+
+## 26.73 把「可清理的东西」整理成一份能带走的清单
+
+§26.70–§26.72 让残留可看、可量、可打开，但清理仍然只能一条一条手动翻。用户要的是能拿去执行的清单。
+
+新增 `src/shared/cleanup-list.ts` 的 `buildCleanupList(audit, now)`：只取**有路径**的 `draft_failed_orphan` / `plan_draft_orphan`，按类型分组、组内按路径排序，逐行给「路径（体量，文件数）」，抬头给总数与合计体量、大小未知的条数，并明确写「MUXI 不会替你删除」。没有可清条目返回 `null`——不打印一份「没什么可清」的空清单。
+
+为了这份清单，`DeliveryInconsistency` 加可选 `bytes` / `files`（`draft_failed_orphan` 与 `plan_draft_orphan` 都填），`DeliveryAuditResult` 加 `orphanDraftBytes`（旧版草稿合计），DTO 同步。计划级残留以前只写「N 条时间线」，现在也能量出体量。
+
+面板在有可清条目时多一个「复制清理清单」（`data-testid="audit-copy-cleanup"`），与「复制自检报告」并列；只有状态矛盾（`dangling_reference` 等）时不出现——没有可清的东西。
+
+边界：**MUXI 仍然不执行删除**；没有路径的条目不进清单（指不到就没法让人手动处理）；体量未知时写「大小未知」而不是 0。

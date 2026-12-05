@@ -2,6 +2,7 @@ import { useState } from "react";
 import { FolderOpen, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { Chip, InlineNote } from "./ui";
 import { auditIssueLine, auditKindCopy, auditSummary, buildAuditReport, sortAuditIssues } from "../lib/delivery-audit-view";
+import { buildCleanupList } from "../../../shared/cleanup-list";
 import { copyText } from "../lib/delivery-report";
 import type { DeliveryAuditDto } from "../../../shared/schemas/delivery-ipc";
 
@@ -23,6 +24,7 @@ export function DeliveryAuditPanel({
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   const issues = audit ? sortAuditIssues(audit.issues) : [];
+  const cleanup = audit ? buildCleanupList(audit) : null;
 
   return (
     <div className="px-3 pt-2" data-testid="delivery-audit">
@@ -47,6 +49,21 @@ export function DeliveryAuditPanel({
             }}
           >
             {copied === "ok" ? "已复制" : copied === "fail" ? "复制失败" : "复制自检报告"}
+          </button>
+        )}
+        {/* 有可清目录才给这一项：清理清单是给人拿去用的，MUXI 自己不删（§26.73）。 */}
+        {audit && cleanup !== null && (
+          <button
+            className="mui-chip text-[9px]"
+            data-testid="audit-copy-cleanup"
+            onClick={() => {
+              void copyText(cleanup).then((ok) => {
+                setCopied(ok ? "ok" : "fail");
+                window.setTimeout(() => setCopied(""), 2000);
+              });
+            }}
+          >
+            {copied === "ok" ? "已复制" : copied === "fail" ? "复制失败" : "复制清理清单"}
           </button>
         )}
         {audit && (

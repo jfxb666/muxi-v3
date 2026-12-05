@@ -402,6 +402,9 @@ export interface DeliveryInconsistencyDto {
   detail: string;
   /** 这一条指向的磁盘位置；没有就是 undefined（§26.72）。 */
   path?: string;
+  /** 占用字节数与文件数（只有草稿目录能算，§26.73）。 */
+  bytes?: number;
+  files?: number;
 }
 
 /** 交付历史统计：取消不进分母，样本不足时 `successRate` 为 null。 */
@@ -483,6 +486,8 @@ export interface DeliveryAuditDto {
   failedDraftBytes?: number;
   /** 体量被上限截断：`failedDraftBytes` 只是「至少这么多」。 */
   failedDraftTruncated?: boolean;
+  /** 旧版本草稿目录合计（字节，§26.73）。 */
+  orphanDraftBytes?: number;
   issues: DeliveryInconsistencyDto[];
 }
 

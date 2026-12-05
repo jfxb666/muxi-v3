@@ -48,6 +48,9 @@ export interface DeliveryInconsistency {
   detail: string;
   /** 这一条指向的磁盘位置（草稿目录 / 成片文件）；没有就是 undefined（§26.72）。 */
   path?: string;
+  /** 该位置占用的字节数与文件数（只有草稿目录能算，§26.73）。 */
+  bytes?: number;
+  files?: number;
 }
 
 export interface DeliveryAuditResult {
@@ -60,6 +63,8 @@ export interface DeliveryAuditResult {
   plansChecked: number;
   /** 失败草稿残留合计（字节）；`truncated: true` 表示至少这么多（§26.71）。 */
   failedDraftBytes: number;
+  /** 旧版本草稿目录合计（字节，§26.73）。 */
+  orphanDraftBytes: number;
   failedDraftTruncated: boolean;
   issues: DeliveryInconsistency[];
 }
@@ -103,6 +108,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
   let rendersChecked = 0;
   let failedDraftBytes = 0;
   let failedDraftTruncated = false;
+  let orphanBytes = 0;
   const push = (row: JobRow, kind: DeliveryInconsistencyKind, detail: string, diskPath?: string) =>
     issues.push({
       kind,
@@ -143,12 +149,16 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
         const size = directorySize(failedDraft);
         failedDraftBytes += size.bytes;
         if (size.truncated) failedDraftTruncated = true;
-        push(
-          row,
-          "draft_failed_orphan",
-          `失败时留下的草稿目录还在：${failedDraft}（${formatBytes(size.bytes)}${size.truncated ? "，至少" : ""}，${size.files} 个文件）`,
-          failedDraft
-        );
+        issues.push({
+          kind: "draft_failed_orphan",
+          jobId: row.id,
+          editPlanId: row.edit_plan_id,
+          target: row.target,
+          detail: `失败时留下的草稿目录还在：${failedDraft}（${formatBytes(size.bytes)}${size.truncated ? "，至少" : ""}，${size.files} 个文件）`,
+          path: failedDraft,
+          bytes: size.bytes,
+          files: size.files,
+        });
       }
     }
     if (row.draft_export_id) {
@@ -159,13 +169,17 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
 
   const drafts = orphanDrafts(input.projectId);
   for (const draft of drafts) {
+    const size = directorySize(draft.draftPath);
+    orphanBytes += size.bytes;
     issues.push({
       kind: "plan_draft_orphan",
       jobId: "",
       editPlanId: draft.editPlanId,
       target: "",
-      detail: `计划 v${draft.planVersion} 已被取代，但它生成的草稿目录还在：${draft.draftName}（${draft.timelineCount} 条时间线）`,
+      detail: `计划 v${draft.planVersion} 已被取代，但它生成的草稿目录还在：${draft.draftName}（${draft.timelineCount} 条时间线，${formatBytes(size.bytes)}）`,
       path: draft.draftPath,
+      bytes: size.bytes,
+      files: size.files,
     });
   }
 
@@ -189,6 +203,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     plansChecked: plans.length,
     failedDraftBytes,
     failedDraftTruncated,
+    orphanDraftBytes: orphanBytes,
     issues,
   };
 }
