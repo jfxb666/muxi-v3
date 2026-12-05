@@ -13,13 +13,13 @@ import type {
       projects: {
         list: () => Promise<import("../../../shared/schemas/ipc").IpcResponse>;
         overviews: () => Promise<import("../../../shared/schemas/ipc").IpcResponse>;
-        create: (input: { name: string; rootPath: string; rightsConfirmed: true; rightsScope?: string }) => Promise<unknown>;
-        get: (input: { projectId: string }) => Promise<unknown>;
-        rename: (input: { projectId: string; newName: string }) => Promise<unknown>;
-        relinkRoot: (input: { projectId: string; rootPath: string }) => Promise<unknown>;
-        planRelocation: (input: { projectId: string; rootPath: string }) => Promise<unknown>;
-        applyRelocation: (input: { projectId: string; plan: unknown; confirmation: "确认迁移素材路径" }) => Promise<unknown>;
-        delete: (input: { projectId: string }) => Promise<unknown>;
+        create: (input: import("../../../preload/project-contracts").ProjectCreateInput) => Promise<unknown>;
+        get: (input: import("../../../preload/project-contracts").ProjectIdInput) => Promise<unknown>;
+        rename: (input: import("../../../preload/project-contracts").ProjectRenameInput) => Promise<unknown>;
+        relinkRoot: (input: import("../../../preload/project-contracts").ProjectRelinkInput) => Promise<unknown>;
+        planRelocation: (input: import("../../../preload/project-contracts").ProjectRelocationPlanInput) => Promise<unknown>;
+        applyRelocation: (input: import("../../../preload/project-contracts").ProjectApplyRelocationInput) => Promise<unknown>;
+        delete: (input: import("../../../preload/project-contracts").ProjectDeleteInput) => Promise<unknown>;
         createSample: () => Promise<unknown>;
       };
       assets: {

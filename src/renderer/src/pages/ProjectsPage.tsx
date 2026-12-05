@@ -12,6 +12,7 @@ import {
   StatCard, formatBytes, cx, fileNameOf,
 } from "../components/ui";
 
+import type { RelocationPlanInput } from "../../../preload/project-contracts";
 interface Project {
   id: string;
   name: string;
@@ -231,7 +232,7 @@ export function ProjectsPage() {
     projectId: string;
     projectName: string;
     newRoot: string;
-    plan: unknown;
+    plan: RelocationPlanInput;
     relocatable: number;
     outsideRoot: number;
   }
@@ -415,7 +416,8 @@ export function ProjectsPage() {
             projectId: project.id,
             projectName: project.name,
             newRoot: selectedRoot,
-            plan: previewResult.data,
+            // plan 的形状由 applyRelocation 的入参契约确定，主进程 zod 会再校验一遍（§25.159）。
+            plan: previewResult.data as RelocationPlanInput,
             relocatable,
             outsideRoot: plan.entries.filter((entry) => entry.status === "outside_root").length,
           },

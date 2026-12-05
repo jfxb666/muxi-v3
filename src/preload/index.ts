@@ -7,6 +7,10 @@ import type {
   EditPlanFromBatchInput, EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
   EditPlanReviseInput, EditPlanSupersedeInput,
 } from "./ipc-contracts";
+import type {
+  ProjectApplyRelocationInput, ProjectCreateInput, ProjectDeleteInput, ProjectIdInput,
+  ProjectRelinkInput, ProjectRelocationPlanInput, ProjectRenameInput,
+} from "./project-contracts";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -38,13 +42,13 @@ const api = {
   projects: {
     list: () => invoke("muxi:projects:list"),
     overviews: () => invoke("muxi:projects:overviews"),
-    create: (input: { name: string; rootPath: string; rightsConfirmed: true; rightsScope?: string }) => invoke("muxi:projects:create", input),
-    get: (input: { projectId: string }) => invoke("muxi:projects:get", input),
-    rename: (input: { projectId: string; newName: string }) => invoke("muxi:projects:rename", input),
-    relinkRoot: (input: { projectId: string; rootPath: string }) => invoke("muxi:projects:relinkRoot", input),
-    planRelocation: (input: { projectId: string; rootPath: string }) => invoke("muxi:projects:planRelocation", input),
-    applyRelocation: (input: { projectId: string; plan: unknown; confirmation: "确认迁移素材路径" }) => invoke("muxi:projects:applyRelocation", input),
-    delete: (input: { projectId: string }) => invoke("muxi:projects:delete", input),
+    create: (input: ProjectCreateInput) => invoke("muxi:projects:create", input),
+    get: (input: ProjectIdInput) => invoke("muxi:projects:get", input),
+    rename: (input: ProjectRenameInput) => invoke("muxi:projects:rename", input),
+    relinkRoot: (input: ProjectRelinkInput) => invoke("muxi:projects:relinkRoot", input),
+    planRelocation: (input: ProjectRelocationPlanInput) => invoke("muxi:projects:planRelocation", input),
+    applyRelocation: (input: ProjectApplyRelocationInput) => invoke("muxi:projects:applyRelocation", input),
+    delete: (input: ProjectDeleteInput) => invoke("muxi:projects:delete", input),
     createSample: () => invoke("muxi:projects:createSample"),
   },
   assets: {

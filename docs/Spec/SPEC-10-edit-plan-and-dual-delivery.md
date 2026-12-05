@@ -4695,3 +4695,21 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **棘轮**：`expect(source).not.toContain("Envelope<{")`。匿名信封形状是漂移的入口：它和 zod 契约各写一份，谁也不报错。以后想再图省事内联一个结构，测试会先红。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **230 文件 / 1555 用例 PASS**；`npm run build` PASS（3.23s）。`Envelope<{` 在 `global.d.ts` 中出现次数 **0**。
+
+### 25.159 项目类 IPC 也有入参契约，`plan: unknown` 不再糊过去（2026-12-05，第一百五十九轮）
+
+**问题**：交付面早就有 `LockInput<入参DTO, z.input<typeof schema>>` 的编译期锁，项目面没有。`projects.applyRelocation` 在 `global.d.ts` 与 preload 里都写成 `plan: unknown`：界面把 `planRelocation` 的返回值原样塞回去，中间没有任何一步证明这个对象真的带着 `digest` / `entries` / `confirmation`。主进程的 `applyRelocationSchema` 会在运行时拦住，但用户看到的是「传了却失败」，而不是编译期就知道。
+
+**改法**：
+
+1. 新建 `src/preload/project-contracts.ts`（纯类型、无 import，理由与 `ipc-contracts.ts` 相同：preload 的 `rootDir` 是 `src/preload`，引用带依赖的模块会触发 TS6059）。六个形状：`ProjectCreateInput`、`ProjectIdInput`、`ProjectRenameInput`、`ProjectRelinkInput`、`ProjectRelocationPlanInput`、`ProjectApplyRelocationInput`（含 `RelocationPlanInput` 与 `RelocationEntryInput`）。
+2. preload 与 `global.d.ts` 的十处内联形状改为引用它们。
+3. `tests/ipc-input-projects.test.ts` 用 `Equal<X, Y>` **双向**比较 `z.input<typeof schema>`：多一个字段、少一个字段、把可选写成必填都会 `TS2344`。
+
+**反证**（做了再撤回）：给 `ProjectRenameInput` 加一个 `newName2?: string`，`tsc` 立刻报 `tests/ipc-input-projects.test.ts(31,23): error TS2344: Type 'false' does not satisfy the constraint 'true'`；撤回后 0 error。说明这条断言不是装饰。
+
+**顺带修掉的真实类型松动**：`ProjectsPage.tsx` 的 `RelocationPreview.plan` 从 `unknown` 变成 `RelocationPlanInput`，`setConfirm` 处补一次显式 `as RelocationPlanInput` 并注明「主进程 zod 会再校验一遍」——`unknown` 换成结构类型后，一旦服务端返回结构变化，`tsc` 会在界面处报错，而不是等运行时被 zod 拒。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **231 文件 / 1557 用例 PASS**；`npm run build` PASS（3.25s）。
+
+**遗留**：`assets` / `batches` / `workflows` 三组入参仍是内联形状，契约化属于同类工作，按组逐批推进（下一轮从 `batches` 开始）。
