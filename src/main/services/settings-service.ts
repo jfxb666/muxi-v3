@@ -15,14 +15,14 @@ export type SettingKey = (typeof SETTING_KEYS)[keyof typeof SETTING_KEYS];
 const MAX_KEY_LENGTH = 120;
 const MAX_VALUE_LENGTH = 20_000;
 
-export function readSetting(key: SettingKey): string | null {
+function readSetting(key: SettingKey): string | null {
   const row = getDatabase().prepare("SELECT value FROM app_settings WHERE key = ?").get(key) as
     | { value: string }
     | undefined;
   return row?.value ?? null;
 }
 
-export function writeSetting(key: SettingKey, value: string): void {
+function writeSetting(key: SettingKey, value: string): void {
   if (key.length === 0 || key.length > MAX_KEY_LENGTH) throw new Error("设置键名非法");
   if (value.length > MAX_VALUE_LENGTH) throw new Error("设置值过长");
   getDatabase()
@@ -31,10 +31,6 @@ export function writeSetting(key: SettingKey, value: string): void {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
     )
     .run(key, value);
-}
-
-export function deleteSetting(key: SettingKey): void {
-  getDatabase().prepare("DELETE FROM app_settings WHERE key = ?").run(key);
 }
 
 /** 读 JSON 设置。值损坏（手工改库、旧版本格式）时回退默认值，不让一条坏记录卡住启动。 */
