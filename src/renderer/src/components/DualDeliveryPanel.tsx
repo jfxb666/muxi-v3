@@ -85,7 +85,7 @@ import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-f
 import { revisionCanDeliver, revisionHandoffText, type RevisionHandoff } from "../lib/delivery-revision-handoff";
 import { batchFailureItems, failureScopeText, type BatchFailureItem } from "../lib/delivery-batch-failures";
 import { retrySplit } from "../lib/delivery-retry-env";
-import { planCheckIssues, planCheckNote, policyRowNote } from "../lib/delivery-plan-checks";
+import { planCheckIssues, planCheckNote, planCheckSummary, policyRowNote } from "../lib/delivery-plan-checks";
 import { captionDiff, captionDiffNote } from "../lib/caption-diff";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
@@ -1802,13 +1802,16 @@ export function DualDeliveryPanel({
                           const note = planCheckNote(row.checks ?? []);
                           if (!note) return null;
                           const issues = planCheckIssues(row.checks ?? []);
+                          // 计数进 title：行内只放得下「1 条提示」，但「通过 12 · 提示 1」这种
+                          // 比例能说明「这条计划大体上是干净的」（§26.104）。
+                          const summary = planCheckSummary(row.checks ?? []);
                           const open = expandedChecks === row.id;
                           return (
                             <div className="max-w-[220px] text-[9px]">
                               <button
                                 className="truncate text-left"
                                 data-testid={`plan-check-note-${row.id}`}
-                                title={open ? "收起明细" : "展开明细"}
+                                title={`${summary}｜${open ? "收起明细" : "展开明细"}`}
                                 onClick={() => setExpandedChecks(open ? null : row.id)}
                                 style={{
                                   color:
