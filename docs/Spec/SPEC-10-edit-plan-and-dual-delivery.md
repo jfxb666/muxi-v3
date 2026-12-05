@@ -4713,3 +4713,20 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **231 文件 / 1557 用例 PASS**；`npm run build` PASS（3.25s）。
 
 **遗留**：`assets` / `batches` / `workflows` 三组入参仍是内联形状，契约化属于同类工作，按组逐批推进（下一轮从 `batches` 开始）。
+
+### 25.160 批次类入参从匿名 `z.object` 提升为命名契约（2026-12-05，第一百六十轮）
+
+**问题**：`batches.assignTemplates` / `assignOutros` / `packagingAssignments` / `savePlan` 的校验规则是**直接写在 handler 里的匿名 `z.object({...})`**。匿名意味着没有名字可以被引用、被导出、被比较——界面那边只能各自再写一份内联类型，两边不一致时编译器一声不响（§25.159 的项目面是同一类问题的前一半）。
+
+**改法**：
+
+1. 四个 schema 提到 `src/shared/schemas/ipc.ts` 具名导出（`assignTemplatesSchema` / `assignOutrosSchema` / `packagingAssignmentsSchema` / `savePlanSchema`），handler 改为 `validate(<named>, raw)`——校验规则一字未改，只是有了名字。
+2. 新建 `src/preload/batch-contracts.ts`（纯类型、无 import）：`BatchAssignTemplatesInput`、`BatchAssignOutrosInput`、`BatchPackagingAssignmentsInput`、`BatchPlanSegmentInput`、`BatchSavePlanInput`，以及 `PackagingStrategy` 联合。
+3. preload 与 `global.d.ts` 的八处内联形状改为引用。
+4. `tests/ipc-input-batches.test.ts` 用 `Equal<>` 做**双向**比对（`z.input` vs 契约类型），另有三条运行期用例守住 schema 自己的边界：空 `templateIds` 被拒、101 个 outro 被拒、`candidateId` 必须显式给出（可为 `null`，但不能省略）。
+
+**为什么不是「反正运行时 zod 会拦」**：zod 拦的是**值**，拦不住**调用形状**。界面少传 `candidateId`、把 `strategy` 拼成 `balancedRotation`，运行时才会失败，而失败发生在用户点了按钮之后。契约在编译期就把这类问题挡在按钮之前。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **232 文件 / 1560 用例 PASS**；`npm run build` PASS（3.52s）。
+
+**遗留**：`assets`、`workflows`、`approvals`、`templates`、`outros`、`quality` 等组的入参仍是内联形状或 handler 内匿名 schema，按组继续收敛。

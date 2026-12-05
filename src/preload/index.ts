@@ -11,6 +11,9 @@ import type {
   ProjectApplyRelocationInput, ProjectCreateInput, ProjectDeleteInput, ProjectIdInput,
   ProjectRelinkInput, ProjectRelocationPlanInput, ProjectRenameInput,
 } from "./project-contracts";
+import type {
+  BatchAssignOutrosInput, BatchAssignTemplatesInput, BatchPackagingAssignmentsInput, BatchSavePlanInput,
+} from "./batch-contracts";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -230,14 +233,14 @@ const api = {
     estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => invoke("muxi:batches:estimate", input),
     generatePlan: (input: { batchId: string }) => invoke("muxi:batches:generatePlan", input),
     generateStoryPlan: (input: { batchId: string }) => invoke("muxi:batches:generateStoryPlan", input),
-    assignTemplates: (input: { batchId: string; templateIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => invoke("muxi:batches:assignTemplates", input),
-    assignOutros: (input: { batchId: string; outroIds: string[]; strategy?: "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch" }) => invoke("muxi:batches:assignOutros", input),
-    packagingAssignments: (input: { batchId: string; projectId: string }) => invoke("muxi:batches:packagingAssignments", input),
+    assignTemplates: (input: BatchAssignTemplatesInput) => invoke("muxi:batches:assignTemplates", input),
+    assignOutros: (input: BatchAssignOutrosInput) => invoke("muxi:batches:assignOutros", input),
+    packagingAssignments: (input: BatchPackagingAssignmentsInput) => invoke("muxi:batches:packagingAssignments", input),
     variants: (input: { batchId: string }) => invoke("muxi:batches:variants", input),
     segments: (input: { variantId: string }) => invoke("muxi:batches:segments", input),
     validate: (input: { variantId: string }) => invoke("muxi:batches:validate", input),
     similarities: (input: { batchId: string }) => invoke("muxi:batches:similarities", input),
-    savePlan: (input: { variantId: string; segments: Array<{ candidateId: string | null; assetId?: string; startMs: number; endMs: number; role?: string }>; label?: string }) => invoke("muxi:batches:savePlan", input),
+    savePlan: (input: BatchSavePlanInput) => invoke("muxi:batches:savePlan", input),
     versions: (input: { variantId: string }) => invoke("muxi:batches:versions", input),
     restoreVersion: (input: { variantId: string; versionId: string }) => invoke("muxi:batches:restoreVersion", input),
     startRender: (input: { projectId: string; batchId: string; variantId: string; outputDir?: string; workflow?: WorkflowRenderContextInput }) => invoke("muxi:batches:startRender", input),

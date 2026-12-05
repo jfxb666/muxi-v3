@@ -91,3 +91,33 @@ export const workflowStageRenderJobsSchema = z.object({
   runId: z.string().uuid(),
   stageId: z.string().min(1).max(64).optional(),
 });
+
+export const assignTemplatesSchema = z.object({
+  batchId: z.string().uuid(),
+  templateIds: z.array(z.string().uuid()).min(1).max(100),
+  strategy: z.enum(["balanced_rotation", "random", "content_match", "brand_consistency", "grouped_batch"]).optional(),
+});
+
+export const assignOutrosSchema = z.object({
+  batchId: z.string().uuid(),
+  outroIds: z.array(z.string().uuid()).min(1).max(100),
+  strategy: z.enum(["balanced_rotation", "random", "content_match", "brand_consistency", "grouped_batch"]).optional(),
+});
+
+export const packagingAssignmentsSchema = z.object({
+  batchId: z.string().uuid(),
+  projectId: z.string().uuid(),
+});
+
+export const savePlanSchema = z.object({
+  variantId: z.string().uuid(),
+  segments: z.array(z.object({
+    // SPEC-09：中间整集段没有候选，只带 assetId。
+    candidateId: z.string().uuid().nullable(),
+    assetId: z.string().uuid().optional(),
+    startMs: z.number().int().min(0),
+    endMs: z.number().int().min(1),
+    role: z.string().max(20).optional(),
+  })).min(1).max(40),
+  label: z.string().max(100).optional(),
+});

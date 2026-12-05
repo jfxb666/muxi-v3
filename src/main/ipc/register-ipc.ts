@@ -58,7 +58,7 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, importAssetSchema,
+  createProjectSchema, assignTemplatesSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema,
 } from "../../shared/schemas/ipc";
@@ -1350,29 +1350,21 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:batches:assignTemplates", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        batchId: z.string().uuid(),
-        templateIds: z.array(z.string().uuid()).min(1).max(100),
-        strategy: z.enum(["balanced_rotation", "random", "content_match", "brand_consistency", "grouped_batch"]).optional(),
-      }), raw);
+      const input = validate(assignTemplatesSchema, raw);
       return ok(templateLibraryService.assignTemplatesToBatch(input.batchId, input.templateIds, input.strategy));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:assignOutros", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        batchId: z.string().uuid(),
-        outroIds: z.array(z.string().uuid()).min(1).max(100),
-        strategy: z.enum(["balanced_rotation", "random", "content_match", "brand_consistency", "grouped_batch"]).optional(),
-      }), raw);
+      const input = validate(assignOutrosSchema, raw);
       return ok(templateLibraryService.assignOutrosToBatch(input.batchId, input.outroIds, input.strategy));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:packagingAssignments", (_event, raw: unknown) => {
     try {
-      const { batchId, projectId } = validate(z.object({ batchId: z.string().uuid(), projectId: z.string().uuid() }), raw);
+      const { batchId, projectId } = validate(packagingAssignmentsSchema, raw);
       return ok(templateLibraryService.listBatchPackagingAssignments(batchId, projectId));
     } catch (err) { return fail(err); }
   });
@@ -1478,18 +1470,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:batches:savePlan", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        variantId: z.string().uuid(),
-        segments: z.array(z.object({
-          // SPEC-09：中间整集段没有候选，只带 assetId。
-          candidateId: z.string().uuid().nullable(),
-          assetId: z.string().uuid().optional(),
-          startMs: z.number().int().min(0),
-          endMs: z.number().int().min(1),
-          role: z.string().max(20).optional(),
-        })).min(1).max(40),
-        label: z.string().max(100).optional(),
-      }), raw);
+      const input = validate(savePlanSchema, raw);
       return ok(planService.saveVariantPlan(input.variantId, input.segments, input.label));
     } catch (err) { return fail(err); }
   });
