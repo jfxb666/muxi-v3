@@ -188,6 +188,12 @@ export interface CreateEditPlanInput {
   createdBy: string;
   supersedesPlanId?: string | null;
   now?: string;
+  /**
+   * 创建期的提示（例如「片尾素材未登记，已跳过」）。落成 plan_note 检查项，
+   * 而不是只在那一次调用的返回值里说一句——返回值只在对话框里出现一次，
+   * 之后没人能再看到这条计划为什么少了片尾（§26.97）。
+   */
+  notes?: string[];
 }
 
 /**
@@ -270,6 +276,9 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
       ...sourceChecks,
       ...(continuityCheck ? [continuityCheck] : []),
       ...(outroWindowCheck ? [outroWindowCheck] : []),
+      ...(input.notes ?? []).map(
+        (note): PlanCheck => ({ id: "plan_note", level: "L2", status: "warn", severity: "warning", message: note })
+      ),
     ];
     const rejected =
       semantics.status === "rejected" ||
@@ -870,6 +879,7 @@ export function createEditPlanFromVariant(input: {
     createdBy: input.createdBy,
     supersedesPlanId: input.supersedesPlanId ?? null,
     now: input.now,
+    notes: derived.warnings,
   });
   return { plan, warnings: derived.warnings };
 }

@@ -1681,6 +1681,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百七十二轮：MP4 不含模板轨要说出来（`delivery-qa.ts`、`delivery-service.ts`，§26.94）——少一条轨不能当没发生 |
 | 2026-12-05 | 第二百七十三轮：预检的素材可读算上片尾/模板（`delivery-preflight.ts`，§26.95）——预检全绿而交付必败的那类事 |
 | 2026-12-05 | 第二百七十四轮：自检也查片尾/模板文件（`delivery-consistency.ts`，§26.96）——同一盲区在第四处补齐 |
+| 2026-12-05 | 第二百七十五轮：创建期提示落成 `plan_note`（`edit-plan-service.ts`，§26.97）——一次性提示条关掉就没人知道为什么少了片尾 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6768,3 +6769,14 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 `tests/delivery-audit-overlay-sources.test.ts` 2 例（片尾缺 → 报 `plan_source_missing` 且点名 `outro.mp4`；片尾在 → 不报）。
 
 至此「片尾/模板」这条独立轨在三处都补上了：校验（§26.92）、拷贝估算（§26.93）、预检（§26.95）、自检（§26.96）——同一件事在四个地方各说一次，是因为它们各自是不同时刻的唯一防线。
+
+
+## 26.97 创建期的提示要留下来
+
+`createEditPlanFromVariant` 返回 `warnings`（片尾是纯文本、素材未登记、不在项目目录内、视频没有探测时长……），界面上把**第一条**拼进一次性提示条。对话框一关，这条信息就没了：此后用户只看到「这条计划没有片尾轨」，没有任何地方解释为什么。
+
+现在 `CreateEditPlanInput` 多一个 `notes?: string[]`，落库时每条转成 `plan_note` 检查（L2 / warn / severity warning）；`createEditPlanFromVariant` 把 `derived.warnings` 传进去。返回值照旧返回 `warnings`（对话框那一刻要立刻说），但库里也留一份，计划行、检查报告、诊断包都能读到。
+
+三条口径：`notes` 不影响 `status`（它是提示不是否决）；空数组不出检查项（常亮提示等于没提示）；`plan_note` 只有一个 id、多条时各占一行（按消息区分，不编号——编号会在重新校验后错位）。
+
+`tests/edit-plan-overlay-note.test.ts` 3 例（落库后读回还在、不影响状态、没有 notes 就不出现）。
