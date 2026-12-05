@@ -1605,6 +1605,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十一轮：DTO 字段使用率守卫（`tests/dto-field-usage.test.ts` + `planVersionTitle`/`planLockBadge`，§26.19）——审计出 4 个死字段，守卫自身两次假绿（helper 藏字段、import 行冒充调用） |
 | 2026-12-05 | 第一百九十二轮：锁定入口（`DualDeliveryPanel.tsx`，§26.20）——`editPlans:lock` 一直有接口、没有按钮，补上并加共用确认弹窗与三条源码守卫 |
 | 2026-12-05 | 第一百九十三轮：自检补素材存在性（`src/main/services/delivery-consistency.ts` 的 `planSources`，§26.21）——`source_material` 只在创建/校验时跑过，素材被删后计划仍显示可交付 |
+| 2026-12-05 | 第一百九十四轮：重建任务的语义（`src/renderer/src/lib/delivery-mode-note.ts`，§26.22）——`mode: recreate` 失败与普通失败长得一样，用户会把「重建」当「重试」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5616,3 +5617,29 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **验证**：`tests/delivery-audit-plan-sources.test.ts` 5 例（在→不出；删→出且带计划 id；非可交付状态不查；规格坏→按缺失报；多素材只报缺的那个）+ `tests/delivery-audit-panel.test.ts` 3 例（只有计划级问题时的结论、计划级单行格式、专属措辞）。`tests/delivery-consistency-audit.test.ts` 与 `tests/helpers/cep-fixture.ts` 同步：夹具的项目根改成真实临时目录并落一个 `source.mp4`（`MEDIA_REL_PATH`），否则新的检查会把旧夹具的每个计划都报成缺素材——这正是它该报的，只是旧夹具从没打算让文件存在。
 
 `npx tsc -b --noEmit` 0 error；全量 **263 文件 / 1721 用例 PASS**；`npm run build` PASS。
+
+### 26.22 「重新生成」失败时，卡片说的是「重试」的话（2026-12-05，第一百九十四轮）
+
+**语义差**：`delivery_jobs.mode` 有两个值，`ensure` 与 `recreate`。前者是「确保有任务」，后者是「重建一条」——清空尝试次数、沿用同一份规格与档位，从第 1 次重新开始。两者失败的含义不同：
+
+| 场景 | 意味着 | 正确的第一步 |
+| --- | --- | --- |
+| `ensure` 任务失败 | 可能是偶发（解码器抖动、磁盘瞬时满） | 看错误码，必要时重试 |
+| `recreate` 任务**第 1 次**就失败 | 同一份规格、同一个环境刚刚试过一次 | 先看预检与环境项；再重建一次只会再拿一次同样的错误 |
+
+而卡片此前只有 `job.error.code` 的文案。`recreate` 失败与普通失败长得一模一样，用户看到「失败」就去点重试——而重试对重建任务的意义更小（它本来就刚刚是新的）。
+
+**做法**（`src/renderer/src/lib/delivery-mode-note.ts`）：
+
+| 状态 | tone | 文案指向 |
+| --- | --- | --- |
+| `recreate` + `failed` | danger | 「第 1 次尝试就失败，通常不是偶发——先看预检与环境项，再决定要不要重建一次。」 |
+| `recreate` + `queued`/`running`/`verifying` | info | 「重建任务（第 N/M 次尝试）：规格与档位与原任务相同，尝试次数从头计。」 |
+| `recreate` + `succeeded`/`cancelled` | — | 不出现：结果本身已经说明一切，再贴「这是重建的」只是噪音 |
+| 非 `recreate` | — | 不出现 |
+
+卡片在「恢复自第几次失败」那行之后插入 `data-testid="job-mode-note"`，danger 用警示色、其余用弱化色，与既有几行小字的样式一致。
+
+**为什么放在渲染层而不是文案表**：`delivery-copy.ts` 是按错误码查表，而这里的分叉条件是 `mode` + `status` + `attempt` 三者组合——错误码同一个（`ffmpeg_exit`），含义却因「是不是重建的」而不同。硬塞进错误码表会让那张表开始承载与错误码无关的语义。
+
+**验收**：`tests/delivery-mode-note.test.ts` 6 例（普通任务无注记、重建失败指向环境而非重试、重建在跑显示 `1/3` 与「从头计」、排队中显示 `0/3`、成功/取消后不解释来历、卡片源码里确有该 testid 且取自本模块）。`npx tsc -b --noEmit` 0 error；全量 **264 文件 / 1727 用例 PASS**；`npm run build` PASS。

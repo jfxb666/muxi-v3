@@ -10,6 +10,7 @@ import type { TimingBaseline } from "../lib/delivery-timings";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { ACTIVE, JOB_STATUS, TARGET_LABEL } from "../lib/delivery-labels";
 import { recoveryNote } from "../lib/delivery-queue";
+import { recreateNote } from "../lib/delivery-mode-note";
 import { provenanceLine, provenanceState, provenanceWarning, recreateAvailability } from "../lib/delivery-provenance";
 import { elapsedSince, estimateRemaining, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import type { DeliveryJobViewDto as DeliveryJobRow } from "../../../shared/schemas/delivery-ipc";
@@ -86,6 +87,7 @@ export function DeliveryJobCard({
   // 一句话说「发生了什么」在卡片上，具体动作收进排查清单——两者不该抢同一行。
   const guide = job?.status === "failed" ? troubleshootingFor(job.error?.code) : null;
   // 只有终态才谈证据：排队中的任务没有 checks，显示「未校验」会吓人。
+  const modeNote = job ? recreateNote(job) : null;
   const evidence = job && ["succeeded", "failed", "cancelled"].includes(job.status) ? deliveryEvidence(job.checks, target) : [];
   const Icon = target === "mp4" ? Film : Scissors;
 
@@ -167,6 +169,15 @@ export function DeliveryJobCard({
                   <Chip tone={item.tone}>{item.label}</Chip>
                 </span>
               ))}
+            </div>
+          )}
+          {modeNote && (
+            <div
+              className="mt-1 text-[9px]"
+              data-testid="job-mode-note"
+              style={{ color: modeNote.tone === "danger" ? "var(--color-warning, #f59e0b)" : "var(--color-text-dim)" }}
+            >
+              {modeNote.text}
             </div>
           )}
           {recoveryNote(job) && (
