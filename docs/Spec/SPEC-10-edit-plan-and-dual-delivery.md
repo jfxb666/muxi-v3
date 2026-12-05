@@ -1686,6 +1686,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百七十七轮：草稿足迹算上片尾/模板（`draft-footprint-service.ts`，§26.99）——合并草稿的省量一直被算小 |
 | 2026-12-05 | 第二百七十八轮：重新校验保留创建期提示（`edit-plan-service.ts`，§26.100）——校验一次就「什么都没说」 |
 | 2026-12-05 | 第二百七十九轮：超窗口说清差多少（`edit-plan-service.ts`，§26.101）——用户要据此决定剪几秒还是调上限 |
+| 2026-12-05 | 第二百八十轮：崩溃恢复记下崩在哪一步（`delivery-service.ts`，§26.102）——重排后仍能解释「为什么这次又慢」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6820,3 +6821,12 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 失败文案现在分两种：低于下限说「比窗口下限少 8.0 秒」，高于上限说「超出窗口上限 5.5 秒」；`evidence` 同时给 `shortfallMs` / `excessMs`（另一端恒为 0），界面或诊断包不必再解析中文。
 
 `tests/edit-plan-window-delta.test.ts` 2 例。
+
+
+## 26.102 崩溃恢复要记下「崩在哪一步」
+
+`recoverInterruptedDeliveries` 把 `running`/`verifying` 的任务重排回 `queued`，事件里只写 `{ from: row.status }`。于是恢复后界面上只剩「已重新排队」，而崩溃那一刻卡在哪一步、到几成——最能解释「为什么这次又慢又热」的事实——随进程一起消失了。
+
+恢复事件现在带 `{ from, stage, percent }`：`stage`/`percent` 取自该任务最后一条 `progress` 事件；没有进度事件时两者都是 `null`，不编造 `"rendering"` 或 `0`。
+
+`tests/delivery-recovery-progress.test.ts` 2 例（有进度 → `rendering/87`；没有 → 双 `null`）。

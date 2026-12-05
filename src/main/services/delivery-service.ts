@@ -1361,7 +1361,15 @@ export function recoverInterruptedDeliveries(now = new Date().toISOString()): Re
             WHERE id = ? AND status IN ('running','verifying')`
         )
         .run(now, row.id);
-      recordEvent(row, "recovered_interrupted", { from: row.status }, now);
+      // 崩溃前卡在哪一步，是恢复后最该知道的事实：重排后从 0% 重新开始，
+      // 但「上次是渲染到 87% 崩的」能解释为什么这次又慢又热（§26.102）。
+      const last = readProgress(row.id);
+      recordEvent(
+        row,
+        "recovered_interrupted",
+        { from: row.status, stage: last?.stage ?? null, percent: last?.percent ?? null },
+        now
+      );
       requeued.push(row.id);
     }
     return { requeued, exhausted: interrupted.filter((row) => row.attempt >= row.max_attempts).map((row) => row.id) };
