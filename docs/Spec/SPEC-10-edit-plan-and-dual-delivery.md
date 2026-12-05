@@ -1661,6 +1661,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百四十七轮：旧版本成片也是残留（`delivery-consistency.ts`、`cleanup-list.ts`，§26.75）——界面点不到、文件却占着，进清单 |
 | 2026-12-05 | 第二百四十八轮：删完能不能看见效果（`shared/audit-delta.ts`，§26.76）——按路径取差集，清掉与新出现一起说 |
 | 2026-12-05 | 第二百四十九轮：自检结论跟着项目走（`renderer/lib/delivery-audit-scope.ts`，§26.77）——换项目后旧结论隐藏并解释原因 |
+| 2026-12-05 | 第二百五十轮：标出自检有多旧（`renderer/lib/delivery-audit-scope.ts`，§26.78）——手动刷新的界面必须让结论带上时刻 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6537,3 +6538,15 @@ PASS 文档未过期（0.1s）
 - `auditScopeNote(scope, projectId)` 在「有上一份结论、但已换项目」时给一句「自检结论属于上一个项目，已隐藏：在新项目上重新自检」。
 
 面板把 `const [audit, setAudit]` 换成 `scopedAudit`，用 `auditFor` 派生 `audit`（下游 `DeliveryAuditPanel` 的入参不变）。四条边界：同项目照常显示；换项目一律隐藏（不是标灰）；从未自检过两处都静默；隐藏时解释原因，避免用户以为是按钮坏了。
+
+
+## 26.78 自检不会自己刷新，那就标出它有多旧
+
+自检结果留在面板上，不会随删文件、改计划、换素材自己更新。用户看到一份清单，无法判断它是刚才跑的还是上午跑的——**旧结论看着和新结论一模一样**，这是这类「手动刷新」界面的通病。
+
+`ScopedAudit` 增 `ranAt`（本地时钟 ISO，跑自检时写入）；新增 `auditAgeNote(scope, projectId, nowMs)`：
+- 小于 1 分钟「自检于刚刚」（不写「0 分钟前」）；
+- 小于 60 分钟按分钟，小于 24 小时按小时，再往上按天；
+- 换项目、无结论、`ranAt` 不可解析一律 `null`（不猜）。
+
+面板在自检明细上方以 `data-testid="audit-ran-note"` 显示。刻意**不做自动刷新**：自检会读磁盘、算目录体量，跟着时钟跑等于给主进程加一份定时 IO；让用户看见时间、自己决定要不要再点一次更诚实。

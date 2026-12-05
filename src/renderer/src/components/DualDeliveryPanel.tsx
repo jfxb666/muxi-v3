@@ -62,7 +62,7 @@ import { DeliveryJobCard } from "./DeliveryJobCard";
 import { PolicyNotesPanel } from "./PolicyNotesPanel";
 import { DeliveryQueue } from "./DeliveryQueue";
 import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
-import { auditFor, auditScopeNote, type ScopedAudit } from "../lib/delivery-audit-scope";
+import { auditAgeNote, auditFor, auditScopeNote, type ScopedAudit } from "../lib/delivery-audit-scope";
 import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
 import { DeliveryDiagnosticSummary } from "./DeliveryDiagnosticSummary";
 import type { TimingBaseline } from "../lib/delivery-timings";
@@ -206,6 +206,8 @@ export function DualDeliveryPanel({
   const [scopedAudit, setScopedAudit] = useState<ScopedAudit | null>(null);
   const audit = auditFor(scopedAudit, projectId);
   const auditScopeNoteText = auditScopeNote(scopedAudit, projectId);
+  // 自检不会自己刷新：让用户看见它有多旧（§26.78）。
+  const auditAgeText = auditAgeNote(scopedAudit, projectId, Date.now());
   const [timeline, setTimeline] = useState<{ jobId: string; lines: TimelineLine[] } | null>(null);
   const [diagnostics, setDiagnostics] = useState<DeliveryDiagnosticsDto | null>(null);
   const [queueFilter, setQueueFilter] = useState<string | null>(null);
@@ -993,7 +995,7 @@ export function DualDeliveryPanel({
         setError(result.message || result.error || "自检失败");
         return;
       }
-      setScopedAudit({ projectId, audit: result.data });
+      setScopedAudit({ projectId, audit: result.data, ranAt: new Date().toISOString() });
     } finally {
       setBusy("");
     }
@@ -1366,7 +1368,7 @@ export function DualDeliveryPanel({
           <span className="text-[9px]">{auditScopeNoteText}</span>
         </InlineNote>
       )}
-      <DeliveryAuditPanel audit={audit} busy={busy} onRun={() => void runAudit()} />
+      <DeliveryAuditPanel audit={audit} busy={busy} onRun={() => void runAudit()} ranNote={auditAgeText} />
 
       {diagnostics && (
         <DeliveryDiagnosticSummary diagnostics={diagnostics} onClose={() => setDiagnostics(null)} />

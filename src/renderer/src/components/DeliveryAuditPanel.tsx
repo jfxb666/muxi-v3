@@ -17,12 +17,15 @@ export function DeliveryAuditPanel({
   audit,
   busy,
   onRun,
+  ranNote,
 }: {
   audit: DeliveryAuditDto | null;
   busy: string;
   onRun: () => void;
+  ranNote?: string | null;
 }) {
   const [expanded, setExpanded] = useState(false);
+  // 自检不会自己刷新，标出它有多旧（§26.78）。
   // 两次自检之间残留的变化：用户最想知道「我刚删的生效了吗」（§26.76）。
   const previousRef = useRef<DeliveryAuditDto | null>(null);
   const [delta, setDelta] = useState<string | null>(null);
@@ -100,6 +103,13 @@ export function DeliveryAuditPanel({
         <InlineNote tone="mint" icon={ShieldCheck}>
           <span className="text-[9px]" data-testid="audit-delta">
             {delta}
+          </span>
+        </InlineNote>
+      )}
+      {ranNote && (
+        <InlineNote tone="neutral" icon={undefined}>
+          <span className="text-[9px]" data-testid="audit-ran-note">
+            {ranNote}
           </span>
         </InlineNote>
       )}
