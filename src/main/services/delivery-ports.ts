@@ -16,6 +16,7 @@ import { verifySegmentFrames } from "./mp4-frame-probe";
 import { deriveTimeline } from "../edit-plan/time";
 import { burnDecision, srtPathFor, toSrt } from "../edit-plan/subtitles";
 import {
+  NativeDraftError,
   createNativeJianyingDrafts,
   type NativeTimelineOutro,
   type NativeTimelineSegment,
@@ -286,6 +287,15 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
       } catch (error) {
         if (error instanceof DeliveryError) throw error;
         const message = error instanceof Error ? error.message : String(error);
+        if (error instanceof NativeDraftError) {
+          // 草稿已落盘、后续检查没过：那份草稿的轨结构是排查依据，顺手读回来放进失败详情。
+          const tracks = await readActualTracks(error.draftPath);
+          throw new DeliveryError(classifyCapcutFailure(message), message, {
+            draftPath: error.draftPath,
+            stage: error.stage,
+            tracks,
+          });
+        }
         throw new DeliveryError(classifyCapcutFailure(message), message);
       } finally {
         context.signal?.removeEventListener("abort", abort);

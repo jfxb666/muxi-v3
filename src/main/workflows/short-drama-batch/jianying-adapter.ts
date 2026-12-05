@@ -7,6 +7,22 @@ import { resolveFfprobePath } from "../../media/ffmpeg";
 import { computeWorkflowFingerprint } from "../artifact-store";
 import { assembleMultiTimelineDraft, validateMultiTimelineDraft, type TimelineCheck } from "./multi-timeline-assembler";
 
+/**
+ * 草稿已经落盘、但后续检查没通过时的错误。带草稿路径，是因为失败现场的轨结构
+ * 恰恰是排查依据——端口拿到它就能把 `capcut tracks` 的结果记进诊断里，
+ * 而不是让用户自己去找那个目录。
+ */
+export class NativeDraftError extends Error {
+  constructor(
+    message: string,
+    readonly draftPath: string,
+    readonly stage: "lint" | "version" | "structure" | "content",
+  ) {
+    super(message);
+    this.name = "NativeDraftError";
+  }
+}
+
 export const CAPCUT_CLI_VERSION = "0.36.0";
 export const DEFAULT_MAX_NATIVE_COPY_BYTES = 15 * 1024 * 1024 * 1024;
 
@@ -438,16 +454,16 @@ async function verifyAndDescribeMultiTimelineDraft(input: {
       generatedAt: new Date().toISOString(),
       error: lintRun.stderr.slice(-1200),
     }, "w");
-    throw new Error(`剪映草稿结构检查失败（退出码 ${String(lintRun.status)}）：${lintRun.stderr.slice(-1200)}`);
+    throw new NativeDraftError(`剪映草稿结构检查失败（退出码 ${String(lintRun.status)}）：${lintRun.stderr.slice(-1200)}`, input.draftPath, "lint");
   }
   const lint = parseJson<LintResult>(lintRun.stdout, "lint");
   const versionRun = await runCapcutCli(input.cliPath, ["version", input.draftPath], input.signal);
   if (versionRun.status !== 0) {
-    throw new Error(`无法读取剪映草稿版本信息：${versionRun.stderr.slice(-1000)}`);
+    throw new NativeDraftError(`无法读取剪映草稿版本信息：${versionRun.stderr.slice(-1000)}`, input.draftPath, "version");
   }
   const version = parseJson<VersionResult>(versionRun.stdout, "version");
-  if (version.app_source !== "lv" || !version.app_version?.startsWith("5.9")) throw new Error("生成结果未继承可读取的剪映 5.9.x 工程模板；拒绝标记为剪映原生草稿");
-  if (version.support?.write_guard === "refuse" || version.support?.status === "unsupported") throw new Error("capcut-cli 判定当前剪映版本/工程结构不支持安全写入；没有使用 --force-write 绕过保护");
+  if (version.app_source !== "lv" || !version.app_version?.startsWith("5.9")) throw new NativeDraftError("生成结果未继承可读取的剪映 5.9.x 工程模板；拒绝标记为剪映原生草稿", input.draftPath, "version");
+  if (version.support?.write_guard === "refuse" || version.support?.status === "unsupported") throw new NativeDraftError("capcut-cli 判定当前剪映版本/工程结构不支持安全写入；没有使用 --force-write 绕过保护", input.draftPath, "version");
 
   // Re-read the assembled layout from disk: a draft that claims N timelines but holds one is
   // exactly the failure this check exists to catch, so the sidecar is never trusted here.
@@ -461,10 +477,10 @@ async function verifyAndDescribeMultiTimelineDraft(input: {
       generatedAt: new Date().toISOString(),
       error: detail.slice(-1200),
     }, "w");
-    throw new Error(`多时间线结构自查未通过：${detail}`);
+    throw new NativeDraftError(`多时间线结构自查未通过：${detail}`, input.draftPath, "structure");
   }
   const timelineFile = path.join(input.draftPath, "draft_content.json");
-  if (!await fs.stat(timelineFile).then((stat) => stat.isFile()).catch(() => false)) throw new Error("生成目录中没有剪映原生时间线文件");
+  if (!await fs.stat(timelineFile).then((stat) => stat.isFile()).catch(() => false)) throw new NativeDraftError("生成目录中没有剪映原生时间线文件", input.draftPath, "content");
   const warnings = [...input.warnings, ...(Array.isArray(version.support?.notes) ? version.support!.notes! : [])];
   const results: NativeJianyingDraftResult[] = input.timelines.map((timeline) => ({
     variantId: timeline.variantId,

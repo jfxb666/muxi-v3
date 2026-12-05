@@ -1644,6 +1644,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十轮：卡片上能看到那条草稿用了哪些文件（`draft-manifest-view.ts`，§26.58）——清单从 facts 走到界面 |
 | 2026-12-05 | 第二百三十一轮：草稿里该有几条轨，以及一条写错的口径（`draft-manifest.ts`，§26.59）——轨结构进 facts；视频模板循环口径改正 |
 | 2026-12-05 | 第二百三十二轮：轨结构从「算出来的」变成「读回来的」（`draft-tracks.ts`，§26.60）——capcut tracks 实测 + draft_tracks 检查 |
+| 2026-12-05 | 第二百三十三轮：草稿落盘后失败时记下轨结构（`jianying-adapter.ts` 的 `NativeDraftError` + `delivery-ports.ts` 失败详情，§26.61）——失败详情直接给出那份草稿的实测分轨 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6329,3 +6330,14 @@ PASS 文档未过期（0.1s）
 
 **验收**：`tests/draft-tracks.test.ts` 6 例 + `tests/draft-tracks-check.test.ts` 4 例。全量 **296 文件 / 1879 用例 PASS**；`npx tsc -b --noEmit` 0 error。
 
+
+
+## 26.61 草稿已落盘但检查没过时，把那份草稿的轨结构记进失败详情
+
+`jianying-adapter.ts` 的失败点（lint 退出码 ≥2、读不到版本、版本不是 5.9.x、多时间线自查不过、没有 draft_content.json）都发生在**草稿目录已经写出来之后**。以前这些位置抛裸 `Error`，端口只能看到一句字符串，失败详情里没有任何指向现场的线索——而那一刻最有用的正是那份草稿的轨结构。
+
+改法：适配器新增 `NativeDraftError extends Error`，字段 `draftPath` 与 `stage`（`lint` / `version` / `structure` / `content`），上述五处改抛它；端口 `jianying` 的 catch 认出它后先 `readActualTracks(draftPath)` 把实测轨读回来，再抛 `DeliveryError(classifyCapcutFailure(message), message, { draftPath, stage, tracks })`。`failJob` 已把 `details` 写进 `facts.errorDetails`，卡片、诊断包、复制报告因此都能看到「失败时那份草稿怎么分轨」。
+
+两个取舍：只记**失败现场**不改判定（轨读不出来就记 `tracks: null`，错误码与可重试性一字不动）；错误码仍走 `classifyCapcutFailure`（结构自查失败归 `capcut_lint_failed`，版本不匹配归 `capcut_unsupported_library`），不因为错误类换了就多出一个码。
+
+守卫 `tests/native-draft-error.test.ts`（3 例）钉住错误类型、`stage` 与两条错误码映射。
