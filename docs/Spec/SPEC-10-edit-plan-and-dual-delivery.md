@@ -1618,6 +1618,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百零七轮：反复取消进验收（`tests/acceptance-run.test.ts`，§26.35）——上限处必须明确拒绝，不许悄悄回队列 |
 | 2026-12-05 | 第二百零八轮：被取代计划的旧任务不许排队（`retryDelivery`，§26.36）——按计划状态判，不按内容指纹判 |
 | 2026-12-05 | 第二百零九轮：新版本交付进历史链（`tests/acceptance-run.test.ts`，§26.37）——`versions` 只含真有交付的版本 |
+| 2026-12-05 | 第二百一十轮：验收输出写成表格（`scripts/acceptance-report.mjs`，§26.38）——由同一份输出生成，不另写摘要 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5859,3 +5860,19 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 2. **夹具的坏素材会一路影响后续行**：v2 从同一方案派生，仍然带着被写坏的 `c.mp4`，直接交付必然 `ffmpeg_exit`。所以这一行用「改版去掉坏段」的方式造 v3——顺带也验证了「改过的版本能落库、能交付」。
 
 **验收**：`npm run acceptance` **27/27 PASS，`exit=0`**（末行 `v3 succeeded · 历史版本 [1, 3] · 记录 2 条`）；`ACCEPTANCE_REPORT.md` 26/26 → 27/27。全量 **269 文件 / 1755 用例 PASS**；`npm run build` PASS。
+
+### 26.38 验收输出要能翻，不只是能贴（2026-12-05，第二百一十轮）
+
+**问题**：`npm run acceptance` 的 27 行只能贴进对话或报告。验收的人想要的是一张能扫、能对、能翻的表格，而「我每次手工誊写一遍」既慢又会抄错——两份东西各自维护，迟早对不上。
+
+**做法**：新增 `scripts/acceptance-report.mjs` 的 `buildAcceptanceTable(lines, meta)`，`npm run acceptance` 跑完顺手写 `docs/acceptance/2026-12-04-spec-10/evidence/acceptance-table.md`（生成时间 +0800、HEAD、node/ffmpeg、`27/27 PASS` 结论、四列表格）。表格**由同一份输出生成**，不是另写摘要。
+
+**三个必须处理的细节**：
+
+1. **去重**：验收文件同时向 `stdout` 和 `stderr` 写同一份结论（`vitest --silent` 只吞前者），不去重会得到 44 行、序号从第 2 条起全部错位。第一次跑就是 44/44，被这条抓出来。
+2. **转义**：说明里出现 `|`（例如 `overall=succeeded | note`）会把表格撑错列 → 写入时 `\|`，内部数据保持原样。
+3. **不编造**：没有任何 `PASS/FAIL` 行时写 `0/0 PASS`，而不是「全部通过」。空输入被当成成功是最容易蒙混过关的一种错误。
+
+**时区**：生成时间用 `+0800` 显式标注（此前直接 `toISOString()` 写的是 UTC，17:26 会显示成 09:26，读报告的人会以为跑错时间）。
+
+**验收**：`npm run acceptance` **27/27 PASS，`exit=0`**，表格首行 `生成时间：2026-12-05 17:26 +0800 / HEAD：d414b00`；`tests/acceptance-report.test.ts` 5 例（去重、失败计数与 `**FAIL**`、竖线转义、表头 meta、空输入不编造）。全量 **270 文件 / 1760 用例 PASS**；`npm run build` PASS。

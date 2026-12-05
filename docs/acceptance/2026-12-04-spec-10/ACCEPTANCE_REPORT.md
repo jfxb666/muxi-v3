@@ -36,6 +36,7 @@ PASS | 聚合 | overall=succeeded
 | 类型检查 | `npx tsc -b --noEmit` | **exit 0** |
 | 单元/集成测试 | `npx vitest run` | **123 文件 / 786 用例 PASS** |
 | 主路径验收 | `npm run acceptance` | **27/27 PASS**（`evidence/acceptance-run-2026-12-05.txt`） |
+| 主路径验收（可翻表格） | `npm run acceptance` 生成 | `evidence/acceptance-table.md`（27 行四列，含生成时间与 HEAD） |
 | 生产构建 | `npm run build` | **PASS** |
 | 打包 | `electron-builder --win dir` | **exit 0**，`out-ci/win-unpacked/MUXI.exe` |
 | 打包态 e2e | `MUXI_PACKAGED_DIR=out-ci npx playwright test e2e/packaged-ipc.spec.ts` | **5 passed / 16.8s** |
