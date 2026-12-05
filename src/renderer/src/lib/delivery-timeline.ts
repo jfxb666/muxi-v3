@@ -61,6 +61,12 @@ export function describeDiagnosticEvent(event: DiagnosticEvent): string {
     const attempt = typeof payload.attempt === "number" ? `，第 ${payload.attempt} 次` : "";
     return `${label}${attempt}`;
   }
+  if (event.kind === "recovered_interrupted") {
+    // 恢复事件带了崩溃时卡在哪一步（§26.102）：没有进度就不加括号，不编「渲染到 0%」。
+    const stage = typeof payload.stage === "string" ? payload.stage : null;
+    const percent = typeof payload.percent === "number" ? ` ${Math.round(payload.percent)}%` : "";
+    return stage ? `${label}（崩在 ${stage}${percent}）` : label;
+  }
   if (event.kind === "created") {
     const targets = Array.isArray(payload.targets) ? payload.targets.join(" + ") : null;
     return targets ? `${label}（${targets}）` : label;

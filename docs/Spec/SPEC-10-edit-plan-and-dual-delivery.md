@@ -1687,6 +1687,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百七十八轮：重新校验保留创建期提示（`edit-plan-service.ts`，§26.100）——校验一次就「什么都没说」 |
 | 2026-12-05 | 第二百七十九轮：超窗口说清差多少（`edit-plan-service.ts`，§26.101）——用户要据此决定剪几秒还是调上限 |
 | 2026-12-05 | 第二百八十轮：崩溃恢复记下崩在哪一步（`delivery-service.ts`，§26.102）——重排后仍能解释「为什么这次又慢」 |
+| 2026-12-05 | 第二百八十一轮：时间线读「崩在哪」（`delivery-timeline.ts`，§26.103）——数据有了，话也得说 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6830,3 +6831,12 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 恢复事件现在带 `{ from, stage, percent }`：`stage`/`percent` 取自该任务最后一条 `progress` 事件；没有进度事件时两者都是 `null`，不编造 `"rendering"` 或 `0`。
 
 `tests/delivery-recovery-progress.test.ts` 2 例（有进度 → `rendering/87`；没有 → 双 `null`）。
+
+
+## 26.103 时间线上把「崩在哪」读成人话
+
+§26.102 让恢复事件带上了 `stage`/`percent`，但时间线的 `describeDiagnosticEvent` 对 `recovered_interrupted` 只输出「启动时恢复中断任务」——数据有了，话没说。
+
+现在有 `stage` 时输出「启动时恢复中断任务（崩在 rendering 87%）」；`stage` 为 `null` 时保持原句，不编「渲染到 0%」——没测到和测到 0 是两件事。
+
+`tests/delivery-timeline.test.ts` 追加 2 例。

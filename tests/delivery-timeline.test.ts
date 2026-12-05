@@ -118,3 +118,21 @@ describe("步与步之间的间隔", () => {
     expect(lines[0]!.slow).toBe(true);
   });
 });
+
+describe("恢复事件说清崩在哪一步（§26.102）", () => {
+  it("有 stage/percent → 「启动时恢复中断任务（崩在 rendering 87%）」", () => {
+    const line = describeDiagnosticEvent({
+      kind: "recovered_interrupted",
+      payload: { from: "running", stage: "rendering", percent: 87 },
+    } as never);
+    expect(line).toBe("启动时恢复中断任务（崩在 rendering 87%）");
+  });
+
+  it("没有进度 → 不加括号，不编 0%", () => {
+    const line = describeDiagnosticEvent({
+      kind: "recovered_interrupted",
+      payload: { from: "running", stage: null, percent: null },
+    } as never);
+    expect(line).toBe("启动时恢复中断任务");
+  });
+});
