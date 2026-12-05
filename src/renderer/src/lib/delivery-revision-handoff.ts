@@ -18,7 +18,7 @@ export interface RevisionHandoff {
 export function revisionHandoffText(handoff: RevisionHandoff | null): string | null {
   if (!handoff) return null;
   if (handoff.status === "validated" || handoff.status === "locked") {
-    return `已保存 v${handoff.planVersion}：用这一版交付，旧版本会在交付时被标记为已取代。`;
+    return `已保存 v${handoff.planVersion}：用这一版交付。旧版本在保存时就已标为已取代，交付它会被服务端拒绝。`;
   }
   if (handoff.status === "rejected") {
     return `已保存 v${handoff.planVersion}，但校验没通过：先按上面的原因改，改完再交付。`;

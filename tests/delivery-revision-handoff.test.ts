@@ -8,7 +8,7 @@ describe("改版后的下一步（§26.27）", () => {
     for (const status of ["validated", "locked"] as const) {
       const text = revisionHandoffText({ planId: "p", planVersion: 3, status });
       expect(text).toContain("已保存 v3");
-      expect(text).toContain("旧版本会在交付时被标记为已取代");
+      expect(text).toContain("保存时就已标为已取代");
       expect(revisionCanDeliver({ planId: "p", planVersion: 3, status })).toBe(true);
     }
   });

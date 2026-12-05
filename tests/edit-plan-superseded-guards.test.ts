@@ -172,3 +172,24 @@ describe("被取代的版本只能看", () => {
     expect(listed[0].status).toBe("superseded");
   });
 });
+
+describe("取代发生在保存时，不是交付时（§26.88）", () => {
+  it("改版一成功，旧版本立刻是 superseded，无需任何交付动作", () => {
+    const base = createEditPlan({
+      projectId: PROJECT_ID,
+      batchId: BATCH_ID,
+      createdBy: "tester",
+      spec: buildCepSpec(),
+    });
+    expect(base.status).toBe("validated");
+    const next = reviseEditPlan({
+      editPlanId: base.id,
+      createdBy: "tester",
+      segments: [{ assetId: "a1", srcInMs: 0, srcOutMs: 1500 }],
+    });
+    // 旧版本在「保存」这一步就已经被标成取代：不需要任何交付动作。
+    expect(getEditPlan(base.id).status).toBe("superseded");
+    // 新版本身是否通过校验取决于时长窗口，与被取代这件事无关。
+    expect(["validated", "rejected"]).toContain(next.status);
+  });
+});

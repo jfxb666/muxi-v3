@@ -1672,6 +1672,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十八轮：合并草稿的时间线代价（`shared/draft-timelines.ts`、`draft-footprint-service.ts`，§26.85）——磁盘之外补上「切换成本」 |
 | 2026-12-05 | 第二百五十九轮：未通过的检查就地可读（`lib/delivery-plan-checks.ts`、`DualDeliveryPanel.tsx`，§26.86）——详情不再只藏在 title 里 |
 | 2026-12-05 | 第二百六十轮：静音段的双交付差异如实提示（`delivery-qa.ts`、`delivery-service.ts`，§26.87）——MP4 静音、草稿不静音，不能假装一致 |
+| 2026-12-05 | 第二百六十一轮：改正「交付时才取代」的错误文案（`lib/delivery-revision-handoff.ts`、§26.88）——取代发生在保存时 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6661,3 +6662,12 @@ PASS 文档未过期（0.1s）
 `buildJianyingChecks` 新增 `draft_audio_mute`（A 类 warn）：「方案里有 2 段标成静音：MP4 已按要求静音，剪映草稿没有逐段静音字段，导入后需手动处理」，evidence 给段数。**只在 `muteSegments > 0` 时出现**：没有静音段就不该多一条检查。
 
 不选「把静音段拆成独立音频轨」：那要改适配器与 capcut-cli 的入参契约，而且在真机验证不了（本机草稿库是 11.8.x，写 5.9 草稿被守卫拦下，§26.36 R11）。先如实说明差异，比悄悄做一半好。
+
+
+## 26.88 「旧版本会被取代」发生在保存时，不是交付时
+
+§26.27 的条带文案写的是「已保存 v3：用这一版交付，旧版本会在交付时被标记为已取代」。读代码后发现是错的：`reviseEditPlan` → `createEditPlan` 在**插入新版本的同一条事务里**就把旧行改成 `superseded`（`edit-plan-service.ts:311`，`WHERE status IN ('draft','validated','rejected','locked')`）。交付动作不参与。
+
+这处错话的代价是具体的：用户以为「先交付旧版本也来得及」，而实际上那条计划从保存那一刻起就再也交不出去（`startDelivery` 只收 `validated|locked`，§26.12）——他会对着一个必然失败的按钮点两次才反应过来。
+
+文案改为「已保存 v3：用这一版交付。旧版本在保存时就已标为已取代，交付它会被服务端拒绝。」，并补一条回归用例（`tests/edit-plan-superseded-guards.test.ts`）钉住代码事实：改版一成功、**未做任何交付**，旧版本状态已是 `superseded`。
