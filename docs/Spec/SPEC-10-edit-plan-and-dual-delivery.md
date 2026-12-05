@@ -1708,6 +1708,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十九轮：MP4 侧的 A 类差异也要看得见（`delivery-evidence.ts`、§26.121）——`notesChip` 两分支共用 |
 | 2026-12-05 | 第三百轮：更正 §26.87 的静音文案（`delivery-qa.ts`、§26.122）——§26.117 之后草稿已写 volume 0 |
 | 2026-12-05 | 第三百零一轮：静音段在成片里要能从产物证明（`delivery-qa.ts`、§26.123）——`mp4_audio_mute` 用 ffprobe 音轨回读 |
+| 2026-12-05 | 第三百零二轮：更正 §26.123 的「全段静音」判定（`delivery-qa.ts`、§26.124）——视频片尾有声时成片有音轨是对的 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7100,3 +7101,15 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - 新检查 `mp4_audio_mute`（A 类）：全段静音 + 无音轨 → **pass**；全段静音 + 仍有音轨 → **fail**（说明 audioMode 没生效）；混有静音 + 有音轨 → pass（`1/2 段静音，成片保留音轨`）；混有静音却没有音轨 → warn（配音也丢了）；没有静音段或没读到音轨信息 → 不出这条检查。
 
 `tests/mp4-audio-mute.test.ts` 6 例。
+
+
+## 26.124 更正 §26.123 的「全段静音」判定
+
+§26.123 刚上线就有一个假阳性：`allMuted` 只看主轨段数，而片尾是**独立轨**、视频片尾本身会带声音。方案「主轨全静音 + 视频片尾」时成片有音轨是**正确**的，旧判定会判 `fail`（「方案全段静音，但成片里仍有音轨」）——把自己写对的交付判成错，比不检查更糟。
+
+改法：
+
+- `Mp4Facts.outroHasAudio?: boolean`，`finishMp4` 填 `plan.spec.outro !== null && result.outroSkipped !== "image"`（图片片尾进不了 MP4，也就没有声音）；
+- 判定分三档：主轨全静音 **且** 片尾有声 → pass「主轨全段静音，成片里的声音来自片尾」；主轨全静音且片尾无声 → 无音轨 pass / 有音轨 fail；混有静音 → 原逻辑。
+
+`tests/mp4-audio-mute.test.ts` +2 例（视频片尾、图片片尾），共 8 例。

@@ -64,6 +64,8 @@ export interface Mp4Facts {
   /** 方案里被标成静音的段数与总段数（§26.123）：全静音时成片应当没有音轨。 */
   muteSegments?: number;
   totalSegments?: number;
+  /** 片尾是否引入声音（§26.124）：片尾有声时「全段静音」不代表成片没有音轨。 */
+  outroHasAudio?: boolean;
   /** 覆盖范围：没有它就只能说「核过的都对」，不能说「都对」。 */
   frameCoverage?: { checked: number[]; skipped: number[]; unverified: number[]; total: number } | null;
 }
@@ -203,9 +205,15 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
   // 「audioMode 生效了」的地方；混有配音时反而应当有音轨。没读到音轨信息就不出结论。
   if (facts.audioPresent !== null && facts.audioPresent !== undefined && facts.muteSegments !== undefined) {
     const total = facts.totalSegments ?? 0;
+    // 片尾是独立轨：它有声的时候，主轨全静音也不等于成片没有音轨（§26.124）。
     const allMuted = total > 0 && facts.muteSegments === total;
+    const outroAudio = facts.outroHasAudio === true;
     const partial = facts.muteSegments > 0 && !allMuted;
-    if (allMuted) {
+    if (allMuted && outroAudio) {
+      checks.push(
+        make("mp4_audio_mute", "A", "pass", "主轨全段静音，成片里的声音来自片尾"),
+      );
+    } else if (allMuted) {
       checks.push(
         facts.audioPresent
           ? make("mp4_audio_mute", "A", "fail", "方案全段静音，但成片里仍有音轨")

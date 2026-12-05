@@ -53,3 +53,16 @@ describe("静音段在成片里要真的生效", () => {
     expect(audioCheck({ muteSegments: 2, totalSegments: 2 })).toBeUndefined();
   });
 });
+
+describe("片尾有声时全段静音不算没有音轨（§26.124）", () => {
+  it("主轨全静音 + 视频片尾：声音来自片尾，说清楚而不是判失败", () => {
+    const check = audioCheck({ audioPresent: true, muteSegments: 2, totalSegments: 2, outroHasAudio: true });
+    expect(check).toMatchObject({ status: "pass" });
+    expect(check?.message).toContain("声音来自片尾");
+  });
+
+  it("主轨全静音 + 图片片尾（已被跳过）：成片不该有音轨", () => {
+    const check = audioCheck({ audioPresent: true, muteSegments: 2, totalSegments: 2, outroHasAudio: false });
+    expect(check).toMatchObject({ status: "fail" });
+  });
+});

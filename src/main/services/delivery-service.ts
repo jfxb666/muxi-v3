@@ -867,6 +867,8 @@ function finishMp4(
     audioPresent: result.audioPresent ?? null,
     muteSegments: plan.spec.segments.filter((segment) => segment.audioMode === "mute").length,
     totalSegments: plan.spec.segments.length,
+    // 视频片尾会带声音；图片片尾不进来（§26.4）。
+    outroHasAudio: plan.spec.outro !== null && result.outroSkipped !== "image",
     frameMatches: result.frameMatches ?? null,
     frameCoverage: result.frameCoverage ?? null,
     templateInPlan: plan.spec.template !== null,
