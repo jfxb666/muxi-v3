@@ -6,6 +6,23 @@
  */
 
 /**
+ * 解析 `npm run acceptance -- --only <子句>` 的参数（§26.125）。
+ *
+ * 子集运行是给人调试用的：只跑匹配的几条，**不覆盖全量快照**——
+ * 否则一次 `--only 取消` 就会让下一份表格把其余结果全记成「消失」。
+ *
+ * @param {string[]} argv
+ * @returns {{ only: string | null }}
+ */
+export function parseAcceptanceArgs(argv) {
+  const flag = argv.find((item) => item.startsWith("--only="));
+  if (flag) return { only: flag.slice("--only=".length) || null };
+  const index = argv.indexOf("--only");
+  if (index >= 0) return { only: argv[index + 1] ?? null };
+  return { only: null };
+}
+
+/**
  * @param {string[]} lines 原始输出行（`PASS | 阶段 | 说明`）
  * @param {{ generatedAt: string, head: string, node: string, ffmpeg: string }} meta
  */

@@ -15,12 +15,17 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { buildAcceptanceTable, diffAcceptanceTables, renderAcceptanceDiff } from "./acceptance-report.mjs";
+import { buildAcceptanceTable, diffAcceptanceTables, parseAcceptanceArgs, renderAcceptanceDiff } from "./acceptance-report.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
 
-const run = spawnSync(npx, ["vitest", "run", "tests/acceptance-run.test.ts", "--reporter=basic", "--silent"], {
+// `npm run acceptance -- --only <子句>`：只跑匹配的验收行（§26.125）。
+const { only } = parseAcceptanceArgs(process.argv.slice(2));
+const vitestArgs = ["vitest", "run", "tests/acceptance-run.test.ts", "--reporter=basic", "--silent"];
+if (only) vitestArgs.push("-t", only);
+
+const run = spawnSync(npx, vitestArgs, {
   cwd: root,
   encoding: "utf8",
   shell: true,
@@ -52,12 +57,13 @@ const { markdown, totals, rows } = built;
 
 const outDir = resolve(root, "docs/acceptance/2026-12-04-spec-10/evidence");
 mkdirSync(outDir, { recursive: true });
-const mdFile = resolve(outDir, "acceptance-table.md");
+const mdFile = resolve(outDir, only ? "acceptance-partial.md" : "acceptance-table.md");
 const jsonFile = resolve(outDir, "acceptance-table.json");
 const prevJsonFile = resolve(outDir, "acceptance-table.prev.json");
 
 // 上一次快照先读出来再覆盖：差异只有和历史比才有意义。
-const previous = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, "utf8")) : null;
+// 子集运行不读也不写快照：部分结果与全量快照相比，只会产生一堆假的「消失」（§26.125）。
+const previous = !only && existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, "utf8")) : null;
 const diffSection = previous
   ? `\n${renderAcceptanceDiff(diffAcceptanceTables(previous.rows, rows), {
       generatedAt: previous.generatedAt,
@@ -69,6 +75,11 @@ const diffSection = previous
 
 if (previous) renameSync(jsonFile, prevJsonFile);
 writeFileSync(mdFile, markdown + diffSection);
+if (only) {
+  // 子集运行只写这份 markdown，不覆盖 JSON 快照。
+  process.stderr.write(`\n子集运行（--only ${only}）：${totals.passed}/${totals.total} PASS → ${mdFile}\n`);
+  process.exit(run.status === 0 && totals.failed === 0 ? 0 : 1);
+}
 writeFileSync(
   jsonFile,
   JSON.stringify({ generatedAt, head, node: process.version, ffmpeg, passed: totals.passed, total: totals.total, rows }, null, 2),

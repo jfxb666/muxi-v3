@@ -1709,6 +1709,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第三百轮：更正 §26.87 的静音文案（`delivery-qa.ts`、§26.122）——§26.117 之后草稿已写 volume 0 |
 | 2026-12-05 | 第三百零一轮：静音段在成片里要能从产物证明（`delivery-qa.ts`、§26.123）——`mp4_audio_mute` 用 ffprobe 音轨回读 |
 | 2026-12-05 | 第三百零二轮：更正 §26.123 的「全段静音」判定（`delivery-qa.ts`、§26.124）——视频片尾有声时成片有音轨是对的 |
+| 2026-12-05 | 第三百零三轮：验收脚本支持只跑子集（`scripts/acceptance.mjs`、§26.125）——`--only` 不污染全量快照 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7113,3 +7114,16 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - 判定分三档：主轨全静音 **且** 片尾有声 → pass「主轨全段静音，成片里的声音来自片尾」；主轨全静音且片尾无声 → 无音轨 pass / 有音轨 fail；混有静音 → 原逻辑。
 
 `tests/mp4-audio-mute.test.ts` +2 例（视频片尾、图片片尾），共 8 例。
+
+
+## 26.125 验收脚本支持只跑子集
+
+`npm run acceptance` 一次跑 33 行、约 8 秒（含两次真 FFmpeg 编码）。改一行验收、只想看那一条时，只能整跑；整跑的代价不只是时间——它会**覆盖** `acceptance-table.json` 快照，接着 `acceptance-table.md` 的「与上次相比」小节里，其余 30 行全变成「消失」。一次子集运行就能把基线冲掉，这是比慢更严重的问题。
+
+`npm run acceptance -- --only 取消`（或 `--only=取消`）：
+
+- `scripts/acceptance-report.mjs` 新增 `parseAcceptanceArgs(argv)`（纯函数，可测）；
+- `scripts/acceptance.mjs` 命中时给 vitest 加 `-t <子句>`，只跑匹配的验收用例；
+- 输出写到 `evidence/acceptance-partial.md`，**不读也不写** `acceptance-table.json` / `.prev.json`，结尾多打一行「子集运行（--only …）」——让人一眼看出这份结果不是全量基线。
+
+`tests/acceptance-args.test.ts` 4 例（`--only X`、`--only=X`、无参数、空值当没给）。
