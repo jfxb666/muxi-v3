@@ -4677,3 +4677,21 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-retry-outcome.test.ts` 4 例（三种原因的措辞与动作、`plan_changed` 单独成句、三因同现按字母序稳定、全空时明说）。既有 `tests/delivery-queue-lines.test.ts:202` 的断言随文案更新（原文断言「跳过 1 条（次数已用尽）」——它把一个**缺信息的说法**写成了期望值，这正是文案升级要改的地方）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **229 文件 / 1552 用例 PASS**；`npm run build` PASS。
+
+### 25.158 渲染层的 IPC 类型不再手写一份结构（2026-12-05，第一百五十八轮）
+
+**问题**：`src/renderer/src/types/global.d.ts` 里还有三处**匿名结构**直接写进返回类型：
+
+| 方法 | 手写的内容 | 与服务端的差 |
+| --- | --- | --- |
+| `editPlans.createFromBatch` | `{ created; skipped[{variantId,reason:string,detail}]; failed[...] }` | 服务端 `reason` 是 `"already_planned" \| "variant_not_ready"` 的**联合**，界面侧放宽成 `string` |
+| `delivery.start` | `{ jobs: DeliveryJobViewDto[] }` | 服务端还返回 `plan` / `reused` / `revived`，界面侧一个都看不到 |
+| `delivery.exportDiagnostics` | `{ path: string }` | 一致，但同样是无名结构 |
+
+第一条是真隐患：`reason` 被放宽成 `string` 之后，界面里 `reason === "already_plan"` 这种拼写错误不会被编译器拦住——它只会永远走不到那个分支。第二条则是「手上有的信息看不见」。
+
+**改法**：共享 schema 增加三个命名 DTO（`DeliveryStartResultDto`、`EditPlanFromBatchResultDto` + `BatchPlanSkipDto`/`BatchPlanFailureDto`、`DeliveryExportResultDto`），`global.d.ts` 三处改为引用；再加一条**编译期断言**（`tests/global-ipc-dto-names.test.ts` 顶部）：`StartDeliveryResult`、`BatchPlanOutcome` 必须可赋给对应 DTO——多字段可以（服务端返回 superset），少字段或类型不兼容会直接编译失败。
+
+**棘轮**：`expect(source).not.toContain("Envelope<{")`。匿名信封形状是漂移的入口：它和 zod 契约各写一份，谁也不报错。以后想再图省事内联一个结构，测试会先红。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **230 文件 / 1555 用例 PASS**；`npm run build` PASS（3.23s）。`Envelope<{` 在 `global.d.ts` 中出现次数 **0**。

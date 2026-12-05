@@ -121,6 +121,37 @@ export interface DeliveryStartManyInput {
   acknowledgeWarnings?: boolean;
 }
 
+/** 开始交付的返回：两条目标各自的任务行，以及复用/重排的 id（§25.158）。 */
+export interface DeliveryStartResultDto {
+  jobs: DeliveryJobViewDto[];
+  reused: string[];
+  revived: string[];
+}
+
+/** 批量生成 CEP 的结果：成功的、因状态跳过、因素材问题失败。 */
+export interface BatchPlanSkipDto {
+  variantId: string;
+  reason: "already_planned" | "variant_not_ready";
+  detail: string;
+}
+
+export interface BatchPlanFailureDto {
+  variantId: string;
+  code: string;
+  message: string;
+}
+
+export interface EditPlanFromBatchResultDto {
+  created: EditPlanViewDto[];
+  skipped: BatchPlanSkipDto[];
+  failed: BatchPlanFailureDto[];
+}
+
+/** 导出诊断包只回路径（内容在文件里，不进 IPC）。 */
+export interface DeliveryExportResultDto {
+  path: string;
+}
+
 export interface DeliveryStartManyResultDto {
   started: Array<{ editPlanId: string; jobIds: string[] }>;
   failed: Array<{ editPlanId: string; code: string; message: string }>;

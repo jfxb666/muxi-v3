@@ -269,7 +269,7 @@ import type {
         supersede: (input: EditPlanSupersedeInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         createFromBatch: (input: EditPlanFromBatchInput) =>
-          Promise<DeliveryEnvelope<{ created: EditPlanViewDto[]; skipped: Array<{ variantId: string; reason: string; detail: string }>; failed: Array<{ variantId: string; code: string; message: string }> }>>;
+          Promise<DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanFromBatchResultDto>>;
         createFromVariant: (input: EditPlanFromVariantInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").CreateEditPlanFromVariantResultDto>>;
       };
@@ -277,7 +277,7 @@ import type {
         preflight: (input: DeliveryPreflightInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").PreflightResultDto>>;
         start: (input: DeliveryStartInput) =>
-          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ jobs: import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto[] }>>;
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryStartResultDto>>;
         startMany: (input: DeliveryStartManyInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryStartManyResultDto>>;
         get: (input: DeliveryGetInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
         list: (input: DeliveryListInput) =>
@@ -289,7 +289,7 @@ import type {
           import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryRetryFailedResultDto>
         >;
         diagnose: (input: DeliveryDiagnoseInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryDiagnosticsDto>>;
-        exportDiagnostics: (input: DeliveryExportDiagnosticsInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ path: string }>>;
+        exportDiagnostics: (input: DeliveryExportDiagnosticsInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryExportResultDto>>;
         audit: (input: DeliveryAuditInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryAuditDto>>;
         baseline: (input: import("../../../preload/ipc-contracts").DeliveryBaselineInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").TimingBaselineDto>>;
         stats: (input: import("../../../preload/ipc-contracts").DeliveryStatsInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryStatsDto>>;
