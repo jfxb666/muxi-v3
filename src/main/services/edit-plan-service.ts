@@ -240,8 +240,23 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
     // I13：批次时长窗口是产品侧约束（用户设的 30–60s），语义校验看不到批次表，
     // 这里补一次，让"越界"在创建阶段就被记为 rejected，而不是等到执行时才发现。
     const windowCheck = batchDurationWindowCheck(input.batchId ?? null, expectedDurationMs);
-    const checks = windowCheck ? [...semantics.checks, windowCheck] : semantics.checks;
-    const rejected = semantics.status === "rejected" || windowCheck?.status === "fail";
+    // 复用上限：旧版在策划阶段就算好了「同一开头/结尾在项目内最多用几次」，但它只管
+    // 策划给出的方案；手动/导入/改版产生的方案绕过了那一道。这里按 variant_segments
+    // 的事实再核一次，越界在创建阶段就记成 rejected（§26.13）。
+    const reuseChecks = batchReuseChecks({
+      projectId: input.projectId,
+      variantId: input.variantId ?? null,
+      batchId: input.batchId ?? null,
+    });
+    const checks = [
+      ...semantics.checks,
+      ...(windowCheck ? [windowCheck] : []),
+      ...reuseChecks,
+    ];
+    const rejected =
+      semantics.status === "rejected" ||
+      windowCheck?.status === "fail" ||
+      reuseChecks.some((check) => check.status === "fail");
     const status: PlanStatus = rejected ? "rejected" : "validated";
 
     getDatabase()
@@ -286,6 +301,77 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
  * 批次时长窗口（I13）。批次或窗口缺失时返回 null（不凭猜测拦人）。
  * ms → s 取半开区间：视频必须 >= min*1000 且 <= max*1000。
  */
+/**
+ * 同一项目内「开头 / 结尾」的复用上限（旧版 `batches.max_hook_reuse` / `max_ending_reuse`）。
+ *
+ * 计数口径与策划器一致：按 `candidate_id` 统计项目内**所有批次**里 role 为 hook / ending 的片段——
+ * 复用上限是项目级规则，按批次重置等于让每个新批次从零重来。
+ *
+ * 候选为空（手动改出来的段、导入的段）时给 warn 而不是 fail：没有指纹不等于违规，
+ * 但必须让人知道这一项**没有核对过**。
+ */
+function batchReuseChecks(input: {
+  projectId: string;
+  variantId: string | null;
+  batchId: string | null;
+}): PlanCheck[] {
+  if (!input.batchId || !input.variantId) return [];
+  const batch = getDatabase()
+    .prepare("SELECT max_hook_reuse AS hooks, max_ending_reuse AS endings FROM batches WHERE id = ?")
+    .get(input.batchId) as { hooks: number; endings: number } | undefined;
+  if (!batch) return [];
+  const segments = getDatabase()
+    .prepare("SELECT role, candidate_id, order_index FROM variant_segments WHERE variant_id = ? ORDER BY order_index ASC")
+    .all(input.variantId) as unknown as Array<{ role: string; candidate_id: string | null; order_index: number }>;
+  if (segments.length === 0) return [];
+  const hookSegment = segments.find((segment) => segment.role === "hook") ?? segments[0];
+  const endingSegment = [...segments].reverse().find((segment) => segment.role === "ending") ?? segments[segments.length - 1];
+
+  const build = (
+    kind: "hook" | "ending",
+    role: string,
+    segment: { candidate_id: string | null },
+    limit: number
+  ): PlanCheck => {
+    const id = kind === "hook" ? "batch_hook_reuse" : "batch_ending_reuse";
+    const label = kind === "hook" ? "开头" : "结尾";
+    if (!segment.candidate_id) {
+      return {
+        id,
+        level: "L4",
+        status: "warn",
+        severity: "warning",
+        message: `本方案的${label}没有候选指纹（手动改过？）：无法核对项目内复用上限 ${limit} 次`,
+        evidence: { limit },
+      };
+    }
+    const row = getDatabase()
+      .prepare(
+        `SELECT COUNT(*) AS uses FROM variants v
+           JOIN variant_segments vs ON vs.variant_id = v.id
+           JOIN batches b ON b.id = v.batch_id
+          WHERE b.project_id = ? AND vs.role = ? AND vs.candidate_id = ?`
+      )
+      .get(input.projectId, role, segment.candidate_id) as { uses: number } | undefined;
+    const uses = Number(row?.uses ?? 0);
+    const ok = uses <= limit;
+    return {
+      id,
+      level: "L4",
+      status: ok ? "pass" : "fail",
+      severity: ok ? "info" : "blocking",
+      message: ok
+        ? `本方案的${label}在项目内已用 ${uses}/${limit} 次，未超过上限`
+        : `本方案的${label}在项目内已用 ${uses} 次，超过本批次上限 ${limit} 次；请换一个${label}候选`,
+      evidence: { uses, limit, candidateId: segment.candidate_id },
+    };
+  };
+
+  return [
+    build("hook", hookSegment.role, hookSegment, batch.hooks),
+    build("ending", endingSegment.role, endingSegment, batch.endings),
+  ];
+}
 function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: number): PlanCheck | null {
   if (!batchId) return null;
   const row = getDatabase()

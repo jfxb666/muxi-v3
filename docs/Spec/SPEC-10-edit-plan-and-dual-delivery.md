@@ -5362,3 +5362,28 @@ expect(service).not.toContain("export interface BackupManifest {");
 **顺带的一处界面收敛**：行内「吸附建议」对 superseded 计划原本仍可点（它只读、不改计划，所以服务端不会拒）。但给一个已被取代的版本算静音吸附没有意义，选中它的按钮已禁用并写明「吸附建议只对最新版本有意义」。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **255 文件 / 1682 用例 PASS**；`npm run build` PASS。
+
+### 26.13 复用上限的第二次执行：在新版也拦住「同一开头用太多次」（2026-12-05，第一百八十五轮）
+
+**旧版怎么做的**：`story-batch-planner` 在策划时就算复用账——`loadProjectReuseCounts` 按 `candidate_id` 统计**项目内所有批次**的 `hook` / `ending` 片段，配到上限就跳过该组合，最后再兜一次 `if (hookCount > hookLimit || endingCount > endingLimit) throw`。上限来自 `batches.max_hook_reuse` / `max_ending_reuse`（默认 3，1–20）。
+
+**为什么新版还要再做一次**：那条账只在策划器自己产方案的路径上成立。现在同一个 `variants` 表还有别的写入者——手动建、导入、以及 `reviseEditPlan` 改出来的段。这些方案进 CEP 时，没有任何一步回头看「这个开头在项目里已经被用了几次」。结果是新版可以交出一批「同一开头出现五次」的方案，而旧版明确不允许。
+
+**做法**：`src/main/services/edit-plan-service.ts` 的 `batchReuseChecks({ projectId, variantId, batchId })`，在 `createEditPlan` 里与 I13（批次时长窗口）并列执行，产出两条 L4 检查：
+
+| checkId | 触发 | 结果 |
+| --- | --- | --- |
+| `batch_hook_reuse` | 本方案第一个 `role='hook'`（无则取首段）的候选在项目内被用的次数 > `max_hook_reuse` | `fail` → 计划 `rejected` |
+| `batch_ending_reuse` | 本方案最后一个 `role='ending'`（无则取末段）同理 > `max_ending_reuse` | `fail` → 计划 `rejected` |
+
+三条判定纪律：
+
+1. **计数口径与策划器逐字一致**（按 `candidate_id`、跨整个项目、role 限定 hook/ending）。口径不同就会两边各说各话——那比没有检查更糟。
+2. **没有候选指纹时给 `warn` 不给 `fail`**。手动改出来的段可能没有 `candidate_id`，「没法核对」不等于「违规」，但必须让人看见这一项**没核过**。
+3. **没有批次或没有方案时不出这两项检查**。不凭空拦人：`createEditPlan` 允许只带 `projectId`，那种计划不属于任何批次规则。
+
+**验证**：`tests/edit-plan-reuse-limits.test.ts` 五例——用满 4 次（上限 3）→ `rejected` 且消息带「已用 4 次」；刚好 3 次 → `validated` 且消息带「3/3」；结尾超限时只有 `batch_ending_reuse` 红、`batch_hook_reuse` 绿（两条各算各的）；空候选 → `warn` 且计划仍 `validated`；不带批次 → 两条检查都不出现。
+
+写这套用例撞到两件事，都是夹具层面的真事实：`variant_segments.candidate_id` 有外键指向 `candidates`，所以要复用计数就必须真的建候选行（连带建 `assets`）；以及本机 bash 里含模板字面量的脚本仍会被吃掉——继续按老规矩用 `write` 写 `.cjs` 再跑。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **256 文件 / 1687 用例 PASS**；`npm run build` PASS。
