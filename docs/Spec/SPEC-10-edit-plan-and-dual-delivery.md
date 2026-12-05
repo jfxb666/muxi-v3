@@ -1685,6 +1685,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百七十六轮：改版带着创建期提示（`edit-plan-service.ts`，§26.98）——v1 看得见的事 v2 不该看不见 |
 | 2026-12-05 | 第二百七十七轮：草稿足迹算上片尾/模板（`draft-footprint-service.ts`，§26.99）——合并草稿的省量一直被算小 |
 | 2026-12-05 | 第二百七十八轮：重新校验保留创建期提示（`edit-plan-service.ts`，§26.100）——校验一次就「什么都没说」 |
+| 2026-12-05 | 第二百七十九轮：超窗口说清差多少（`edit-plan-service.ts`，§26.101）——用户要据此决定剪几秒还是调上限 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6810,3 +6811,12 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 现在重新校验把旧 `validation_json` 里的 `plan_note` 原样留在末尾（其余检查全部用新结果，旧的「通过/失败」不保留——那是当次判断）。`notes` 不参与 `status` 计算。
 
 `tests/edit-plan-note-survives-revalidate.test.ts` 2 例：带 note 的重校验后还在（返回值与库里都还在）、没有 note 不会凭空多一条。第一版写了个 `carried.some(...) ? result.status : result.status` 的恒等表达式，删掉了——提示本来就不该影响状态。
+
+
+## 26.101 超窗口要说清「差多少」
+
+`batch_duration_window` 的失败文案只说「超出批次窗口 [20000, 40000]ms」，用户得自己做减法才知道该剪 5.5 秒还是 55 秒。而这件事正是用户此刻唯一要决定的事（剪片段，或调高批次上限）。
+
+失败文案现在分两种：低于下限说「比窗口下限少 8.0 秒」，高于上限说「超出窗口上限 5.5 秒」；`evidence` 同时给 `shortfallMs` / `excessMs`（另一端恒为 0），界面或诊断包不必再解析中文。
+
+`tests/edit-plan-window-delta.test.ts` 2 例。

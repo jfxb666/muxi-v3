@@ -550,6 +550,12 @@ function batchOutroWindowCheck(
     evidence: { expectedDurationMs, mainDurationMs, outroMs: outro.durationMs, maxMs: hiMs },
   };
 }
+/** 「差多少」比「超了」有用：用户要据此决定剪掉几秒或调高上限（§26.101）。 */
+function windowDelta(expectedMs: number, loMs: number, hiMs: number): string {
+  if (expectedMs < loMs) return `比窗口下限少 ${((loMs - expectedMs) / 1000).toFixed(1)} 秒`;
+  return `超出窗口上限 ${((expectedMs - hiMs) / 1000).toFixed(1)} 秒`;
+}
+
 function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: number): PlanCheck | null {
   if (!batchId) return null;
   const row = getDatabase()
@@ -567,8 +573,15 @@ function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: nu
     severity: ok ? 'info' : 'blocking',
     message: ok
       ? `总时长 ${expectedDurationMs}ms 落在批次窗口 [${loMs}, ${hiMs}]ms（含 ${row.tol}s 上限容差）`
-      : `总时长 ${expectedDurationMs}ms 超出批次窗口 [${loMs}, ${hiMs}]ms（含 ${row.tol}s 上限容差），请回到编排里调整片段`,
-    evidence: { expectedDurationMs, minMs: loMs, maxMs: hiMs, toleranceSec: row.tol },
+      : `总时长 ${expectedDurationMs}ms ${windowDelta(expectedDurationMs, loMs, hiMs)}（窗口 [${loMs}, ${hiMs}]ms，含 ${row.tol}s 上限容差），请回到编排里调整片段`,
+    evidence: {
+      expectedDurationMs,
+      minMs: loMs,
+      maxMs: hiMs,
+      toleranceSec: row.tol,
+      shortfallMs: Math.max(0, loMs - expectedDurationMs),
+      excessMs: Math.max(0, expectedDurationMs - hiMs),
+    },
   };
 }
 
