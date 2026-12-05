@@ -399,6 +399,14 @@ async function l4Checks(doc: CepDocument, resolver: MaterialResolver): Promise<P
     const probe = await resolver.resolve(source.relPath);
     estimatedCopyBytes += probe?.sizeBytes ?? 0;
   }
+  // 片尾/模板也要进草稿目录，体量一样算（§26.93）。它们的素材不在 sources 里，
+  // 上面的循环数不到——拷贝估算会偏小，而预检的磁盘余量判断正是按这个数算的。
+  const sourcePaths = new Set(spec.sources.map((source) => source.relPath));
+  for (const overlay of [spec.outro, spec.template]) {
+    if (!overlay?.relPath || sourcePaths.has(overlay.relPath)) continue;
+    const probe = await resolver.resolve(overlay.relPath);
+    estimatedCopyBytes += probe?.sizeBytes ?? 0;
+  }
   const durationSec = deriveExpectedDurationMs({ segments: spec.segments, outro: spec.outro }) / 1000;
   // 视频码率未知时按 8Mbps 保守估；音频用 delivery 里的目标码率。
   const estimatedMp4Bytes = Math.ceil(durationSec * ((8_000 + spec.delivery.mp4.audioBitrateKbps) * 1000) / 8);

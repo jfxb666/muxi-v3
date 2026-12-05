@@ -1677,6 +1677,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百六十三轮：取代关系只剩一半要报出来（`delivery-consistency.ts`，§26.90）——落库状态与派生判定必须一致 |
 | 2026-12-05 | 第二百六十四轮：字节写法统一到一处（`shared/bytes.ts`、`ui.tsx`、`delivery-budget.ts`，§26.91）——同一数字不再有两种显示 |
 | 2026-12-05 | 第二百七十轮：片尾/模板素材也在 L3 被检查（`validate.ts`、§26.92）——独立轨的素材不在 sources 里，之前一路绿灯到交付才失败 |
+| 2026-12-05 | 第二百七十一轮：拷贝估算算上片尾/模板（`validate.ts`，§26.93）——独立轨的体量之前漏算，预检的磁盘判断跟着偏小 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6722,3 +6723,14 @@ PASS 文档未过期（0.1s）
 - 只补存在性与哈希，**不重复查时长与分辨率**——片尾是独立轨，主轨那套恒定帧率假设不适用。
 
 `tests/edit-plan-overlay-material.test.ts` 4 例（在、不在、内容变了、library 形态不出检查）。第一条用例的断言把 `status` 放宽成 `not.toBe("validated")`：夹具本身还有 L2 问题，`rejected` 优先于 `draft`，这里只关心 L3 有没有拦住它。
+
+
+## 26.93 拷贝估算把片尾/模板算进去
+
+`budget_media_copy` 的循环只走 `spec.sources`，而片尾与模板的素材不在 `sources` 里（它们是独立轨）。这些文件同样要进草稿目录，体量一样要拷贝——估算偏小。
+
+这不是好看不好看的问题：预检里「磁盘还够不够」（`disk_space`）用的正是这个数，一条 300MB 的片尾漏算，就是一次渲染跑到一半才因空间不足失败。
+
+现在 L4 在 sources 之后补一段：`spec.outro` / `spec.template` 带 `relPath` 且不在 `sources` 内、且解析得到的，体量累加进 `estimatedCopyBytes`；解析不到的不编造（L3 的 `overlay_material` 已经会拦），路径与主轨相同时不重复计。
+
+`tests/edit-plan-overlay-copy-budget.test.ts` 4 例：无片尾只数主轨、带片尾多算 40MB、路径重合不重复计、解析不到不编造。
