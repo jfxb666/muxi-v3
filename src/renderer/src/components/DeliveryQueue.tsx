@@ -1,6 +1,6 @@
 import { FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
-import { artifactPathOf, heartbeatNote, queueLine, queueSummary, retryableFailedJobs, siblingNote } from "../lib/delivery-queue";
+import { artifactPathOf, heartbeatNote, queueLine, queuePlanLine, queueSummary, retryableFailedJobs, siblingNote } from "../lib/delivery-queue";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
@@ -48,6 +48,7 @@ export function DeliveryQueue({
 }) {
   if (jobs.length === 0) return null;
   const stats = queueSummary(jobs);
+  const planLine = queuePlanLine(jobs);
   const gate = retryGate({ jobs, health, escalation });
   const healthLine = queueHealthLine({ health, jobs });
   const groups = failureBreakdown(jobs);
@@ -58,6 +59,11 @@ export function DeliveryQueue({
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>项目交付队列</span>
+        {planLine && (
+          <span className="text-[9.5px]" data-testid="queue-plan-rollup" style={{ color: "var(--color-text-dim)" }}>
+            {planLine}
+          </span>
+        )}
         {retryableFailedJobs(jobs).length > 0 && (
           <button
             className="mui-btn !px-2 !py-0.5 !text-[9.5px]"

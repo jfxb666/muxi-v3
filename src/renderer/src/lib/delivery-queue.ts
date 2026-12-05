@@ -238,6 +238,57 @@ export function queueSummary(jobs: DeliveryJobViewDto[]): {
 }
 
 /**
+ * 按计划汇总队列：一个计划的两个目标是「全部成功 / 部分成功 / 失败」，
+ * 而任务行是单目标的——计划级的结论只能从任务行推。
+ *
+ * partial 不并入 failed：一成一败时还有东西可看（成功那侧的产物在），
+ * 而失败件的重复失败由升级提示单独说。
+ */
+export function queuePlanRollup(jobs: DeliveryJobViewDto[]): {
+  plans: number;
+  allSucceeded: number;
+  partial: number;
+  failed: number;
+  inFlight: number;
+} {
+  const byPlan = new Map<string, DeliveryJobViewDto[]>();
+  for (const job of jobs) {
+    const list = byPlan.get(job.editPlanId) ?? [];
+    list.push(job);
+    byPlan.set(job.editPlanId, list);
+  }
+  let allSucceeded = 0;
+  let partial = 0;
+  let failed = 0;
+  let inFlight = 0;
+  for (const list of byPlan.values()) {
+    const statuses = list.map((job) => job.status);
+    if (statuses.some((status) => status === "queued" || status === "running" || status === "verifying")) {
+      inFlight += 1;
+    } else if (statuses.every((status) => status === "succeeded")) {
+      allSucceeded += 1;
+    } else if (statuses.some((status) => status === "succeeded") && statuses.some((status) => status === "failed")) {
+      partial += 1;
+    } else if (statuses.some((status) => status === "failed")) {
+      failed += 1;
+    }
+  }
+  return { plans: byPlan.size, allSucceeded, partial, failed, inFlight };
+}
+
+/** 计划级一行摘要；只有一个计划时不说话（那一行的任务已经全部列在下面）。 */
+export function queuePlanLine(jobs: DeliveryJobViewDto[]): string | null {
+  const rollup = queuePlanRollup(jobs);
+  if (rollup.plans < 2) return null;
+  const parts = [rollup.plans + " 个计划"];
+  if (rollup.allSucceeded > 0) parts.push(rollup.allSucceeded + " 个全部成功");
+  if (rollup.partial > 0) parts.push(rollup.partial + " 个部分成功");
+  if (rollup.failed > 0) parts.push(rollup.failed + " 个失败");
+  if (rollup.inFlight > 0) parts.push(rollup.inFlight + " 个在跑");
+  return parts.join(" · ");
+}
+
+/**
  * 还能重试的失败件：判定与后端 `retryDelivery` 完全一致（retryable + 次数未用尽）。
  *
  * 前端不另立规则的理由很实际：这里多放行一条，用户点下去就会收到

@@ -4412,3 +4412,23 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-chain-jump.test.ts` 7 例（能跳/不在列表文案、选择器与面板 `data-testid` 一致、找到行会滚动并聚焦、找不到返回 false、存在但无 API 不抛错）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **216 文件 / 1491 用例 PASS**；`npm run build` PASS。
+
+### 25.144 队列要能按「计划」回答，而不是只能按「任务」（2026-12-05，第一百四十四轮）
+
+**问题**：队列头只有任务级计数（进行中 / 失败 / 成功 / 取消）。但用户的单位是**计划**：一个计划的两个目标里 mp4 成了、剪映失败，任务级看是「1 成 1 败」，计划级看是「这个计划部分成功」——这两种说法对下一步动作完全不同。
+
+**做法**：`src/renderer/src/lib/delivery-queue.ts` 加两个纯函数：
+
+- `queuePlanRollup(jobs)` → `{ plans, allSucceeded, partial, failed, inFlight }`，按 `editPlanId` 分组后判档：任一任务 `queued/running/verifying` → 在跑；全部成功 → 全部成功；有成有败 → 部分成功；有败无成 → 失败；只剩取消的不计入任何档。
+- `queuePlanLine(jobs)` → 一句话「3 个计划 · 1 个全部成功 · 1 个部分成功 · 1 个在跑」，只列非零项；**只有一个计划时返回 `null`**——那一行任务已经全列在下面了，再重复一遍是噪音。
+
+`DeliveryQueue` 头部在「项目交付队列」之后渲染这条（`data-testid="queue-plan-rollup"`）。
+
+**两个刻意的判断**：
+
+1. `partial` 不并入 `failed`：一成一败时还有东西可看（成功那侧的产物在），而失败件的重复失败由 §25.139 的升级提示单独说，两条信息不重叠；
+2. 在跑的优先级最高：有计划还在跑时，不提前把它算成成功或失败——那会让头部数字在几秒内反复跳。
+
+**测试**：`tests/delivery-queue-rollup.test.ts` 5 例（两目标全成、一成一败算部分、全败才算失败且取消不占档、有在跑不提前定档、单计划不说话）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量首跑 4 例 5s 超时（`dependency-aware workflow dispatcher`、`workflow artifact store`、`workflow stage claiming`、`自动调度执行`），原样重跑 **217 文件 / 1496 用例 PASS**；`npm run build` PASS。超时仍是并行负载下的旧抖动，处理方式不变：串行复跑确认，不放宽阈值。
