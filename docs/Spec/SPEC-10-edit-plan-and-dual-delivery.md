@@ -1638,6 +1638,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十四轮：概览页直达自检（`delivery-deep-link.ts`，§26.52）——发现不一致不再要用户自己找过去 |
 | 2026-12-05 | 第二百二十五轮：交付链路的回去入口（`delivery-return-link.ts`，§26.53）——看完自检不再只能后退 |
 | 2026-12-05 | 第二百二十六轮：同一页面两套数字的边界（`delivery-scope-note.ts`，§26.54）——说明渲染任务与交付任务互不包含 |
+| 2026-12-05 | 第二百二十七轮：从「有几条失败」跳到「那一条」（`render-failure-focus.ts`，§26.55）——渲染侧也有了定位入口 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6224,4 +6225,19 @@ PASS 文档未过期（0.1s）
 **不做的**：不合并两个数字、不改渲染任务的定义。合并会掩盖「编码没问题但草稿交付挂了」这种最需要看清的状态；要的是让用户知道自己在看哪一层。
 
 **验收**：`tests/delivery-scope-note.test.ts` 6 例（0 条措辞、数量与范围、两类都失败、单边解释、无失败不多说、卡片与页面接线）。全量 **290 文件 / 1839 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
+
+### 26.55 从「有几条失败」跳到「那一条」（2026-12-05，第二百二十七轮）
+
+**问题**：`§26.54` 让「渲染失败 2 条」不再被读成交付失败，但用户看完全还得自己在列表里找是哪两条。列表按更新时间排，失败的任务可能已在第二屏。
+
+**做法**：`src/renderer/src/lib/render-failure-focus.ts`
+
+- `RENDER_FAILURE_STATUSES = ["failed", "qa_failed"]`，与任务页顶部「失败 / 取消」的 `retryStatuses` 保持同一口径（顶部含 `cancelled`，这里不含——见下）；
+- `firstFailedRender(tasks)` 取**最近失败**的那一条（`updated_at || created_at`，同时间戳保持原顺序，不靠 id 排序）；
+- `renderFocusText(task)`：`qa_failed` → 「跳到最近一条 QA 未通过的渲染任务」，`failed` → 「跳到最近一条渲染失败的任务」；
+- `TasksPage` 卡片下方一行按钮 `data-testid="focus-render-failure"`，点击 `setFilter("failed")` + `setSelectedId(focusTask.id)`——筛选与选中一起给，避免用户看到「选了但列表里没有」。
+
+**为什么取消不算**：取消是用户的决定，不是需要修的失败；把它算进「跳到失败的那条」会让按钮把人带到一条本来就没打算跑完的任务。
+
+**验收**：`tests/render-failure-focus.test.ts` 7 例（最近一条而非第一条、取消不算、`qa_failed` 算、无失败不出按钮、时间戳相同保持原序、文案区分、页面接线）。全量 **291 文件 / 1845 用例 PASS**；`npx tsc -b --noEmit` 0 error。
 

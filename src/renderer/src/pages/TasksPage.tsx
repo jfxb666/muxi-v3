@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../components/ui";
 import { StatusBadge } from "../components/StatusBadge";
 import { ErrorBanner, PageHeader, Panel, PanelHead, cx } from "../components/ui";
 import { ProjectDeliverySummaryCard } from "../components/ProjectDeliverySummaryCard";
+import { firstFailedRender, renderFocusText } from "../lib/render-failure-focus";
 import { filterTasksByVariant, variantFilterLabel } from "../lib/delivery-task-link";
 
 interface TaskRow {
@@ -229,6 +230,7 @@ export function TasksPage() {
     return scoped.filter((task) => [taskTitle(task), task.id, task.status, task.progress_stage, task.error_code || "", task.error_message || "", task.output_path, task.variant_title || "", task.batch_name || ""]
       .some((value) => value.toLocaleLowerCase().includes(normalized)));
   }, [tasks, query, variantFilter]);
+  const focusTask = useMemo(() => firstFailedRender(tasks), [tasks]);
   const taskSummary = useMemo(() => ({
     active: tasks.filter((task) => activeStatuses.includes(task.status)).length,
     failed: tasks.filter((task) => retryStatuses.includes(task.status)).length,
@@ -327,6 +329,18 @@ export function TasksPage() {
           <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>失败 / 取消</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.failed}</div></div>
           <div className="mui-card-flat px-3 py-2"><div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>已完成</div><div className="mt-0.5 text-lg font-semibold tabular-nums">{taskSummary.completed}</div></div>
         </div>
+        {focusTask && (
+          <button
+            data-testid="focus-render-failure"
+            className="mui-btn mui-btn-ghost h-7 px-2.5 text-[10px]"
+            onClick={() => {
+              setFilter("failed");
+              setSelectedId(focusTask.id);
+            }}
+          >
+            {renderFocusText(focusTask)}
+          </button>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex min-w-0 flex-1 gap-1.5">
             {filters.map((item) => (
