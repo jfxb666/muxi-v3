@@ -1676,6 +1676,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百六十二轮：预检时效统一成一个阈值（`shared/preflight-window.ts`，§26.89）——界面说「可用」时行内就该能直接交付 |
 | 2026-12-05 | 第二百六十三轮：取代关系只剩一半要报出来（`delivery-consistency.ts`，§26.90）——落库状态与派生判定必须一致 |
 | 2026-12-05 | 第二百六十四轮：字节写法统一到一处（`shared/bytes.ts`、`ui.tsx`、`delivery-budget.ts`，§26.91）——同一数字不再有两种显示 |
+| 2026-12-05 | 第二百七十轮：片尾/模板素材也在 L3 被检查（`validate.ts`、§26.92）——独立轨的素材不在 sources 里，之前一路绿灯到交付才失败 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6708,3 +6709,16 @@ PASS 文档未过期（0.1s）
 连带影响（已一并更新断言）：`formatDiskBytes(5 MB)` 过去是 `5 MB`、`2048` 是 `2 KB`，统一后是 `5.0 MB` / `2.0 KB`；`reclaim-confirm` 与 `delivery-reclaim-hint` 里的「清理 2 项（1 KB）」变成「（1.0 KB）」，`ops@muxi-box` 因位数变化被截成 `ops@muxi-…`——截断本身是对的（它按宽度截），只是宽度变了。
 
 `tests/bytes-format-consistency.test.ts` 用同一组样本断言三处输出逐字相等，并单独钉住 `null → "—"`。
+
+
+## 26.92 片尾/模板素材也要在 L3 被检查
+
+片尾与模板是独立轨，它们的素材**不在** `spec.sources` 里。而 L3 的循环只走 `sources`——于是「片尾文件被人挪走」这件事在 L3 全绿，一直到交付那一刻才失败，而且失败发生在草稿已经写出去之后（草稿里留下一条指不到文件的轨，见 §26.61 的失败现场）。
+
+现在 L3 在 sources 循环之后补一段：`spec.outro` 与 `spec.template` 里带 `relPath` 且不在 `sources` 内的（library 形态没有路径，跳过）：
+
+- 文件不在 → `overlay_material` **fail**（消息写明「片尾素材不存在：outro.mp4」），计划退回 `draft`；
+- 文件在且 `assetSha256` 有值 → `overlay_hash` **fail/pass**，证据给 `{expected, actual}`；
+- 只补存在性与哈希，**不重复查时长与分辨率**——片尾是独立轨，主轨那套恒定帧率假设不适用。
+
+`tests/edit-plan-overlay-material.test.ts` 4 例（在、不在、内容变了、library 形态不出检查）。第一条用例的断言把 `status` 放宽成 `not.toBe("validated")`：夹具本身还有 L2 问题，`rejected` 优先于 `draft`，这里只关心 L3 有没有拦住它。

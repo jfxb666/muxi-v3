@@ -358,6 +358,37 @@ async function l3Checks(spec: CepSpec, resolver: MaterialResolver): Promise<Plan
           })
     );
   }
+
+  // 片尾/模板是独立轨，素材不在 `spec.sources` 里：上面的循环根本走不到它们。
+  // 于是「片尾文件被挪走」这类事在 L3 全绿，直到交付那一刻才失败（而且草稿里是一条
+  // 指不到文件的轨）。这里只补存在性与哈希，不重复查时长与分辨率。
+  const sourcePaths = new Set(spec.sources.map((source) => source.relPath));
+  const overlays = [
+    ["片尾", spec.outro],
+    ["模板", spec.template],
+  ] as const;
+  for (const [label, overlay] of overlays) {
+    if (!overlay || !overlay.relPath || sourcePaths.has(overlay.relPath)) continue;
+    const probe = await resolver.resolve(overlay.relPath);
+    if (!probe) {
+      checks.push(
+        check("overlay_material", "L3", "fail", `${label}素材不存在：${overlay.relPath}`, {
+          displayName: overlay.displayName,
+        })
+      );
+      continue;
+    }
+    if (!overlay.assetSha256) continue;
+    const actualSha = await resolver.sha256(probe.absolutePath);
+    checks.push(
+      actualSha === overlay.assetSha256
+        ? check("overlay_hash", "L3", "pass", `${label}素材哈希一致：${overlay.displayName}`)
+        : check("overlay_hash", "L3", "fail", `${label}素材内容已变化：${overlay.displayName}`, {
+            expected: overlay.assetSha256,
+            actual: actualSha,
+          })
+    );
+  }
   return checks;
 }
 
