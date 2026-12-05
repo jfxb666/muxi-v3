@@ -721,6 +721,9 @@ export function reviseEditPlan(input: {
     createdBy: input.createdBy,
     supersedesPlanId: base.id,
     now: input.now,
+    // 创建期的提示（片尾素材未登记之类）对「沿用下来的其余字段」仍然成立：
+    // 改版只换段清单，old note 若不带着走，新版本就悄悄看不到这件事了（§26.98）。
+    notes: base.checks.filter((item) => item.id === "plan_note").map((item) => item.message),
   });
 }
 

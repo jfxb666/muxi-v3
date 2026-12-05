@@ -1682,6 +1682,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百七十三轮：预检的素材可读算上片尾/模板（`delivery-preflight.ts`，§26.95）——预检全绿而交付必败的那类事 |
 | 2026-12-05 | 第二百七十四轮：自检也查片尾/模板文件（`delivery-consistency.ts`，§26.96）——同一盲区在第四处补齐 |
 | 2026-12-05 | 第二百七十五轮：创建期提示落成 `plan_note`（`edit-plan-service.ts`，§26.97）——一次性提示条关掉就没人知道为什么少了片尾 |
+| 2026-12-05 | 第二百七十六轮：改版带着创建期提示（`edit-plan-service.ts`，§26.98）——v1 看得见的事 v2 不该看不见 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6780,3 +6781,12 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 三条口径：`notes` 不影响 `status`（它是提示不是否决）；空数组不出检查项（常亮提示等于没提示）；`plan_note` 只有一个 id、多条时各占一行（按消息区分，不编号——编号会在重新校验后错位）。
 
 `tests/edit-plan-overlay-note.test.ts` 3 例（落库后读回还在、不影响状态、没有 notes 就不出现）。
+
+
+## 26.98 改版要把创建期的提示带着走
+
+`reviseEditPlan` 只换段清单，`sources`/`outro`/`template`/`delivery` 全部沿用基线；但基线里那些 `plan_note`（「片尾素材未登记，暂未写入 CEP」）不会被带到新版本。结果：v1 看得见「为什么没有片尾」，v2 反而看不见——而 v2 沿用的正是同一个没有片尾的 spec。
+
+现在改版把 `base.checks` 里 `id === "plan_note"` 的消息原文带进新版本的 `notes`。三条口径：只带 `plan_note`（其它检查由新版本自己重算，带过来会和当前事实打架）；原文不改字（它是历史说明，不是当下判断）；v1 没有就不凭空造。
+
+`tests/edit-plan-note-carried.test.ts` 2 例。
