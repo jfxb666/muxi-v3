@@ -1606,6 +1606,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十二轮：锁定入口（`DualDeliveryPanel.tsx`，§26.20）——`editPlans:lock` 一直有接口、没有按钮，补上并加共用确认弹窗与三条源码守卫 |
 | 2026-12-05 | 第一百九十三轮：自检补素材存在性（`src/main/services/delivery-consistency.ts` 的 `planSources`，§26.21）——`source_material` 只在创建/校验时跑过，素材被删后计划仍显示可交付 |
 | 2026-12-05 | 第一百九十四轮：重建任务的语义（`src/renderer/src/lib/delivery-mode-note.ts`，§26.22）——`mode: recreate` 失败与普通失败长得一样，用户会把「重建」当「重试」 |
+| 2026-12-05 | 第一百九十五轮：批量重建（`src/renderer/src/lib/delivery-batch-recreate.ts`，§26.23）——`startMany` 早就有 `mode`，界面却只发 `ensure`，整批失败只能一条条点 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5643,3 +5644,21 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **为什么放在渲染层而不是文案表**：`delivery-copy.ts` 是按错误码查表，而这里的分叉条件是 `mode` + `status` + `attempt` 三者组合——错误码同一个（`ffmpeg_exit`），含义却因「是不是重建的」而不同。硬塞进错误码表会让那张表开始承载与错误码无关的语义。
 
 **验收**：`tests/delivery-mode-note.test.ts` 6 例（普通任务无注记、重建失败指向环境而非重试、重建在跑显示 `1/3` 与「从头计」、排队中显示 `0/3`、成功/取消后不解释来历、卡片源码里确有该 testid 且取自本模块）。`npx tsc -b --noEmit` 0 error；全量 **264 文件 / 1727 用例 PASS**；`npm run build` PASS。
+
+### 26.23 批量里没有「重建」：全挂了只能一条条点（2026-12-05，第一百九十五轮）
+
+**缺口**：`muxi:delivery:startMany` 的入参一直有 `mode: "ensure" | "recreate"`，但面板的批量入口只有「交付这 N 条当前版本」与「交付本批次 N 条」，两处都发 `ensure`。想给一批失败任务换新任务，只能逐个点单卡的「重新生成」。
+
+这不是罕见场景：一个批次里 20 条方案，环境项出问题时往往**整批一起挂**，次数用尽之后 `ensure` 只会把已耗尽的任务原样返回（`attempts_exhausted`），真正的出路是「换新任务」。
+
+**做法**（`src/renderer/src/lib/delivery-batch-recreate.ts`）：
+
+- `recreateCandidates(plans, jobs)`：按计划取**最近一次**交付（`createdAt` 最大）——同一计划可能交过很多次，早先失败后来成功过的不该被推倒重来；只收 `validated` / `locked` 且最近一次 `failed` 的计划；标出 `exhausted`（`attempt >= maxAttempts`），因为那正是重建最有价值的情形。
+- `recreateNote(candidates)`：「重建 N 条失败任务，其中 M 条次数已用尽：换新任务、尝试次数从头计，规格与档位不变。」
+- 面板：`startManyPlans(list, busyTag, mode?)` 透传 `mode`；新增按钮 `data-testid="recreate-failed-batch"`「重建失败的 N 条」，`title` 用上面那句文案，与「交付本批次」并排。
+
+**为什么不复用「重试」**：重试是在**同一行**上把 `failed` 退回 `queued`，`attempt` 继续累加；次数用尽时它直接被拒（`attempts_exhausted`）。重建是**换一行新任务**、`attempt` 从 0 计。两者的差别在界面上必须能看见，否则用户会一直点那个注定被拒的按钮。
+
+**为什么候选只看最近一次交付**：`deliveryKey` 保证同一份规格同档位只有一条任务；但计划改过（新版本）或重建过，就会有**多条**任务属于同一计划。用「最近一条」判断当前状态，比「曾经失败过」更诚实——后者会把修好之后又失败的历史也算进来。
+
+**验收**：`tests/delivery-batch-recreate.test.ts` 5 例（只挑最近失败的、早败后成不挑、不可交付不挑、次数用尽被标出、文案含「换新任务」与用尽条数）。`npx tsc -b --noEmit` 0 error；全量首跑 4 例超时（两例真 FFmpeg 的片尾用例 6s、两例 workflow 重用例 8–10s），原样复跑 **265 文件 / 1732 用例全 PASS**——并行 + 真编码/真 fs 的既有抖动，不放宽阈值。

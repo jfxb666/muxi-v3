@@ -45,6 +45,7 @@ import { rowDeliveryAction } from "../lib/delivery-row-action";
 import { snapSummary } from "../lib/delivery-snap-view";
 import { needsPreflightFirst } from "../lib/preflight-view";
 import { summarizeBatchStart } from "../lib/delivery-batch-result";
+import { recreateCandidates, recreateNote } from "../lib/delivery-batch-recreate";
 import {
   currentVersionNotice,
   deliverButtonLabel,
@@ -561,7 +562,14 @@ export function DualDeliveryPanel({
     await startManyPlans(batchPicked, "start-batch");
   }
 
-  async function startManyPlans(list: typeof plans, busyTag: string) {
+  // mode 透传：批量重建（§26.23）与批量交付是同一个通道，区别只在任务是否换新。
+  // 重建批量（§26.23）：只挑「最近一次交付失败」的可交付计划；换新任务而不是重试。
+  async function recreateFailedBatch() {
+    const picked = plans.filter((plan) => recreateList.some((item) => item.planId === plan.id));
+    await startManyPlans(picked, "recreate-batch", "recreate");
+  }
+
+  async function startManyPlans(list: typeof plans, busyTag: string, mode?: "ensure" | "recreate") {
     if (list.length === 0) return;
     setBusy(busyTag);
     setError(null);
@@ -572,6 +580,7 @@ export function DualDeliveryPanel({
       const result = (await window.muxi.delivery.startMany({
         editPlanIds: list.map((plan) => plan.id),
         expectedSpecSha256: expected,
+        mode,
       })) as IpcResult<DeliveryStartManyResultDto>;
       if (!result.ok) {
         setError(result.message || "批量交付失败");
@@ -1021,6 +1030,8 @@ export function DualDeliveryPanel({
   const budget = estimateBudget(selectedPlans, { freeBytes: diskFreeFromPreflight(preflight) });
   const budgetText = budgetLine(budget);
   const staleVersionPlans = plans.filter((plan) => needsCurrentVersionDelivery(deliveryCounts.get(plan.id)));
+  // 最近一次交付失败、且仍可交付的计划（§26.23）：批量重建只对它们有意义。
+  const recreateList = recreateCandidates(plans, queueJobs);
   const batchPicked = batchDeliverablePlans(plans);
   // 批次足迹（§26.11）：只读统计「这批判交付会是几个草稿、素材复制多少」，
   // 让「一方案一草稿 vs 一草稿多时间线」的取舍有数字，不靠我口头判断。
@@ -1504,6 +1515,18 @@ export function DualDeliveryPanel({
               >
                 {busy === "start-batch" ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
                 交付本批次 {batchPicked.length} 条
+              </button>
+            )}
+            {recreateList.length > 0 && (
+              <button
+                className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+                data-testid="recreate-failed-batch"
+                disabled={busy !== ""}
+                title={recreateNote(recreateList)}
+                onClick={() => void recreateFailedBatch()}
+              >
+                {busy === "recreate-batch" ? <Loader2 size={11} className="animate-spin" /> : <RotateCcw size={11} />}
+                重建失败的 {recreateList.length} 条
               </button>
             )}
             {footprint && footprint.plans > 0 && (
