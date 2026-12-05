@@ -177,6 +177,17 @@ export interface QueueGroup {
   label: string;
 }
 
+/**
+ * 只看某一组（§26.138）。
+ *
+ * 队列按计划分组后，"这一组里混着两条失败"仍要在别组之间翻着找；组头一点即筛、
+ * 再点取消。只按计划 id 过滤，不动顺序——顺序仍是「选中的在前、其余按写入倒序」。
+ */
+export function filterByPlan(rows: readonly DeliveryJobViewDto[], planId: string | null): DeliveryJobViewDto[] {
+  if (!planId) return [...rows];
+  return rows.filter((row) => row.editPlanId === planId);
+}
+
 /** 组内状态分布：只列出现过的档，按「最需要看」的顺序排（§26.137）。 */
 export function groupStatusCounts(rows: readonly DeliveryJobViewDto[]): string {
   const counts = { active: 0, failed: 0, queued: 0, done: 0, cancelled: 0 };

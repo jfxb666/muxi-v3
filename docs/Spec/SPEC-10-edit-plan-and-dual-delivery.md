@@ -1720,6 +1720,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十三轮：草稿事实单次读取（`src/main/edit-plan/draft-readback.ts`，§26.135）—— 音量与覆盖层位置不再各读一次文件。 |
 | 2026-12-06 | 第三百一十四轮：队列按方案分组（`src/renderer/src/lib/delivery-queue.ts`，§26.136）—— 只收拢不排序，单行组不画组头。 |
 | 2026-12-06 | 第三百一十五轮：组头状态分布（`src/renderer/src/lib/delivery-queue.ts`，§26.137）—— 只列出现过的档，按最需要看的顺序。 |
+| 2026-12-06 | 第三百一十六轮：点组头只看这一组（`src/renderer/src/lib/delivery-queue.ts`，§26.138）—— 组从视觉分组变成可用的筛选。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7257,3 +7258,11 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - 效果：`方案 …a4xb6t · v3 · 2 条（1 进行中 · 1 失败）`。
 - **测试**：`tests/delivery-queue-groups.test.ts` 4 例（排序、`verifying`/`queued` 归类、单行组不写、组头整体形态），原两条断言随标签更新。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **335 文件 / 2108 用例 PASS**、`npm run build` PASS。
+
+## 26.138 点组头只看这一组
+
+- **问题**：§26.136/§26.137 之后组头能看出「哪一组卡住」，但接着还得在别组之间翻着找那两条失败——组是视觉分组，不是可用的筛选。
+- **改法**：`src/renderer/src/lib/delivery-queue.ts` 新增 `filterByPlan(rows, planId)`（空串视为不过滤；计划不在队列里返回空数组，不退回全部——否则会显示成「筛了但没筛」）；组头改成按钮，点一下只看这一组（再点取消），激活时文字变主题色并追加「只看这一组」，工具条出现 `plan-only-clear` 清除按钮。
+- 与既有筛选的关系：先按计划档（`planView`）与失败归组（`filter`）筛，再按组筛；只看组时**不改顺序**，选中的那条仍在最前。
+- **测试**：`tests/delivery-queue-groups.test.ts` 3 例（过滤与顺序、空串不过滤、组外计划返回空）。渲染层不做点击模拟（本仓库没有 `@testing-library/react`），筛选逻辑因此放在纯函数里。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **335 文件 / 2111 用例 PASS**、`npm run build` PASS。

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Filter, FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
-import { artifactPathOf, heartbeatNote, planQueueGroups, queueLine, queuePlanLine, queueSummary, siblingNote } from "../lib/delivery-queue";
+import { artifactPathOf, filterByPlan, heartbeatNote, planQueueGroups, queueLine, queuePlanLine, queueSummary, siblingNote } from "../lib/delivery-queue";
 import { retryButtonLabel, retrySplit } from "../lib/delivery-retry-env";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
@@ -59,6 +59,7 @@ export function DeliveryQueue({
 }) {
   if (jobs.length === 0) return null;
   const [planView, setPlanView] = useState<PlanView | null>(null);
+  const [planOnly, setPlanOnly] = useState<string | null>(null);
   const stats = queueSummary(jobs);
   const buckets = planBuckets(jobs);
   const planLine = queuePlanLine(jobs);
@@ -66,7 +67,10 @@ export function DeliveryQueue({
   const healthLine = queueHealthLine({ health, jobs });
   const groups = failureBreakdown(jobs);
   const breakdown = breakdownLine(groups);
-  const visible = prioritizeSelected(filterByGroup(planViewJobs(jobs, planView), filter), selectedPlanId);
+  const visible = prioritizeSelected(
+    filterByPlan(filterByGroup(planViewJobs(jobs, planView), filter), planOnly),
+    selectedPlanId,
+  );
   const untracked = untrackedNote(untrackedPlans(plans, jobs, planView));
   const selection = selectionNote(selectedRowCount(jobs, selectedPlanId));
 
@@ -102,6 +106,16 @@ export function DeliveryQueue({
               {PLAN_BUCKET_COPY[group.bucket]} {group.planIds.length}
             </button>
           ))}
+        {planOnly && (
+          <button
+            type="button"
+            className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+            data-testid="plan-only-clear"
+            onClick={() => setPlanOnly(null)}
+          >
+            <Filter size={9} /> 只看 …{planOnly.slice(-6)} · 清除
+          </button>
+        )}
         {planView && (
           <button
             type="button"
@@ -180,14 +194,20 @@ export function DeliveryQueue({
         {planQueueGroups(visible).map((group) => (
           <div key={"queue-group-" + group.planId}>
             {group.rows.length > 1 && (
-              <div
-                className="px-2 py-0.5 text-[9px]"
+              <button
+                type="button"
+                className="w-full px-2 py-0.5 text-left text-[9px]"
                 data-testid="queue-group"
-                title="同一方案的这几次尝试/两个目标收在一起；顺序与上面一致"
-                style={{ color: "var(--color-text-dim)", borderTop: "1px solid var(--color-border, rgba(255,255,255,0.06))" }}
+                title="同一方案的这几次尝试/两个目标收在一起；点一下只看这一组，再点取消"
+                onClick={() => setPlanOnly((current) => (current === group.planId ? null : group.planId))}
+                style={{
+                  color: planOnly === group.planId ? "var(--color-primary)" : "var(--color-text-dim)",
+                  borderTop: "1px solid var(--color-border, rgba(255,255,255,0.06))",
+                }}
               >
                 {"方案 …" + group.planId.slice(-6) + " · " + group.label}
-              </div>
+                {planOnly === group.planId ? " · 只看这一组" : ""}
+              </button>
             )}
             {group.rows.map((job) => {
           const line = queueLine(job);

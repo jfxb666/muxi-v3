@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupStatusCounts, planQueueGroups } from "../src/renderer/src/lib/delivery-queue";
+import { filterByPlan, groupStatusCounts, planQueueGroups } from "../src/renderer/src/lib/delivery-queue";
 import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
 
 /**
@@ -100,5 +100,27 @@ describe("组内状态分布（§26.137）", () => {
       row({ id: "j2", status: "failed" }),
     ]);
     expect(groups[0].label).toBe("v3 · 2 条（1 进行中 · 1 失败）");
+  });
+});
+
+describe("只看某一组（§26.138）", () => {
+  it("按计划 id 过滤，组内与组间顺序都不变", () => {
+    const rows = [
+      row({ id: "j1", editPlanId: "plan_a" }),
+      row({ id: "j2", editPlanId: "plan_b" }),
+      row({ id: "j3", editPlanId: "plan_a" }),
+    ];
+    expect(filterByPlan(rows, "plan_a").map((item) => item.id)).toEqual(["j1", "j3"]);
+    expect(filterByPlan(rows, null).map((item) => item.id)).toEqual(["j1", "j2", "j3"]);
+  });
+
+  it("空串视为「不过滤」——界面传空字符串时不至于一条都不显示", () => {
+    const rows = [row({ id: "j1", editPlanId: "plan_a" })];
+    expect(filterByPlan(rows, "")).toHaveLength(1);
+  });
+
+  it("计划不在队列里时返回空数组，而不是退回全部（否则会显示成「筛了但没筛」）", () => {
+    const rows = [row({ id: "j1", editPlanId: "plan_a" })];
+    expect(filterByPlan(rows, "plan_gone")).toEqual([]);
   });
 });
