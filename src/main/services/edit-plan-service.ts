@@ -247,6 +247,7 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
       projectId: input.projectId,
       variantId: input.variantId ?? null,
       batchId: input.batchId ?? null,
+      assetIds: spec.segments.map((segment) => segment.assetId),
     });
     const checks = [
       ...semantics.checks,
@@ -314,6 +315,7 @@ function batchReuseChecks(input: {
   projectId: string;
   variantId: string | null;
   batchId: string | null;
+  assetIds: string[];
 }): PlanCheck[] {
   if (!input.batchId || !input.variantId) return [];
   const batch = getDatabase()
@@ -321,7 +323,7 @@ function batchReuseChecks(input: {
     .get(input.batchId) as { hooks: number; endings: number } | undefined;
   if (!batch) return [];
   const segments = getDatabase()
-    .prepare("SELECT role, candidate_id, order_index FROM variant_segments WHERE variant_id = ? ORDER BY order_index ASC")
+    .prepare("SELECT role, candidate_id, asset_id, order_index FROM variant_segments WHERE variant_id = ? ORDER BY order_index ASC")
     .all(input.variantId) as unknown as Array<{ role: string; candidate_id: string | null; order_index: number }>;
   if (segments.length === 0) return [];
   const hookSegment = segments.find((segment) => segment.role === "hook") ?? segments[0];
@@ -367,9 +369,29 @@ function batchReuseChecks(input: {
     };
   };
 
+  // 改过段的计划：复用账按「方案原始片段」记，而用户眼前这份 CEP 已经换了段。
+  // 这时候计数仍可给出，但它对应的不是这一版内容——必须说出来，不能装作核过。
+  const variantAssetIds = segments.map((segment) => String((segment as { asset_id?: string | null }).asset_id ?? ""));
+  const edited =
+    input.assetIds.length !== segments.length ||
+    input.assetIds.some((assetId, index) => assetId !== variantAssetIds[index]);
+  const unverified: PlanCheck[] = edited
+    ? [
+        {
+          id: "batch_reuse_unverified",
+          level: "L4",
+          status: "warn",
+          severity: "warning",
+          message: "本计划改过片段：复用计数按方案原始片段核对，改后版本的复用次数未单独统计",
+          evidence: { planSegments: input.assetIds.length, variantSegments: segments.length },
+        },
+      ]
+    : [];
+
   return [
     build("hook", hookSegment.role, hookSegment, batch.hooks),
     build("ending", endingSegment.role, endingSegment, batch.endings),
+    ...unverified,
   ];
 }
 function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: number): PlanCheck | null {

@@ -5387,3 +5387,21 @@ expect(service).not.toContain("export interface BackupManifest {");
 写这套用例撞到两件事，都是夹具层面的真事实：`variant_segments.candidate_id` 有外键指向 `candidates`，所以要复用计数就必须真的建候选行（连带建 `assets`）；以及本机 bash 里含模板字面量的脚本仍会被吃掉——继续按老规矩用 `write` 写 `.cjs` 再跑。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **256 文件 / 1687 用例 PASS**；`npm run build` PASS。
+
+### 26.14 复用账与「改过的这一版」对不上时，说出来（2026-12-05，第一百八十六轮）
+
+`§26.13` 的复用计数按 `variant_segments` 算——那是**方案原始片段**的事实。但用户眼前这份 CEP 可能已经被 `reviseEditPlan` 改过：删了一段、换了素材、改了区间。这时候计数仍然能算出来，**它对应的却不是这一版内容**。
+
+上一轮把这件事留在暗处：改过的计划照样拿到「开头 2/3 次」这样的绿灯，读者会以为核过的是他看到的版本。这一轮补上：
+
+- `batchReuseChecks` 多接一个 `assetIds`（本计划 spec 里的素材序列），与 `variant_segments` 的 `asset_id` 序列逐位比较；
+- 不一致（段数变了，或某一段换了素材）→ 追加一条 L4 `batch_reuse_unverified`，`warn`：「本计划改过片段：复用计数按方案原始片段核对，改后版本的复用次数未单独统计」，`evidence` 同时给出两侧段数；
+- 一致 → 不出现这条检查（不能对没改过的计划刷提醒，否则提醒会变成噪音、被无视）。
+
+**为什么不直接按改后的段重算**：`reviseEditPlan` 的入参只有 `assetId` 与区间，没有候选身份；按素材重算会得到「不同方案共用同一素材即算复用」的口径，与策划器按 `candidate_id` 的规则不是一回事。口径必须一致，否则两边各说各话。这条缺口留在 `§26.2` 的待定项里（要真正支持，得让改版带上候选，或让复用账改按素材记）。
+
+**验证**：`tests/edit-plan-reuse-limits.test.ts` 第六例——把 spec 裁成两段（方案原始三段），`batch_reuse_unverified` 出现且为 `warn`；同时在「刚好用满上限」那例补了一条反面断言（段与方案一致时**不得**出现该提醒），防止这条检查变成永远亮着的灯。
+
+写用例时又撞到外键：片段的 `asset_id` 也指向 `assets`，`buildCepSpec` 用的素材 id 是 `a1`，夹具必须真的建这行资产，否则 `FOREIGN KEY constraint failed`。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **256 文件 / 1688 用例 PASS**；`npm run build` PASS。

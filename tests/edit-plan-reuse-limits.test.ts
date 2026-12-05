@@ -52,7 +52,9 @@ function ensureCandidate(candidateId: string): void {
 }
 
 let variantSeq = 0;
-function seedVariantWithSegments(segments: Array<{ role: string; candidateId: string | null }>): string {
+function seedVariantWithSegments(
+  segments: Array<{ role: string; candidateId: string | null; assetId?: string }>
+): string {
   variantSeq += 1;
   const variantId = `33333333-3333-4333-8333-33333333333${variantSeq % 10}`;
   db.prepare(`INSERT INTO variants (id, batch_id, strategy_type, title) VALUES (?, ?, 'auto', ?)`).run(
@@ -64,11 +66,12 @@ function seedVariantWithSegments(segments: Array<{ role: string; candidateId: st
     if (segment.candidateId) ensureCandidate(segment.candidateId);
     db.prepare(
       `INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms)
-       VALUES (?, ?, ?, NULL, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       `seg-${variantSeq}-${index}`,
       variantId,
       segment.candidateId,
+      segment.assetId ?? "a1",
       index,
       segment.role,
       index * 10_000,
@@ -97,6 +100,11 @@ beforeEach(() => {
   db = testState.db;
   runMigrations(db);
   seedProject(db, "C:/tmp/p1", PROJECT_ID);
+  // 片段的 asset_id 也是外键（buildCepSpec 的素材 id 是 a1）。
+  db.prepare(
+    `INSERT INTO assets (id, project_id, source_path, content_hash, duration_ms, width, height, fps, has_audio, availability_status)
+     VALUES (?, ?, ?, ?, 300000, 1080, 1920, 30, 1, 'available')`
+  ).run("a1", PROJECT_ID, "C:/tmp/p1/media/a1.mp4", "a".repeat(64));
   variantSeq = 0;
 });
 
@@ -123,9 +131,13 @@ describe("项目内开头/结尾复用上限", () => {
 
   it("刚好用满上限（3 次）→ 通过，并说明剩几次", () => {
     seedBatch(3, 3);
-    seedVariantWithSegments([{ role: "hook", candidateId: "hook-b" }]);
-    seedVariantWithSegments([{ role: "hook", candidateId: "hook-b" }]);
-    const third = seedVariantWithSegments([{ role: "hook", candidateId: "hook-b" }]);
+    seedVariantWithSegments([{ role: "hook", candidateId: "hook-b", assetId: "a1" }]);
+    seedVariantWithSegments([{ role: "hook", candidateId: "hook-b", assetId: "a1" }]);
+    const third = seedVariantWithSegments([
+      { role: "hook", candidateId: "hook-b", assetId: "a1" },
+      { role: "body", candidateId: null, assetId: "a1" },
+      { role: "ending", candidateId: null, assetId: "a1" },
+    ]);
 
     const plan = createPlanFor(third);
     const check = checkOf(plan, "batch_hook_reuse");
@@ -133,6 +145,8 @@ describe("项目内开头/结尾复用上限", () => {
     expect(plan.status).toBe("validated");
     expect(check?.status).toBe("pass");
     expect(check?.message).toContain("3/3");
+    // 段与方案完全一致时不该出现「核不了」的提醒。
+    expect(checkOf(plan, "batch_reuse_unverified")).toBeUndefined();
   });
 
   it("结尾超限同样拦下，且与开头各算各的", () => {
@@ -158,6 +172,25 @@ describe("项目内开头/结尾复用上限", () => {
     expect(plan.status).toBe("validated");
     expect(check?.status).toBe("warn");
     expect(check?.message).toContain("无法核对");
+  });
+
+  it("改过片段的计划会多一条 warn：复用账按原始片段核对", () => {
+    seedBatch(3, 3);
+    const variantId = seedVariantWithSegments([{ role: "hook", candidateId: "hook-f" }]);
+
+    // 计划的段与方案原始段不同（少一段 / 换素材）→ 复用计数对不上这一版内容。
+    const edited = buildCepSpec();
+    const plan = createEditPlan({
+      projectId: PROJECT_ID,
+      batchId: BATCH_ID,
+      variantId,
+      spec: { ...edited, segments: edited.segments.slice(0, 2) },
+      createdBy: "test",
+    });
+
+    const check = checkOf(plan, "batch_reuse_unverified");
+    expect(check?.status).toBe("warn");
+    expect(check?.message).toContain("未单独统计");
   });
 
   it("没有批次或没有方案时不出这两项检查（不凭空拦人）", () => {
