@@ -1,6 +1,6 @@
 # MUXI 现状一页纸（自动生成，勿手改）
 
-生成于 2026-12-06 06:46:44 +0800 · HEAD a387398 · 由 `scripts/status-one-pager.mjs` 从 SPEC 与验收快照抽取。
+生成于 2026-12-06 06:51:58 +0800 · HEAD 72f2353 · 由 `scripts/status-one-pager.mjs` 从 SPEC 与验收快照抽取。
 改事实请改责任源，然后重跑 `npm run status`。
 
 ## 怎么跑

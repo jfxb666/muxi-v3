@@ -7330,7 +7330,7 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   - `delivery-plan-view.ts`：新增 `togglePlanView(current, planId)`（同一组再点取消）；`planViewLabel` 的 `kind:"plan"` 文案从「只看 1 个计划」改成「只看 …a4xb6t」——说不出是哪一组的话，这条筛选等于没写。
   - `delivery-queue.ts`：`scopedJobs(rows, planView)` 只吃一个视图参数；删除 `filterByPlan`（两个字段并存时才需要）。
   - 组件：删掉 `planOnly` state，组头改用 `togglePlanView`；「全部清除」只清 `planView` 与 `filter` 两处。
-  - `queue-filter-stack.ts`：层数从 3 降到 2（计划维度 → 失败归组），`planGroup` 字段删除。
+  - `queue-filter-stack.ts`：层数从 3 降到 2（计划维度 → 失败归组），第三层那个字段随之删除。
   - `queue-filter-memory.ts`：`QueueFilterMemory` 只剩 `{planView, filter}`；**旧版本存下的 `planOnly` 读到时忽略**，不迁移、不解释成筛选。
 - **测试**：新增/改写 5 例——`parseFilterMemory` 忽略旧 `planOnly`、「只看某一组」存在 `planView` 里且超长 id 截断、`scopedJobs` 单一作用域（档与组不再叠加）、`planViewLabel` 说出组号、筛选栈两层。既有 3 处断言随契约更新。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2136 用例 PASS**、`npm run build` PASS。
