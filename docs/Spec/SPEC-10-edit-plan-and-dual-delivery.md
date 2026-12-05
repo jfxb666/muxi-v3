@@ -1652,6 +1652,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十八轮：草稿现场那一行本来永远不会出现（`DeliveryJobCard.tsx`，§26.66）——端口失败时 checks 为空，挂在失败清单里等于不显示 |
 | 2026-12-05 | 第二百三十九轮：草稿现场进诊断包正文（`shared/draft-failure.ts` + `delivery-diagnostics.ts`，§26.67）——判据一份，卡片/报告/诊断包共用 |
 | 2026-12-05 | 第二百四十轮：诊断包第一屏给结论与下一步（`shared/diagnostics-summary.ts` + 文案表迁 `shared/delivery-copy.ts`，§26.68）——读包的人不拼字段 |
+| 2026-12-05 | 第二百四十一轮：失败草稿给「打开失败草稿」（`DeliveryJobCard.tsx`，§26.69）——现场还在磁盘上，就别让人自己翻目录 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6418,3 +6419,12 @@ PASS 文档未过期（0.1s）
 3. 诊断包新增顶层 `summary`，服务端把 `environment` / `reclaim` / `lastPreflight` 提到局部变量后用同一份值算摘要（而不是各算一遍）。
 
 不认识的错误码也给一句人话并把码带上（`交付以「failed」结束（some_new_code）`），`next` 留空而不是编一个动作。守卫：`tests/diagnostics-summary.test.ts` 6 例 + `tests/delivery-diagnostics.test.ts` 加了 headline/facts 断言。
+
+
+## 26.69 失败草稿还在磁盘上，就带用户去现场
+
+结构自查失败时草稿目录是**留着**的（适配器只在检查通过后才标记为原生草稿，失败时只写侧车 `status: "lint_failed"`）。以前卡片能显示「失败时草稿 3 轨…」，却没有一处能直接打开那个目录——用户得自己去 `%LOCALAPPDATA%\JianyingPro\User Data\...` 里翻。
+
+改法：`DeliveryJobCard` 在 `job.status === "failed"` 且 `draftFacts.draftPath` 存在时渲染「打开失败草稿」（`data-testid="failed-draft-open"`），点击走已有的 `muxi:shell:showItemInFolder`。
+
+三条边界：只在失败时出现（成功的「打开草稿」已有独立按钮，不重复）；没有路径就不出现（`ffmpeg_exit` 这类没有草稿现场）；不做任何删除/清理——那是用户自己的目录。

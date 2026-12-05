@@ -228,4 +228,21 @@ describe("失败时的草稿现场（§26.66）", () => {
     const html = render(baseJob({ status: "failed", target: "mp4", error: { code: "ffmpeg_exit", message: "第 3 段渲染失败", retryable: true } } as Partial<DeliveryJobViewDto>), "mp4");
     expect(html).not.toContain('data-testid="failed-draft"');
   });
+
+  it("失败草稿还在磁盘上时给「打开失败草稿」按钮（§26.69）", () => {
+    const job = baseJob({
+      status: "failed",
+      target: "jianying",
+      error: { code: "capcut_structure_failed", message: "多时间线结构自查未通过", retryable: false },
+      facts: { errorDetails: { draftPath: "/d/MUXI-7", stage: "structure", tracks: [{ id: "main", entries: 2 }] } },
+    } as Partial<DeliveryJobViewDto>);
+    const html = render(job, "jianying");
+    expect(html).toContain('data-testid="failed-draft-open"');
+    expect(html).toContain("打开失败草稿");
+  });
+
+  it("没有草稿路径时不给这个按钮", () => {
+    const html = render(baseJob({ status: "failed", error: { code: "ffmpeg_exit", message: "第 2 段渲染失败", retryable: true } } as Partial<DeliveryJobViewDto>));
+    expect(html).not.toContain('data-testid="failed-draft-open"');
+  });
 });

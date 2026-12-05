@@ -302,6 +302,17 @@ export function DeliveryJobCard({
                 <FolderOpen size={10} /> 打开成片
               </button>
             )}
+            {/* 失败时草稿已落盘但检查没过：目录还在，直接带用户去现场（§26.69）。 */}
+            {job.status === "failed" && draftFacts?.draftPath && (
+              <button
+                className="mui-btn !px-2 !py-1 !text-[9.5px]"
+                onClick={() => void window.muxi.shell.showItemInFolder(draftFacts.draftPath!)}
+                title="在系统文件管理器里定位这份没通过检查的草稿"
+                data-testid="failed-draft-open"
+              >
+                <FolderOpen size={10} /> 打开失败草稿
+              </button>
+            )}
             {job.status === "succeeded" && typeof (job.facts as { draftPath?: unknown } | null)?.draftPath === "string" && (
               <button
                 className="mui-btn !px-2 !py-1 !text-[9.5px]"
