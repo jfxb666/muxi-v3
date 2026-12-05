@@ -1590,6 +1590,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百七十五轮：CEP 覆盖层对齐旧版（`src/main/edit-plan/from-variant.ts`，§26）——把片尾/模板两条独立轨写进 CEP，并把三处口径冲突留空等裁定 |
 | 2026-12-05 | 第一百七十六轮：片尾进 MP4 的两种结局（`delivery-ports.ts`、`delivery-qa.ts`，§26.4）——视频片尾真的拼接，图片片尾记 warn 并按主轨核对时长 |
 | 2026-12-05 | 第一百七十七轮：批次级交付的挑选规则（`delivery-batch-select.ts`，§26.5）——同方案只交最高版本，并把「一草稿多时间线」的差距与三方案写进 §26.5 |
+| 2026-12-05 | 第一百七十八轮：音频落点吸附（`src/main/edit-plan/audio-snap.ts`+`src/main/media/silence-probe.ts`+`src/main/services/edit-plan-silence.ts`，§26.6/§26.7）——把旧版 audio-snap 补成「只建议不自动应用」，并留下十个阶段的对照矩阵 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5167,3 +5168,52 @@ expect(service).not.toContain("export interface BackupManifest {");
 ### 26.3 验证
 
 `tests/edit-plan-overlays.test.ts` 7 例：纯文本片尾跳过、image 片尾 3000ms、video 模板取探测时长且不循环、image 模板用主轨时长且 `loop`、未登记素材跳过、项目外素材跳过（CEP 禁绝对路径）、文件不存在抛 `source_missing`。全量 **243 文件 / 1625 用例 PASS**，`tsc -b --noEmit` 0 error，`npm run build` PASS。
+
+### 26.6 旧版十个阶段 → 新版能力对照（2026-12-05，第一百七十八轮）
+
+旧版是一条十阶段的 workflow（`src/main/workflows/short-drama-batch/workflow.ts`），新版没有阶段概念，能力散在「CEP 派生 + 交付服务 + 界面」。逐条对照，避免「看着像有」：
+
+| 旧版阶段 | 新版落点 | 状态 |
+| --- | --- | --- |
+| `inventory`（素材盘点与探测） | `assets` 表 + 导入探测（`scan-service`） | 已有，语义一致 |
+| `ocr`（烧录字幕识别） | — | **缺**（见 §26.2 第 5 条，需要 OCR 引擎选型） |
+| `audio-index`（静音区间索引） | `src/main/media/silence-probe.ts`（§26.7） | **本轮补齐**（只做探测，不落库） |
+| `story-understanding`（剧情理解） | `story_*` 表 + AI 分析（`analysis-service`） | 已有，但产物未进入 CEP（CEP 只需要结果段） |
+| `duration-solver`（时长求解） | 批次 `duration_min_sec/duration_max_sec` + CEP I13 | 已有，语义一致 |
+| `audio-snap`（切点吸到静音） | `src/main/edit-plan/audio-snap.ts` + `edit-plan-silence.ts`（§26.7） | **本轮补齐**（只建议，不自动应用） |
+| `validate-iterate`（校验与迭代） | `validateCepDocument`（L1–L4）+ 预检 | 已有，且比旧版更严（四层校验） |
+| `draft-build`（草稿构建） | `createNativeJianyingDrafts`（交付端口） | 已有 |
+| `jianying-export`（剪映原生导出） | 同上的 `capcut-cli` 调用 + `draft_exports` | 已有 |
+| `human-review`（人审） | `approvals` + 人审门（`docs/product/MUXI_DUAL_MODE_UX_SPEC.md`） | 已有，走的是审批表而不是 workflow 阶段 |
+
+结论：十项里九项已有等价落点，`ocr` 仍是真实缺口；`audio-index` / `audio-snap` 本轮才补齐，且**刻意只做到「建议」**（见下节）。
+
+### 26.7 音频落点吸附：只产出建议，不自动应用（2026-12-05）
+
+**为什么补**：旧版在写草稿前会把每个切点挪进静音区间（`short-drama-batch/executors.ts` 的 `audio-snap` 阶段），新版此前直接用方案原始时间码——等于把「切点别切在半个字上」这层能力丢了。
+
+**做法**（三个文件，职责不混）：
+
+1. `src/main/media/silence-probe.ts`：`detectSilence(filePath, { noiseDb, minDurationSec, signal })` 跑 `ffmpeg silencedetect`（默认 `-35dB` / `0.25s`，与旧版 `audio-index` 默认一致），`parseSilenceOutput(text, durationMs)` 把 stderr 解析成区间；素材以静音收尾时只有 `silence_start`，给了总时长才补到尾部，**没给就不猜**。
+2. `src/main/edit-plan/audio-snap.ts`：纯函数 `snapSpecToSilence(spec, silencesByAsset, { toleranceMs = 300, minSegmentMs = 500 })`。规则四条：已经在静音里的切点**不动**（挪只会制造偏移）；距离超过容差不动，且不记「跳过」（那不是失败）；吸附后短于 `minSegmentMs` 不吸并记 `skipped`；返回新对象，不写入参 `spec`。
+3. `src/main/services/edit-plan-silence.ts`：`snapEditPlanToSilence({ editPlanId, toleranceMs?, minSegmentMs?, signal?, detect? })` 只探测**被段引用且 `hasAudio`** 的素材（否则空转），返回 `{ spec, changes, skipped, expectedDurationMs, probedAssets }`。
+
+**为什么不写库**：吸附会改段时长，而批次有 2–8 分钟的预算窗口（`batches.duration_min_sec/duration_max_sec`）。自动应用等于让一个「优化音画对齐」的动作把一条合法计划变成超预算——这正是 §25.8 记过的坑。所以服务只给「如果按这个吸，会变成什么样」，由调用方（界面或用户）决定是否重建计划。
+
+**为什么 `expectedDurationMs` 在服务里重算**：`deriveExpectedDurationMs` 算的是「段之和 + 片尾」，吸附后的段长变了，直接沿用计划里的 `expectedDurationMs` 会立刻被 L2 判 `expected_duration_match` 失败。
+
+**已覆盖的用例**（`tests/edit-plan-audio-snap.test.ts` 6 例 + `tests/edit-plan-silence.test.ts` 7 例）：
+
+| 用例 | 守的是什么 |
+| --- | --- |
+| 切点在静音后 80ms → 挪进静音内部 | 主路径真的会动，且 `changes` 记下 from/to |
+| 切点本来就在静音里 → 不动 | 「想优化」不能变成「制造偏移」 |
+| 超出容差 → 不动且不记 skipped | 没有可吸之处不是失败 |
+| 吸附后短于 500ms → 记 skipped | 段下限（`MIN_SEGMENT_MS`）优先于吸附 |
+| 多段各自吸附，无静音数据的段原样 | 吸附是逐段的，不连带 |
+| 返回值是新对象 | 调用方手里的原 spec 不被改 |
+| 无音轨素材不计入 `probedAssets` | 「没探头」不能被显示成「没有可吸之处」 |
+| 已被取代的计划拒绝吸附 | 它代表的是上一版内容 |
+| `parseSilenceOutput` 三态 | 结尾单个 `silence_start` 的处理边界 |
+
+**尚未接线**：`muxi:editPlans:snap` 这个 IPC channel 本轮没有加——加 channel 要同时改 `_ipcInputLocks`/`DELIVERY_CHANNEL_LOCK_KEYS`/preload/`global.d.ts`/§15.1 表行四道守卫，且界面还没有「预览吸附结果」的位置。服务层与纯函数已就位，接线是下一轮的事。
