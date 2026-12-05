@@ -21,7 +21,8 @@ export type DeliveryInconsistencyKind =
   | "succeeded_without_artifact"
   | "dangling_reference"
   | "plan_source_missing"
-  | "plan_draft_orphan";
+  | "plan_draft_orphan"
+  | "mp4_output_missing";
 
 /**
  * 一条计划级问题：`jobId` 为空串。
@@ -49,6 +50,8 @@ export interface DeliveryAuditResult {
   checked: number;
   /** 参与「孤儿草稿」检查的草稿行数。 */
   draftsChecked: number;
+  /** 参与「成片文件还在不在」检查的任务数。 */
+  rendersChecked: number;
   /** 参与素材检查的可交付计划数（validated / locked）。 */
   plansChecked: number;
   issues: DeliveryInconsistency[];
@@ -72,6 +75,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
   ) as unknown as JobRow[];
 
   const issues: DeliveryInconsistency[] = [];
+  let rendersChecked = 0;
   const push = (row: JobRow, kind: DeliveryInconsistencyKind, detail: string) =>
     issues.push({ kind, jobId: row.id, editPlanId: row.edit_plan_id, target: row.target, detail });
 
@@ -87,6 +91,16 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     if (row.render_job_id) {
       const exists = db.prepare("SELECT 1 AS ok FROM render_jobs WHERE id = ?").get(row.render_job_id);
       if (!exists) push(row, "dangling_reference", `render_job_id=${row.render_job_id} 在 render_jobs 里不存在`);
+      else if (row.status === "succeeded") {
+        // 任务说成了，但成片文件被清掉/挪走：界面会照常显示「已完成」（§26.50）。
+        const output = db.prepare("SELECT output_path FROM render_jobs WHERE id = ?").get(row.render_job_id) as
+          | { output_path: string }
+          | undefined;
+        if (output && !fs.existsSync(output.output_path)) {
+          rendersChecked += 1;
+          push(row, "mp4_output_missing", `成片文件不在磁盘上：${output.output_path}`);
+        }
+      }
     }
     if (row.draft_export_id) {
       const exists = db.prepare("SELECT 1 AS ok FROM draft_exports WHERE id = ?").get(row.draft_export_id);
@@ -118,7 +132,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     }
   }
 
-  return { checked: rows.length, draftsChecked: drafts.length, plansChecked: plans.length, issues };
+  return { checked: rows.length, draftsChecked: drafts.length, rendersChecked, plansChecked: plans.length, issues };
 }
 
 

@@ -25,6 +25,10 @@ const KIND_COPY: Record<string, AuditKindCopy> = {
     label: "产物行已丢失",
     hint: "任务指向的记录不存在，通常来自手工改库或外键被关掉的历史数据。",
   },
+  mp4_output_missing: {
+    label: "成片文件不在了",
+    hint: "任务显示已完成，但成片文件不在磁盘上（被清理、被移走、或换了机器）。重新生成一次，或把文件放回原路径。",
+  },
   plan_draft_orphan: {
     label: "草稿目录属于旧版本",
     hint: "这一版已经被新版本取代，但它生成的草稿目录还在，剪映里会多出一份过期的草稿。确认不再需要后自行删除目录；自检不替你做破坏性动作。",
@@ -43,6 +47,7 @@ export function auditKindCopy(kind: string): AuditKindCopy {
 const ORDER: Record<string, number> = {
   succeeded_without_artifact: 0,
   plan_source_missing: 1,
+  mp4_output_missing: 2,
   plan_draft_orphan: 4,
   cancelled_with_artifact: 2,
   dangling_reference: 3,

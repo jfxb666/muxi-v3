@@ -1633,6 +1633,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百一十九轮：改版重算字幕（`edit-plan-service.ts`，§26.47）——片段一变，时间线相对的字幕坐标就全错位 |
 | 2026-12-05 | 第二百二十轮：字幕变化进提示（`caption-diff.ts`，§26.48）——改版后说清「动了几条」，烧录前可确认 |
 | 2026-12-05 | 第二百二十一轮：孤儿草稿自检（`delivery-consistency.ts`，§26.49）——已取代版本的草稿目录只报不删 |
+| 2026-12-05 | 第二百二十二轮：成片文件缺失自检（`delivery-consistency.ts`，§26.50）——succeeded 不等于文件还在 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6132,4 +6133,20 @@ PASS 文档未过期（0.1s）
 **展示**：`delivery-audit-view.ts` 加「草稿目录属于旧版本」，排序放在最后（`4`）——它不影响交付正确性，只是磁盘卫生。
 
 **验收**：`tests/delivery-orphan-drafts.test.ts` 4 例（报一条并指明版本与时间线数 / 目录已删不报 / 当前版本不报 / 按项目过滤）。全量 **284 文件 / 1812 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
+
+### 26.50 成片文件不在了：`succeeded` 不等于文件还在（2026-12-05，第二百二十二轮）
+
+**问题**：`delivery_jobs.status = 'succeeded'` 只说明**当时**渲染成功、`render_jobs.output_path` 有值。文件被清理、被挪走、换了机器之后，界面照常显示「已完成」，点开却是空的。`§26.21` 查上游素材、`§26.49` 查旧版本草稿，产物侧这条一直是空白。
+
+**做法**：`auditDeliveryJobs` 在「已完成任务」的分支里多查一步——`render_jobs.output_path` 存在与否，缺失则报 `mp4_output_missing`（`detail` 给出绝对路径），`DeliveryAuditResult` 增加 `rendersChecked`。
+
+三条边界：
+
+1. **只查 `succeeded`**——`failed`/`cancelled` 本来就没有成片，查它只会制造噪音；
+2. **只查被交付任务引用的 `render_jobs`**——历史上每次试渲染都会留行，把它们全报出来等于把清单灌满；
+3. **只报不删、不自动重建**——文件不在可能是用户主动清理，也可能是磁盘故障，两种处置不同。
+
+**展示**：`delivery-audit-view.ts` 加「成片文件不在了」，排序 `2`（与「已取消却有产物」同级，都在「说完成却没东西」这一层附近）。
+
+**验收**：`tests/delivery-missing-mp4.test.ts` 3 例（缺失报一条并给路径 / 文件在不报 / 未完成不查）。全量 **285 文件 / 1815 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
 
