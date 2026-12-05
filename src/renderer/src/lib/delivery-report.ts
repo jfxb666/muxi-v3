@@ -1,3 +1,4 @@
+import { failureDraft, failureDraftText } from "./delivery-failure-draft";
 import type { DeliveryJobViewDto } from "../../../shared/schemas/delivery-ipc";
 
 /**
@@ -82,6 +83,8 @@ export function buildCheckReport(job: DeliveryJobViewDto): string {
   if (job.timings) {
     lines.push("耗时: 端口 " + job.timings.portMs + "ms · 检查 " + job.timings.qaMs + "ms");
   }
+  const draftLine = failureDraftText(failureDraft(job));
+  if (draftLine) lines.push("失败时草稿: " + draftLine);
   lines.push("检查: 通过 " + counts.pass + " · 警告 " + counts.warn + " · 失败 " + counts.fail);
   if (failures.length > 0) {
     lines.push("失败项:");

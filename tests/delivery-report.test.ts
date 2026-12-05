@@ -102,4 +102,13 @@ describe("复制兜底", () => {
       Object.defineProperty(globalThis, "navigator", { value: original, configurable: true });
     }
   });
+
+  it("错误详情里有草稿现场时，报告写明几轨与条目分布", () => {
+    const withDraft = {
+      ...job,
+      error: { code: "capcut_lint_failed", message: "多时间线结构自查未通过", retryable: true },
+      facts: { errorDetails: { draftPath: "/d/MUXI-9", stage: "structure", tracks: [{ id: "main", entries: 2 }] } },
+    } as unknown as DeliveryJobViewDto;
+    expect(buildCheckReport(withDraft)).toContain("失败时草稿: 失败时草稿 1 轨（停在 structure 检查）：main 2 条");
+  });
 });

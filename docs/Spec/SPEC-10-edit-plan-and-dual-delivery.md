@@ -1646,6 +1646,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十二轮：轨结构从「算出来的」变成「读回来的」（`draft-tracks.ts`，§26.60）——capcut tracks 实测 + draft_tracks 检查 |
 | 2026-12-05 | 第二百三十三轮：草稿落盘后失败时记下轨结构（`jianying-adapter.ts` 的 `NativeDraftError` + `delivery-ports.ts` 失败详情，§26.61）——失败详情直接给出那份草稿的实测分轨 |
 | 2026-12-05 | 第二百三十四轮：失败详情里的草稿现场回到卡片（`delivery-failure-draft.ts` + `DeliveryJobCard.tsx`，§26.62）——几轨、各多少条一眼看到 |
+| 2026-12-05 | 第二百三十五轮：复制的检查报告带上草稿现场（`delivery-report.ts`，§26.63）——贴进问题单的那份不再缺最有用的一行 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6354,3 +6355,11 @@ PASS 文档未过期（0.1s）
 - **非草稿失败整段不出现**：`ffmpeg_exit` 之类没有 `draftPath` 也没有轨，一行都不渲染。
 
 脏数据一律丢掉（非数组、空 id、负数条目），不让一条坏记录把整行变成 `undefined 轨`。守卫 `tests/delivery-failure-draft.test.ts` 5 例。
+
+## 26.63 复制的检查报告里也带上草稿现场
+
+卡片（§26.62）与复制报告是两条出口，前者给人扫一眼，后者要贴进问题单。上一轮只补了卡片，`buildCheckReport` 里仍然只有错误码与失败项，于是「贴给别人看」的那份少了最关键的一行——失败时那份草稿怎么分轨。
+
+改法：`delivery-report.ts` 在「错误」之后、统计之前插入一行，内容直接复用 `failureDraftText(failureDraft(job))`，前缀「失败时草稿: 」。理由与卡片同一条：这行只在 `facts.errorDetails` 真有草稿现场时出现，`ffmpeg_exit` 之类不写空行。
+
+守卫扩到 `tests/delivery-report.test.ts` 11 例（新增「错误详情里有草稿现场时，报告写明几轨与条目分布」）。
