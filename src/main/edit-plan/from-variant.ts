@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../database/connection";
 import { DeliveryError } from "./errors";
@@ -100,6 +101,111 @@ function mapRole(role: string | null, index: number, total: number): CepSegment[
   if (index === 0) return "hook";
   if (index === total - 1) return "ending";
   return "body";
+}
+
+/** 旧版 image 片尾的默认时长（`executors.ts` 里写死的 3000ms）。 */
+const IMAGE_OUTRO_DEFAULT_MS = 3000;
+
+interface OverlayLibraryRow {
+  id: string;
+  name: string;
+  asset_path: string | null;
+  asset_kind: string;
+}
+
+interface OverlayAssetRow {
+  id: string;
+  content_hash: string | null;
+  duration_ms: number | null;
+}
+
+/** 覆盖层解析结果：值 + 一句非致命告警（致命情形直接抛 DeliveryError）。 */
+interface OverlayResolution {
+  value: CepSpec["outro"];
+  warning: string | null;
+}
+
+function findOverlayAsset(projectId: string, assetPath: string): OverlayAssetRow | null {
+  const db = getDatabase();
+  const forward = assetPath.split(path.sep).join("/");
+  const backward = forward.split("/").join("\\");
+  return (
+    (db
+      .prepare(
+        `SELECT id, content_hash, duration_ms FROM assets
+          WHERE project_id = ? AND source_path IN (?, ?)
+          LIMIT 1`
+      )
+      .get(projectId, forward, backward) as OverlayAssetRow | undefined) ?? null
+  );
+}
+
+/**
+ * 把旧版的片尾/模板素材解析成 CEP 的 overlay（SPEC §26）。
+ *
+ * 旧版（`executors.ts:700-745`）的结局要照抄：纯文本片尾跳过并告警、路径不可用直接
+ * 失败、image 片尾默认 3 秒、image 模板没有时长（语义是铺满整条主轨）。
+ */
+function resolveOverlay(input: {
+  rootPath: string;
+  projectId: string;
+  kind: "outro" | "template";
+  row: OverlayLibraryRow | null;
+  mainDurationMs: number;
+}): OverlayResolution {
+  const { row, kind } = input;
+  if (!row) return { value: null, warning: null };
+  const label = kind === "outro" ? "片尾" : "模板";
+  if (row.asset_kind !== "image" && row.asset_kind !== "video") {
+    // 旧版对纯文本片尾是 `outroSkipped` 警告，不是失败。
+    return { value: null, warning: `${label}「${row.name}」是纯文本内容，尚未写入 CEP` };
+  }
+  if (!row.asset_path) {
+    throw new DeliveryError("spec_invalid", `${label}「${row.name}」没有素材路径，无法写入 CEP`, { libraryId: row.id });
+  }
+  if (!path.isAbsolute(row.asset_path) || !fs.existsSync(row.asset_path)) {
+    // 旧版在这里抛错：路径不可用就是环境问题，不能悄悄少一条轨。
+    throw new DeliveryError("source_missing", `${label}「${row.name}」的素材不可用：${row.asset_path}`, {
+      libraryId: row.id,
+    });
+  }
+  const asset = findOverlayAsset(input.projectId, row.asset_path);
+  if (!asset || !asset.content_hash || !/^[a-f0-9]{64}$/i.test(asset.content_hash)) {
+    // 契约要求 assetId + 素材指纹：未登记的素材先留空（见 SPEC §26 待定项 ①）。
+    return {
+      value: null,
+      warning: `${label}「${row.name}」的素材未登记为项目素材（缺 SHA-256），暂未写入 CEP`,
+    };
+  }
+  let relPath: string;
+  try {
+    relPath = relativeMediaPath(input.rootPath, row.asset_path, asset.id);
+  } catch {
+    // 旧版允许项目外的绝对路径，CEP 的 I11 不允许：宁可少一条轨也不写非法契约。
+    return { value: null, warning: `${label}「${row.name}」的素材不在项目目录内，暂未写入 CEP` };
+  }
+  const isImage = row.asset_kind === "image";
+  let durationMs: number;
+  if (isImage) {
+    durationMs = kind === "outro" ? IMAGE_OUTRO_DEFAULT_MS : input.mainDurationMs;
+  } else if (asset.duration_ms && asset.duration_ms > 0) {
+    durationMs = asset.duration_ms;
+  } else {
+    return { value: null, warning: `${label}「${row.name}」的视频素材没有探测时长，暂未写入 CEP` };
+  }
+  return {
+    value: {
+      kind: "asset",
+      assetId: asset.id,
+      libraryId: row.id,
+      relPath,
+      assetSha256: asset.content_hash.toLowerCase(),
+      durationMs,
+      loop: isImage && kind === "template" ? true : undefined,
+      displayName: row.name.slice(0, 120),
+    },
+    warning: null,
+  };
 }
 
 /**
@@ -221,6 +327,45 @@ export function buildCepSpecFromVariant(variantId: string): CepFromVariantResult
   }
 
   const first = [...sources.values()][0]!;
+  const mainDurationMs = segments.reduce((sum, segment) => sum + (segment.srcOutMs - segment.srcInMs), 0);
+
+  // 覆盖层：旧版会给方案绑定的片尾/模板各写一条独立轨，这里照抄那套结局（SPEC §26）。
+  const outroRow = db
+    .prepare(
+      `SELECT o.id, o.name, o.asset_path, o.asset_kind
+         FROM variant_outro_assignments a
+         JOIN outro_library o ON o.id = a.outro_id
+        WHERE a.variant_id = ?
+        LIMIT 1`
+    )
+    .get(variant.id) as OverlayLibraryRow | undefined;
+  const templateRow = db
+    .prepare(
+      `SELECT t.id, t.name, t.asset_path, t.asset_kind
+         FROM variant_template_assignments a
+         JOIN presentation_templates t ON t.id = a.template_id
+        WHERE a.variant_id = ?
+        ORDER BY a.assignment_order
+        LIMIT 1`
+    )
+    .get(variant.id) as OverlayLibraryRow | undefined;
+  const outro = resolveOverlay({
+    rootPath: variant.root_path,
+    projectId: variant.project_id,
+    kind: "outro",
+    row: outroRow ?? null,
+    mainDurationMs,
+  });
+  const template = resolveOverlay({
+    rootPath: variant.root_path,
+    projectId: variant.project_id,
+    kind: "template",
+    row: templateRow ?? null,
+    mainDurationMs,
+  });
+  for (const resolution of [outro, template]) {
+    if (resolution.warning) warnings.push(resolution.warning);
+  }
   const canvasWidth = evenDimension(Math.min(1080, first.width)) || 1080;
   const canvasHeight = evenDimension(Math.min(1920, first.height)) || 1920;
   if (canvasWidth !== first.width || canvasHeight !== first.height) {
@@ -240,8 +385,8 @@ export function buildCepSpecFromVariant(variantId: string): CepFromVariantResult
     },
     audio: { mode: "source", sampleRate: 48000, channels: 2, gapToleranceMs: 0 },
     captions: { mode: captions.length > 0 ? "oversight_only" : "none", source: captions.length > 0 ? "ocr" : "manual", segments: captions },
-    outro: null,
-    template: null,
+    outro: outro.value,
+    template: template.value,
     delivery: {
       profileVersion: 1,
       mp4: {
@@ -262,7 +407,7 @@ export function buildCepSpecFromVariant(variantId: string): CepFromVariantResult
     },
   };
 
-  const totalMs = segments.reduce((sum, segment) => sum + (segment.srcOutMs - segment.srcInMs), 0);
+  const totalMs = mainDurationMs;
   const minMs = variant.duration_min_sec * 1000;
   const maxMs = variant.duration_max_sec * 1000;
   if (totalMs < minMs || totalMs > maxMs) {

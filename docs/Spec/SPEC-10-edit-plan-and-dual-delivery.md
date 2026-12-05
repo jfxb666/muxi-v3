@@ -1587,6 +1587,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百七十二轮：模板/片尾/备份/诊断出参类型化，写入语义写明是 id 还是整行（`shared/dto/presentation.ts`、`shared/dto/maintenance.ts`，§25.172）——棘轮 138 → 127 |
 | 2026-12-05 | 第一百七十三轮：备份与诊断的结构只留一份（`backup-service.ts`、`diagnostics-service.ts`，§25.173）——服务层改为共享 DTO 的别名 |
 | 2026-12-05 | 第一百七十四轮：批次分组的估算/校验/相似度/分配类型化（`shared/dto/batch.ts`，§25.174）——棘轮 127 → 118 |
+| 2026-12-05 | 第一百七十五轮：CEP 覆盖层对齐旧版（`src/main/edit-plan/from-variant.ts`，§26）——把片尾/模板两条独立轨写进 CEP，并把三处口径冲突留空等裁定 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5098,3 +5099,35 @@ expect(service).not.toContain("export interface BackupManifest {");
 **一个差点改错的替换**：按 `list: (input: { projectId: string }) => Promise<unknown>;` 做全局替换时，第一处命中的是 **`clips.list`** 而不是 `batches.list`——`clips` 在文件里排得更靠前。测试立刻报「batches 块里没有 `IpcResult<BatchWithBudgetRow[]>`」，才发现 `clips.list` 被错改成了批次数组。教训：跨命名空间的同形签名不能用裸字符串替换，必须用块内锚点（这轮改成「以 `batches.create` 的完整签名作锚点，再找其后第一处 `list`」）。
 
 **验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS（4.30s）；`tests/renderer-dto-coverage.test.ts` 13 例；全量 **242 文件 / 1615 用例 PASS**。棘轮 `Promise<unknown>` **127 → 118**。
+
+## 26 新版对齐旧版规格（2026-12-05）
+
+**背景。** 旧版链路（`src/main/workflows/short-drama-batch/`：批次 → 方案 → 片段 → 剪映草稿）已经在真机上跑通过；新版是 v30 之后的 CEP + 双交付。本轮按「旧版规格」逐项比对，把旧版有、新版没有的能力补齐，把无法单方面决定的口径**留空**在这里等产品负责人裁定。
+
+### 26.1 能力对照
+
+| 旧版能力 | 旧版实现位置 | 新版状态 | 本轮处置 |
+| --- | --- | --- | --- |
+| 主轨片段（hook/body/ending） | `variant_segments` → `NativeTimelineSpecInput.segments` | 已对齐（`buildCepSpecFromVariant`） | 无改动 |
+| 字幕（OCR 转写，时间线相对） | `captionsForPlan` → 草稿字幕轨 | 已对齐（`spec.captions`，`oversight_only`） | 无改动 |
+| 片尾轨（独立轨，main 之后） | `executors.ts:700-745` → `outro` | **缺失** | 本轮补齐：`spec.outro` |
+| 模板轨（常驻叠加，main 之上） | 同上 → `template` | **缺失** | 本轮补齐：`spec.template` |
+| 纯文本片尾 → 跳过并告警 | `outroSkipped` 警告 | — | 照抄：跳过 + `warnings` |
+| image 片尾固定 3 秒 | 硬编码 3000ms | — | 照抄：`IMAGE_OUTRO_DEFAULT_MS` |
+| image 模板铺满整条主轨 | `{kind:"image"}` 无时长 | — | 照抄：`durationMs = 主轨总时长`、`loop: true` |
+| 片尾/模板路径不可用 → 失败 | `fs.existsSync` 断言 | — | 照抄：抛 `source_missing` |
+| 一组多方案、各自一条时间线 | `multi-timeline-assembler` | 已对齐（每方案一份 CEP，独立交付任务） | 无改动 |
+| 草稿库 5.9 种子守卫 | `jianying-adapter` | 已对齐（预检 `draft_library`） | 无改动 |
+
+### 26.2 留空项（等产品口径，未擅自改契约）
+
+1. **`overlay.assetId` 必填 vs 素材库资产未必登记。** CEP 的 `overlaySchema` 要求 `assetId`（1–64 字符）与 `assetSha256`，而 `outro_library` / `presentation_templates` 里的素材是用户导入的库资产，**不一定**在 `assets` 表里登记过。当前处置：按路径查 `assets`，查不到就跳过该轨并写告警「素材未登记为项目素材（缺 SHA-256），暂未写入 CEP」。三种可选口径：
+   - (a) 保持现状（缺登记就不写轨，安静降级）；
+   - (b) 放宽契约：`assetId`/`assetSha256` 允许为 null，取 `libraryId` + `relPath` 寻址；
+   - (c) 导入时就登记进 `assets`（会改变素材库语义与去重规则）。
+2. **`expectedDurationMs` 含片尾 vs 批次时长预算只看主轨。** 旧版批次预算只约束主轨（片尾是独立轨，不计入方案时长）；CEP 的 `expectedDurationMs = Σ片段 + 片尾`。当前处置：`from-variant.ts` 的预算告警**仍按主轨**计算（`totalMs = mainDurationMs`），而 CEP 的 `expectedDurationMs` 含片尾——两者会在「方案刚好卡在区间上界 + 有片尾」时出现「预算告警不报、校验却可能超窗」的分歧。需要口径：预算是否把片尾算进去。
+3. **video 模板是否循环。** 旧版只写一条带 `durationMs` 的 item，没有循环标记；本轮按「不循环」写入（`loop` 仅 image 模板为 true）。若旧版剪映里实际是铺满（重复填充），这里应改为 `loop: true`。
+
+### 26.3 验证
+
+`tests/edit-plan-overlays.test.ts` 7 例：纯文本片尾跳过、image 片尾 3000ms、video 模板取探测时长且不循环、image 模板用主轨时长且 `loop`、未登记素材跳过、项目外素材跳过（CEP 禁绝对路径）、文件不存在抛 `source_missing`。全量 **243 文件 / 1625 用例 PASS**，`tsc -b --noEmit` 0 error，`npm run build` PASS。
