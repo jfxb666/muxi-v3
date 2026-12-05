@@ -1639,6 +1639,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十五轮：交付链路的回去入口（`delivery-return-link.ts`，§26.53）——看完自检不再只能后退 |
 | 2026-12-05 | 第二百二十六轮：同一页面两套数字的边界（`delivery-scope-note.ts`，§26.54）——说明渲染任务与交付任务互不包含 |
 | 2026-12-05 | 第二百二十七轮：从「有几条失败」跳到「那一条」（`render-failure-focus.ts`，§26.55）——渲染侧也有了定位入口 |
+| 2026-12-05 | 第二百二十八轮：渲染失败的自由文本该做什么（`render-error-advice.ts`，§26.56）——七条可识别特征，认不出就不猜 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6240,4 +6241,24 @@ PASS 文档未过期（0.1s）
 **为什么取消不算**：取消是用户的决定，不是需要修的失败；把它算进「跳到失败的那条」会让按钮把人带到一条本来就没打算跑完的任务。
 
 **验收**：`tests/render-failure-focus.test.ts` 7 例（最近一条而非第一条、取消不算、`qa_failed` 算、无失败不出按钮、时间戳相同保持原序、文案区分、页面接线）。全量 **291 文件 / 1845 用例 PASS**；`npx tsc -b --noEmit` 0 error。
+
+### 26.56 渲染失败的自由文本该做什么（2026-12-05，第二百二十八轮）
+
+**查证**：渲染任务的失败信息是自由文本，不是码表——`src/main/services/render-service.ts:451,629` 一律写 `error_code: "RENDER_ERROR"`，`error_message` 是 `message.slice(0, 500)`，内容来自 `src/main/media/ffmpeg.ts` 的 `第 N 段渲染失败（…）：FFmpeg 退出码 …: <stderr 尾>` / `FFmpeg 拼接退出码 …` / `FFmpeg 字幕烧录退出码 …`，以及少数领域错误（`方案没有片段`、`没有可渲染片段`）。**没有稳定的错误分类**，与交付侧的 `DeliveryErrorCode` 不是一回事。
+
+**做法**：`src/renderer/src/lib/render-error-advice.ts` —— 只按**我们自己发出的**消息特征匹配，七条规则：
+
+| 特征 | 处置 |
+| --- | --- |
+| `第 N 段渲染失败` | 改那一段再重跑，其余段不必动 |
+| `拼接退出码` | 分段文件可能缺失/损坏，整条重跑（别只重试拼接） |
+| `字幕烧录退出码` | 先把字幕改成「不烧录」确认成片能出来 |
+| `No space left` / `ENOSPC` | 清空间后重跑，已渲完的分段会复用 |
+| `No such file` / `素材不存在` | 确认素材没被移动删除 |
+| `没有可渲染片段` / `方案没有片段` | 回批次/组合编排加片段 |
+| `超时` / `timed out` | 降并发再重跑 |
+
+**关键取舍**：认不出来就**什么都不说**（`renderErrorAdvice` 返回 `null`），并在建议后标「（按错误文本推断）」——这类建议是启发式，不能冒充官方结论；猜错方向比不给建议更费时间。任务详情面板在错误原文下方渲染 `data-testid="render-error-advice"`。
+
+**验收**：`tests/render-error-advice.test.ts` 7 例（分段/拼接/字幕/磁盘/素材/空方案、未知不给建议、标明推断、详情面板接线）。全量 **292 文件 / 1853 用例 PASS**；`npx tsc -b --noEmit` 0 error。
 

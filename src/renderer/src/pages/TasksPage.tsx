@@ -8,6 +8,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { ErrorBanner, PageHeader, Panel, PanelHead, cx } from "../components/ui";
 import { ProjectDeliverySummaryCard } from "../components/ProjectDeliverySummaryCard";
 import { firstFailedRender, renderFocusText } from "../lib/render-failure-focus";
+import { renderErrorLine } from "../lib/render-error-advice";
 import { filterTasksByVariant, variantFilterLabel } from "../lib/delivery-task-link";
 
 interface TaskRow {
@@ -475,7 +476,18 @@ export function TasksPage() {
                 {current.error_message && (
                   <div className="mb-3 px-3 py-2 rounded text-xs flex gap-2" style={{ background: "var(--color-surface-raised)", color: "var(--color-error)" }}>
                     <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-                    <span>{current.error_code}: {current.error_message}</span>
+                    <span>
+                      {current.error_code}: {current.error_message}
+                      {(() => {
+                        const advice = renderErrorLine(current.error_message ?? "");
+                        if (!advice) return null;
+                        return (
+                          <span data-testid="render-error-advice" className="mt-1 block" style={{ color: "var(--color-text-dim)" }}>
+                            {advice}
+                          </span>
+                        );
+                      })()}
+                    </span>
                   </div>
                 )}
 
