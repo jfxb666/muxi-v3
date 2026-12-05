@@ -18,6 +18,7 @@ import {
   createEditPlanFromVariant,
   createEditPlansFromBatch,
 } from "../services/edit-plan-service";
+import { snapEditPlanToSilence } from "../services/edit-plan-silence";
 import { preflightDelivery } from "../services/delivery-preflight";
 import { timingBaseline } from "../services/delivery-baseline";
 import { deliveryStats, planDeliveryHistory } from "../services/delivery-stats";
@@ -96,6 +97,13 @@ function parseInput<TSchema extends z.ZodType>(schema: TSchema, raw: unknown): z
 }
 const editPlanId = z.string().regex(PLAN_ID_PATTERN, "editPlanId 必须是 plan_<26 base32>");
 const editPlanIdSchema = z.object({ editPlanId });
+const snapSchema = z.object({
+  editPlanId,
+  /** 切点最多挪多远；越大越容易把剪辑意图改掉（§26.7）。 */
+  toleranceMs: z.number().int().min(50).max(2_000).optional(),
+  minSegmentMs: z.number().int().min(100).max(5_000).optional(),
+});
+type SnapInput = z.infer<typeof snapSchema>;
 const jobIdSchema = z.object({ jobId: uuid });
 const auditSchema = z.object({ projectId: uuid.optional() });
 const baselineSchema = z.object({
@@ -389,6 +397,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
       const input = parseInput(supersedeSchema, raw);
       assertSpecSize(input.spec);
       return ok(supersedeEditPlan({ editPlanId: input.editPlanId, spec: input.spec, createdBy: input.createdBy }));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  handle("muxi:editPlans:snap", async (_event, raw: unknown) => {
+    try {
+      const input = parseInput(snapSchema, raw);
+      return ok(await snapEditPlanToSilence(input));
     } catch (err) {
       return fail(err);
     }
@@ -689,6 +706,7 @@ const _ipcInputLocks: {
   diff: LockInput<EditPlanDiffInput, SchemaInputOf<typeof diffSchema>>;
   revise: LockInput<EditPlanReviseInput, SchemaInputOf<typeof reviseSchema>>;
   supersede: LockInput<EditPlanSupersedeInput, SchemaInputOf<typeof supersedeSchema>>;
+  snap: LockInput<SnapInput, SchemaInputOf<typeof snapSchema>>;
   preflight: LockInput<DeliveryPreflightInput, SchemaInputOf<typeof preflightSchema>>;
   start: LockInput<DeliveryStartInput, SchemaInputOf<typeof deliveryStartSchema>>;
   startMany: LockInput<DeliveryStartManyInput, SchemaInputOf<typeof deliveryStartManySchema>>;
@@ -723,6 +741,7 @@ const _ipcInputLocks: {
   diff: true,
   revise: true,
   supersede: true,
+  snap: true,
   preflight: true,
   start: true,
   startMany: true,
@@ -769,6 +788,7 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:editPlans:diff": "diff",
   "muxi:editPlans:revise": "revise",
   "muxi:editPlans:supersede": "supersede",
+  "muxi:editPlans:snap": "snap",
   "muxi:delivery:preflight": "preflight",
   "muxi:delivery:start": "start",
   "muxi:delivery:get": "get",

@@ -296,6 +296,8 @@ import type {
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanDiffDto>>;
         revise: (input: EditPlanReviseInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         lock: (input: EditPlanRefInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
+        snap: (input: import("../../../shared/schemas/delivery-ipc").EditPlanSnapInput) =>
+          Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").SnapEditPlanResultDto>>;
         supersede: (input: EditPlanSupersedeInput) =>
           Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").EditPlanViewDto>>;
         createFromBatch: (input: EditPlanFromBatchInput) =>

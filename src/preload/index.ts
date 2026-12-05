@@ -34,6 +34,7 @@ import type {
   ProviderTestModelInput,
   ProviderUpdateInput,
 } from "./provider-contracts";
+import type { EditPlanSnapInput } from "./ipc-contracts";
 import type { AssetImportInput, AssetProjectInput, AssetRefInput } from "./asset-contracts";
 import type {
   WorkflowCreateInput, WorkflowDispatchInput, WorkflowEventsInput, WorkflowGcRunInput,
@@ -320,6 +321,7 @@ const api = {
       invokeDelivery("muxi:editPlans:diff", input),
     revise: (input: EditPlanReviseInput) => invokeDelivery("muxi:editPlans:revise", input),
     lock: (input: EditPlanRefInput) => invokeDelivery("muxi:editPlans:lock", input),
+    snap: (input: EditPlanSnapInput) => invokeDelivery("muxi:editPlans:snap", input),
     supersede: (input: EditPlanSupersedeInput) =>
       invokeDelivery("muxi:editPlans:supersede", input),
     createFromBatch: (input: EditPlanFromBatchInput) =>

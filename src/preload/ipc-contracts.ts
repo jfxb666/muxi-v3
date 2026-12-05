@@ -21,6 +21,12 @@
 export type DeliveryTargetInput = "mp4" | "jianying";
 export type DeliveryStatusInput = "queued" | "running" | "verifying" | "succeeded" | "failed" | "cancelled";
 
+export interface EditPlanSnapInput {
+  editPlanId: string;
+  toleranceMs?: number;
+  minSegmentMs?: number;
+}
+
 export interface EditPlanRefInput {
   editPlanId: string;
 }

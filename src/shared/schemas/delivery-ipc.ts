@@ -56,6 +56,38 @@ export type DeliveryStatusDto = "queued" | "running" | "verifying" | "succeeded"
 export type DeliveryModeDto = "ensure" | "recreate";
 export type PlanStatusDto = "draft" | "validated" | "rejected" | "locked" | "superseded";
 
+/** 吸附建议的入参（§26.7）：只算建议，不写库。 */
+export interface EditPlanSnapInput {
+  editPlanId: string;
+  toleranceMs?: number;
+  minSegmentMs?: number;
+}
+
+export interface SnapChangeDto {
+  segmentIndex: number;
+  edge: "in" | "out";
+  fromMs: number;
+  toMs: number;
+  deltaMs: number;
+  silence: { startMs: number; endMs: number };
+}
+
+export interface SnapSkipDto {
+  segmentIndex: number;
+  edge: "in" | "out";
+  reason: string;
+}
+
+export interface SnapEditPlanResultDto {
+  editPlanId: string;
+  /** 吸附后的 spec（未落库），界面只用来展示差别。 */
+  spec: Record<string, unknown>;
+  changes: SnapChangeDto[];
+  skipped: SnapSkipDto[];
+  expectedDurationMs: number;
+  probedAssets: number;
+}
+
 /** 交付类 IPC 统一信封：与既有 `{ok,data}` / `{ok:false,error}` 兼容，额外带机器可读的 code。 */
 export type DeliveryEnvelope<T> =
   | { ok: true; data: T }

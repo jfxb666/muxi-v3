@@ -41,6 +41,7 @@ import {
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
 import { rowDeliveryAction } from "../lib/delivery-row-action";
+import { snapSummary } from "../lib/delivery-snap-view";
 import { needsPreflightFirst } from "../lib/preflight-view";
 import { summarizeBatchStart } from "../lib/delivery-batch-result";
 import {
@@ -105,6 +106,7 @@ import type {
   DeliveryChainHistoryDto,
   DeliveryStartManyResultDto,
   EditPlanViewDto as EditPlanRow,
+  SnapEditPlanResultDto,
 } from "../../../shared/schemas/delivery-ipc";
 
 type IpcFailure = { ok: false; error: string; code?: string; message?: string; retryable?: boolean; details?: unknown };
@@ -421,6 +423,23 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
       setSelectedPlanId(result.data.plan.id);
       setNotice(`已从方案重新派生 v${result.data.plan.planVersion}，取代 v${row.planVersion}；本版的段级改动已丢弃（旧版保留为 superseded）`);
       await loadPlans();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /** 吸附建议：只读——吸附会改段长，可能撞批次预算，所以这里只给结论不下手（§26.7）。 */
+  async function suggestSnap(row: EditPlanRow) {
+    setBusy(`snap-${row.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = (await window.muxi.editPlans.snap({ editPlanId: row.id })) as IpcResult<SnapEditPlanResultDto>;
+      if (!result.ok) {
+        setError(result.message || result.error || "吸附建议计算失败");
+        return;
+      }
+      setNotice(snapSummary(result.data, { previousDurationMs: row.expectedDurationMs }));
     } finally {
       setBusy("");
     }
@@ -1655,6 +1674,18 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
                             </button>
                           );
                         })()}
+                        <button
+                          className="mui-btn !px-2 !py-0.5 !text-[9.5px] mr-1"
+                          disabled={busy !== ""}
+                          title="按静音区间算出可以吸附的切点；只给建议，不改计划"
+                          data-testid="plan-row-snap"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void suggestSnap(row);
+                          }}
+                        >
+                          {busy === `snap-${row.id}` ? "…" : "吸附建议"}
+                        </button>
                         <button
                           className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
                           disabled={busy !== "" || !row.variantId || row.status === "superseded"}

@@ -1105,6 +1105,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:editPlans:revise` | `{ editPlanId, segments, createdBy }` | `EditPlanView`（新行） | 只换段清单；continuity 由服务端推导（§25.12） |
 | `muxi:editPlans:lock` | `{ editPlanId }` | `EditPlanView` | `validated→locked`；锁定只锁内容，可被新版本取代（§8.2 / §25.11） |
 | `muxi:editPlans:supersede` | `{ editPlanId, spec, createdBy }` | `EditPlanView`（新行） | 事务内插新行 + 旧行置 `superseded` |
+| `muxi:editPlans:snap` | `{ editPlanId, toleranceMs?, minSegmentMs? }` | `SnapEditPlanResultDto` | 按静音区间算出「可吸附的切点」，**只建议不落库**（§26.7） |
 | `muxi:delivery:preflight` | `{ editPlanId, targets? }` | `PreflightResult` | 计划状态 / 素材 / 输出目录 / 磁盘 / 草稿库 / CLI（§25.16 / §25.23） |
 | `muxi:delivery:start` | `{ editPlanId, targets?, mode?, acknowledgeWarnings? }` | `{ plan, jobs, reused, revived }` | 幂等入口；产物还在就复用（`reused`），产物丢了才重做（`revived`）；快照过期 → `preflight_stale`（§25.51 / §25.120） |
 | `muxi:delivery:startMany` | `{ editPlanIds, expectedSpecSha256, targets?, mode?, acknowledgeWarnings? }` | `{ started, failed }` | 逐条启动、局部成功；版本指纹**必填**、逐条核对，对不上报 `preflight_stale`，缺一条整批 `invalid_input`（§25.132 / §25.133） |
@@ -1591,6 +1592,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百七十六轮：片尾进 MP4 的两种结局（`delivery-ports.ts`、`delivery-qa.ts`，§26.4）——视频片尾真的拼接，图片片尾记 warn 并按主轨核对时长 |
 | 2026-12-05 | 第一百七十七轮：批次级交付的挑选规则（`delivery-batch-select.ts`，§26.5）——同方案只交最高版本，并把「一草稿多时间线」的差距与三方案写进 §26.5 |
 | 2026-12-05 | 第一百七十八轮：音频落点吸附（`src/main/edit-plan/audio-snap.ts`+`src/main/media/silence-probe.ts`+`src/main/services/edit-plan-silence.ts`，§26.6/§26.7）——把旧版 audio-snap 补成「只建议不自动应用」，并留下十个阶段的对照矩阵 |
+| 2026-12-05 | 第一百七十九轮：吸附建议接线（`muxi:editPlans:snap` + `src/renderer/src/lib/delivery-snap-view.ts`，§26.7）——把「可挪几处、为什么有不吸的」说成一句人话，界面只给建议不给「应用」 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5216,4 +5218,11 @@ expect(service).not.toContain("export interface BackupManifest {");
 | 已被取代的计划拒绝吸附 | 它代表的是上一版内容 |
 | `parseSilenceOutput` 三态 | 结尾单个 `silence_start` 的处理边界 |
 
-**尚未接线**：`muxi:editPlans:snap` 这个 IPC channel 本轮没有加——加 channel 要同时改 `_ipcInputLocks`/`DELIVERY_CHANNEL_LOCK_KEYS`/preload/`global.d.ts`/§15.1 表行四道守卫，且界面还没有「预览吸附结果」的位置。服务层与纯函数已就位，接线是下一轮的事。
+**已接线**：`muxi:editPlans:snap` 已加（§15.1 表行同步），入参 `{ editPlanId, toleranceMs?, minSegmentMs? }`，
+返回 `SnapEditPlanResultDto`；计划表每行一个「吸附建议」按钮，结果写成一句人话（`snapSummary`：
+可挪几处、最大多少毫秒、时长变长还是变短、有几处不吸以及为什么）。界面**没有**「应用」按钮——
+应用等于改段长重建计划，那是走 `revise`/`createFromVariant` 的动作，不该藏在建议按钮后面。
+
+接线时被四道守卫逼着同步：channel 集合（`tests/delivery-ipc.test.ts`）、`_ipcInputLocks` +
+`DELIVERY_CHANNEL_LOCK_KEYS`（少一条 `tsc` 就报）、preload 与 `global.d.ts`（渲染层拿不到方法）、
+以及 §15.1 表行（缺行 `tests/spec-ipc-fields.test.ts` 直接红）。

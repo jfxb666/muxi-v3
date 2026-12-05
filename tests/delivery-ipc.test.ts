@@ -91,6 +91,7 @@ describe("channel 面", () => {
         "muxi:editPlans:lock",
         "muxi:editPlans:regenerate",
         "muxi:editPlans:revise",
+        "muxi:editPlans:snap",
         "muxi:editPlans:supersede",
         "muxi:editPlans:validate",
       ].sort()
