@@ -4637,3 +4637,20 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-preflight-boundaries.test.ts` 追加 4 例（无结论、不可开始、过期/新鲜、时间不可解析）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **227 文件 / 1544 用例 PASS**；`npm run build` PASS。
+
+### 25.156 批量交付要说清「哪几条没起来、为什么」（2026-12-05，第一百五十六轮）
+
+**问题**：批量交付（`startMany`）是逐条处理的，界面却只报「3 条已排队，1 条没起来：<第一条错误>」。用户知道有失败，不知道还有几条、各自什么原因、下一步该干什么。
+
+**做法**：`src/renderer/src/lib/delivery-batch-result.ts` 的 `summarizeBatchStart(result)`：
+
+- 按 `code` 归组（同因合并，`count` 降序、同数按 code 排序，保证输出稳定）；每组带一句**动作**（`preflight_failed` → 「先处理预检列出的环境项」，`budget_exceeded` → 「超出批次时长预算，回去调片段」，未知码 → 「查看错误信息」，不编）；
+- 三档文案：全成功「已为 N 条计划排队交付」；全失败「N 条都没起来：<第一组动作>」；局部「N 条已排队 · M 条没起来（2 条…、1 条…）」。
+
+**为什么全失败时只给第一条动作**：此时用户要的是「先干什么」，不是一份清单。清单在 `groups` 里带着（`planIds` 可点），文案只负责指方向。
+
+**测试**：`tests/delivery-batch-result.test.ts` 4 例（全成、局部归组、全败、未知码兜底）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **228 文件 / 1548 用例 PASS**；`npm run build` PASS。
+
+**过程记录**：面板里原来的类型是手写的内联结构，缺 `editPlanId`，`tsc` 报 `TS2345` 当场指出来——改成 `IpcResult<DeliveryStartManyResultDto>` 后才对得上。**手写内联 DTO 是负债**：共享 DTO 改一处，手写版不会跟着变。

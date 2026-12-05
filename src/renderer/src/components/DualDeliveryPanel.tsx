@@ -42,6 +42,7 @@ import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-block
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
 import { rowDeliveryAction } from "../lib/delivery-row-action";
 import { needsPreflightFirst } from "../lib/preflight-view";
+import { summarizeBatchStart } from "../lib/delivery-batch-result";
 import {
   currentVersionNotice,
   deliverButtonLabel,
@@ -101,6 +102,7 @@ import type {
   DeliveryStatsDto,
   DeliveryDiagnosticsDto,
   DeliveryChainHistoryDto,
+  DeliveryStartManyResultDto,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
@@ -473,18 +475,14 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
       const result = (await window.muxi.delivery.startMany({
         editPlanIds: staleVersionPlans.map((plan) => plan.id),
         expectedSpecSha256: expected,
-      })) as IpcResult<{ started: Array<{ editPlanId: string }>; failed: Array<{ code: string; message: string }> }>;
+      })) as IpcResult<DeliveryStartManyResultDto>;
       if (!result.ok) {
         setError(result.message || "批量交付失败");
         return;
       }
-      const data = result.data;
-      // 局部成功是常态：说清「起来几条、没起来几条」，不假装全成也不整批失败。
-      setNotice(
-        data.failed.length === 0
-          ? `已为 ${data.started.length} 条计划排队交付`
-          : `${data.started.length} 条已排队，${data.failed.length} 条没起来：${data.failed[0]!.message}`,
-      );
+      // 局部成功是常态：按原因归组说清「起来几条、没起来几条」，不假装全成也不整批失败（§25.156）。
+      const summary = summarizeBatchStart(result.data);
+      setNotice(summary.line);
       await loadOverview(selectedPlanId ?? "");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
