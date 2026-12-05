@@ -64,6 +64,11 @@ export const DELIVERY_ERROR_COPY: Record<DeliveryErrorCode, DeliveryErrorCopy> =
     hint: "确认剪映已安装、capcut-cli 版本可用；可以重试。",
     retryable: true,
   },
+  capcut_structure_failed: {
+    title: "草稿结构与我们算的不一致",
+    hint: "生成的草稿轨/时间线与计划不符，重试不会改变结果；先看失败详情里的差集，再报缺陷。",
+    retryable: false,
+  },
   capcut_lint_failed: {
     title: "草稿自查未通过",
     hint: "草稿结构不符合剪映要求，重试会重新生成；持续失败请导出诊断包。",

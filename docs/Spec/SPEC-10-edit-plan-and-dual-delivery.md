@@ -1648,6 +1648,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十四轮：失败详情里的草稿现场回到卡片（`delivery-failure-draft.ts` + `DeliveryJobCard.tsx`，§26.62）——几轨、各多少条一眼看到 |
 | 2026-12-05 | 第二百三十五轮：复制的检查报告带上草稿现场（`delivery-report.ts`，§26.63）——贴进问题单的那份不再缺最有用的一行 |
 | 2026-12-05 | 第二百三十六轮：把「结构不合法」翻译成「少了哪条轨」（`delivery-ports.ts` 的 `expected` + `delivery-failure-draft.ts`，§26.64）——差集由预期轨与实测轨直接得出 |
+| 2026-12-05 | 第二百三十七轮：结构自查失败不再给重试（`capcut_structure_failed` 新码，§26.65）——确定性失败不该消耗重试额度 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6372,3 +6373,11 @@ PASS 文档未过期（0.1s）
 改动两处：端口把 `expected: draftTracks(spec)` 一起放进失败详情；渲染层 `failureDraftGap(facts)` 给出「少了 template 轨」/「多出 audio 轨」，`failureDraftText` 把它接在行尾括号里。
 
 口径：`expected` 为空（旧任务、非草稿失败）时返回 null，不猜；轨顺序不参与比较，只比 id 集合——顺序不对是另一类问题，混进来会让这句话变模糊。守卫 `tests/delivery-failure-draft.test.ts` 9 例。
+
+## 26.65 结构自查失败不该给「重试」
+
+`capcut_lint_failed` 的文案写着「重试会重新生成」，可结构自查失败（轨数/时间线与计划不符、或目录里没有 `draft_content.json`）是**确定性**的：同一份 spec、同一个 capcut-cli，再跑一次只会再失败一次。把它混在 lint 类里，等于让用户白白消耗一次重试额度，还会在重试次数用尽后得到「次数用尽」的错误结论。
+
+改法：新增错误码 `capcut_structure_failed`（不可重试）。`classifyCapcutFailure` 在 lint 分支之前先认两条确定性的消息（`多时间线结构自查`、`没有剪映原生时间线文件`）；`delivery-copy.ts` 与 `delivery-troubleshooting.ts` 各补一条（动作都是「看差集→查绑定→导诊断包」，不写「重试」）。
+
+这同时**推翻了 §26.61 的一处判断**：那里说「结构自查失败归 `capcut_lint_failed`（动作是看结构）」。当时只考虑了「别多出一个码」，没考虑可重试性——码是对了语义、错了动作。守卫 `tests/native-draft-error.test.ts` 的断言随之改为 `capcut_structure_failed`。

@@ -11,9 +11,9 @@ describe("草稿已落盘但检查没通过（§26.61）", () => {
     expect(error.stage).toBe("structure");
   });
 
-  it("结构自查失败仍归到 lint 类错误码（用户动作是看结构，不是重装 CLI）", () => {
+  it("结构自查失败归到确定性错误码：重试不会再变", () => {
     const error = new NativeDraftError("多时间线结构自查未通过：timeline_count", "/tmp/MUXI-x", "structure");
-    expect(classifyCapcutFailure(error.message)).toBe("capcut_lint_failed");
+    expect(classifyCapcutFailure(error.message)).toBe("capcut_structure_failed");
   });
 
   it("版本类失败归到草稿库不支持（动作是整理草稿库）", () => {

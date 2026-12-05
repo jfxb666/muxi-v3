@@ -318,6 +318,8 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
 export function classifyCapcutFailure(message: string): DeliveryErrorCode {
   const text = message || "";
   if (/加密|不可读取|无法识别|非剪映|5\.9|write_guard|refuse|模板/i.test(text)) return "capcut_unsupported_library";
+  // 结构自查失败是确定性的（我们算错轨、或适配器生成错了），重试只会再失败一次。
+  if (/多时间线结构自查|没有剪映原生时间线文件/.test(text)) return "capcut_structure_failed";
   if (/lint|校验|时间线|结构/i.test(text)) return "capcut_lint_failed";
   return "capcut_spawn_failed";
 }

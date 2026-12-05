@@ -17,6 +17,7 @@ export const DELIVERY_ERROR_CODES = [
   "disk_full",
   "capcut_spawn_failed",
   "capcut_lint_failed",
+  "capcut_structure_failed",
   "stale_reclaim_list",
   "capcut_unsupported_library",
   "recovered_interrupted",

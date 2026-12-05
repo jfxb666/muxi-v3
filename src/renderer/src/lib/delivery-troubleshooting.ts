@@ -84,6 +84,14 @@ const TABLE: Record<DeliveryErrorCode, TroubleshootingEntry> = {
       "重试；连续失败时导出诊断包，里面有 spawn 的退出码。",
     ],
   },
+  capcut_structure_failed: {
+    title: "草稿结构与我们算的不一致",
+    steps: [
+      "在任务卡上展开失败清单：最后一行会说清是少了哪条轨、多出哪条轨。",
+      "对照方案看片尾/模板绑定：少了 outro/template 轨通常是绑定丢了或素材没进 assets。",
+      "确认绑定无误仍失败，导出诊断包——这是生成器的缺陷，不是重试能好的。",
+    ],
+  },
   capcut_lint_failed: {
     title: "生成的草稿没通过剪映结构校验",
     steps: [
