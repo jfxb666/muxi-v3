@@ -1,4 +1,5 @@
 import type { DeliveryJobViewDto } from "@shared/schemas/delivery-ipc";
+import { errorDetailsOf } from "../../../shared/job-facts";
 
 /**
  * 从失败任务里取出「是哪一段坏了」。
@@ -10,9 +11,7 @@ import type { DeliveryJobViewDto } from "@shared/schemas/delivery-ipc";
  */
 export function failureSegmentIndex(job: DeliveryJobViewDto | null | undefined): number | null {
   if (!job || job.status !== "failed") return null;
-  const facts = job.facts as { errorDetails?: unknown } | null | undefined;
-  const details = facts?.errorDetails as { segmentIndex?: unknown } | null | undefined;
-  const index = details?.segmentIndex;
+  const index = errorDetailsOf(job)?.segmentIndex;
   if (typeof index !== "number" || !Number.isInteger(index) || index < 0) return null;
   return index;
 }

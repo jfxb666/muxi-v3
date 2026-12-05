@@ -8,6 +8,7 @@ import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-re
 import { failureDraft, failureDraftText } from "../lib/delivery-failure-draft";
 import { redoCostLine } from "../lib/delivery-budget";
 import { timingLine } from "../lib/delivery-timings";
+import { draftDirPath, mp4OutputPath } from "../../../shared/job-facts";
 import type { TimingBaseline } from "../lib/delivery-timings";
 import { troubleshootingFor } from "../lib/delivery-troubleshooting";
 import { ACTIVE, JOB_STATUS, TARGET_LABEL } from "../lib/delivery-labels";
@@ -293,10 +294,10 @@ export function DeliveryJobCard({
                 {busy.startsWith("retry") ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} 重试
               </button>
             )}
-            {job.status === "succeeded" && typeof (job.facts as { outputPath?: unknown } | null)?.outputPath === "string" && (
+            {job.status === "succeeded" && mp4OutputPath(job) && (
               <button
                 className="mui-btn !px-2 !py-1 !text-[9.5px]"
-                onClick={() => void window.muxi.shell.showItemInFolder(String((job.facts as { outputPath: string }).outputPath))}
+                onClick={() => void window.muxi.shell.showItemInFolder(mp4OutputPath(job) as string)}
                 title="在系统文件管理器里定位成片"
               >
                 <FolderOpen size={10} /> 打开成片
@@ -313,10 +314,10 @@ export function DeliveryJobCard({
                 <FolderOpen size={10} /> 打开失败草稿
               </button>
             )}
-            {job.status === "succeeded" && typeof (job.facts as { draftPath?: unknown } | null)?.draftPath === "string" && (
+            {job.status === "succeeded" && draftDirPath(job) && (
               <button
                 className="mui-btn !px-2 !py-1 !text-[9.5px]"
-                onClick={() => void window.muxi.shell.showItemInFolder(String((job.facts as { draftPath: string }).draftPath))}
+                onClick={() => void window.muxi.shell.showItemInFolder(draftDirPath(job) as string)}
                 title="在系统文件管理器里定位剪映草稿目录"
               >
                 <FolderOpen size={10} /> 打开草稿

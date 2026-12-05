@@ -1,3 +1,5 @@
+import { manifestOf } from "../../../shared/job-facts";
+
 /**
  * 交付任务里那条草稿用了哪些文件（§26.58）。
  *
@@ -36,7 +38,7 @@ function text(value: unknown, fallback: string): string {
 }
 
 export function readManifest(facts: Record<string, unknown> | null | undefined): DraftManifestView | null {
-  const raw = (facts as { manifest?: unknown } | null | undefined)?.manifest;
+  const raw = manifestOf({ facts });
   if (!raw || typeof raw !== "object") return null;
   const value = raw as { segments?: unknown; overlays?: unknown };
   if (!Array.isArray(value.segments)) return null;

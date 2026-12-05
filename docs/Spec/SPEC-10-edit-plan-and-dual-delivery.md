@@ -1662,6 +1662,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百四十八轮：删完能不能看见效果（`shared/audit-delta.ts`，§26.76）——按路径取差集，清掉与新出现一起说 |
 | 2026-12-05 | 第二百四十九轮：自检结论跟着项目走（`renderer/lib/delivery-audit-scope.ts`，§26.77）——换项目后旧结论隐藏并解释原因 |
 | 2026-12-05 | 第二百五十轮：标出自检有多旧（`renderer/lib/delivery-audit-scope.ts`，§26.78）——手动刷新的界面必须让结论带上时刻 |
+| 2026-12-05 | 第二百五十一轮：任务 facts 只留一个读取口（`shared/job-facts.ts`，§26.79）——同一份形状不再在三个文件里各写一遍 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6550,3 +6551,19 @@ PASS 文档未过期（0.1s）
 - 换项目、无结论、`ranAt` 不可解析一律 `null`（不猜）。
 
 面板在自检明细上方以 `data-testid="audit-ran-note"` 显示。刻意**不做自动刷新**：自检会读磁盘、算目录体量，跟着时钟跑等于给主进程加一份定时 IO；让用户看见时间、自己决定要不要再点一次更诚实。
+
+
+## 26.79 任务 `facts` 只留一个读取口
+
+`delivery_jobs.facts` 是服务端按目标写的自由对象：mp4 写 `outputPath`，jianying 写 `draftPath` 与 `manifest`，失败时写 `errorDetails`。界面里原先是这样读的：
+
+```ts
+(job.facts as { outputPath?: unknown } | null)?.outputPath
+(job.facts as { errorDetails?: unknown } | null | undefined)?.errorDetails
+```
+
+同一份形状在卡片、失败定位、草稿清单三处各描述一遍——**改一个字段名，五处编译期一无所知，只在运行时悄悄变成「没这个按钮」**。
+
+新增 `src/shared/job-facts.ts`：`mp4OutputPath`、`draftDirPath`、`errorDetailsOf`、`manifestOf`。四条口径：只认非空字符串（空串会让「打开成片」按钮出现却打不开）；`facts` 非对象或为数组时按没有处理；`errorDetails` 必须是对象（字符串段号不被误读）；`manifestOf` 原样交出，解析仍归 `readManifest`。
+
+`DeliveryJobCard.tsx`、`delivery-failure-focus.ts`、`draft-manifest-view.ts` 全部改用它，界面层不再出现 `facts as { … }`。
