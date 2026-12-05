@@ -1,5 +1,7 @@
 import { getDatabase } from "../database/connection";
 import { footprintModel, type FootprintModel, type FootprintPlan } from "../../shared/plan-footprint";
+import { mergedTimelines, type TimelineBench, type TimelinePlan } from "../../shared/draft-timelines";
+import { planBench } from "../../shared/policy-bench";
 
 /**
  * 批次内「可交付方案」的磁盘足迹（SPEC §26.11）。
@@ -17,6 +19,8 @@ export interface DraftFootprint {
   missingSizeAssets: number;
   /** 有方案但一条素材都解析不出来时为 true：此时任何字节结论都不可信。 */
   empty: boolean;
+  /** 合并成一条草稿后要面对几条时间线、合计多长（§26.85）。 */
+  timelines: TimelineBench;
 }
 
 interface PlanRow {
@@ -52,6 +56,7 @@ export function batchDraftFootprint(batchId: string): DraftFootprint {
   const plans: FootprintPlan[] = [];
   const kept: DraftFootprint["plans"] = [];
   const union = new Map<string, number>();
+  const timelinePlans: TimelinePlan[] = [];
   let missingSizeAssets = 0;
 
   for (const row of newestPerVariant.values()) {
@@ -77,6 +82,8 @@ export function batchDraftFootprint(batchId: string): DraftFootprint {
       union.set(key, Math.max(union.get(key) ?? 0, Math.max(0, size)));
     }
     plans.push({ planId: row.id, planVersion: row.plan_version, mediaBytes: bytes, mediaFiles: files });
+    const bench = planBenchOf(row.spec_json);
+    if (bench !== null) timelinePlans.push({ planId: row.id, planVersion: row.plan_version, programMs: bench });
     kept.push({ planId: row.id, planVersion: row.plan_version, variantId: row.variant_id });
   }
 
@@ -87,7 +94,20 @@ export function batchDraftFootprint(batchId: string): DraftFootprint {
     plans: kept,
     missingSizeAssets,
     empty: plans.length > 0 && union.size === 0,
+    timelines: mergedTimelines(timelinePlans),
   };
+}
+
+/** 成片时长（主轨 + 片尾）；spec 读不出来返回 null，宁可少算一条时间线也不瞎算。 */
+function planBenchOf(specJson: string): number | null {
+  try {
+    const spec = JSON.parse(specJson) as Parameters<typeof planBench>[0];
+    const bench = planBench(spec);
+    const total = bench.mainMs + bench.outroMs;
+    return total > 0 ? total : null;
+  } catch {
+    return null;
+  }
 }
 
 function readAssetIds(specJson: string): string[] {

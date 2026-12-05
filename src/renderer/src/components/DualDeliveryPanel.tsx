@@ -75,6 +75,7 @@ import { PLAN_BUCKET_COPY, bucketForCounts } from "../lib/delivery-plan-view";
 import { returnLinks, returnNote } from "../lib/delivery-return-link";
 import { batchDeliverableNote, batchDeliverablePlans } from "../lib/delivery-batch-select";
 import { footprintLine } from "../../../shared/plan-footprint";
+import { timelineCostText } from "../../../shared/draft-timelines";
 import { useNavigate } from "react-router-dom";
 import { tasksLinkForVariant } from "../lib/delivery-task-link";
 import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-sync";
@@ -1603,6 +1604,15 @@ export function DualDeliveryPanel({
                 title="按 validated/locked 方案与 assets.file_size_bytes 实测得出；缺失大小的素材不计入字节"
               >
                 {footprintLine(footprint, formatDiskBytes)}
+              </span>
+            )}
+            {footprint && timelineCostText(footprint.timelines) !== null && (
+              <span
+                className="ml-1 text-[9px]"
+                data-testid="draft-timelines"
+                style={{ color: "var(--color-text-muted)" }}
+              >
+                {timelineCostText(footprint.timelines)}
               </span>
             )}
             {hiddenNotice && (

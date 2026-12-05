@@ -1669,6 +1669,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十五轮：口径实测的守卫（`tests/delivery-consistency-audit.test.ts`，§26.82）——片尾/模板从 spec 算、脏 spec 不拖垮审计 |
 | 2026-12-05 | 第二百五十六轮：没登记素材的代价（`shared/overlay-bench.ts`，§26.83）——「跳过并告警」变成可数的条数 |
 | 2026-12-05 | 第二百五十七轮：被跳过的绑定指名道姓（`shared/overlay-bench.ts`，§26.84）——汇总之后给可执行的明细 |
+| 2026-12-05 | 第二百五十八轮：合并草稿的时间线代价（`shared/draft-timelines.ts`、`draft-footprint-service.ts`，§26.85）——磁盘之外补上「切换成本」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6629,3 +6630,12 @@ PASS 文档未过期（0.1s）
 新增 `unregisteredOverlays(db, projectId?, limit = 20)`：返回 `{kind: "outro" | "template", name, path}`，按 kind 分组、组内按名称排序，最多 20 条。自检结果带 `overlayIssues`，面板以 `data-testid="overlay-issues"` 逐条列出「片尾「片尾A」的素材没登记：D:\x\lost.mp4」。
 
 三条口径：**上限 20**（这是行动指引，不是导出工具；上百条时先解决「为什么这么多没登记」）；只列没登记的，已登记的不占位；名称取自库表（`outro_library.name` / `presentation_templates.name`），不用路径冒充身份。
+
+
+## 26.85 合并草稿的时间线代价
+
+`draftFootprint` 只说磁盘（§26.11），可「一草稿多时间线」真正的代价是人：每条时间线是一条独立成片，剪的时候要在它们之间切。光有 MB 数，A/B/C 还选不下来。
+
+新增 `src/shared/draft-timelines.ts`：`mergedTimelines(plans)` 由各方案的成片时长（`planBench(spec).mainMs + outroMs`）算出 `{timelines, totalMs, longestMs, shortestMs}`；`timelineCostText` 一话说清——「合并后 1 条草稿会有 3 条时间线，合计 95 秒（30 秒–35 秒）——剪的时候要在它们之间切换」。`batchDraftFootprint` 的返回值加 `timelines`，面板在足迹旁以 `data-testid="draft-timelines"` 显示。
+
+三条口径：**只有一条方案时明说「没有区别」**（否则用户以为合并是免费升级）；**spec 解析不出来的方案不计入**（少算一条时间线，好过编一个时长）；合计为 0 时不写跨度（`0 秒–0 秒` 是无意义精确）。

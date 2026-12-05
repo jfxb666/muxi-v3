@@ -199,6 +199,8 @@ export interface DraftFootprintDto {
   sharingRatio: number;
   missingSizeAssets: number;
   empty: boolean;
+  /** 合并草稿后要面对几条时间线（§26.85）。 */
+  timelines: { timelines: number; totalMs: number; longestMs: number; shortestMs: number };
 }
 
 export interface DeliveryStartManyResultDto {
