@@ -54,6 +54,8 @@ export interface Mp4Facts {
   captionsRequested?: boolean;
   /** 逐段的「成片帧 vs 素材帧」比对结果；null/缺省表示没测到（不能当通过）。 */
   frameMatches?: readonly { index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }[] | null;
+  /** 图片片尾没能进入 MP4：时长要对齐主轨，并且必须如实说明少了一条轨。 */
+  outroSkipped?: "image" | null;
   /** 覆盖范围：没有它就只能说「核过的都对」，不能说「都对」。 */
   frameCoverage?: { checked: number[]; skipped: number[]; unverified: number[]; total: number } | null;
 }
@@ -83,6 +85,12 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
       : make("mp4_file_size", "A", "fail", "MP4 为空文件")
   );
 
+  if (facts.outroSkipped === "image") {
+    // 图片片尾不是视频流，ffmpeg 的 concat 拼不进去：宁可少一条轨，也要把这件事说出来。
+    checks.push(
+      make("mp4_outro_skipped", "A", "warn", "方案带图片片尾，MP4 只渲染了主轨：图片片尾需要单独编码后再拼接")
+    );
+  }
   if (facts.actualDurationMs === null) {
     checks.push(make("mp4_duration", "A", "warn", "无法读取 MP4 时长（ffprobe 失败）"));
   } else {

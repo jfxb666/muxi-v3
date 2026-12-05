@@ -669,6 +669,8 @@ export interface Mp4PortResult {
   frameMatches?: Array<{ index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }> | null;
   /** 画面比对的覆盖范围：核了哪些段、跳过哪些、哪些没核到。 */
   frameCoverage?: { checked: number[]; skipped: number[]; unverified: number[]; total: number } | null;
+  /** 图片片尾无法直接进入 MP4 拼接（不是视频流），置为 "image" 让 QA 如实记账。 */
+  outroSkipped?: "image" | null;
   /** 字幕是否真的烧进画面；旁挂 SRT 路径留作核对。 */
   subtitlesBurned?: boolean;
   srtPath?: string | null;
@@ -843,7 +845,10 @@ function finishMp4(
     exists: result.sizeBytes > 0,
     outputOnDisk,
     sizeBytes: result.sizeBytes,
-    expectedDurationMs: plan.expectedDurationMs,
+    expectedDurationMs:
+      result.outroSkipped === "image"
+        ? plan.expectedDurationMs - (plan.spec.outro?.durationMs ?? 0)
+        : plan.expectedDurationMs,
     actualDurationMs: result.durationMs,
     rate: rateOf(plan),
     expectedSequence: plan.spec.segments.map((segment) => segment.assetId),
@@ -851,6 +856,7 @@ function finishMp4(
     sequenceVerified: result.sequenceSource === "probed",
     frameMatches: result.frameMatches ?? null,
     frameCoverage: result.frameCoverage ?? null,
+    outroSkipped: result.outroSkipped ?? null,
     subtitlesBurned: result.subtitlesBurned === true,
     srtPath: result.srtPath ?? null,
     captionsRequested: plan.spec.captions.mode === "burned_in" && plan.spec.captions.segments.length > 0,

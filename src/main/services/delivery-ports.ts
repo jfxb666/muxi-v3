@@ -19,7 +19,7 @@ import {
   type NativeTimelineTemplate,
 } from "../workflows/short-drama-batch/jianying-adapter";
 import type { DeliveryPortContext, DeliveryPorts, JianyingPortResult, Mp4PortResult } from "./delivery-service";
-import { absoluteSourcePath, buildNativeDraftVariant } from "./delivery-jianying-input";
+import { absoluteSourcePath, buildNativeDraftVariant, overlayMediaKind } from "./delivery-jianying-input";
 
 /**
  * SPEC-10 §10：生产端口。
@@ -140,6 +140,22 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         };
       });
 
+      // 片尾（旧版规格）：视频片尾可以直接拼在最后一帧之后；图片片尾不是视频流，
+      // 拼不进去，只能留痕（QA 会把这件事记成 warn，而不是假装主轨就是全长）。
+      let outroSkipped: "image" | null = null;
+      const outro = spec.outro;
+      if (outro?.relPath) {
+        const outroKind = overlayMediaKind(outro.relPath);
+        const outroPath = absoluteSourcePath(project.root_path, outro.relPath);
+        if (!fs.existsSync(outroPath)) {
+          throw new DeliveryError("source_missing", `片尾素材不存在：${outro.relPath}`, { assetId: outro.assetId });
+        }
+        if (outroKind === "video") {
+          segments.push({ inputPath: outroPath, startMs: 0, endMs: outro.durationMs, hasAudio: true });
+        } else {
+          outroSkipped = "image";
+        }
+      }
       context.onProgress({ stage: "rendering", percent: 0 });
       try {
         await ffmpegRenderSegments({
@@ -212,6 +228,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         durationMs: probe?.durationMs ?? null,
         sequence: spec.segments.map((segment) => segment.assetId),
         sequenceSource: "spec",
+        outroSkipped,
         frameMatches: frames ? frames.matches : null,
         subtitlesBurned: burn.burn,
         srtPath,

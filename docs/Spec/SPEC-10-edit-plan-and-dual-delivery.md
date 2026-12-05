@@ -1588,6 +1588,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百七十三轮：备份与诊断的结构只留一份（`backup-service.ts`、`diagnostics-service.ts`，§25.173）——服务层改为共享 DTO 的别名 |
 | 2026-12-05 | 第一百七十四轮：批次分组的估算/校验/相似度/分配类型化（`shared/dto/batch.ts`，§25.174）——棘轮 127 → 118 |
 | 2026-12-05 | 第一百七十五轮：CEP 覆盖层对齐旧版（`src/main/edit-plan/from-variant.ts`，§26）——把片尾/模板两条独立轨写进 CEP，并把三处口径冲突留空等裁定 |
+| 2026-12-05 | 第一百七十六轮：片尾进 MP4 的两种结局（`delivery-ports.ts`、`delivery-qa.ts`，§26.4）——视频片尾真的拼接，图片片尾记 warn 并按主轨核对时长 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5127,6 +5128,16 @@ expect(service).not.toContain("export interface BackupManifest {");
    - (c) 导入时就登记进 `assets`（会改变素材库语义与去重规则）。
 2. **`expectedDurationMs` 含片尾 vs 批次时长预算只看主轨。** 旧版批次预算只约束主轨（片尾是独立轨，不计入方案时长）；CEP 的 `expectedDurationMs = Σ片段 + 片尾`。当前处置：`from-variant.ts` 的预算告警**仍按主轨**计算（`totalMs = mainDurationMs`），而 CEP 的 `expectedDurationMs` 含片尾——两者会在「方案刚好卡在区间上界 + 有片尾」时出现「预算告警不报、校验却可能超窗」的分歧。需要口径：预算是否把片尾算进去。
 3. **video 模板是否循环。** 旧版只写一条带 `durationMs` 的 item，没有循环标记；本轮按「不循环」写入（`loop` 仅 image 模板为 true）。若旧版剪映里实际是铺满（重复填充），这里应改为 `loop: true`。
+
+### 26.4 片尾进 MP4（同一轮补齐的连带项）
+
+旧版只产出剪映草稿，片尾只存在于草稿的第二条轨；新版多了一条 MP4 交付，因此必须自己回答「片尾进不进成片」。处置：
+
+- **视频片尾**：拼在最后一帧之后（`delivery-ports.ts` 的 mp4 端口把它作为额外一段追加），成片时长 = 主轨 + 片尾，`mp4_duration` 按该期望值核对。
+- **图片片尾**：不是视频流，`ffmpeg` 的 concat 拼不进去。**不假装成功**——`outroSkipped: "image"` 回传，QA 记 `mp4_outro_skipped`（A 类 warn，文案「MP4 只渲染了主轨：图片片尾需要单独编码后再拼接」），并且 `mp4_duration` 的期望值扣除片尾（否则一张图片片尾会让每条交付都误报时长漂移）。
+- 段序与画面来源比对仍只覆盖主轨：片尾是追加在末尾的，主轨各段在时间线上的偏移不变。
+
+**验证**：`tests/delivery-mp4-outro.test.ts` 2 例（真 FFmpeg）——视频片尾成片 3500ms 且无 `mp4_outro_skipped`；图片片尾记 warn 且时长按 2000ms 主轨核对通过。全量 **244 文件 / 1627 用例 PASS**。
 
 ### 26.3 验证
 

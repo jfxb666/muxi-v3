@@ -45,7 +45,7 @@ export function absoluteSourcePath(rootPath: string, relPath: string): string {
   return path.isAbsolute(relPath) ? relPath : path.join(rootPath, relPath);
 }
 
-function imageKind(relPath: string): "video" | "image" {
+export function overlayMediaKind(relPath: string): "video" | "image" {
   return /\.(png|jpe?g|webp|bmp)$/i.test(relPath) ? "image" : "video";
 }
 
@@ -86,7 +86,7 @@ export function nativeOutroFor(overlay: CepOverlay | null, rootPath: string): Na
   if (!overlay || !overlay.relPath) return undefined;
   return {
     sourcePath: absoluteSourcePath(rootPath, overlay.relPath),
-    kind: imageKind(overlay.relPath),
+    kind: overlayMediaKind(overlay.relPath),
     durationMs: overlay.durationMs,
   };
 }
@@ -95,7 +95,7 @@ export function nativeTemplateFor(overlay: CepOverlay | null, rootPath: string):
   if (!overlay || !overlay.relPath) return undefined;
   return {
     sourcePath: absoluteSourcePath(rootPath, overlay.relPath),
-    kind: imageKind(overlay.relPath),
+    kind: overlayMediaKind(overlay.relPath),
     durationMs: overlay.durationMs,
   };
 }
