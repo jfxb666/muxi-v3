@@ -327,3 +327,16 @@ export const agentRunStartSchema = z.object({
 
 export const agentRunIdSchema = z.object({ runId: z.string().uuid() });
 export const agentRunListSchema = z.object({ projectId: z.string().uuid() });
+
+// 开发者对话曾用 z.string().max(2000) 的历史内容上限，与 AI 聊天的 1600 是第三个数；
+// 同一个「历史消息」概念只该有一个上限（§25.166）。
+export const developerChatSchema = z.object({
+  message: z.string().trim().min(1).max(4000),
+  history: z.array(chatHistoryEntrySchema).max(CHAT_HISTORY_LIMIT).optional(),
+});
+
+export const developerPatchIdSchema = z.object({ patchId: z.string().uuid() });
+
+export const developerCheckSchema = z.object({
+  command: z.enum(["typecheck", "test", "build"]),
+});

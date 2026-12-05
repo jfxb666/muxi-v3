@@ -58,7 +58,7 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, assignTemplatesSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, aiAnalyzeSchema, aiRequestPreviewSchema, portfolioKnowledgeSearchSchema, portfolioChatSchema, agentChatSchema, agentRunStartSchema, agentRunIdSchema, agentRunListSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
+  createProjectSchema, assignTemplatesSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, aiAnalyzeSchema, aiRequestPreviewSchema, portfolioKnowledgeSearchSchema, portfolioChatSchema, agentChatSchema, agentRunStartSchema, agentRunIdSchema, agentRunListSchema, developerChatSchema, developerPatchIdSchema, developerCheckSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema, workflowCreateSchema, workflowDispatchSchema, workflowEventsSchema, workflowStageRefSchema, workflowInvalidateStageSchema, workflowGcRunSchema,
 } from "../../shared/schemas/ipc";
@@ -484,10 +484,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:developerAgent:chat", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        message: z.string().trim().min(1).max(4000),
-        history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(2000) })).max(8).optional(),
-      }), raw);
+      const input = validate(developerChatSchema, raw);
       const result = await developerAgent.replyToDeveloperAgent(input);
       const workspace = developerAgent.getDeveloperWorkspace();
       if (workspace.configured && workspace.path) {
@@ -499,7 +496,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:developerAgent:getPatch", (_event, raw: unknown) => {
     try {
-      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      const { patchId } = validate(developerPatchIdSchema, raw);
       const patch = developerAgent.getPendingDeveloperPatch(patchId);
       if (!patch) throw new Error("待审查补丁不存在或已过期");
       return ok(patch);
@@ -508,14 +505,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:developerAgent:discardPatch", (_event, raw: unknown) => {
     try {
-      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      const { patchId } = validate(developerPatchIdSchema, raw);
       return ok({ discarded: developerAgent.discardDeveloperPatch(patchId) });
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:developerAgent:applyPatch", async (event, raw: unknown) => {
     try {
-      const { patchId } = validate(z.object({ patchId: z.string().uuid() }), raw);
+      const { patchId } = validate(developerPatchIdSchema, raw);
       const patch = developerAgent.getPendingDeveloperPatch(patchId);
       if (!patch) throw new Error("待审查补丁不存在或已过期");
       const win = BrowserWindow.fromWebContents(event.sender);
@@ -537,7 +534,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:developerAgent:runCheck", async (event, raw: unknown) => {
     try {
-      const { command } = validate(z.object({ command: z.enum(["typecheck", "test", "build"]) }), raw);
+      const { command } = validate(developerCheckSchema, raw);
       const preview = await developerAgent.getDeveloperCheckPreview(command);
       const win = BrowserWindow.fromWebContents(event.sender);
       if (!win) throw new Error("无窗口上下文，无法确认验证命令");

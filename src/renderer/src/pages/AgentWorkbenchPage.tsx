@@ -333,7 +333,7 @@ export function AgentWorkbenchPage() {
     setDeveloperBusy(true);
     setNotice("");
     try {
-      const result = await window.muxi.developerAgent.chat({ message, history: developerChat.slice(-8) }) as Result<{ reply: string; pendingPatch: { id: string } | null }>;
+      const result = await window.muxi.developerAgent.chat({ message, history: trimChatHistory(developerChat) }) as Result<{ reply: string; pendingPatch: { id: string } | null }>;
       if (!result.ok) throw new Error(result.error);
       if (sentAt !== sendSequence.current) return;
       setDeveloperChat((current) => [...current, { role: "assistant", content: result.data.reply }]);

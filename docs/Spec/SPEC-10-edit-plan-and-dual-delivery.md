@@ -1578,6 +1578,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百六十三轮：批次剩余十二个入口契约化，挖出「界面传不进去」的 `maxHookReuse`/`maxEndingReuse`（`src/shared/schemas/ipc.ts` + `batch-contracts.ts`，§25.163）——服务端一直支持，界面从来没有传过 |
 | 2026-12-05 | 第一百六十四轮：Provider 入参契约化，读角色的枚举把「拼错」和「没设」分开（`src/shared/schemas/ipc.ts` + `provider-contracts.ts`，§25.164）——getRole 曾用宽容字符串，打错一字母即显示「未配置」 |
 | 2026-12-05 | 第一百六十五轮：两个聊天入口共用历史上限，界面先裁剪（`chat-limits.ts` + `chat-history.ts`，§25.165）——agentChat 曾限 1200 字，1300 字的回复会让下一次提问整次失败 |
+| 2026-12-05 | 第一百六十六轮：开发者对话的历史也并入共享上限（`developerChatSchema` + `trimChatHistory`，§25.166）——「历史消息」曾有三个上限：1200 / 1600 / 2000 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4835,3 +4836,19 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **取舍**：截的是**尾部**（保留开头）。历史消息是上下文而不是证据，开头通常带主题，尾部丢掉的代价最小；反过来截头会让模型以为对话从中间开始。
 
 **验收**：`tsc -b --noEmit` 0 error；全量 **238 文件 / 1586 用例 PASS**；`npm run build` PASS。用例：`tests/ai-input-schemas.test.ts`（1300 字在两个入口都通过、1601 字都拒、第 9 条历史被拒、`approved` 只能是 true）、`tests/chat-history.test.ts`（条数、截断、角色、不可变、上限可注入）。
+
+### 25.166 开发者对话的历史也是同一条上限（2026-12-05，第一百六十六轮）
+
+上一轮把两个 AI 聊天入口的历史内容上限统一到 1600 并让界面先裁剪。开发者对话是**第三条**路径，上限 2000，界面同样只做 `slice(-8)`。
+
+同一个「历史消息」概念在仓库里曾有三个数：1200、1600、2000。结局是一样的：只要界面按一种方式拼装，总有一个入口会在某条长回复之后整次失败。这轮把开发者对话也接到共享上限上：
+
+- `developerChatSchema` 的 `message` 仍允许 4000（开发者描述问题确实更长），但 `history` 用 `chatHistoryEntrySchema` + `CHAT_HISTORY_LIMIT`；
+- `AgentWorkbenchPage` 的开发者发送改用 `trimChatHistory(developerChat)`；
+- 五个入口具名化（`developerChatSchema`、`developerPatchIdSchema`、`developerCheckSchema`），匿名计数 **44 → 39**。
+
+**为什么消息上限保持 4000 而历史统一 1600**
+
+消息是用户此刻要说的话，长度是用户意图；历史是模型给的上下文，长度由模型决定、用户无法控制。前者可以放宽（用户自己承担啰嗦的代价），后者必须有确定上限（否则一次长回复就毁掉后续对话）。
+
+**验收**：`tsc -b --noEmit` 0 error；全量 **239 文件 / 1591 用例 PASS**；`npm run build` PASS。用例 `tests/developer-input-schemas.test.ts`：1600 通过 / 1601 拒、第 9 条历史拒、4000 字消息通过 / 4001 拒 / 空白拒、补丁 id 必须 uuid、验证命令只允许三种（`npm test` 这种字符串被拒——它必须走白名单枚举，不能被拼成 shell 命令）。
