@@ -58,7 +58,7 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, assignTemplatesSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, aiAnalyzeSchema, aiRequestPreviewSchema, portfolioKnowledgeSearchSchema, portfolioChatSchema, agentChatSchema, agentRunStartSchema, agentRunIdSchema, agentRunListSchema, developerChatSchema, developerPatchIdSchema, developerCheckSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
+  createProjectSchema, assignTemplatesSchema, storyReviewSchema, storyReviewImpactSchema, storyEntityCreateSchema, storyEventCreateSchema, storyRelationCreateSchema, storyEventLinkCreateSchema, storyThreadCreateSchema, storyCandidateLinkSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, aiAnalyzeSchema, aiRequestPreviewSchema, portfolioKnowledgeSearchSchema, portfolioChatSchema, agentChatSchema, agentRunStartSchema, agentRunIdSchema, agentRunListSchema, developerChatSchema, developerPatchIdSchema, developerCheckSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema, workflowCreateSchema, workflowDispatchSchema, workflowEventsSchema, workflowStageRefSchema, workflowInvalidateStageSchema, workflowGcRunSchema,
 } from "../../shared/schemas/ipc";
@@ -1059,12 +1059,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:storyKnowledge:review", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        itemType: z.enum(["entity", "relation", "event", "event_link", "thread", "candidate_link"]),
-        itemId: z.string().uuid(),
-        reviewStatus: z.enum(["needs_review", "human_confirmed", "rejected"]),
-      }), raw);
+      const input = validate(storyReviewSchema, raw);
       if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
       return ok(storyKnowledgeService.updateStoryReviewStatus(input));
     } catch (err) { return fail(err); }
@@ -1072,28 +1067,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:storyKnowledge:reviewImpact", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        itemType: z.enum(["entity", "relation", "event", "event_link", "thread", "candidate_link"]),
-        itemId: z.string().uuid(),
-      }), raw);
+      const input = validate(storyReviewImpactSchema, raw);
       return ok(storyReviewImpactService.describeReviewImpact(input.projectId, input.itemType, input.itemId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:storyKnowledge:createEntity", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        entityType: z.enum(["person", "place", "organization", "object", "unknown"]),
-        name: z.string().trim().min(1).max(200),
-        canonicalName: z.string().max(200).optional(),
-        aliases: z.array(z.string().max(200)).max(50).optional(),
-        description: z.string().max(4000).optional(),
-        confidence: z.enum(["low", "medium", "high"]).optional(),
-        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
-        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
-      }), raw);
+      const input = validate(storyEntityCreateSchema, raw);
       if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
       return ok(storyKnowledgeService.createStoryEntity(input));
     } catch (err) { return fail(err); }
@@ -1101,21 +1082,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:storyKnowledge:createEvent", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        sourceAssetId: z.string().uuid(),
-        episodeOrder: z.number().int().min(0),
-        sourceStartMs: z.number().int().min(0),
-        sourceEndMs: z.number().int().min(1),
-        eventOrder: z.number().int().min(0),
-        eventType: z.string().max(80).optional(),
-        title: z.string().trim().min(1).max(300),
-        description: z.string().max(8000).optional(),
-        confidence: z.enum(["low", "medium", "high"]).optional(),
-        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
-        participantIds: z.array(z.object({ entityId: z.string().uuid(), role: z.string().max(100).optional() })).max(100).optional(),
-        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
-      }), raw);
+      const input = validate(storyEventCreateSchema, raw);
       if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
       return ok(storyKnowledgeService.createStoryEvent(input));
     } catch (err) { return fail(err); }
@@ -1123,64 +1090,28 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:storyKnowledge:createRelation", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        subjectEntityId: z.string().uuid(),
-        objectEntityId: z.string().uuid(),
-        relationType: z.string().trim().min(1).max(100),
-        description: z.string().max(4000).optional(),
-        confidence: z.enum(["low", "medium", "high"]).optional(),
-        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
-        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
-      }), raw);
+      const input = validate(storyRelationCreateSchema, raw);
       return ok(storyKnowledgeService.createStoryRelation(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:storyKnowledge:createEventLink", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        fromEventId: z.string().uuid(),
-        toEventId: z.string().uuid(),
-        linkType: z.enum(["causes", "precedes", "enables", "reveals", "contradicts", "related"]),
-        description: z.string().max(4000).optional(),
-        confidence: z.enum(["low", "medium", "high"]).optional(),
-        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
-        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
-      }), raw);
+      const input = validate(storyEventLinkCreateSchema, raw);
       return ok(storyKnowledgeService.createStoryEventLink(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:storyKnowledge:createThread", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        threadType: z.enum(["conflict", "emotion", "suspense"]),
-        title: z.string().trim().min(1).max(300),
-        description: z.string().max(8000).optional(),
-        confidence: z.enum(["low", "medium", "high"]).optional(),
-        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
-        events: z.array(z.object({ eventId: z.string().uuid(), role: z.string().max(100).optional() })).max(500).optional(),
-        evidenceIds: z.array(z.string().uuid()).max(100).optional(),
-      }), raw);
+      const input = validate(storyThreadCreateSchema, raw);
       return ok(storyKnowledgeService.createStoryThread(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:storyKnowledge:linkCandidate", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        candidateId: z.string().uuid(),
-        eventId: z.string().uuid(),
-        threadId: z.string().uuid().optional(),
-        role: z.enum(["hook", "body", "ending", "supporting"]),
-        confidence: z.enum(["low", "medium", "high"]).optional(),
-        reviewStatus: z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]).optional(),
-        rationale: z.string().max(2000).optional(),
-      }), raw);
+      const input = validate(storyCandidateLinkSchema, raw);
       return ok(storyKnowledgeService.linkCandidateToStoryEvent(input));
     } catch (err) { return fail(err); }
   });

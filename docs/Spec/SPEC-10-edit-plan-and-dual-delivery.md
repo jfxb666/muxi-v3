@@ -1579,6 +1579,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百六十四轮：Provider 入参契约化，读角色的枚举把「拼错」和「没设」分开（`src/shared/schemas/ipc.ts` + `provider-contracts.ts`，§25.164）——getRole 曾用宽容字符串，打错一字母即显示「未配置」 |
 | 2026-12-05 | 第一百六十五轮：两个聊天入口共用历史上限，界面先裁剪（`chat-limits.ts` + `chat-history.ts`，§25.165）——agentChat 曾限 1200 字，1300 字的回复会让下一次提问整次失败 |
 | 2026-12-05 | 第一百六十六轮：开发者对话的历史也并入共享上限（`developerChatSchema` + `trimChatHistory`，§25.166）——「历史消息」曾有三个上限：1200 / 1600 / 2000 |
+| 2026-12-05 | 第一百六十七轮：剧情知识图谱的八个入参具名化（`storyReviewSchema` + `story-contracts.ts`，§25.167）——审阅状态与审阅目标拆成两个枚举 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4852,3 +4853,28 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 消息是用户此刻要说的话，长度是用户意图；历史是模型给的上下文，长度由模型决定、用户无法控制。前者可以放宽（用户自己承担啰嗦的代价），后者必须有确定上限（否则一次长回复就毁掉后续对话）。
 
 **验收**：`tsc -b --noEmit` 0 error；全量 **239 文件 / 1591 用例 PASS**；`npm run build` PASS。用例 `tests/developer-input-schemas.test.ts`：1600 通过 / 1601 拒、第 9 条历史拒、4000 字消息通过 / 4001 拒 / 空白拒、补丁 id 必须 uuid、验证命令只允许三种（`npm test` 这种字符串被拒——它必须走白名单枚举，不能被拼成 shell 命令）。
+
+### 25.167 剧情知识图谱的入参：错位的代价是「挂错人」（2026-12-05，第一百六十七轮）
+
+这一组和前面几组不同。批次、provider、聊天历史的字段写错，结果是参数被忽略或报错；图谱的字段写错**不会报错**——实体「张三」和「张二」是同一个 schema 的两个合法输入，把线索挂到另一个事件上也是合法输入。所以这组的契约值得逐字段钉死。
+
+**发现的语义分叉**：审阅这件事有两个枚举，之前混在一起看：
+
+- `reviewStatus`（写入用，四值）`inferred | needs_review | human_confirmed | rejected` —— AI 推断出来的东西初始是 `inferred`；
+- 人审的目标状态（三值）`needs_review | human_confirmed | rejected` —— **不能把一条记录「审成 inferred」**。
+
+两者如果共用一个 schema，界面上就会出现「把这个实体审阅为：inferred」这种无意义选项，而服务端会照单接受。现在拆成 `storyReviewStatusSchema` 与 `storyReviewTargetSchema`。
+
+**八个 handler 具名化**：`storyReviewSchema`、`storyReviewImpactSchema`、`storyEntityCreateSchema`、`storyEventCreateSchema`、`storyRelationCreateSchema`、`storyEventLinkCreateSchema`、`storyThreadCreateSchema`、`storyCandidateLinkSchema`。匿名计数 **39 → 31**。
+
+**`src/preload/story-contracts.ts`**：八个 Input 类型 + 四个枚举别名，注释写清「审阅目标不含 inferred」「事件关联只有六种因果」。`tests/story-input-schemas.test.ts` 用 `Equal<keyof …>` 双向比较八个形状，再逐条钉住边界：
+
+- `name: "   "` 被 `trim().min(1)` 拒（空白不是名字）；
+- `sourceEndMs: 0` 拒、`1` 通过（半开区间不能退化成空区间）；
+- `aliases` 51 个拒、`participantIds` 101 个拒（上限是契约的一部分）；
+- `linkType: "follows"`、`threadType: "mystery"`、`role: "outro"`、`itemType: "candidate"` 全部拒——拼错的枚举不该被当成新种类默默存下来；
+- `subjectEntityId: "张三"` 拒（关系两端必须是 uuid，名字不是 id）。
+
+**一个没改的发现，写在这里备查**：`createEntity` / `createEvent` 的 handler 里有 `if (!projectService.getProjectById(projectId)) throw new Error("项目不存在")`，而 `createRelation` / `createEventLink` / `createThread` / `linkCandidate` 没有这层检查。它不在这轮范围内（属于 handler 行为而非入参契约），但如果服务层没有隐式校验，跨项目挂接就是可能的——下一轮先核实服务层，再决定是否补。
+
+**验收**：`tsc -b --noEmit` 0 error；`tests/story-input-schemas.test.ts` + 棘轮 10 例 PASS；全量 **240 文件 / 1599 用例 PASS**；`npm run build` PASS。

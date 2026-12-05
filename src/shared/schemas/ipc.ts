@@ -340,3 +340,113 @@ export const developerPatchIdSchema = z.object({ patchId: z.string().uuid() });
 export const developerCheckSchema = z.object({
   command: z.enum(["typecheck", "test", "build"]),
 });
+
+/**
+ * 剧情知识图谱的入参（§25.167）。
+ *
+ * 这组的错位比别处更隐蔽：实体、事件、关系、线索四张表通过 uuid 互相引用，
+ * 字段写错不会报错——只会把「张三」写成「张二」，或者把线索挂到另一个事件上。
+ */
+export const storyItemTypeSchema = z.enum([
+  "entity",
+  "relation",
+  "event",
+  "event_link",
+  "thread",
+  "candidate_link",
+]);
+
+export const storyReviewStatusSchema = z.enum(["inferred", "needs_review", "human_confirmed", "rejected"]);
+export const storyReviewTargetSchema = z.enum(["needs_review", "human_confirmed", "rejected"]);
+export const storyConfidenceSchema = z.enum(["low", "medium", "high"]);
+
+export const storyReviewSchema = z.object({
+  projectId: z.string().uuid(),
+  itemType: storyItemTypeSchema,
+  itemId: z.string().uuid(),
+  reviewStatus: storyReviewTargetSchema,
+});
+
+export const storyReviewImpactSchema = z.object({
+  projectId: z.string().uuid(),
+  itemType: storyItemTypeSchema,
+  itemId: z.string().uuid(),
+});
+
+export const storyEntityCreateSchema = z.object({
+  projectId: z.string().uuid(),
+  entityType: z.enum(["person", "place", "organization", "object", "unknown"]),
+  name: z.string().trim().min(1).max(200),
+  canonicalName: z.string().max(200).optional(),
+  aliases: z.array(z.string().max(200)).max(50).optional(),
+  description: z.string().max(4000).optional(),
+  confidence: storyConfidenceSchema.optional(),
+  reviewStatus: storyReviewStatusSchema.optional(),
+  evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+});
+
+export const storyEventCreateSchema = z.object({
+  projectId: z.string().uuid(),
+  sourceAssetId: z.string().uuid(),
+  episodeOrder: z.number().int().min(0),
+  sourceStartMs: z.number().int().min(0),
+  sourceEndMs: z.number().int().min(1),
+  eventOrder: z.number().int().min(0),
+  eventType: z.string().max(80).optional(),
+  title: z.string().trim().min(1).max(300),
+  description: z.string().max(8000).optional(),
+  confidence: storyConfidenceSchema.optional(),
+  reviewStatus: storyReviewStatusSchema.optional(),
+  participantIds: z
+    .array(z.object({ entityId: z.string().uuid(), role: z.string().max(100).optional() }))
+    .max(100)
+    .optional(),
+  evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+});
+
+export const storyRelationCreateSchema = z.object({
+  projectId: z.string().uuid(),
+  subjectEntityId: z.string().uuid(),
+  objectEntityId: z.string().uuid(),
+  relationType: z.string().trim().min(1).max(100),
+  description: z.string().max(4000).optional(),
+  confidence: storyConfidenceSchema.optional(),
+  reviewStatus: storyReviewStatusSchema.optional(),
+  evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+});
+
+export const storyEventLinkCreateSchema = z.object({
+  projectId: z.string().uuid(),
+  fromEventId: z.string().uuid(),
+  toEventId: z.string().uuid(),
+  linkType: z.enum(["causes", "precedes", "enables", "reveals", "contradicts", "related"]),
+  description: z.string().max(4000).optional(),
+  confidence: storyConfidenceSchema.optional(),
+  reviewStatus: storyReviewStatusSchema.optional(),
+  evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+});
+
+export const storyThreadCreateSchema = z.object({
+  projectId: z.string().uuid(),
+  threadType: z.enum(["conflict", "emotion", "suspense"]),
+  title: z.string().trim().min(1).max(300),
+  description: z.string().max(8000).optional(),
+  confidence: storyConfidenceSchema.optional(),
+  reviewStatus: storyReviewStatusSchema.optional(),
+  events: z
+    .array(z.object({ eventId: z.string().uuid(), role: z.string().max(100).optional() }))
+    .max(500)
+    .optional(),
+  evidenceIds: z.array(z.string().uuid()).max(100).optional(),
+});
+
+export const storyCandidateLinkSchema = z.object({
+  projectId: z.string().uuid(),
+  candidateId: z.string().uuid(),
+  eventId: z.string().uuid(),
+  threadId: z.string().uuid().optional(),
+  role: z.enum(["hook", "body", "ending", "supporting"]),
+  confidence: storyConfidenceSchema.optional(),
+  reviewStatus: storyReviewStatusSchema.optional(),
+  rationale: z.string().max(2000).optional(),
+});

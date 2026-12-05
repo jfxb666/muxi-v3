@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  */
 
 const SOURCE = readFileSync(join(__dirname, "..", "src", "main", "ipc", "register-ipc.ts"), "utf8");
-const ANONYMOUS_SCHEMA_BASELINE = 39;
+const ANONYMOUS_SCHEMA_BASELINE = 31;
 
 function anonymousSchemas(): string[] {
   return [...SOURCE.matchAll(/validate\(\s*z\.object\(/g)].map((match, index) => String(index));
@@ -26,7 +26,16 @@ describe("IPC handler 里的匿名 schema 只减不增", () => {
 
   it("已契约化的五组不再出现匿名 z.object", () => {
     // 这五组的 handler 必须用具名 schema；出现匿名说明有人新写了一处。
-    for (const channel of ["muxi:assets:import", "muxi:batches:savePlan", "muxi:workflows:dispatch", "muxi:projects:create", "muxi:delivery:start"]) {
+    for (const channel of [
+      "muxi:assets:import",
+      "muxi:batches:savePlan",
+      "muxi:workflows:dispatch",
+      "muxi:projects:create",
+      "muxi:delivery:start",
+      "muxi:storyKnowledge:createEntity",
+      "muxi:storyKnowledge:createEvent",
+      "muxi:storyKnowledge:createRelation",
+    ]) {
       const index = SOURCE.indexOf(channel);
       if (index < 0) continue;
       const next = SOURCE.indexOf("ipcMain.handle(", index + 1);
