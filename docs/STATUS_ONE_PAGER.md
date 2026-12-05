@@ -1,6 +1,6 @@
 # MUXI 现状一页纸（自动生成，勿手改）
 
-生成于 2026-12-06 06:56:46 +0800 · HEAD 07cfb2a · 由 `scripts/status-one-pager.mjs` 从 SPEC 与验收快照抽取。
+生成于 2026-12-06 06:59:53 +0800 · HEAD a205499 · 由 `scripts/status-one-pager.mjs` 从 SPEC 与验收快照抽取。
 改事实请改责任源，然后重跑 `npm run status`。
 
 ## 怎么跑
@@ -15,7 +15,7 @@
 
 - 交付面（CEP + 双交付）注册 channel：**37** 个
 - 整个应用的 IPC channel：**195** 个
-- 验收快照：**34/34 PASS**（2026-12-06 04:41 +0800，HEAD a9d92a5）
+- 验收快照：**34/34 PASS**（2026-12-06 06:59 +0800，HEAD dfdba0e）
 - 真机剪映交付：未检查（跑 npm run env:check）
 
 ## 旧版十个阶段
