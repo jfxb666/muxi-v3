@@ -102,6 +102,11 @@ export interface DeliveryStartInput {
 }
 
 /** 批量交付（§25.132）：一次起多条计划，逐条核对版本指纹。 */
+/** 批次足迹入参（§26.11）：只读，用来给「一草稿多时间线」的取舍提供数字。 */
+export interface DeliveryFootprintInput {
+  batchId: string;
+}
+
 export interface DeliveryStartManyInput {
   editPlanIds: string[];
   /** 必填：每条计划的版本指纹（§25.133）。 */

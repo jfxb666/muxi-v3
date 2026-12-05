@@ -184,6 +184,21 @@ export interface DeliveryExportResultDto {
   path: string;
 }
 
+/** 批次内「可交付方案」的磁盘足迹（SPEC §26.11）：用来给「一草稿多时间线」的取舍提供数字。 */
+export interface DraftFootprintDto {
+  batchId: string;
+  plans: number;
+  currentDrafts: number;
+  mergedDrafts: number;
+  currentMediaBytes: number;
+  mergedMediaBytes: number;
+  savedBytes: number;
+  savedRatio: number;
+  sharingRatio: number;
+  missingSizeAssets: number;
+  empty: boolean;
+}
+
 export interface DeliveryStartManyResultDto {
   started: Array<{ editPlanId: string; jobIds: string[] }>;
   failed: Array<{ editPlanId: string; code: string; message: string }>;

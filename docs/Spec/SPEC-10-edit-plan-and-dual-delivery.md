@@ -1125,6 +1125,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:diskUsage` | `{ projectId }` | `DiskUsageReportDto` | 成品/草稿/数据库三处占用：只扫不删、有界扫描（§25.115） |
 | `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
 | `muxi:delivery:chainHistory` | `{ editPlanId, limit? }` | `DeliveryChainHistoryDto` |版本链上这个方案交出去过几次、哪一版成的（§25.142） |
+| `muxi:delivery:draftFootprint` | `{ batchId }` | `DraftFootprintDto` |这个批次交付时会有几个草稿、素材复制多少字节（§26.11） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
@@ -5308,3 +5309,27 @@ expect(service).not.toContain("export interface BackupManifest {");
 **取舍**：没有为了让表好看而删掉 `audio-index` / `audio-snap` 的「只做建议」备注——那是真实的行为差异（自动吸附会改段长、撞批次预算），删掉就等于把谨慎说成完备。
 
 **验收**：`tests/spec-stage-table.test.ts` 4 例；`tests/edit-plan-captions.test.ts` + `tests/delivery-subtitle-burn.test.ts` + `tests/caption-burn-choice.test.ts` 16 例；全量 **252 文件 / 1667 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 26.11 把「一方案一草稿」的代价算出来，而不是各自表述（2026-12-05，第一百八十三轮）
+
+**背景**：`§26.5` 列出了 (a) 保持一方案一草稿、(b) 批次级单草稿多时间线、(c) 并存三条路，但一直停在「听起来 (b) 更省」。省多少、省不省，取决于**同一批次里有多少素材被多条方案共享**——这在真实项目里是数据问题，不是判断问题。
+
+**做法**：只测量，不改架构。
+
+- `src/shared/plan-footprint.ts` 的 `footprintModel({ plans, unionMediaBytes, unionMediaFiles })`：
+  - `currentDrafts = 方案数`（现状每个方案一个草稿目录）；
+  - `mergedDrafts = 有方案时 1`；
+  - `currentMediaBytes = Σ 每条方案自身素材`（方案内按 sha 去重）；
+  - `mergedMediaBytes = 全批次并集`；
+  - `savedBytes / savedRatio = 差值`；`sharingRatio = 1 - 并集/逐条之和`（单方案时定义 0，没有可比对象）。
+- `footprintLine(model, formatBytes)` 只陈述数字与前提：单方案说「没有差别」、零共享说「省不到空间」、有共享才给百分比。**不给推荐**——取舍在 §26.2 的产品口径。
+- `src/main/services/draft-footprint-service.ts` 的 `batchDraftFootprint(batchId)` 从库里取数：口径与 `delivery-batch-select` 一致（只算 `validated|locked`，同方案只取最高 `planVersion`），素材字节只认 `assets.file_size_bytes`，缺失大小的**不估**、单独计 `missingSizeAssets`；`spec_json` 解析失败视为没有素材并置 `empty`，宁可少算不瞎算。
+- IPC `muxi:delivery:draftFootprint`（`{ batchId }` → `DraftFootprintDto`），面板在「交付本批次 N 条」旁显示一行实测结论。
+
+**为什么放在 `src/shared`**：主进程要算、渲染层要拼文案，两处各写一份必然漂移。函数只有一份，渲染层用 `formatBytes` 注入展示格式。
+
+**踩到的两处真事实**：
+1. `edit_plans.variant_id` 有外键指向 `variants`，`batch_id` 指向 `batches`——测试夹具必须先建批次与方案行，否则 `FOREIGN KEY constraint failed`（我第一版就撞上了）。
+2. 我一开始把期望值写成「两方案各用 a1+a2，合计 600 MB」，实际夹具里第二条只用了 a1，正确合计是 400 MB。**是测试纠正了我的心算**，实现没问题。
+
+**验收**：`tests/plan-footprint.test.ts` 5 例（共用素材省 2/3、零共享、单方案、空批次、脏数据不给负值）+ `tests/draft-footprint-service.test.ts` 4 例（只取最高版本、缺大小报数、被取代/未校验不计、坏 spec 标 `empty`）。全量 **254 文件 / 1676 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

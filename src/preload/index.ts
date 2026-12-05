@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryBaselineInput, DeliveryHealthInput, DeliveryOverviewInput, DeliveryStatsInput,
-  DeliveryReclaimHistoryInput, DeliveryReclaimInput, DeliveryReclaimablesInput, DeliveryDiskUsageInput, DeliveryPlanHistoryInput, DeliveryChainHistoryInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
+  DeliveryReclaimHistoryInput, DeliveryReclaimInput, DeliveryReclaimablesInput, DeliveryDiskUsageInput, DeliveryPlanHistoryInput, DeliveryChainHistoryInput, DeliveryFootprintInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
   DeliveryRetryInput, DeliveryStartInput, DeliveryStartManyInput, EditPlanCreateInput, EditPlanDiffInput,
   EditPlanFromBatchInput, EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
@@ -358,6 +358,7 @@ const api = {
     diskUsage: (input: DeliveryDiskUsageInput) => invokeDelivery("muxi:delivery:diskUsage", input),
     planHistory: (input: DeliveryPlanHistoryInput) => invokeDelivery("muxi:delivery:planHistory", input),
     chainHistory: (input: DeliveryChainHistoryInput) => invokeDelivery("muxi:delivery:chainHistory", input),
+    draftFootprint: (input: DeliveryFootprintInput) => invokeDelivery("muxi:delivery:draftFootprint", input),
   },
   appVersion: "0.2.3",
 };

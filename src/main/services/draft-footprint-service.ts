@@ -1,0 +1,102 @@
+import { getDatabase } from "../database/connection";
+import { footprintModel, type FootprintModel, type FootprintPlan } from "../../shared/plan-footprint";
+
+/**
+ * 批次内「可交付方案」的磁盘足迹（SPEC §26.11）。
+ *
+ * 口径与 `delivery-batch-select.ts` 的 `batchDeliverablePlans` 一致：只算 `validated|locked`，
+ * 同一方案只取 `planVersion` 最大的一版——因为那才是「批量交付」真的会建草稿的集合。
+ * 字节只认 `assets.file_size_bytes`；缺大小的素材不计入字节，但在 `missingSizeAssets` 里报数，
+ * 免得把一个偏小的数字当成全貌。
+ */
+export interface DraftFootprint {
+  batchId: string;
+  model: FootprintModel;
+  plans: Array<{ planId: string; planVersion: number; variantId: string | null }>;
+  /** 没有登记文件大小的素材条数（字节总计因此偏低）。 */
+  missingSizeAssets: number;
+  /** 有方案但一条素材都解析不出来时为 true：此时任何字节结论都不可信。 */
+  empty: boolean;
+}
+
+interface PlanRow {
+  id: string;
+  variant_id: string | null;
+  plan_version: number;
+  spec_json: string;
+}
+
+interface AssetRow {
+  content_hash: string | null;
+  file_size_bytes: number | null;
+}
+
+export function batchDraftFootprint(batchId: string): DraftFootprint {
+  const db = getDatabase();
+  const rows = db
+    .prepare(
+      `SELECT id, variant_id, plan_version, spec_json
+         FROM edit_plans
+        WHERE batch_id = ?
+          AND status IN ('validated', 'locked')
+        ORDER BY plan_version DESC, id ASC`
+    )
+    .all(batchId) as unknown as PlanRow[];
+
+  const newestPerVariant = new Map<string, PlanRow>();
+  for (const row of rows) {
+    const key = row.variant_id ?? row.id;
+    if (!newestPerVariant.has(key)) newestPerVariant.set(key, row);
+  }
+
+  const plans: FootprintPlan[] = [];
+  const kept: DraftFootprint["plans"] = [];
+  const union = new Map<string, number>();
+  let missingSizeAssets = 0;
+
+  for (const row of newestPerVariant.values()) {
+    const assetIds = readAssetIds(row.spec_json);
+    const seen = new Set<string>();
+    let bytes = 0;
+    let files = 0;
+    for (const assetId of assetIds) {
+      if (seen.has(assetId)) continue;
+      seen.add(assetId);
+      const asset = db
+        .prepare("SELECT content_hash, file_size_bytes FROM assets WHERE id = ?")
+        .get(assetId) as unknown as AssetRow | undefined;
+      if (!asset) continue;
+      const size = asset.file_size_bytes;
+      if (size === null || size === undefined) {
+        missingSizeAssets += 1;
+        continue;
+      }
+      bytes += Math.max(0, size);
+      files += 1;
+      const key = asset.content_hash ?? assetId;
+      union.set(key, Math.max(union.get(key) ?? 0, Math.max(0, size)));
+    }
+    plans.push({ planId: row.id, planVersion: row.plan_version, mediaBytes: bytes, mediaFiles: files });
+    kept.push({ planId: row.id, planVersion: row.plan_version, variantId: row.variant_id });
+  }
+
+  const unionMediaBytes = [...union.values()].reduce((sum, value) => sum + value, 0);
+  return {
+    batchId,
+    model: footprintModel({ plans, unionMediaBytes, unionMediaFiles: union.size }),
+    plans: kept,
+    missingSizeAssets,
+    empty: plans.length > 0 && union.size === 0,
+  };
+}
+
+function readAssetIds(specJson: string): string[] {
+  try {
+    const parsed = JSON.parse(specJson) as { sources?: Array<{ assetId?: unknown }> };
+    const sources = Array.isArray(parsed.sources) ? parsed.sources : [];
+    return sources.map((source) => (typeof source.assetId === "string" ? source.assetId : "")).filter(Boolean);
+  } catch {
+    // 读不出来的 spec 视为没有素材：宁可少算，不要瞎算。
+    return [];
+  }
+}

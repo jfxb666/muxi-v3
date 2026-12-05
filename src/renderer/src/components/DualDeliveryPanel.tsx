@@ -70,6 +70,7 @@ import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
 import { PLAN_BUCKET_COPY, bucketForCounts } from "../lib/delivery-plan-view";
 import { batchDeliverableNote, batchDeliverablePlans } from "../lib/delivery-batch-select";
+import { footprintLine } from "../../../shared/plan-footprint";
 import { useNavigate } from "react-router-dom";
 import { tasksLinkForVariant } from "../lib/delivery-task-link";
 import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-sync";
@@ -90,6 +91,7 @@ import type {
   DeliveryAggregateDto,
   DeliveryAggregateDto as AggregateRow,
   DeliveryJobViewDto as DeliveryJobRow,
+  DraftFootprintDto,
   EditPlanDiffDto,
   EditPlanListDto as EditPlanPage,
   PlanChainEntryDto,
@@ -987,6 +989,28 @@ export function DualDeliveryPanel({
   const budgetText = budgetLine(budget);
   const staleVersionPlans = plans.filter((plan) => needsCurrentVersionDelivery(deliveryCounts.get(plan.id)));
   const batchPicked = batchDeliverablePlans(plans);
+  // 批次足迹（§26.11）：只读统计「这批判交付会是几个草稿、素材复制多少」，
+  // 让「一方案一草稿 vs 一草稿多时间线」的取舍有数字，不靠我口头判断。
+  const pickedBatchId = batchPicked.find((plan) => plan.batchId)?.batchId ?? "";
+  const [footprint, setFootprint] = useState<DraftFootprintDto | null>(null);
+  useEffect(() => {
+    if (!pickedBatchId) {
+      setFootprint(null);
+      return;
+    }
+    let alive = true;
+    void window.muxi.delivery
+      .draftFootprint({ batchId: pickedBatchId })
+      .then((result) => {
+        if (alive && result.ok) setFootprint(result.data);
+      })
+      .catch(() => {
+        // 足迹是解释性数字：取不到就不显示，不影响交付。
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pickedBatchId]);
   const staleBudgetText = budgetLine(estimateBudget(staleVersionPlans));
   // 同一个环境项反复失败时，队列自己不会说「这是同一件事」（§25.139）。
   const escalation = escalateEnvironment(queueJobs, {
@@ -1447,6 +1471,16 @@ export function DualDeliveryPanel({
                 {busy === "start-batch" ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
                 交付本批次 {batchPicked.length} 条
               </button>
+            )}
+            {footprint && footprint.plans > 0 && (
+              <span
+                className="ml-2 text-[9px]"
+                data-testid="draft-footprint"
+                style={{ color: "var(--color-text-muted)" }}
+                title="按 validated/locked 方案与 assets.file_size_bytes 实测得出；缺失大小的素材不计入字节"
+              >
+                {footprintLine(footprint, formatDiskBytes)}
+              </span>
             )}
             {hiddenNotice && (
               <span className="ml-1 text-[9px]" style={{ color: "var(--color-amber)" }}>
