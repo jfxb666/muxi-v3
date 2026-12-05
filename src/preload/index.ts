@@ -14,6 +14,7 @@ import type {
 import type {
   BatchAssignOutrosInput, BatchAssignTemplatesInput, BatchPackagingAssignmentsInput, BatchSavePlanInput,
 } from "./batch-contracts";
+import type { AssetImportInput, AssetProjectInput, AssetRefInput } from "./asset-contracts";
 import type {
   WorkflowCreateInput, WorkflowDispatchInput, WorkflowEventsInput, WorkflowGcRunInput,
   WorkflowInvalidateStageInput, WorkflowProjectInput, WorkflowRunInput, WorkflowStageRefInput,
@@ -60,10 +61,10 @@ const api = {
     createSample: () => invoke("muxi:projects:createSample"),
   },
   assets: {
-    import: (input: { projectId: string; filePath: string }) => invoke("muxi:assets:import", input),
-    list: (input: { projectId: string }) => invoke("muxi:assets:list", input),
-    remove: (input: { assetId: string }) => invoke("muxi:assets:remove", input),
-    recheck: (input: { assetId: string }) => invoke("muxi:assets:recheck", input),
+    import: (input: AssetImportInput) => invoke("muxi:assets:import", input),
+    list: (input: AssetProjectInput) => invoke("muxi:assets:list", input),
+    remove: (input: AssetRefInput) => invoke("muxi:assets:remove", input),
+    recheck: (input: AssetRefInput) => invoke("muxi:assets:recheck", input),
   },
   scan: {
     start: (input: { projectId: string; mode?: "incremental" | "full" }) => invoke("muxi:scan:start", input),

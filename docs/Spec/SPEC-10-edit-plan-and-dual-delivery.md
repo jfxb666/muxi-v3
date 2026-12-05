@@ -4747,3 +4747,18 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **233 文件 / 1563 用例 PASS**；`npm run build` PASS（3.45s）。
 
 **遗留**：`assets`、`templates`、`outros`、`quality`、`approvals`、`exports`、`providers`、`ai` 等组仍是内联形状。下一轮做 `assets`（`import`/`probe`/`relink` 一族，参数含路径与批量选择，最容易传错）。
+
+### 25.162 素材组补齐契约，匿名 schema 开始只减不增（2026-12-05，第一百六十二轮）
+
+**素材组**：handler 一侧其实早已具名（`importAssetSchema` / `projectIdSchema` / `assetIdSchema`），缺的只是界面侧仍在 `preload` 与 `global.d.ts` 各写一份内联形状。新增 `src/preload/asset-contracts.ts`（`AssetImportInput` / `AssetProjectInput` / `AssetRefInput`），两处改为引用，`tests/ipc-input-assets.test.ts` 做三条双向断言 + 一条「空路径必须被拒」（空串到服务端只会变成「没有文件」这种无从下手的错误）。
+
+**棘轮**：`register-ipc.ts` 里仍有 **76** 处 `validate(z.object({...}), raw)`。一次性全部具名是一次大改，风险与收益不匹配；但可以**冻结数量**。`tests/ipc-anonymous-schema-baseline.test.ts`：
+
+1. 统计 `validate(z.object(` 的出现次数，要求**精确等于** 76——降了却不更新基线，说明有人绕过了这条记录；升了就是新写的匿名形状。
+2. 对已契约化的五条主线（`assets:import`、`batches:savePlan`、`workflows:dispatch`、`projects:create`、`delivery:start`）逐个切片断言 handler 体内**不含** `validate(z.object(`，防止「新加一个方法又顺手写了个匿名的」。
+
+**反证**（做了再撤回）：把基线从 76 改成 75，用例立刻红（`expected 76 to be 75`）；改回后绿。说明它是精确计数，不是装饰性的上限。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **235 文件 / 1567 用例 PASS**；`npm run build` PASS（3.14s）。
+
+**口径变化**：从这一轮起，「匿名 schema」不再是可以随手新增的写法——新增就破基线。剩余 76 处按组逐轮命名，每轮把数字往下调。

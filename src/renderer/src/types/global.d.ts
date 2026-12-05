@@ -23,10 +23,10 @@ import type {
         createSample: () => Promise<unknown>;
       };
       assets: {
-        import: (input: { projectId: string; filePath: string }) => Promise<unknown>;
-        list: (input: { projectId: string }) => Promise<unknown>;
-        remove: (input: { assetId: string }) => Promise<unknown>;
-        recheck: (input: { assetId: string }) => Promise<unknown>;
+        import: (input: import("../../../preload/asset-contracts").AssetImportInput) => Promise<unknown>;
+        list: (input: import("../../../preload/asset-contracts").AssetProjectInput) => Promise<unknown>;
+        remove: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<unknown>;
+        recheck: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<unknown>;
       };
       scan: {
       start: (input: { projectId: string; mode?: "incremental" | "full" }) => Promise<unknown>;
