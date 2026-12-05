@@ -80,14 +80,23 @@ import { formatBytes } from "../../../shared/bytes";
 
 export function auditSummary(audit: DeliveryAuditDto): string {
   const plans = audit.plansChecked ?? 0;
-  const scope = plans > 0 ? `${audit.checked} 条交付任务、${plans} 份可交付计划` : `${audit.checked} 条交付任务`;
+  const drafts = audit.draftsChecked ?? 0;
+  const renders = audit.rendersChecked ?? 0;
+  // 自检的范围要说全：只报「几条任务」会让人以为草稿与成片也一起查过了（§26.108）。
+  const scope = [
+    `${audit.checked} 条交付任务`,
+    plans > 0 ? `${plans} 份可交付计划` : null,
+    drafts > 0 ? `${drafts} 份草稿导出` : null,
+    renders > 0 ? `${renders} 个成片` : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join("、");
   if (audit.checked === 0 && plans === 0) return "还没有交付任务可供自检";
   if (audit.issues.length === 0) return `检查 ${scope}，没有发现不一致`;
   const bytes = audit.failedDraftBytes ?? 0;
   // 有残留就报体量：用户要判断的是「值不值得清」，不是「有几条」（§26.71）。
   const size = bytes > 0 ? `（失败草稿残留 ${formatBytes(bytes)}${audit.failedDraftTruncated ? " 以上" : ""}）` : "";
   return `检查 ${scope}，发现 ${audit.issues.length} 项不一致${size}`;
-  return `检查 ${scope}，发现 ${audit.issues.length} 项不一致`;
 }
 
 export function auditIssueLine(issue: DeliveryInconsistencyDto): string {

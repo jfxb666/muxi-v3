@@ -112,3 +112,17 @@ describe("计划级问题（素材不在磁盘上）", () => {
     expect(copy.hint).toContain("校验时素材还在");
   });
 });
+
+describe("自检范围要说全（§26.108）", () => {
+  it("查过草稿与成片时一并写出", () => {
+    expect(auditSummary({ checked: 12, issues: [], plansChecked: 3, draftsChecked: 5, rendersChecked: 2 })).toBe(
+      "检查 12 条交付任务、3 份可交付计划、5 份草稿导出、2 个成片，没有发现不一致"
+    );
+  });
+
+  it("没查的那些不写，避免暗示查过", () => {
+    expect(auditSummary({ checked: 4, issues: [], plansChecked: 0, draftsChecked: 0, rendersChecked: 0 })).toBe(
+      "检查 4 条交付任务，没有发现不一致"
+    );
+  });
+});
