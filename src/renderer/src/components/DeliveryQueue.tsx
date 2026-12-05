@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Filter, FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
-import { artifactPathOf, filterByPlan, heartbeatNote, planQueueGroups, queueLine, queuePlanLine, queueSummary, siblingNote } from "../lib/delivery-queue";
+import { artifactPathOf, heartbeatNote, planQueueGroups, queueLine, queuePlanLine, queueSummary, scopedJobs, siblingNote } from "../lib/delivery-queue";
 import { retryButtonLabel, retrySplit } from "../lib/delivery-retry-env";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
@@ -82,12 +82,11 @@ export function DeliveryQueue({
   const planLine = queuePlanLine(jobs);
   const gate = retryGate({ jobs, health, escalation });
   const healthLine = queueHealthLine({ health, jobs });
-  const groups = failureBreakdown(jobs);
+  // 归组计数与列表同源：筛到某一组后，旁边那排数字必须是「点下去会看到什么」（§26.142）。
+  const scoped = scopedJobs(jobs, { planView, planOnly });
+  const groups = failureBreakdown(scoped);
   const breakdown = breakdownLine(groups);
-  const visible = prioritizeSelected(
-    filterByPlan(filterByGroup(planViewJobs(jobs, planView), filter), planOnly),
-    selectedPlanId,
-  );
+  const visible = prioritizeSelected(filterByGroup(scoped, filter), selectedPlanId);
   const untracked = untrackedNote(untrackedPlans(plans, jobs, planView));
   const selection = selectionNote(selectedRowCount(jobs, selectedPlanId));
   // 失败归组由父组件持有，只能回写一次；只回写「没在筛但存了筛」的情况，避免覆盖用户刚点的选择。

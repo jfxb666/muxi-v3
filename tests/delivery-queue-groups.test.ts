@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { filterByPlan, groupStatusCounts, planQueueGroups } from "../src/renderer/src/lib/delivery-queue";
+import { filterByPlan, groupStatusCounts, planQueueGroups, scopedJobs } from "../src/renderer/src/lib/delivery-queue";
+import { failureBreakdown } from "../src/renderer/src/lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
 
 /**
@@ -122,5 +123,40 @@ describe("只看某一组（§26.138）", () => {
   it("计划不在队列里时返回空数组，而不是退回全部（否则会显示成「筛了但没筛」）", () => {
     const rows = [row({ id: "j1", editPlanId: "plan_a" })];
     expect(filterByPlan(rows, "plan_gone")).toEqual([]);
+  });
+});
+
+describe("归组计数与列表同源（§26.142）", () => {
+  it("只看某一组时，作用域只留那一组；顺序不变", () => {
+    const rows = [
+      row({ id: "j1", editPlanId: "plan_a" }),
+      row({ id: "j2", editPlanId: "plan_b" }),
+      row({ id: "j3", editPlanId: "plan_a" }),
+    ];
+    expect(scopedJobs(rows, { planView: null, planOnly: "plan_a" }).map((item) => item.id)).toEqual(["j1", "j3"]);
+  });
+
+  it("没有作用域时原样返回（不排序、不过滤）", () => {
+    const rows = [row({ id: "j2" }), row({ id: "j1" })];
+    expect(scopedJobs(rows, { planView: null, planOnly: null }).map((item) => item.id)).toEqual(["j2", "j1"]);
+  });
+
+  it("计划档与只看组叠加：先按档筛，再按组筛", () => {
+    const rows = [
+      row({ id: "j1", editPlanId: "plan_a", status: "succeeded" }),
+      row({ id: "j2", editPlanId: "plan_b", status: "failed" }),
+    ];
+    const scoped = scopedJobs(rows, { planView: { kind: "plan", planId: "plan_b" }, planOnly: "plan_a" });
+    expect(scoped).toEqual([]);
+  });
+
+  it("计数只数作用域内的失败：筛到 plan_a 后不该再出现 plan_b 的那条失败", () => {
+    const rows = [
+      row({ id: "j1", editPlanId: "plan_a", status: "failed", error: { code: "ffmpeg_exit", message: "x", retryable: true } }),
+      row({ id: "j2", editPlanId: "plan_b", status: "failed", error: { code: "ffmpeg_exit", message: "y", retryable: true } }),
+    ];
+    const scoped = scopedJobs(rows, { planView: null, planOnly: "plan_a" });
+    const groups = failureBreakdown(scoped);
+    expect(groups.reduce((sum, group) => sum + group.count, 0)).toBe(1);
   });
 });

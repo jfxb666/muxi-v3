@@ -1724,6 +1724,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十七轮：筛选栈（`src/renderer/src/lib/queue-filter-stack.ts`，§26.139）—— 三种筛选一句话 + 一次清除。 |
 | 2026-12-06 | 第三百一十八轮：筛选覆盖度（`src/renderer/src/lib/queue-filter-stack.ts`，§26.140）—— 筛掉一部分才补「显示 N / 共 M」。 |
 | 2026-12-06 | 第三百一十九轮：筛选按项目记住（`src/renderer/src/lib/queue-filter-memory.ts`，§26.141）—— 去别处看完回来还是原样。 |
+| 2026-12-06 | 第三百二十轮：归组计数与列表同源（`src/renderer/src/lib/delivery-queue.ts`，§26.142）—— 数字必须等于「点下去会看到什么」。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7303,3 +7304,11 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   - 存储异常（隐私模式、配额满）吞掉：记不住只是下次要重点，不是错误。
 - **测试**：`tests/queue-filter-memory.test.ts` 6 例（键隔离、往返、三空不写、坏 JSON/非对象、认不出的档位、超长 planId 截断）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2129 用例 PASS**、`npm run build` PASS。
+
+## 26.142 归组计数与列表同源
+
+- **问题（真 bug）**：失败归组（`failureBreakdown`）一直按**全部任务**统计，而列表已经是「计划档 → 只看这一组 → 失败归组」筛过的。筛到某一组之后，旁边那排「环境类 2」仍是全队列的数字：看着像这一组有两条环境类失败，点进去却是零条。
+- **改法**：`src/renderer/src/lib/delivery-queue.ts` 新增 `scopedJobs(rows, {planView, planOnly})`（先按计划档、再按组，顺序不动）；组件里归组与列表都从同一个 `scoped` 派生——**计数必须与「点下去会看到什么」同源**。
+- 队列总览（进行中/失败/成功/共）仍按全部任务算：那是「队列有多少」，不是「筛出多少」，两者混在一起反而更容易误读。
+- **测试**：`tests/delivery-queue-groups.test.ts` 4 例（只看组的作用域、无作用域原样、档与组叠加、**计数只数作用域内的失败**——筛到 plan_a 后不出现 plan_b 那条）。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2133 用例 PASS**、`npm run build` PASS。

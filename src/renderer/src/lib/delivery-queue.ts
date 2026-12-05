@@ -1,3 +1,4 @@
+import { planViewJobs, type PlanView } from "./delivery-plan-view";
 /**
  * 项目交付队列的行内解释。
  *
@@ -175,6 +176,20 @@ export interface QueueGroup {
   rows: DeliveryJobViewDto[];
   /** 组头文字：版本标签（按出现顺序去重）+ 条数。 */
   label: string;
+}
+
+/**
+ * 当前作用域内的行（§26.142）。
+ *
+ * 计划档与「只看这一组」是作用域，失败归组是作用域**内**的细分。原来归组计数直接按
+ * 全部任务算：筛到某一组之后，旁边那排「环境类 2」还是全队列的数字，看着像这一组有两条，
+ * 点进去却是零——计数必须和「点下去会看到什么」同源。
+ */
+export function scopedJobs(
+  rows: readonly DeliveryJobViewDto[],
+  scope: { planView: PlanView | null; planOnly: string | null },
+): DeliveryJobViewDto[] {
+  return filterByPlan(planViewJobs([...rows], scope.planView), scope.planOnly);
 }
 
 /**
