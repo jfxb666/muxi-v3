@@ -1694,6 +1694,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百八十五轮：孤儿基线归零（§26.107）——6 条删掉、13 条去 export、手工候选确认是「没人能触发」 |
 | 2026-12-05 | 第二百八十六轮：自检摘要说全查过什么（`delivery-audit-view.ts`、§26.108）——草稿与成片数取到了却没写，说少了等于白查 |
 | 2026-12-05 | 第二百八十七轮：残留体量三类合并（`delivery-audit-view.ts`、§26.109）——只报失败草稿，恰好漏掉最占地方的旧版本成片 |
+| 2026-12-05 | 第二百八十八轮：验收补片尾素材被挪走（`tests/acceptance-run.test.ts`、§26.110）——L3 守卫有了验收行，29 → 33 行 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6916,3 +6917,16 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 - 失败草稿被上限截断时保留「以上」，因为它只是下界。
 
 实现放在 `residueNote`（内部函数，不导出——导出会立刻被 `tests/renderer-lib-exports-used.test.ts` 判成孤儿）。`tests/delivery-audit-panel.test.ts` 加 3 例。
+
+
+## 26.110 验收补「片尾素材在交付前被挪走」
+
+§26.92 让 L3 检查片尾/模板素材，但验收脚本里没有这一条 ——— 一条守卫没有验收行，等于只在单测里成立。现在第三段验收走完整链路：
+
+1. 一段主轨素材 + 一段视频片尾（都真编码、真哈希），片尾绑定进方案；
+2. `createEditPlanFromVariant` 产出带 `outro` 的 CEP（`outro=片尾：订阅`）；
+3. **把片尾文件删掉**；
+4. `validateEditPlan` → `overlay_material: fail`「片尾素材不存在：media/outro.mp4」→ 状态退回 `draft`；
+5. `startDelivery` → 抛「CEP 状态 draft 不允许交付（需 validated 或 locked）」——**任务进不了队列**。
+
+这四行一起才说明「盲区被堵上」：校验能发现、状态会退回、排队被拒绝、错误话能看懂。验收 29 → **33 行**，`npm run acceptance` 写 `evidence/acceptance-table.md` 33/33 PASS。

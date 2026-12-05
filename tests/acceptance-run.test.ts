@@ -28,7 +28,7 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 
-import { createEditPlanFromVariant, getEditPlan, reviseEditPlan } from "../src/main/services/edit-plan-service";
+import { createEditPlanFromVariant, getEditPlan, reviseEditPlan, validateEditPlan } from "../src/main/services/edit-plan-service";
 import { deliveryChainHistory } from "../src/main/services/delivery-chain";
 import { aggregateDelivery, cancelDelivery, claimNextDeliveryJob, getDeliveryJob, listDeliveryJobs, recoverInterruptedDeliveries, retryDelivery, startDeliveries, startDelivery } from "../src/main/services/delivery-service";
 import { runDeliveryTickOnce } from "../src/main/services/delivery-driver";
@@ -451,4 +451,85 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
       rmSync(work, { recursive: true, force: true });
     }
   });
+  it("片尾素材在交付前被挪走：校验拦住，任务进不了队列", { timeout: 120_000 }, async () => {
+    const work = mkdtempSync(join(tmpdir(), "muxi-acceptance-overlay-"));
+    const media = join(work, "media");
+    mkdirSync(media, { recursive: true });
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    testState.db = db;
+    try {
+      const main = join(media, "main.mp4");
+      const outroFile = join(media, "outro.mp4");
+      for (const [file, tone] of [[main, 440], [outroFile, 880]] as const) {
+        execFileSync("ffmpeg", [
+          "-hide_banner", "-loglevel", "error", "-y",
+          "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=2",
+          "-f", "lavfi", "-i", `sine=frequency=${tone}:duration=2`,
+          "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-shortest", file,
+        ]);
+      }
+      const { createHash } = await import("node:crypto");
+      const shaOf = (file: string) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
+      const PROJECT_ID = "99999999-9999-4999-8999-999999999999";
+      const BATCH_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const VARIANT_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      db.prepare(`INSERT INTO projects (id, name, root_path) VALUES (?, '片尾项目', ?)`).run(PROJECT_ID, work);
+      db.prepare(
+        `INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec)
+         VALUES (?, ?, '片尾批次', 10, 1, 30)`,
+      ).run(BATCH_ID, PROJECT_ID);
+      db.prepare(`INSERT INTO variants (id, batch_id, strategy_type, title) VALUES (?, ?, 'auto', '片尾方案')`).run(VARIANT_ID, BATCH_ID);
+      for (const [id, file] of [["m1", main], ["o1", outroFile]] as const) {
+        db.prepare(
+          `INSERT INTO assets (id, project_id, source_path, content_hash, duration_ms, width, height, fps, has_audio, availability_status, file_size_bytes)
+           VALUES (?, ?, ?, ?, 2000, 320, 240, 25, 1, 'available', ?)`,
+        ).run(id, PROJECT_ID, file, shaOf(file), fs.statSync(file).size);
+      }
+      db.prepare(
+        `INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms)
+         VALUES ('s0', ?, NULL, 'm1', 0, 'body', 0, 1800)`,
+      ).run(VARIANT_ID);
+      db.prepare(
+        `INSERT INTO outro_library (id, project_id, name, content_text, asset_path, asset_kind)
+         VALUES ('outro1', ?, '片尾：订阅', '', ?, 'video')`,
+      ).run(PROJECT_ID, outroFile);
+      db.prepare(
+        `INSERT INTO variant_outro_assignments (id, variant_id, outro_id, assignment_strategy, outro_version, snapshot_json)
+         VALUES ('oa1', ?, 'outro1', 'manual', 1, '{}')`,
+      ).run(VARIANT_ID);
+
+      const { plan, warnings } = createEditPlanFromVariant({ variantId: VARIANT_ID, createdBy: "acceptance-run" });
+      report("片尾进 CEP", plan.spec?.outro != null, `outro=${plan.spec?.outro?.displayName ?? "null"} warnings=${warnings.length}`);
+
+      // 交付前文件被挪走：这是 L3 之前完全看不到的盲区（片尾不在 spec.sources 里）。
+      rmSync(outroFile);
+      const { createAssetMaterialResolver } = await import("../src/main/edit-plan/materials");
+      const revalidated = await validateEditPlan({ editPlanId: plan.id, resolver: createAssetMaterialResolver(PROJECT_ID) });
+      const overlayCheck = revalidated.checks.find((check) => check.id === "overlay_material");
+      report("片尾素材校验", overlayCheck?.status === "fail", `${overlayCheck?.status ?? "缺失"} · ${overlayCheck?.message ?? ""}`);
+      report("校验后不可交付", revalidated.status !== "validated", `status=${revalidated.status}`);
+      let blocked = false;
+      try {
+        startDelivery({ editPlanId: plan.id, targets: ["mp4"], preflight: { ready: true, targets: ["mp4"], specSha256: revalidated.specSha256, checks: revalidated.checks } });
+      } catch (error) {
+        blocked = true;
+        report("队列拦下", true, (error as Error).message.slice(0, 60));
+      }
+      if (!blocked) report("队列拦下", false, "startDelivery 居然排进了队列");
+      const summary = lines.splice(0).join("\n");
+      // eslint-disable-next-line no-console
+      console.log("\n" + summary + "\n");
+      process.stderr.write(summary + "\n");
+      const failures = summary.split("\n").filter((line) => line.startsWith("FAIL"));
+      expect(failures, failures.join("\n")).toHaveLength(0);
+    } finally {
+      db.close();
+      testState.db = null;
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
 });
+

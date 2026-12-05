@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-05 22:32 +0800",
-  "head": "92caa57",
+  "generatedAt": "2026-12-06 02:27 +0800",
+  "head": "6b53625",
   "node": "v24.21.0",
   "ffmpeg": "9.0.1-essentials_build-www.gyan.dev Copy",
-  "passed": 29,
-  "total": 29,
+  "passed": 33,
+  "total": 33,
   "rows": [
     {
       "status": "PASS",
@@ -24,7 +24,7 @@
     {
       "status": "PASS",
       "stage": "CEP 派生",
-      "detail": "plan plan_t7dgsvpwcamdvgky3j9nhzer0n v1 / validated / 期望时长 2200ms / warnings 1"
+      "detail": "plan plan_zfh4rnvkej0jwtfqrj9bm4eh21 v1 / validated / 期望时长 2200ms / warnings 1"
     },
     {
       "status": "PASS",
@@ -49,7 +49,7 @@
     {
       "status": "PASS",
       "stage": "耗时",
-      "detail": "port 593ms / qa 1ms"
+      "detail": "port 666ms / qa 1ms"
     },
     {
       "status": "PASS",
@@ -64,7 +64,7 @@
     {
       "status": "PASS",
       "stage": "批量执行",
-      "detail": "方案 B 68027dd5 status=succeeded attempt=1"
+      "detail": "方案 B 47f4972a status=succeeded attempt=1"
     },
     {
       "status": "PASS",
@@ -74,7 +74,7 @@
     {
       "status": "PASS",
       "stage": "批量重建",
-      "detail": "任务 68027dd5 mode=recreate attempt=0 status=queued"
+      "detail": "任务 47f4972a mode=recreate attempt=0 status=queued"
     },
     {
       "status": "PASS",
@@ -94,7 +94,7 @@
     {
       "status": "PASS",
       "stage": "自检找残留",
-      "detail": "报出 1 个失败草稿残留（C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\dsh-win-bash-4076-00327f4e\\muxi-acceptance-CrenTz\\drafts\\MUXI-FAILED-1，2 字节）"
+      "detail": "报出 1 个失败草稿残留（C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\dsh-win-bash-4076-00327f4e\\muxi-acceptance-S1ioel\\drafts\\MUXI-FAILED-1，2 字节）"
     },
     {
       "status": "PASS",
@@ -119,7 +119,7 @@
     {
       "status": "PASS",
       "stage": "失败指到段",
-      "detail": "第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 3199971767:  10.  1.101"
+      "detail": "第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 3199971767: 0.  1.101"
     },
     {
       "status": "PASS",
@@ -150,6 +150,26 @@
       "status": "PASS",
       "stage": "新版本交付",
       "detail": "v3 succeeded  · 历史版本 [1, 3] · 记录 2 条"
+    },
+    {
+      "status": "PASS",
+      "stage": "片尾进 CEP",
+      "detail": "outro=片尾：订阅 warnings=1"
+    },
+    {
+      "status": "PASS",
+      "stage": "片尾素材校验",
+      "detail": "fail · 片尾素材不存在：media/outro.mp4"
+    },
+    {
+      "status": "PASS",
+      "stage": "校验后不可交付",
+      "detail": "status=draft"
+    },
+    {
+      "status": "PASS",
+      "stage": "队列拦下",
+      "detail": "CEP 状态 draft 不允许交付（需 validated 或 locked）"
     }
   ]
 }
