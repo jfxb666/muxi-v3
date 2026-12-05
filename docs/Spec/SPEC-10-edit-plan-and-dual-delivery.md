@@ -1630,6 +1630,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百一十六轮：channel 三处同源比对（`tests/channel-sources.test.ts`，§26.44）——补上表里缺的宿主扩展行 |
 | 2026-12-05 | 第二百一十七轮：待拍板口径进产品（`PolicyNotesPanel.tsx`，§26.45）——只写现状与影响，不给建议 |
 | 2026-12-05 | 第二百一十八轮：口径行内提示（`delivery-plan-checks.ts`，§26.46）——有片尾且超窗的方案行上直接写「预算按主轨算」 |
+| 2026-12-05 | 第二百一十九轮：改版重算字幕（`edit-plan-service.ts`，§26.47）——片段一变，时间线相对的字幕坐标就全错位 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6081,4 +6082,18 @@ PASS 文档未过期（0.1s）
 3. **不新增表格列**——第一版把提示放进了独立 `<td>`，`<thead>` 的列数与 tbody 立刻对不上；改成并回计划列后不破坏表格结构。
 
 **验收**：`tests/plan-policy-note.test.ts` 3 例。`npx tsc -b --noEmit` 0 error；`npm run build` PASS；全量 **280 文件 / 1797 用例 PASS**；`npm run verify` 三步全绿。
+
+### 26.47 改版必须重算字幕，否则烧录字幕整体错位（2026-12-05，第二百一十九轮）
+
+**发现的真缺陷**：`reviseEditPlan` 只替换 `segments`，`captions` 原样沿用基线。而 CEP 的字幕坐标是**时间线相对时间**（`captionsForPlan` 按片段顺序累加 `cursorMs` 算出来的）。只要改版让任何一段变长或变短，后续所有字幕的坐标就整体错位——`oversight_only` 模式下用户看到的是错位的字幕提示，`burned_in` 模式下会真烧进成片。
+
+**修法**：
+
+1. `src/main/edit-plan/from-variant.ts` 抽出 `transcriptsForAssets(assetIds)`（原先这段加载逻辑写在 `buildCepSpecFromVariant` 里），生成与改版共用一份；
+2. `reviseEditPlan` 在算完新片段后重算 `captions.segments = captionsForPlan({ segments, transcriptsByAsset })`，`mode`/`source` 沿用基线（重算的是坐标，不是用户的选择）；
+3. 没有转写证据时字幕清空，而不是留着旧坐标——旧坐标比空更糟，它会让人以为字幕是对的。
+
+**边界**：重算只影响 `segments` 字段；`mode`/`source` 不动（`oversight_only` 被打成 `burned_in` 是另一条路径的责任，§25.123）。
+
+**验收**：`tests/edit-plan-revise-captions.test.ts` 3 例（第一段 30000→10000ms 后，第二段内的字幕从 40000ms 前移到 20000ms 且文本不变；`mode`/`source` 沿用；无转写时清空）。全量 **281 文件 / 1800 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
 

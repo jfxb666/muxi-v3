@@ -10,7 +10,8 @@ import { parseCepSpec } from "../edit-plan/validate";
 import type { CepSegment } from "../edit-plan/schemas";
 import { diffSpecs, type EditPlanDiff } from "../edit-plan/diff";
 export type { EditPlanDiff } from "../edit-plan/diff";
-import { buildCepSpecFromVariant } from "../edit-plan/from-variant";
+import { buildCepSpecFromVariant, transcriptsForAssets } from "../edit-plan/from-variant";
+import { captionsForPlan } from "../edit-plan/captions";
 import {
   validateSemanticsOnly,
   validateCepDocument,
@@ -693,7 +694,16 @@ export function reviseEditPlan(input: {
   if (input.segments.length === 0) {
     throw new DeliveryError("invalid_input", "改版至少要留一个片段", { field: "segments" });
   }
-  const spec = { ...base.spec, segments: segmentsOfRevision(base, input.segments) };
+  const segments = segmentsOfRevision(base, input.segments);
+  // 字幕坐标是时间线相对时间：片段一变就必须重算，否则烧录字幕会整体错位（§26.47）。
+  const captions = {
+    ...base.spec.captions,
+    segments: captionsForPlan({
+      segments,
+      transcriptsByAsset: transcriptsForAssets(segments.map((segment) => segment.assetId)),
+    }),
+  };
+  const spec = { ...base.spec, segments, captions };
   return createEditPlan({
     projectId: base.projectId,
     batchId: base.batchId,

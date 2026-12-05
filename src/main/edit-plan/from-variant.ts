@@ -211,6 +211,24 @@ function resolveOverlay(input: {
 /**
  * 从 variant 推导 CEP。只读：不写库、不改任何状态。
  */
+/**
+ * 素材的转写行，按素材分组（时间轴是素材绝对时间）。
+ *
+ * 改版（revise）也要重算字幕：片段一变，时间线相对的字幕坐标就全错位（§26.47）。
+ * 所以加载逻辑只留一份，不要在两处各写一遍。
+ */
+export function transcriptsForAssets(
+  assetIds: string[],
+): Record<string, TranscriptLine[]> {
+  const byAsset: Record<string, TranscriptLine[]> = {};
+  for (const assetId of new Set(assetIds)) {
+    const rows = listEvidenceForAsset(assetId, "transcript");
+    if (rows.length === 0) continue;
+    byAsset[assetId] = rows.map((row) => ({ startMs: row.start_ms, endMs: row.end_ms, text: row.text }));
+  }
+  return byAsset;
+}
+
 export function buildCepSpecFromVariant(variantId: string): CepFromVariantResult {
   const db = getDatabase();
   const variant = db
@@ -314,12 +332,7 @@ export function buildCepSpecFromVariant(variantId: string): CepFromVariantResult
   });
 
   // 字幕（§25.123）：转写证据是素材绝对时间，CEP 要时间线相对时间。
-  const transcriptsByAsset: Record<string, TranscriptLine[]> = {};
-  for (const assetId of new Set(segments.map((segment) => segment.assetId))) {
-    const rows = listEvidenceForAsset(assetId, "transcript");
-    if (rows.length === 0) continue;
-    transcriptsByAsset[assetId] = rows.map((row) => ({ startMs: row.start_ms, endMs: row.end_ms, text: row.text }));
-  }
+  const transcriptsByAsset = transcriptsForAssets(segments.map((segment) => segment.assetId));
   const captions = captionsForPlan({ segments, transcriptsByAsset });
   const audibleSegments = segments.filter((segment) => segment.audioMode === "source").length;
   if (captions.length === 0 && audibleSegments > 0) {
