@@ -54,3 +54,15 @@ export function planCheckSummary(checks: PlanCheckDto[]): string {
   if (fail > 0) parts.push(`未通过 ${fail}`);
   return `检查 ${parts.join(" · ")}`;
 }
+
+/**
+ * 只在这一行真受影响时出现：方案有片尾且含片尾总长超出批次窗口。
+ * 面板底部有一条通用说明（§26.45），但通用说明不会告诉你「你这一版就是那种情况」。
+ * 口径未拍板前按旧版处理（预算只看主轨），所以要说明白「预算过了、含片尾超窗」。
+ */
+export function policyRowNote(checks: PlanCheckDto[]): string | null {
+  const hit = checks.find(
+    (check) => check.id === "batch_total_with_outro" && check.status === "warn",
+  );
+  return hit ? "预算按主轨算，含片尾超窗" : null;
+}

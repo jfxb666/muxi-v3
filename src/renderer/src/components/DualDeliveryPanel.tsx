@@ -82,7 +82,7 @@ import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-f
 import { revisionCanDeliver, revisionHandoffText, type RevisionHandoff } from "../lib/delivery-revision-handoff";
 import { batchFailureItems, failureScopeText, type BatchFailureItem } from "../lib/delivery-batch-failures";
 import { retrySplit } from "../lib/delivery-retry-env";
-import { planCheckNote } from "../lib/delivery-plan-checks";
+import { planCheckNote, policyRowNote } from "../lib/delivery-plan-checks";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
 /**
@@ -1752,6 +1752,20 @@ export function DualDeliveryPanel({
                             >
                               {note.label}
                             </div>
+                          );
+                        })()}
+                        {(() => {
+                          // 口径只在真受影响的方案上显形（§26.46）。
+                          const policy = policyRowNote(row.checks ?? []);
+                          if (!policy) return null;
+                          return (
+                            <span
+                              className="text-[9px]"
+                              data-testid={`policy-row-note-${row.id}`}
+                              style={{ color: "var(--color-warning, #d97706)" }}
+                            >
+                              {policy}
+                            </span>
                           );
                         })()}
                       </td>

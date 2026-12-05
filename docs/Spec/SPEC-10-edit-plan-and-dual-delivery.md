@@ -1629,6 +1629,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百一十五轮：清单错误码表由代码生成（`ACCEPTANCE_CHECKLIST.md`，§26.43）——顺带把测试超时放宽到 20s 并记录理由 |
 | 2026-12-05 | 第二百一十六轮：channel 三处同源比对（`tests/channel-sources.test.ts`，§26.44）——补上表里缺的宿主扩展行 |
 | 2026-12-05 | 第二百一十七轮：待拍板口径进产品（`PolicyNotesPanel.tsx`，§26.45）——只写现状与影响，不给建议 |
+| 2026-12-05 | 第二百一十八轮：口径行内提示（`delivery-plan-checks.ts`，§26.46）——有片尾且超窗的方案行上直接写「预算按主轨算」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6066,4 +6067,18 @@ PASS 文档未过期（0.1s）
 **口径落点**：三处都写成「当前按旧版口径」，因为本轮的目标就是对齐旧版（§26.1）；等用户拍板后改的是契约与这三行文案，而不是散落在各处的实现。
 
 **验收**：`tests/policy-notes.test.ts` 4 例（三条都非空话、id 唯一且可按 id 取回并拒绝未知 id、默认收起且摘要含条数与「当前按旧版口径处理」、展开后每条都能看到「当前」「影响」）。全量 **279 文件 / 1794 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 26.46 口径只在「真受影响的方案行」上显形（2026-12-05，第二百一十八轮）
+
+**问题**：§26.45 把三条待拍板口径放到了面板底部——但那是通用说明。有片尾、且含片尾总长超出窗口的方案，会在列表里看起来完全正常：`batch_duration_window` 是 pass（预算只看主轨），只有一条 `batch_total_with_outro` 的 warn 藏在 `title` 里。用户要读到「预算按主轨算」这句话，得先知道去翻哪一行的悬停提示。
+
+**做法**：`policyRowNote(checks)`（`src/renderer/src/lib/delivery-plan-checks.ts`）只在「存在 `batch_total_with_outro` 且状态为 warn」时返回「预算按主轨算，含片尾超窗」，渲染在**计划列**内（`data-testid="policy-row-note-<id>"`，与 `plan-check-note` 同格，不新增列）。
+
+三条边界：
+
+1. **同名的 fail 不喊**——`fail` 已由检查摘要的红字表达，再喊一遍是噪音；
+2. **pass 不喊**——超窗警告没触发就说明这一版没受影响；
+3. **不新增表格列**——第一版把提示放进了独立 `<td>`，`<thead>` 的列数与 tbody 立刻对不上；改成并回计划列后不破坏表格结构。
+
+**验收**：`tests/plan-policy-note.test.ts` 3 例。`npx tsc -b --noEmit` 0 error；`npm run build` PASS；全量 **280 文件 / 1797 用例 PASS**；`npm run verify` 三步全绿。
 
