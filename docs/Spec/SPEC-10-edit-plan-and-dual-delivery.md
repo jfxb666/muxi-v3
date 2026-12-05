@@ -1608,6 +1608,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十四轮：重建任务的语义（`src/renderer/src/lib/delivery-mode-note.ts`，§26.22）——`mode: recreate` 失败与普通失败长得一样，用户会把「重建」当「重试」 |
 | 2026-12-05 | 第一百九十五轮：批量重建（`src/renderer/src/lib/delivery-batch-recreate.ts`，§26.23）——`startMany` 早就有 `mode`，界面却只发 `ensure`，整批失败只能一条条点 |
 | 2026-12-05 | 第一百九十六轮：验收脚本覆盖批量（`tests/acceptance-run.test.ts`，§26.24）——主路径只跑单条，批量交付/幂等/重建/复用账此前没有机器可跑的证据 |
+| 2026-12-05 | 第一百九十七轮：验收只跑成功路径（`tests/acceptance-run.test.ts`，§26.25）——补 5 行失败路径：坏素材 → `ffmpeg_exit` → 诊断包指到第 3 段 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5690,3 +5691,25 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **为什么仍放在 vitest 里**：服务层经连接层依赖 `app.getPath("userData")`，mock 由测试文件装；独立进程要复刻这套环境只会得到另一套不可信的脚手架。取舍的一直是「一份能贴进报告的干净输出 + 退出码」，不是「脱离测试运行器」（§25.32）。
 
 **验收**：`npm run acceptance` 17 行全 PASS、`exit=0`；`npx tsc -b --noEmit` 0 error；全量 **265 文件 / 1732 用例 PASS**；`npm run build` PASS。
+
+### 26.25 验收只跑成功路径：失败时的证据链没人验过（2026-12-05，第一百九十七轮）
+
+**缺口**：`npm run acceptance` 到 §26.24 为止有 17 行，全是成功路径。而真实的报障是这样来的：「它失败了」——然后用户要点「诊断包」，把 `error.code`、卡住的段、事件时间线一起带走。这条链上每一环都有单测，但它们**从没在同一次运行里被串起来看过**。
+
+**做法**（`tests/acceptance-run.test.ts` 新增第二个用例，4 行结论）：
+
+| 环节 | 做法 | 断言 |
+| --- | --- | --- |
+| 坏素材 | 前两段真编码，第三段写 5.5KB 垃圾字节当作 `.mp4` | 文件确实存在（失败要发生在渲染，而不是建库） |
+| 失败路径 | 三段硬切、真端口渲染 | 任务 `failed`，`code=ffmpeg_exit` |
+| 失败可重试 | — | `retryable=true`（`ffmpeg_exit` 属可重试，界面上才会出现重试按钮） |
+| 失败指到段 | 读 `job.error.message` | 含「第 3 段」与 `c.mp4` |
+| 诊断包段号 | 读诊断包里 `failed` 事件的 `payload` | `code=ffmpeg_exit`、`details.segmentIndex=2` |
+
+**为什么这条比再加一个成功用例值钱**：成功路径坏了会立刻被发现（用户交付不出来），失败路径坏了是**沉默的**——任务照旧失败，只是错误信息变成「渲染失败」，用户拿着诊断包也定位不到是哪一段、哪个文件。§25.142 的 `SegmentRenderError` 就是为了这件事，验收脚本是它唯一的端到端证据。
+
+**一个刻意的构造**：坏素材也是**素材行**（有真 SHA-256、`availability_status='available'`、`duration_ms=2000`）。如果把坏文件当成「素材不存在」，失败会发生在 `source_material` 预检，测不到渲染层的段号定位。要验的是「素材看着没问题、渲染时才炸」这条现实路径。
+
+**证据**：`docs/acceptance/2026-12-04-spec-10/evidence/acceptance-run-2026-12-05.txt` 重跑为 **22 行**（主路径 17 + 失败路径 5），`exit=0`；`ACCEPTANCE_REPORT.md` 同步。
+
+**验收**：`npm run acceptance` 22/22 PASS；`npx tsc -b --noEmit` 0 error；全量 **265 文件 / 1733 用例 PASS**。

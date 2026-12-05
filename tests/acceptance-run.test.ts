@@ -238,4 +238,93 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
       rmSync(work, { recursive: true, force: true });
     }
   });
+  it("失败路径：坏素材让任务失败，诊断包能指到那一段", { timeout: 120_000 }, async () => {
+    const work = mkdtempSync(join(tmpdir(), "muxi-acceptance-bad-"));
+    const media = join(work, "media");
+    mkdirSync(media, { recursive: true });
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    testState.db = db;
+
+    try {
+      const { createHash } = await import("node:crypto");
+      const good = [join(media, "a1.mp4"), join(media, "a2.mp4")];
+      good.forEach((file, index) => {
+        execFileSync("ffmpeg", [
+          "-hide_banner", "-loglevel", "error", "-y",
+          "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=2",
+          "-f", "lavfi", "-i", `sine=frequency=${440 + index * 220}:duration=2`,
+          "-vf", `hue=h=${index * 90}`,
+          "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-shortest", file,
+        ]);
+      });
+      // 第三段不是视频：ffprobe 也读不了它。素材行必须能建出来，否则失败会发生在建库而不是渲染。
+      const broken = join(media, "c.mp4");
+      writeFileSync(broken, Buffer.from("not a video".repeat(512)));
+      report("坏素材", fs.statSync(broken).size > 0, `c.mp4 是垃圾字节（${fs.statSync(broken).size}B）`);
+
+      const PROJECT_ID = "55555555-5555-4555-8555-555555555555";
+      const BATCH_ID = "66666666-6666-4666-8666-666666666666";
+      const VARIANT_ID = "77777777-7777-4777-8777-777777777777";
+      db.prepare(`INSERT INTO projects (id, name, root_path) VALUES (?, '失败路径项目', ?)`).run(PROJECT_ID, work);
+      db.prepare(
+        `INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec)
+         VALUES (?, ?, '失败路径批次', 10, 1, 30)`,
+      ).run(BATCH_ID, PROJECT_ID);
+      db.prepare(`INSERT INTO variants (id, batch_id, strategy_type, title) VALUES (?, ?, 'auto', '失败方案')`).run(VARIANT_ID, BATCH_ID);
+      const files = [good[0]!, good[1]!, broken];
+      const assetIds = ["bad1", "bad2", "bad3"];
+      assetIds.forEach((id, index) => {
+        db.prepare(
+          `INSERT INTO assets (id, project_id, source_path, content_hash, duration_ms, width, height, fps, has_audio, availability_status, file_size_bytes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', ?)`,
+        ).run(id, PROJECT_ID, files[index], createHash("sha256").update(fs.readFileSync(files[index]!)).digest("hex"), 2000, 320, 240, 25, 1, 1024);
+      });
+      const segBad = db.prepare(
+        `INSERT INTO variant_segments (id, variant_id, candidate_id, asset_id, order_index, role, start_ms, end_ms)
+         VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`,
+      );
+      [["hook", 0, 500], ["body", 300, 1200], ["ending", 0, 800]].forEach((tuple, index) => {
+        segBad.run(`g${index}`, VARIANT_ID, assetIds[index], index, tuple[0] as string, tuple[1] as number, tuple[2] as number);
+      });
+
+      const { plan } = createEditPlanFromVariant({ variantId: VARIANT_ID, createdBy: "acceptance-run" });
+      const jobs = startDelivery({ editPlanId: plan.id, targets: ["mp4"], preflight: { ready: true, checks: [] } }).jobs;
+      for (let tick = 0; tick < 6; tick += 1) {
+        await runDeliveryTickOnce(undefined, createDefaultDeliveryPorts());
+        const status = getDeliveryJob(jobs[0]!.id).status;
+        if (status === "failed" || status === "succeeded") break;
+      }
+      const job = getDeliveryJob(jobs[0]!.id);
+      report("失败路径", job.status === "failed", `status=${job.status} code=${job.error?.code}`);
+      report("失败可重试", job.error?.retryable === true, `retryable=${job.error?.retryable}`);
+      const message = job.error?.message ?? "";
+      report(
+        "失败指到段",
+        message.includes("第 3 段") && message.includes("c.mp4"),
+        message.slice(0, 80),
+      );
+
+      const diagnostics = buildDeliveryDiagnostics(job.id, new Date());
+      const failedEvent = diagnostics.events.find((event) => event.kind === "failed");
+      const payload = (failedEvent?.payload ?? {}) as { details?: { segmentIndex?: number }; code?: string };
+      report(
+        "诊断包段号",
+        payload.code === "ffmpeg_exit" && payload.details?.segmentIndex === 2,
+        `code=${payload.code} segmentIndex=${payload.details?.segmentIndex}`,
+      );
+
+      const summary = lines.splice(0).join("\n");
+      // eslint-disable-next-line no-console
+      console.log("\n" + summary + "\n");
+      process.stderr.write(summary + "\n");
+      const failures = summary.split("\n").filter((line) => line.startsWith("FAIL"));
+      expect(failures, failures.join("\n")).toHaveLength(0);
+    } finally {
+      db.close();
+      testState.db = null;
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
 });
