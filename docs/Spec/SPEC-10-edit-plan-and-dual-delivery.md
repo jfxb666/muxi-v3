@@ -1717,6 +1717,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十轮：静音从草稿回读（`src/main/edit-plan/draft-volume.ts`，§26.132）—— 主轨 volume 读回来判 pass/fail，读不到才退回 warn。 |
 | 2026-12-06 | 第三百一十一轮：`totalSegments` 接线与「缺输入=没核到」（`src/main/services/delivery-qa.ts`，§26.133）—— `a ?? a` 让段数比较恒真，补字段并把缺输入变成可读结论。 |
 | 2026-12-06 | 第三百一十二轮：覆盖层位置回读（`src/main/edit-plan/draft-overlay-range.ts`，§26.134）—— 片尾/模板落在哪一段，从草稿读回来按 100ms 容差判。 |
+| 2026-12-06 | 第三百一十三轮：草稿事实单次读取（`src/main/edit-plan/draft-readback.ts`，§26.135）—— 音量与覆盖层位置不再各读一次文件。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7216,3 +7217,18 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   - 读到轨但没有期望的那条 → **warn**「找不到期望的覆盖层轨」——整条轨缺失由 `draft_tracks` 判 fail，这里不重复定罪。
 - **用例**：`tests/draft-overlay-range.test.ts` 6 例（片尾+模板、多段平铺、主轨与陌生轨不计入、无效 timerange 跳过、非 JSON/无 tracks、磁盘读不到）；`tests/draft-overlay-range-check.test.ts` 7 例（pass、容差内、片尾错位 fail、模板铺短 fail、读不到 warn、轨不存在不重复定罪、无覆盖层不出检查）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **333 文件 / 2093 用例 PASS**、`npm run build` PASS（4.26s）。真机剪映交付仍 BLOCKED（无 5.9.x 种子），所以 pass 分支同样只有单测覆盖——这一点写下来，不当作端到端已验证。
+
+## 26.135 三处草稿结论从此读同一份文件
+
+- **问题**：`draft_audio_mute`（§26.132）与 `draft_overlay_range`（§26.134）各自打开一次 `draft_content.json`，`draft_tracks` 又通过 `capcut tracks` 读一次。同一份草稿被读三次：最坏情况下读到的是不同时刻的版本（交付过程中草稿目录会被改名隔离），两条结论之间就不再可比，排查时也无法判断「到底哪次读到了什么」。
+- **改法**：新增 `src/main/edit-plan/draft-readback.ts`：
+  - `draftFactsFromContent(content)` → `{ content, volumes, overlays }`，一次解析给出两处结论；
+  - `readDraftFacts(draftPath)` → 一次读盘；读不到返回 `{ content: null, volumes: null, overlays: null }`，上层据此把两处检查都写成「没核到」。
+  - 端口从「两次读盘」改为「一次读盘」，`mainVolumes` / `overlayRanges` 都取自同一个 `facts`。
+- **守卫**（`tests/draft-readback.test.ts` 5 例）：
+  1. 同一份内容同时给出音量与覆盖层；
+  2. 内容读不懂时**两样都是 null**（不允许一边猜出来）；
+  3. 磁盘无草稿时三项全 null；
+  4. 明文草稿时 content 与两处结论成对出现；
+  5. **源码断言**：`delivery-ports.ts` 里必须出现 `readDraftFacts`、且不得再出现 `readDraftVolumes` / `readOverlayRanges`——以后有人只改一处读取路径，这条会红。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **334 文件 / 2098 用例 PASS**、`npm run build` PASS。

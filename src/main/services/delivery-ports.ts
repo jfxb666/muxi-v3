@@ -7,8 +7,7 @@ import { draftManifest, draftTracks } from "../edit-plan/draft-manifest";
 import { parseTracksOutput, type ActualTrack } from "../edit-plan/draft-tracks";
 import { createDraftCliRunner, defaultCapcutCliPath } from "./draft-library-probe";
 import { measureMaxVolumeDb } from "../media/qa";
-import { readDraftVolumes } from "../edit-plan/draft-volume";
-import { readOverlayRanges } from "../edit-plan/draft-overlay-range";
+import { readDraftFacts } from "../edit-plan/draft-readback";
 import {
   ffmpegBurnSubtitles,
   ffmpegRenderSegments,
@@ -268,10 +267,9 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         if (!draft) throw new DeliveryError("capcut_spawn_failed", "capcut-cli 未返回草稿结果");
         const sidecar = await readSidecar(result.multiTimeline.draftPath);
         const actualTracks = await readActualTracks(result.multiTimeline.draftPath);
-        // 静音是否真的写进草稿，只能从草稿本身读（§26.132）：读不到就退回 warn，不假装校验过。
-        const volumes = readDraftVolumes(result.multiTimeline.draftPath);
-        // 片尾/模板落在哪一段，同样只能从草稿本身读（§26.134）。
-        const overlays = readOverlayRanges(result.multiTimeline.draftPath);
+        // 静音（§26.132）与覆盖层位置（§26.134）都从**同一份**草稿读：
+        // 分两次读可能读到两个时刻的版本，结论之间就不再可比（§26.135）。
+        const facts = readDraftFacts(result.multiTimeline.draftPath);
         context.onProgress({ stage: "verifying_draft", percent: 90 });
         return {
           draftName: draft.draftName,
@@ -294,9 +292,9 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
           manifest: draftManifest(spec),
           tracks: draftTracks(spec),
           actualTracks,
-          mainVolumes: volumes ? volumes.volumes : null,
-          mainTrackName: volumes ? volumes.trackName : null,
-          overlayRanges: overlays,
+          mainVolumes: facts.volumes ? facts.volumes.volumes : null,
+          mainTrackName: facts.volumes ? facts.volumes.trackName : null,
+          overlayRanges: facts.overlays,
         };
       } catch (error) {
         if (error instanceof DeliveryError) throw error;
