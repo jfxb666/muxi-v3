@@ -1,29 +1,30 @@
-# npm run acceptance — 2026-12-05 08:56 +0800
-# HEAD 06cc6ff
+# npm run acceptance — 2026-12-05 09:05 +0800
+# HEAD 5796d28
 # node v24.21.0 / ffmpeg 9.0.1-essentials_build-www.gyan.dev Copy
 
 PASS | 环境 | node v24.21.0 / ffmpeg version 9.0.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers
 PASS | 素材 | 3 段彩条 × 2s（hue 旋转区分内容）
 PASS | 数据 | 项目/批次/方案/3 片段/3 素材（duration 窗口 1-30s）
-PASS | CEP 派生 | plan plan_dqkk75nefhrss4chyfg0wfcswc v1 / validated / 期望时长 2200ms / warnings 1
+PASS | CEP 派生 | plan plan_vp9aqh172njkmafs3hkmejkwcc v1 / validated / 期望时长 2200ms / warnings 1
 PASS | 预检 (mp4) | plan_state:pass sources_present:pass mp4_output_writable:pass disk_space:pass
 PASS | 交付 (mp4) | status=succeeded attempt=1
 PASS | QA: 画面来源 | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.7）
 PASS | QA: 时长 | MP4 时长 2253ms（容差 162ms）
-PASS | 耗时 | port 690ms / qa 0ms
+PASS | 耗时 | port 624ms / qa 0ms
 PASS | 聚合 | overall=succeeded
 PASS | 批量交付 | started 2 / failed 0
-PASS | 批量执行 | 方案 B 376c13a8 status=succeeded attempt=1
+PASS | 批量执行 | 方案 B 83ba9161 status=succeeded attempt=1
 PASS | 批量幂等 | 方案 B 任务数 1 → 1（成功后不应换新任务）
-PASS | 批量重建 | 任务 376c13a8 mode=recreate attempt=0 status=queued
+PASS | 批量重建 | 任务 83ba9161 mode=recreate attempt=0 status=queued
 PASS | 复用账 | warn：本方案的开头没有候选指纹（手动改过？）：无法核对项目内复用上限 3 次
 PASS | 自检 | 检查 2 条交付任务，不一致 0 项
 PASS | 诊断包 | schema v1 / checks 8 项 / audit 0 项 / events 10 条
 PASS | 坏素材 | c.mp4 是垃圾字节（5632B）
 PASS | 失败路径 | status=failed code=ffmpeg_exit
 PASS | 失败可重试 | retryable=true
-PASS | 失败指到段 | 第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 3199971767: 0.  1.101
+PASS | 失败指到段 | 第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 3199971767: 10.  1.101
 PASS | 诊断包段号 | code=ffmpeg_exit segmentIndex=2
 PASS | 取消 | 认领 attempt=1 → 取消后 status=cancelled
 PASS | 崩溃恢复 | requeued=1 status=queued attempt=1
+PASS | 反复取消 | attempt=2 → 3（沿用上一条任务的重置计数）· 拒绝：attempts_exhausted, 第 3 轮队列已空 · 事件 17 条
 exit=0

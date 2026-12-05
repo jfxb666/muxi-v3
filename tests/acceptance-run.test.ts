@@ -29,7 +29,7 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { createEditPlanFromVariant, getEditPlan } from "../src/main/services/edit-plan-service";
-import { aggregateDelivery, cancelDelivery, claimNextDeliveryJob, getDeliveryJob, listDeliveryJobs, recoverInterruptedDeliveries, startDeliveries, startDelivery } from "../src/main/services/delivery-service";
+import { aggregateDelivery, cancelDelivery, claimNextDeliveryJob, getDeliveryJob, listDeliveryJobs, recoverInterruptedDeliveries, retryDelivery, startDeliveries, startDelivery } from "../src/main/services/delivery-service";
 import { runDeliveryTickOnce } from "../src/main/services/delivery-driver";
 import { createDefaultDeliveryPorts } from "../src/main/services/delivery-ports";
 import { preflightDelivery } from "../src/main/services/delivery-preflight";
@@ -331,6 +331,35 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
       const revived = getDeliveryJob(reviveTarget!.id);
       report("崩溃恢复", revived.status === "queued" && recovery.requeued.includes(reviveTarget!.id),
         `requeued=${recovery.requeued.length} status=${revived.status} attempt=${revived.attempt}`);
+
+      // ── 10. 反复取消：次数只增不减，事件按发生顺序留痕 ────────────────
+      const loopJobs = startDelivery({ editPlanId: plan.id, targets: ["mp4"], mode: "recreate", preflight: gate }).jobs;
+      const loopTarget = loopJobs.find((item) => item.target === "mp4")!;
+      const attempts: number[] = [];
+      const refusals: string[] = [];
+      for (let round = 0; round < 3; round += 1) {
+        const claimedRound = claimNextDeliveryJob();
+        if (!claimedRound) {
+          refusals.push(`第 ${round + 1} 轮队列已空`);
+          break;
+        }
+        attempts.push(claimedRound.attempt);
+        cancelDelivery({ jobId: claimedRound.id, now: new Date(Date.now() + round * 1000).toISOString() });
+        try {
+          retryDelivery({ jobId: loopTarget.id, now: new Date(Date.now() + round * 1000 + 1).toISOString() });
+        } catch (err) {
+          refusals.push((err as { code?: string }).code ?? "unknown");
+        }
+      }
+      const loopDiagnostics = buildDeliveryDiagnostics(loopTarget.id, new Date());
+      const kinds = loopDiagnostics.events.map((event) => event.kind);
+      const seqs = loopDiagnostics.events.map((event) => event.seq);
+      const monotonic = attempts.every((value, index) => index === 0 || value > attempts[index - 1]);
+      report(
+        "反复取消",
+        monotonic && attempts.length >= 2 && refusals.includes("attempts_exhausted") && seqs.every((value, index) => index === 0 || value > seqs[index - 1]),
+        `attempt=${attempts.join(" → ")}（沿用上一条任务的重置计数）· 拒绝：${refusals.join(", ")} · 事件 ${kinds.length} 条`,
+      );
 
       const summary = lines.splice(0).join("\n");
       // eslint-disable-next-line no-console
