@@ -16,26 +16,8 @@ const MAX_DEPTH = 16;
 const MAX_FILES = 5000;
 const CONCURRENCY = 2;
 
-export interface ScanRunRow {
-  id: string;
-  project_id: string;
-  root_path: string;
-  status: string;
-  mode: string;
-  cancel_requested: number;
-  discovered_count: number;
-  imported_count: number;
-  updated_count: number;
-  skipped_count: number;
-  failed_count: number;
-  processed_count: number;
-  current_path: string | null;
-  error_message: string | null;
-  started_at: string | null;
-  finished_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
+import type { ScanRunRow } from "../../shared/dto/scan";
+export type { ScanRunRow };
 
 export interface ScanStartInput {
   projectId: string;

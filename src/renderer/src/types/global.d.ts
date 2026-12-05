@@ -1,5 +1,9 @@
 export {};
 
+/** 扫描任务行：与 `scan-service` 的 `ScanRunRow` 同一份定义，不再在界面上重写一遍。 */
+type ScanRunDto = import("../../../shared/dto/scan").ScanRunRow;
+type ScanResult<T> = import("../../../shared/schemas/ipc").IpcResult<T>;
+
 declare global {
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
@@ -28,12 +32,14 @@ import type {
         remove: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<unknown>;
         recheck: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<unknown>;
       };
+      // 扫描是第一批把返回值类型化的分组（§25.170）：状态轮询最容易在形状上犯错，
+      // 「还在扫」与「扫完了」共用同一个 Promise<unknown> 时，判空全靠调用方记得。
       scan: {
-      start: (input: { projectId: string; mode?: "incremental" | "full" }) => Promise<unknown>;
-        status: (input: { scanId: string }) => Promise<unknown>;
-        latest: (input: { projectId: string }) => Promise<unknown>;
-        list: (input: { projectId: string }) => Promise<unknown>;
-        cancel: (input: { scanId: string }) => Promise<unknown>;
+        start: (input: { projectId: string; mode?: "incremental" | "full" }) => Promise<ScanResult<ScanRunDto>>;
+        status: (input: { scanId: string }) => Promise<ScanResult<ScanRunDto | null>>;
+        latest: (input: { projectId: string }) => Promise<ScanResult<ScanRunDto | null>>;
+        list: (input: { projectId: string }) => Promise<ScanResult<ScanRunDto[]>>;
+        cancel: (input: { scanId: string }) => Promise<ScanResult<ScanRunDto>>;
       };
       clips: {
         create: (input: { projectId: string; assetId: string; name?: string; startMs: number; endMs: number }) => Promise<unknown>;

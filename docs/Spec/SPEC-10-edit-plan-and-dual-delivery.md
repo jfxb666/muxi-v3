@@ -1582,6 +1582,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百六十七轮：剧情知识图谱的八个入参具名化（`storyReviewSchema` + `story-contracts.ts`，§25.167）——审阅状态与审阅目标拆成两个枚举 |
 | 2026-12-05 | 第一百六十八轮：跨项目挂接的审计与回归（`tests/story-cross-project.test.ts`，§25.168）——服务层已兜住，但结论要有用例 |
 | 2026-12-05 | 第一百六十九轮：匿名 IPC 入参清零并把棘轮升级为结构约束（`z.object` 76 → 0，§25.169）——`validate(z.` 在 ipc 目录里一律算违规 |
+| 2026-12-05 | 第一百七十轮：渲染层出参从扫描分组开始类型化（`shared/dto/scan.ts` + 棘轮 155 → 150，§25.170）——类型 import 也受 preload 的 rootDir 约束 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4926,3 +4927,47 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 新增第三条用例：扫 `src/main/ipc` 目录下所有 `.ts`，任何 `validate(z.` 都算违规（报文给 `文件:行号`）。这样以后新增文件、或者有人写 `validate(z.string())`，都会红——不只是 `z.object`。
 
 **验收**：`tsc -b --noEmit` 0 error；`tests/ipc-anonymous-schema-baseline.test.ts` 3 例 PASS；全量 **241 文件 / 1605 用例 PASS**；`npm run build` PASS。
+
+### 25.170 渲染层出参类型：从扫描分组开始具名（2026-12-05，第一百七十轮）
+
+入参那条线走完之后（§25.169），`global.d.ts` 里还剩 **155 处 `Promise<unknown>`**。它们的意思是「界面自己断言返回值」——断错了编译器不说话，运行时才在某个字段上崩。
+
+这轮从**扫描**分组开始（5 个方法），理由不是它最重要，而是它的错误形状最典型：
+
+- `status` 与 `latest` 都可能返回 `null`（还没有扫描任务）；
+- `start` 与 `cancel` 一定返回一行；
+- `list` 返回数组。
+
+四处都写成 `Promise<unknown>` 时，调用方要自己记得哪个能是 null。现在：
+
+```ts
+type ScanRunDto = import("../../../shared/dto/scan").ScanRunRow;
+type ScanResult<T> = import("../../../shared/schemas/ipc").IpcResult<T>;
+
+scan: {
+  start:  (...) => Promise<ScanResult<ScanRunDto>>;
+  status: (...) => Promise<ScanResult<ScanRunDto | null>>;
+  latest: (...) => Promise<ScanResult<ScanRunDto | null>>;
+  list:   (...) => Promise<ScanResult<ScanRunDto[]>>;
+  cancel: (...) => Promise<ScanResult<ScanRunDto>>;
+}
+```
+
+**两个编译边界，是这轮真正学到的东西。**
+
+第一版把 `ScanRunDto` 指向 `main/services/scan-service` 的 `ScanRunRow`，`tsc -b --noEmit` 一声不响，`npm run build` 立刻报：
+
+```
+src/preload/index.ts(38,33): error TS6059: File 'src/main/services/scan-service.ts'
+is not under 'rootDir' 'src/preload'.
+```
+
+原因是 preload 的 tsconfig 以 `src/preload` 为 rootDir——**类型 import 也受编译边界约束**，类型在运行时不存在，但边界是真的。所以把行定义搬到 `src/shared/dto/scan.ts`，`scan-service` 用 `import type` + `export type` 保持原有引用路径不变，preload 与界面都指向 shared。
+
+第二版顺手给 preload 的 `invoke` 加泛型，结果 shared 也不在 preload 的 rootDir 里（同样的 TS6059）。结论：preload 是薄桥，**声明留在 `global.d.ts`，实现保持泛型透传**——两边各写一份类型时才有漂移风险，而这里只有一份声明。
+
+**顺手清掉的一处环境垃圾**：`src/` 下躺着 23 个无主的编译产物（如 `src/main/services/scan-service.js`），每个都有 `.ts` 兄弟。vitest 解析测试里的相对 import 时会优先命中这些 `.js`，于是 `vi.mock("../src/main/database/connection")` 失效，报 `Cannot read properties of undefined (reading 'getPath')`——看起来像产品 bug，其实是陈旧产物遮蔽了源码。删除后（`npm run build` 复跑确认不会重新生成，产物在 `dist/`）测试恢复。
+
+**棘轮**：`tests/renderer-dto-coverage.test.ts` 冻结 `Promise<unknown>` 数量为 **150**（155 − 5），并单独断言扫描块无 `unknown`、行类型只有一份定义（shared 提供 → main 转出 → 界面引用）。
+
+**验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS；该用例 3 例 PASS；全量 **242 文件 / 1608 用例 PASS**（首跑 4 例 10s 超时，串行复跑 32 例全绿后全量复跑全绿——仍是并行重用例的既有抖动）。
