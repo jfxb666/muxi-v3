@@ -36,6 +36,20 @@ export function parseTracksOutput(stdout: string): ActualTrack[] | null {
   }
 }
 
+/**
+ * 轨名 → 角色（§26.129）。
+ *
+ * 适配器给轨名加了固定前缀（`jianying-adapter.ts:139/150/184`），这正是判断「第 2 条轨到底是片尾
+ * 还是模板」的唯一线索：条目数与轨数都相同、两条覆盖层互换位置时，只看数量是看不出来的，
+ * 但堆叠顺序错了会直接影响用户看到的画面（上层压住下层）。
+ */
+export function roleOfTrackName(name: string): DraftTrack["role"] | null {
+  if (name.includes("主视频轨")) return "main";
+  if (name.includes("片尾")) return "outro";
+  if (name.includes("模板")) return "template";
+  return null;
+}
+
 export interface TrackComparison {
   ok: boolean;
   /**
@@ -51,8 +65,12 @@ export interface TrackComparison {
   differences: string[];
 }
 
+function roleLabel(role: DraftTrack["role"]): string {
+  return role === "main" ? "主轨" : role === "outro" ? "片尾" : "模板";
+}
+
 /**
- * 只比「轨数」与「每条轨的条目数」。
+ * 比「轨数」「每条轨的条目数」与「同位置的角色」。
  *
  * 不比名字：名字由适配器按 displayName 生成，改名不算错；不比时长：侧车的 sumDurationUs
  * 已经单独校过一次，这里再校会把同一个漂移报两遍。
@@ -60,13 +78,20 @@ export interface TrackComparison {
 export function compareTracks(expected: DraftTrack[], actual: ActualTrack[] | null): TrackComparison {
   if (!actual) {
     // 读不到 ≠ 缺轨：读失败是证据缺失（判「没核到」），不能据此断言片尾/模板没进草稿。
-return { ok: false, missingTracks: 0, expectedCount: expected.length, actualCount: 0, differences: ["读不到草稿的轨信息"] };
+    return { ok: false, missingTracks: 0, expectedCount: expected.length, actualCount: 0, differences: ["读不到草稿的轨信息"] };
   }
   const differences: string[] = [];
   if (actual.length !== expected.length) {
     differences.push(`轨数 ${actual.length} ≠ 期望 ${expected.length}`);
   }
   const pairs = Math.min(actual.length, expected.length);
+  // 同位置的角色要对得上：名字读不出来时不猜（返回 null 直接跳过）。
+  for (let index = 0; index < pairs; index += 1) {
+    const actualRole = roleOfTrackName(actual[index].name);
+    if (actualRole !== null && actualRole !== expected[index].role) {
+      differences.push(`第 ${index + 1} 条轨是${roleLabel(actualRole)}，期望是${roleLabel(expected[index].role)}`);
+    }
+  }
   for (let index = 0; index < pairs; index += 1) {
     if (actual[index].segments !== expected[index].itemCount) {
       differences.push(`第 ${index + 1} 条轨条目 ${actual[index].segments} ≠ 期望 ${expected[index].itemCount}`);

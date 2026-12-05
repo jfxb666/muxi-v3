@@ -1711,6 +1711,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第三百零二轮：更正 §26.123 的「全段静音」判定（`delivery-qa.ts`、§26.124）——视频片尾有声时成片有音轨是对的 |
 | 2026-12-05 | 第三百零三轮：验收脚本支持只跑子集（`scripts/acceptance.mjs`、§26.125）——`--only` 不污染全量快照 |
 | 2026-12-06 | 第三百零六轮：草稿缺一条轨判 fail（`src/main/edit-plan/draft-tracks.ts`、`src/main/services/delivery-qa.ts`，§26.128）—— 读不到轨只是证据缺失，仍按 warn；整条轨缺失是交付内容少了。 |
+| 2026-12-06 | 第三百零七轮：同位置轨角色（`src/main/edit-plan/draft-tracks.ts`，§26.129）—— 片尾与模板互换位置时数量一致，加轨名角色比对。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7136,4 +7137,11 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - **改法**：`compareTracks` 的结果加 `missingTracks`（`expected.length - actual.length` 的差值，按位置对齐，缺的算最后几条）；`buildJianyingChecks` 里 `missingTracks > 0` → **fail**（`草稿少了 N 条轨：…`），其余不一致仍 `warn`。
 - **一处必须区分的边界**：`actualTracks === null`（`capcut tracks` 读不到）时 `missingTracks = 0`——读失败是**证据缺失**，只能说「没核到」，不能据此断言片尾/模板没进草稿。守卫用例 `tests/draft-tracks-check.test.ts` 的「读不到轨信息给 warn 而不是 pass」当场把我第一版（`null` 时把每条期望轨都算缺失）判红，这是对的：那会把「读不到」升级成「确认丢失」，是最容易被误信的假结论。
 - **验证**：`tests/draft-tracks.test.ts` 8 例（新增「轨数少于期望 → missingTracks 记缺口」「条目数不同但轨数对得上 → missingTracks 为 0」）、`tests/draft-tracks-check.test.ts` 10 例（新增「整条轨缺失判 fail，条目数不同仍只 warn」）。
+
+### 26.129 同位置的轨角色：数量都对得上，也可能放反了
+
+- **留下的缝**：`draft_tracks` 上一轮只看「轨数」与「每条轨的条目数」。片尾轨与模板轨**互换位置**时（各 1 条、条目都是 1），两个数完全一致 → 判 pass。但堆叠顺序决定谁压住谁：模板铺满主轨 + 片尾，被放到片尾下面就成了「片尾被模板盖住」。
+- **做法**：`roleOfTrackName(name)` 按适配器给轨加的固定前缀认角色（`jianying-adapter.ts:139` 主视频轨 / `:150` 片尾 / `:184` 模板）；`compareTracks` 逐位置比对角色，不一致记「第 2 条轨是模板，期望是片尾」。**名字读不出来（返回 `null`）时跳过**——认不出身份就不猜，避免把适配器改名误报成结构错误。
+- **严重度**：仍走 warn（位置错但内容都在，属于可修不致命），与「缺轨判 fail」区分开：缺轨是内容少了，错位是摆放错了。
+- 验证：`tests/draft-tracks.test.ts` 11 例（新增「按轨名分工角色」「互换位置要报出来」「名字读不出来不误报」）。
 
