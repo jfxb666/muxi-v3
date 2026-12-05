@@ -40,6 +40,7 @@ import {
 } from "../lib/plan-selection";
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
+import { rowDeliveryAction } from "../lib/delivery-row-action";
 import {
   currentVersionNotice,
   deliverButtonLabel,
@@ -491,8 +492,8 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
     }
   }
 
-  async function startDeliveryFlow(mode: "ensure" | "recreate", acknowledge = false) {
-    const planId = selectedPlanId;
+  async function startDeliveryFlow(mode: "ensure" | "recreate", acknowledge = false, explicitPlanId?: string) {
+    const planId = explicitPlanId ?? selectedPlanId;
     if (!planId) return;
     setBusy("start");
     setError(null);
@@ -1590,6 +1591,25 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
                       <td>{formatDuration(row.expectedDurationMs)}</td>
                       <td className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{formatDateTime(row.createdAt)}</td>
                       <td className="text-right">
+                        {(() => {
+                          const action = rowDeliveryAction(row, deliveryCounts.get(row.id));
+                          if (!action) return null;
+                          return (
+                            <button
+                              className="mui-btn !px-2 !py-0.5 !text-[9.5px] mr-1"
+                              disabled={busy !== "" || action.kind === "blocked"}
+                              title={action.reason}
+                              data-testid="plan-row-deliver"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setSelectedPlanId(row.id);
+                                void startDeliveryFlow("ensure", false, row.id);
+                              }}
+                            >
+                              {action.label}
+                            </button>
+                          );
+                        })()}
                         <button
                           className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
                           disabled={busy !== "" || !row.variantId || row.status === "superseded"}

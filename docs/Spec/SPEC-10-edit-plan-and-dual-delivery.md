@@ -4598,3 +4598,25 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-badge-bucket.test.ts` 4 例（失败优先、全成功、部分成功、没交过不产档）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **226 文件 / 1535 用例 PASS**（首次跑有 1 个 workflow 用例 5592ms 超时，原样重跑即全绿——沿用既有判断：并行负载下的超时抖动，不是回归）；`npm run build` PASS。
+
+### 25.154 计划行尾的快捷交付，但不绕过任何一道门槛（2026-12-05，第一百五十四轮）
+
+**问题**：顶部「开始交付」对准的是选中的计划。用户看到某一行想交，得先选中再点——第一步是纯搬运。
+
+**做法**：`src/renderer/src/lib/delivery-row-action.ts` 的 `rowDeliveryAction(plan, counts)` 返回 `{kind:"start"|"blocked", label, reason}`：
+
+| 计划状态 | 结果 |
+| --- | --- |
+| `draft` | blocked「先校验」——没通过校验的交付会被拒绝 |
+| `rejected` | blocked「先改」 |
+| `superseded` | blocked「已取代」——交旧版本没有意义 |
+| `validated`/`locked` 且无在跑 | start，交过的标签变「再交一次」 |
+| `lastStatus ∈ {queued,running,verifying}` | blocked「在跑」——那不是「再交一次」，是「等它跑完」 |
+
+`startDeliveryFlow(mode, acknowledge, explicitPlanId?)` 加第三个参数，按钮传 `row.id` 并先 `setSelectedPlanId(row.id)`——避免按钮作用于「另一条计划」的错觉。
+
+**失败过不算在跑**：`lastStatus='failed'` 允许重新交，这正是用户要的；用「最近状态是不是在跑」而不是「有没有过任何任务」作为门槛。
+
+**测试**：`tests/delivery-row-action.test.ts` 5 例（新的可交、锁定可交、三态阻断各有原因、三种在跑、失败可再交）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **227 文件 / 1540 用例 PASS**；`npm run build` PASS。
