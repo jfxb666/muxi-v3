@@ -1612,6 +1612,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十八轮：失败段号进卡片与编辑器（`delivery-failure-focus.ts`、`DeliveryJobCard.tsx`、`EditPlanSegmentEditor.tsx`，§26.26）——顺带纠正「revise 没有入口」的误判 |
 | 2026-12-05 | 第一百九十九轮：改版后一键交付（`delivery-revision-handoff.ts`、`DualDeliveryPanel.tsx`，§26.27）——交付调用带显式 planId，不吃选中项的异步状态 |
 | 2026-12-05 | 第二百轮：批量失败逐条清单（`delivery-batch-failures.ts`、`DualDeliveryPanel.tsx`，§26.28）——汇总行之后能点开每一条 |
+| 2026-12-05 | 第二百零一轮：失败归因是环境还是单条（`delivery-batch-failures.ts`，§26.29）——只有「环境码 + 打中多条」才敢说环境 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5758,3 +5759,22 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 3. **未知错误码不编动作**，统一「查看错误信息」——编一句像样的假动作比不编更糟。
 
 **验收**：`tests/delivery-batch-failures.test.ts` 4 例（版本/动作映射、缺失计划写 null、未知码、空失败）。`npx tsc -b --noEmit` 0 error；全量 **268 文件 / 1747 用例 PASS**；`npm run build` PASS。
+
+### 26.29 失败清单要说「是环境坏了，还是这一条坏了」（2026-12-05，第二百零一轮）
+
+**缺口**：§26.28 的清单能点到具体计划，但每条只给「错误码 + 动作」。用户点进去之后仍要自己判断：这是**环境**把整批挡住了，还是**这一条内容**本身有问题？两种情况的处理方式完全相反——前者别去改内容，后者改环境没用。
+
+**判定规则**（`failureScopeText`，只有两个条件同时成立才敢说「环境」）：
+
+| 情况 | 结论 |
+| --- | --- |
+| 环境类错误码（`preflight_failed` / `preflight_needs_ack` / `disk_full`）**且**同码打中多条 | 「多条同时坏：先修环境，不必逐条改内容」 |
+| 环境类错误码但只打中一条 | 「环境类问题：先看这条的预检，再看要不要改内容」 |
+| 内容类错误码（`budget_exceeded` / `spec_invalid` / `invalid_state` / `plan_not_found`）多条同时出现 | 「多条都栽在同一处：逐条看，改动会各不相同」 |
+| 内容类错误码单条 | 「这一条自己的问题」 |
+
+**为什么内容码即使多条也不说成环境**：两条都超预算，是各自超各自的；把它们归因到环境，用户会去清磁盘、换草稿库，而真正要改的是片段时长。
+
+**实现**：`batchFailureItems()` 顺带给出 `shared`（同码是否也打中别的计划，一次遍历统计）与 `scope`，清单行在动作后面补一句 `data-testid="batch-failure-scope"` 的判断。
+
+**验收**：`tests/delivery-batch-failures.test.ts` 6 例（新增两例：环境码多/单条的分叉、内容码多条仍逐条）。`npx tsc -b --noEmit` 0 error；全量 **268 文件 / 1749 用例 PASS**；`npm run build` PASS。

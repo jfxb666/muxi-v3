@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchFailureItems } from "../src/renderer/src/lib/delivery-batch-failures";
+import { batchFailureItems, failureScopeText } from "../src/renderer/src/lib/delivery-batch-failures";
 
 const PLANS = [
   { id: "plan_a", planVersion: 3 },
@@ -49,5 +49,40 @@ describe("批量交付失败清单（§26.28）", () => {
 
   it("没有失败时不产出条目", () => {
     expect(batchFailureItems({ failed: [] }, PLANS)).toEqual([]);
+  });
+
+  it("环境码打中多条 → 说「先修环境」；只打中一条 → 退回「先看这一条」", () => {
+    const multi = batchFailureItems(
+      {
+        failed: [
+          { editPlanId: "plan_a", code: "preflight_failed", message: "m" },
+          { editPlanId: "plan_b", code: "preflight_failed", message: "m" },
+        ],
+      },
+      PLANS
+    );
+    expect(multi[0]?.shared).toBe(true);
+    expect(multi[0]?.scope).toBe("environment");
+    expect(failureScopeText(multi[0]!)).toContain("先修环境");
+
+    const single = batchFailureItems(
+      { failed: [{ editPlanId: "plan_a", code: "preflight_failed", message: "m" }] },
+      PLANS
+    );
+    expect(failureScopeText(single[0]!)).toContain("先看这条的预检");
+  });
+
+  it("内容码即使多条同时出现，也只是「各自坏各自的」", () => {
+    const items = batchFailureItems(
+      {
+        failed: [
+          { editPlanId: "plan_a", code: "budget_exceeded", message: "超出" },
+          { editPlanId: "plan_b", code: "budget_exceeded", message: "超出" },
+        ],
+      },
+      PLANS
+    );
+    expect(items[0]?.scope).toBe("this-plan");
+    expect(failureScopeText(items[0]!)).toContain("逐条看");
   });
 });

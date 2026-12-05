@@ -79,7 +79,7 @@ import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-focus";
 import { revisionCanDeliver, revisionHandoffText, type RevisionHandoff } from "../lib/delivery-revision-handoff";
-import { batchFailureItems, type BatchFailureItem } from "../lib/delivery-batch-failures";
+import { batchFailureItems, failureScopeText, type BatchFailureItem } from "../lib/delivery-batch-failures";
 import { planCheckNote } from "../lib/delivery-plan-checks";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
@@ -1966,6 +1966,7 @@ export function DualDeliveryPanel({
                     <span className="font-mono text-[9.5px]" style={{ color: "var(--color-danger, #e06c75)" }}>{item.code}</span>
                     <span className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{item.message}</span>
                     <span className="text-[9.5px]">→ {item.action}</span>
+                    <span className="text-[9.5px]" data-testid="batch-failure-scope" style={{ color: "var(--color-text-dim)" }}>（{failureScopeText(item)}）</span>
                     <button
                       type="button"
                       className="mui-chip text-[9px]"
