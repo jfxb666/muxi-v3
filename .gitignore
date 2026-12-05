@@ -26,3 +26,6 @@ minimal*.js
 resources/whisper/bin/
 resources/whisper/*.bin
 resources/whisper/*.zip
+
+# 子集验收（npm run acceptance -- --only …）是临时产物，只留全量表格。
+docs/acceptance/**/evidence/acceptance-partial.md
