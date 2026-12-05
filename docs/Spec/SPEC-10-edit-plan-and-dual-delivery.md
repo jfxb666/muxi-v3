@@ -1674,6 +1674,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百六十轮：静音段的双交付差异如实提示（`delivery-qa.ts`、`delivery-service.ts`，§26.87）——MP4 静音、草稿不静音，不能假装一致 |
 | 2026-12-05 | 第二百六十一轮：改正「交付时才取代」的错误文案（`lib/delivery-revision-handoff.ts`、§26.88）——取代发生在保存时 |
 | 2026-12-05 | 第二百六十二轮：预检时效统一成一个阈值（`shared/preflight-window.ts`，§26.89）——界面说「可用」时行内就该能直接交付 |
+| 2026-12-05 | 第二百六十三轮：取代关系只剩一半要报出来（`delivery-consistency.ts`，§26.90）——落库状态与派生判定必须一致 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6681,3 +6682,17 @@ PASS 文档未过期（0.1s）
 新增 `src/shared/preflight-window.ts` 的 `PREFLIGHT_STALE_MINUTES = 10`：`preflight-view.ts` 转出它（保持 `export const` 的字面形态，`tests/spec-drift.test.ts` 依赖这行存在），`delivery-health.ts` 的 `DEFAULT_STALE_MINUTES` 直接取它。`tests/preflight-window-consistency.test.ts` 断言三处相等。
 
 取 10 分钟而不是 30：紧的那个已经决定了用户能不能从行内开始交付，松的那个只决定界面标不标「过期」。**一个约束应当只有一个数**——两处不一致时，用户看到的是「系统自相矛盾」，比多一次预检贵得多。
+
+
+## 26.90 取代关系只剩一半，要报出来
+
+`superseded` 有两个来源：写入时落库的状态（`reviseEditPlan` 里那条 `UPDATE … SET status='superseded'`）与读取时的派生判断（`supersededIds()` → `isHead`）。正常流程里两半由同一条事务写入，所以永远一致；一旦只剩一半，界面会出现「已取代」但 `isHead` 为真的自相矛盾。
+
+自检新增 `plan_superseded_broken`，两种破法都报：
+
+- **有后继却没标取代**：交付入口（只收 `validated|locked`）会把它当成可用版本，用户可能交付一份早已过期的内容；
+- **标了取代却找不到后继**：版本链断了，谁也说不清是被哪一版取代的。
+
+补一条用例：正常改版之后不报；把后继行删掉（`PRAGMA foreign_keys = OFF` 才造得出来）立刻报出「找不到取代它的新版本」。面板文案明确「别手动改状态，从方案重新生成一版即可重建链条」——自检只报不修，这条原则从 §25.x 起没变过。
+
+顺带如实记录一处**既有用例的期望需要收窄**：`tests/delivery-audit-plan-sources.test.ts` 里人造的 `superseded` 计划本就没有后继，它现在会以「取代关系断裂」被报出——那条用例只该断言「素材缺失不报」，于是把断言收窄到 `plan_source_missing`。

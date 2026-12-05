@@ -16,7 +16,7 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 
-import { createEditPlan } from "../src/main/services/edit-plan-service";
+import { createEditPlan, reviseEditPlan } from "../src/main/services/edit-plan-service";
 import { startDelivery } from "../src/main/services/delivery-service";
 import { auditDeliveryJobs } from "../src/main/services/delivery-consistency";
 
@@ -175,5 +175,27 @@ describe("没登记的绑定要指名道姓（§26.84）", () => {
     const audit = auditDeliveryJobs({ projectId: "p1" });
     expect(audit.overlays.outroUnregistered).toBe(1);
     expect(audit.overlayIssues).toEqual([{ kind: "outro", name: "片尾A", path: "D:/x/lost.mp4" }]);
+  });
+});
+
+describe("取代关系只剩一半（§26.90）", () => {
+  it("正常改版之后不报；把后继删掉就报「找不到取代它的新版本」", () => {
+    const base = createEditPlan({ projectId: "p1", createdBy: "tester", spec: buildCepSpec() });
+    const next = reviseEditPlan({
+      editPlanId: base.id,
+      createdBy: "tester",
+      segments: [{ assetId: "a1", srcInMs: 0, srcOutMs: 3000 }],
+    });
+    const clean = auditDeliveryJobs({ projectId: "p1" });
+    expect(clean.issues.filter((issue) => issue.kind === "plan_superseded_broken")).toEqual([]);
+
+    // 模拟版本链断掉：后继行被删，旧行仍停在 superseded（外键默认阻止，只能在关掉外键时造）。
+    withoutForeignKeyChecks(() => {
+      db.prepare("DELETE FROM edit_plans WHERE id = ?").run(next.id);
+    });
+    const broken = auditDeliveryJobs({ projectId: "p1" });
+    const hits = broken.issues.filter((issue) => issue.kind === "plan_superseded_broken");
+    expect(hits).toHaveLength(1);
+    expect(hits[0].detail).toContain("找不到取代它的新版本");
   });
 });

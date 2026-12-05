@@ -41,6 +41,10 @@ const KIND_COPY: Record<string, AuditKindCopy> = {
     label: "失败时留下的草稿目录",
     hint: "那一版没通过检查，但草稿目录还留在剪映草稿库里：占空间，剪映里也会多一份打不开的草稿。确认不再需要后自行删除目录；自检不替你做破坏性动作。",
   },
+  plan_superseded_broken: {
+    label: "取代关系只剩一半",
+    hint: "已被取代的状态与版本链对不上：要么有后继却没标成取代（会被当成可用版本交付旧内容），要么标了却找不到后继。别手动改状态，从方案重新生成一版即可重建链条。",
+  },
   plan_source_missing: {
     label: "素材已不在磁盘上",
     hint: "这份计划校验时素材还在。文件被挪走、删掉或换了机器之后，计划本身不会自动重验，交付会在渲染那一刻才失败。把素材放回原处，或从方案重新生成计划。",
@@ -54,7 +58,8 @@ export function auditKindCopy(kind: string): AuditKindCopy {
 /** 严重程度：说「已完成」却没有东西最误导，排前面。 */
 const ORDER: Record<string, number> = {
   succeeded_without_artifact: 0,
-  plan_source_missing: 1,
+  plan_superseded_broken: 1,
+  plan_source_missing: 2,
   mp4_output_missing: 2,
   draft_failed_orphan: 4,
   plan_draft_orphan: 4,

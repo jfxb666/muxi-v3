@@ -27,7 +27,8 @@ export type DeliveryInconsistencyKind =
   | "plan_draft_orphan"
   | "mp4_output_missing"
   | "draft_failed_orphan"
-  | "mp4_orphan";
+  | "mp4_orphan"
+  | "plan_superseded_broken";
 
 /**
  * 一条计划级问题：`jobId` 为空串。
@@ -232,6 +233,20 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     });
   }
 
+  // 取代关系是双向的唯一事实：`status = superseded` 与「有人 supersedes 了它」必须同时成立。
+  // 正常流程里两者由同一条事务写入，一旦只剩一半，说明版本链断了（§26.90）。
+  for (const broken of brokenSupersedes(input.projectId)) {
+    issues.push({
+      kind: "plan_superseded_broken",
+      jobId: "",
+      editPlanId: broken.planId,
+      target: "",
+      detail: broken.hasSuccessor
+        ? `计划 v${broken.planVersion} 仍被标成已被取代，但状态不是 superseded（交付入口会把它当成可用版本）`
+        : `计划 v${broken.planVersion} 标成已被取代，却找不到取代它的新版本（版本链断了）`,
+    });
+  }
+
   const plans = planSources(input.projectId);
   for (const plan of plans) {
     for (const relPath of plan.missing) {
@@ -341,6 +356,54 @@ function planSpecs(projectId?: string): BenchSpec[] {
       return [];
     }
   });
+}
+
+interface BrokenSupersede {
+  planId: string;
+  planVersion: number;
+  hasSuccessor: boolean;
+}
+
+/**
+ * 版本链的两半对不上（§26.90）。
+ *
+ * `superseded` 有两个来源：写入时落库的状态（revise 里那条 UPDATE）与读取时的派生判断
+ * （`supersededIds`）。两半由同一条事务写入，所以正常情况下永远一致；一旦只剩一半，
+ * 界面会显示「已取代」但 `isHead` 为真、或者反过来——用户看到的自相矛盾比数据脏更糟。
+ *
+ * 两种破法都要报：有后继却没标（交付入口会当成可用版本）／标了却没后继（链断了，找不到是谁取代的）。
+ */
+function brokenSupersedes(projectId?: string): BrokenSupersede[] {
+  const db = getDatabase();
+  const where = projectId ? "WHERE p.project_id = ?" : "";
+  const args = projectId ? [projectId] : [];
+  const rows = db
+    .prepare(
+      [
+        "SELECT p.id AS id, p.plan_version AS plan_version, p.status AS status,",
+        "       EXISTS (SELECT 1 FROM edit_plans s WHERE s.supersedes_plan_id = p.id) AS has_successor",
+        "  FROM edit_plans p",
+        where,
+        " ORDER BY p.plan_version ASC, p.id ASC",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .all(...(args as string[])) as unknown as Array<{
+    id: string;
+    plan_version: number;
+    status: string;
+    has_successor: number;
+  }>;
+  const broken: BrokenSupersede[] = [];
+  for (const row of rows) {
+    const hasSuccessor = row.has_successor === 1;
+    const marked = row.status === "superseded";
+    if (hasSuccessor !== marked) {
+      broken.push({ planId: row.id, planVersion: row.plan_version, hasSuccessor });
+    }
+  }
+  return broken;
 }
 
 function planSources(projectId?: string): PlanSources[] {

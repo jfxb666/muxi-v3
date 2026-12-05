@@ -110,7 +110,8 @@ describe("自检：计划引用的素材还在不在", () => {
 
     const audit = auditDeliveryJobs({});
     expect(audit.plansChecked).toBe(0);
-    expect(audit.issues).toHaveLength(0);
+    // 这里只断言「素材缺失」不报；人造的 superseded 行没有后继，会以取代关系断裂被报出（§26.90）。
+    expect(audit.issues.filter((issue) => issue.kind === "plan_source_missing")).toHaveLength(0);
   });
 
   it("规格解析不了时按全部缺失报出，而不是静默跳过", () => {
