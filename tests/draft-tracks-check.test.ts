@@ -46,3 +46,21 @@ describe("轨结构的实测检查（§26.60）", () => {
     expect(trackCheck({ ...base, expectedTracks: undefined })).toBeUndefined();
   });
 });
+
+describe("静音段在两条交付上的差异（§26.87）", () => {
+  const muteCheck = (facts: JianyingFacts) =>
+    buildJianyingChecks(facts).find((check) => check.id === "draft_audio_mute");
+
+  it("方案有静音段时如实提示，不假装草稿也静了音", () => {
+    const check = muteCheck({ ...base, muteSegments: 2 });
+    expect(check).toMatchObject({ status: "warn", level: "A" });
+    expect(check?.message).toContain("2 段");
+    expect(check?.message).toContain("导入后需手动处理");
+    expect(check?.evidence).toEqual({ muteSegments: 2 });
+  });
+
+  it("没有静音段时不出现这条检查", () => {
+    expect(muteCheck(base)).toBeUndefined();
+    expect(muteCheck({ ...base, muteSegments: 0 })).toBeUndefined();
+  });
+});

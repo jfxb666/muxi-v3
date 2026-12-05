@@ -1671,6 +1671,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十七轮：被跳过的绑定指名道姓（`shared/overlay-bench.ts`，§26.84）——汇总之后给可执行的明细 |
 | 2026-12-05 | 第二百五十八轮：合并草稿的时间线代价（`shared/draft-timelines.ts`、`draft-footprint-service.ts`，§26.85）——磁盘之外补上「切换成本」 |
 | 2026-12-05 | 第二百五十九轮：未通过的检查就地可读（`lib/delivery-plan-checks.ts`、`DualDeliveryPanel.tsx`，§26.86）——详情不再只藏在 title 里 |
+| 2026-12-05 | 第二百六十轮：静音段的双交付差异如实提示（`delivery-qa.ts`、`delivery-service.ts`，§26.87）——MP4 静音、草稿不静音，不能假装一致 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6649,3 +6650,14 @@ PASS 文档未过期（0.1s）
 `planCheckIssues(checks)` 把它们摊开：只取 `fail` 与 `warn`、丢掉空消息、失败在前、同类按 `id` 排序（刷新后顺序不跳）。面板把行内提示改成按钮，点开在下方逐条列出（`data-testid="plan-check-detail-<planId>-<checkId>"`），一次只展开一行。
 
 三条取舍：**一次只展开一行**（整屏红字比折叠更难看）；**`pass` 不进列表**（要读的是问题，不是成绩单）；**空消息不占位**（`·` 后面什么都没有等于噪音）。
+
+
+## 26.87 静音段：MP4 会做，草稿做不到，就得说出来
+
+`audioMode` 从 v30 起就在契约里（`schemas.ts:65`，`source | mute`），MP4 端口也确实按它渲染（`delivery-ports.ts:143`，`hasAudio: source.hasAudio && segment.audioMode === "source"`）。但剪映适配器的 `NativeTimelineSegment`（`jianying-adapter.ts:35`）只有 `sourcePath` / `startMs` / `endMs` / `durationMs` / `captions`——**没有音量或静音字段**。
+
+于是同一个方案走到两条交付上会得到不同结果：MP4 静音了，草稿里那段还在响。这属于「两条交付不一致」，而且用户不会自己发现——他信任的是草稿。
+
+`buildJianyingChecks` 新增 `draft_audio_mute`（A 类 warn）：「方案里有 2 段标成静音：MP4 已按要求静音，剪映草稿没有逐段静音字段，导入后需手动处理」，evidence 给段数。**只在 `muteSegments > 0` 时出现**：没有静音段就不该多一条检查。
+
+不选「把静音段拆成独立音频轨」：那要改适配器与 capcut-cli 的入参契约，而且在真机验证不了（本机草稿库是 11.8.x，写 5.9 草稿被守卫拦下，§26.36 R11）。先如实说明差异，比悄悄做一半好。

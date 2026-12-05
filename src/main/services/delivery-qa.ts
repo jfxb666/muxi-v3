@@ -230,6 +230,8 @@ export interface JianyingFacts {
   mainTimelineId?: string;
   /** 按 CEP 算出的应有轨（§26.59）。 */
   expectedTracks?: Array<{ role: "main" | "outro" | "template"; startMs: number; durationMs: number; itemCount: number }>;
+  /** 方案里被标成静音的段数（§26.87）：MP4 会真静音，草稿侧没有这个字段。 */
+  muteSegments?: number;
   /** 从草稿真读回的轨（§26.60），读不到为 null。 */
   actualTracks?: Array<{ index: number; type: string; name: string; segments: number; durationUs: number }> | null;
 }
@@ -285,6 +287,20 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
       ? make("draft_cli_version", "B", "pass", `capcut-cli ${facts.capcutCliVersion}`)
       : make("draft_cli_version", "B", "fail", `capcut-cli 版本漂移：${facts.capcutCliVersion} ≠ ${facts.expectedCapcutCliVersion}`)
   );
+
+  // 静音段：MP4 端口按 audioMode 真静音（§26.87），草稿侧适配器没有音量/静音字段，
+  // 只能如实说明「导入后要手动静音」，而不是假装两条交付一致。
+  if (facts.muteSegments !== undefined && facts.muteSegments > 0) {
+    checks.push(
+      make(
+        "draft_audio_mute",
+        "A",
+        "warn",
+        `方案里有 ${facts.muteSegments} 段标成静音：MP4 已按要求静音，剪映草稿没有逐段静音字段，导入后需手动处理`,
+        { muteSegments: facts.muteSegments },
+      ),
+    );
+  }
 
   // 轨结构：期望值来自 CEP，实测值来自 `capcut tracks`（§26.59/§26.60）。
   if (facts.expectedTracks && facts.expectedTracks.length > 0) {

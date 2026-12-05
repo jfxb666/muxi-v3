@@ -950,6 +950,8 @@ function finishJianying(
     expectedTimelineCount: 1,
     actualTimelineCount: result.timelineCount,
     expectedTracks: result.tracks ?? draftTracks(plan.spec),
+    // 静音段数来自 CEP 本身：草稿侧没有这个字段，QA 只能如实提示（§26.87）。
+    muteSegments: plan.spec.segments.filter((segment) => segment.audioMode === "mute").length,
     actualTracks: result.actualTracks ?? null,
     expectedDurationMs: plan.expectedDurationMs,
     actualDurationUs: result.sumDurationUs,
