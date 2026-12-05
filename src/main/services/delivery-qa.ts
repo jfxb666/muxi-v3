@@ -240,6 +240,9 @@ export interface JianyingFacts {
   expectedTracks?: Array<{ role: "main" | "outro" | "template"; startMs: number; durationMs: number; itemCount: number }>;
   /** 方案里被标成静音的段数（§26.87）：MP4 会真静音，草稿侧没有这个字段。 */
   muteSegments?: number;
+  /** 方案的字幕模式与条数（§26.119）：适配器当前不写字幕轨，只能如实说明。 */
+  captionsMode?: "burned_in" | "oversight_only" | "none";
+  captionSegments?: number;
   /** 从草稿真读回的轨（§26.60），读不到为 null。 */
   actualTracks?: Array<{ index: number; type: string; name: string; segments: number; durationUs: number }> | null;
 }
@@ -306,6 +309,31 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
         "warn",
         `方案里有 ${facts.muteSegments} 段标成静音：MP4 已按要求静音，剪映草稿没有逐段静音字段，导入后需手动处理`,
         { muteSegments: facts.muteSegments },
+      ),
+    );
+  }
+
+  // 字幕：MP4 侧按模式真烧或只留校对（§26.55），草稿侧适配器当前**不写字幕轨**
+  // （jianying-adapter.ts 的既定产品阶段）。这件事必须说清：用户在剪映里打开草稿看不到
+  // 任何字幕，会以为交付漏了字幕（§26.119）。
+  if (facts.captionsMode === "burned_in") {
+    checks.push(
+      make(
+        "draft_captions",
+        "A",
+        "warn",
+        `方案选了烧录字幕（${facts.captionSegments ?? 0} 条）：MP4 里已烧进画面，剪映草稿没有字幕轨，导入后要自己补文本轨`,
+        { mode: facts.captionsMode, captions: facts.captionSegments ?? 0 },
+      ),
+    );
+  } else if (facts.captionsMode === "oversight_only") {
+    checks.push(
+      make(
+        "draft_captions",
+        "A",
+        "warn",
+        `方案的字幕只作校对（${facts.captionSegments ?? 0} 条）：两条交付都不带字幕，需要时在剪映里自己加`,
+        { mode: facts.captionsMode, captions: facts.captionSegments ?? 0 },
       ),
     );
   }

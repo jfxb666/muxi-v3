@@ -64,3 +64,27 @@ describe("静音段在两条交付上的差异（§26.87）", () => {
     expect(muteCheck({ ...base, muteSegments: 0 })).toBeUndefined();
   });
 });
+
+describe("字幕在两条交付上的差异（§26.119）", () => {
+  const captionCheck = (facts: JianyingFacts) =>
+    buildJianyingChecks(facts).find((check) => check.id === "draft_captions");
+
+  it("烧录字幕：MP4 有、草稿没有，要说清导入后要补", () => {
+    const check = captionCheck({ ...base, captionsMode: "burned_in", captionSegments: 12 });
+    expect(check).toMatchObject({ status: "warn", level: "A" });
+    expect(check?.message).toContain("12 条");
+    expect(check?.message).toContain("剪映草稿没有字幕轨");
+    expect(check?.evidence).toEqual({ mode: "burned_in", captions: 12 });
+  });
+
+  it("只作校对：两条交付都不带字幕", () => {
+    const check = captionCheck({ ...base, captionsMode: "oversight_only", captionSegments: 5 });
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check?.message).toContain("两条交付都不带字幕");
+  });
+
+  it("没有字幕时不出这条检查", () => {
+    expect(captionCheck({ ...base, captionsMode: "none" })).toBeUndefined();
+    expect(captionCheck(base)).toBeUndefined();
+  });
+});

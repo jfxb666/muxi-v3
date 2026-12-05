@@ -953,6 +953,9 @@ function finishJianying(
     expectedTracks: result.tracks ?? draftTracks(plan.spec),
     // 静音段数来自 CEP 本身：草稿侧没有这个字段，QA 只能如实提示（§26.87）。
     muteSegments: plan.spec.segments.filter((segment) => segment.audioMode === "mute").length,
+    // 字幕模式与条数同样来自 CEP：草稿侧不写字幕轨，QA 只能如实提示（§26.119）。
+    captionsMode: plan.spec.captions.mode,
+    captionSegments: plan.spec.captions.segments.length,
     actualTracks: result.actualTracks ?? null,
     expectedDurationMs: plan.expectedDurationMs,
     actualDurationUs: result.sumDurationUs,
