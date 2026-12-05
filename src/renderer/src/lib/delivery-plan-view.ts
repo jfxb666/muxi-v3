@@ -70,3 +70,11 @@ export function planViewLabel(view: PlanView, jobs: DeliveryJobViewDto[]): strin
   const count = group?.planIds.length ?? 0;
   return `只看${PLAN_BUCKET_COPY[view.bucket]}（${count} 个计划）`;
 }
+
+/** 从交付足迹推它该落到哪一档（§25.153）：点徽标直接筛，不必先看再切。 */
+export function bucketForCounts(count: { total: number; succeeded: number; failed: number } | null | undefined): PlanBucket | null {
+  if (!count || count.total <= 0) return null;
+  if (count.failed > 0) return "failed";
+  if (count.succeeded >= count.total) return "allSucceeded";
+  return "partial";
+}

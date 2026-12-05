@@ -4583,3 +4583,18 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **225 文件 / 1531 用例 PASS**；`npm run build` PASS。
 
 **过程记录（两处自伤，都被工具当场抓住）**：①用 `node -e` 做字符串替换时，模板字符串被 shell 吃掉，`navigate()` 变成零参；②替换的锚点文本包含 `</div>` 与它自己的文字，结果把「当前筛选载入 N 条 …」整句吞掉——读完文件发现后补回。**替换前先 `read` 目标行，锚点不要跨内容边界**。
+
+### 25.153 交付足迹徽标直接筛到对应档（2026-12-05，第一百五十三轮）
+
+**问题**：计划表里那列「交过 3 次 · 失败」只是文字。想知道这一档都有谁，得先读文字、再切到队列去选档——中间那一步是纯搬运。
+
+**做法**：
+
+- `bucketForCounts(counts)`（`src/renderer/src/lib/delivery-plan-view.ts`）：`failed > 0` → `failed`；全成功 → `allSucceeded`；有交过但没全成 → `partial`；没交过 → `null`；
+- 计划表里徽标在 `bucket !== null` 时渲染成 `<button>`，点击 `setQueueFilter(bucket)`，`title` 说明「只看这一档：失败」；返回 `null` 时保持纯 `<Chip>`（没交付过的计划不该看起来可点）。
+
+**为什么失败优先于「全部成功」**：一条计划既成功过也失败过时，用户关心的是「哪次挂了」，不是「成功了几次」。徽标文案本来也以最后一次状态呈现，但那是时间维度的信息，点击要落到**需要注意的那一档**。
+
+**测试**：`tests/delivery-badge-bucket.test.ts` 4 例（失败优先、全成功、部分成功、没交过不产档）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **226 文件 / 1535 用例 PASS**（首次跑有 1 个 workflow 用例 5592ms 超时，原样重跑即全绿——沿用既有判断：并行负载下的超时抖动，不是回归）；`npm run build` PASS。

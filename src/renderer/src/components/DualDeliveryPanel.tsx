@@ -63,6 +63,7 @@ import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEn
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
+import { PLAN_BUCKET_COPY, bucketForCounts } from "../lib/delivery-plan-view";
 import { useNavigate } from "react-router-dom";
 import { tasksLinkForVariant } from "../lib/delivery-task-link";
 import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-sync";
@@ -1560,12 +1561,21 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
                       <td>
                         <Chip tone={meta.tone}>{meta.label}</Chip>
                         {(() => {
-                          const badge = planDeliveryBadge(deliveryCounts.get(row.id));
-                          return badge ? (
+                          const counts = deliveryCounts.get(row.id);
+                          const badge = planDeliveryBadge(counts);
+                          const bucket = bucketForCounts(counts);
+                          if (!badge) return null;
+                          return (
                             <div className="mt-0.5" data-testid="plan-delivery-badge">
-                              <Chip tone={badge.tone}>{badge.label}</Chip>
+                              {bucket ? (
+                                <button type="button" onClick={() => setQueueFilter(bucket)} title={"只看这一档：" + PLAN_BUCKET_COPY[bucket]}>
+                                  <Chip tone={badge.tone}>{badge.label}</Chip>
+                                </button>
+                              ) : (
+                                <Chip tone={badge.tone}>{badge.label}</Chip>
+                              )}
                             </div>
-                          ) : null;
+                          );
                         })()}
                         {planNeedsAttention(row) && (
                           <div
