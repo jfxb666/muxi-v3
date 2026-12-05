@@ -3,6 +3,7 @@ import { ClipboardList, Film, FolderOpen, History, Loader2, RefreshCcw, RotateCc
 import { Chip, formatDateTime, ProgressBar } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
+import { manifestLines, manifestSummary, readManifest } from "../lib/draft-manifest-view";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
 import { redoCostLine } from "../lib/delivery-budget";
 import { timingLine } from "../lib/delivery-timings";
@@ -94,6 +95,8 @@ export function DeliveryJobCard({
   const modeNote = job ? recreateNote(job) : null;
   const focusText = job ? failureFocusText(failureSegmentIndex(job)) : null;
   const evidence = job && ["succeeded", "failed", "cancelled"].includes(job.status) ? deliveryEvidence(job.checks, target) : [];
+  // 草稿的素材清单只对剪映侧有意义（MP4 侧的 segments 就是成片本身）（§26.58）。
+  const manifest = target === "jianying" && job ? readManifest(job.facts) : null;
   const Icon = target === "mp4" ? Film : Scissors;
 
   return (
@@ -169,6 +172,18 @@ export function DeliveryJobCard({
           </div>
           {evidence.length > 0 && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {manifest && (
+                <details data-testid="draft-manifest" className="mt-1 w-full">
+                  <summary className="cursor-pointer text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
+                    {manifestSummary(manifest)}
+                  </summary>
+                  <ul className="mt-1 space-y-0.5 text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
+                    {manifestLines(manifest).map((line) => (
+                      <li key={line} className="truncate" title={line}>{line}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {evidence.map((item) => (
                 <span key={item.id} title={item.detail || item.label}>
                   <Chip tone={item.tone}>{item.label}</Chip>

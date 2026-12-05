@@ -1641,6 +1641,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十七轮：从「有几条失败」跳到「那一条」（`render-failure-focus.ts`，§26.55）——渲染侧也有了定位入口 |
 | 2026-12-05 | 第二百二十八轮：渲染失败的自由文本该做什么（`render-error-advice.ts`，§26.56）——七条可识别特征，认不出就不猜 |
 | 2026-12-05 | 第二百二十九轮：草稿是用哪些文件拼出来的（`draft-manifest.ts`，§26.57）——补回旧版 workflow manifest 的素材清单 |
+| 2026-12-05 | 第二百三十轮：卡片上能看到那条草稿用了哪些文件（`draft-manifest-view.ts`，§26.58）——清单从 facts 走到界面 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6276,4 +6277,19 @@ PASS 文档未过期（0.1s）
 **不新增表**：清单描述的是**那一次交付**，不是计划的属性——计划改了清单就该跟着变，写进 `delivery_jobs.facts`（JSON）与其它交付事实放一起。字幕只记模式与条数，不重复存文本。
 
 **验收**：`tests/edit-plan-draft-manifest.test.ts` 5 例（逐段带出、sources 缺失写 null、片尾/模板进清单、字幕只记模式与条数、端口与 facts 接线）。全量 **293 文件 / 1858 用例 PASS**；`npx tsc -b --noEmit` 0 error。
+
+### 26.58 卡片上能看到那条草稿用了哪些文件（2026-12-05，第二百三十轮）
+
+**问题**：`§26.57` 把素材清单记进 `delivery_jobs.facts.manifest`，但只有数据库和诊断包里能翻到。剪映里发现某条轨不对时，用户需要当场对上「这条草稿是用哪几个文件拼的」。
+
+**做法**：`src/renderer/src/lib/draft-manifest-view.ts`
+
+- `readManifest(facts)` 只读 JSON，字段缺失给占位（`（素材未登记路径）`、`（未命名）`），**不写 undefined**；没有清单返回 `null`，卡片不因此空掉；
+- `manifestSummary(view)`：按**文件数**而不是段数概括——同一素材切两段时，用户关心「用了 2 个文件、3 段、1 条覆盖层」；
+- `manifestLines(view)`：逐段 `#1 a.mp4 0.00→2.00s（hook）`，覆盖层单列；
+- `DeliveryJobCard` 只在 `target === "jianying"` 时渲染 `<details data-testid="draft-manifest">`，默认收起。
+
+**为什么 MP4 侧不渲染**：MP4 的 segments 就是成片本身，清单没有额外信息；剪映侧才有「草稿里的轨 ↔ 磁盘文件」这层对应。
+
+**验收**：`tests/draft-manifest-view.test.ts` 6 例（按文件数概括、逐段区间与角色、无清单返回 null、缺失字段占位、空段说明白、卡片只对剪映侧渲染）。全量 **294 文件 / 1864 用例 PASS**；`npx tsc -b --noEmit` 0 error。
 
