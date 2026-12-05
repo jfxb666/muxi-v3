@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { failureDraft, failureDraftGap, type FailureDraftFacts } from "../../shared/draft-failure";
 import path from "node:path";
 import { app } from "electron";
 import { getDatabase } from "../database/connection";
@@ -44,6 +45,8 @@ export interface DeliveryDiagnostics {
     batchId: string | null;
   };
   fingerprint: FingerprintReport;
+  /** 失败时那份草稿的现场（§26.67）。 */
+  failureDraft: (FailureDraftFacts & { gap: string | null }) | null;
   job: {
     id: string;
     target: string;
@@ -172,6 +175,9 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
     }));
 
   const payload = (parseJson(row.checks_json) ?? {}) as { checks?: unknown; facts?: unknown };
+  // 失败现场由共享判据算出（§26.67）：卡片、复制报告、诊断包三处同一份结论。
+  const draft = failureDraft(payload.facts ?? null);
+  const failureDraftField = draft ? { ...draft, gap: failureDraftGap(draft) } : null;
   const lastProgress = [...events].reverse().find((event) => event.kind === "progress");
   const lastStage =
     lastProgress && lastProgress.payload && typeof lastProgress.payload === "object"
@@ -223,6 +229,7 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
       lastStage,
     },
     checks: Array.isArray(payload.checks) ? payload.checks : [],
+    failureDraft: failureDraftField,
     events,
     audit: auditDeliveryJobs({ projectId: row.project_id }),
     baseline: timingBaseline({

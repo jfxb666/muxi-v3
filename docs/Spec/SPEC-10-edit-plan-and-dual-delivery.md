@@ -1650,6 +1650,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十六轮：把「结构不合法」翻译成「少了哪条轨」（`delivery-ports.ts` 的 `expected` + `delivery-failure-draft.ts`，§26.64）——差集由预期轨与实测轨直接得出 |
 | 2026-12-05 | 第二百三十七轮：结构自查失败不再给重试（`capcut_structure_failed` 新码，§26.65）——确定性失败不该消耗重试额度 |
 | 2026-12-05 | 第二百三十八轮：草稿现场那一行本来永远不会出现（`DeliveryJobCard.tsx`，§26.66）——端口失败时 checks 为空，挂在失败清单里等于不显示 |
+| 2026-12-05 | 第二百三十九轮：草稿现场进诊断包正文（`shared/draft-failure.ts` + `delivery-diagnostics.ts`，§26.67）——判据一份，卡片/报告/诊断包共用 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6391,3 +6392,15 @@ PASS 文档未过期（0.1s）
 改法：把该行从失败清单里提出来，作为独立的 `data-testid="failed-draft"` 段落渲染；条件只剩「有没有草稿现场」。新增两条渲染用例：端口失败且 `checks: []` 时必须出现（并含差集「少了 outro 轨」）；`ffmpeg_exit` 这类没有草稿现场时不出现。
 
 教训写成规矩：**信息挂在哪个区块，就要想清楚那个区块在目标场景下是否渲染**——纯函数测试覆盖不到这一点，渲染测试才覆盖得到。
+
+
+## 26.67 草稿现场进诊断包正文，判据只留一份
+
+到 §26.66 为止，「失败时草稿几轨、差哪条」只有两处读者：卡片和复制出来的检查报告，两者都跑在渲染层。诊断包（要发给别人、要留档的那份）只有事件的原始 `payload`——结论得自己从 JSON 里推。这三处如果各写一遍判据，迟早分叉（§25.142 就是这么分叉的）。
+
+改法两步：
+
+1. 判据搬到 `src/shared/draft-failure.ts`（`failureDraft(facts)` / `failureDraftText` / `failureDraftGap`），`src/renderer/src/lib/delivery-failure-draft.ts` 改成纯转出，调用方签名不变（`tests/delivery-failure-draft.test.ts` 9 例原样通过）。
+2. 诊断包新增顶层 `failureDraft: (FailureDraftFacts & { gap }) | null`，服务端用同一份判据算好 `gap`。没有草稿现场时是 `null` 而不是空对象——「没有」与「有但为空」在报障时是两回事。
+
+守卫：`tests/delivery-diagnostics.test.ts` 加两例（有现场时 `gap === "少了 outro 轨"`；无现场时为 `null`）。

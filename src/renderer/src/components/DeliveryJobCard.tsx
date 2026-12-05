@@ -87,7 +87,7 @@ export function DeliveryJobCard({
   const redoCost = provenanceOff ? redoCostLine(selectedPlanDurationMs) : null;
   // 失败项默认只摊前两条；更多的与证据收进展开区，避免卡片被一条长错误撑开。
   const failureLines = failedCheckLines(job?.checks ?? []);
-  const draftFacts = failureDraft(job);
+  const draftFacts = failureDraft(job?.facts);
   const draftLine = failureDraftText(draftFacts);
   const [showFailures, setShowFailures] = useState(false);
   const [copied, setCopied] = useState<"idle" | "ok" | "fail">("idle");

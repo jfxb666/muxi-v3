@@ -268,4 +268,35 @@ describe("诊断包里的清理记录（§25.137）", () => {
     expect(diag.reclaim.records).toEqual([]);
     expect(diag.reclaim.lastAt).toBeNull();
   });
+
+  it("失败详情里有草稿现场时，诊断包正文直接给出差集", () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "test" });
+    db.prepare("UPDATE edit_plans SET status = 'validated' WHERE id = ?").run(plan.id);
+    const job = startDelivery({ editPlanId: plan.id, targets: ["jianying"] }).jobs[0]!;
+    const facts = {
+      errorDetails: {
+        draftPath: "/d/MUXI-7",
+        stage: "structure",
+        tracks: [{ id: "main", entries: 2 }],
+        expected: [{ id: "main" }, { id: "outro" }],
+      },
+    };
+    db.prepare("UPDATE delivery_jobs SET status = 'failed', error_code = 'capcut_structure_failed', checks_json = ? WHERE id = ?")
+      .run(JSON.stringify({ checks: [], facts }), job.id);
+
+    const diagnostics = buildDeliveryDiagnostics(job.id, new Date("2026-12-04T10:00:00.000Z"));
+
+    expect(diagnostics.failureDraft?.draftPath).toBe("/d/MUXI-7");
+    expect(diagnostics.failureDraft?.gap).toBe("少了 outro 轨");
+  });
+
+  it("没有草稿现场时这一节是 null，不是空对象", () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "test" });
+    db.prepare("UPDATE edit_plans SET status = 'validated' WHERE id = ?").run(plan.id);
+    const job = startDelivery({ editPlanId: plan.id, targets: ["mp4"] }).jobs[0]!;
+
+    const diagnostics = buildDeliveryDiagnostics(job.id, new Date("2026-12-04T10:00:00.000Z"));
+
+    expect(diagnostics.failureDraft).toBeNull();
+  });
 });

@@ -1,3 +1,4 @@
+import type { FailureDraftFacts } from "../draft-failure";
 /**
  * 交付错误码：主进程抛、渲染层用它选文案，所以放在 shared。
  *
@@ -553,6 +554,11 @@ export interface DeliveryDiagnosticsDto {
     }>;
     lastAt: string | null;
   };
+  /**
+   * 失败时那份草稿的现场（§26.67）：几轨、各多少条、与计划要求差哪条。
+   * 只在端口失败且失败详情里带草稿时出现；`gap` 是「少了 template 轨」这类结论。
+   */
+  failureDraft: (FailureDraftFacts & { gap: string | null }) | null;
   /** 本项目最近一次预检结论；`unknown` 表示没查过，不等于正常。 */
   lastPreflight: EnvironmentHealthDto | null;
 }

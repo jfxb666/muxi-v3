@@ -83,7 +83,7 @@ export function buildCheckReport(job: DeliveryJobViewDto): string {
   if (job.timings) {
     lines.push("耗时: 端口 " + job.timings.portMs + "ms · 检查 " + job.timings.qaMs + "ms");
   }
-  const draftLine = failureDraftText(failureDraft(job));
+  const draftLine = failureDraftText(failureDraft(job.facts));
   if (draftLine) lines.push("失败时草稿: " + draftLine);
   lines.push("检查: 通过 " + counts.pass + " · 警告 " + counts.warn + " · 失败 " + counts.fail);
   if (failures.length > 0) {
