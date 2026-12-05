@@ -1586,6 +1586,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百七十一轮：工程与素材出参类型搬进 shared（`shared/dto/project.ts`、`shared/dto/asset.ts`，§25.171）——素材列表行带派生列，和单行不是同一个类型 |
 | 2026-12-05 | 第一百七十二轮：模板/片尾/备份/诊断出参类型化，写入语义写明是 id 还是整行（`shared/dto/presentation.ts`、`shared/dto/maintenance.ts`，§25.172）——棘轮 138 → 127 |
 | 2026-12-05 | 第一百七十三轮：备份与诊断的结构只留一份（`backup-service.ts`、`diagnostics-service.ts`，§25.173）——服务层改为共享 DTO 的别名 |
+| 2026-12-05 | 第一百七十四轮：批次分组的估算/校验/相似度/分配类型化（`shared/dto/batch.ts`，§25.174）——棘轮 127 → 118 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5079,3 +5080,21 @@ expect(service).not.toContain("export interface BackupManifest {");
 后者是这轮真正的守卫：如果哪天有人手滑把 `interface` 加回来，两份定义会再次并存，而这对 `tsc` 完全合法。
 
 **验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS（3.79s）；`tests/renderer-dto-coverage.test.ts` + `tests/backup.test.ts` 22 例；全量 **242 文件 / 1615 用例 PASS**。
+
+### 25.174 批次分组：估算、校验、相似度、分配（2026-12-05，第一百七十四轮）
+
+`batches` 是 `global.d.ts` 里最大的一块（18 个方法、20 处 `unknown`）。这轮收掉 9 处：`create` / `updateBudget` / `list` / `estimate` / `validate` / `similarities` / `assignTemplates` / `assignOutros` / `packagingAssignments`。
+
+**为什么不一次收完**：剩下 9 处（`generatePlan` / `generateStoryPlan` / `variants` / `segments` / `savePlan` / `versions` / `restoreVersion` / `startRender`）的返回是**联表出来的复合行**，`SELECT v.*, r.planner_type AS …` 这种。要写准类型，得先把每张表的列核对一遍；猜出来的类型比 `unknown` 更危险，因为它看起来可信。所以分开做。
+
+**这轮真正有价值的三处**：
+
+1. **`list` 与 `create` 返回的不是批次行，是「批次行 + 预算状态」**。`batch-service.listBatches` 里是 `rows.map((row) => ({ ...row, budget: getBatchBudgetStatus(row.id) }))`。界面要同时显示名额与花费，两个字段组过去都藏在 `unknown` 里。
+2. **`validate` 的 `ok` 与 `errors` 是两个独立维度**。`VariantValidation` 里 `ok: false` 时 `errors` 非空，但 `warnings` 可以在 `ok: true` 时也存在——界面如果把 `warnings` 当成「不通过」的提示，就会把可交付的方案拦住。
+3. **`estimate` 的 `assumptions` 是给用户看的解释**，不是日志。它说明「为什么产能是 0」（没有已审候选 / 候选缺证据 / 时长都在区间外）。类型化之后界面才能稳定地把它渲染成一段话而不是 `[object Object]`。
+
+**服务层同步收敛**：`BudgetStatus` → `BudgetStatusRow`、`BudgetSeverity` 从共享 DTO 转出、`VariantValidation` / `ValidatedSegment` → 对应的 `Row` 别名。过程里踩到一个真冲突：`budget-service.ts` 自己定义了 `export type BudgetSeverity = "unset" | …`，与我引入的共享同名类型正面相撞（TS2440 / TS2484）——删掉本地那份、只留转出，才是「一份定义」。
+
+**一个差点改错的替换**：按 `list: (input: { projectId: string }) => Promise<unknown>;` 做全局替换时，第一处命中的是 **`clips.list`** 而不是 `batches.list`——`clips` 在文件里排得更靠前。测试立刻报「batches 块里没有 `IpcResult<BatchWithBudgetRow[]>`」，才发现 `clips.list` 被错改成了批次数组。教训：跨命名空间的同形签名不能用裸字符串替换，必须用块内锚点（这轮改成「以 `batches.create` 的完整签名作锚点，再找其后第一处 `list`」）。
+
+**验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS（4.30s）；`tests/renderer-dto-coverage.test.ts` 13 例；全量 **242 文件 / 1615 用例 PASS**。棘轮 `Promise<unknown>` **127 → 118**。

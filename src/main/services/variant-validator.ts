@@ -1,29 +1,13 @@
+import type { ValidatedSegmentRow, VariantValidationRow } from "../../shared/dto/batch";
 import { getDatabase } from "../database/connection";
 import type { DatabaseSync } from "node:sqlite";
 import { isAutoRenderEligible } from "../ai/evidence-logic";
 import { checkContinuousSegments, loadProjectSeries } from "./continuous-range";
 import { findDuplicatePairs, type VariantComposition } from "./variant-similarity";
 
-export interface ValidatedSegment {
-  candidateId: string;
-  assetId: string;
-  assetPath: string;
-  startMs: number;
-  endMs: number;
-  orderIndex: number;
-  role: string;
-  evidenceStatus: string;
-  reviewStatus: string;
-}
-
-export interface VariantValidation {
-  ok: boolean;
-  errors: string[];
-  warnings: string[];
-  totalDurationMs: number;
-  segmentCount: number;
-  segments: ValidatedSegment[];
-}
+// 结构只有一份：shared/dto/batch.ts。
+export type ValidatedSegment = ValidatedSegmentRow;
+export type VariantValidation = VariantValidationRow;
 
 export function loadVariantComposition(variantId: string): VariantComposition | null {
   const db = getDatabase();

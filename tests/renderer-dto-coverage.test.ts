@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
  */
 const ROOT = join(__dirname, "..");
 const SOURCE = readFileSync(join(ROOT, "src", "renderer", "src", "types", "global.d.ts"), "utf8");
-const UNKNOWN_RETURN_BASELINE = 127;
+const UNKNOWN_RETURN_BASELINE = 118;
 
 function unknownReturns(): number {
   return [...SOURCE.matchAll(/=>\s*Promise<unknown>/g)].length;
@@ -153,5 +153,46 @@ describe("模板、片尾、备份与诊断也已类型化", () => {
     const service = readFileSync(join(ROOT, "src", "main", "services", "template-library-service.ts"), "utf8");
     expect(service).toContain("export type { OutroRow, PresentationTemplateRow };");
     expect(service).toContain("as unknown as PresentationTemplateRow[]");
+  });
+});
+
+describe("批次分组：估算、校验、相似度与分配都已类型化", () => {
+  function blockOf(name: string, nextName: string): string {
+    const start = SOURCE.indexOf("      " + name + ": {");
+    const end = SOURCE.indexOf("      " + nextName + ": {", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    return SOURCE.slice(start, end);
+  }
+
+  it("预算与行结构用共享 DTO，创建/列表带预算状态", () => {
+    const batch = blockOf("batches", "approvals");
+    expect(batch).toContain("IpcResult<BatchWithBudgetRow>");
+    expect(batch).toContain("IpcResult<BatchWithBudgetRow[]>");
+    expect(batch).toContain("IpcResult<BatchEstimateRow>");
+    // 校验与相似度过去也是 unknown：界面拿到结论却不知道字段名。
+    expect(batch).toContain("IpcResult<VariantValidationRow>");
+    expect(batch).toContain("IpcResult<VariantSimilarityRow[]>");
+    expect(batch).toContain("IpcResult<TemplateAssignmentRow>");
+    expect(batch).toContain("IpcResult<BatchPackagingAssignmentsRow>");
+  });
+
+  it("预算状态与校验结论在服务层只剩别名", () => {
+    const budget = readFileSync(join(ROOT, "src", "main", "services", "budget-service.ts"), "utf8");
+    expect(budget).toContain("export type BudgetStatus = BudgetStatusRow;");
+    expect(budget).not.toContain("export interface BudgetStatus {");
+
+    const validator = readFileSync(join(ROOT, "src", "main", "services", "variant-validator.ts"), "utf8");
+    expect(validator).toContain("export type VariantValidation = VariantValidationRow;");
+    expect(validator).not.toContain("export interface VariantValidation {");
+  });
+
+  it("batch dto 覆盖预算 severity 的五个取值", () => {
+    const dto = readFileSync(join(ROOT, "src", "shared", "dto", "batch.ts"), "utf8");
+    for (const severity of ["unset", "ok", "at_limit", "over", "unknown"]) {
+      expect(dto).toContain("\"" + severity + "\"");
+    }
+    expect(dto).toContain("export interface BatchEstimateRow");
+    expect(dto).toContain("assumptions: string[];");
   });
 });

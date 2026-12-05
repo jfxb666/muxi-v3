@@ -1,6 +1,5 @@
+import type { BudgetSeverity, BudgetStatusRow } from "../../shared/dto/batch";
 import { getDatabase } from "../database/connection";
-
-export type BudgetSeverity = "unset" | "ok" | "at_limit" | "over" | "unknown";
 
 export interface ProjectAiSpend {
   completedRuns: number;
@@ -9,22 +8,9 @@ export interface ProjectAiSpend {
   knownCostUsd: number;
 }
 
-export interface BudgetStatus {
-  scope: "project_ai_spend";
-  batchId: string;
-  budgetUsd: number | null;
-  spentUsd: number | null;
-  spentIsLowerBound: boolean;
-  remainingUsd: number | null;
-  pricedRuns: number;
-  unpricedRuns: number;
-  completedRuns: number;
-  allowed: boolean;
-  verified: boolean;
-  severity: BudgetSeverity;
-  reason: string;
-  note: string;
-}
+// 结构只有一份：shared/dto/batch.ts（界面要读 severity/reason 才能解释「为什么不能开跑」）。
+export type BudgetStatus = BudgetStatusRow;
+export type { BudgetSeverity };
 
 const COST_NOTE =
   "已用金额按项目累计 AI 分析成本统计；analysis_runs 未绑定批次，同一项目多个批次会看到相同累计值。失败请求未计入。";

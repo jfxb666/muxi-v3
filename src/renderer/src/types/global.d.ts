@@ -21,6 +21,13 @@ type BackupRestoreResult = import("../../../shared/dto/maintenance").BackupResto
 type DiagnosticsInfoRow = import("../../../shared/dto/maintenance").DiagnosticsInfoRow;
 type DiagnosticsExportRow = import("../../../shared/dto/maintenance").DiagnosticsExportRow;
 
+type BatchWithBudgetRow = import("../../../shared/dto/batch").BatchWithBudgetRow;
+type BatchEstimateRow = import("../../../shared/dto/batch").BatchEstimateRow;
+type BatchPackagingAssignmentsRow = import("../../../shared/dto/batch").BatchPackagingAssignmentsRow;
+type TemplateAssignmentRow = import("../../../shared/dto/batch").TemplateAssignmentRow;
+type VariantValidationRow = import("../../../shared/dto/batch").VariantValidationRow;
+type VariantSimilarityRow = import("../../../shared/dto/batch").VariantSimilarityRow;
+
 declare global {
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
@@ -216,19 +223,19 @@ import type {
         update: (input: { projectId: string; outroId: string; name: string; contentText?: string; assetPath?: string | null; assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean }) => Promise<IpcResult<void>>;
       };
       batches: {
-        create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<unknown>;
-        updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => Promise<unknown>;
-        list: (input: { projectId: string }) => Promise<unknown>;
-        estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => Promise<unknown>;
+        create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<IpcResult<BatchWithBudgetRow>>;
+        updateBudget: (input: { batchId: string; apiBudgetUsd: number | null }) => Promise<IpcResult<BatchWithBudgetRow>>;
+        list: (input: { projectId: string }) => Promise<IpcResult<BatchWithBudgetRow[]>>;
+        estimate: (input: { projectId: string; durationMinSec: number; durationMaxSec: number }) => Promise<IpcResult<BatchEstimateRow>>;
         generatePlan: (input: { batchId: string }) => Promise<unknown>;
         generateStoryPlan: (input: { batchId: string }) => Promise<unknown>;
-        assignTemplates: (input: import("../../../preload/batch-contracts").BatchAssignTemplatesInput) => Promise<unknown>;
-        assignOutros: (input: import("../../../preload/batch-contracts").BatchAssignOutrosInput) => Promise<unknown>;
-        packagingAssignments: (input: import("../../../preload/batch-contracts").BatchPackagingAssignmentsInput) => Promise<unknown>;
+        assignTemplates: (input: import("../../../preload/batch-contracts").BatchAssignTemplatesInput) => Promise<IpcResult<TemplateAssignmentRow>>;
+        assignOutros: (input: import("../../../preload/batch-contracts").BatchAssignOutrosInput) => Promise<IpcResult<TemplateAssignmentRow>>;
+        packagingAssignments: (input: import("../../../preload/batch-contracts").BatchPackagingAssignmentsInput) => Promise<IpcResult<BatchPackagingAssignmentsRow>>;
         variants: (input: { batchId: string }) => Promise<unknown>;
         segments: (input: { variantId: string }) => Promise<unknown>;
-        validate: (input: { variantId: string }) => Promise<unknown>;
-        similarities: (input: { batchId: string }) => Promise<unknown>;
+        validate: (input: { variantId: string }) => Promise<IpcResult<VariantValidationRow>>;
+        similarities: (input: { batchId: string }) => Promise<IpcResult<VariantSimilarityRow[]>>;
         savePlan: (input: import("../../../preload/batch-contracts").BatchSavePlanInput) => Promise<unknown>;
         versions: (input: { variantId: string }) => Promise<unknown>;
         restoreVersion: (input: { variantId: string; versionId: string }) => Promise<unknown>;
