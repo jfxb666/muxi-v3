@@ -1658,6 +1658,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百四十四轮：自检条目「在文件夹中打开」（`delivery-consistency.ts`、`DeliveryAuditPanel.tsx`，§26.72）——看到残留在哪，才谈得上删不删 |
 | 2026-12-05 | 第二百四十五轮：可清理清单（`shared/cleanup-list.ts`，§26.73）——按类型分组、带体量，MUXI 仍然不删 |
 | 2026-12-05 | 第二百四十六轮：删完之后下一步（`cleanup-list.ts`、`DeliveryAuditPanel.tsx`，§26.74）——清单末尾与按钮措辞都指向「重新自检」 |
+| 2026-12-05 | 第二百四十七轮：旧版本成片也是残留（`delivery-consistency.ts`、`cleanup-list.ts`，§26.75）——界面点不到、文件却占着，进清单 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6495,3 +6496,14 @@ PASS 文档未过期（0.1s）
 2. 面板上的按钮在**已有问题时**改叫「重新自检」（`title` 也换成「删过残留目录之后点这里刷新结论」），干净时仍是「自检」。
 
 取舍：不改按钮的行为（都只是重跑一次自检），只改措辞——行为的语义没变，但用户第一次看到「重新自检」就知道自己处在「结论已经过期」的状态里。没有问题的面板上不出现「重新自检」，避免暗示「刚才那次不算」。
+
+
+## 26.75 旧版本的成片也是残留
+
+§26.50 只查「任务说成功但成片没了」。反过来的情况一直没人管：**计划已被新版本取代，旧版本渲染出的成片还躺在磁盘上**——界面里它没有入口（旧计划不可交付），文件却占着几百 MB。
+
+改法：`succeeded` 任务若 `render_jobs.output_path` 存在、且所属计划 `status = 'superseded'`，产 `mp4_orphan`（detail 带版本号与体量，`path` 指向文件本身）。体量走 `fs.statSync().size`，读不到按 0 计。同时 `DeliveryAuditResult` 加 `orphanMp4Bytes` 汇总，DTO 同步。
+
+进清理清单：`CLEANABLE_KINDS` 加 `mp4_orphan`，分组标题「被取代版本渲染出的成片（谁都点不到）」。
+
+边界：计划仍有效时**不报**（那是正常产物，用户还要点它）；文件已不在时不报成 `mp4_orphan`（那会与 `mp4_output_missing` 重复）；只报不删。

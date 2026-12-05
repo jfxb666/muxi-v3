@@ -2,11 +2,12 @@ import type { DeliveryAuditDto, DeliveryInconsistencyDto } from "./schemas/deliv
 import { formatBytes } from "./bytes";
 
 /** 哪些条目「自己就能清」：指向磁盘上一个草稿目录，而不是任务的状态矛盾。 */
-const CLEANABLE_KINDS = new Set(["draft_failed_orphan", "plan_draft_orphan"]);
+const CLEANABLE_KINDS = new Set(["draft_failed_orphan", "plan_draft_orphan", "mp4_orphan"]);
 
 const KIND_HEADING: Record<string, string> = {
   draft_failed_orphan: "失败时留下的草稿目录（没通过检查，剪映里打不开）",
   plan_draft_orphan: "被取代版本留下的草稿目录（内容已过期）",
+  mp4_orphan: "被取代版本渲染出的成片（谁都点不到）",
 };
 
 function sizeText(issue: DeliveryInconsistencyDto): string {

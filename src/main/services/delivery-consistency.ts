@@ -24,7 +24,8 @@ export type DeliveryInconsistencyKind =
   | "plan_source_missing"
   | "plan_draft_orphan"
   | "mp4_output_missing"
-  | "draft_failed_orphan";
+  | "draft_failed_orphan"
+  | "mp4_orphan";
 
 /**
  * 一条计划级问题：`jobId` 为空串。
@@ -65,6 +66,8 @@ export interface DeliveryAuditResult {
   failedDraftBytes: number;
   /** 旧版本草稿目录合计（字节，§26.73）。 */
   orphanDraftBytes: number;
+  /** 旧版本成片合计（字节，§26.75）。 */
+  orphanMp4Bytes: number;
   failedDraftTruncated: boolean;
   issues: DeliveryInconsistency[];
 }
@@ -77,6 +80,29 @@ interface JobRow {
   render_job_id: string | null;
   draft_export_id: string | null;
   checks_json: string | null;
+}
+
+function planStatus(editPlanId: string): string | null {
+  const row = getDatabase().prepare("SELECT status FROM edit_plans WHERE id = ?").get(editPlanId) as
+    | { status: string }
+    | undefined;
+  return row?.status ?? null;
+}
+
+function planVersion(editPlanId: string): number | null {
+  const row = getDatabase().prepare("SELECT plan_version FROM edit_plans WHERE id = ?").get(editPlanId) as
+    | { plan_version: number }
+    | undefined;
+  return row?.plan_version ?? null;
+}
+
+/** 单个文件的字节数；读不到按 0 计（宁可低估，不编数字）。 */
+function fileSize(filePath: string): number {
+  try {
+    return fs.statSync(filePath).size;
+  } catch {
+    return 0;
+  }
 }
 
 /** 从终态 facts 里取出「失败时草稿目录」；没有就返回 null。 */
@@ -109,6 +135,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
   let failedDraftBytes = 0;
   let failedDraftTruncated = false;
   let orphanBytes = 0;
+  let orphanMp4Bytes = 0;
   const push = (row: JobRow, kind: DeliveryInconsistencyKind, detail: string, diskPath?: string) =>
     issues.push({
       kind,
@@ -139,6 +166,20 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
         if (output && !fs.existsSync(output.output_path)) {
           rendersChecked += 1;
           push(row, "mp4_output_missing", `成片文件不在磁盘上：${output.output_path}`, path.dirname(output.output_path));
+        } else if (output && planStatus(row.edit_plan_id) === "superseded") {
+          // 计划已被新版本取代，成片却还留着：谁也点不到它，但占着磁盘（§26.75）。
+          const size = fileSize(output.output_path);
+          orphanMp4Bytes += size;
+          issues.push({
+            kind: "mp4_orphan",
+            jobId: row.id,
+            editPlanId: row.edit_plan_id,
+            target: row.target,
+            detail: `计划 v${planVersion(row.edit_plan_id) ?? "?"} 已被取代，但它渲染出的成片还在：${output.output_path}（${formatBytes(size)}）`,
+            path: output.output_path,
+            bytes: size,
+            files: 1,
+          });
         }
       }
     }
@@ -204,6 +245,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     failedDraftBytes,
     failedDraftTruncated,
     orphanDraftBytes: orphanBytes,
+    orphanMp4Bytes,
     issues,
   };
 }

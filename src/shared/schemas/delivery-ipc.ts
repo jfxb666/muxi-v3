@@ -488,6 +488,8 @@ export interface DeliveryAuditDto {
   failedDraftTruncated?: boolean;
   /** 旧版本草稿目录合计（字节，§26.73）。 */
   orphanDraftBytes?: number;
+  /** 旧版本成片合计（字节，§26.75）。 */
+  orphanMp4Bytes?: number;
   issues: DeliveryInconsistencyDto[];
 }
 
