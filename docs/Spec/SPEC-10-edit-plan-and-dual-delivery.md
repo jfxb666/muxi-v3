@@ -1663,6 +1663,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百四十九轮：自检结论跟着项目走（`renderer/lib/delivery-audit-scope.ts`，§26.77）——换项目后旧结论隐藏并解释原因 |
 | 2026-12-05 | 第二百五十轮：标出自检有多旧（`renderer/lib/delivery-audit-scope.ts`，§26.78）——手动刷新的界面必须让结论带上时刻 |
 | 2026-12-05 | 第二百五十一轮：任务 facts 只留一个读取口（`shared/job-facts.ts`，§26.79）——同一份形状不再在三个文件里各写一遍 |
+| 2026-12-05 | 第二百五十二轮：facts 强转的守卫（`tests/job-facts-guard.test.ts`，§26.80）——收拾干净之后再加一道棘轮 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6567,3 +6568,15 @@ PASS 文档未过期（0.1s）
 新增 `src/shared/job-facts.ts`：`mp4OutputPath`、`draftDirPath`、`errorDetailsOf`、`manifestOf`。四条口径：只认非空字符串（空串会让「打开成片」按钮出现却打不开）；`facts` 非对象或为数组时按没有处理；`errorDetails` 必须是对象（字符串段号不被误读）；`manifestOf` 原样交出，解析仍归 `readManifest`。
 
 `DeliveryJobCard.tsx`、`delivery-failure-focus.ts`、`draft-manifest-view.ts` 全部改用它，界面层不再出现 `facts as { … }`。
+
+
+## 26.80 让「又一个 facts 强转」进不了代码库
+
+§26.79 把读取口收到 `src/shared/job-facts.ts`，但收拾干净不等于不会再脏：任何人写卡片时顺手敲一句 `(job.facts as { outputPath?: unknown }).outputPath`，类型检查一样过，运行时一样只是某个按钮不见。
+
+新增 `tests/job-facts-guard.test.ts`：
+1. 扫 `src/renderer/**` 全部 `.ts/.tsx`，命中 `facts as {` 一律失败（现在 0 处）；
+2. 卡片与失败定位必须从 `shared/job-facts` 取（防「删了读取口但没人用」）；
+3. 自己去挖 `.outputPath/.draftPath/.errorDetails` 的文件不超过 3 个——界面可以展示这些值，但不该自己认字段名。
+
+第 3 条刻意留了余量而不是精确等于某个数：它挡的是「数据库形状的外泄」，不是文档洁癖；真需要新增一处时应该先问是不是又该收进 `job-facts`。
