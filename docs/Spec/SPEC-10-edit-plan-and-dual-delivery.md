@@ -1710,6 +1710,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第三百零一轮：静音段在成片里要能从产物证明（`delivery-qa.ts`、§26.123）——`mp4_audio_mute` 用 ffprobe 音轨回读 |
 | 2026-12-05 | 第三百零二轮：更正 §26.123 的「全段静音」判定（`delivery-qa.ts`、§26.124）——视频片尾有声时成片有音轨是对的 |
 | 2026-12-05 | 第三百零三轮：验收脚本支持只跑子集（`scripts/acceptance.mjs`、§26.125）——`--only` 不污染全量快照 |
+| 2026-12-06 | 第三百零六轮：草稿缺一条轨判 fail（`src/main/edit-plan/draft-tracks.ts`、`src/main/services/delivery-qa.ts`，§26.128）—— 读不到轨只是证据缺失，仍按 warn；整条轨缺失是交付内容少了。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7128,3 +7129,11 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - 输出写到 `evidence/acceptance-partial.md`，**不读也不写** `acceptance-table.json` / `.prev.json`，结尾多打一行「子集运行（--only …）」——让人一眼看出这份结果不是全量基线。
 
 `tests/acceptance-args.test.ts` 4 例（`--only X`、`--only=X`、无参数、空值当没给）。
+
+### 26.128 草稿里缺一条轨不是「细节差异」
+
+- **原来的判定**：`draft_tracks` 只比「轨数」与「每条轨的条目数」，任一不同都判 **warn**。于是「模板轨整条没写进草稿」和「第 2 条轨的条目差 1 个」在界面上长得一模一样——前者是用户拿到的东西与方案不符（片尾/模板没了），后者多半是分段边界差一条，属于可接受的漂移。
+- **改法**：`compareTracks` 的结果加 `missingTracks`（`expected.length - actual.length` 的差值，按位置对齐，缺的算最后几条）；`buildJianyingChecks` 里 `missingTracks > 0` → **fail**（`草稿少了 N 条轨：…`），其余不一致仍 `warn`。
+- **一处必须区分的边界**：`actualTracks === null`（`capcut tracks` 读不到）时 `missingTracks = 0`——读失败是**证据缺失**，只能说「没核到」，不能据此断言片尾/模板没进草稿。守卫用例 `tests/draft-tracks-check.test.ts` 的「读不到轨信息给 warn 而不是 pass」当场把我第一版（`null` 时把每条期望轨都算缺失）判红，这是对的：那会把「读不到」升级成「确认丢失」，是最容易被误信的假结论。
+- **验证**：`tests/draft-tracks.test.ts` 8 例（新增「轨数少于期望 → missingTracks 记缺口」「条目数不同但轨数对得上 → missingTracks 为 0」）、`tests/draft-tracks-check.test.ts` 10 例（新增「整条轨缺失判 fail，条目数不同仍只 warn」）。
+

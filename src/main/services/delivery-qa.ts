@@ -382,10 +382,19 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
       facts.expectedTracks.map((track) => ({ ...track })) as Parameters<typeof compareTracks>[0],
       facts.actualTracks ?? null,
     );
+    // 整条轨缺失是交付内容少了：片尾或模板没进草稿，用户拿到的东西与方案不符。
+    // 条目数不同仍按 warn——那种漂移可能是分段边界差一条，不必让整次交付判红（§26.128）。
     checks.push(
       comparison.ok
         ? make("draft_tracks", "B", "pass", `轨 ${comparison.actualCount} 条，与期望一致`)
-        : make("draft_tracks", "B", "warn", `轨结构与期望不同：${comparison.differences.join("；")}`)
+        : comparison.missingTracks > 0
+          ? make(
+              "draft_tracks",
+              "B",
+              "fail",
+              `草稿少了 ${comparison.missingTracks} 条轨：${comparison.differences.join("；")}`
+            )
+          : make("draft_tracks", "B", "warn", `轨结构与期望不同：${comparison.differences.join("；")}`)
     );
   }
 

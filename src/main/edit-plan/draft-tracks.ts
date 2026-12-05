@@ -38,6 +38,13 @@ export function parseTracksOutput(stdout: string): ActualTrack[] | null {
 
 export interface TrackComparison {
   ok: boolean;
+  /**
+  * 整条轨缺失（不是条目数不同）。
+  *
+  * 条目数不同＝同一条轨上的东西多少不一，多半是分段边界问题；整条轨缺失＝片尾或模板
+  * 根本没落到草稿里，那是交付内容少了，不是细节差异。交付层据此从 warn 升到 fail（§26.128）。
+  */
+  missingTracks: number;
   expectedCount: number;
   actualCount: number;
   /** 逐条不同的说明；空数组表示一致。 */
@@ -52,7 +59,8 @@ export interface TrackComparison {
  */
 export function compareTracks(expected: DraftTrack[], actual: ActualTrack[] | null): TrackComparison {
   if (!actual) {
-    return { ok: false, expectedCount: expected.length, actualCount: 0, differences: ["读不到草稿的轨信息"] };
+    // 读不到 ≠ 缺轨：读失败是证据缺失（判「没核到」），不能据此断言片尾/模板没进草稿。
+return { ok: false, missingTracks: 0, expectedCount: expected.length, actualCount: 0, differences: ["读不到草稿的轨信息"] };
   }
   const differences: string[] = [];
   if (actual.length !== expected.length) {
@@ -64,5 +72,7 @@ export function compareTracks(expected: DraftTrack[], actual: ActualTrack[] | nu
       differences.push(`第 ${index + 1} 条轨条目 ${actual[index].segments} ≠ 期望 ${expected[index].itemCount}`);
     }
   }
-  return { ok: differences.length === 0, expectedCount: expected.length, actualCount: actual.length, differences };
+  // 轨数少于期望：缺的那几条轨整条没写进草稿（按位置对齐，最后几条算缺）。
+  const missingTracks = Math.max(0, expected.length - actual.length);
+  return { ok: differences.length === 0, missingTracks, expectedCount: expected.length, actualCount: actual.length, differences };
 }

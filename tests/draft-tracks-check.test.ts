@@ -42,6 +42,22 @@ describe("轨结构的实测检查（§26.60）", () => {
     expect(check?.message).toContain("读不到");
   });
 
+  // 缺一条轨＝片尾或模板没进草稿：交付内容少了，判 fail 不放 warn（§26.128）。
+  it("整条轨缺失判 fail，条目数不同仍只 warn", () => {
+    const missing = trackCheck({
+      ...base,
+      expectedTracks: [...base.expectedTracks!, { role: "template", startMs: 0, durationMs: 4000, itemCount: 1 }],
+    });
+    expect(missing).toMatchObject({ status: "fail" });
+    expect(missing?.message).toContain("少了 1 条轨");
+
+    const shifted = trackCheck({
+      ...base,
+      actualTracks: [base.actualTracks![0], { ...base.actualTracks![1], segments: 2 }],
+    });
+    expect(shifted).toMatchObject({ status: "warn" });
+  });
+
   it("没有期望轨时不出这条检查（旧计划/无覆盖层时不硬造结论）", () => {
     expect(trackCheck({ ...base, expectedTracks: undefined })).toBeUndefined();
   });

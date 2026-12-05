@@ -48,3 +48,28 @@ describe("从草稿里读真实轨（§26.60）", () => {
     expect(result.differences[0]).toContain("读不到");
   });
 });
+
+describe("缺轨与条目数不同要分开（§26.128）", () => {
+  const expected = [
+    { role: "main" as const, startMs: 0, durationMs: 4000, itemCount: 2 },
+    { role: "template" as const, startMs: 0, durationMs: 4000, itemCount: 1 },
+  ];
+
+  it("轨数少于期望 → missingTracks 记缺口", () => {
+    const result = compareTracks(expected, [
+      { index: 0, type: "video", name: "主轨", segments: 2, durationUs: 4_000_000 },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.missingTracks).toBe(1);
+    expect(result.differences[0]).toBe("轨数 1 ≠ 期望 2");
+  });
+
+  it("条目数不同但轨数对得上 → missingTracks 为 0", () => {
+    const result = compareTracks(expected, [
+      { index: 0, type: "video", name: "主轨", segments: 1, durationUs: 4_000_000 },
+      { index: 1, type: "image", name: "模板", segments: 1, durationUs: 4_000_000 },
+    ]);
+    expect(result.missingTracks).toBe(0);
+    expect(result.differences).toHaveLength(1);
+  });
+});
