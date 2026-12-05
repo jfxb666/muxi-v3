@@ -1635,6 +1635,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十一轮：孤儿草稿自检（`delivery-consistency.ts`，§26.49）——已取代版本的草稿目录只报不删 |
 | 2026-12-05 | 第二百二十二轮：成片文件缺失自检（`delivery-consistency.ts`，§26.50）——succeeded 不等于文件还在 |
 | 2026-12-05 | 第二百二十三轮：自检报告可复制（`delivery-audit-view.ts`，§26.51）——按类型分组、带处置说明，空清单只两行 |
+| 2026-12-05 | 第二百二十四轮：概览页直达自检（`delivery-deep-link.ts`，§26.52）——发现不一致不再要用户自己找过去 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6179,4 +6180,18 @@ PASS 文档未过期（0.1s）
 3. **空清单只输出两行结论**：空段落看起来像没跑过。
 
 **验收**：`tests/audit-report.test.ts` 4 例（无问题只两行 / 分组与处置与逐条 / 同类编号连续且计划级不说成 MP4 / 头部时间与范围）+ `tests/audit-copy-wiring.test.ts` 2 例（按钮仅在有问题时出现、失败要说出）。全量 **287 文件 / 1821 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
+
+### 26.52 概览页发现不一致，能一步到自检结果（2026-12-05，第二百二十四轮）
+
+**问题**：`ProjectDeliverySummaryCard`（概览页/任务页）会显示「失败 N 条」并给「去处理」——那是去改方案。但「数据说不通」（已完成却没产物、成片文件不在、素材丢失）不是改方案能解决的，用户得自己想到去导出页点「自检」。
+
+**做法**：
+
+1. `DeliveryEntry` 增加 `audit: boolean`，`exportRoute` 在需要时输出 `audit=1`，`readDeliveryEntry` 读回；
+2. `ExportPage` 透传 `initialAudit` 给面板；面板用 `initialAuditRun` ref 保证**只在首次落地跑一次**（刷新不重复跑，避免每次进页面都读一遍全项目）；
+3. 概览卡加「去自检」（`data-testid="project-delivery-audit"`），指向 `/project/<id>/export?audit=1`。
+
+**边界**：`plan` 与 `audit` 可同时出现（`plan` 优先于 `variant`）；不要求自检时不带任何多余参数，URL 保持可读。
+
+**验收**：`tests/audit-deeplink.test.ts` 5 例（导出/读回、默认不带参数、plan 与 audit 共存且 `variant` 被忽略、面板只跑一次、概览卡指向带 `audit=1`）。全量 **288 文件 / 1826 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
 

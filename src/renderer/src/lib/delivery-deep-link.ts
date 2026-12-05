@@ -8,12 +8,15 @@
 export interface DeliveryEntry {
   planId: string;
   variantId: string;
+  /** 落地后是否立刻跑一次自检（§26.52）：概览页发现不一致时直达检查结果。 */
+  audit: boolean;
 }
 
 export function exportRoute(projectId: string, entry: Partial<DeliveryEntry>): string {
   const params = new URLSearchParams();
   if (entry.planId) params.set("plan", entry.planId);
   else if (entry.variantId) params.set("variant", entry.variantId);
+  if (entry.audit) params.set("audit", "1");
   const query = params.toString();
   return `/project/${projectId}/export${query ? `?${query}` : ""}`;
 }
@@ -23,6 +26,7 @@ export function readDeliveryEntry(params: URLSearchParams): DeliveryEntry {
   return {
     planId: (params.get("plan") || "").trim(),
     variantId: (params.get("variant") || "").trim(),
+    audit: params.get("audit") === "1",
   };
 }
 

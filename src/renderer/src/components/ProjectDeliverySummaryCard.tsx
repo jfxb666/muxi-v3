@@ -73,6 +73,15 @@ export function ProjectDeliverySummaryCard({ projectId }: { projectId: string })
       <button
         type="button"
         className="inline-flex items-center gap-1 text-[10px]"
+        onClick={() => navigate(`/project/${projectId}/export?audit=1`)}
+        style={{ color: "var(--color-text-dim)" }}
+        data-testid="project-delivery-audit"
+      >
+        去自检
+      </button>
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 text-[10px]"
         onClick={() => void load()}
         style={{ color: "var(--color-text-dim)" }}
         data-testid="project-delivery-refresh"

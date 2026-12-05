@@ -144,9 +144,12 @@ export function DualDeliveryPanel({
   projectId,
   initialPlanId,
   initialVariantId = "",
+  initialAudit = false,
 }: {
   projectId: string;
   initialPlanId?: string;
+  /** 从概览页「去自检」进来时，落地就跑一次只读自检（§26.52）。 */
+  initialAudit?: boolean;
   initialVariantId?: string;
 }) {
   // 注意：hooks 必须在任何 return 之前——空 projectId 的守卫放在调用点（ExportPage）。
@@ -991,6 +994,13 @@ export function DualDeliveryPanel({
     }
   }, [projectId]);
 
+  // 从概览页「去自检」进来：只跑一次，避免刷新后又被重跑（§26.52）。
+  const initialAuditRun = useRef(false);
+  useEffect(() => {
+    if (!initialAudit || initialAuditRun.current) return;
+    initialAuditRun.current = true;
+    void runAudit();
+  }, [initialAudit, runAudit]);
   const showDiff = useCallback(async () => {
     const check = compareValidation(baselineId, selectedPlanId);
     if (!check.ok) {

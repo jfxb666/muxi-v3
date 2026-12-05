@@ -17,11 +17,11 @@ describe("跨页面直达：批次页 → 导出页（§26.9）", () => {
 
   it("读回时去掉首尾空白，plan 与 variant 各归各位", () => {
     const entry = readDeliveryEntry(new URLSearchParams("plan=%20plan_abc%20&variant=%20v1%20"));
-    expect(entry).toEqual({ planId: "plan_abc", variantId: "v1" });
+    expect(entry).toEqual({ planId: "plan_abc", variantId: "v1", audit: false });
   });
 
   it("参数缺失读成空串：调用方不需要判 null", () => {
-    expect(readDeliveryEntry(new URLSearchParams(""))).toEqual({ planId: "", variantId: "" });
+    expect(readDeliveryEntry(new URLSearchParams(""))).toEqual({ planId: "", variantId: "", audit: false });
   });
 
   it("落点提示只在有方案时给，且指向下一步而不是报错", () => {

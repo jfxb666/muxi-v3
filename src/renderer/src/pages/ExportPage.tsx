@@ -181,7 +181,7 @@ export function ExportPage() {
       </div>
 
       {projectId && (
-        <DualDeliveryPanel projectId={projectId} initialPlanId={entry.planId} initialVariantId={entry.variantId} />
+        <DualDeliveryPanel projectId={projectId} initialPlanId={entry.planId} initialVariantId={entry.variantId} initialAudit={entry.audit} />
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-[380px_minmax(0,1fr)] gap-3 items-start">
