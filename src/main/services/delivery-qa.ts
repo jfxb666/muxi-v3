@@ -299,15 +299,16 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
       : make("draft_cli_version", "B", "fail", `capcut-cli 版本漂移：${facts.capcutCliVersion} ≠ ${facts.expectedCapcutCliVersion}`)
   );
 
-  // 静音段：MP4 端口按 audioMode 真静音（§26.87），草稿侧适配器没有音量/静音字段，
-  // 只能如实说明「导入后要手动静音」，而不是假装两条交付一致。
+  // 静音段：MP4 端口按 audioMode 真静音（§26.87），草稿侧从 §26.117 起也写 `volume: 0`；
+  // 但 capcut-cli 的 `tracks` 不回读音量，所以这里仍然是 warn——「已写入但没能回读校验」，
+  // 旧文案「剪映草稿没有逐段静音字段」在 §26.117 之后已经不成立（§26.122 更正）。
   if (facts.muteSegments !== undefined && facts.muteSegments > 0) {
     checks.push(
       make(
         "draft_audio_mute",
         "A",
         "warn",
-        `方案里有 ${facts.muteSegments} 段标成静音：MP4 已按要求静音，剪映草稿没有逐段静音字段，导入后需手动处理`,
+        `方案里有 ${facts.muteSegments} 段标成静音：MP4 已按要求静音，草稿里这些段的音量也按 0 写入，但草稿侧无法回读校验，导入后请确认`,
         { muteSegments: facts.muteSegments },
       ),
     );

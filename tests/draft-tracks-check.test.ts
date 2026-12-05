@@ -55,7 +55,7 @@ describe("静音段在两条交付上的差异（§26.87）", () => {
     const check = muteCheck({ ...base, muteSegments: 2 });
     expect(check).toMatchObject({ status: "warn", level: "A" });
     expect(check?.message).toContain("2 段");
-    expect(check?.message).toContain("导入后需手动处理");
+    expect(check?.message).toContain("草稿里这些段的音量也按 0 写入");
     expect(check?.evidence).toEqual({ muteSegments: 2 });
   });
 

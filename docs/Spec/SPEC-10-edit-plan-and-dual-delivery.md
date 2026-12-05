@@ -1706,6 +1706,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十七轮：字幕在两条交付上的差异要说清（`delivery-qa.ts`、§26.119）——`draft_captions` 按模式给 warn |
 | 2026-12-05 | 第二百九十八轮：A 类差异提示在卡片上要看得见（`delivery-evidence.ts`、§26.120）——汇总 chip 只收 A 类 warn |
 | 2026-12-05 | 第二百九十九轮：MP4 侧的 A 类差异也要看得见（`delivery-evidence.ts`、§26.121）——`notesChip` 两分支共用 |
+| 2026-12-05 | 第三百轮：更正 §26.87 的静音文案（`delivery-qa.ts`、§26.122）——§26.117 之后草稿已写 volume 0 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7076,3 +7077,12 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 把 §26.120 的内联汇总提成 `notesChip(checks)`，两个分支都调用：MP4 分支在 `sequence` 之后、`return` 之前推入，剪映分支替换原内联代码。
 
 `tests/delivery-evidence.test.ts` +3 例（图片片尾跳过、模板缺席、无 A 类 warn 不出）。
+
+
+## 26.122 更正 §26.87 的静音文案
+
+§26.117 之后，草稿侧**已经**按段写 `volume: 0`（`buildCapcutTimelineSpec` 里 `...(segment.muted ? { volume: 0 } : {})`）。但 `draft_audio_mute`（§26.87）的文案还写着「剪映草稿没有逐段静音字段，导入后需手动处理」——这是自相矛盾：界面上一边说「写不进去」，代码里已经写进去了。同一天里前后两轮打架，比不写更糟。
+
+改法：`draft_audio_mute` 的注释与消息都改成当前事实——`MP4 已按要求静音，草稿里这些段的音量也按 0 写入，但草稿侧无法回读校验，导入后请确认`。`capcut-cli tracks` 不返回音量，所以这条仍然是 A 类 **warn** 而不是 pass：「写进去了但没能核到」与「核过了」不是一回事。
+
+`tests/draft-tracks-check.test.ts` 的断言同步（`§26.87` 那一例）。
