@@ -117,7 +117,7 @@ function extractPreflightChecks(details: unknown): Array<{ id: string; message: 
 
 const PLAN_PAGE_SIZE = 30;
 
-export function DualDeliveryPanel({ projectId }: { projectId: string }) {
+export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: string; initialPlanId?: string }) {
   // 注意：hooks 必须在任何 return 之前——空 projectId 的守卫放在调用点（ExportPage）。
   const [plans, setPlans] = useState<EditPlanRow[]>([]);
   // 计划行的交付足迹：一次请求拿全项目，不逐行查（§25.111）。
@@ -210,7 +210,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     setPlanTotal(result.data.total);
     if (!selectedRef.current) {
       const memory = parsePlanMemory(window.localStorage.getItem(planMemoryKey(projectId)));
-      const restored = pickRestoredPlanId(result.data.plans, memory);
+      // 从别的页面点过来的目标计划优先于记忆（§25.151）。
+      const preferred = initialPlanId && result.data.plans.some((item) => item.id === initialPlanId) ? initialPlanId : memory;
+      const restored = pickRestoredPlanId(result.data.plans, preferred);
       if (restored) setSelectedPlanId(restored);
     }
   }, [call, projectId]);

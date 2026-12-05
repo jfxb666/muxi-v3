@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { firstFailedPlanId } from "../lib/delivery-project-summary";
 import { Chip } from "./ui";
 import { summarizeProjectDelivery, type ProjectDeliverySummary } from "../lib/delivery-project-summary";
 import type { DeliveryEnvelope, DeliveryJobViewDto } from "../../../shared/schemas/delivery-ipc";
@@ -17,6 +19,8 @@ interface IpcResult<T> {
 export function ProjectDeliverySummaryCard({ projectId }: { projectId: string }): React.JSX.Element | null {
   const [summary, setSummary] = useState<ProjectDeliverySummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failedPlanId, setFailedPlanId] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   const load = useCallback(async () => {
     if (!projectId) return;
@@ -32,6 +36,7 @@ export function ProjectDeliverySummaryCard({ projectId }: { projectId: string })
     }
     setError(null);
     setSummary(summarizeProjectDelivery(envelope.data));
+    setFailedPlanId(firstFailedPlanId(envelope.data));
   }, [projectId]);
 
   useEffect(() => {
@@ -53,6 +58,18 @@ export function ProjectDeliverySummaryCard({ projectId }: { projectId: string })
         {summary.line}
       </span>
       <Chip tone={summary.tone}>{summary.failed > 0 ? "需要处理" : summary.running > 0 ? "在跑" : "正常"}</Chip>
+      {failedPlanId && summary.failed > 0 && (
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-[10px]"
+          onClick={() => navigate(`/project/${projectId}/export?plan=${failedPlanId}`)}
+          style={{ color: "var(--color-accent)" }}
+          data-testid="project-delivery-goto"
+        >
+          去处理
+          <ArrowRight size={10} />
+        </button>
+      )}
       <button
         type="button"
         className="inline-flex items-center gap-1 text-[10px]"

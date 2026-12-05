@@ -4547,3 +4547,21 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **223 文件 / 1523 用例 PASS**；`npm run build` PASS。
 
 **过程记录**：初版把 `cancelled` 并进 `failed` 并留了一段空的 `partial` 累加，测试通过但那两个设计都是错的——是我读自己代码时发现并改掉的（`cancelled` 计入会让「1 条失败」变成「2 条失败」）。
+
+### 25.151 「去处理」要落到那一条计划上，不是落到导出页（2026-12-05，第一百五十一轮）
+
+**问题**：上一轮的任务页摘要只说「1 条失败」，用户点进去还得自己找是哪条计划、在哪一档。诊断的意义会在这里丢掉一半。
+
+**做法**：
+
+- `firstFailedPlanId(jobs)`：可重试的失败优先（那是能立刻动手的），否则退回第一个失败，两者都没有返回 `null`；
+- 卡片把「去处理」变成链接 `/project/<id>/export?plan=<planId>`，只在 `failed > 0` 且拿得到 id 时出现；
+- `ExportPage` 读 `?plan=`，传给 `DualDeliveryPanel` 的 `initialPlanId`；面板恢复选中时**这个参数优先于记忆**（`initialPlanId && plans.some(...) ? initialPlanId : memory`），并且仍然校验它还在计划表里——深链不能绕过「计划已被取代」的事实。
+
+**为什么优先可重试而不是先失败的**：先失败的可能是 `disk_full`（要先去清盘）也可能是次数用尽的。跳到「能点重试的那条」让用户至少能立刻推进一件事；跳到一个只能干看的失败，等于把死路指给人。
+
+**测试**：`tests/delivery-project-goto.test.ts` 4 例（可重试优先、次数用尽退化、无失败给 `null`、成功/取消不算）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **224 文件 / 1527 用例 PASS**；`npm run build` PASS。
+
+**过程记录**：模板字符串写进 bash 的 `node -e "…"` 里被 shell 吃掉（`navigate()` 变成零参数，tsc 报 `Expected 1-2 arguments, but got 0`），改用 `edit` 工具写那一行——这是本轮第二次踩同一个坑（前一次在 §25.146 的 `sed`）。

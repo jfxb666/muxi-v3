@@ -45,6 +45,13 @@ export function summarizeProjectDelivery(jobs: DeliveryJobViewDto[]): ProjectDel
   return { total, running, failed, retryable, succeeded, tone, line: summaryLine({ total, running, failed, retryable, succeeded }) };
 }
 
+/** 点「去处理」时带哪个计划：可重试的失败优先，其次任一失败，都没有则 null。 */
+export function firstFailedPlanId(jobs: DeliveryJobViewDto[]): string | null {
+  const failed = jobs.filter((job) => job.status === "failed");
+  const retryable = failed.find((job) => job.error?.retryable && job.attempt < job.maxAttempts);
+  return (retryable ?? failed[0])?.editPlanId ?? null;
+}
+
 function summaryLine(input: { total: number; running: number; failed: number; retryable: number; succeeded: number }): string {
   if (input.total === 0) return "还没有交付任务";
   const parts = [`${input.total} 条交付`];
