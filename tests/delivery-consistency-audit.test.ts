@@ -117,3 +117,30 @@ describe("交付数据自洽审计", () => {
     expect(auditDeliveryJobs({ projectId: "p-other" }).checked).toBe(0);
   });
 });
+
+describe("待定口径的实测跟着计划走（§26.82）", () => {
+  it("片尾与模板从 spec 里算出来，而不是靠文档拍脑袋", () => {
+    const plan = createEditPlan({
+      projectId: "p1",
+      spec: buildCepSpec({
+        outro: { kind: "asset", assetId: "o1", libraryId: null, relPath: "outro.mp4", assetSha256: "0".repeat(64), durationMs: 3_000, displayName: "片尾" },
+        template: { kind: "asset", assetId: "t1", libraryId: null, relPath: "tpl.mp4", assetSha256: "1".repeat(64), durationMs: 1_000, loop: true, displayName: "模板" },
+      }),
+      createdBy: "test",
+    });
+    db.prepare("UPDATE edit_plans SET status = 'validated' WHERE id = ?").run(plan.id);
+    const audit = auditDeliveryJobs({ projectId: "p1" });
+    expect(audit.policy.withOutro).toBe(1);
+    expect(audit.policy.outroMs).toBe(3_000);
+    expect(audit.policy.templateShort).toBe(1);
+    expect(audit.policy.templateGapMs).toBeGreaterThan(0);
+  });
+
+  it("规格解析不了的计划不参与，也不把审计搞崩", () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "test" });
+    db.prepare("UPDATE edit_plans SET status = 'validated', spec_json = '{broken' WHERE id = ?").run(plan.id);
+    const audit = auditDeliveryJobs({ projectId: "p1" });
+    expect(audit.policy.plans).toBe(0);
+    expect(audit.checked).toBeGreaterThanOrEqual(0);
+  });
+});

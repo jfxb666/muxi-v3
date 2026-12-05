@@ -1666,6 +1666,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十二轮：facts 强转的守卫（`tests/job-facts-guard.test.ts`，§26.80）——收拾干净之后再加一道棘轮 |
 | 2026-12-05 | 第二百五十三轮：验收补残留两行（`tests/acceptance-run.test.ts`，§26.81）——自检报出失败草稿残留、删掉后不再报，29/29 PASS |
 | 2026-12-05 | 第二百五十四轮：待定口径算成数字（`shared/policy-bench.ts`，§26.82）——拍板前先看片尾占比与模板缺口 |
+| 2026-12-05 | 第二百五十五轮：口径实测的守卫（`tests/delivery-consistency-audit.test.ts`，§26.82）——片尾/模板从 spec 算、脏 spec 不拖垮审计 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
