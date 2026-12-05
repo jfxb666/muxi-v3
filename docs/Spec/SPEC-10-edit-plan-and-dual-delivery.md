@@ -1679,6 +1679,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百七十轮：片尾/模板素材也在 L3 被检查（`validate.ts`、§26.92）——独立轨的素材不在 sources 里，之前一路绿灯到交付才失败 |
 | 2026-12-05 | 第二百七十一轮：拷贝估算算上片尾/模板（`validate.ts`，§26.93）——独立轨的体量之前漏算，预检的磁盘判断跟着偏小 |
 | 2026-12-05 | 第二百七十二轮：MP4 不含模板轨要说出来（`delivery-qa.ts`、`delivery-service.ts`，§26.94）——少一条轨不能当没发生 |
+| 2026-12-05 | 第二百七十三轮：预检的素材可读算上片尾/模板（`delivery-preflight.ts`，§26.95）——预检全绿而交付必败的那类事 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6746,3 +6747,12 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 三条口径：方案没有模板时不出这条（常亮警告等于没警告）；它是 warn 不是 fail（成片本身可用）；不改变其它检查的结论。
 
 `tests/delivery-mp4-template-note.test.ts` 3 例，第三条用「去掉本条后两份结论逐项相等」来钉「它不连带别的东西」。顺带记下 `RationalFps` 的字段是 `{fpsNum, fpsDen}`（`src/main/edit-plan/time.ts:11`），不是 `{num, den}`。
+
+
+## 26.95 预检的「素材可读」也要看片尾/模板
+
+`preflightDelivery` 的 `sources_present` 只走 `plan.spec.sources`——片尾与模板是独立轨，素材不在里面。于是片尾文件丢了，预检照样全绿，用户点下交付，`from-variant` 在写草稿之前才抛 `source_missing`（或更糟：草稿里留下一条指不到文件的轨，到剪映里才发现）。
+
+现在 `sourcesPresent` 先拼出「主轨 + 片尾 + 模板」的去重路径表（路径与主轨重合的不重复计），再逐个 `accessSync`；通过时文案写「N 个素材（含片尾/模板）全部可读」，失败时点名缺的那个路径。
+
+`tests/delivery-preflight-overlays.test.ts` 3 例（都在、片尾缺、路径重合不重复计），直接测导出的 `sourcesPresent(plan, root)`——整条 `preflightDelivery` 要连着数据库与草稿库探针，为这一条判断搭那套脚手架不划算。

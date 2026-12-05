@@ -88,14 +88,19 @@ export function estimateMp4Bytes(plan: EditPlanView): number {
   return Math.ceil(((plan.expectedDurationMs / 1000) * (videoBps + audioBps)) / 8);
 }
 
-function sourcesPresent(plan: EditPlanView, projectRoot: string): PreflightCheck {
+export function sourcesPresent(plan: EditPlanView, projectRoot: string): PreflightCheck {
   const missing: string[] = [];
-  for (const source of plan.spec.sources) {
-    const absolute = path.join(projectRoot, source.relPath);
+  // 片尾/模板是独立轨，素材不在 sources 里（§26.95）：不查它们，预检全绿而交付必败。
+  const relPaths = plan.spec.sources.map((source) => source.relPath);
+  for (const overlay of [plan.spec.outro, plan.spec.template]) {
+    if (overlay?.relPath && !relPaths.includes(overlay.relPath)) relPaths.push(overlay.relPath);
+  }
+  for (const relPath of relPaths) {
+    const absolute = path.join(projectRoot, relPath);
     try {
       fs.accessSync(absolute, fs.constants.R_OK);
     } catch {
-      missing.push(source.relPath);
+      missing.push(relPath);
     }
   }
   return missing.length === 0
@@ -103,8 +108,8 @@ function sourcesPresent(plan: EditPlanView, projectRoot: string): PreflightCheck
         id: "sources_present",
         label: "素材可读",
         status: "pass",
-        message: `${plan.spec.sources.length} 个素材全部可读`,
-        evidence: { count: plan.spec.sources.length },
+        message: `${relPaths.length} 个素材（含片尾/模板）全部可读`,
+        evidence: { count: relPaths.length },
       }
     : {
         id: "sources_present",
