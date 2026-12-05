@@ -1621,6 +1621,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百一十轮：验收输出写成表格（`scripts/acceptance-report.mjs`，§26.38）——由同一份输出生成，不另写摘要 |
 | 2026-12-05 | 第二百一十一轮：验收快照互相比对（`scripts/acceptance-report.mjs`，§26.39）——只比结论，「消失」必报 |
 | 2026-12-05 | 第二百一十二轮：环境自检命令（`scripts/env-check.mjs`，§26.40）——一条命令说清卡在哪一项 |
+| 2026-12-05 | 第二百一十三轮：现状一页纸由责任源生成（`scripts/status.mjs`，§26.41）——不手抄、抽不到就说抽不到 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5933,4 +5934,29 @@ OK    FFmpeg：ffmpeg version 9.0.1-essentials_build-www.gyan.dev ...
 **常量对齐**：`EXPECTED_CAPCUT_CLI_VERSION` 在共享层声明，与 `jianying-adapter.ts` 的 `CAPCUT_CLI_VERSION` 是两处硬编码，`tests/env-check-constants.test.ts` 读源码断言二者相等——否则自检会用一个过期数字去判「版本对不对」。
 
 **验收**：`tests/env-check.test.ts` 7 例（全合格才 ready、版本不一致挡、无种子时动作是「造种子/换库」而非笼统整理、目录缺 vs 体检失败是两档、unknown 不报好消息、blocked 优先、输出里合格项后面不跟「下一步」）+ `tests/env-check-constants.test.ts` 1 例；本机实跑退出码 1。全量 **272 文件 / 1773 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 26.41 从责任源生成一页纸现状，而不是再抄一份（2026-12-05，第二百一十三轮）
+
+**问题**：SPEC 已 4700+ 行、§26 有 41 个小节。要回答「现在能做什么、还差什么、怎么验、失败怎么查」，没人会去翻它。可手写一份「现状说明」就是再造一个会过期的平行责任源——AGENTS.md §2 明令禁止。
+
+**做法**：`npm run status`（`scripts/status.mjs`）从三处**机器可读**的来源抽取，写到 `docs/STATUS_ONE_PAGER.md`：
+
+| 内容 | 来源 |
+| --- | --- |
+| 待拍板问题 | SPEC §26.2 的编号项（取加粗标题） |
+| 旧版十阶段覆盖 | SPEC §26.6 的表格行（状态列取加粗结论，剥掉括号补充） |
+| 规模 | `register-delivery-ipc.ts` / `register-ipc.ts` 里实际注册的 channel |
+| 验收状态 | `acceptance-table.json`（上一轮的快照） |
+
+文件头写明「自动生成，勿手改 · 改事实请改责任源，然后重跑 `npm run status`」。
+
+**三个刻意的口径**：
+
+- **抽不到就说抽不到**：§26.2 或 §26.6 不见了，输出「没从 SPEC §26.2 抽到留空项——先去检查那一节还在不在」，不写「暂无」。前者指向一个要修的问题，后者听起来像「确实没有」。
+- **channel 分两栏**：交付面 37 个、整个应用 195 个。只报一个数会让人以为交付面就是全部 IPC 面。
+- **不写「下一步计划」**：计划在对话和 goal 里，写进页面就又变成会过期的东西。一页纸只描述「现在」。
+
+**本机实跑（HEAD 7707d5f）**：三条待拍板（`overlay.assetId`、片尾算不算预算、video 模板是否循环）、十项阶段「已有 8 + 本轮补齐 2」、验收 27/27、channel 37/195。
+
+**验收**：`tests/status-one-pager.test.ts` 6 例（留空项不把子项算成问题、状态剥括号、抽不到不写暂无、channel 分栏、快照只数 PASS、页面自证来源）。全量 **273 文件 / 1779 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run build` PASS。
 
