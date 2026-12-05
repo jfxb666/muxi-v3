@@ -162,6 +162,43 @@ export function heartbeatNote(
   return `已 ${quietDuration(gap)}没有心跳（执行进程可能已卡住）`;
 }
 
+/**
+ * 队列按计划分组（§26.136）。
+ *
+ * 多版本并行时，队列是扁平的：v2 与 v3 的两条任务上下相邻、版本标签各写各的，
+ * 看上去像四条互不相干的任务。分组只为把「同一方案同一版本的几次尝试/两个目标」
+ * 收在一起，**不改顺序**——顺序是「选中的在前、其余按写入倒序」，改了它用户就找不到
+ * 刚点的那条。单行组也返回，组件只在组内多于一行时才画组头。
+ */
+export interface QueueGroup {
+  planId: string;
+  rows: DeliveryJobViewDto[];
+  /** 组头文字：版本标签（按出现顺序去重）+ 条数。 */
+  label: string;
+}
+
+export function planQueueGroups(rows: readonly DeliveryJobViewDto[]): QueueGroup[] {
+  const order: string[] = [];
+  const byPlan = new Map<string, DeliveryJobViewDto[]>();
+  for (const row of rows) {
+    const existing = byPlan.get(row.editPlanId);
+    if (existing) existing.push(row);
+    else {
+      order.push(row.editPlanId);
+      byPlan.set(row.editPlanId, [row]);
+    }
+  }
+  return order.map((planId) => {
+    const groupRows = byPlan.get(planId) ?? [];
+    const versions: string[] = [];
+    for (const row of groupRows) {
+      const label = planVersionLabel(row.planVersion, row.planIsHead);
+      if (!versions.includes(label)) versions.push(label);
+    }
+    return { planId, rows: groupRows, label: versions.join(" / ") + " · " + groupRows.length + " 条" };
+  });
+}
+
 export function queueLine(job: DeliveryJobViewDto): QueueLine {
   // 计划 id 是 plan_<26 base32>：尾 6 位足够在面板里区分相邻版本。
   const planShort = job.editPlanId.slice(-6);

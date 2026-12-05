@@ -186,3 +186,21 @@ describe("队列读满时说清还有更早的没读", () => {
     expect(html).not.toContain("queue-truncated");
   });
 });
+
+describe("队列按计划分组（§26.136）", () => {
+  it("同一方案的两条任务之间出现组头，单条任务不出现", () => {
+    const markup = render([
+      job({ id: "job_a1", editPlanId: "plan_same", planVersion: 3, planIsHead: true }),
+      job({ id: "job_a2", editPlanId: "plan_same", planVersion: 3, planIsHead: true, target: "jianying" }),
+      job({ id: "job_b1", editPlanId: "plan_other", planVersion: 2, planIsHead: true }),
+    ]);
+    const headers = markup.split('data-testid="queue-group"').length - 1;
+    expect(headers).toBe(1);
+    expect(markup).toContain("v3 · 2 条");
+  });
+
+  it("全部是单条任务时一个组头都不画（组头只解决「看不出是一伙」的问题）", () => {
+    const markup = render([job({ id: "job_x", editPlanId: "plan_x" }), job({ id: "job_y", editPlanId: "plan_y" })]);
+    expect(markup).not.toContain('data-testid="queue-group"');
+  });
+});

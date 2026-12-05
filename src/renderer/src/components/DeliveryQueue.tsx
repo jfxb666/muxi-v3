@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Filter, FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
-import { artifactPathOf, heartbeatNote, queueLine, queuePlanLine, queueSummary, siblingNote } from "../lib/delivery-queue";
+import { artifactPathOf, heartbeatNote, planQueueGroups, queueLine, queuePlanLine, queueSummary, siblingNote } from "../lib/delivery-queue";
 import { retryButtonLabel, retrySplit } from "../lib/delivery-retry-env";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
@@ -177,7 +177,19 @@ export function DeliveryQueue({
         </div>
       )}
       <div className="mt-1 max-h-44 overflow-auto rounded" style={{ border: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
-        {visible.map((job) => {
+        {planQueueGroups(visible).map((group) => (
+          <div key={"queue-group-" + group.planId}>
+            {group.rows.length > 1 && (
+              <div
+                className="px-2 py-0.5 text-[9px]"
+                data-testid="queue-group"
+                title="同一方案的这几次尝试/两个目标收在一起；顺序与上面一致"
+                style={{ color: "var(--color-text-dim)", borderTop: "1px solid var(--color-border, rgba(255,255,255,0.06))" }}
+              >
+                {"方案 …" + group.planId.slice(-6) + " · " + group.label}
+              </div>
+            )}
+            {group.rows.map((job) => {
           const line = queueLine(job);
           const active = line.planId === selectedPlanId;
           // 产物路径来自这条任务自己的 facts：历史任务不属于当前选中的版本。
@@ -233,8 +245,10 @@ export function DeliveryQueue({
                 </button>
               )}
             </div>
-          );
-        })}
+            );
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -1718,6 +1718,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十一轮：`totalSegments` 接线与「缺输入=没核到」（`src/main/services/delivery-qa.ts`，§26.133）—— `a ?? a` 让段数比较恒真，补字段并把缺输入变成可读结论。 |
 | 2026-12-06 | 第三百一十二轮：覆盖层位置回读（`src/main/edit-plan/draft-overlay-range.ts`，§26.134）—— 片尾/模板落在哪一段，从草稿读回来按 100ms 容差判。 |
 | 2026-12-06 | 第三百一十三轮：草稿事实单次读取（`src/main/edit-plan/draft-readback.ts`，§26.135）—— 音量与覆盖层位置不再各读一次文件。 |
+| 2026-12-06 | 第三百一十四轮：队列按方案分组（`src/renderer/src/lib/delivery-queue.ts`，§26.136）—— 只收拢不排序，单行组不画组头。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7232,3 +7233,14 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   4. 明文草稿时 content 与两处结论成对出现；
   5. **源码断言**：`delivery-ports.ts` 里必须出现 `readDraftFacts`、且不得再出现 `readDraftVolumes` / `readOverlayRanges`——以后有人只改一处读取路径，这条会红。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **334 文件 / 2098 用例 PASS**、`npm run build` PASS。
+
+## 26.136 队列按方案分组：看得出「这几条是一伙的」
+
+- **问题**：多版本并行时队列是扁平的。v2 与 v3 的两条任务上下相邻、各自写着版本标签，看上去像四条互不相干的任务——用户点其中一个「重试」时，并不知道它和旁边那条是同一方案的两次尝试。
+- **改法**：`src/renderer/src/lib/delivery-queue.ts` 新增 `planQueueGroups(rows)` → `QueueGroup[]`（`{planId, rows, label}`）。
+  - **只收拢、不排序**：组按首次出现的顺序，组内顺序与传入顺序一致——顺序本身承载「选中的在前、其余按写入倒序」，重排会让人找不到刚点的那条；
+  - `label` = 版本标签按出现顺序去重后并列 + 条数（`v3 / v2（历史） · 3 条`）；版本未知就写「版本未知」，不猜；
+  - 单行组照样返回，**由组件决定画不画组头**——只有一行的组画组头只会多一行噪音。
+- `DeliveryQueue` 改为按组渲染，组内多于一行时画 `data-testid="queue-group"`：`方案 …a4xb6t · v3 · 2 条`。
+- **测试**：`tests/delivery-queue-groups.test.ts` 4 例（收拢顺序、版本标签去重与并列、版本未知不猜、单行组与空输入）+ `tests/delivery-queue.render.test.ts` 2 例（有重复方案时出现且只出现一个组头；全是单条时一个都不画）。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **335 文件 / 2104 用例 PASS**、`npm run build` PASS。
