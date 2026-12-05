@@ -2,7 +2,7 @@ export {};
 
 /** 扫描任务行：与 `scan-service` 的 `ScanRunRow` 同一份定义，不再在界面上重写一遍。 */
 type ScanRunDto = import("../../../shared/dto/scan").ScanRunRow;
-type ScanResult<T> = import("../../../shared/schemas/ipc").IpcResult<T>;
+type IpcResult<T> = import("../../../shared/schemas/ipc").IpcResult<T>;
 // 工程与素材的行类型来自 shared/dto（§25.171）：主进程返回什么、界面就声明什么。
 type ProjectRowDto = import("../../../shared/dto/project").ProjectRow;
 type ProjectOverviewDto = import("../../../shared/dto/project").ProjectOverviewRow;
@@ -12,6 +12,14 @@ type SampleProjectDto = import("../../../shared/dto/project").SampleProjectRow;
 type AssetRowDto = import("../../../shared/dto/asset").AssetRow;
 type AssetListRowDto = import("../../../shared/dto/asset").AssetListRow;
 type AssetImportDto = import("../../../shared/dto/asset").AssetImportRow;
+
+type PresentationTemplateRow = import("../../../shared/dto/presentation").PresentationTemplateRow;
+type OutroRow = import("../../../shared/dto/presentation").OutroRow;
+type BackupCreateResult = import("../../../shared/dto/maintenance").BackupCreateResult;
+type BackupPreviewRow = import("../../../shared/dto/maintenance").BackupPreviewRow;
+type BackupRestoreResult = import("../../../shared/dto/maintenance").BackupRestoreResult;
+type DiagnosticsInfoRow = import("../../../shared/dto/maintenance").DiagnosticsInfoRow;
+type DiagnosticsExportRow = import("../../../shared/dto/maintenance").DiagnosticsExportRow;
 
 declare global {
 import type {
@@ -24,31 +32,31 @@ import type {
   interface Window {
     muxi: {
       projects: {
-        list: () => Promise<ScanResult<ProjectRowDto[]>>;
-        overviews: () => Promise<ScanResult<ProjectOverviewDto[]>>;
-        create: (input: import("../../../preload/project-contracts").ProjectCreateInput) => Promise<ScanResult<ProjectRowDto>>;
-        get: (input: import("../../../preload/project-contracts").ProjectIdInput) => Promise<ScanResult<ProjectRowDto>>;
-        rename: (input: import("../../../preload/project-contracts").ProjectRenameInput) => Promise<ScanResult<ProjectRowDto>>;
-        relinkRoot: (input: import("../../../preload/project-contracts").ProjectRelinkInput) => Promise<ScanResult<ProjectRowDto>>;
-        planRelocation: (input: import("../../../preload/project-contracts").ProjectRelocationPlanInput) => Promise<ScanResult<ProjectRelocationPlanDto>>;
-        applyRelocation: (input: import("../../../preload/project-contracts").ProjectApplyRelocationInput) => Promise<ScanResult<ProjectRelocationResultDto>>;
-        delete: (input: import("../../../preload/project-contracts").ProjectDeleteInput) => Promise<ScanResult<null>>;
-        createSample: () => Promise<ScanResult<SampleProjectDto>>;
+        list: () => Promise<IpcResult<ProjectRowDto[]>>;
+        overviews: () => Promise<IpcResult<ProjectOverviewDto[]>>;
+        create: (input: import("../../../preload/project-contracts").ProjectCreateInput) => Promise<IpcResult<ProjectRowDto>>;
+        get: (input: import("../../../preload/project-contracts").ProjectIdInput) => Promise<IpcResult<ProjectRowDto>>;
+        rename: (input: import("../../../preload/project-contracts").ProjectRenameInput) => Promise<IpcResult<ProjectRowDto>>;
+        relinkRoot: (input: import("../../../preload/project-contracts").ProjectRelinkInput) => Promise<IpcResult<ProjectRowDto>>;
+        planRelocation: (input: import("../../../preload/project-contracts").ProjectRelocationPlanInput) => Promise<IpcResult<ProjectRelocationPlanDto>>;
+        applyRelocation: (input: import("../../../preload/project-contracts").ProjectApplyRelocationInput) => Promise<IpcResult<ProjectRelocationResultDto>>;
+        delete: (input: import("../../../preload/project-contracts").ProjectDeleteInput) => Promise<IpcResult<null>>;
+        createSample: () => Promise<IpcResult<SampleProjectDto>>;
       };
       assets: {
-        import: (input: import("../../../preload/asset-contracts").AssetImportInput) => Promise<ScanResult<AssetImportDto>>;
-        list: (input: import("../../../preload/asset-contracts").AssetProjectInput) => Promise<ScanResult<AssetListRowDto[]>>;
-        remove: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<ScanResult<null>>;
-        recheck: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<ScanResult<AssetRowDto>>;
+        import: (input: import("../../../preload/asset-contracts").AssetImportInput) => Promise<IpcResult<AssetImportDto>>;
+        list: (input: import("../../../preload/asset-contracts").AssetProjectInput) => Promise<IpcResult<AssetListRowDto[]>>;
+        remove: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<IpcResult<null>>;
+        recheck: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<IpcResult<AssetRowDto>>;
       };
       // 扫描是第一批把返回值类型化的分组（§25.170）：状态轮询最容易在形状上犯错，
       // 「还在扫」与「扫完了」共用同一个 Promise<unknown> 时，判空全靠调用方记得。
       scan: {
-        start: (input: { projectId: string; mode?: "incremental" | "full" }) => Promise<ScanResult<ScanRunDto>>;
-        status: (input: { scanId: string }) => Promise<ScanResult<ScanRunDto | null>>;
-        latest: (input: { projectId: string }) => Promise<ScanResult<ScanRunDto | null>>;
-        list: (input: { projectId: string }) => Promise<ScanResult<ScanRunDto[]>>;
-        cancel: (input: { scanId: string }) => Promise<ScanResult<ScanRunDto>>;
+        start: (input: { projectId: string; mode?: "incremental" | "full" }) => Promise<IpcResult<ScanRunDto>>;
+        status: (input: { scanId: string }) => Promise<IpcResult<ScanRunDto | null>>;
+        latest: (input: { projectId: string }) => Promise<IpcResult<ScanRunDto | null>>;
+        list: (input: { projectId: string }) => Promise<IpcResult<ScanRunDto[]>>;
+        cancel: (input: { scanId: string }) => Promise<IpcResult<ScanRunDto>>;
       };
       clips: {
         create: (input: { projectId: string; assetId: string; name?: string; startMs: number; endMs: number }) => Promise<unknown>;
@@ -198,14 +206,14 @@ import type {
         chooseAsset: (input: { kind: "template" | "outro" }) => Promise<unknown>;
       };
       templates: {
-        list: (input?: { projectId?: string }) => Promise<unknown>;
-        create: (input: { projectId?: string | null; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown> }) => Promise<unknown>;
-        update: (input: { projectId: string; templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown>; enabled?: boolean }) => Promise<unknown>;
+        list: (input?: { projectId?: string }) => Promise<IpcResult<PresentationTemplateRow[]>>;
+        create: (input: { projectId?: string | null; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown> }) => Promise<IpcResult<string>>;
+        update: (input: { projectId: string; templateId: string; name: string; description?: string; assetPath: string; assetKind: "image" | "video"; contentTags?: string[]; definition?: Record<string, unknown>; enabled?: boolean }) => Promise<IpcResult<void>>;
       };
       outros: {
-        list: (input?: { projectId?: string }) => Promise<unknown>;
-        create: (input: { projectId?: string | null; name: string; contentText?: string; assetPath?: string | null; assetKind?: "text" | "image" | "video"; contentTags?: string[] }) => Promise<unknown>;
-        update: (input: { projectId: string; outroId: string; name: string; contentText?: string; assetPath?: string | null; assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean }) => Promise<unknown>;
+        list: (input?: { projectId?: string }) => Promise<IpcResult<OutroRow[]>>;
+        create: (input: { projectId?: string | null; name: string; contentText?: string; assetPath?: string | null; assetKind?: "text" | "image" | "video"; contentTags?: string[] }) => Promise<IpcResult<string>>;
+        update: (input: { projectId: string; outroId: string; name: string; contentText?: string; assetPath?: string | null; assetKind: "text" | "image" | "video"; contentTags?: string[]; enabled?: boolean }) => Promise<IpcResult<void>>;
       };
       batches: {
         create: (input: { projectId: string; name?: string; targetCount: number; minCount: number; maxCount: number; durationMinSec: number; durationMaxSec: number; durationToleranceSec?: number; qualityThreshold: string; dedupeThreshold: number; strategy: string; platform?: string; aspectRatio?: string; apiBudgetUsd?: number | null; renderPreset?: { width?: number; height?: number; fps?: number; crf?: number; preset?: string } }) => Promise<unknown>;
@@ -243,13 +251,13 @@ import type {
         list: (input: { projectId: string }) => Promise<unknown>;
       };
       backup: {
-        create: (input: { projectId: string; targetDir?: string; includeMedia?: boolean }) => Promise<unknown>;
-        preview: (input: { backupPath: string }) => Promise<unknown>;
-        restore: (input: { backupPath: string; targetDir?: string }) => Promise<unknown>;
+        create: (input: { projectId: string; targetDir?: string; includeMedia?: boolean }) => Promise<IpcResult<BackupCreateResult>>;
+        preview: (input: { backupPath: string }) => Promise<IpcResult<BackupPreviewRow>>;
+        restore: (input: { backupPath: string; targetDir?: string }) => Promise<IpcResult<BackupRestoreResult>>;
       };
       diagnostics: {
-        info: () => Promise<unknown>;
-        export: (input: { targetDir: string }) => Promise<unknown>;
+        info: () => Promise<IpcResult<DiagnosticsInfoRow>>;
+        export: (input: { targetDir: string }) => Promise<IpcResult<DiagnosticsExportRow>>;
       };
       update: {
         status: () => Promise<unknown>;

@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
  */
 const ROOT = join(__dirname, "..");
 const SOURCE = readFileSync(join(ROOT, "src", "renderer", "src", "types", "global.d.ts"), "utf8");
-const UNKNOWN_RETURN_BASELINE = 138;
+const UNKNOWN_RETURN_BASELINE = 127;
 
 function unknownReturns(): number {
   return [...SOURCE.matchAll(/=>\s*Promise<unknown>/g)].length;
@@ -30,7 +30,7 @@ describe("渲染层出参类型只减不增", () => {
     expect(end).toBeGreaterThan(start);
     const block = SOURCE.slice(start, end);
     expect(block).not.toContain("Promise<unknown>");
-    expect(block).toContain("ScanResult<ScanRunDto | null>");
+    expect(block).toContain("IpcResult<ScanRunDto | null>");
   });
 
   it("行类型只有一份定义：shared/dto 提供，main 转出，界面引用", () => {
@@ -61,9 +61,9 @@ describe("工程与素材分组也已类型化", () => {
     const block = blockOf("projects", "assets");
     expect(block).not.toMatch(/=>\s*Promise<unknown>/);
     expect(block).not.toContain("IpcResponse");
-    expect(block).toContain("ScanResult<ProjectRowDto[]>");
-    expect(block).toContain("ScanResult<ProjectRelocationPlanDto>"); // 迁移计划要能读 digest
-    expect(block).toContain("ScanResult<SampleProjectDto>");
+    expect(block).toContain("IpcResult<ProjectRowDto[]>");
+    expect(block).toContain("IpcResult<ProjectRelocationPlanDto>"); // 迁移计划要能读 digest
+    expect(block).toContain("IpcResult<SampleProjectDto>");
   });
 
   it("assets 区分「列表行」与「单行」", () => {
@@ -71,8 +71,8 @@ describe("工程与素材分组也已类型化", () => {
     // 注释里提到 Promise<unknown> 是说明文字，只断言返回值本身。
     expect(block).not.toMatch(/=>\s*Promise<unknown>/);
     // list 带 analysis_status/pending_candidates 等派生列，单行没有：混用会读到 undefined。
-    expect(block).toContain("ScanResult<AssetListRowDto[]>");
-    expect(block).toContain("ScanResult<AssetRowDto>");
+    expect(block).toContain("IpcResult<AssetListRowDto[]>");
+    expect(block).toContain("IpcResult<AssetRowDto>");
   });
 
   it("行类型来自 shared/dto，main 只是转出", () => {
@@ -89,5 +89,62 @@ describe("工程与素材分组也已类型化", () => {
     expect(projectService).not.toContain("export interface ProjectOverview {");
     const assetService = readFileSync(join(ROOT, "src", "main", "services", "asset-service.ts"), "utf8");
     expect(assetService).not.toContain("export interface AssetRow {");
+  });
+});
+
+describe("模板、片尾、备份与诊断也已类型化", () => {
+  function blockOf(name: string, nextName: string): string {
+    const start = SOURCE.indexOf("      " + name + ": {");
+    const end = SOURCE.indexOf("      " + nextName + ": {", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    return SOURCE.slice(start, end);
+  }
+
+  it("templates / outros 不再有 unknown，写入返回 id 而不是整行", () => {
+    const templates = blockOf("templates", "outros");
+    expect(templates).not.toMatch(/=>\s*Promise<unknown>/);
+    // create 返回的是新行 id（服务层 return id），界面过去要自己去猜拿到的到底是什么。
+    expect(templates).toContain("IpcResult<string>");
+    expect(templates).toContain("IpcResult<PresentationTemplateRow[]>");
+    expect(templates).toContain("IpcResult<void>");
+
+    const outros = blockOf("outros", "batches");
+    expect(outros).not.toMatch(/=>\s*Promise<unknown>/);
+    expect(outros).toContain("IpcResult<OutroRow[]>");
+    expect(outros).toContain("IpcResult<string>");
+  });
+
+  it("backup / diagnostics 用共享结构，且恢复结果能读到新工程 id", () => {
+    const backup = blockOf("backup", "diagnostics");
+    expect(backup).not.toMatch(/=>\s*Promise<unknown>/);
+    expect(backup).toContain("IpcResult<BackupCreateResult>");
+    expect(backup).toContain("IpcResult<BackupPreviewRow>");
+    expect(backup).toContain("IpcResult<BackupRestoreResult>");
+
+    const diagnostics = blockOf("diagnostics", "update");
+    expect(diagnostics).not.toMatch(/=>\s*Promise<unknown>/);
+    expect(diagnostics).toContain("IpcResult<DiagnosticsInfoRow>");
+    expect(diagnostics).toContain("IpcResult<DiagnosticsExportRow>");
+  });
+
+  it("服务层的结构体与共享 DTO 等价（同一个形状不许写两份走样）", () => {
+    const maintenance = readFileSync(join(ROOT, "src", "shared", "dto", "maintenance.ts"), "utf8");
+    for (const name of ["BackupManifestRow", "BackupCreateResult", "BackupPreviewRow", "BackupRestoreResult", "DiagnosticsInfoRow", "DiagnosticsExportRow"]) {
+      expect(maintenance).toContain("export interface " + name);
+    }
+    // 服务层保留自己的名字，但字段必须一致：这里靠类型断言而不是字符串比对。
+    const service = readFileSync(join(ROOT, "src", "main", "services", "backup-service.ts"), "utf8");
+    expect(service).toContain("export interface BackupManifest {");
+    expect(service).toContain("snapshotSha256: string;");
+  });
+
+  it("模板与片尾的行定义在 shared，main 只是转出", () => {
+    const presentation = readFileSync(join(ROOT, "src", "shared", "dto", "presentation.ts"), "utf8");
+    expect(presentation).toContain("export interface PresentationTemplateRow");
+    expect(presentation).toContain("export interface OutroRow");
+    const service = readFileSync(join(ROOT, "src", "main", "services", "template-library-service.ts"), "utf8");
+    expect(service).toContain("export type { OutroRow, PresentationTemplateRow };");
+    expect(service).toContain("as unknown as PresentationTemplateRow[]");
   });
 });

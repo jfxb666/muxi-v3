@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { getDatabase } from "../database/connection";
+import type { OutroRow, PresentationTemplateRow } from "../../shared/dto/presentation";
+
+export type { OutroRow, PresentationTemplateRow };
 
 export type AssignmentStrategy = "balanced_rotation" | "random" | "content_match" | "brand_consistency" | "grouped_batch";
 
@@ -101,13 +104,13 @@ export function updateTemplate(input: {
   if (result.changes === 0) throw new Error("模板不存在");
 }
 
-export function listTemplates(projectId?: string, db = getDatabase()) {
+export function listTemplates(projectId?: string, db = getDatabase()): PresentationTemplateRow[] {
   if (projectId) {
     return db.prepare(`SELECT * FROM presentation_templates
       WHERE enabled = 1 AND (project_id IS NULL OR project_id = ?)
-      ORDER BY project_id IS NOT NULL DESC, name`).all(projectId);
+      ORDER BY project_id IS NOT NULL DESC, name`).all(projectId) as unknown as PresentationTemplateRow[];
   }
-  return db.prepare("SELECT * FROM presentation_templates WHERE enabled = 1 ORDER BY name").all();
+  return db.prepare("SELECT * FROM presentation_templates WHERE enabled = 1 ORDER BY name").all() as unknown as PresentationTemplateRow[];
 }
 
 export function createOutro(input: {
@@ -151,13 +154,13 @@ export function updateOutro(input: {
   if (result.changes === 0) throw new Error("片尾不存在");
 }
 
-export function listOutros(projectId?: string, db = getDatabase()) {
+export function listOutros(projectId?: string, db = getDatabase()): OutroRow[] {
   if (projectId) {
     return db.prepare(`SELECT * FROM outro_library
       WHERE enabled = 1 AND (project_id IS NULL OR project_id = ?)
-      ORDER BY project_id IS NOT NULL DESC, name`).all(projectId);
+      ORDER BY project_id IS NOT NULL DESC, name`).all(projectId) as unknown as OutroRow[];
   }
-  return db.prepare("SELECT * FROM outro_library WHERE enabled = 1 ORDER BY name").all();
+  return db.prepare("SELECT * FROM outro_library WHERE enabled = 1 ORDER BY name").all() as unknown as OutroRow[];
 }
 
 export function assignTemplatesToBatch(

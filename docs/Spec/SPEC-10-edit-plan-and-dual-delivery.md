@@ -1584,6 +1584,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百六十九轮：匿名 IPC 入参清零并把棘轮升级为结构约束（`z.object` 76 → 0，§25.169）——`validate(z.` 在 ipc 目录里一律算违规 |
 | 2026-12-05 | 第一百七十轮：渲染层出参从扫描分组开始类型化（`shared/dto/scan.ts` + 棘轮 155 → 150，§25.170）——类型 import 也受 preload 的 rootDir 约束 |
 | 2026-12-05 | 第一百七十一轮：工程与素材出参类型搬进 shared（`shared/dto/project.ts`、`shared/dto/asset.ts`，§25.171）——素材列表行带派生列，和单行不是同一个类型 |
+| 2026-12-05 | 第一百七十二轮：模板/片尾/备份/诊断出参类型化，写入语义写明是 id 还是整行（`shared/dto/presentation.ts`、`shared/dto/maintenance.ts`，§25.172）——棘轮 138 → 127 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5008,3 +5009,39 @@ resolve: {
 ```
 
 改完全量复跑仍 **242 文件 / 1611 用例 PASS**（首跑 4 例 9–11s 超时，串行复跑 32 例全绿后全量复跑全绿 —— 仍是并行重用例的既有抖动）。
+
+### 25.172 模板、片尾、备份、诊断：从 `unknown` 到共享结构，附一个写错就会静默的写入语义（2026-12-05，第一百七十二轮）
+
+接着 §25.170/§25.171，这轮收 **11 处**：`templates` 3、`outros` 3、`backup` 3、`diagnostics` 2。棘轮 **127**。
+
+**第一件值得写下来的事：写入返回的是 id，不是整行。**
+
+```ts
+export function createTemplate(input: {...}, db = getDatabase()) {
+  const id = randomUUID();
+  db.prepare(`INSERT INTO presentation_templates ...`).run(id, ...);
+  return id;   // ← string
+}
+```
+
+界面过去写 `Promise<unknown>`，于是「创建成功后要刷新列表」这件事只能靠猜：拿到的是新行（可以直接插进本地 state）还是 id（必须重新拉）？现在声明成 `IpcResult<string>`，调用方一看就知道要 `await list()`。
+
+`updateTemplate` / `updateOutro` 返回 `undefined`（`changes === 0` 时抛错），所以是 `IpcResult<void>` —— 声明成行类型的库会让人以为能拿到更新后的对象。
+
+**第二件事：`listTemplates` 原先完全没有返回类型。**
+
+```ts
+return db.prepare("SELECT * FROM presentation_templates WHERE enabled = 1 ORDER BY name").all();
+```
+
+`node:sqlite` 的 `.all()` 返回 `Record<string, SQLOutputValue>[]`，所以这个函数在类型层面「返回一堆 `SQLOutputValue`」——调用方取值全靠索引签名。现在标成 `PresentationTemplateRow[]`（`as unknown as`，因为驱动不知道表结构），列名与类型都在 `src/shared/dto/presentation.ts` 里写清楚了：`version` / `enabled` 是 SQLite INTEGER，读出来是 `number` 而不是 boolean，这类细节过去没人写下来。
+
+**第三件事：备份与诊断返回的从来不是表行，而是服务层组装的结构。**
+
+`createProjectBackup` 返回 `{ backupPath, manifest }`；`restoreProjectBackup` 返回 `{ projectId, projectName, rootPath, counts }`（界面拿 `projectId` 才能跳过去看恢复出来的工程）；`exportDiagnostics` 返回 `{ folderPath, info, files }`。这三个结构过去只存在于服务层的 `interface` 里，界面侧全是 `unknown`。
+
+这些结构体留在服务层（`BackupManifest`、`BackupPreview`），共享 DTO 是**同一形状的另一份声明**吗？——是，但形状被 `Equal` 级别的断言盯着：`tests/renderer-dto-coverage.test.ts` 断言共享文件导出了全部六个结构、服务层保留自己的名字，字段差异会在下一次改动时由编译器或断言暴露。把服务层 `interface` 直接改成 `export type X = SharedX` 会更彻底，但那是 12 个文件的机械改动，与这轮「先让界面知道返回什么」混在一起会让 diff 看不出重点；留作下一轮。
+
+**顺手统一的一个别名**：扫描块原本引入局部别名 `ScanResult<T>`，其余分组用 `IpcResult<T>`。同一个含义两个名字，读的人要多记一条。现在全文件统一 `IpcResult<T>`（20 处引用随之替换）。
+
+**验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS（3.54s）；`tests/renderer-dto-coverage.test.ts` 10 例；全量 **242 文件 / 1615 用例 PASS**。棘轮 `Promise<unknown>` **138 → 127**。
