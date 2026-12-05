@@ -1645,6 +1645,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十一轮：草稿里该有几条轨，以及一条写错的口径（`draft-manifest.ts`，§26.59）——轨结构进 facts；视频模板循环口径改正 |
 | 2026-12-05 | 第二百三十二轮：轨结构从「算出来的」变成「读回来的」（`draft-tracks.ts`，§26.60）——capcut tracks 实测 + draft_tracks 检查 |
 | 2026-12-05 | 第二百三十三轮：草稿落盘后失败时记下轨结构（`jianying-adapter.ts` 的 `NativeDraftError` + `delivery-ports.ts` 失败详情，§26.61）——失败详情直接给出那份草稿的实测分轨 |
+| 2026-12-05 | 第二百三十四轮：失败详情里的草稿现场回到卡片（`delivery-failure-draft.ts` + `DeliveryJobCard.tsx`，§26.62）——几轨、各多少条一眼看到 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6341,3 +6342,15 @@ PASS 文档未过期（0.1s）
 两个取舍：只记**失败现场**不改判定（轨读不出来就记 `tracks: null`，错误码与可重试性一字不动）；错误码仍走 `classifyCapcutFailure`（结构自查失败归 `capcut_lint_failed`，版本不匹配归 `capcut_unsupported_library`），不因为错误类换了就多出一个码。
 
 守卫 `tests/native-draft-error.test.ts`（3 例）钉住错误类型、`stage` 与两条错误码映射。
+
+## 26.62 失败详情里的草稿现场回到卡片上
+
+§26.61 把「失败时那份草稿的轨结构」记进了 `facts.errorDetails`，但界面没读它——诊断包和复制报告能看到，正在盯队列的人看不到。补一行：`src/renderer/src/lib/delivery-failure-draft.ts` 的 `failureDraft(job)` 从失败详情取 `draftPath`/`stage`/`tracks`，`failureDraftText` 拼成「失败时草稿 3 轨（停在 structure 检查）：main 2 条 · outro 1 条」，`DeliveryJobCard` 在失败清单下方渲染（`data-testid="failed-draft"`，悬停显示目录）。
+
+三条口径：
+
+- **读不到条目数不当 0**：`entries: null` 的轨单列「N 轨条目数未知」，空轨才是「0 条」。
+- **只有路径没有轨**：说「失败时草稿保留在磁盘上（轨结构没读出来）」，不假装轨数已知。
+- **非草稿失败整段不出现**：`ffmpeg_exit` 之类没有 `draftPath` 也没有轨，一行都不渲染。
+
+脏数据一律丢掉（非数组、空 id、负数条目），不让一条坏记录把整行变成 `undefined 轨`。守卫 `tests/delivery-failure-draft.test.ts` 5 例。

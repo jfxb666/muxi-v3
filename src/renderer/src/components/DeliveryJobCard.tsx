@@ -5,6 +5,7 @@ import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { manifestLines, manifestSummary, readManifest } from "../lib/draft-manifest-view";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
+import { failureDraft, failureDraftText } from "../lib/delivery-failure-draft";
 import { redoCostLine } from "../lib/delivery-budget";
 import { timingLine } from "../lib/delivery-timings";
 import type { TimingBaseline } from "../lib/delivery-timings";
@@ -86,6 +87,8 @@ export function DeliveryJobCard({
   const redoCost = provenanceOff ? redoCostLine(selectedPlanDurationMs) : null;
   // 失败项默认只摊前两条；更多的与证据收进展开区，避免卡片被一条长错误撑开。
   const failureLines = failedCheckLines(job?.checks ?? []);
+  const draftFacts = failureDraft(job);
+  const draftLine = failureDraftText(draftFacts);
   const [showFailures, setShowFailures] = useState(false);
   const [copied, setCopied] = useState<"idle" | "ok" | "fail">("idle");
   const [showSteps, setShowSteps] = useState(false);
@@ -254,6 +257,11 @@ export function DeliveryJobCard({
                   </li>
                 ))}
               </ul>
+              {draftLine && (
+                <p className="mt-0.5 text-[9px]" style={{ color: "var(--color-text-dim)" }} data-testid="failed-draft" title={draftFacts?.draftPath ?? undefined}>
+                  {draftLine}
+                </p>
+              )}
               <div className="mt-1 flex items-center gap-1.5">
                 {(failureLines.length > 2 || failureLines.some((line) => line.evidence)) && (
                   <button
