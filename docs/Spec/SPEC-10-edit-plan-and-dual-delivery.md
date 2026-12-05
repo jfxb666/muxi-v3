@@ -1620,6 +1620,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百零九轮：新版本交付进历史链（`tests/acceptance-run.test.ts`，§26.37）——`versions` 只含真有交付的版本 |
 | 2026-12-05 | 第二百一十轮：验收输出写成表格（`scripts/acceptance-report.mjs`，§26.38）——由同一份输出生成，不另写摘要 |
 | 2026-12-05 | 第二百一十一轮：验收快照互相比对（`scripts/acceptance-report.mjs`，§26.39）——只比结论，「消失」必报 |
+| 2026-12-05 | 第二百一十二轮：环境自检命令（`scripts/env-check.mjs`，§26.40）——一条命令说清卡在哪一项 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5896,3 +5897,40 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **排序**：由绿转红排最前——这是唯一需要立刻停手的一类。
 
 **验收**：`npm run acceptance` 连跑两次，第二次末节输出「上次：2026-12-05 17:33 +0800 · HEAD 55a8feb（27/27 PASS）／与上次相同」；`tests/acceptance-diff.test.ts` 5 例（无变化、转红排在新增前、消失必报、转绿单列、说明变化不算差异）。全量 **271 文件 / 1765 用例 PASS**；`npm run build` PASS。
+
+### 26.40 一条命令回答「这台机器能不能跑真机剪映」（2026-12-05，第二百一十二轮）
+
+**问题**：能不能跑真机交付，一直写在验收文档 §2.0 的表格里，靠人读。表格会过期；换机器、装好 5.9.x、清掉加密工程之后，都得重新人工判断一次。
+
+**做法**：`npm run env:check`（`scripts/env-check.mjs`）打印结论 + 三项明细 + 每项的下一步；判定逻辑在 `src/shared/env-check.ts`（纯函数，7 例单测），探测在脚本里。
+
+**为什么脚本复用 `dist/` 而不是另写一套探测**：草稿库体检本身就是适配器启动时的那套守卫（`probeDraftLibrary` + `createDraftCliRunner`）。另写一份会在下一次适配器改动时悄悄分叉——自检说能跑、交付却停。脚本因此读 `dist/main/services/draft-library-probe.js`，缺 `dist` 时明确要求先 `npm run build`（退出码 3），而不是给一个猜出来的结论。
+
+**三项与判定**：
+
+| 项 | ready | blocked |
+| --- | --- | --- |
+| `capcut-cli` | 版本等于适配器钉死的 `0.36.0` | 没装，或版本不一致（适配器启动即停） |
+| 草稿库 | 目录在 + `probeDraftLibrary.ok` | 目录不存在 / 有加密工程 / 有非 5.9.x / `write_guard=refuse` / 没有 5.9.x 种子 |
+| FFmpeg | 拿到版本行 | 拿不到（渲染与 QA 都要它） |
+
+`blocked` 优先于 `unknown`；任一 `unknown`（如目录在但 CLII 调用失败）也不报好消息。退出码：`0` = ready 或 unknown，`1` = blocked，`3` = 缺 build 产物。
+
+**本机实测（2026-12-05）**：
+
+```
+草稿库路径：C:\Users\Administrator\AppData\Local\JianyingPro\User Data\Projects\com.lveditor.draft
+结论：这台机器现在跑不了真机剪映交付：草稿库 不合格
+
+OK    capcut-cli：版本 0.36.0
+BLOCK 草稿库：不可用：3 个加密或不可读；3 个不是 5.9.x；CLI 拒绝写入这个库（write_guard=refuse）；没有 5.9.x 种子
+      下一步：用剪映 5.9.x 打开一个工程生成模板，或换一个只含 5.9.x 的草稿库
+OK    FFmpeg：ffmpeg version 9.0.1-essentials_build-www.gyan.dev ...
+```
+
+这与 §2.0 的记录一致（3 成功 / 3 失败，全部 `11.8.0` + `refuse`，0 个 5.9.x 种子），但现在是命令的输出，不再是人抄的结论。
+
+**常量对齐**：`EXPECTED_CAPCUT_CLI_VERSION` 在共享层声明，与 `jianying-adapter.ts` 的 `CAPCUT_CLI_VERSION` 是两处硬编码，`tests/env-check-constants.test.ts` 读源码断言二者相等——否则自检会用一个过期数字去判「版本对不对」。
+
+**验收**：`tests/env-check.test.ts` 7 例（全合格才 ready、版本不一致挡、无种子时动作是「造种子/换库」而非笼统整理、目录缺 vs 体检失败是两档、unknown 不报好消息、blocked 优先、输出里合格项后面不跟「下一步」）+ `tests/env-check-constants.test.ts` 1 例；本机实跑退出码 1。全量 **272 文件 / 1773 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run build` PASS。
+

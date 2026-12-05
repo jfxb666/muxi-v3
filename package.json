@@ -25,7 +25,8 @@
     "release:install-smoke": "node scripts/installer-smoke.mjs",
     "release:version": "node scripts/bump-version.mjs",
     "release:new": "node scripts/publish-release.mjs",
-    "acceptance": "node scripts/acceptance.mjs"
+    "acceptance": "node scripts/acceptance.mjs",
+    "env:check": "node scripts/env-check.mjs"
   },
   "dependencies": {
     "electron-log": "^5.4.4",
