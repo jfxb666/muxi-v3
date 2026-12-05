@@ -1691,6 +1691,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百八十二轮：检查摘要接进界面（`DualDeliveryPanel.tsx`、§26.104）——写了没接的导出等于没有 |
 | 2026-12-05 | 第二百八十三轮：纯函数库无孤儿导出（`tests/renderer-lib-exports-used.test.ts`、§26.105）——导出即承诺，孤儿要么接错要么是死代码 |
 | 2026-12-05 | 第二百八十四轮：主进程孤儿导出基线棘轮（`tests/main-exports-used.test.ts`、§26.106）——19 条只许减 |
+| 2026-12-05 | 第二百八十五轮：孤儿基线归零（§26.107）——6 条删掉、13 条去 export、`createManualCandidate` 确认是「没人能触发的手工候选」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6875,3 +6876,16 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 顺手修掉的三条（同一文件、零风险）：`settings-service` 的 读/写设置的内部函数 只被同文件的 `readJsonSetting`/`writeJsonSetting` 调用，去掉 `export`；一个没有任何调用方的删除设置函数（键名集中登记，删键从未被需要）随之删除。
 
 两个实现细节值得记下：① 守卫必须**排除自己这个测试文件**——基线表里写着全部孤儿名字，否则它们会被「自己引用」成已使用（第一次就是这么假绿的）；② 注入一个临时探针函数反证会红，撤回后转绿。
+
+
+## 26.107 孤儿基线归零：19 条逐个定性
+
+上一轮把 19 条孤儿导出冻结成基线，这一轮把基线清空——做法不是「都删掉」，而是逐个分清性质：
+
+**删掉 6 条**（没有任何调用方，也没有文档引用）：`sha256FileContent`、`listVariantAssetsForCep`、`deriveTotalMs`、`createManualCandidate`、`describeEnvironmentPaths`、`listEvidenceForProject`。其中 `createManualCandidate` 最值得说：它实现的是「手工切一个候选」，`candidates` 表也留着 `source='manual'`，但**界面上从来没有这个入口**——一条完整的写入路径没有人能触发。删掉这条路径并不等于放弃这个功能，而是把它从「看起来有」变成「明确没有」；真要做手工候选，应当连 IPC 与界面一起做（§26.2 的待办里记这个）。
+
+**去掉 `export` 的 13 条**（只在自家文件内部用）：`isSafeRelativePath`、`getLatestQaReport`、`getProjectAiSpend`、`indexSeries`、`reclaimToken`、`aggregateDeliveryStatus`、`retryBackoffMs`、`getRoleConfig`、`thumbnailDirectory`、`loadVariantComposition`、`ffmpegState`、`isRegistered`、`frameUs`。导出是承诺：这些函数没有第二个调用方，多一个导出只会在重构时误导人「它在别处用过」。
+
+`tests/main-exports-used.test.ts` 的基线随之变成空数组——**这条用例现在等于「主进程与 shared 没有孤儿导出」硬约束**，新增一条立刻红。
+
+删函数时踩到的两处：① `createManualCandidate` 的参数列表跨了多行，按「函数名起、数花括号止」切会留下半个签名（`TS1128`），必须重看上下文补齐边界；② 删掉一个函数后它的 import 可能变成孤儿（`node:os`、`getAssetById`），`tsc` 不会报未使用 import，要靠 `npm run build` 与人工确认。

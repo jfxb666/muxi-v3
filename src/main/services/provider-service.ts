@@ -179,7 +179,7 @@ export function setProviderRole(role: string, providerId: string, model: string)
   ).run(role, providerId, model.trim());
 }
 
-export function getRoleConfig(role: string): { providerId: string; model: string } | null {
+function getRoleConfig(role: string): { providerId: string; model: string } | null {
   const db = getDatabase();
   const row = db.prepare("SELECT provider_id, model FROM provider_roles WHERE role = ?").get(role) as
     | { provider_id: string; model: string }

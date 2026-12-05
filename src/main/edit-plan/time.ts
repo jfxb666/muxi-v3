@@ -39,7 +39,7 @@ export function framesForMs(ms: number, rate: RationalFps): number {
 }
 
 /** 一帧的微秒数（向上取整）：剪映 / 容器时间戳用整型 µs。 */
-export function frameUs(rate: RationalFps): number {
+function frameUs(rate: RationalFps): number {
   return Math.ceil((1_000_000 * rate.fpsDen) / rate.fpsNum);
 }
 
@@ -109,6 +109,3 @@ export function deriveExpectedDurationMs(input: PlanDurationInput): number {
   return segmentTotal + (input.outro ? input.outro.durationMs : 0);
 }
 
-export function deriveTotalMs(input: PlanDurationInput): number {
-  return deriveExpectedDurationMs(input);
-}

@@ -28,7 +28,7 @@ export interface UnregisteredOverlay {
 }
 
 /** 与 `from-variant.ts` 的 `findOverlayAsset` 同口径：正反斜杠两种写法都算登记过。 */
-export function isRegistered(path: string, registered: Set<string>): boolean {
+function isRegistered(path: string, registered: Set<string>): boolean {
   return registered.has(path);
 }
 

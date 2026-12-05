@@ -39,7 +39,7 @@ function qaStatusLabel(status: string): string {
   return status;
 }
 
-export function getLatestQaReport(renderJobId: string): QaSummary | undefined {
+function getLatestQaReport(renderJobId: string): QaSummary | undefined {
   return getDatabase().prepare(
     `SELECT id, overall_status, created_at
        FROM qa_reports

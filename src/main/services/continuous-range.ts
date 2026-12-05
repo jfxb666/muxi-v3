@@ -81,7 +81,7 @@ export function loadProjectSeries(db: DatabaseSync, projectId: string): SeriesAs
   }));
 }
 
-export function indexSeries(series: SeriesAsset[]): Map<string, SeriesAsset> {
+function indexSeries(series: SeriesAsset[]): Map<string, SeriesAsset> {
   return new Map(series.map((asset) => [asset.assetId, asset]));
 }
 

@@ -97,7 +97,7 @@ export function libraryState(draftsDirExists: boolean, library: LibraryFacts | n
   return { id, label, state: "blocked", detail: `不可用：${parts.join("；")}`, action };
 }
 
-export function ffmpegState(version: string | null): EnvCheckItem {
+function ffmpegState(version: string | null): EnvCheckItem {
   const id = "ffmpeg";
   const label = "FFmpeg";
   if (version === null) {

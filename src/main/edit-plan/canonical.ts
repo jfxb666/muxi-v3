@@ -35,10 +35,6 @@ export function sha256Hex(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
 }
 
-export function sha256FileContent(content: string | Buffer): string {
-  return createHash("sha256").update(content).digest("hex");
-}
-
 /** specSha256 = sha256(canonicalJson(spec))，不含 envelope。 */
 export function specSha256Of(spec: unknown): string {
   return sha256Hex(canonicalJson(spec));

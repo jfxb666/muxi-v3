@@ -439,11 +439,3 @@ export function buildCepSpecFromVariant(variantId: string): CepFromVariantResult
   };
 }
 
-export function listVariantAssetsForCep(variantId: string): SourceRow[] {
-  const db = getDatabase();
-  return db
-    .prepare(
-      `SELECT DISTINCT a.* FROM variant_segments vs JOIN assets a ON a.id = vs.asset_id WHERE vs.variant_id = ?`
-    )
-    .all(variantId) as unknown as SourceRow[];
-}

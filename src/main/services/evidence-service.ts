@@ -46,11 +46,6 @@ export function listEvidenceForAsset(assetId: string, kind?: string): EvidenceRo
   return db.prepare("SELECT * FROM evidence WHERE asset_id = ? ORDER BY start_ms ASC").all(assetId) as unknown as EvidenceRow[];
 }
 
-export function listEvidenceForProject(projectId: string): EvidenceRow[] {
-  const db = getDatabase();
-  return db.prepare("SELECT * FROM evidence WHERE project_id = ? ORDER BY asset_id ASC, start_ms ASC").all(projectId) as unknown as EvidenceRow[];
-}
-
 export function getProjectEvidenceCounts(projectId: string): { sceneCount: number; sceneAssetCount: number; transcriptSegmentCount: number } {
   const db = getDatabase();
   const rows = db.prepare(

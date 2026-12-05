@@ -1173,7 +1173,7 @@ export function cancelDelivery(input: { jobId: string; now?: string }): Delivery
 }
 
 /** 退避：第 1 次失败等 5s，第 2 次等 30s；第 3 次（attempt=max）不再自动重排。 */
-export function retryBackoffMs(attempt: number): number {
+function retryBackoffMs(attempt: number): number {
   const index = Math.min(Math.max(attempt - 1, 0), RETRY_BACKOFF_MS.length - 1);
   return RETRY_BACKOFF_MS[index]!;
 }
@@ -1596,7 +1596,7 @@ export function retryDueDeliveries(now = new Date().toISOString()): string[] {
  * 聚合：纯函数，9 种组合。
  * partial 只在"一成一败"时出现；任何 running 都压过 queued 的展示优先级。
  */
-export function aggregateDeliveryStatus(
+function aggregateDeliveryStatus(
   mp4: DeliveryStatus | null,
   jianying: DeliveryStatus | null
 ): DeliveryAggregate {

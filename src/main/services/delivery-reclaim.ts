@@ -192,7 +192,7 @@ export function findReclaimable(input: FindReclaimableInput): ReclaimReport {
  * 清单指纹：对「类型 + 归一化路径 + 字节」排序后求 SHA-256。
  * 用户确认的必须是他看过的那份清单——路径集合或大小一变，指纹就变。
  */
-export function reclaimToken(items: ReclaimItem[]): string {
+function reclaimToken(items: ReclaimItem[]): string {
   const lines = items
     .map((item) => `${item.kind}:${normalizePathForCompare(item.path)}:${item.bytes}`)
     .sort();

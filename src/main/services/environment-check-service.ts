@@ -169,7 +169,3 @@ export async function getEnvironmentCheck(): Promise<EnvironmentCheckReport> {
   };
 }
 
-/** 供测试与诊断使用：列出实际探测路径，不暴露用户名。 */
-export function describeEnvironmentPaths(): { draftDir: string; home: string } {
-  return { draftDir: resolveJianyingDraftDir(), home: os.homedir() };
-}

@@ -20,7 +20,7 @@ export const MAX_MP4_BYTES = 8 * 1024 * 1024 * 1024;
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "必须是 64 位小写 hex sha256");
 
 /** 相对路径：禁止绝对路径、盘符、UNC 与 `..` 穿越。 */
-export function isSafeRelativePath(value: string): boolean {
+function isSafeRelativePath(value: string): boolean {
   if (value.length === 0 || value.length > 1000) return false;
   const unified = value.replace(/\\/g, "/");
   if (unified.startsWith("/")) return false;

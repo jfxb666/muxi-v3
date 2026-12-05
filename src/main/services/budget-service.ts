@@ -33,7 +33,7 @@ export function normalizeApiBudget(value: unknown): number | null {
   return Math.round(value * 100) / 100;
 }
 
-export function getProjectAiSpend(projectId: string): ProjectAiSpend {
+function getProjectAiSpend(projectId: string): ProjectAiSpend {
   const db = getDatabase();
   const row = db.prepare(
     `SELECT

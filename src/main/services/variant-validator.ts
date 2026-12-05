@@ -9,7 +9,7 @@ import { findDuplicatePairs, type VariantComposition } from "./variant-similarit
 export type ValidatedSegment = ValidatedSegmentRow;
 export type VariantValidation = VariantValidationRow;
 
-export function loadVariantComposition(variantId: string): VariantComposition | null {
+function loadVariantComposition(variantId: string): VariantComposition | null {
   const db = getDatabase();
   const rows = db.prepare(
     `SELECT COALESCE(c.id, '') AS candidate_id, COALESCE(vs.asset_id, c.asset_id) AS asset_id, vs.order_index,

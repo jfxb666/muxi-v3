@@ -8,7 +8,7 @@ import { log, sanitizeLogMessage } from "./logger";
 
 const execFileAsync = promisify(execFile);
 
-export function thumbnailDirectory(projectId: string): string {
+function thumbnailDirectory(projectId: string): string {
   const dir = path.join(app.getPath("userData"), "thumbnails", projectId);
   fs.mkdirSync(dir, { recursive: true });
   return dir;

@@ -49,28 +49,8 @@ function orphans(): string[] {
   return found.sort();
 }
 
-/** 已知孤儿（只许减）。新增一条就该让 CI 红，而不是顺手加到这张表里。 */
-const KNOWN_ORPHANS = [
-  "src/main/edit-plan/canonical.ts: sha256FileContent",
-  "src/main/edit-plan/from-variant.ts: listVariantAssetsForCep",
-  "src/main/edit-plan/schemas.ts: isSafeRelativePath",
-  "src/main/edit-plan/time.ts: deriveTotalMs",
-  "src/main/edit-plan/time.ts: frameUs",
-  "src/main/services/approval-service.ts: getLatestQaReport",
-  "src/main/services/budget-service.ts: getProjectAiSpend",
-  "src/main/services/candidate-service.ts: createManualCandidate",
-  "src/main/services/continuous-range.ts: indexSeries",
-  "src/main/services/delivery-reclaim.ts: reclaimToken",
-  "src/main/services/delivery-service.ts: aggregateDeliveryStatus",
-  "src/main/services/delivery-service.ts: retryBackoffMs",
-  "src/main/services/environment-check-service.ts: describeEnvironmentPaths",
-  "src/main/services/evidence-service.ts: listEvidenceForProject",
-  "src/main/services/provider-service.ts: getRoleConfig",
-  "src/main/services/thumbnail-service.ts: thumbnailDirectory",
-  "src/main/services/variant-validator.ts: loadVariantComposition",
-  "src/shared/env-check.ts: ffmpegState",
-  "src/shared/overlay-bench.ts: isRegistered",
-];
+/** 已知孤儿（只许减）。现在为 0：19 条全部处理完（去 export 或删除）。 */
+const KNOWN_ORPHANS: string[] = [];
 
 describe("主进程 / shared 没有新增孤儿导出", () => {
   it("孤儿集合与基线完全一致（只许减）", () => {

@@ -60,28 +60,6 @@ export function updateCandidateRange(candidateId: string, startMs: number, endMs
   reconcileCandidateEvidenceRange(candidateId, startMs, endMs);
 }
 
-export function createManualCandidate(input: {
-  projectId: string;
-  assetId: string;
-  startMs: number;
-  endMs: number;
-  reason?: string;
-}) {
-  const db = getDatabase();
-  const asset = getAssetById(input.assetId);
-  if (!asset) throw new Error("素材不存在");
-  if (asset.project_id !== input.projectId) throw new Error("素材不属于该项目");
-  if (input.startMs < 0) throw new Error("起始时间不能为负");
-  if (input.endMs <= input.startMs) throw new Error("结束时间必须大于起始时间");
-  if (asset.duration_ms !== null && input.endMs > asset.duration_ms) throw new Error("结束时间超出素材时长");
-
-  const id = randomUUID();
-  db.prepare(
-    "INSERT INTO candidates (id, asset_id, project_id, start_ms, end_ms, reason, evidence_status, source, review_status) VALUES (?, ?, ?, ?, ?, ?, 'manual', 'manual', 'pending')"
-  ).run(id, input.assetId, input.projectId, input.startMs, input.endMs, input.reason?.trim() || "手工候选");
-  return id;
-}
-
 export function deleteCandidate(candidateId: string) {
   const db = getDatabase();
   const result = db.prepare("DELETE FROM candidates WHERE id = ?").run(candidateId);
