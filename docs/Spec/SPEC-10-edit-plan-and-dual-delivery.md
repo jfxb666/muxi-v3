@@ -1589,6 +1589,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百七十四轮：批次分组的估算/校验/相似度/分配类型化（`shared/dto/batch.ts`，§25.174）——棘轮 127 → 118 |
 | 2026-12-05 | 第一百七十五轮：CEP 覆盖层对齐旧版（`src/main/edit-plan/from-variant.ts`，§26）——把片尾/模板两条独立轨写进 CEP，并把三处口径冲突留空等裁定 |
 | 2026-12-05 | 第一百七十六轮：片尾进 MP4 的两种结局（`delivery-ports.ts`、`delivery-qa.ts`，§26.4）——视频片尾真的拼接，图片片尾记 warn 并按主轨核对时长 |
+| 2026-12-05 | 第一百七十七轮：批次级交付的挑选规则（`delivery-batch-select.ts`，§26.5）——同方案只交最高版本，并把「一草稿多时间线」的差距与三方案写进 §26.5 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5128,6 +5129,30 @@ expect(service).not.toContain("export interface BackupManifest {");
    - (c) 导入时就登记进 `assets`（会改变素材库语义与去重规则）。
 2. **`expectedDurationMs` 含片尾 vs 批次时长预算只看主轨。** 旧版批次预算只约束主轨（片尾是独立轨，不计入方案时长）；CEP 的 `expectedDurationMs = Σ片段 + 片尾`。当前处置：`from-variant.ts` 的预算告警**仍按主轨**计算（`totalMs = mainDurationMs`），而 CEP 的 `expectedDurationMs` 含片尾——两者会在「方案刚好卡在区间上界 + 有片尾」时出现「预算告警不报、校验却可能超窗」的分歧。需要口径：预算是否把片尾算进去。
 3. **video 模板是否循环。** 旧版只写一条带 `durationMs` 的 item，没有循环标记；本轮按「不循环」写入（`loop` 仅 image 模板为 true）。若旧版剪映里实际是铺满（重复填充），这里应改为 `loop: true`。
+
+### 26.5 一组多方案：一条草稿多条时间线 vs 一方案一草稿
+
+**差距（本轮的核对结论，未改实现）。**
+
+旧版交付物是**一条草稿里的多条时间线**：`multi-timeline-assembler` 把同一批次的多个方案装配进同一个 `drafts/<name>` 目录，剪映里打开一次能看到 N 条时间线，用户在同一条草稿里比对、微调。
+
+新版是**一方案一计划、一计划一草稿**：`createNativeJianyingDrafts` 每次只收到 `variants: [buildNativeDraftVariant(plan, root)]` 一个变体，所以交付一个 10 方案的批次会在剪映里出现 10 个工程。
+
+这不是 bug，是交付物组织方式的差异，但它确实丢了旧版的一个能力：**同一批次可以在同一条草稿里横向比较**。
+
+**为什么不直接改：** 「一草稿多时间线」要求交付任务从「计划级」上提到「批次级」——而 `delivery_jobs.edit_plan_id` 是计划级外键、`delivery_key` 也是计划级幂等键，改动会牵动状态机、幂等、恢复与验收口径（第 4 条硬约束：不改 workflow 状态机）。所以先记在这里等决定。
+
+**三种走向：**
+
+| 方案 | 做法 | 代价 / 风险 |
+| --- | --- | --- |
+| (a) 保持一方案一草稿 | 不改；UI 提供「交付本批次全部已校验方案」的批量入口 | 剪映里仍是 N 个工程；批量入口只是省点击 |
+| (b) 增加批次级交付目标 | 新增 `target: "jianying_batch"`，一次装配同批次全部方案为一条草稿的多条时间线 | 要动 `delivery_jobs`（批次级键）、聚合状态与恢复规则；收益是真正恢复旧版横向比较能力 |
+| (c) 两者并存 | (a) 做默认，(b) 作为可选目标 | 契约与口径最复杂，但兼容两类用户习惯 |
+
+**本轮已落地的部分（(a) 的前提）：** 批次级挑选规则 `src/renderer/src/lib/delivery-batch-select.ts` —— `batchDeliverablePlans(plans)` 只取 `validated|locked`，且同一 `variantId` 只留版本号最大的那份（同一方案的 v1/v2 都还 `validated` 时一起交出去会得到两条重复草稿）；`batchDeliverableNote(...)` 给出「可交付 3 条（覆盖 3 条方案），跳过 2 条（未校验 / 已被取代 / 旧版本）」。4 例单测。
+
+批量启动本身不需要新服务：`muxi:delivery:startMany` 已经接受 `editPlanIds` 列表、只做一次环境预检、逐条核对版本指纹。
 
 ### 26.4 片尾进 MP4（同一轮补齐的连带项）
 

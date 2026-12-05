@@ -67,6 +67,7 @@ import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
 import { PLAN_BUCKET_COPY, bucketForCounts } from "../lib/delivery-plan-view";
+import { batchDeliverableNote, batchDeliverablePlans } from "../lib/delivery-batch-select";
 import { useNavigate } from "react-router-dom";
 import { tasksLinkForVariant } from "../lib/delivery-task-link";
 import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-sync";
@@ -466,14 +467,25 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
 
   async function startStaleVersionBatch() {
     if (staleVersionPlans.length === 0) return;
-    setBusy("start-many");
+    await startManyPlans(staleVersionPlans, "start-many");
+  }
+
+  // 一次交付整批（SPEC §26.5）：挑选规则在 delivery-batch-select，这里只管发。
+  async function startBatchDelivery() {
+    if (batchPicked.length === 0) return;
+    await startManyPlans(batchPicked, "start-batch");
+  }
+
+  async function startManyPlans(list: typeof plans, busyTag: string) {
+    if (list.length === 0) return;
+    setBusy(busyTag);
     setError(null);
     setNotice(null);
     try {
       const expected: Record<string, string> = {};
-      for (const plan of staleVersionPlans) expected[plan.id] = plan.specSha256;
+      for (const plan of list) expected[plan.id] = plan.specSha256;
       const result = (await window.muxi.delivery.startMany({
-        editPlanIds: staleVersionPlans.map((plan) => plan.id),
+        editPlanIds: list.map((plan) => plan.id),
         expectedSpecSha256: expected,
       })) as IpcResult<DeliveryStartManyResultDto>;
       if (!result.ok) {
@@ -924,6 +936,7 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
   const budget = estimateBudget(selectedPlans, { freeBytes: diskFreeFromPreflight(preflight) });
   const budgetText = budgetLine(budget);
   const staleVersionPlans = plans.filter((plan) => needsCurrentVersionDelivery(deliveryCounts.get(plan.id)));
+  const batchPicked = batchDeliverablePlans(plans);
   const staleBudgetText = budgetLine(estimateBudget(staleVersionPlans));
   // 同一个环境项反复失败时，队列自己不会说「这是同一件事」（§25.139）。
   const escalation = escalateEnvironment(queueJobs, {
@@ -1371,6 +1384,18 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
               >
                 {busy === "start-many" ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
                 交付这 {staleVersionPlans.length} 条当前版本
+              </button>
+            )}
+            {batchPicked.length > 0 && (
+              <button
+                className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+                data-testid="deliver-batch"
+                disabled={busy !== ""}
+                title={batchDeliverableNote(plans, batchPicked)}
+                onClick={() => void startBatchDelivery()}
+              >
+                {busy === "start-batch" ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
+                交付本批次 {batchPicked.length} 条
               </button>
             )}
             {hiddenNotice && (
