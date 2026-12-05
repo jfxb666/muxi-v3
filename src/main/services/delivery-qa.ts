@@ -544,8 +544,19 @@ function draftMuteCheck(facts: JianyingFacts): DeliveryCheck {
       { muteSegments: muted, verified: false },
     );
   }
+  // 没有方案段数就无从对齐（`volumes.length !== volumes.length` 这种比较永远为假，等于没核对）：
+  // 把「缺输入」当没核到说出来，而不是让它悄悄通过。
+  if (facts.totalSegments === undefined) {
+    return make(
+      "draft_audio_mute",
+      "A",
+      "warn",
+      `回读到草稿主轨 ${volumes.length} 段音量，但没拿到方案段数，静音是否落实没核到`,
+      { muteSegments: muted, volumes: volumes.length },
+    );
+  }
   // 段数对不上时不猜对应关系：只能说明「没核到」，不能拿错位的音量下结论。
-  if (volumes.length !== (facts.totalSegments ?? volumes.length)) {
+  if (volumes.length !== facts.totalSegments) {
     return make(
       "draft_audio_mute",
       "A",

@@ -81,6 +81,11 @@ describe("静音段在两条交付上的差异（§26.87 / §26.132）", () => {
     expect(check?.message).toContain("音量全为 0");
   });
 
+  it("有音量但没拿到方案段数时不给通过：比较对象缺一边，就等于没核对", () => {
+    const check = muteCheck({ ...base, muteSegments: 2, muteVolumes: [0, 0] });
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check?.message).toContain("没拿到方案段数");
+  });
   it("回读到还有音量时判 fail：写入没生效是缺陷，不是提示", () => {
     const check = muteCheck({ ...base, muteSegments: 2, totalSegments: 2, muteVolumes: [0, 0.8] });
     expect(check).toMatchObject({ status: "fail" });

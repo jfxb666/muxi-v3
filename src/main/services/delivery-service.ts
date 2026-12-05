@@ -975,6 +975,9 @@ function finishJianying(
     muteSegments: plan.spec.segments.filter((segment) => segment.audioMode === "mute").length,
     // 静音是否真的落进草稿：从草稿回读主轨音量（§26.132）；读不到就是 null。
     muteVolumes: result.mainVolumes ?? null,
+    // 段数必须一起传：QA 靠它判断「回读到的主轨分段」与「方案段」能不能一一对应，
+    // 不传就等于放弃了这项核对（`volumes.length !== (totalSegments ?? volumes.length)` 恒成立）。
+    totalSegments: plan.spec.segments.length,
     // 字幕模式与条数同样来自 CEP：草稿侧不写字幕轨，QA 只能如实提示（§26.119）。
     captionsMode: plan.spec.captions.mode,
     captionSegments: plan.spec.captions.segments.length,

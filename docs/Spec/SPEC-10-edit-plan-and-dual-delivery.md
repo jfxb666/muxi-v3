@@ -1715,6 +1715,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百零八轮：静音判据改成量音量（`src/main/media/qa.ts`、`src/main/services/delivery-qa.ts`，§26.130）—— 静音段渲染插的是 anullsrc 静音轨，「有没有音轨」判错了产物。 |
 | 2026-12-06 | 第三百零九轮：小节编号乱序的守卫（`tests/spec-section-order.test.ts`，§26.131）—— 编号唯一/递增/标题级三条源码断言，抓出 26.4、26.3 两处错位并修好。 |
 | 2026-12-06 | 第三百一十轮：静音从草稿回读（`src/main/edit-plan/draft-volume.ts`，§26.132）—— 主轨 volume 读回来判 pass/fail，读不到才退回 warn。 |
+| 2026-12-06 | 第三百一十一轮：`totalSegments` 接线与「缺输入=没核到」（`src/main/services/delivery-qa.ts`，§26.133）—— `a ?? a` 让段数比较恒真，补字段并把缺输入变成可读结论。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7188,3 +7189,16 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - **边界（本次明确的）**：`volume` 缺省按 1、段数不匹配不下结论、加密草稿退回 warn。这三条都写成了用例，因为它们正是「把没核到写成通过」的三种典型路径。
 - **实测与限制**：`tests/draft-volume.test.ts` 6 例（按名/退回第一个视频轨/非 JSON/无 tracks/明文草稿/二进制内容）、`tests/draft-tracks-check.test.ts` 扩到 12 例（四档判定 + 无静音段不出检查）。**真机剪映交付在本机仍是 BLOCKED**（§26.2① 与 R11：库里没有 5.9.x 种子），所以 `pass` 分支只有单测覆盖，端到端待环境具备后补一行验收；这一点不写成「已验证」。
 - 全量 **331 文件 / 2079 用例 PASS**、`npm run build` PASS（4.35s）。
+
+## 26.133 缺一半输入的比较等于没比较：`totalSegments` 没接线的那段
+
+- **上一轮留下的洞**（自己发现的，当场修）：`draftMuteCheck` 里写的是
+  `volumes.length !== (facts.totalSegments ?? volumes.length)`。
+  于是在 `totalSegments` 没传的情况下，右边等于左边，条件**恒为假**——「草稿分段与方案段对不对得上」这项核对等于不存在，而检查仍然可能报 pass。
+- **根因是接线漏了一个字段**：`finishJianying` 传了 `muteSegments` 与 `muteVolumes`，没有传 `totalSegments`（`plan.spec.segments.length`）。
+- **改法（两侧都改，不只补一个字段）**：
+  1. `finishJianying` 补 `totalSegments: plan.spec.segments.length`；
+  2. `draftMuteCheck` 把「缺输入」显式化成结论——`totalSegments === undefined` → **warn**「回读到草稿主轨 N 段音量，但没拿到方案段数，静音是否落实没核到」，不再靠 `??` 兜底让比较自洽。
+- **为什么不能只补字段**：只补字段，下一个人再加一条读回路径时还会踩同一类坑（`a ?? b` 让断言退化成恒真）。把「缺输入」变成一条可读的结论，才能让守卫在缺输入时红。
+- **用例**：`tests/draft-tracks-check.test.ts` 新增「有音量但没拿到方案段数时不给通过」，并把既有 pass/fail 用例改为显式传 `totalSegments`（14 例）。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **331 文件 / 2080 用例 PASS**、`npm run build` PASS（4.24s）。
