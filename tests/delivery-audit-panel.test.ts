@@ -126,3 +126,29 @@ describe("自检范围要说全（§26.108）", () => {
     );
   });
 });
+
+describe("残留体量要把三类都算进来（§26.109）", () => {
+  it("只有失败草稿时是一句话，不自我重复", () => {
+    expect(auditSummary({ checked: 3, issues: [issue("draft_failed_orphan", "j1", "x")], failedDraftBytes: 2048 })).toContain(
+      "（残留 2.0 KB）"
+    );
+  });
+
+  it("旧版本草稿与成片也算，给合计与明细", () => {
+    const text = auditSummary({
+      checked: 3,
+      issues: [issue("draft_failed_orphan", "j1", "x")],
+      failedDraftBytes: 2048,
+      orphanDraftBytes: 8192,
+      orphanMp4Bytes: 4096,
+    });
+    expect(text).toContain("残留合计 14.0 KB");
+    expect(text).toContain("失败草稿 2.0 KB");
+    expect(text).toContain("旧版本草稿 8.0 KB");
+    expect(text).toContain("旧版本成片 4.0 KB");
+  });
+
+  it("一类都没有时不写残留，避免出现空的括号", () => {
+    expect(auditSummary({ checked: 3, issues: [issue("dangling_reference", "j1", "x")] })).not.toContain("残留");
+  });
+});

@@ -93,10 +93,32 @@ export function auditSummary(audit: DeliveryAuditDto): string {
     .join("、");
   if (audit.checked === 0 && plans === 0) return "还没有交付任务可供自检";
   if (audit.issues.length === 0) return `检查 ${scope}，没有发现不一致`;
-  const bytes = audit.failedDraftBytes ?? 0;
-  // 有残留就报体量：用户要判断的是「值不值得清」，不是「有几条」（§26.71）。
-  const size = bytes > 0 ? `（失败草稿残留 ${formatBytes(bytes)}${audit.failedDraftTruncated ? " 以上" : ""}）` : "";
+  const size = residueNote(audit);
   return `检查 ${scope}，发现 ${audit.issues.length} 项不一致${size}`;
+}
+
+/**
+ * 残留体量：失败草稿、旧版本草稿、旧版本成片三类都算（§26.109）。
+ *
+ * 只报其中一类，会让「值不值得清」这个判断建立在半个数字上——旧版本成片往往比
+ * 失败草稿大一个量级，恰好被漏掉的那类最可能是决定性的。
+ */
+function residueNote(audit: DeliveryAuditDto): string {
+  const parts: Array<[string, number, boolean]> = [
+    ["失败草稿", audit.failedDraftBytes ?? 0, audit.failedDraftTruncated === true],
+    ["旧版本草稿", audit.orphanDraftBytes ?? 0, false],
+    ["旧版本成片", audit.orphanMp4Bytes ?? 0, false],
+  ];
+  const present = parts.filter(([, bytes]) => bytes > 0);
+  if (present.length === 0) return "";
+  const total = present.reduce((sum, [, bytes]) => sum + bytes, 0);
+  const detail = present
+    .map(([label, bytes, truncated]) => `${label} ${formatBytes(bytes)}${truncated ? " 以上" : ""}`)
+    .join(" · ");
+  // 只有一类时不必再列一遍明细：「（残留 2.0 KB：失败草稿 2.0 KB）」是自我重复。
+  return present.length === 1
+    ? `（残留 ${formatBytes(total)}${present[0]![2] ? " 以上" : ""}）`
+    : `（残留合计 ${formatBytes(total)}：${detail}）`;
 }
 
 export function auditIssueLine(issue: DeliveryInconsistencyDto): string {

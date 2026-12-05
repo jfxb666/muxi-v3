@@ -1693,6 +1693,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百八十四轮：主进程孤儿导出基线棘轮（`tests/main-exports-used.test.ts`、§26.106）——19 条只许减 |
 | 2026-12-05 | 第二百八十五轮：孤儿基线归零（§26.107）——6 条删掉、13 条去 export、手工候选确认是「没人能触发」 |
 | 2026-12-05 | 第二百八十六轮：自检摘要说全查过什么（`delivery-audit-view.ts`、§26.108）——草稿与成片数取到了却没写，说少了等于白查 |
+| 2026-12-05 | 第二百八十七轮：残留体量三类合并（`delivery-audit-view.ts`、§26.109）——只报失败草稿，恰好漏掉最占地方的旧版本成片 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6901,3 +6902,17 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 顺手删掉一处不可达代码：`auditSummary` 末尾有一行重复的 `return`，从它上面那行带 `size` 的 `return` 之后永远走不到——复制粘贴时留下的。不可达代码不会报错，只会让后来读的人以为还有一条分支。
 
 `tests/delivery-audit-panel.test.ts` 加 2 例（四项齐全时的完整句子、三项为 0 时只写任务数）。
+
+
+## 26.109 残留体量要把三类都算进来
+
+自检给出三种「占地方的残留」：失败草稿（`draft_failed_orphan`）、旧版本草稿（`plan_draft_orphan`）、旧版本成片（`plan_mp4_orphan`）。DTO 里三个字节数一直都在（`failedDraftBytes` / `orphanDraftBytes` / `orphanMp4Bytes`），但摘要只报了第一个。
+
+用户看摘要问的是「值不值得清」。旧版本成片往往比失败草稿大一个量级——**恰好被漏掉的那类最可能是决定性的**。现在摘要给合计与明细：
+
+- 只一类有残留：`（残留 2.0 KB）`——不写「残留 2.0 KB：失败草稿 2.0 KB」这种自我重复；
+- 多类：`（残留合计 14.0 KB：失败草稿 2.0 KB · 旧版本草稿 8.0 KB · 旧版本成片 4.0 KB）`；
+- 一类都没有：不出现括号（`残留` 这个词都不出现，避免「（残留 0 B）」）；
+- 失败草稿被上限截断时保留「以上」，因为它只是下界。
+
+实现放在 `residueNote`（内部函数，不导出——导出会立刻被 `tests/renderer-lib-exports-used.test.ts` 判成孤儿）。`tests/delivery-audit-panel.test.ts` 加 3 例。
