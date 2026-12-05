@@ -14,7 +14,7 @@ import {
 } from "../edit-plan/errors";
 import type { DeliveryTarget } from "../edit-plan/schemas";
 import type { DeliveryRetryFailedResultDto } from "../../shared/schemas/delivery-ipc";
-import { deriveTimeline, type RationalFps } from "../edit-plan/time";
+import { deriveExpectedDurationMs, deriveTimeline, type RationalFps } from "../edit-plan/time";
 import { CAPCUT_CLI_VERSION, resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { getEditPlan, type EditPlanView } from "./edit-plan-service";
 import {
@@ -710,6 +710,8 @@ export interface JianyingPortResult {
   mainVolumes?: number[] | null;
   /** 读到的主轨名（诊断用）。 */
   mainTrackName?: string | null;
+  /** 从草稿读回的片尾/模板轨时间范围（§26.134）：读不到为 null。 */
+  overlayRanges?: Array<{ role: string; startMs: number; durationMs: number; segments: number }> | null;
 }
 
 export interface DeliveryPortContext {
@@ -963,6 +965,8 @@ function finishJianying(
       now
     );
 
+  // 主轨时长：片尾要接在它后面，模板要铺到「主轨 + 片尾」末尾（jianying-adapter.ts:167-183）。
+  const mainMs = deriveExpectedDurationMs({ segments: plan.spec.segments, outro: null });
   const checks = buildJianyingChecks({
     // 隔离改名之后，断言必须针对最终路径，否则"目录存在"是改名前的旧事实。
     draftPathExists: existsSyncSafe(draftPath),
@@ -978,6 +982,12 @@ function finishJianying(
     // 段数必须一起传：QA 靠它判断「回读到的主轨分段」与「方案段」能不能一一对应，
     // 不传就等于放弃了这项核对（`volumes.length !== (totalSegments ?? volumes.length)` 恒成立）。
     totalSegments: plan.spec.segments.length,
+    // 覆盖层该落在哪：片尾紧接主轨，模板从 0 铺到片尾末尾（jianying-adapter.ts:167-183 就是这么排的）。
+    overlayPlan: {
+      outro: plan.spec.outro ? { startMs: mainMs, durationMs: plan.spec.outro.durationMs } : undefined,
+      template: plan.spec.template ? { startMs: 0, durationMs: mainMs + (plan.spec.outro?.durationMs ?? 0) } : undefined,
+    },
+    overlayRanges: result.overlayRanges ?? null,
     // 字幕模式与条数同样来自 CEP：草稿侧不写字幕轨，QA 只能如实提示（§26.119）。
     captionsMode: plan.spec.captions.mode,
     captionSegments: plan.spec.captions.segments.length,

@@ -8,6 +8,7 @@ import { parseTracksOutput, type ActualTrack } from "../edit-plan/draft-tracks";
 import { createDraftCliRunner, defaultCapcutCliPath } from "./draft-library-probe";
 import { measureMaxVolumeDb } from "../media/qa";
 import { readDraftVolumes } from "../edit-plan/draft-volume";
+import { readOverlayRanges } from "../edit-plan/draft-overlay-range";
 import {
   ffmpegBurnSubtitles,
   ffmpegRenderSegments,
@@ -269,6 +270,8 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         const actualTracks = await readActualTracks(result.multiTimeline.draftPath);
         // 静音是否真的写进草稿，只能从草稿本身读（§26.132）：读不到就退回 warn，不假装校验过。
         const volumes = readDraftVolumes(result.multiTimeline.draftPath);
+        // 片尾/模板落在哪一段，同样只能从草稿本身读（§26.134）。
+        const overlays = readOverlayRanges(result.multiTimeline.draftPath);
         context.onProgress({ stage: "verifying_draft", percent: 90 });
         return {
           draftName: draft.draftName,
@@ -293,6 +296,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
           actualTracks,
           mainVolumes: volumes ? volumes.volumes : null,
           mainTrackName: volumes ? volumes.trackName : null,
+          overlayRanges: overlays,
         };
       } catch (error) {
         if (error instanceof DeliveryError) throw error;

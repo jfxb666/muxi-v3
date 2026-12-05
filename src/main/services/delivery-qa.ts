@@ -307,6 +307,10 @@ export interface JianyingFacts {
   muteSegments?: number;
   /** 方案总段数：回读音量时用来判断「草稿分段与方案段对得上」（§26.132）。 */
   totalSegments?: number;
+  /** 片尾/模板轨的时间范围（§26.134）：null/缺省 = 没读到，不能当「位置正确」。 */
+  overlayRanges?: readonly { role: string; startMs: number; durationMs: number; segments: number }[] | null;
+  /** 按 CEP 算出的覆盖层位置：片尾接在主轨之后，模板从头铺到片尾末尾。 */
+  overlayPlan?: { outro?: { startMs: number; durationMs: number }; template?: { startMs: number; durationMs: number } };
   /** 从草稿回读的主轨逐段音量：null/缺省 = 没读到（加密或格式变化）。 */
   muteVolumes?: readonly number[] | null;
   /** 方案的字幕模式与条数（§26.119）：适配器当前不写字幕轨，只能如实说明。 */
@@ -374,6 +378,8 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
   if (facts.muteSegments !== undefined && facts.muteSegments > 0) {
     checks.push(draftMuteCheck(facts));
   }
+
+  checks.push(...draftOverlayRangeChecks(facts));
 
   // 字幕：MP4 侧按模式真烧或只留校对（§26.55），草稿侧适配器当前**不写字幕轨**
   // （jianying-adapter.ts 的既定产品阶段）。这件事必须说清：用户在剪映里打开草稿看不到
@@ -581,4 +587,67 @@ function draftMuteCheck(facts: JianyingFacts): DeliveryCheck {
         `草稿里还有 ${audible}/${volumes.length} 段有音量：静音要求没写进草稿`,
         { muteSegments: muted, audible },
       );
+}
+
+/** 位置容差：一帧在 25fps 是 40ms，取两帧多一点，避免帧对齐的四舍五入被当成错位。 */
+export const OVERLAY_RANGE_TOLERANCE_MS = 100;
+
+/**
+ * 片尾/模板是否落在该在的位置（§26.134）。
+ *
+ * 为什么单独一条：轨数、段数、角色（`draft_tracks`）与音量（`draft_audio_mute`）都能对上，
+ * 片尾却可能被放到开头、模板只铺了前 3 秒——那三样全绿，画面依旧错。
+ * 三种结果分开说：读到且位置对 → pass；读到却错位 → fail；读不到 → warn（不是通过）。
+ */
+function draftOverlayRangeChecks(facts: JianyingFacts): DeliveryCheck[] {
+  const plan = facts.overlayPlan;
+  if (!plan || (!plan.outro && !plan.template)) return [];
+  const ranges = facts.overlayRanges;
+  if (!ranges || ranges.length === 0) {
+    return [
+      make(
+        "draft_overlay_range",
+        "A",
+        "warn",
+        "草稿里读不到片尾/模板轨的时间范围，位置对不对没核到",
+        { expected: Object.keys(plan) },
+      ),
+    ];
+  }
+  const problems: string[] = [];
+  const checked: string[] = [];
+  for (const role of ["outro", "template"] as const) {
+    const expected = plan[role];
+    if (!expected) continue;
+    const actual = ranges.find((range) => range.role === role);
+    // 整条轨缺失由 draft_tracks 判 fail；这里不重复定罪，只记「没核到」。
+    if (!actual) continue;
+    const startOff = Math.abs(actual.startMs - expected.startMs);
+    const durationOff = Math.abs(actual.durationMs - expected.durationMs);
+    if (startOff > OVERLAY_RANGE_TOLERANCE_MS || durationOff > OVERLAY_RANGE_TOLERANCE_MS) {
+      const label = role === "outro" ? "片尾" : "模板";
+      problems.push(
+        `${label}位置不对：期望 ${expected.startMs}ms 起 ${expected.durationMs}ms，实际 ${actual.startMs}ms 起 ${actual.durationMs}ms`,
+      );
+      continue;
+    }
+    checked.push(role === "outro" ? "片尾" : "模板");
+  }
+  if (problems.length > 0) {
+    return [make("draft_overlay_range", "A", "fail", problems.join("；"), { ranges })];
+  }
+  if (checked.length === 0) {
+    return [
+      make("draft_overlay_range", "A", "warn", "草稿里找不到期望的覆盖层轨，位置没核到", { ranges }),
+    ];
+  }
+  return [
+    make(
+      "draft_overlay_range",
+      "A",
+      "pass",
+      `从草稿回读确认：${checked.join("、")}落在预期位置`,
+      { checked },
+    ),
+  ];
 }

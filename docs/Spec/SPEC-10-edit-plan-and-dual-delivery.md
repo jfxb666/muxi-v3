@@ -1716,6 +1716,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百零九轮：小节编号乱序的守卫（`tests/spec-section-order.test.ts`，§26.131）—— 编号唯一/递增/标题级三条源码断言，抓出 26.4、26.3 两处错位并修好。 |
 | 2026-12-06 | 第三百一十轮：静音从草稿回读（`src/main/edit-plan/draft-volume.ts`，§26.132）—— 主轨 volume 读回来判 pass/fail，读不到才退回 warn。 |
 | 2026-12-06 | 第三百一十一轮：`totalSegments` 接线与「缺输入=没核到」（`src/main/services/delivery-qa.ts`，§26.133）—— `a ?? a` 让段数比较恒真，补字段并把缺输入变成可读结论。 |
+| 2026-12-06 | 第三百一十二轮：覆盖层位置回读（`src/main/edit-plan/draft-overlay-range.ts`，§26.134）—— 片尾/模板落在哪一段，从草稿读回来按 100ms 容差判。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7202,3 +7203,16 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - **为什么不能只补字段**：只补字段，下一个人再加一条读回路径时还会踩同一类坑（`a ?? b` 让断言退化成恒真）。把「缺输入」变成一条可读的结论，才能让守卫在缺输入时红。
 - **用例**：`tests/draft-tracks-check.test.ts` 新增「有音量但没拿到方案段数时不给通过」，并把既有 pass/fail 用例改为显式传 `totalSegments`（14 例）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **331 文件 / 2080 用例 PASS**、`npm run build` PASS（4.24s）。
+
+## 26.134 片尾/模板落在哪一段：轨对了、位置也可能错
+
+- **空档在哪**：`draft_tracks` 核对「有几条轨、每条几段、角色对不对」，`draft_audio_mute` 核对音量。两者都不管覆盖层**落在时间轴的什么位置**——片尾被放到开头、视频模板只铺了前 3 秒，轨数、段数、角色、音量全都对得上，用户看到的画面依旧错。
+- **期望值不是猜的**：适配器排轨就是两条规则（`jianying-adapter.ts:143-190`）——片尾的 `start` 等于主轨累计时长（`cursorMs / 1000`）；模板从 0 铺到「主轨 + 片尾」末尾（图片一段、视频按自然长度循环、最后一段裁剪）。所以期望位置可以由 CEP 直接算：`mainMs = deriveExpectedDurationMs({segments, outro: null})`。
+- **新增** `src/main/edit-plan/draft-overlay-range.ts`：`overlayRanges(contentText)` 只取角色为 `outro`/`template` 的轨（角色判定复用 `roleOfTrackName`），每轨取「最早起点 → 最晚末尾」的覆盖范围（模板多段平铺时这就是整体覆盖），微秒转毫秒；`readOverlayRanges(draftPath)` 读磁盘，读不到返回 `null`。
+- **判定**（`draft_overlay_range`，A 类，容差 `OVERLAY_RANGE_TOLERANCE_MS = 100`，约两帧）：
+  - 位置与时长都在容差内 → **pass**（「片尾、模板落在预期位置」）；
+  - 任一超容差 → **fail**（「片尾位置不对：期望 4000ms 起 3000ms，实际 0ms 起 3000ms」）；
+  - 读不到时间范围 → **warn**（没核到，不写成通过）；
+  - 读到轨但没有期望的那条 → **warn**「找不到期望的覆盖层轨」——整条轨缺失由 `draft_tracks` 判 fail，这里不重复定罪。
+- **用例**：`tests/draft-overlay-range.test.ts` 6 例（片尾+模板、多段平铺、主轨与陌生轨不计入、无效 timerange 跳过、非 JSON/无 tracks、磁盘读不到）；`tests/draft-overlay-range-check.test.ts` 7 例（pass、容差内、片尾错位 fail、模板铺短 fail、读不到 warn、轨不存在不重复定罪、无覆盖层不出检查）。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **333 文件 / 2093 用例 PASS**、`npm run build` PASS（4.26s）。真机剪映交付仍 BLOCKED（无 5.9.x 种子），所以 pass 分支同样只有单测覆盖——这一点写下来，不当作端到端已验证。
