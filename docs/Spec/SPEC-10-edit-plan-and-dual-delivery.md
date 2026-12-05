@@ -1610,6 +1610,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十六轮：验收脚本覆盖批量（`tests/acceptance-run.test.ts`，§26.24）——主路径只跑单条，批量交付/幂等/重建/复用账此前没有机器可跑的证据 |
 | 2026-12-05 | 第一百九十七轮：验收只跑成功路径（`tests/acceptance-run.test.ts`，§26.25）——补 5 行失败路径：坏素材 → `ffmpeg_exit` → 诊断包指到第 3 段 |
 | 2026-12-05 | 第一百九十八轮：失败段号进卡片与编辑器（`delivery-failure-focus.ts`、`DeliveryJobCard.tsx`、`EditPlanSegmentEditor.tsx`，§26.26）——顺带纠正「revise 没有入口」的误判 |
+| 2026-12-05 | 第一百九十九轮：改版后一键交付（`delivery-revision-handoff.ts`、`DualDeliveryPanel.tsx`，§26.27）——交付调用带显式 planId，不吃选中项的异步状态 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5728,3 +5729,17 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **一条边界**：只有 `status === "failed"` 且段号合法时才出现提示。`cancelled`、`succeeded`、`ffmpeg_exit` 之外的失败（例如 `qc_failed`）没有段号，就不显示——空提示比错提示更糟。
 
 **验收**：`tests/delivery-failure-focus.test.ts` 5 例（读数、非失败任务、五种坏段号、卡片出现入口、无段号时不出现）+ `tests/delivery-render-segment-error.test.ts` 追加 1 条断言（`job.facts.errorDetails.segmentIndex === 2`）。`npx tsc -b --noEmit` 0 error；全量 **266 文件 / 1738 用例 PASS**。
+
+### 26.27 改版保存后，交付要能一键接上（2026-12-05，第一百九十九轮）
+
+**缺口**：改版成功后面板只弹一句「已保存 v3，可以点开始交付」。用户刚在编辑器里改完，光标还在表格里，得自己滚回卡片、确认选中的确实是 v3、再点「开始交付」。保存与交付本来是同一个意图的两半，界面却把它拆成两次寻找。
+
+**做法**：
+
+1. `src/renderer/src/lib/delivery-revision-handoff.ts`：`revisionHandoffText(handoff)` 三档文案（`validated|locked` → 「已保存 v3：用这一版交付，旧版本会在交付时被标记为已取代」；`rejected` → 「校验没通过：先按上面的原因改，改完再交付」；其它 → 「确认状态后再交付」）+ `revisionCanDeliver(handoff)`（只有前两种给按钮）。
+2. 面板 `saveRevision()` 成功后 `setRevisionHandoff({planId, planVersion, status})`，在编辑器上方渲染条带 `data-testid="revision-handoff"`：「用新版交付」（`deliver-revision`）+「知道了」（`dismiss-revision`）。
+3. **交付调用带显式 id**：`startDeliveryFlow("ensure", false, revisionHandoff.planId)`，不依赖 `selectedPlanId` 的异步更新——否则用户手快时可能交付的是上一条计划。
+
+**为什么不给 `rejected` 也放一个按钮让用户「试试看」**：服务端一定拒（`startDelivery` 只收 `validated|locked`），按下去只会让用户学会不信按钮。
+
+**验收**：`tests/delivery-revision-handoff.test.ts` 5 例（三档文案 + `canDeliver` + 面板源码断言「带显式 planId」与「只在当前计划是本条时显示」）。`npx tsc -b --noEmit` 0 error；全量 **267 文件 / 1743 用例 PASS**；`npm run build` PASS。

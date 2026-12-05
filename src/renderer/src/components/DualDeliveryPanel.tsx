@@ -78,6 +78,7 @@ import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-
 import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory } from "../lib/delivery-selection-memory";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-focus";
+import { revisionCanDeliver, revisionHandoffText, type RevisionHandoff } from "../lib/delivery-revision-handoff";
 import { planCheckNote } from "../lib/delivery-plan-checks";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
@@ -181,6 +182,8 @@ export function DualDeliveryPanel({
   // 预检提醒需要用户二次确认：这里存待确认的那一组 checks，避免“点一次就偷偷放行”。
   const [ackNeeded, setAckNeeded] = useState<{ planId: string; mode: "ensure" | "recreate"; checks: Array<{ id: string; message: string }> } | null>(null);
   const [busy, setBusy] = useState<string>("");
+  /** 改版刚保存时记下它：条带上直接给「用新版交付」，不用用户滚回去找（§26.27）。 */
+  const [revisionHandoff, setRevisionHandoff] = useState<RevisionHandoff | null>(null);
   // 锁定不可撤销（只能另存新版本），所以要一次确认；原生 confirm 会冻结渲染进程。
   const { confirm, dialog } = useConfirmRequest();
   const [loading, setLoading] = useState(true);
@@ -712,6 +715,7 @@ export function DualDeliveryPanel({
         return;
       }
       setSelectedPlanId(result.data.id);
+      setRevisionHandoff({ planId: result.data.id, planVersion: result.data.planVersion, status: result.data.status });
       setNotice(
         result.data.status === "validated"
           ? `已保存 v${result.data.planVersion}，可以点「开始交付」。`
@@ -1929,6 +1933,39 @@ export function DualDeliveryPanel({
                   </div>
                 );
               })()}
+            </div>
+          ) : null}
+
+          {revisionHandoff && revisionHandoff.planId === selectedPlanId && revisionHandoffText(revisionHandoff) ? (
+            <div
+              className="mb-2 rounded-[5px] px-3 py-2 text-[10.5px] leading-relaxed"
+              data-testid="revision-handoff"
+              style={{ border: "1px solid var(--color-border-strong)", color: "var(--color-text-dim)" }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{revisionHandoffText(revisionHandoff)}</span>
+                <span className="flex items-center gap-1.5">
+                  {revisionCanDeliver(revisionHandoff) ? (
+                    <button
+                      type="button"
+                      className="mui-chip text-[9.5px]"
+                      data-testid="deliver-revision"
+                      disabled={busy !== ""}
+                      onClick={() => void startDeliveryFlow("ensure", false, revisionHandoff.planId)}
+                    >
+                      用新版交付
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="mui-chip text-[9.5px]"
+                    data-testid="dismiss-revision"
+                    onClick={() => setRevisionHandoff(null)}
+                  >
+                    知道了
+                  </button>
+                </span>
+              </div>
             </div>
           ) : null}
 
