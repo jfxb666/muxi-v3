@@ -155,3 +155,59 @@ export const workflowGcRunSchema = z.object({
   confirm: z.literal(true),
   token: z.string().uuid(),
 });
+
+export const renderWorkflowContextSchema = z.object({
+  runId: z.string().uuid(),
+  stageId: z.string().min(1).max(64),
+  idempotencyKey: z.string().min(1).max(128).optional(),
+});
+
+export const batchCreateSchema = z.object({
+  projectId: z.string().uuid(),
+  name: z.string().max(100).optional(),
+  targetCount: z.number().int().min(1).max(100),
+  minCount: z.number().int().min(1).max(100),
+  maxCount: z.number().int().min(1).max(100),
+  durationMinSec: z.number().int().min(5).max(600),
+  durationMaxSec: z.number().int().min(10).max(900),
+  durationToleranceSec: z.number().int().min(0).max(600).optional(),
+  maxHookReuse: z.number().int().min(1).max(20).optional(),
+  maxEndingReuse: z.number().int().min(1).max(20).optional(),
+  qualityThreshold: z.enum(["low", "medium", "high"]),
+  dedupeThreshold: z.number().min(0).max(1),
+  strategy: z.string().max(50),
+  platform: z.enum(["generic", "douyin", "kuaishou", "wechat_channels", "xiaohongshu", "youtube_shorts"]).optional(),
+  aspectRatio: z.enum(["original", "9:16", "16:9", "1:1", "4:5"]).optional(),
+  apiBudgetUsd: z.number().min(0).max(10_000).nullable().optional(),
+  renderPreset: z.object({
+    width: z.number().int().min(16).max(7680).optional(),
+    height: z.number().int().min(16).max(7680).optional(),
+    fps: z.number().int().min(1).max(120).optional(),
+    crf: z.number().int().min(0).max(51).optional(),
+    preset: z.string().max(20).optional(),
+  }).optional(),
+});
+
+export const batchUpdateBudgetSchema = z.object({
+  batchId: z.string().uuid(),
+  apiBudgetUsd: z.number().min(0).max(10_000).nullable(),
+});
+
+export const batchEstimateSchema = z.object({
+  projectId: z.string().uuid(),
+  durationMinSec: z.number().int(),
+  durationMaxSec: z.number().int(),
+});
+
+export const batchIdOnlySchema = z.object({ batchId: z.string().uuid() });
+export const variantIdOnlySchema = z.object({ variantId: z.string().uuid() });
+
+export const batchRestoreVersionSchema = z.object({ variantId: z.string().uuid(), versionId: z.string().uuid() });
+
+export const batchStartRenderSchema = z.object({
+  projectId: z.string().uuid(),
+  batchId: z.string().uuid(),
+  variantId: z.string().uuid(),
+  outputDir: z.string().max(1000).optional(),
+  workflow: renderWorkflowContextSchema.optional(),
+});

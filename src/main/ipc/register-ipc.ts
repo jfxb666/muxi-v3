@@ -58,7 +58,7 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, assignTemplatesSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
+  createProjectSchema, assignTemplatesSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema, workflowCreateSchema, workflowDispatchSchema, workflowEventsSchema, workflowStageRefSchema, workflowInvalidateStageSchema, workflowGcRunSchema,
 } from "../../shared/schemas/ipc";
@@ -1367,41 +1367,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:batches:create", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        name: z.string().max(100).optional(),
-        targetCount: z.number().int().min(1).max(100),
-        minCount: z.number().int().min(1).max(100),
-        maxCount: z.number().int().min(1).max(100),
-        durationMinSec: z.number().int().min(5).max(600),
-        durationMaxSec: z.number().int().min(10).max(900),
-        durationToleranceSec: z.number().int().min(0).max(600).optional(),
-        maxHookReuse: z.number().int().min(1).max(20).optional(),
-        maxEndingReuse: z.number().int().min(1).max(20).optional(),
-        qualityThreshold: z.enum(["low", "medium", "high"]),
-        dedupeThreshold: z.number().min(0).max(1),
-        strategy: z.string().max(50),
-        platform: z.enum(["generic", "douyin", "kuaishou", "wechat_channels", "xiaohongshu", "youtube_shorts"]).optional(),
-        aspectRatio: z.enum(["original", "9:16", "16:9", "1:1", "4:5"]).optional(),
-        apiBudgetUsd: z.number().min(0).max(10_000).nullable().optional(),
-        renderPreset: z.object({
-          width: z.number().int().min(16).max(7680).optional(),
-          height: z.number().int().min(16).max(7680).optional(),
-          fps: z.number().int().min(1).max(120).optional(),
-          crf: z.number().int().min(0).max(51).optional(),
-          preset: z.string().max(20).optional(),
-        }).optional(),
-      }), raw);
+      const input = validate(batchCreateSchema, raw);
       return ok(batchService.createBatch(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:updateBudget", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        batchId: z.string().uuid(),
-        apiBudgetUsd: z.number().min(0).max(10_000).nullable(),
-      }), raw);
+      const input = validate(batchUpdateBudgetSchema, raw);
       return ok(batchService.updateBatchBudget(input.batchId, input.apiBudgetUsd));
     } catch (err) { return fail(err); }
   });
@@ -1415,49 +1388,49 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:batches:estimate", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ projectId: z.string().uuid(), durationMinSec: z.number().int(), durationMaxSec: z.number().int() }), raw);
+      const input = validate(batchEstimateSchema, raw);
       return ok(batchService.estimateCapacity(input.projectId, input.durationMinSec, input.durationMaxSec));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:generateStoryPlan", (_event, raw: unknown) => {
     try {
-      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      const { batchId } = validate(batchIdOnlySchema, raw);
       return ok(generateStoryBatchPlan(batchId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:generatePlan", (_event, raw: unknown) => {
     try {
-      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      const { batchId } = validate(batchIdOnlySchema, raw);
       return ok(batchService.generateBatchPlan(batchId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:variants", (_event, raw: unknown) => {
     try {
-      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      const { batchId } = validate(batchIdOnlySchema, raw);
       return ok(batchService.listVariants(batchId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:segments", (_event, raw: unknown) => {
     try {
-      const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
+      const { variantId } = validate(variantIdOnlySchema, raw);
       return ok(batchService.listVariantSegments(variantId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:validate", (_event, raw: unknown) => {
     try {
-      const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
+      const { variantId } = validate(variantIdOnlySchema, raw);
       return ok(validateVariant(variantId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:similarities", (_event, raw: unknown) => {
     try {
-      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      const { batchId } = validate(batchIdOnlySchema, raw);
       const batch = batchService.getBatchById(batchId);
       if (!batch) throw new Error("批次不存在");
       return ok(listVariantSimilarities(batchId, batch.dedupe_threshold));
@@ -1473,31 +1446,21 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:batches:versions", (_event, raw: unknown) => {
     try {
-      const { variantId } = validate(z.object({ variantId: z.string().uuid() }), raw);
+      const { variantId } = validate(variantIdOnlySchema, raw);
       return ok(planService.listPlanVersions(variantId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:restoreVersion", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ variantId: z.string().uuid(), versionId: z.string().uuid() }), raw);
+      const input = validate(batchRestoreVersionSchema, raw);
       return ok(planService.restorePlanVersion(input.variantId, input.versionId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:batches:startRender", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        batchId: z.string().uuid(),
-        variantId: z.string().uuid(),
-        outputDir: z.string().max(1000).optional(),
-        workflow: z.object({
-          runId: z.string().uuid(),
-          stageId: z.string().min(1).max(64),
-          idempotencyKey: z.string().min(1).max(128).optional(),
-        }).optional(),
-      }), raw);
+      const input = validate(batchStartRenderSchema, raw);
       return ok(renderService.startVariantRender(input));
     } catch (err) { return fail(err); }
   });
@@ -1561,7 +1524,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:reports:batch", (_event, raw: unknown) => {
     try {
-      const { batchId } = validate(z.object({ batchId: z.string().uuid() }), raw);
+      const { batchId } = validate(batchIdOnlySchema, raw);
       return ok(reportService.getBatchReport(batchId));
     } catch (err) { return fail(err); }
   });

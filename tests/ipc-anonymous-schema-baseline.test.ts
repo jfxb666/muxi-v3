@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  */
 
 const SOURCE = readFileSync(join(__dirname, "..", "src", "main", "ipc", "register-ipc.ts"), "utf8");
-const ANONYMOUS_SCHEMA_BASELINE = 76;
+const ANONYMOUS_SCHEMA_BASELINE = 63;
 
 function anonymousSchemas(): string[] {
   return [...SOURCE.matchAll(/validate\(\s*z\.object\(/g)].map((match, index) => String(index));

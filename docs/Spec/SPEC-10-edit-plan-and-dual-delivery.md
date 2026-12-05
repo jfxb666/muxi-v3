@@ -1575,6 +1575,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百四十轮：环境项没解决时，重试按钮改成「先处理它」（`delivery-retry-gate.ts`，§25.140）——只拦确有失败卡在它上面的环境项 |
 | 2026-12-05 | 第一百四十一轮：成功时记下从第几次失败恢复（`facts.recoveredFrom` + `recoveryNote`，§25.141）——重试三次成功与一次成功不再长得一样 |
 | 2026-12-05 | 第一百四十二轮：方案级交付史按版本链串起来（`delivery-chain.ts` + `muxi:delivery:chainHistory`，§25.142）——v1 的失败不因 v2 成功而消失 |
+| 2026-12-05 | 第一百六十三轮：批次剩余十二个入口契约化，挖出「界面传不进去」的 `maxHookReuse`/`maxEndingReuse`（`src/shared/schemas/ipc.ts` + `batch-contracts.ts`，§25.163）——服务端一直支持，界面从来没有传过 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4762,3 +4763,24 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **235 文件 / 1567 用例 PASS**；`npm run build` PASS（3.14s）。
 
 **口径变化**：从这一轮起，「匿名 schema」不再是可以随手新增的写法——新增就破基线。剩余 76 处按组逐轮命名，每轮把数字往下调。
+
+### 25.163 批次剩余十二个入口契约化：挖出「界面传不进去」的真漂移（2026-12-05，第一百六十三轮）
+
+第 160 轮只覆盖了 `batches` 组的四个入口（派发模板/片尾、打包分配、保存计划）。剩下十二个仍是匿名 `z.object`：创建批次、改预算、估算、生成计划、方案列表、片段列表、校验、相似度、版本列表、恢复版本、开始渲染。逐个具名之后，第一个被编译器逼出来的东西是这个：
+
+> `batches.create` 的服务端 schema 一直有 `maxHookReuse`（钩子里最多复用几次）和 `maxEndingReuse`（结尾同理），但 `src/preload/index.ts` 的内联类型里**没有这两个字段**。界面传不进去 → zod 拿不到 → 批次只能落默认值。用户在编排页设的复用上限，从来没有到过服务端。
+
+这不是「类型写得不好看」，是功能被静默截断。两个字段补进契约之后，界面的类型检查立刻能提示「这个参数存在」，而之前连提示的机会都没有。
+
+**做法**
+
+1. `src/shared/schemas/ipc.ts` 新增八个 schema：`renderWorkflowContextSchema`、`batchCreateSchema`、`batchUpdateBudgetSchema`、`batchEstimateSchema`、`batchIdOnlySchema`、`variantIdOnlySchema`、`batchRestoreVersionSchema`、`batchStartRenderSchema`（`workflow` 引用共享的渲染上下文 schema，不再抄一遍）。
+2. `register-ipc.ts` 的十二处匿名替换成具名；匿名 `validate(z.object(` 计数 **76 → 63**，棘轮基线同步下调。
+3. `src/preload/batch-contracts.ts` 追加七个输入形状（含被漏掉的两个复用上限），`index.ts` 的 `batches` 块改为引用它们。
+4. `tests/batch-input-schemas.test.ts`：七个形状的**双向** `Equal`（键集合 + 可选性逐字相等），外加三条行为用例——服务端确实接受并保留 `maxHookReuse`/`maxEndingReuse`；越界（21）仍被拒；`startRender` 的 `workflow` 可省略、也可带幂等键。
+
+**既能抓漂移、也不误报**
+
+`Equal` 用的是「函数同构」比较而不是 `extends` 单向可赋值：单向可赋值放过「界面多一个字段」和「可选性写反」这两类最常见的漂移，而这正是本轮要防的。代价是契约文件与 schema 必须**逐字段**对齐，多写一个可选字段就红——对入参来说，这个严格度是对的。
+
+**验收**：`tsc -b --noEmit` 0 error；全量 **236 文件 / 1571 用例 PASS**；`npm run build` PASS。反证：把 `BatchCreateInput.maxHookReuse` 删掉，`tests/batch-input-schemas.test.ts` 顶部七条断言之一 `TS2344`。
