@@ -22,7 +22,8 @@ export type DeliveryInconsistencyKind =
   | "dangling_reference"
   | "plan_source_missing"
   | "plan_draft_orphan"
-  | "mp4_output_missing";
+  | "mp4_output_missing"
+  | "draft_failed_orphan";
 
 /**
  * 一条计划级问题：`jobId` 为空串。
@@ -64,14 +65,32 @@ interface JobRow {
   status: string;
   render_job_id: string | null;
   draft_export_id: string | null;
+  checks_json: string | null;
+}
+
+/** 从终态 facts 里取出「失败时草稿目录」；没有就返回 null。 */
+function failedDraftPath(checksJson: string | null): string | null {
+  if (!checksJson) return null;
+  let parsed: { facts?: { errorDetails?: { draftPath?: unknown } } };
+  try {
+    parsed = JSON.parse(checksJson) as typeof parsed;
+  } catch {
+    return null;
+  }
+  const draftPath = parsed.facts?.errorDetails?.draftPath;
+  return typeof draftPath === "string" && draftPath !== "" ? draftPath : null;
 }
 
 export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryAuditResult {
   const db = getDatabase();
   const rows = (
     input.projectId
-      ? db.prepare("SELECT id, edit_plan_id, target, status, render_job_id, draft_export_id FROM delivery_jobs WHERE project_id = ?").all(input.projectId)
-      : db.prepare("SELECT id, edit_plan_id, target, status, render_job_id, draft_export_id FROM delivery_jobs").all()
+      ? db
+          .prepare(
+            "SELECT id, edit_plan_id, target, status, render_job_id, draft_export_id, checks_json FROM delivery_jobs WHERE project_id = ?"
+          )
+          .all(input.projectId)
+      : db.prepare("SELECT id, edit_plan_id, target, status, render_job_id, draft_export_id, checks_json FROM delivery_jobs").all()
   ) as unknown as JobRow[];
 
   const issues: DeliveryInconsistency[] = [];
@@ -100,6 +119,13 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
           rendersChecked += 1;
           push(row, "mp4_output_missing", `成片文件不在磁盘上：${output.output_path}`);
         }
+      }
+    }
+    // 结构自查失败时草稿目录是留着的：它占空间、剪映里还会多一份打不开的草稿（§26.70）。
+    if (row.status === "failed" && row.target === "jianying") {
+      const failedDraft = failedDraftPath(row.checks_json);
+      if (failedDraft && fs.existsSync(failedDraft)) {
+        push(row, "draft_failed_orphan", `失败时留下的草稿目录还在：${failedDraft}`);
       }
     }
     if (row.draft_export_id) {

@@ -1653,6 +1653,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十九轮：草稿现场进诊断包正文（`shared/draft-failure.ts` + `delivery-diagnostics.ts`，§26.67）——判据一份，卡片/报告/诊断包共用 |
 | 2026-12-05 | 第二百四十轮：诊断包第一屏给结论与下一步（`shared/diagnostics-summary.ts` + 文案表迁 `shared/delivery-copy.ts`，§26.68）——读包的人不拼字段 |
 | 2026-12-05 | 第二百四十一轮：失败草稿给「打开失败草稿」（`DeliveryJobCard.tsx`，§26.69）——现场还在磁盘上，就别让人自己翻目录 |
+| 2026-12-05 | 第二百四十二轮：自检列出失败时留下的草稿目录（`delivery-consistency.ts`，§26.70）——只报不删，顺带修了 projectId 分支漏选 checks_json 的 bug |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6428,3 +6429,18 @@ PASS 文档未过期（0.1s）
 改法：`DeliveryJobCard` 在 `job.status === "failed"` 且 `draftFacts.draftPath` 存在时渲染「打开失败草稿」（`data-testid="failed-draft-open"`），点击走已有的 `muxi:shell:showItemInFolder`。
 
 三条边界：只在失败时出现（成功的「打开草稿」已有独立按钮，不重复）；没有路径就不出现（`ffmpeg_exit` 这类没有草稿现场）；不做任何删除/清理——那是用户自己的目录。
+
+
+## 26.70 自检把「失败时留下的草稿目录」也列出来
+
+结构自查失败时草稿目录是留着的（§26.61）。这些目录占空间，还会让剪映草稿库里多一份打不开的草稿——但自检只查过成功的 `draft_exports`（`plan_draft_orphan` 管的是「旧版本还有草稿」），失败留下的那份没有任何一处会提到。
+
+改法：`auditDeliveryJobs` 对 `target = "jianying"` 且 `status = "failed"` 的任务读 `checks_json → facts.errorDetails.draftPath`，目录仍存在就产 `draft_failed_orphan`（detail 带路径）。渲染层补文案与排序（与 `plan_draft_orphan` 同级）。
+
+四条边界：
+1. **只报不删**——那是剪映的草稿库，删目录是用户的动作；
+2. 目录已被用户删掉就不再报（自检不是记账员）；
+3. 失败的 `mp4` 任务没有草稿现场，不报；
+4. `checks_json` 坏掉或没有 `errorDetails` 时安静跳过，不抛（自检本身绝不能因为脏数据挂掉）。
+
+顺带修了一个真 bug：`auditDeliveryJobs` 的 `projectId` 分支 SQL 没选 `checks_json`（另一分支选了），导致「按项目自检」时这一项永远不出现——两条分支选同一组列才对。用例正是按项目过滤写的，一跑就红。
