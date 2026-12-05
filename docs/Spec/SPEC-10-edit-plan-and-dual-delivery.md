@@ -1598,6 +1598,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
+| 2026-12-05 | 第一百八十七轮：候选资格三条规则（`src/main/services/edit-plan-service.ts` 的 `variantSourceChecks`，§26.15）——旧版 `validateVariant` 拦下的「未过审 / 证据不可自动渲染 / 候选重复使用」，新版此前一条都没重放 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5405,3 +5406,33 @@ expect(service).not.toContain("export interface BackupManifest {");
 写用例时又撞到外键：片段的 `asset_id` 也指向 `assets`，`buildCepSpec` 用的素材 id 是 `a1`，夹具必须真的建这行资产，否则 `FOREIGN KEY constraint failed`。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **256 文件 / 1688 用例 PASS**；`npm run build` PASS。
+
+### 26.15 候选资格：旧版拦下的方案，新版不能放行（2026-12-05，第一百八十七轮）
+
+**缺口是真的**。旧版 `validateVariant`（`src/main/services/variant-validator.ts:38`）在成片前强制三条「哪段能进成片」的规则：
+
+1. 候选必须 `review_status === 'approved'`——未过审的片段不能进成片；
+2. 证据必须 `isAutoRenderEligible(evidence_status)`——模型推断不能直接出片；
+3. 同一候选不得在同一条方案里出现两次。
+
+新版从 `variant_segments` 派生 CEP，这三条一条都没有重放。也就是说：**旧版会拦下的方案，在新版可以一路绿灯交付出去**。这与「新版完全实现旧版规格」直接冲突，而它不在 `§26.6` 的十项对照里——对照表按「阶段」列，这几条是校验内部的硬规则，被阶段边界挡在了视野外。
+
+**做法**：`src/main/services/edit-plan-service.ts` 新增 `variantSourceChecks({ variantId, assetIds })`，在 `createEditPlan` 里与时长窗口、复用上限并列执行，产出三条 L3 检查：
+
+| checkId | 触发 | 结果 |
+| --- | --- | --- |
+| `source_candidate_review` | 任一片段的候选 `review_status !== 'approved'` | `fail` → `rejected`，消息带段号与当前状态 |
+| `source_candidate_evidence` | 任一片段的候选证据不可自动渲染 | `fail` → `rejected`，消息说明「缺少可追溯证据」 |
+| `source_candidate_unique` | 同一候选在方案内出现 ≥2 次 | `fail` → `rejected`，`evidence` 列出候选与次数 |
+
+判定顺序与判定对象都刻意贴近旧版：逐段判、点名段号（`片段 3` 而不是「有片段不合格」），因为用户要回编排里改的是**那一段**。
+
+**一条边界**：计划改过段（`assetIds` 与方案原始片段不一致）时**不做**候选判定。改后的段可能已经把那个候选换掉了，按方案身份判会误伤——这与 `§26.14` 的处理同源：判定对象必须是你眼前这一版。
+
+**验证**：`tests/edit-plan-candidate-eligibility.test.ts` 五例——未过审 → `rejected`；证据 `inferred` → `rejected`；同候选用两次 → `rejected` 且 `source_candidate_unique` 点名；三条都满足 → `validated` 且三项都不为 `fail`；改过段 → 三项检查都不出现。
+
+**顺带暴露夹具问题**：`tests/edit-plan-reuse-limits.test.ts` 里「刚好用满上限 → validated」那例原来插的候选是默认 `pending` / 未验证据的——按新规则它现在应该被拒。这不是回归，是**夹具一直在描述一个旧版也不允许的状态**。已把该夹具的候选补成 `approved` + `verified`，让它测的是复用上限本身。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **257 文件 / 1693 用例 PASS**；`npm run build` PASS。
+
+**仍未重放的一条**：`checkContinuousSegments`（SPEC-09 连续性：成片必须是原片的一段连续区间，中间不许剪掉内容）。它依赖 `loadProjectSeries` 的整剧集序列，属于「计划级判断需要项目级上下文」，本轮没有强行塞进来——已记入 `§26.2` 待办。

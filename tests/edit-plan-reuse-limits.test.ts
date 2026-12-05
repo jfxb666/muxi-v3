@@ -46,7 +46,8 @@ function ensureCandidate(candidateId: string): void {
      VALUES (?, ?, ?, ?, 300000, 1080, 1920, 30, 1, 'available')`
   ).run(assetId, PROJECT_ID, "C:/tmp/p1/media/" + assetId + ".mp4", "a".repeat(64));
   db.prepare(
-    `INSERT OR IGNORE INTO candidates (id, asset_id, project_id, start_ms, end_ms) VALUES (?, ?, ?, 0, 10000)`
+    `INSERT OR IGNORE INTO candidates (id, asset_id, project_id, start_ms, end_ms, review_status, evidence_status)
+     VALUES (?, ?, ?, 0, 10000, 'approved', 'verified')`
   ).run(candidateId, assetId, PROJECT_ID);
   seededCandidates += 1;
 }

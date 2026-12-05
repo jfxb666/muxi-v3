@@ -2,6 +2,7 @@ import { getDatabase } from "../database/connection";
 import { inImmediateTransaction } from "../database/transaction";
 import { generatePlanId, specSha256Of } from "../edit-plan/canonical";
 import { DeliveryError } from "../edit-plan/errors";
+import { isAutoRenderEligible } from "../ai/evidence-logic";
 import type { CepEnvelope, CepSpec } from "../edit-plan/schemas";
 import { deriveExpectedDurationMs } from "../edit-plan/time";
 import { parseCepSpec } from "../edit-plan/validate";
@@ -249,15 +250,23 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
       batchId: input.batchId ?? null,
       assetIds: spec.segments.map((segment) => segment.assetId),
     });
+    // 候选资格：旧版 validate-iterate 要求「候选已人工通过 + 证据可自动渲染 + 不重复使用」，
+    // 那条规则管的是「哪段能进成片」，与来源无关，新版必须同样执行（§26.15）。
+    const sourceChecks = variantSourceChecks({
+      variantId: input.variantId ?? null,
+      assetIds: spec.segments.map((segment) => segment.assetId),
+    });
     const checks = [
       ...semantics.checks,
       ...(windowCheck ? [windowCheck] : []),
       ...reuseChecks,
+      ...sourceChecks,
     ];
     const rejected =
       semantics.status === "rejected" ||
       windowCheck?.status === "fail" ||
-      reuseChecks.some((check) => check.status === "fail");
+      reuseChecks.some((check) => check.status === "fail") ||
+      sourceChecks.some((check) => check.status === "fail");
     const status: PlanStatus = rejected ? "rejected" : "validated";
 
     getDatabase()
@@ -302,6 +311,78 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
  * 批次时长窗口（I13）。批次或窗口缺失时返回 null（不凭猜测拦人）。
  * ms → s 取半开区间：视频必须 >= min*1000 且 <= max*1000。
  */
+/**
+ * 候选资格（旧版 `validateVariant` 的三条硬规则）。
+ *
+ * 1. 候选必须 `review_status === 'approved'`——未过审的片段不能进成片；
+ * 2. 证据状态必须可自动渲染（`isAutoRenderEligible`），模型推断不能直接出片；
+ * 3. 同一候选不得在一条方案里出现两次。
+ *
+ * 计划改过段时不判：改后的段可能已经换掉了那个候选，按方案的候选身份判会误伤。
+ */
+function variantSourceChecks(input: { variantId: string | null; assetIds: string[] }): PlanCheck[] {
+  if (!input.variantId) return [];
+  const rows = getDatabase()
+    .prepare(
+      "SELECT vs.candidate_id AS candidateId, vs.asset_id AS assetId, vs.order_index AS orderIndex, " +
+        "c.review_status AS reviewStatus, c.evidence_status AS evidenceStatus " +
+        "FROM variant_segments vs LEFT JOIN candidates c ON c.id = vs.candidate_id " +
+        "WHERE vs.variant_id = ? ORDER BY vs.order_index ASC"
+    )
+    .all(input.variantId) as unknown as Array<{
+    candidateId: string | null;
+    assetId: string | null;
+    orderIndex: number;
+    reviewStatus: string | null;
+    evidenceStatus: string | null;
+  }>;
+  if (rows.length === 0) return [];
+  const variantAssetIds = rows.map((row) => String(row.assetId ?? ""));
+  const edited =
+    input.assetIds.length !== rows.length ||
+    input.assetIds.some((assetId, index) => assetId !== variantAssetIds[index]);
+  if (edited) return [];
+
+  const checks: PlanCheck[] = [];
+  const seen = new Map<string, number>();
+  for (const row of rows) {
+    if (!row.candidateId) continue;
+    const label = `片段 ${row.orderIndex + 1}`;
+    seen.set(row.candidateId, (seen.get(row.candidateId) ?? 0) + 1);
+    if (row.reviewStatus !== "approved") {
+      checks.push({
+        id: "source_candidate_review",
+        level: "L3",
+        status: "fail",
+        severity: "blocking",
+        message: `${label}的候选尚未人工通过（${row.reviewStatus ?? "未知"}），不能进入成片`,
+        evidence: { candidateId: row.candidateId, reviewStatus: row.reviewStatus },
+      });
+    }
+    if (!isAutoRenderEligible(row.evidenceStatus ?? "")) {
+      checks.push({
+        id: "source_candidate_evidence",
+        level: "L3",
+        status: "fail",
+        severity: "blocking",
+        message: `${label}的候选缺少可追溯证据（${row.evidenceStatus ?? "未知"}），不能自动渲染`,
+        evidence: { candidateId: row.candidateId, evidenceStatus: row.evidenceStatus },
+      });
+    }
+  }
+  const duplicated = [...seen.entries()].filter(([, count]) => count > 1);
+  if (duplicated.length > 0) {
+    checks.push({
+      id: "source_candidate_unique",
+      level: "L3",
+      status: "fail",
+      severity: "blocking",
+      message: `同一候选被用了 ${duplicated.map(([id, count]) => `${id.slice(0, 8)}=${count}`).join("、")} 次，同一条方案里不能重复用同一个候选`,
+      evidence: { duplicated: duplicated.map(([candidateId, count]) => ({ candidateId, count })) },
+    });
+  }
+  return checks;
+}
 /**
  * 同一项目内「开头 / 结尾」的复用上限（旧版 `batches.max_hook_reuse` / `max_ending_reuse`）。
  *
