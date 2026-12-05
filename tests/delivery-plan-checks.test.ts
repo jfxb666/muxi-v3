@@ -59,3 +59,22 @@ describe("计划检查摘要", () => {
     expect(planCheckSummary([check("a", "fail")])).toBe("检查 通过 0 · 未通过 1");
   });
 });
+
+describe("行内可读的明细（§26.86）", () => {
+  it("失败在前、同类按 id 稳定排序，空消息不占位", async () => {
+    const { planCheckIssues } = await import("../src/renderer/src/lib/delivery-plan-checks");
+    const issues = planCheckIssues([
+      { id: "seg_overlap", level: "blocking", status: "fail", message: "第 2 段与第 3 段重叠 800ms" },
+      { id: "batch_total_with_outro", level: "advisory", status: "warn", message: "含片尾超出上限" },
+      { id: "seg_duplicate", level: "blocking", status: "fail", message: "第 1 段重复" },
+      { id: "seg_continuity", level: "blocking", status: "fail", message: "" },
+      { id: "batch_duration_window", level: "advisory", status: "pass", message: "在窗口内" },
+    ]);
+    expect(issues.map((issue) => issue.id)).toEqual([
+      "seg_duplicate",
+      "seg_overlap",
+      "batch_total_with_outro",
+    ]);
+    expect(issues[0].status).toBe("fail");
+  });
+});

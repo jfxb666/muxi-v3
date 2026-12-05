@@ -66,3 +66,26 @@ export function policyRowNote(checks: PlanCheckDto[]): string | null {
   );
   return hit ? "预算按主轨算，含片尾超窗" : null;
 }
+
+export interface PlanCheckIssue {
+  id: string;
+  status: "fail" | "warn";
+  message: string;
+}
+
+/**
+ * 行内能直接读的未通过/提示明细（§26.86）。
+ *
+ * `planCheckNote` 只给「2 条未通过」，详情放在 title 里——鼠标不悬停就看不见，
+ * 而用户要判断「这一版能不能交」靠的正是那两句话。这里把它们摊开：
+ * 失败在前、提示在后，同类按 id 排序（顺序稳定，刷新后不会跳动）。
+ */
+export function planCheckIssues(checks: PlanCheckDto[]): PlanCheckIssue[] {
+  const issues: PlanCheckIssue[] = [];
+  for (const status of ["fail", "warn"] as const) {
+    const group = checks.filter((check) => check.status === status && check.message.trim() !== "");
+    group.sort((left, right) => left.id.localeCompare(right.id));
+    for (const check of group) issues.push({ id: check.id, status, message: check.message });
+  }
+  return issues;
+}

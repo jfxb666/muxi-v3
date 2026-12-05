@@ -85,7 +85,7 @@ import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-f
 import { revisionCanDeliver, revisionHandoffText, type RevisionHandoff } from "../lib/delivery-revision-handoff";
 import { batchFailureItems, failureScopeText, type BatchFailureItem } from "../lib/delivery-batch-failures";
 import { retrySplit } from "../lib/delivery-retry-env";
-import { planCheckNote, policyRowNote } from "../lib/delivery-plan-checks";
+import { planCheckIssues, planCheckNote, policyRowNote } from "../lib/delivery-plan-checks";
 import { captionDiff, captionDiffNote } from "../lib/caption-diff";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
@@ -162,6 +162,8 @@ export function DualDeliveryPanel({
   const [deliveryCounts, setDeliveryCounts] = useState<Map<string, import("../../../shared/schemas/delivery-ipc").PlanDeliveryCountDto>>(new Map());
   const [planFilter, setPlanFilter] = useState<PlanFilterId>("all");
   // 一屏几十行时「哪条最该先看」靠排序，不靠读（§25.112）。
+  // 计划行上的检查明细展开状态（§26.86）：一次只展开一行，避免整屏铺满红字。
+  const [expandedChecks, setExpandedChecks] = useState<string | null>(null);
   const [planSort, setPlanSort] = useState<PlanSort>("version");
   // 跨计划选择集：批量操作前先把「这 N 条各自会怎样」摆出来（§25.113）。
   const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
@@ -1799,19 +1801,40 @@ export function DualDeliveryPanel({
                           // 提示等于没做。失败压过提示，详情进 title（§26.18）。
                           const note = planCheckNote(row.checks ?? []);
                           if (!note) return null;
+                          const issues = planCheckIssues(row.checks ?? []);
+                          const open = expandedChecks === row.id;
                           return (
-                            <div
-                              className="max-w-[200px] truncate text-[9px]"
-                              data-testid={`plan-check-note-${row.id}`}
-                              title={note.title}
-                              style={{
-                                color:
-                                  note.tone === "danger"
-                                    ? "var(--color-danger, #dc2626)"
-                                    : "var(--color-warning, #d97706)",
-                              }}
-                            >
-                              {note.label}
+                            <div className="max-w-[220px] text-[9px]">
+                              <button
+                                className="truncate text-left"
+                                data-testid={`plan-check-note-${row.id}`}
+                                title={open ? "收起明细" : "展开明细"}
+                                onClick={() => setExpandedChecks(open ? null : row.id)}
+                                style={{
+                                  color:
+                                    note.tone === "danger"
+                                      ? "var(--color-danger, #dc2626)"
+                                      : "var(--color-warning, #d97706)",
+                                }}
+                              >
+                                {note.label}
+                              </button>
+                              {open &&
+                                issues.map((issue) => (
+                                  <div
+                                    key={issue.id}
+                                    className="mt-0.5 leading-snug"
+                                    data-testid={`plan-check-detail-${row.id}-${issue.id}`}
+                                    style={{
+                                      color:
+                                        issue.status === "fail"
+                                          ? "var(--color-danger, #dc2626)"
+                                          : "var(--color-warning, #d97706)",
+                                    }}
+                                  >
+                                    · {issue.message}
+                                  </div>
+                                ))}
                             </div>
                           );
                         })()}
