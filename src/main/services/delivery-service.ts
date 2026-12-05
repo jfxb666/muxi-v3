@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { getDatabase } from "../database/connection";
 import { inImmediateTransaction } from "../database/transaction";
 import { deliveryKeyOf, profileDigestOf, resolveDraftNameTemplate, sha256Hex } from "../edit-plan/canonical";
+import type { DraftManifest } from "../edit-plan/draft-manifest";
 import {
   DeliveryError,
   isRetryableCode,
@@ -695,6 +696,8 @@ export interface JianyingPortResult {
   lintExitCode: number | null;
   jianyingSupport: string | null;
   sequence: string[];
+  /** 这次草稿用了哪些文件、哪一段源码（§26.57）；旧版把等价信息写进 workflow manifest。 */
+  manifest?: DraftManifest;
 }
 
 export interface DeliveryPortContext {
@@ -964,6 +967,7 @@ function finishJianying(
     draftName: result.draftName,
     durationMs: result.sumDurationUs === null ? null : Math.round(result.sumDurationUs / 1000),
     sequence: result.sequence,
+    manifest: result.manifest ?? null,
   };
   return settle(row, plan, checks, facts, now, () => {
     // 回填子行也要带状态：settle 的条件更新若因取消而未生效，这里就不该再挂草稿行。

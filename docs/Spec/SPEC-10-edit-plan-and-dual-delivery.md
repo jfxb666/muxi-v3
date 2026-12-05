@@ -1640,6 +1640,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十六轮：同一页面两套数字的边界（`delivery-scope-note.ts`，§26.54）——说明渲染任务与交付任务互不包含 |
 | 2026-12-05 | 第二百二十七轮：从「有几条失败」跳到「那一条」（`render-failure-focus.ts`，§26.55）——渲染侧也有了定位入口 |
 | 2026-12-05 | 第二百二十八轮：渲染失败的自由文本该做什么（`render-error-advice.ts`，§26.56）——七条可识别特征，认不出就不猜 |
+| 2026-12-05 | 第二百二十九轮：草稿是用哪些文件拼出来的（`draft-manifest.ts`，§26.57）——补回旧版 workflow manifest 的素材清单 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6261,4 +6262,18 @@ PASS 文档未过期（0.1s）
 **关键取舍**：认不出来就**什么都不说**（`renderErrorAdvice` 返回 `null`），并在建议后标「（按错误文本推断）」——这类建议是启发式，不能冒充官方结论；猜错方向比不给建议更费时间。任务详情面板在错误原文下方渲染 `data-testid="render-error-advice"`。
 
 **验收**：`tests/render-error-advice.test.ts` 7 例（分段/拼接/字幕/磁盘/素材/空方案、未知不给建议、标明推断、详情面板接线）。全量 **292 文件 / 1853 用例 PASS**；`npx tsc -b --noEmit` 0 error。
+
+### 26.57 草稿是用哪些文件拼出来的（2026-12-05，第二百二十九轮）
+
+**查证**：旧版 `draft-build` 把每个变体的素材清单写进 workflow manifest（`executors.ts:660,676`）。新版草稿侧的 facts 只有 `draftPath` / `draftName` / `durationMs` / `sequence`（段序的 assetId），另有侧车（sha、指纹、CLI 版本、时间线 id）。**没有**「这些 assetId 对应磁盘上哪个文件、哪一段源码」——剪映里发现某条轨不对时，凭 id 查不回文件名。
+
+**做法**：`src/main/edit-plan/draft-manifest.ts`
+
+- `draftManifest(spec)` → `segments[{index, assetId, relPath, srcInMs, srcOutMs, role}]` + `overlays[{kind: outro|template, displayName, relPath, durationMs}]` + `captions{mode, count}`；
+- `relPath` 从 `spec.sources` 按 `assetId` 解析，查不到写 `null`（不编路径）；
+- 端口 `JianyingPortResult.manifest` 作为可选字段返回，`finishJianying` 的 `facts` 记 `manifest: result.manifest ?? null`。
+
+**不新增表**：清单描述的是**那一次交付**，不是计划的属性——计划改了清单就该跟着变，写进 `delivery_jobs.facts`（JSON）与其它交付事实放一起。字幕只记模式与条数，不重复存文本。
+
+**验收**：`tests/edit-plan-draft-manifest.test.ts` 5 例（逐段带出、sources 缺失写 null、片尾/模板进清单、字幕只记模式与条数、端口与 facts 接线）。全量 **293 文件 / 1858 用例 PASS**；`npx tsc -b --noEmit` 0 error。
 

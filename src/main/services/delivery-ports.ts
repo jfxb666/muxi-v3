@@ -3,6 +3,7 @@ import path from "node:path";
 import { getDatabase } from "../database/connection";
 import { DeliveryError, type DeliveryErrorCode } from "../edit-plan/errors";
 import type { CepOverlay, CepSpec } from "../edit-plan/schemas";
+import { draftManifest } from "../edit-plan/draft-manifest";
 import {
   ffmpegBurnSubtitles,
   ffmpegRenderSegments,
@@ -275,6 +276,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
           lintExitCode: draft.lintExitCode,
           jianyingSupport: draft.supportStatus,
           sequence: spec.segments.map((segment) => segment.assetId),
+          manifest: draftManifest(spec),
         };
       } catch (error) {
         if (error instanceof DeliveryError) throw error;
