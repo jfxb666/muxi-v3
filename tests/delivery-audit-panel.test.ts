@@ -179,3 +179,38 @@ describe("自检报告写清残留口径", () => {
     expect(report.split("\n")).toHaveLength(2);
   });
 });
+
+describe("自检报告说明哪些能一键清", () => {
+  it("有可清理项时给出数量与分类", () => {
+    const report = buildAuditReport(
+      {
+        checked: 4,
+        issues: [
+          { kind: "plan_draft_orphan", jobId: "", editPlanId: "p1", target: "jianying", detail: "x", path: "/d/a", bytes: 1024 },
+          { kind: "mp4_orphan", jobId: "j1", editPlanId: "p1", target: "mp4", detail: "y", path: "/d/a.mp4", bytes: 2048 },
+          { kind: "dangling_reference", jobId: "j2", editPlanId: "p2", target: "mp4", detail: "z" },
+        ],
+      } as unknown as DeliveryAuditDto,
+      new Date("2026-12-05T00:00:00.000Z"),
+    );
+    expect(report).toContain("可清理：2 项（草稿目录 1 项、旧成片 1 项）");
+    expect(report).toContain("其余 1 项需要逐条处理");
+  });
+
+  it("全部都能清时不写「其余」", () => {
+    const report = buildAuditReport(
+      { checked: 1, issues: [{ kind: "draft_failed_orphan", jobId: "j1", editPlanId: "p1", target: "jianying", detail: "x", path: "/d/b", bytes: 1 }] } as unknown as DeliveryAuditDto,
+      new Date("2026-12-05T00:00:00.000Z"),
+    );
+    expect(report).toContain("可清理：1 项（草稿目录 1 项）");
+    expect(report).not.toContain("其余");
+  });
+
+  it("一条都清不了时直接说「没有」", () => {
+    const report = buildAuditReport(
+      { checked: 2, issues: [{ kind: "dangling_reference", jobId: "j1", editPlanId: "p1", target: "mp4", detail: "x" }] } as unknown as DeliveryAuditDto,
+      new Date("2026-12-05T00:00:00.000Z"),
+    );
+    expect(report).toContain("可清理：没有——以下各项都需要逐条处理。");
+  });
+});

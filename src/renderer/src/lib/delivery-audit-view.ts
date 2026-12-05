@@ -77,6 +77,7 @@ export function sortAuditIssues(issues: DeliveryInconsistencyDto[]): DeliveryInc
 }
 
 import { formatBytes } from "../../../shared/bytes";
+import { cleanableIssues } from "../../../shared/cleanup-list";
 
 export function auditSummary(audit: DeliveryAuditDto): string {
   const plans = audit.plansChecked ?? 0;
@@ -170,6 +171,19 @@ export function buildAuditReport(audit: DeliveryAuditDto, now: Date = new Date()
   lines.push(`范围：${auditSummary(audit)}`);
   // 残留与「有没有不一致」是两件事：零问题也可能躺着几百 MB 旧成片（§26.111）。
   lines.push(...residueLines(audit));
+  // 「能不能一键清」决定用户下一步去哪：能清的去点清理清单，不能清的逐条看（§26.113）。
+  const cleanable = cleanableIssues(audit);
+  if (cleanable.length > 0) {
+    const drafts = cleanable.filter((issue) => issue.kind.endsWith("_orphan") && issue.kind !== "mp4_orphan").length;
+    const mp4 = cleanable.length - drafts;
+    const parts = [drafts > 0 ? `草稿目录 ${drafts} 项` : null, mp4 > 0 ? `旧成片 ${mp4} 项` : null]
+      .filter((part): part is string => part !== null)
+      .join("、");
+    lines.push(`可清理：${cleanable.length} 项（${parts}）——「清理清单」会把它们的路径列全。`);
+    if (cleanable.length < issues.length) lines.push(`其余 ${issues.length - cleanable.length} 项需要逐条处理。`);
+  } else if (issues.length > 0) {
+    lines.push("可清理：没有——以下各项都需要逐条处理。");
+  }
   if (issues.length === 0) return lines.join("\n");
   // 按类型分组：同类问题连着读，比按严重程度交叉排更容易核对。
   const groups = new Map<string, DeliveryInconsistencyDto[]>();

@@ -10,6 +10,15 @@ const KIND_HEADING: Record<string, string> = {
   mp4_orphan: "被取代版本渲染出的成片（谁都点不到）",
 };
 
+/**
+ * 哪些不一致「有路径可指、自己就能清」。
+ *
+ * 清理清单与自检报告都要按同一口径数，否则报告说「3 项可清」而清单列 2 条（§26.113）。
+ */
+export function cleanableIssues(audit: DeliveryAuditDto): DeliveryInconsistencyDto[] {
+  return audit.issues.filter((issue) => CLEANABLE_KINDS.has(issue.kind) && issue.path);
+}
+
 function sizeText(issue: DeliveryInconsistencyDto): string {
   if (typeof issue.bytes !== "number") return "大小未知";
   const suffix = typeof issue.files === "number" ? `，${issue.files} 个文件` : "";
@@ -24,7 +33,7 @@ function sizeText(issue: DeliveryInconsistencyDto): string {
  * 没有可清的条目时返回 null——不打印一份「没什么可清」的空清单。
  */
 export function buildCleanupList(audit: DeliveryAuditDto, now: Date = new Date()): string | null {
-  const cleanable = audit.issues.filter((issue) => CLEANABLE_KINDS.has(issue.kind) && issue.path);
+  const cleanable = cleanableIssues(audit);
   if (cleanable.length === 0) return null;
 
   let bytes = 0;
