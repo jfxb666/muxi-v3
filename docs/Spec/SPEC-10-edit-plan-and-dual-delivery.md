@@ -1702,6 +1702,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十三轮：队列读满时说清还有更早的没读（`DeliveryQueue.tsx`、§26.115）——上限提成 `JOB_PAGE_LIMIT` 与读取同源 |
 | 2026-12-05 | 第二百九十四轮：统计是「全量」，队列是「最近一批」（`delivery-stats-view.ts`、§26.116）——口径写进 chip 的悬停说明 |
 | 2026-12-05 | 第二百九十五轮：静音段在草稿里也要真的静音（`jianying-adapter.ts`、§26.117）——`volume: 0` 只写给静音段 |
+| 2026-12-05 | 第二百九十六轮：素材帧率与画布不一致时如实说（`validate.ts`、§26.118）——只报告不换算 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7030,3 +7031,14 @@ capcut-cli 的 compile spec 支持逐条 `volume`（`node_modules/capcut-cli/dis
 - `delivery-jianying-input.ts` 的 `nativeSegmentsForPlan` 把 `segment.audioMode === "mute"` 映射成 `muted`。
 
 `tests/delivery-jianying-mapping.test.ts` +2 例（静音段 `volume === 0` 且非静音段没有 `volume` 键、`audioMode: "mute"` 映射成 `muted`）。
+
+
+## 26.118 素材帧率与画布不一致时要如实说
+
+剪映按**素材自己的帧率**解释 `startMs/endMs`。25fps 的素材放进 30fps 的画布，剪映会补帧或丢帧，草稿里的实际时长与 CEP 写的时间码就差几帧——用户按 CEP 的时间轴校对字幕或卡点，会发现对不上，却没有任何地方提示过这件事。
+
+我们的立场：**只报告，不换算**。换算等于改内容（用户拍板的切点会被悄悄挪动），而且换算后 CEP 与成片又不一致了。
+
+- `jianying-adapter.ts` 新增 `fpsDiffersFromCanvas(segmentFps, canvasFps)`：两个都是正数才比较，容差 0.05（29.97/23.976 与整数帧率在剪映里是一回事，差 0.024–0.03；25 与 30 差 5，远在容差外）。
+- `validate.ts` 的 L2 新增 `canvas_fps`：全部一致 → pass（`素材帧率与画布 30fps 一致`）；有任何一个不一致 → **warn**（`N 个素材帧率与画布 30fps 不一致：剪映会按素材帧率换算，草稿时长与时间码可能差几帧`，证据带 `assetIds` 与 `canvasFps`）。不 fail：素材本身没问题，是双交付的固有差异。
+- 测试 `tests/edit-plan-fps.test.ts` 6 例（25 vs 30 不一致、29.97 vs 30 一致、0/NaN 不判、警告文案与证据、一致时 pass）。用 `validateSemanticsOnly` 而非 `validateCepDocument`：L2 不碰磁盘，不必为一条提示搭素材解析器。

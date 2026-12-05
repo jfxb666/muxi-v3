@@ -14,6 +14,7 @@ import {
   type CepSpec,
 } from "./schemas";
 import { deriveExpectedDurationMs, deriveTimeline, frameMs, isSupportedFps, type DerivedSegment } from "./time";
+import { fpsDiffersFromCanvas } from "../workflows/short-drama-batch/jianying-adapter";
 
 /**
  * SPEC-10 §7.2：校验四层。
@@ -128,6 +129,22 @@ function l2Checks(doc: CepDocument, specBytes: number): { checks: PlanCheck[]; t
       : check("seg_index_contiguous", "L2", "fail", `segments[${indexMismatch}].index=${spec.segments[indexMismatch]!.index}`, {
           position: indexMismatch,
         })
+  );
+
+  // 素材帧率与画布不一致时只能如实提示：剪映会按素材帧率解释时间码，
+  // 草稿里的时长与 CEP 写的时间码不再逐帧一致，但换算等于改内容，所以不自动改（§26.118）。
+  const canvasFps = spec.style.canvas.fpsNum / spec.style.canvas.fpsDen;
+  const fpsMismatch = spec.sources.filter((source) => fpsDiffersFromCanvas(source.fpsNum / source.fpsDen, canvasFps));
+  checks.push(
+    fpsMismatch.length === 0
+      ? check("canvas_fps", "L2", "pass", `素材帧率与画布 ${canvasFps}fps 一致`)
+      : check(
+          "canvas_fps",
+          "L2",
+          "warn",
+          `${fpsMismatch.length} 个素材帧率与画布 ${canvasFps}fps 不一致：剪映会按素材帧率换算，草稿时长与时间码可能差几帧`,
+          { assetIds: fpsMismatch.map((source) => source.assetId), canvasFps }
+        )
   );
 
   // I3 每段区间合法。

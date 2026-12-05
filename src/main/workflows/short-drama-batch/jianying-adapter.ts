@@ -32,6 +32,22 @@ export interface NativeTimelineCaption {
   text: string;
 }
 
+/**
+ * 素材帧率和画布帧率是否不一致（§26.118）。
+ *
+ * 剪映按素材自己的帧率解释 `startMs/endMs`：25fps 的素材放进 30fps 的画布，
+ * 剪映会自动补帧或丢帧，草稿里的时长和 CEP 里写的时间码就不再逐帧一致。
+ * 这里只负责**如实报告**，不做换算——我们的时间码是用户拍板过的，改它等于改内容。
+ */
+export function fpsDiffersFromCanvas(segmentFps: number, canvasFps: number): boolean {
+  // 两个都是正数才比较：素材帧率未知（0/NaN）时不判。
+  if (!Number.isFinite(segmentFps) || !Number.isFinite(canvasFps)) return false;
+  if (segmentFps <= 0 || canvasFps <= 0) return false;
+  // 容差 0.05：29.97/23.976 与整数帧率在剪映里是一回事（差 0.024–0.03），
+  // 而 25 与 30 差 5，远在容差之外。
+  return Math.abs(segmentFps - canvasFps) > 0.05;
+}
+
 export interface NativeTimelineSegment {
   sourcePath: string;
   startMs: number;
