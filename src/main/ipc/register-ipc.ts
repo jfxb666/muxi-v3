@@ -61,7 +61,48 @@ import {
   createProjectSchema, assignTemplatesSchema, storyReviewSchema, storyReviewImpactSchema, storyEntityCreateSchema, storyEventCreateSchema, storyRelationCreateSchema, storyEventLinkCreateSchema, storyThreadCreateSchema, storyCandidateLinkSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, aiAnalyzeSchema, aiRequestPreviewSchema, portfolioKnowledgeSearchSchema, portfolioChatSchema, agentChatSchema, agentRunStartSchema, agentRunIdSchema, agentRunListSchema, developerChatSchema, developerPatchIdSchema, developerCheckSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema, workflowCreateSchema, workflowDispatchSchema, workflowEventsSchema, workflowStageRefSchema, workflowInvalidateStageSchema, workflowGcRunSchema,
+  actionIdSchema,
+  agentActionListSchema,
+  agentActivityLimitSchema,
+  approvalCreateSchema,
+  backupCreateSchema,
+  candidateIdSchema,
+  chatScopeSchema,
+  exportRenderSchema,
+  updateSetTokenSchema,
+  backupPreviewSchema,
+  backupRestoreSchema,
+  candidateEvidenceSchema,
+  candidateReviewSchema,
+  diagnosticsExportSchema,
+  evidenceAssetSchema,
+  metricsDaysSchema,
+  outroCreateSchema,
+  outroListSchema,
+  outroUpdateSchema,
+  packagingChooseAssetSchema,
+  scanIdSchema,
+  scanStartSchema,
+  templateCreateSchema,
+  templateListSchema,
+  templateUpdateSchema,
 } from "../../shared/schemas/ipc";
+
+// 这两个形状要引用主进程运行时常量（撤销确认文案、自动调度的上下限），
+// 放进 shared schema 模块就得把主进程常量搬到共享层，代价比重复八行更大。
+const agentActionUndoSchema = z.object({
+  actionId: z.string().uuid(),
+  confirm: z.literal(agentActionJournal.UNDO_CONFIRMATION_TEXT),
+});
+
+const workflowAutoConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  intervalMs: z.number().int().min(AUTO_DRIVER_LIMITS.minIntervalMs).max(AUTO_DRIVER_LIMITS.maxIntervalMs).optional(),
+  maxRunsPerRound: z.number().int().min(1).max(AUTO_DRIVER_LIMITS.maxRunsPerRound).optional(),
+  maxStagesPerRun: z.number().int().min(1).max(AUTO_DRIVER_LIMITS.maxStagesPerRun).optional(),
+  failureCooldownMs: z.number().int().min(0).max(AUTO_DRIVER_LIMITS.maxFailureCooldownMs).optional(),
+});
+
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -210,17 +251,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:scan:start", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        mode: z.enum(["incremental", "full"]).optional(),
-      }), raw);
+      const input = validate(scanStartSchema, raw);
       return ok(scanService.startProjectScan(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:scan:status", (_event, raw: unknown) => {
     try {
-      const { scanId } = validate(z.object({ scanId: z.string().uuid() }), raw);
+      const { scanId } = validate(scanIdSchema, raw);
       const scan = scanService.getScanRun(scanId);
       if (!scan) throw new Error("扫描任务不存在");
       return ok(scan);
@@ -243,7 +281,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:scan:cancel", (_event, raw: unknown) => {
     try {
-      const { scanId } = validate(z.object({ scanId: z.string().uuid() }), raw);
+      const { scanId } = validate(scanIdSchema, raw);
       return ok(scanService.cancelProjectScan(scanId));
     } catch (err) { return fail(err); }
   });
@@ -395,7 +433,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:update:setToken", (_event, raw: unknown) => {
     try {
-      const { token } = validate(z.object({ token: z.string().min(20).max(500) }), raw);
+      const { token } = validate(updateSetTokenSchema, raw);
       return ok(updateService.setUpdateToken(token));
     } catch (err) { return fail(err); }
   });
@@ -424,24 +462,21 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:agentActivity:list", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ limit: z.number().int().min(1).max(100).optional() }), raw);
+      const input = validate(agentActivityLimitSchema, raw);
       return ok(agentActivityStore.listAgentActivity(input.limit ?? 60));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:agentUsage:summary", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ days: z.number().int().min(1).max(365).optional() }), raw);
+      const input = validate(metricsDaysSchema, raw);
       return ok(agentUsageStore.getAgentUsageSummary(input.days ?? 30));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:agentConversation:get", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        scope: z.enum(["production_portfolio", "production_project", "developer"]),
-        projectId: z.string().uuid().optional(),
-      }), raw);
+      const input = validate(chatScopeSchema, raw);
       let contextId: string;
       if (input.scope === "production_portfolio") {
         if (input.projectId) throw new Error("跨项目会话不接受 projectId");
@@ -461,10 +496,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:agentConversation:clear", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        scope: z.enum(["production_portfolio", "production_project", "developer"]),
-        projectId: z.string().uuid().optional(),
-      }), raw);
+      const input = validate(chatScopeSchema, raw);
       let contextId: string;
       if (input.scope === "production_portfolio") {
         if (input.projectId) throw new Error("跨项目会话不接受 projectId");
@@ -795,10 +827,7 @@ function registerIpcHandlersGuarded(): void {
   // 写入台账与撤销：只对 Agent 真实写入过本机数据的任务开放，且撤销需要显式确认。
   ipcMain.handle("muxi:agentAction:list", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        limit: z.number().int().min(1).max(50).optional(),
-      }), raw);
+      const input = validate(agentActionListSchema, raw);
       if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
       return ok(agentActionJournal.listAgentActions(input.projectId, input.limit ?? 10));
     } catch (err) { return fail(err); }
@@ -806,24 +835,21 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:agentAction:planUndo", (_event, raw: unknown) => {
     try {
-      const { actionId } = validate(z.object({ actionId: z.string().uuid() }), raw);
+      const { actionId } = validate(actionIdSchema, raw);
       return ok(agentActionJournal.planAgentUndo(actionId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:agentAction:applyUndo", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        actionId: z.string().uuid(),
-        confirm: z.literal(agentActionJournal.UNDO_CONFIRMATION_TEXT),
-      }), raw);
+      const input = validate(agentActionUndoSchema, raw);
       return ok(agentActionJournal.applyAgentUndo(input.actionId, input.confirm));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:agentMetrics:summary", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ days: z.number().int().min(1).max(365).optional() }), raw);
+      const input = validate(metricsDaysSchema, raw);
       return ok(getAgentToolMetrics(input.days ?? 30));
     } catch (err) { return fail(err); }
   });
@@ -874,13 +900,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflowAuto:update", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        enabled: z.boolean().optional(),
-        intervalMs: z.number().int().min(AUTO_DRIVER_LIMITS.minIntervalMs).max(AUTO_DRIVER_LIMITS.maxIntervalMs).optional(),
-        maxRunsPerRound: z.number().int().min(1).max(AUTO_DRIVER_LIMITS.maxRunsPerRound).optional(),
-        maxStagesPerRun: z.number().int().min(1).max(AUTO_DRIVER_LIMITS.maxStagesPerRun).optional(),
-        failureCooldownMs: z.number().int().min(0).max(AUTO_DRIVER_LIMITS.maxFailureCooldownMs).optional(),
-      }), raw);
+      const input = validate(workflowAutoConfigSchema, raw);
       const config = saveAutoDriverConfig(input);
       return ok({ config, timerActive: isAutoDriverTimerActive() });
     } catch (err) { return fail(err); }
@@ -963,11 +983,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:candidates:review", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        candidateId: z.string().uuid(),
-        decision: z.enum(["approved", "rejected", "pending"]),
-        reviewerNote: z.string().max(500).optional(),
-      }), raw);
+      const input = validate(candidateReviewSchema, raw);
       candidateService.updateCandidateReview(input.candidateId, input.decision, input.reviewerNote);
       return ok(null);
     } catch (err) { return fail(err); }
@@ -991,10 +1007,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:candidates:confirmEvidence", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        candidateId: z.string().uuid(),
-        note: z.string().max(500).optional(),
-      }), raw);
+      const input = validate(candidateEvidenceSchema, raw);
       evidenceService.confirmCandidateEvidence(input.candidateId, input.note);
       return ok(null);
     } catch (err) { return fail(err); }
@@ -1002,11 +1015,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:evidence:ensure", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        assetId: z.string().uuid(),
-        force: z.boolean().optional(),
-      }), raw);
+      const input = validate(evidenceAssetSchema, raw);
       const asset = assetService.getAssetById(input.assetId);
       if (!asset) throw new Error("素材不存在");
       if (asset.project_id !== input.projectId) throw new Error("素材不属于该项目");
@@ -1023,11 +1032,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:evidence:transcribe", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        assetId: z.string().uuid(),
-        force: z.boolean().optional(),
-      }), raw);
+      const input = validate(evidenceAssetSchema, raw);
       const asset = assetService.getAssetById(input.assetId);
       if (!asset) throw new Error("素材不存在");
       if (asset.project_id !== input.projectId) throw new Error("素材不属于该项目");
@@ -1044,7 +1049,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:evidence:forCandidate", (_event, raw: unknown) => {
     try {
-      const { candidateId } = validate(z.object({ candidateId: z.string().uuid() }), raw);
+      const { candidateId } = validate(candidateIdSchema, raw);
       return ok(evidenceService.getEvidenceForCandidate(candidateId));
     } catch (err) { return fail(err); }
   });
@@ -1126,7 +1131,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:packaging:chooseAsset", async (_event, raw: unknown) => {
     try {
-      validate(z.object({ kind: z.enum(["template", "outro"]) }), raw);
+      validate(packagingChooseAssetSchema, raw);
       const result = await dialog.showOpenDialog({
         properties: ["openFile"],
         filters: [{ name: "图片与视频素材", extensions: ["png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "m4v"] }],
@@ -1137,39 +1142,21 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:templates:list", (_event, raw: unknown) => {
     try {
-      const { projectId } = validate(z.object({ projectId: z.string().uuid().optional() }), raw ?? {});
+      const { projectId } = validate(templateListSchema, raw);
       return ok(templateLibraryService.listTemplates(projectId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:templates:create", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid().nullable().optional(),
-        name: z.string().trim().min(1).max(200),
-        description: z.string().max(2000).optional(),
-        assetPath: z.string().min(1).max(2000),
-        assetKind: z.enum(["image", "video"]),
-        contentTags: z.array(z.string().max(100)).max(50).optional(),
-        definition: z.record(z.string(), z.unknown()).optional(),
-      }), raw);
+      const input = validate(templateCreateSchema, raw);
       return ok(templateLibraryService.createTemplate(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:templates:update", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        templateId: z.string().uuid(),
-        name: z.string().trim().min(1).max(200),
-        description: z.string().max(2000).optional(),
-        assetPath: z.string().min(1).max(2000),
-        assetKind: z.enum(["image", "video"]),
-        contentTags: z.array(z.string().max(100)).max(50).optional(),
-        definition: z.record(z.string(), z.unknown()).optional(),
-        enabled: z.boolean().optional(),
-      }), raw);
+      const input = validate(templateUpdateSchema, raw);
       templateLibraryService.updateTemplate(input);
       return ok(null);
     } catch (err) { return fail(err); }
@@ -1177,37 +1164,21 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:outros:list", (_event, raw: unknown) => {
     try {
-      const { projectId } = validate(z.object({ projectId: z.string().uuid().optional() }), raw ?? {});
+      const { projectId } = validate(outroListSchema, raw);
       return ok(templateLibraryService.listOutros(projectId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:outros:create", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid().nullable().optional(),
-        name: z.string().trim().min(1).max(200),
-        contentText: z.string().max(2000).optional(),
-        assetPath: z.string().max(2000).nullable().optional(),
-        assetKind: z.enum(["text", "image", "video"]).optional(),
-        contentTags: z.array(z.string().max(100)).max(50).optional(),
-      }), raw);
+      const input = validate(outroCreateSchema, raw);
       return ok(templateLibraryService.createOutro(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:outros:update", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        outroId: z.string().uuid(),
-        name: z.string().trim().min(1).max(200),
-        contentText: z.string().max(2000).optional(),
-        assetPath: z.string().max(2000).nullable().optional(),
-        assetKind: z.enum(["text", "image", "video"]),
-        contentTags: z.array(z.string().max(100)).max(50).optional(),
-        enabled: z.boolean().optional(),
-      }), raw);
+      const input = validate(outroUpdateSchema, raw);
       templateLibraryService.updateOutro(input);
       return ok(null);
     } catch (err) { return fail(err); }
@@ -1336,12 +1307,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:approvals:create", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        renderJobId: z.string().uuid(),
-        decision: z.enum(["approved", "rejected"]),
-        reason: z.string().max(500).optional(),
-        reviewerLabel: z.string().max(80).optional(),
-      }), raw);
+      const input = validate(approvalCreateSchema, raw);
       return ok(approvalService.createApproval(input));
     } catch (err) { return fail(err); }
   });
@@ -1372,12 +1338,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:exports:export", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        renderJobId: z.string().uuid(),
-        targetDir: z.string().min(1).max(1000),
-        fileName: z.string().min(1).max(200),
-        overwrite: z.boolean().optional(),
-      }), raw);
+      const input = validate(exportRenderSchema, raw);
       return ok(await exportService.exportRender(input));
     } catch (err) { return fail(err); }
   });
@@ -1407,11 +1368,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:backup:create", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        targetDir: z.string().max(1000).optional(),
-        includeMedia: z.boolean().optional(),
-      }), raw);
+      const input = validate(backupCreateSchema, raw);
       const targetDir = input.targetDir?.trim() || path.join(app.getPath("userData"), "backups");
       return ok(backupService.createProjectBackup({ ...input, targetDir }));
     } catch (err) { return fail(err); }
@@ -1419,17 +1376,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:backup:preview", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ backupPath: z.string().min(1).max(1000) }), raw);
+      const input = validate(backupPreviewSchema, raw);
       return ok(backupService.previewProjectBackup(input.backupPath));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:backup:restore", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        backupPath: z.string().min(1).max(1000),
-        targetDir: z.string().max(1000).optional(),
-      }), raw);
+      const input = validate(backupRestoreSchema, raw);
       const targetDir = input.targetDir?.trim() || path.join(app.getPath("userData"), "restores");
       return ok(backupService.restoreProjectBackup({ ...input, targetDir }));
     } catch (err) { return fail(err); }
@@ -1441,7 +1395,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:diagnostics:export", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ targetDir: z.string().min(1).max(1000) }), raw);
+      const input = validate(diagnosticsExportSchema, raw);
       return ok(await diagnosticsService.exportDiagnostics(input.targetDir));
     } catch (err) { return fail(err); }
   });

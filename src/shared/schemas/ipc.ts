@@ -450,3 +450,129 @@ export const storyCandidateLinkSchema = z.object({
   reviewStatus: storyReviewStatusSchema.optional(),
   rationale: z.string().max(2000).optional(),
 });
+
+/**
+ * 扫描、素材证据、候选审阅、模板/片尾库、备份与诊断（§25.169）。
+ *
+ * 这组的共同点是**都指向本机文件**：素材路径、模板资源、备份包、诊断导出目录。
+ * 路径类字段用错不会报错——只会把草稿指向别的项目的素材，或者把备份写进正在被读的目录。
+ */
+export const scanStartSchema = z.object({
+  projectId: z.string().uuid(),
+  mode: z.enum(["incremental", "full"]).optional(),
+});
+
+export const scanIdSchema = z.object({ scanId: z.string().uuid() });
+export const actionIdSchema = z.object({ actionId: z.string().uuid() });
+
+export const agentActivityLimitSchema = z.object({
+  limit: z.number().int().min(1).max(100).optional(),
+});
+
+export const metricsDaysSchema = z.object({
+  days: z.number().int().min(1).max(365).optional(),
+});
+
+export const agentActionListSchema = z.object({
+  projectId: z.string().uuid(),
+  limit: z.number().int().min(1).max(50).optional(),
+});
+
+/** 只允许「选模板」或「选片尾」两种用途：对话框不该被别的调用方借去选任意文件。 */
+export const packagingChooseAssetSchema = z.object({ kind: z.enum(["template", "outro"]) });
+
+export const templateListSchema = z.object({ projectId: z.string().uuid().optional() });
+
+export const templateCreateSchema = z.object({
+  projectId: z.string().uuid().nullable().optional(),
+  name: z.string().trim().min(1).max(200),
+  description: z.string().max(2000).optional(),
+  assetPath: z.string().min(1).max(2000),
+  assetKind: z.enum(["image", "video"]),
+  contentTags: z.array(z.string().max(100)).max(50).optional(),
+  definition: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const templateUpdateSchema = templateCreateSchema
+  .omit({ projectId: true })
+  .extend({
+    projectId: z.string().uuid(),
+    templateId: z.string().uuid(),
+    enabled: z.boolean().optional(),
+  });
+
+export const outroListSchema = z.object({ projectId: z.string().uuid().optional() });
+
+export const outroCreateSchema = z.object({
+  projectId: z.string().uuid().nullable().optional(),
+  name: z.string().trim().min(1).max(200),
+  contentText: z.string().max(2000).optional(),
+  assetPath: z.string().max(2000).nullable().optional(),
+  assetKind: z.enum(["text", "image", "video"]).optional(),
+  contentTags: z.array(z.string().max(100)).max(50).optional(),
+});
+
+export const outroUpdateSchema = outroCreateSchema
+  .omit({ projectId: true, assetKind: true })
+  .extend({
+    projectId: z.string().uuid(),
+    outroId: z.string().uuid(),
+    assetKind: z.enum(["text", "image", "video"]),
+    enabled: z.boolean().optional(),
+  });
+
+export const backupCreateSchema = z.object({
+  projectId: z.string().uuid(),
+  targetDir: z.string().max(1000).optional(),
+  includeMedia: z.boolean().optional(),
+});
+
+export const backupPreviewSchema = z.object({ backupPath: z.string().min(1).max(1000) });
+
+export const backupRestoreSchema = z.object({
+  backupPath: z.string().min(1).max(1000),
+  targetDir: z.string().max(1000).optional(),
+});
+
+export const diagnosticsExportSchema = z.object({ targetDir: z.string().min(1).max(1000) });
+
+export const candidateReviewSchema = z.object({
+  candidateId: z.string().uuid(),
+  decision: z.enum(["approved", "rejected", "pending"]),
+  reviewerNote: z.string().max(500).optional(),
+});
+
+export const candidateEvidenceSchema = z.object({
+  candidateId: z.string().uuid(),
+  note: z.string().max(500).optional(),
+});
+
+export const evidenceAssetSchema = z.object({
+  projectId: z.string().uuid(),
+  assetId: z.string().uuid(),
+  force: z.boolean().optional(),
+});
+
+export const updateSetTokenSchema = z.object({ token: z.string().min(20).max(500) });
+
+/** 三条聊天入口共用：协议作用域只有三种，`developer` 不带项目。 */
+export const chatScopeSchema = z.object({
+  scope: z.enum(["production_portfolio", "production_project", "developer"]),
+  projectId: z.string().uuid().optional(),
+});
+
+export const candidateIdSchema = z.object({ candidateId: z.string().uuid() });
+
+export const approvalCreateSchema = z.object({
+  renderJobId: z.string().uuid(),
+  decision: z.enum(["approved", "rejected"]),
+  reason: z.string().max(500).optional(),
+  reviewerLabel: z.string().max(80).optional(),
+});
+
+export const exportRenderSchema = z.object({
+  renderJobId: z.string().uuid(),
+  targetDir: z.string().min(1).max(1000),
+  fileName: z.string().min(1).max(200),
+  overwrite: z.boolean().optional(),
+});

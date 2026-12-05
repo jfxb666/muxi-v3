@@ -1581,6 +1581,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百六十六轮：开发者对话的历史也并入共享上限（`developerChatSchema` + `trimChatHistory`，§25.166）——「历史消息」曾有三个上限：1200 / 1600 / 2000 |
 | 2026-12-05 | 第一百六十七轮：剧情知识图谱的八个入参具名化（`storyReviewSchema` + `story-contracts.ts`，§25.167）——审阅状态与审阅目标拆成两个枚举 |
 | 2026-12-05 | 第一百六十八轮：跨项目挂接的审计与回归（`tests/story-cross-project.test.ts`，§25.168）——服务层已兜住，但结论要有用例 |
+| 2026-12-05 | 第一百六十九轮：匿名 IPC 入参清零并把棘轮升级为结构约束（`z.object` 76 → 0，§25.169）——`validate(z.` 在 ipc 目录里一律算违规 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4902,3 +4903,26 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **顺手记下的两个实现事实**：`candidates` 表没有 `title` 列（描述字段是 `reason`），列顺序是 `(id, asset_id, project_id, …)`——不是直觉上的 `(id, project_id, asset_id, …)`。写测试时我先按直觉写，`table candidates has no column named title` 与 `FOREIGN KEY constraint failed` 各报一次，都是这条顺序/命名差异造成的。
 
 **验收**：`tsc -b --noEmit` 0 error；`tests/story-cross-project.test.ts` 5 例 PASS；全量 **241 文件 / 1604 用例 PASS**；`npm run build` PASS。
+
+### 25.169 匿名的 IPC 入参清零：从「冻结基线」到「结构上不允许」（2026-12-05，第一百六十九轮）
+
+从 §25.162 开始的棘轮一共走完七轮，把 `validate(z.object({ ... }), raw)` 从 **76 处降到 0**。这轮把最后 8 处收掉，并把「数量为 0」升级成结构约束。
+
+**这轮具名化的 26 处**
+
+- 扫描：`scanStartSchema`、`scanIdSchema`（`status` 与 `cancel` 共用）；
+- 素材证据：`evidenceAssetSchema`（`ensure` / `transcribe` 共用——两处原本各写一遍，改一处忘另一处就是「重新转写却不重建分镜」这类错）；
+- 候选审阅：`candidateReviewSchema`、`candidateEvidenceSchema`、`candidateIdSchema`；
+- 模板与片尾：`templateListSchema`、`templateCreateSchema`、`templateUpdateSchema`、`outroListSchema`、`outroCreateSchema`、`outroUpdateSchema`。`update` 用 `create.omit(...).extend(...)` 派生——更新的字段集合是创建的子集加 id 与 `enabled`，派生比复制更不容易漂；
+- 备份与诊断：`backupCreateSchema`、`backupPreviewSchema`、`backupRestoreSchema`、`diagnosticsExportSchema`；
+- 其余：`packagingChooseAssetSchema`（只允许「选模板」「选片尾」两种用途）、`agentActivityLimitSchema`、`metricsDaysSchema`（三处 `{days}` 共用）、`agentActionListSchema`、`actionIdSchema`、`chatScopeSchema`（三条聊天入口共用）、`approvalCreateSchema`、`exportRenderSchema`、`updateSetTokenSchema`。
+
+**两处刻意留在 `register-ipc.ts` 的局部常量**
+
+`agentActionUndoSchema` 的 `confirm` 是 `z.literal(agentActionJournal.UNDO_CONFIRMATION_TEXT)`，`workflowAutoConfigSchema` 的上下限来自 `AUTO_DRIVER_LIMITS`。把它们搬进 `shared/schemas/ipc.ts` 就得把那两个运行时常量也搬到共享层，代价大于重复八行。它们仍然是**具名**的，因此满足棘轮的要求。
+
+**棘轮从「计数」升级为「结构」**
+
+新增第三条用例：扫 `src/main/ipc` 目录下所有 `.ts`，任何 `validate(z.` 都算违规（报文给 `文件:行号`）。这样以后新增文件、或者有人写 `validate(z.string())`，都会红——不只是 `z.object`。
+
+**验收**：`tsc -b --noEmit` 0 error；`tests/ipc-anonymous-schema-baseline.test.ts` 3 例 PASS；全量 **241 文件 / 1605 用例 PASS**；`npm run build` PASS。
