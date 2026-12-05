@@ -1614,6 +1614,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百轮：批量失败逐条清单（`delivery-batch-failures.ts`、`DualDeliveryPanel.tsx`，§26.28）——汇总行之后能点开每一条 |
 | 2026-12-05 | 第二百零一轮：失败归因是环境还是单条（`delivery-batch-failures.ts`，§26.29）——只有「环境码 + 打中多条」才敢说环境 |
 | 2026-12-05 | 第二百零二轮：重试绕开环境类失败（`delivery-retry-env.ts`、`retryFailedDeliveries`，§26.30）——跳过要有依据：只有升级信号才跳 |
+| 2026-12-05 | 第二百零六轮：取消与崩溃恢复进验收（`tests/acceptance-run.test.ts`，§26.34）——不退还 attempt：恢复不等于重来 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5795,3 +5796,19 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **顺带修掉的类型漂移**：`retryAllFailed()` 里的返回类型是手写的 `{retried, skipped: Array<{…}>}`，漏了 `plan_changed` 与新的跳过原因 → 改用 `DeliveryRetryFailedResultDto`。
 
 **验收**：`tests/delivery-queue-query.test.ts` 追加 1 例（跳过环境码、attempt 不被消耗）+ `tests/delivery-retry-env.test.ts` 4 例（挑码、无升级信号不跳、次数用尽/不可重试不算 blocked、按钮文案四态）。`npx tsc -b --noEmit` 0 error；全量 **269 文件 / 1754 用例 PASS**；`npm run build` PASS。
+
+### 26.34 取消与崩溃恢复也要有端到端证据（2026-12-05，第二百零六轮）
+
+**缺口**：`npm run acceptance` 的 22 行里没有一条验证「取消」和「崩溃恢复」。这两条路都不进渲染，却是把任务卡死在 `queued`/`running` 的最常见原因——单测各自绿，链路里从没一起走过。
+
+**做法**：在失败路径之后追加两行（同一个 `:memory:` 库、真服务、真状态机）：
+
+1. **取消**：`mode: "recreate"` 重新起一条 → `claimNextDeliveryJob()` 认领（`attempt: 1`）→ `cancelDelivery` → 断言 `status === "cancelled"` 且再读一次仍是 `cancelled`。
+2. **崩溃恢复**：再起一条 → 认领 → `recoverInterruptedDeliveries(now + 60s)` → 断言 `status === "queued"` 且该 job 出现在 `recovery.requeued` 里。
+
+**两条必须如实的细节**：
+
+- `startDelivery` 需要预检快照（§25.17），验收里显式传 `{ready: true, targets: ["mp4"], specSha256: plan.specSha256}`，而不是让服务层自己去猜。
+- 恢复后 `attempt` **保持 1**（认领时已自增，恢复不退还）。「恢复」不等于「重来一次」，次数照旧算——否则一个反复崩溃的任务可以无限重试。
+
+**验收**：`npm run acceptance` **24/24 PASS，`exit=0`**（主路径 17 + 失败路径 5 + 取消/崩溃恢复 2），证据 `evidence/acceptance-run-2026-12-05.txt` 已重写，`ACCEPTANCE_REPORT.md` 22/22 → 24/24。顺带更正：上一轮报告里写的「26 行」是估算，实际当时是 22 行，本文件已按实跑行数记录。

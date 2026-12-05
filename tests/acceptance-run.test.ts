@@ -29,7 +29,7 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { createEditPlanFromVariant, getEditPlan } from "../src/main/services/edit-plan-service";
-import { aggregateDelivery, getDeliveryJob, listDeliveryJobs, startDeliveries, startDelivery } from "../src/main/services/delivery-service";
+import { aggregateDelivery, cancelDelivery, claimNextDeliveryJob, getDeliveryJob, listDeliveryJobs, recoverInterruptedDeliveries, startDeliveries, startDelivery } from "../src/main/services/delivery-service";
 import { runDeliveryTickOnce } from "../src/main/services/delivery-driver";
 import { createDefaultDeliveryPorts } from "../src/main/services/delivery-ports";
 import { preflightDelivery } from "../src/main/services/delivery-preflight";
@@ -314,6 +314,23 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
         payload.code === "ffmpeg_exit" && payload.details?.segmentIndex === 2,
         `code=${payload.code} segmentIndex=${payload.details?.segmentIndex}`,
       );
+
+      // ── 9. 取消与崩溃恢复：这两条路不走渲染，但决定「任务会不会卡住」 ────
+      const gate = { ready: true, targets: ["mp4"], specSha256: plan.specSha256, checks: [] };
+      const cancelJobs = startDelivery({ editPlanId: plan.id, targets: ["mp4"], mode: "recreate", preflight: gate }).jobs;
+      const cancelTarget = cancelJobs.find((item) => item.target === "mp4");
+      const claimed = claimNextDeliveryJob()!;
+      const cancelled = cancelDelivery({ jobId: cancelTarget!.id, now: new Date().toISOString() });
+      report("取消", cancelled.status === "cancelled" && getDeliveryJob(cancelTarget!.id).status === "cancelled",
+        `认领 attempt=${claimed.attempt} → 取消后 status=${cancelled.status}`);
+
+      const reviveJobs = startDelivery({ editPlanId: plan.id, targets: ["mp4"], mode: "recreate", preflight: gate }).jobs;
+      const reviveTarget = reviveJobs.find((item) => item.target === "mp4");
+      claimNextDeliveryJob();
+      const recovery = recoverInterruptedDeliveries(new Date(Date.now() + 60_000).toISOString());
+      const revived = getDeliveryJob(reviveTarget!.id);
+      report("崩溃恢复", revived.status === "queued" && recovery.requeued.includes(reviveTarget!.id),
+        `requeued=${recovery.requeued.length} status=${revived.status} attempt=${revived.attempt}`);
 
       const summary = lines.splice(0).join("\n");
       // eslint-disable-next-line no-console
