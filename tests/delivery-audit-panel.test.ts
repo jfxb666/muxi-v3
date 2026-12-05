@@ -3,7 +3,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DeliveryAuditDto } from "../src/shared/schemas/delivery-ipc";
 import { DeliveryAuditPanel } from "../src/renderer/src/components/DeliveryAuditPanel";
-import { auditIssueLine, auditKindCopy, auditSummary, sortAuditIssues } from "../src/renderer/src/lib/delivery-audit-view";
+import { auditIssueLine, auditKindCopy, auditSummary, buildAuditReport, sortAuditIssues } from "../src/renderer/src/lib/delivery-audit-view";
 
 const issue = (kind: string, jobId: string, detail: string) => ({
   kind,
@@ -150,5 +150,32 @@ describe("残留体量要把三类都算进来（§26.109）", () => {
 
   it("一类都没有时不写残留，避免出现空的括号", () => {
     expect(auditSummary({ checked: 3, issues: [issue("dangling_reference", "j1", "x")] })).not.toContain("残留");
+  });
+});
+
+describe("自检报告写清残留口径", () => {
+  it("零不一致但有旧成片：报告仍要说残留与怎么删", () => {
+    const report = buildAuditReport(
+      { checked: 3, issues: [], orphanMp4Bytes: 314572800 } as unknown as DeliveryAuditDto,
+      new Date("2026-12-05T00:00:00.000Z"),
+    );
+    expect(report).toContain("残留：旧版本成片 300.0 MB");
+    expect(report).toContain("成片文件不在清理清单里，需要自己删");
+    expect(report).not.toContain("草稿类可用");
+  });
+
+  it("两类都在：草稿与成片各自给处置", () => {
+    const report = buildAuditReport(
+      { checked: 3, issues: [], failedDraftBytes: 2048, orphanMp4Bytes: 1024 } as unknown as DeliveryAuditDto,
+      new Date("2026-12-05T00:00:00.000Z"),
+    );
+    expect(report).toContain("残留：失败草稿 2.0 KB · 旧版本成片 1.0 KB");
+    expect(report).toContain("草稿类可用「清理清单」删；成片文件不在清理清单里，需要自己删");
+  });
+
+  it("没有残留：报告不提残留", () => {
+    const report = buildAuditReport({ checked: 3, issues: [] } as unknown as DeliveryAuditDto, new Date("2026-12-05T00:00:00.000Z"));
+    expect(report).not.toContain("残留");
+    expect(report.split("\n")).toHaveLength(2);
   });
 });

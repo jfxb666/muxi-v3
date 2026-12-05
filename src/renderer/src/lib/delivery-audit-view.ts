@@ -121,6 +121,33 @@ function residueNote(audit: DeliveryAuditDto): string {
     : `（残留合计 ${formatBytes(total)}：${detail}）`;
 }
 
+/**
+ * 残留体量的逐类明细（§26.111）。
+ *
+ * 摘要行只够判断「值不值得清」，不够判断「怎么清」：草稿类能一键删，成片文件不在清理
+ * 清单里。这两件事必须写在报告里，否则用户按「清一下」的预期操作，成片会一直留着。
+ */
+function residueLines(audit: DeliveryAuditDto): string[] {
+  const parts: Array<[string, number, boolean]> = [
+    ["失败草稿", audit.failedDraftBytes ?? 0, audit.failedDraftTruncated === true],
+    ["旧版本草稿", audit.orphanDraftBytes ?? 0, false],
+    ["旧版本成片", audit.orphanMp4Bytes ?? 0, false],
+  ];
+  const present = parts.filter(([, bytes]) => bytes > 0);
+  if (present.length === 0) return [];
+  const detail = present
+    .map(([label, bytes, truncated]) => `${label} ${formatBytes(bytes)}${truncated ? " 以上" : ""}`)
+    .join(" · ");
+  const lines = [`残留：${detail}`];
+  const hasDraft = present.some(([label]) => label.endsWith("草稿"));
+  const hasMp4 = present.some(([label]) => label.endsWith("成片"));
+  const actions: string[] = [];
+  if (hasDraft) actions.push("草稿类可用「清理清单」删");
+  if (hasMp4) actions.push("成片文件不在清理清单里，需要自己删");
+  lines.push(`处置：${actions.join("；")}。`);
+  return lines;
+}
+
 export function auditIssueLine(issue: DeliveryInconsistencyDto): string {
   const copy = auditKindCopy(issue.kind);
   // 计划级问题没有任务也没有目标：硬套「剪映/MP4」会把它说成另一个任务的问题。
@@ -141,6 +168,8 @@ export function buildAuditReport(audit: DeliveryAuditDto, now: Date = new Date()
   const lines: string[] = [`[CEP 自检报告] ${now.toISOString()}`];
   const issues = sortAuditIssues(audit.issues);
   lines.push(`范围：${auditSummary(audit)}`);
+  // 残留与「有没有不一致」是两件事：零问题也可能躺着几百 MB 旧成片（§26.111）。
+  lines.push(...residueLines(audit));
   if (issues.length === 0) return lines.join("\n");
   // 按类型分组：同类问题连着读，比按严重程度交叉排更容易核对。
   const groups = new Map<string, DeliveryInconsistencyDto[]>();
