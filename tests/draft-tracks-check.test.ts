@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { buildJianyingChecks, type JianyingFacts } from "../src/main/services/delivery-qa";
+
+const base: JianyingFacts = {
+  draftPathExists: true,
+  sidecarPresent: true,
+  sidecarStatus: "ready",
+  expectedTimelineCount: 1,
+  actualTimelineCount: 1,
+  expectedDurationMs: 7000,
+  actualDurationUs: 7000000,
+  lintExitCode: 0,
+  capcutCliVersion: "0.36.0",
+  draftName: "MUXI-p1-run-abcdef12",
+  expectedTracks: [
+    { role: "main", startMs: 0, durationMs: 4000, itemCount: 2 },
+    { role: "outro", startMs: 4000, durationMs: 3000, itemCount: 1 },
+  ],
+  actualTracks: [
+    { index: 0, type: "video", name: "MUXI 主视频轨 · A", segments: 2, durationUs: 4000000 },
+    { index: 1, type: "video", name: "MUXI 片尾 · A", segments: 1, durationUs: 3000000 },
+  ],
+};
+
+const trackCheck = (facts: JianyingFacts) => buildJianyingChecks(facts).find((check) => check.id === "draft_tracks");
+
+describe("轨结构的实测检查（§26.60）", () => {
+  it("实测与期望一致给 pass", () => {
+    expect(trackCheck(base)).toMatchObject({ status: "pass" });
+    expect(trackCheck(base)?.message).toContain("轨 2 条");
+  });
+
+  it("条目数不符给 warn 并指出第几条轨", () => {
+    const facts = { ...base, actualTracks: [{ ...base.actualTracks![0], segments: 1 }, base.actualTracks![1]] };
+    expect(trackCheck(facts)).toMatchObject({ status: "warn" });
+    expect(trackCheck(facts)?.message).toContain("第 1 条轨");
+  });
+
+  it("读不到轨信息给 warn 而不是 pass：没核到不能说一致", () => {
+    const check = trackCheck({ ...base, actualTracks: null });
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check?.message).toContain("读不到");
+  });
+
+  it("没有期望轨时不出这条检查（旧计划/无覆盖层时不硬造结论）", () => {
+    expect(trackCheck({ ...base, expectedTracks: undefined })).toBeUndefined();
+  });
+});

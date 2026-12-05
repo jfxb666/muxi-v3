@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { getDatabase } from "../database/connection";
 import { inImmediateTransaction } from "../database/transaction";
 import { deliveryKeyOf, profileDigestOf, resolveDraftNameTemplate, sha256Hex } from "../edit-plan/canonical";
-import type { DraftManifest } from "../edit-plan/draft-manifest";
+import { draftTracks, type DraftManifest } from "../edit-plan/draft-manifest";
 import {
   DeliveryError,
   isRetryableCode,
@@ -700,6 +700,8 @@ export interface JianyingPortResult {
   manifest?: DraftManifest;
   /** 应有轨结构（主轨 / 片尾 / 模板），按 CEP 算，不是从草稿读回（§26.59）。 */
   tracks?: Array<{ role: "main" | "outro" | "template"; startMs: number; durationMs: number; itemCount: number }>;
+  /** 从草稿真读回的轨（§26.60），读不到为 null。 */
+  actualTracks?: Array<{ index: number; type: string; name: string; segments: number; durationUs: number }> | null;
 }
 
 export interface DeliveryPortContext {
@@ -947,6 +949,8 @@ function finishJianying(
     sidecarStatus: result.sidecarStatus,
     expectedTimelineCount: 1,
     actualTimelineCount: result.timelineCount,
+    expectedTracks: result.tracks ?? draftTracks(plan.spec),
+    actualTracks: result.actualTracks ?? null,
     expectedDurationMs: plan.expectedDurationMs,
     actualDurationUs: result.sumDurationUs,
     lintExitCode: result.lintExitCode,
@@ -970,6 +974,7 @@ function finishJianying(
     durationMs: result.sumDurationUs === null ? null : Math.round(result.sumDurationUs / 1000),
     sequence: result.sequence,
     manifest: result.manifest ?? null,
+    actualTracks: result.actualTracks ?? null,
     tracks: result.tracks ?? null,
   };
   return settle(row, plan, checks, facts, now, () => {

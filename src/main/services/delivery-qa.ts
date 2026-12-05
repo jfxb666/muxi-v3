@@ -1,4 +1,5 @@
 import { AAC_FRAME_MS, frameMs, toleranceMs, type RationalFps } from "../edit-plan/time";
+import { compareTracks } from "../edit-plan/draft-tracks";
 
 /**
  * SPEC-10 §13：一致性 QA 分三类。
@@ -227,6 +228,10 @@ export interface JianyingFacts {
   sidecarCapcutCliVersion?: string | null;
   timelineIds?: string[];
   mainTimelineId?: string;
+  /** 按 CEP 算出的应有轨（§26.59）。 */
+  expectedTracks?: Array<{ role: "main" | "outro" | "template"; startMs: number; durationMs: number; itemCount: number }>;
+  /** 从草稿真读回的轨（§26.60），读不到为 null。 */
+  actualTracks?: Array<{ index: number; type: string; name: string; segments: number; durationUs: number }> | null;
 }
 
 const DRAFT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{5,79}$/;
@@ -280,6 +285,19 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
       ? make("draft_cli_version", "B", "pass", `capcut-cli ${facts.capcutCliVersion}`)
       : make("draft_cli_version", "B", "fail", `capcut-cli 版本漂移：${facts.capcutCliVersion} ≠ ${facts.expectedCapcutCliVersion}`)
   );
+
+  // 轨结构：期望值来自 CEP，实测值来自 `capcut tracks`（§26.59/§26.60）。
+  if (facts.expectedTracks && facts.expectedTracks.length > 0) {
+    const comparison = compareTracks(
+      facts.expectedTracks.map((track) => ({ ...track })) as Parameters<typeof compareTracks>[0],
+      facts.actualTracks ?? null,
+    );
+    checks.push(
+      comparison.ok
+        ? make("draft_tracks", "B", "pass", `轨 ${comparison.actualCount} 条，与期望一致`)
+        : make("draft_tracks", "B", "warn", `轨结构与期望不同：${comparison.differences.join("；")}`)
+    );
+  }
 
   // 草稿名：adapter 负责最终命名（MUXI-<项目>-<运行>-<指纹>），交付层只校验
   // 它满足剪映的命名约束，不再和 draftNameTemplate 逐字比较——那个比较按构造必然失败。

@@ -1643,6 +1643,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十九轮：草稿是用哪些文件拼出来的（`draft-manifest.ts`，§26.57）——补回旧版 workflow manifest 的素材清单 |
 | 2026-12-05 | 第二百三十轮：卡片上能看到那条草稿用了哪些文件（`draft-manifest-view.ts`，§26.58）——清单从 facts 走到界面 |
 | 2026-12-05 | 第二百三十一轮：草稿里该有几条轨，以及一条写错的口径（`draft-manifest.ts`，§26.59）——轨结构进 facts；视频模板循环口径改正 |
+| 2026-12-05 | 第二百三十二轮：轨结构从「算出来的」变成「读回来的」（`draft-tracks.ts`，§26.60）——capcut tracks 实测 + draft_tracks 检查 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6307,4 +6308,24 @@ PASS 文档未过期（0.1s）
 **顺手修的真错**：`src/shared/policy-notes.ts` 的 `video-template-loop` 原写「按「不循环」写入（只有图片模板标循环）」，与代码相反——适配器对视频模板是**重复铺满、末条裁齐**。这条文案会让用户基于错误前提拍板，改成如实描述，并把问题重述为「契约里的 `overlay.loop` 要不要如实反映实际行为」：字段现在只作登记，换人改实现时照它理解就会把铺满改成只出现一次。
 
 **验收**：`tests/edit-plan-draft-manifest.test.ts` 8 例（原 5 + 主轨/片尾轨/图片与视频模板轨 3 例）；`tests/policy-notes.test.ts` 6 例（原 4 + 口径不得写「不循环」2 例，其中一条直接断言适配器源码里有铺满循环）。全量 **294 文件 / 1869 用例 PASS**；`npx tsc -b --noEmit` 0 error。
+
+### 26.60 轨结构从「算出来的」变成「读回来的」（2026-12-05，第二百三十二轮）
+
+**查证**：`capcut tracks <draft>` 直接返回 JSON（`index` / `type` / `name` / `segments` / `duration_us`），capcut-cli 自己解密 11.x 草稿——**不需要我们碰 `draft_content.json`**。本机拿真实草稿实测过：
+
+```json
+[{"index":0,"id":"…","type":"video","name":"MUXI 探针主轨","segments":2,"duration_us":4000000,…}]
+```
+
+**做法**：
+
+- `src/main/edit-plan/draft-tracks.ts`：`parseTracksOutput(stdout)`（空输出/坏 JSON/非数组一律 `null`，不伪装成 0 条轨）、`compareTracks(expected, actual)`——只比**轨数**与**每条轨的条目数**；
+- 交付端口在草稿生成后跑 `capcut tracks`，失败或解析不出就 `undefined`/`null`，经 `JianyingPortResult.actualTracks` 传给 QA；
+- `buildJianyingChecks` 新增 B 类 `draft_tracks`：一致 → pass「轨 2 条，与期望一致」；不同 → warn 指出「轨数 1 ≠ 期望 2」或「第 1 条轨条目 1 ≠ 期望 2」；读不到 → warn「读不到草稿的轨信息」；没有期望轨（旧计划）→ 不出这条检查。
+
+**为什么只比轨数与条目数**：名字由适配器按 `displayName` 生成，改名不算错；时长侧车 `sumDurationUs` 已经单独校过一次，这里再校会把同一个漂移报两遍。
+
+**为什么判 warn 不判 fail**：轨信息是附加证据，读不到不该让一次真交付失败；但也不能判 pass——「没核到」与「核过且一致」必须分开。
+
+**验收**：`tests/draft-tracks.test.ts` 6 例 + `tests/draft-tracks-check.test.ts` 4 例。全量 **296 文件 / 1879 用例 PASS**；`npx tsc -b --noEmit` 0 error。
 

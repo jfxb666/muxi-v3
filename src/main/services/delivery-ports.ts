@@ -4,6 +4,8 @@ import { getDatabase } from "../database/connection";
 import { DeliveryError, type DeliveryErrorCode } from "../edit-plan/errors";
 import type { CepOverlay, CepSpec } from "../edit-plan/schemas";
 import { draftManifest, draftTracks } from "../edit-plan/draft-manifest";
+import { parseTracksOutput, type ActualTrack } from "../edit-plan/draft-tracks";
+import { createDraftCliRunner, defaultCapcutCliPath } from "./draft-library-probe";
 import {
   ffmpegBurnSubtitles,
   ffmpegRenderSegments,
@@ -257,6 +259,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         const draft = result.drafts[0];
         if (!draft) throw new DeliveryError("capcut_spawn_failed", "capcut-cli 未返回草稿结果");
         const sidecar = await readSidecar(result.multiTimeline.draftPath);
+        const actualTracks = await readActualTracks(result.multiTimeline.draftPath);
         context.onProgress({ stage: "verifying_draft", percent: 90 });
         return {
           draftName: draft.draftName,
@@ -278,6 +281,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
           sequence: spec.segments.map((segment) => segment.assetId),
           manifest: draftManifest(spec),
           tracks: draftTracks(spec),
+          actualTracks,
         };
       } catch (error) {
         if (error instanceof DeliveryError) throw error;
@@ -305,4 +309,21 @@ export function classifyCapcutFailure(message: string): DeliveryErrorCode {
   if (/加密|不可读取|无法识别|非剪映|5\.9|write_guard|refuse|模板/i.test(text)) return "capcut_unsupported_library";
   if (/lint|校验|时间线|结构/i.test(text)) return "capcut_lint_failed";
   return "capcut_spawn_failed";
+}
+
+/**
+ * 从草稿里读真实轨（§26.60）。
+ *
+ * 读不到就返回 null，让 QA 判「没核到」而不是「一致」——轨信息是附加证据，
+ * 拿不到不该让整次交付失败，但也不该假装核过。
+ */
+async function readActualTracks(draftPath: string): Promise<ActualTrack[] | null> {
+  try {
+    const run = createDraftCliRunner(defaultCapcutCliPath());
+    const outcome = await run(["tracks", draftPath]);
+    if (outcome.status !== 0) return null;
+    return parseTracksOutput(outcome.stdout);
+  } catch {
+    return null;
+  }
 }
