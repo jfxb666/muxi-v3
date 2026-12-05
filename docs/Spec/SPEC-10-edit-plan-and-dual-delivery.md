@@ -4507,3 +4507,19 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **221 文件 / 1514 用例 PASS**；`npm run build` PASS。
 
 **过程中被编译器纠正两处**：`EditPlanRowDto` 不存在（类型是 `EditPlanViewDto`）；import 追加位置靠 import 语句锚点，先写的裸字符串拼接因 `CRLF` 与既有 `import { ... }` 形状不同而 MISS。
+
+### 25.149 选中计划与入口下拉不许各说各话（2026-12-05，第一百四十九轮）
+
+**问题**：从队列点一条任务、或面板恢复上次的计划后，选中的是「某版计划」，而顶部的批次/方案下拉可能还停在别的地方。同一个界面上两处在说不同的话——用户以为「当前生成入口就是这条计划所属的批次」，一按生成却落到另一批。
+
+**做法**：`src/renderer/src/lib/delivery-entry-sync.ts`：
+
+- `entryFromPlan(plan)`：从计划反查 `{batchId, variantId}`；`batchId` 为空则返回 `null`（不搬数据）；`variantId` 为空时给 `""`，让下拉**至少指向同一批**；
+- `syncEntry(current, incoming)`：一致时返回 `null`，避免每次渲染触发多余 `setState`；
+- `clearVariantOnBatchChange(nextBatchId, current)`：换批次清掉上一批的方案 id，同一批则原样返回**同一引用**。
+
+**关键的同步方向**：面板里用 `useEffect([plan])` + `lastSyncedPlan` ref，只在**选中计划换人**时对齐下拉。用户手动改下拉不会把计划弹回去——那是一次「浏览」，不是「切换在看哪条计划」。若用 `[plan, genBatch, genVariant]` 做依赖，手改下拉会被 effect 立刻纠正回计划所属批次，等于禁用下拉。
+
+**测试**：`tests/delivery-entry-sync.test.ts` 5 例（反查、缺批次/无计划、方案为空、幂等、换批次清理）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **222 文件 / 1519 用例 PASS**；`npm run build` PASS。

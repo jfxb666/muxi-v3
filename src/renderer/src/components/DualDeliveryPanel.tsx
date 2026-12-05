@@ -63,6 +63,7 @@ import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEn
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
+import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-sync";
 import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory } from "../lib/delivery-selection-memory";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 
@@ -699,6 +700,16 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
   }
 
   const plan = plans.find((item) => item.id === selectedPlanId) ?? null;
+  // 选中计划变了对齐入口下拉；只跟 selection 走，用户手改下拉不会被弹回（§25.149）。
+  const lastSyncedPlan = useRef("");
+  useEffect(() => {
+    if (!plan || lastSyncedPlan.current === plan.id) return;
+    lastSyncedPlan.current = plan.id;
+    const incoming = entryFromPlan(plan);
+    if (!incoming) return;
+    setGenBatch(incoming.batchId);
+    setGenVariant(incoming.variantId);
+  }, [plan]);
   const [diff, setDiff] = useState<EditPlanDiffDto | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   useEffect(() => {
@@ -1184,8 +1195,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           className="mui-input !py-1 !text-[10px]"
           value={genBatch}
           onChange={(event) => {
-            setGenBatch(event.target.value);
-            setGenVariant("");
+            const next = clearVariantOnBatchChange(event.target.value, { batchId: genBatch, variantId: genVariant });
+            setGenBatch(next.batchId);
+            setGenVariant(next.variantId);
             try {
               window.localStorage.setItem(memoryKey, serializeEntryMemory({ batchId: event.target.value, variantId: "" }));
             } catch {
