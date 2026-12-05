@@ -59,6 +59,7 @@ import { isActivationKey, isRowMoveKey, nextRowIndex } from "../lib/plan-keyboar
 import { elapsedSince, estimateRemainingMs, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import { EditPlanSegmentEditor, type DraftSegment } from "./EditPlanSegmentEditor";
 import { DeliveryJobCard } from "./DeliveryJobCard";
+import { PolicyNotesPanel } from "./PolicyNotesPanel";
 import { DeliveryQueue } from "./DeliveryQueue";
 import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
 import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
@@ -1154,6 +1155,7 @@ export function DualDeliveryPanel({
             )}
           </details>
         )}
+      <PolicyNotesPanel />
       {dialog}
       <PanelHead
         title="双交付（CEP）"
