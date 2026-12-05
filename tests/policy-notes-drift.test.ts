@@ -36,6 +36,18 @@ describe("待拍板口径：界面与 SPEC 同源（SPEC-10 §26.146）", () => 
     expect(section).not.toContain("本轮按「不循环」写入");
   });
 
+  it("决策清单表恰好 4 行，且每行都指到存在的正文（§26.147）", () => {
+    const start = SPEC.indexOf("### 26.2");
+    const section = SPEC.slice(start, SPEC.indexOf("### 26.3"));
+    const rows = section.split("\n").filter((line) => line.startsWith("| ") && !line.startsWith("| 事项") && !line.startsWith("| ---"));
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      const pointer = /下文第 ([123]) 条|§(26\.\d+)/.exec(row);
+      expect(pointer, `这一行没有指到正文：${row.slice(0, 20)}`).not.toBeNull();
+      if (pointer?.[2]) expect(SPEC).toContain(`### ${pointer[2]}`);
+    }
+  });
+
   it("界面文案里的行号必须落在适配器文件内（行号漂了就等于指错地方）", () => {
     const note = policyQuestion("video-template-loop").current;
     const match = /jianying-adapter\.ts:(\d+)-(\d+)/.exec(note);

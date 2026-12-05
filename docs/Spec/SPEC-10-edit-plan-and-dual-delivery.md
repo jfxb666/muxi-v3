@@ -1729,6 +1729,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百二十二轮：计划维度单一来源（`src/renderer/src/lib/delivery-plan-view.ts`、`queue-filter-memory.ts`，§26.144）—— 删掉「没有入口」的 `planOnly` 字段。 |
 | 2026-12-06 | 第三百二十三轮：失效的计划筛选（`src/renderer/src/lib/delivery-plan-view.ts`，§26.145）—— 空列表必须给理由。 |
 | 2026-12-06 | 第三百二十四轮：口径说法与正文对齐（`src/shared/policy-notes.ts`、§26.2，§26.146）—— 界面说「铺满」、文档说「不循环」，行号还指错了地方。 |
+| 2026-12-06 | 第三百二十五轮：待决清单收口（SPEC §26.2 索引表、§26.147，§26.147）—— 四条待拍板事项有了索引、影响面与改动落点，正文仍只有一处。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5259,6 +5260,13 @@ expect(service).not.toContain("export interface BackupManifest {");
 
 ### 26.2 留空项（等产品口径，未擅自改契约）
 
+| 事项 | 代码现在的口径 | 一旦改要动哪里 | 影响面 | 详见 |
+| --- | --- | --- | --- | --- |
+| 片尾/模板素材没登记为项目素材 | 按路径查 `assets`，查不到就跳过该轨并告警 | `src/main/edit-plan/from-variant.ts` 的 `resolveOverlay`（放宽契约要同时改 `overlaySchema`） | 库导入的片尾/模板会少一条轨，成片/草稿与预期不符 | 下文第 1 条 |
+| 批次时长预算算不算片尾 | 只算主轨；含片尾超窗只给警告不拒绝 | `src/main/services/edit-plan-service.ts` 的窗口检查 + `from-variant.ts` 的预算告警 | 有片尾的方案在窗口上界附近可能「预算过、含片尾超窗」 | 下文第 2 条 |
+| 视频模板的 `loop` 字段口径 | 适配器按自身时长重复铺满；`overlay.loop` 只在 image 模板为 true | `from-variant.ts:204`（写字段）或 `overlaySchema`（删字段） | 换人改实现时按字段理解会把「铺满」改成「只出现一次」 | 下文第 3 条 |
+| 一条草稿多时间线 vs 一方案一草稿 | 一方案一计划、一计划一草稿 | `delivery_jobs` 的键要从计划级上提到批次级（状态机、幂等、恢复、验收都会动） | 同一批次失去「在一条草稿里横向比较」的能力 | §26.5 |
+
 1. **`overlay.assetId` 必填 vs 素材库资产未必登记。** CEP 的 `overlaySchema` 要求 `assetId`（1–64 字符）与 `assetSha256`，而 `outro_library` / `presentation_templates` 里的素材是用户导入的库资产，**不一定**在 `assets` 表里登记过。当前处置：按路径查 `assets`，查不到就跳过该轨并写告警「素材未登记为项目素材（缺 SHA-256），暂未写入 CEP」。三种可选口径：
    - (a) 保持现状（缺登记就不写轨，安静降级）；
    - (b) 放宽契约：`assetId`/`assetSha256` 允许为 null，取 `libraryId` + `relPath` 寻址；
@@ -7358,3 +7366,15 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   - 新增 `tests/policy-notes-drift.test.ts` 3 例：每条口径的关键词必须出现在 §26.2 里；§26.2 必须按实测说「重复铺满整条时间线」且不得再出现「不循环」；界面文案里的行号必须落在适配器文件行数内（行号漂了就等于指错地方）。
 - **为什么不直接改行为**：`loop` 是契约字段，改它等于替产品拍板；本轮只让文档与界面说同一句真话。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **339 文件 / 2144 用例 PASS**、`npm run build` PASS。
+
+## 26.147 待决清单的用法（收口，不新增代码路径）
+
+§26.2 那张表是**索引**，正文仍在下文第 1–3 条与 §26.5——同一件事只有一处正文，表里只放指针，避免两处各写一遍再互相漂移（§26.146 就是那么漂的）。
+
+- **谁改**：产品拍板后，由实现者一次改到位：契约（`overlaySchema` / `delivery_jobs` 键）＋服务层＋界面文案＋SPEC 正文，四处同一轮改完。
+- **改完要连带改什么**：`src/shared/policy-notes.ts` 里对应条目必须同步（它出现在面板底部与受影响方案行上），否则 `tests/policy-notes-drift.test.ts` 会红。
+- **不改的时候**：这条口径问题一直是「已记录、未拍板」，不是缺陷——SPEC 与界面都这么写，验收报告里按「待决策」列，不记为 FAIL。
+- **一旦拍板改口径**：验收要补一行到 `tests/acceptance-run.test.ts`（现有 34 行），证据重跑后 `ACCEPTANCE_REPORT.md` 计数同步；`npm run status` 会顺带刷新一页纸。
+
+**验证**：`tests/policy-notes-drift.test.ts` 4 例——每条口径的关键词在 §26.2 正文里、§26.2 按实测描述铺满行为且不再写「不循环」、界面文案行号落在适配器文件内、决策清单表恰好 4 行且每行都指到存在的正文（`下文第 N 条` 或 `§26.x`）。
+
