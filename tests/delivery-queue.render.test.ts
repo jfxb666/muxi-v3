@@ -224,3 +224,13 @@ describe("筛选栈（§26.139）", () => {
     expect(render([job({ id: "job_plain" })])).not.toContain('data-testid="filter-stack"');
   });
 });
+
+describe("筛选后的覆盖度（§26.140）", () => {
+  it("筛掉一部分时，筛选栈里带上「队列 N 条中 M 条在显示」", () => {
+    const failed = job({ id: "job_fail", status: "failed", error: { code: "ffmpeg_exit", message: "第 3 段渲染失败", retryable: true } });
+    const ok = job({ id: "job_ok", editPlanId: "plan_other", status: "succeeded" });
+    const keys = failureBreakdown([failed]);
+    const markup = render([failed, ok], "", keys[0]?.key ?? null);
+    expect(markup).toContain("队列 2 条中 1 条在显示");
+  });
+});

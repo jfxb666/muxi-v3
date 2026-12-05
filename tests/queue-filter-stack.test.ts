@@ -33,3 +33,27 @@ describe("筛选栈（§26.139）", () => {
     expect(stack.layers).toEqual(["环境类 2"]);
   });
 });
+
+describe("筛选后的覆盖度（§26.140）", () => {
+  it("筛掉了一部分时补一句「队列 N 条中 M 条在显示」", () => {
+    const stack = filterStack({ plan: "失败 2", group: null, planGroup: null }, { shown: 2, total: 9 });
+    expect(stack.text).toBe("筛选：失败 2（队列 9 条中 2 条在显示）");
+  });
+
+  it("一条都没筛掉时不补（说了等于没说）", () => {
+    const stack = filterStack({ plan: "失败 2", group: null, planGroup: null }, { shown: 9, total: 9 });
+    expect(stack.text).toBe("筛选：失败 2");
+  });
+
+  it("没筛时即使给了总数也不出现任何文字", () => {
+    expect(filterStack({ plan: null, group: null, planGroup: null }, { shown: 0, total: 9 }).text).toBe("");
+  });
+
+  it("总数缺失/负数/小数都不写出奇怪的句子", () => {
+    expect(filterStack({ plan: "失败 2", group: null, planGroup: null }, { shown: 2, total: Number.NaN }).text).toBe("筛选：失败 2");
+    expect(filterStack({ plan: "失败 2", group: null, planGroup: null }, { shown: 2, total: -1 }).text).toBe("筛选：失败 2");
+    expect(filterStack({ plan: "失败 2", group: null, planGroup: null }, { shown: 1.6, total: 4.8 }).text).toBe(
+      "筛选：失败 2（队列 4 条中 1 条在显示）",
+    );
+  });
+});

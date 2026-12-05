@@ -76,11 +76,15 @@ export function DeliveryQueue({
   const selection = selectionNote(selectedRowCount(jobs, selectedPlanId));
   const activeGroup = filter ? groups.find((group) => group.key === filter) : undefined;
   // 三种筛选收成一句话 + 一次清除（§26.139）：同时开着时，各自一个清除按钮会让人不知道还剩几层。
-  const stack = filterStack({
-    plan: planView ? planViewLabel(planView, jobs) : null,
-    group: activeGroup ? activeGroup.label + " " + activeGroup.count : null,
-    planGroup: planOnly ? "组 …" + planOnly.slice(-6) : null,
-  });
+  const stack = filterStack(
+    {
+      plan: planView ? planViewLabel(planView, jobs) : null,
+      group: activeGroup ? activeGroup.label + " " + activeGroup.count : null,
+      planGroup: planOnly ? "组 …" + planOnly.slice(-6) : null,
+    },
+    // 筛选之后最常被问「我是不是漏看了」，所以带上「显示几条 / 共几条」（§26.140）。
+    { shown: visible.length, total: jobs.length },
+  );
 
   return (
     <div className="px-3 pt-2.5" data-testid="delivery-queue">

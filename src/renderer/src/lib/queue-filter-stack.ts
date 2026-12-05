@@ -14,6 +14,13 @@ export interface FilterStackLayers {
   planGroup: string | null;
 }
 
+export interface FilterStackTotals {
+  /** 筛完之后还显示几条。 */
+  shown: number;
+  /** 队列总条数（筛之前）。 */
+  total: number;
+}
+
 export interface FilterStack {
   /** 开着的层数；0 表示没有筛选。 */
   count: number;
@@ -29,13 +36,17 @@ function clean(value: string | null): string {
   return typeof value === "string" && value.trim() !== EMPTY_LAYER ? value.trim() : EMPTY_LAYER;
 }
 
-export function filterStack(layers: FilterStackLayers): FilterStack {
+export function filterStack(layers: FilterStackLayers, totals?: FilterStackTotals): FilterStack {
+  // 筛选之后最常被问的是「我是不是漏看了」，所以带上「显示几条 / 共几条」（§26.140）。
+  const shown = totals && Number.isFinite(totals.shown) && totals.shown >= 0 ? Math.floor(totals.shown) : null;
+  const total = totals && Number.isFinite(totals.total) && totals.total >= 0 ? Math.floor(totals.total) : null;
+  const coverage = shown !== null && total !== null && shown < total ? "（队列 " + total + " 条中 " + shown + " 条在显示）" : "";
   const ordered = [clean(layers.plan), clean(layers.group), clean(layers.planGroup)].filter((item) => item !== EMPTY_LAYER);
   if (ordered.length === 0) return { count: 0, text: "", layers: [] };
   return {
     count: ordered.length,
     // 一层时不写「筛选 1 项」——那只是把原文又说了一遍。
-    text: ordered.length === 1 ? "筛选：" + ordered[0] : "筛选 " + ordered.length + " 项：" + ordered.join(" · "),
+    text: (ordered.length === 1 ? "筛选：" + ordered[0] : "筛选 " + ordered.length + " 项：" + ordered.join(" · ")) + coverage,
     layers: ordered,
   };
 }

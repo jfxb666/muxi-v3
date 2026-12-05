@@ -1722,6 +1722,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十五轮：组头状态分布（`src/renderer/src/lib/delivery-queue.ts`，§26.137）—— 只列出现过的档，按最需要看的顺序。 |
 | 2026-12-06 | 第三百一十六轮：点组头只看这一组（`src/renderer/src/lib/delivery-queue.ts`，§26.138）—— 组从视觉分组变成可用的筛选。 |
 | 2026-12-06 | 第三百一十七轮：筛选栈（`src/renderer/src/lib/queue-filter-stack.ts`，§26.139）—— 三种筛选一句话 + 一次清除。 |
+| 2026-12-06 | 第三百一十八轮：筛选覆盖度（`src/renderer/src/lib/queue-filter-stack.ts`，§26.140）—— 筛掉一部分才补「显示 N / 共 M」。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7278,3 +7279,14 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   - 组件把两个旧清除按钮（`plan-only-clear`、`plan-view-clear`）换成一行 `data-testid="filter-stack"` + 一次清除 `data-testid="filter-clear-all"`（同一次点击把三层都清掉）。
 - **测试**：`tests/queue-filter-stack.test.ts` 5 例（空、单层、多层固定顺序、空白算没筛、null/空串混传）；`tests/delivery-queue.render.test.ts` 2 例（有筛选时出现且含「筛选：」与清除按钮；无筛选时不出现）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **336 文件 / 2118 用例 PASS**、`npm run build` PASS。
+
+## 26.140 筛选栈补上「显示几条 / 共几条」
+
+- **问题**：§26.139 的筛选栈只说「筛了什么」，不说「筛掉了多少」。筛选之后最常被问的就是「我是不是漏看了」——而现在只能靠数行、或先清除再数。
+- **改法**：`filterStack(layers, totals?)` 增加可选 `{shown, total}`，**只在真的筛掉了一部分时**补一句「（队列 9 条中 2 条在显示）」：
+  - 一条都没筛掉不补（说了等于没说）；
+  - 没筛时即使给了总数也不出现任何文字；
+  - 总数缺失 / NaN / 负数一律不写，小数向下取整（`1.6/4.8` → 「队列 4 条中 1 条」）——不写出 `队列 4.8 条` 这种句子。
+  - 组件传入 `{shown: visible.length, total: jobs.length}`。
+- **测试**：`tests/queue-filter-stack.test.ts` 4 例（补一句、不补、没筛、异常数字）；`tests/delivery-queue.render.test.ts` 1 例（真实渲染里出现「队列 2 条中 1 条在显示」）。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **336 文件 / 2123 用例 PASS**、`npm run build` PASS。
