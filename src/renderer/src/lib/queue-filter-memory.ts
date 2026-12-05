@@ -1,18 +1,18 @@
 import { PLAN_BUCKET_COPY, type PlanView } from "./delivery-plan-view";
 
 /**
- * 队列筛选的记忆（§26.141）。
+ * 队列筛选的记忆（§26.141 / §26.144）。
  *
- * `planView` / `filter` / `planOnly` 原本都是组件内 state：去批次页看一眼再回来，
- * 三层筛选全清空。多版本排查恰恰是「筛好 → 去别处看 → 回来接着筛」，所以按项目记一份。
+ * `planView` / `filter` 原本都是组件内 state：去批次页看一眼再回来，筛选全清空。
+ * 多版本排查恰恰是「筛好 → 去别处看 → 回来接着筛」，所以按项目记一份。
  *
- * 只是**记住用户的选择**，不含任何业务事实：键与 §25.148 的计划选择记忆同一套前缀策略，
- * 读不到 / 存坏了 / 形状认不出都退回「没有筛选」，不抛错、不猜。
+ * **只剩两层**：计划维度只有 `planView` 一个来源（`kind:"plan"` 就是「只看这一组」），
+ * 原来并列的 `planOnly` 已删——两个字段表达同一件事，是下一个「以为有、其实没有」的坑。
+ * 旧版本存下的 `planOnly` 读到时忽略，不迁移、不解释。
  */
 export interface QueueFilterMemory {
   planView: PlanView | null;
   filter: string | null;
-  planOnly: string | null;
 }
 
 const KEY_PREFIX = "muxi.cep.queueFilters.";
@@ -54,12 +54,11 @@ export function parseFilterMemory(raw: string | null): QueueFilterMemory | null 
   const memory: QueueFilterMemory = {
     planView: planViewOf(source.planView),
     filter: textOrNull(source.filter, 32),
-    planOnly: textOrNull(source.planOnly, 64),
   };
-  return memory.planView === null && memory.filter === null && memory.planOnly === null ? null : memory;
+  return memory.planView === null && memory.filter === null ? null : memory;
 }
 
 export function serializeFilterMemory(memory: QueueFilterMemory): string | null {
-  if (memory.planView === null && memory.filter === null && memory.planOnly === null) return null;
-  return JSON.stringify({ planView: memory.planView, filter: memory.filter, planOnly: memory.planOnly });
+  if (memory.planView === null && memory.filter === null) return null;
+  return JSON.stringify({ planView: memory.planView, filter: memory.filter });
 }

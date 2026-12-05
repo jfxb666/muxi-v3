@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterByPlan, groupStatusCounts, planQueueGroups, scopedJobs } from "../src/renderer/src/lib/delivery-queue";
+import { groupStatusCounts, planQueueGroups, scopedJobs } from "../src/renderer/src/lib/delivery-queue";
 import { failureBreakdown } from "../src/renderer/src/lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
 
@@ -104,25 +104,25 @@ describe("组内状态分布（§26.137）", () => {
   });
 });
 
-describe("只看某一组（§26.138）", () => {
+describe("只看某一组（§26.138 / §26.144）", () => {
   it("按计划 id 过滤，组内与组间顺序都不变", () => {
     const rows = [
       row({ id: "j1", editPlanId: "plan_a" }),
       row({ id: "j2", editPlanId: "plan_b" }),
       row({ id: "j3", editPlanId: "plan_a" }),
     ];
-    expect(filterByPlan(rows, "plan_a").map((item) => item.id)).toEqual(["j1", "j3"]);
-    expect(filterByPlan(rows, null).map((item) => item.id)).toEqual(["j1", "j2", "j3"]);
+    expect(scopedJobs(rows, { kind: "plan", planId: "plan_a" }).map((item) => item.id)).toEqual(["j1", "j3"]);
+    expect(scopedJobs(rows, null).map((item) => item.id)).toEqual(["j1", "j2", "j3"]);
   });
 
-  it("空串视为「不过滤」——界面传空字符串时不至于一条都不显示", () => {
-    const rows = [row({ id: "j1", editPlanId: "plan_a" })];
-    expect(filterByPlan(rows, "")).toHaveLength(1);
+  it("没有视图时原样返回（不排序、不过滤）", () => {
+    const rows = [row({ id: "j1", editPlanId: "plan_a" }), row({ id: "j2", editPlanId: "plan_b" })];
+    expect(scopedJobs(rows, null)).toHaveLength(2);
   });
 
   it("计划不在队列里时返回空数组，而不是退回全部（否则会显示成「筛了但没筛」）", () => {
     const rows = [row({ id: "j1", editPlanId: "plan_a" })];
-    expect(filterByPlan(rows, "plan_gone")).toEqual([]);
+    expect(scopedJobs(rows, { kind: "plan", planId: "plan_gone" })).toEqual([]);
   });
 });
 
@@ -133,21 +133,21 @@ describe("归组计数与列表同源（§26.142）", () => {
       row({ id: "j2", editPlanId: "plan_b" }),
       row({ id: "j3", editPlanId: "plan_a" }),
     ];
-    expect(scopedJobs(rows, { planView: null, planOnly: "plan_a" }).map((item) => item.id)).toEqual(["j1", "j3"]);
+    expect(scopedJobs(rows, { kind: "plan", planId: "plan_a" }).map((item) => item.id)).toEqual(["j1", "j3"]);
   });
 
   it("没有作用域时原样返回（不排序、不过滤）", () => {
     const rows = [row({ id: "j2" }), row({ id: "j1" })];
-    expect(scopedJobs(rows, { planView: null, planOnly: null }).map((item) => item.id)).toEqual(["j2", "j1"]);
+    expect(scopedJobs(rows, null).map((item) => item.id)).toEqual(["j2", "j1"]);
   });
 
-  it("计划档与只看组叠加：先按档筛，再按组筛", () => {
+  it("计划维度是单一作用域：档与「只看某一组」不再叠加（同一个字段）", () => {
     const rows = [
       row({ id: "j1", editPlanId: "plan_a", status: "succeeded" }),
       row({ id: "j2", editPlanId: "plan_b", status: "failed" }),
     ];
-    const scoped = scopedJobs(rows, { planView: { kind: "plan", planId: "plan_b" }, planOnly: "plan_a" });
-    expect(scoped).toEqual([]);
+    expect(scopedJobs(rows, { kind: "plan", planId: "plan_b" }).map((item) => item.id)).toEqual(["j2"]);
+    expect(scopedJobs(rows, { kind: "bucket", bucket: "failed" }).map((item) => item.id)).toEqual(["j2"]);
   });
 
   it("计数只数作用域内的失败：筛到 plan_a 后不该再出现 plan_b 的那条失败", () => {
@@ -155,7 +155,7 @@ describe("归组计数与列表同源（§26.142）", () => {
       row({ id: "j1", editPlanId: "plan_a", status: "failed", error: { code: "ffmpeg_exit", message: "x", retryable: true } }),
       row({ id: "j2", editPlanId: "plan_b", status: "failed", error: { code: "ffmpeg_exit", message: "y", retryable: true } }),
     ];
-    const scoped = scopedJobs(rows, { planView: null, planOnly: "plan_a" });
+    const scoped = scopedJobs(rows, { kind: "plan", planId: "plan_a" });
     const groups = failureBreakdown(scoped);
     expect(groups.reduce((sum, group) => sum + group.count, 0)).toBe(1);
   });

@@ -66,7 +66,7 @@ describe("计划分档与只看某一档（SPEC-10 §25.145）", () => {
   it("文案说清在看什么、涉及几个计划", () => {
     const jobs = [job("d", "succeeded"), job("d", "failed"), job("e", "succeeded"), job("e", "failed")];
     expect(planViewLabel({ kind: "bucket", bucket: "partial" }, jobs)).toBe("只看部分成功（2 个计划）");
-    expect(planViewLabel({ kind: "plan", planId: "d" }, jobs)).toBe("只看 1 个计划");
+    expect(planViewLabel({ kind: "plan", planId: "d" }, jobs)).toBe("只看 …d");
   });
 });
 

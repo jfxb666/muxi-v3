@@ -11,14 +11,14 @@ describe("队列筛选的记忆（§26.141）", () => {
   });
 
   it("往返一致：档位、失败归组、只看组三层都记得住", () => {
-    const memory = { planView: { kind: "bucket", bucket: "failed" } as const, filter: "retryable", planOnly: "plan_a" };
+    const memory = { planView: { kind: "bucket", bucket: "failed" } as const, filter: "retryable" };
     const raw = serializeFilterMemory(memory);
     expect(raw).not.toBeNull();
     expect(parseFilterMemory(raw)).toEqual(memory);
   });
 
-  it("三层都空时不写（存一个空对象只会让下次判断更绕）", () => {
-    expect(serializeFilterMemory({ planView: null, filter: null, planOnly: null })).toBeNull();
+  it("两层都空时不写（存一个空对象只会让下次判断更绕）", () => {
+    expect(serializeFilterMemory({ planView: null, filter: null })).toBeNull();
     expect(parseFilterMemory(null)).toBeNull();
     expect(parseFilterMemory("")).toBeNull();
   });
@@ -34,12 +34,19 @@ describe("队列筛选的记忆（§26.141）", () => {
     expect(parseFilterMemory(JSON.stringify({ planView: { kind: "plan" }, filter: "retryable" }))).toEqual({
       planView: null,
       filter: "retryable",
-      planOnly: null,
     });
   });
 
-  it("只看组只记计划 id，长度被截断（不把异常长的串整段存回界面）", () => {
-    const parsed = parseFilterMemory(JSON.stringify({ planOnly: "p".repeat(200) }));
-    expect(parsed?.planOnly).toHaveLength(64);
+  it("「只看某一组」现在存在 planView 里，超长 id 被截断", () => {
+    const parsed = parseFilterMemory(JSON.stringify({ planView: { kind: "plan", planId: "p".repeat(200) } }));
+    expect(parsed?.planView?.kind).toBe("plan");
+    expect(parsed?.planView?.kind === "plan" ? parsed.planView.planId : "").toHaveLength(64);
+  });
+
+  it("旧版本存下的 planOnly 被忽略，不迁移、也不假装成筛选（§26.144）", () => {
+    expect(parseFilterMemory(JSON.stringify({ planOnly: "plan_a", filter: "retryable" }))).toEqual({
+      planView: null,
+      filter: "retryable",
+    });
   });
 });

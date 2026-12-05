@@ -1726,6 +1726,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十九轮：筛选按项目记住（`src/renderer/src/lib/queue-filter-memory.ts`，§26.141）—— 去别处看完回来还是原样。 |
 | 2026-12-06 | 第三百二十轮：归组计数与列表同源（`src/renderer/src/lib/delivery-queue.ts`，§26.142）—— 数字必须等于「点下去会看到什么」。 |
 | 2026-12-06 | 第三百二十一轮：选档即收起更窄的组（`src/renderer/src/lib/delivery-plan-view.ts`，§26.143）—— 档比组宽，选档是换一层而不是加一层。 |
+| 2026-12-06 | 第三百二十二轮：计划维度单一来源（`src/renderer/src/lib/delivery-plan-view.ts`、`queue-filter-memory.ts`，§26.144）—— 删掉「没有入口」的 `planOnly` 字段。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7321,3 +7322,15 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - 没有把 `planBuckets` 改成按 `planOnly` 算：那样档按钮会跟着组变，用户会失去「这一档一共有几份计划」这个全局量。
 - **测试**：`tests/delivery-plan-view.test.ts` 2 例（换档/取消、从「只看计划」切到档视图）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2135 用例 PASS**、`npm run build` PASS。
+
+## 26.144 计划维度只留一个来源：「只看某一组」并入 `planView`
+
+- **问题**：同一件事有两个字段——`planOnly: string`（§26.138 的组筛选）与 `planView.kind:"plan"`（§25.145 的视图类型）。界面上只产出前一个，后一个只能靠记忆文件里残存：`parseFilterMemory` 会把它读回来，`planViewLabel` 会为它写「只看 1 个计划」，但用户**没有任何入口**能让它出现。这正是「以为有、其实没有」的坑，紧挨着 §26.141 的记忆恢复。
+- **改法**：
+  - `delivery-plan-view.ts`：新增 `togglePlanView(current, planId)`（同一组再点取消）；`planViewLabel` 的 `kind:"plan"` 文案从「只看 1 个计划」改成「只看 …a4xb6t」——说不出是哪一组的话，这条筛选等于没写。
+  - `delivery-queue.ts`：`scopedJobs(rows, planView)` 只吃一个视图参数；删除 `filterByPlan`（两个字段并存时才需要）。
+  - 组件：删掉 `planOnly` state，组头改用 `togglePlanView`；「全部清除」只清 `planView` 与 `filter` 两处。
+  - `queue-filter-stack.ts`：层数从 3 降到 2（计划维度 → 失败归组），`planGroup` 字段删除。
+  - `queue-filter-memory.ts`：`QueueFilterMemory` 只剩 `{planView, filter}`；**旧版本存下的 `planOnly` 读到时忽略**，不迁移、不解释成筛选。
+- **测试**：新增/改写 5 例——`parseFilterMemory` 忽略旧 `planOnly`、「只看某一组」存在 `planView` 里且超长 id 截断、`scopedJobs` 单一作用域（档与组不再叠加）、`planViewLabel` 说出组号、筛选栈两层。既有 3 处断言随契约更新。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2136 用例 PASS**、`npm run build` PASS。

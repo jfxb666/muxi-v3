@@ -72,13 +72,25 @@ export function planViewJobs(jobs: DeliveryJobViewDto[], view: PlanView | null):
  * 于是「点了显示 0 条」被读成「这一档坏了」。所以选档即收起更窄的那一层（组），
  * 单点同一档仍是取消。
  */
+/**
+ * 点组头后的视图（§26.144）。
+ *
+ * 「只看某一组」与「只看某个计划」是同一件事：原来用两个字段（`planOnly` 与
+ * `planView.kind:"plan"`）表达，界面上只产出一个，另一个只能靠记忆文件里残存——
+ * 现在统一成 `planView`，点同一组再点取消。
+ */
+export function togglePlanView(current: PlanView | null, planId: string): PlanView | null {
+  if (current?.kind === "plan" && current.planId === planId) return null;
+  return { kind: "plan", planId };
+}
+
 export function toggleBucketView(current: PlanView | null, bucket: PlanBucket): PlanView | null {
   if (current?.kind === "bucket" && current.bucket === bucket) return null;
   return { kind: "bucket", bucket };
 }
 
 export function planViewLabel(view: PlanView, jobs: DeliveryJobViewDto[]): string {
-  if (view.kind === "plan") return "只看 1 个计划";
+  if (view.kind === "plan") return "只看 …" + view.planId.slice(-6);
   const group = planBuckets(jobs).find((item) => item.bucket === view.bucket);
   const count = group?.planIds.length ?? 0;
   return `只看${PLAN_BUCKET_COPY[view.bucket]}（${count} 个计划）`;

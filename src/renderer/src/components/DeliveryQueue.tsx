@@ -5,7 +5,7 @@ import { artifactPathOf, heartbeatNote, planQueueGroups, queueLine, queuePlanLin
 import { retryButtonLabel, retrySplit } from "../lib/delivery-retry-env";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
-import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, toggleBucketView, type PlanView } from "../lib/delivery-plan-view";
+import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, toggleBucketView, togglePlanView, type PlanView } from "../lib/delivery-plan-view";
 import { untrackedNote, untrackedPlans } from "../lib/delivery-untracked";
 import { filterStack } from "../lib/queue-filter-stack";
 import { filterMemoryKey, parseFilterMemory, serializeFilterMemory } from "../lib/queue-filter-memory";
@@ -76,14 +76,13 @@ export function DeliveryQueue({
   const storageKey = projectId ? filterMemoryKey(projectId) : null;
   // 惰性初始化：首帧就是上次的样子，不闪一下「全部」再跳回筛选态。
   const [planView, setPlanView] = useState<PlanView | null>(() => readMemory(storageKey)?.planView ?? null);
-  const [planOnly, setPlanOnly] = useState<string | null>(() => readMemory(storageKey)?.planOnly ?? null);
   const stats = queueSummary(jobs);
   const buckets = planBuckets(jobs);
   const planLine = queuePlanLine(jobs);
   const gate = retryGate({ jobs, health, escalation });
   const healthLine = queueHealthLine({ health, jobs });
   // 归组计数与列表同源：筛到某一组后，旁边那排数字必须是「点下去会看到什么」（§26.142）。
-  const scoped = scopedJobs(jobs, { planView, planOnly });
+  const scoped = scopedJobs(jobs, planView);
   const groups = failureBreakdown(scoped);
   const breakdown = breakdownLine(groups);
   const visible = prioritizeSelected(filterByGroup(scoped, filter), selectedPlanId);
@@ -101,14 +100,14 @@ export function DeliveryQueue({
   // 三层任一变化就记一份；三层都空则删键（不留空对象）。
   useEffect(() => {
     if (!storageKey) return;
-    const raw = serializeFilterMemory({ planView, filter, planOnly });
+    const raw = serializeFilterMemory({ planView, filter });
     try {
       if (raw === null) window.localStorage.removeItem(storageKey);
       else window.localStorage.setItem(storageKey, raw);
     } catch {
       // 记不住不是错误：隐私模式或配额满时，筛选状态退回本次会话有效。
     }
-  }, [storageKey, planView, filter, planOnly]);
+  }, [storageKey, planView, filter]);
 
   const activeGroup = filter ? groups.find((group) => group.key === filter) : undefined;
   // 三种筛选收成一句话 + 一次清除（§26.139）：同时开着时，各自一个清除按钮会让人不知道还剩几层。
@@ -116,8 +115,7 @@ export function DeliveryQueue({
     {
       plan: planView ? planViewLabel(planView, jobs) : null,
       group: activeGroup ? activeGroup.label + " " + activeGroup.count : null,
-      planGroup: planOnly ? "组 …" + planOnly.slice(-6) : null,
-    },
+      },
     // 筛选之后最常被问「我是不是漏看了」，所以带上「显示几条 / 共几条」（§26.140）。
     { shown: visible.length, total: jobs.length },
   );
@@ -147,8 +145,7 @@ export function DeliveryQueue({
               title="只看这一档的计划"
               onClick={() => {
                 setPlanView((current) => toggleBucketView(current, group.bucket));
-                // 选档即收起更窄的「只看这一组」：两层叠加常得到空集，看起来像这一档坏了（§26.143）。
-                setPlanOnly(null);
+                // 选档即收起更窄的「只看某一组」：两层叠加常得到空集（§26.143）。
               }}
             >
               {PLAN_BUCKET_COPY[group.bucket]} {group.planIds.length}
@@ -157,7 +154,7 @@ export function DeliveryQueue({
         {stack.count > 0 && (
           <span className="flex items-center gap-1" data-testid="filter-stack">
             <Filter size={9} style={{ color: "var(--color-text-dim)" }} />
-            <span className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }} title="按「计划档 → 失败归组 → 只看组」的顺序叠加">
+            <span className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }} title="按「计划维度 → 失败归组」的顺序叠加；计划维度里「只看某一组」比档更窄">
               {stack.text}
             </span>
             <button
@@ -166,7 +163,6 @@ export function DeliveryQueue({
               data-testid="filter-clear-all"
               onClick={() => {
                 setPlanView(null);
-                setPlanOnly(null);
                 onFilter(null);
               }}
             >
@@ -247,14 +243,14 @@ export function DeliveryQueue({
                 className="w-full px-2 py-0.5 text-left text-[9px]"
                 data-testid="queue-group"
                 title="同一方案的这几次尝试/两个目标收在一起；点一下只看这一组，再点取消"
-                onClick={() => setPlanOnly((current) => (current === group.planId ? null : group.planId))}
+                onClick={() => setPlanView((current) => togglePlanView(current, group.planId))}
                 style={{
-                  color: planOnly === group.planId ? "var(--color-primary)" : "var(--color-text-dim)",
+                  color: planView?.kind === "plan" && planView.planId === group.planId ? "var(--color-primary)" : "var(--color-text-dim)",
                   borderTop: "1px solid var(--color-border, rgba(255,255,255,0.06))",
                 }}
               >
                 {"方案 …" + group.planId.slice(-6) + " · " + group.label}
-                {planOnly === group.planId ? " · 只看这一组" : ""}
+                {planView?.kind === "plan" && planView.planId === group.planId ? " · 只看这一组" : ""}
               </button>
             )}
             {group.rows.map((job) => {
