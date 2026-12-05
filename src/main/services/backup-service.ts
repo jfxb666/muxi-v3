@@ -1,3 +1,4 @@
+import type { BackupManifestRow, BackupPreviewRow } from "../../shared/dto/maintenance";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
@@ -89,26 +90,10 @@ const manifestSchema = z.object({
   snapshotSha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 
-export interface BackupManifest {
-  formatVersion: number;
-  appVersion: string;
-  createdAt: string;
-  projectId: string;
-  projectName: string;
-  includeMedia: boolean;
-  counts: Record<string, number>;
-  snapshotSha256: string;
-}
-
-export interface BackupPreview {
-  valid: boolean;
-  manifest: BackupManifest;
-  projectName: string;
-  counts: Record<string, number>;
-  hasMedia: boolean;
-  totalBytes: number;
-  warning?: string;
-}
+// 结构定义只有一份：shared/dto/maintenance.ts（界面与主进程 import 同一份）。
+// 这里保留原名字，调用方与既有 import 路径不用跟着改。
+export type BackupManifest = BackupManifestRow;
+export type BackupPreview = BackupPreviewRow;
 
 function safeName(value: string): string {
   return value.replace(/[/\\:*?"<>|]/g, "_").slice(0, 60) || "project";

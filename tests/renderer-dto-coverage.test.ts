@@ -135,8 +135,15 @@ describe("模板、片尾、备份与诊断也已类型化", () => {
     }
     // 服务层保留自己的名字，但字段必须一致：这里靠类型断言而不是字符串比对。
     const service = readFileSync(join(ROOT, "src", "main", "services", "backup-service.ts"), "utf8");
-    expect(service).toContain("export interface BackupManifest {");
-    expect(service).toContain("snapshotSha256: string;");
+    // 服务层不再自己声明形状，只留别名：改共享 DTO 就是改服务层。
+    expect(service).toContain("export type BackupManifest = BackupManifestRow;");
+    expect(service).toContain("export type BackupPreview = BackupPreviewRow;");
+    expect(service).not.toContain("export interface BackupManifest {");
+
+    const diagnostics = readFileSync(join(ROOT, "src", "main", "services", "diagnostics-service.ts"), "utf8");
+    expect(diagnostics).toContain("export type DiagnosticsInfo = DiagnosticsInfoRow;");
+    expect(diagnostics).toContain("export type DiagnosticsExportResult = DiagnosticsExportRow;");
+    expect(diagnostics).not.toContain("export interface DiagnosticsInfo {");
   });
 
   it("模板与片尾的行定义在 shared，main 只是转出", () => {

@@ -1,3 +1,4 @@
+import type { DiagnosticsExportRow, DiagnosticsInfoRow, ToolDiagnosticRow } from "../../shared/dto/maintenance";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -14,32 +15,10 @@ const MAX_LOG_BYTES = 1024 * 1024;
 const TOOL_PROBE_TIMEOUT_MS = 12_000;
 const execFileAsync = promisify(execFile);
 
-export interface ToolDiagnostic {
-  available: boolean;
-  version: string | null;
-}
-
-export interface DiagnosticsInfo {
-  generatedAt: string;
-  appVersion: string;
-  platform: string;
-  arch: string;
-  runtime: Record<string, string>;
-  schemaVersion: number;
-  tableCounts: Record<string, number>;
-  failedJobs: number;
-  tools: { ffmpeg: ToolDiagnostic; ffprobe: ToolDiagnostic; whisper: ToolDiagnostic };
-  logFiles: Array<{ name: string; bytes: number }>;
-  warnings: string[];
-  included: string[];
-  excluded: string[];
-}
-
-export interface DiagnosticsExportResult {
-  folderPath: string;
-  info: DiagnosticsInfo;
-  files: string[];
-}
+// 结构定义只有一份：shared/dto/maintenance.ts（界面与主进程 import 同一份）。
+export type ToolDiagnostic = ToolDiagnosticRow;
+export type DiagnosticsInfo = DiagnosticsInfoRow;
+export type DiagnosticsExportResult = DiagnosticsExportRow;
 
 export interface SystemHealth {
   appVersion: string;

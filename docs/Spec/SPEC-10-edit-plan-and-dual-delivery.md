@@ -1585,6 +1585,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百七十轮：渲染层出参从扫描分组开始类型化（`shared/dto/scan.ts` + 棘轮 155 → 150，§25.170）——类型 import 也受 preload 的 rootDir 约束 |
 | 2026-12-05 | 第一百七十一轮：工程与素材出参类型搬进 shared（`shared/dto/project.ts`、`shared/dto/asset.ts`，§25.171）——素材列表行带派生列，和单行不是同一个类型 |
 | 2026-12-05 | 第一百七十二轮：模板/片尾/备份/诊断出参类型化，写入语义写明是 id 还是整行（`shared/dto/presentation.ts`、`shared/dto/maintenance.ts`，§25.172）——棘轮 138 → 127 |
+| 2026-12-05 | 第一百七十三轮：备份与诊断的结构只留一份（`backup-service.ts`、`diagnostics-service.ts`，§25.173）——服务层改为共享 DTO 的别名 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5045,3 +5046,36 @@ return db.prepare("SELECT * FROM presentation_templates WHERE enabled = 1 ORDER 
 **顺手统一的一个别名**：扫描块原本引入局部别名 `ScanResult<T>`，其余分组用 `IpcResult<T>`。同一个含义两个名字，读的人要多记一条。现在全文件统一 `IpcResult<T>`（20 处引用随之替换）。
 
 **验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS（3.54s）；`tests/renderer-dto-coverage.test.ts` 10 例；全量 **242 文件 / 1615 用例 PASS**。棘轮 `Promise<unknown>` **138 → 127**。
+
+### 25.173 结构只留一份：服务层的 `interface` 改成别名（2026-12-05，第一百七十三轮）
+
+上一轮把备份与诊断的出参搬进 `shared/dto/maintenance.ts` 时，我故意留下了服务层那份 `interface`，并写「下一轮单独做」。这轮就是那一轮。
+
+```ts
+// 之前：形状写两遍，字段靠人工对齐
+export interface BackupManifest { formatVersion: number; … }
+
+// 之后：一份定义，服务层只留名字
+export type BackupManifest = BackupManifestRow;
+export type BackupPreview = BackupPreviewRow;
+```
+
+**为什么值得单独一轮**：形状写两遍时，`tsc` 不会报错——两份都「自洽」，只有赋值点上字段不兼容才会红。而这轮之前，界面侧是 `unknown`、服务侧是 `interface`，**连赋值点都没有**，所以漂移可以存在很久。改成别名之后，改动共享 DTO 就等于改动服务层，`tsc` 立刻能看见所有使用点。
+
+同样处理了诊断：`ToolDiagnostic` → `ToolDiagnosticRow`、`DiagnosticsInfo` → `DiagnosticsInfoRow`、`DiagnosticsExportResult` → `DiagnosticsExportRow`。
+
+**两个刻意的取舍**：
+
+1. **保留原名**（`BackupManifest` 而不是强制全员改叫 `BackupManifestRow`）。既有调用点很多，改名会把这一轮的 diff 变成改名 diff，重点被淹没。
+2. **没有把共享 DTO 反过来定义在服务层**。原因还是编译边界：界面与 preload 不能 import `src/main/**`（§25.170 的 TS6059）。方向只能是 shared ← main。
+
+**验证方式变了**：上一轮的断言是「共享文件里有这个名字 + 服务文件里还有 `interface`」，这一轮反过来——**断言服务层不再声明 `interface`**：
+
+```ts
+expect(service).toContain("export type BackupManifest = BackupManifestRow;");
+expect(service).not.toContain("export interface BackupManifest {");
+```
+
+后者是这轮真正的守卫：如果哪天有人手滑把 `interface` 加回来，两份定义会再次并存，而这对 `tsc` 完全合法。
+
+**验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS（3.79s）；`tests/renderer-dto-coverage.test.ts` + `tests/backup.test.ts` 22 例；全量 **242 文件 / 1615 用例 PASS**。
