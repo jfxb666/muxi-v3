@@ -5179,7 +5179,7 @@ expect(service).not.toContain("export interface BackupManifest {");
 | 旧版阶段 | 新版落点 | 状态 |
 | --- | --- | --- |
 | `inventory`（素材盘点与探测） | `assets` 表 + 导入探测（`scan-service`） | 已有，语义一致 |
-| `ocr`（烧录字幕识别） | — | **缺**（见 §26.2 第 5 条，需要 OCR 引擎选型） |
+| `ocr`（对白时间轴） | `src/main/edit-plan/captions.ts`（`captionsForPlan`：转写证据→时间线字幕）+ 交付端口 `burnDecision`/`ffmpegBurnSubtitles` | **已有**（第一百八十二轮更正：旧版这一阶段实际产出的是本地转写的时间轴，不是画面 OCR；新版早已具备，默认 `oversight_only`，用户在导出页选择烧录） |
 | `audio-index`（静音区间索引） | `src/main/media/silence-probe.ts`（§26.7） | **本轮补齐**（只做探测，不落库） |
 | `story-understanding`（剧情理解） | `story_*` 表 + AI 分析（`analysis-service`） | 已有，但产物未进入 CEP（CEP 只需要结果段） |
 | `duration-solver`（时长求解） | 批次 `duration_min_sec/duration_max_sec` + CEP I13 | 已有，语义一致 |
@@ -5189,7 +5189,7 @@ expect(service).not.toContain("export interface BackupManifest {");
 | `jianying-export`（剪映原生导出） | 同上的 `capcut-cli` 调用 + `draft_exports` | 已有 |
 | `human-review`（人审） | `approvals` + 人审门（`docs/product/MUXI_DUAL_MODE_UX_SPEC.md`） | 已有，走的是审批表而不是 workflow 阶段 |
 
-结论：十项里九项已有等价落点，`ocr` 仍是真实缺口；`audio-index` / `audio-snap` 本轮才补齐，且**刻意只做到「建议」**（见下节）。
+结论：**十项全部已有等价落点**（第一百八十二轮逐条核对后更正；此前把 `ocr` 写成缺口是误判）。`audio-index` / `audio-snap` 只做到「建议」，**刻意不自动应用**（见下节）。本表由 `tests/spec-stage-table.test.ts` 守着：路径必须存在、`ocr` 行必须点名 `captionsForPlan` 与 `burnDecision`、结论行不许再声称还有缺口。
 
 ### 26.7 音频落点吸附：只产出建议，不自动应用（2026-12-05）
 
@@ -5283,3 +5283,28 @@ expect(service).not.toContain("export interface BackupManifest {");
 **取舍**：没有做成「从方案页直接触发创建 CEP」。跳页只是导航，创建是写操作；写操作应当发生在用户看得见 CEP 的地方（导出页），否则用户在批次页点一下，后台就多出一条计划、版本号还前进了一位。
 
 **验收**：`tests/delivery-deep-link.test.ts` 6 例（plan 优先、无参数不塞空查询串、读回时去空白、提示指向下一步而非报错）。全量 **251 文件 / 1663 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 26.10 对照表自己成了缺陷来源：`ocr` 从来不是缺口（2026-12-05，第一百八十二轮）
+
+**问题**：上一轮我在报告里说「`§26.6` 只剩 `ocr` 是真实缺口」，用户按这句话的意思去等一个 OCR 选型方案。实际核对代码后，这个判断是错的：
+
+- 旧版的 `ocr` 阶段（`src/main/workflows/short-drama-batch/executors.ts:226-253`，`executeSubtitleEvidence`）**不是画面文字识别**。它跑的是 `ensureSceneEvidence` + `ensureTranscriptEvidence`，把 Whisper 转写切成 `subtitles_absolute`（`asset_id / relative_path / start_ms / end_ms / text`）。阶段名叫 `ocr` 是历史命名，产物是**本地对白时间轴**。
+- 新版早就有等价物：`src/main/edit-plan/captions.ts` 的 `captionsForPlan` 把转写证据按片段裁剪、平移到时间线坐标（§25.123 起就在用，`from-variant.ts:315-327` 调用它），默认 `oversight_only`（`from-variant.ts:387`），用户在导出页选择烧录后由 `edit-plan-service.ts:599` 置 `burned_in`，端口侧 `burnDecision` + `ffmpegBurnSubtitles` 真正烧进成片（有 `tests/delivery-subtitle-burn.test.ts`、`tests/edit-plan-captions.test.ts`、`tests/caption-burn-choice.test.ts` 共 16 例守着）。
+
+**为什么会错**：我读表没读代码。表是上一轮自己写的，写的是「需要 OCR 引擎选型」——一句听起来合理、且当时没人能证伪的话。这正是文档最危险的形态：它比代码更容易被当成事实。
+
+**改法**：
+
+1. `§26.6` 的 `ocr` 行改成点名真正的落点（`captionsForPlan` + `burnDecision`/`ffmpegBurnSubtitles`），状态写「已有」，并把「旧版这一阶段实际是对白时间轴而非画面 OCR」写进该行，避免下一个人再误判；
+2. 结论行从「九项已有、`ocr` 仍缺」改为「十项全部已有等价落点」，注明这是更正；
+3. 新增守卫 `tests/spec-stage-table.test.ts`（4 例）——把这张表当数据结构检查：
+   - 必须十行、每行三列非空；
+   - 表里点到的每个 `src` 文件必须真实存在（裸文件名按 `src` 下同名解析）；
+   - `ocr` 行必须同时点名 `captionsForPlan` 与 `burnDecision`，且不得再出现「缺」的字样；
+   - 结论行不得再声称还有缺口，且必须出现「十项」。
+
+**这次守卫自己也被抓了两次**：第一次断言「不得包含『仍是真实缺口』」，而我在结论句里为了说明「以后不许这么写」把这六个字原样写了进去——测试红了，是真红；第二次是表里裸写 `edit-plan-silence.ts`，解析器只认带目录的路径。两处都改成结构判断（点名符号、文件存在），而不是比对某句文案。
+
+**取舍**：没有为了让表好看而删掉 `audio-index` / `audio-snap` 的「只做建议」备注——那是真实的行为差异（自动吸附会改段长、撞批次预算），删掉就等于把谨慎说成完备。
+
+**验收**：`tests/spec-stage-table.test.ts` 4 例；`tests/edit-plan-captions.test.ts` + `tests/delivery-subtitle-burn.test.ts` + `tests/caption-burn-choice.test.ts` 16 例；全量 **252 文件 / 1667 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
