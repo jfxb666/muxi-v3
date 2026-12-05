@@ -242,6 +242,8 @@ const deliveryStatusSchema = z.enum(["queued", "running", "verifying", "succeede
 const retryFailedSchema = z.object({
   projectId: uuid,
   editPlanId: editPlanId.nullable().optional(),
+  /** 被环境挡住的错误码：这些不重试，直接进 skipped 并说明原因。 */
+  skipCodes: z.array(z.string().min(1).max(64)).max(20).optional(),
 });
 
 const deliveryListSchema = z.object({
@@ -682,7 +684,13 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
   handle("muxi:delivery:retryFailed", (_event, raw: unknown) => {
     try {
       const input = parseInput(retryFailedSchema, raw);
-      return ok(retryFailedDeliveries({ projectId: input.projectId, editPlanId: input.editPlanId ?? undefined }));
+      return ok(
+        retryFailedDeliveries({
+          projectId: input.projectId,
+          editPlanId: input.editPlanId ?? undefined,
+          skipCodes: input.skipCodes,
+        })
+      );
     } catch (err) {
       return fail(err);
     }

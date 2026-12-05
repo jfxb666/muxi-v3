@@ -141,6 +141,8 @@ export interface DeliveryRetryInput {
 }
 
 export interface DeliveryRetryFailedInput {
+  /** 被环境挡住的错误码：服务端据此跳过，不白重跑（§26.30）。 */
+  skipCodes?: string[];
   projectId: string;
   editPlanId?: string | null;
 }

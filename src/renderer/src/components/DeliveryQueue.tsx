@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Filter, FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
-import { artifactPathOf, heartbeatNote, queueLine, queuePlanLine, queueSummary, retryableFailedJobs, siblingNote } from "../lib/delivery-queue";
+import { artifactPathOf, heartbeatNote, queueLine, queuePlanLine, queueSummary, siblingNote } from "../lib/delivery-queue";
+import { retryButtonLabel, retrySplit } from "../lib/delivery-retry-env";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
 import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, type PlanView } from "../lib/delivery-plan-view";
@@ -113,16 +114,20 @@ export function DeliveryQueue({
             {planLine}
           </span>
         )}
-        {retryableFailedJobs(jobs).length > 0 && (
+        {(() => {
+          const split = retrySplit(jobs, escalation ?? null);
+          return split.retryable + split.blocked > 0 ? (
           <button
             className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
             disabled={busy !== ""}
             title={gate.note ?? "只重排后端判定可重试、且次数未用尽的失败件；其余会被跳过并说明原因"}
             onClick={() => (gate.kind === "ready" ? onRetryAll() : onRetryBlocked?.(gate.note ?? ""))}
           >
-            {busy === "retryAll" ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />} {gate.label}
+            {busy === "retryAll" ? <Loader2 size={10} className="animate-spin" /> : <RotateCcw size={10} />}
+            {split.blocked > 0 ? retryButtonLabel(split) : gate.label}
           </button>
-        )}
+          ) : null;
+        })()}
         <span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
           {["进行中 " + stats.active, "失败 " + stats.failed, "成功 " + stats.succeeded, "共 " + stats.total].join(" · ")}
         </span>

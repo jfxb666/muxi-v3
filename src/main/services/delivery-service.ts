@@ -1243,6 +1243,8 @@ export function retryDelivery(input: { jobId: string; now?: string }): DeliveryJ
 export interface RetryFailedInput {
   projectId: string;
   editPlanId?: string;
+  /** 被环境项挡住的错误码：这类失败重跑只会得到同一个错（§26.30）。 */
+  skipCodes?: string[];
   now?: string;
 }
 
@@ -1264,6 +1266,11 @@ export function retryFailedDeliveries(input: RetryFailedInput): RetryFailedResul
     for (const row of rows) {
       if (row.attempt >= row.max_attempts) {
         skipped.push({ jobId: row.id, reason: "attempts_exhausted" });
+        continue;
+      }
+      // 环境项没解决时重试只会得到同一个错：由调用方点名哪些错误码被环境挡住（§26.30）。
+      if (input.skipCodes && row.error_code && input.skipCodes.includes(row.error_code)) {
+        skipped.push({ jobId: row.id, reason: "blocked_by_environment" });
         continue;
       }
       // 版本漂移优先于「可不可重试」：即使错误码本身可重试，重跑旧内容也没意义（§25.134）。

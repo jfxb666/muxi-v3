@@ -80,6 +80,7 @@ import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from ".
 import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-focus";
 import { revisionCanDeliver, revisionHandoffText, type RevisionHandoff } from "../lib/delivery-revision-handoff";
 import { batchFailureItems, failureScopeText, type BatchFailureItem } from "../lib/delivery-batch-failures";
+import { retrySplit } from "../lib/delivery-retry-env";
 import { planCheckNote } from "../lib/delivery-plan-checks";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
@@ -109,6 +110,7 @@ import type {
   ReclaimRunResultDto,
   EnvironmentHealthDto,
   DeliveryAuditDto,
+  DeliveryRetryFailedResultDto,
   DeliveryOverviewDto,
   DeliveryStatsDto,
   DeliveryDiagnosticsDto,
@@ -777,10 +779,12 @@ export function DualDeliveryPanel({
     setError(null);
     setNotice(null);
     try {
-      const result = (await window.muxi.delivery.retryFailed({ projectId })) as IpcResult<{
-        retried: string[];
-        skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
-      }>;
+      // 环境项没解决的失败不排进去：重试只会得到同一个错，还占掉三次尝试（§26.30）。
+      const split = retrySplit(queueJobs, escalation);
+      const result = (await window.muxi.delivery.retryFailed({
+        projectId,
+        skipCodes: split.skipCodes,
+      })) as IpcResult<DeliveryRetryFailedResultDto>;
       if (!result.ok) {
         setError(result.message || result.error || "批量重试失败");
         return;

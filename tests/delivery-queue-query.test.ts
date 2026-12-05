@@ -183,4 +183,20 @@ describe("交付队列查询：过滤与范围", () => {
     const all = listDeliveryJobs({ projectId: "p1" });
     expect(all.map((job) => job.id)).toEqual(["j2", "j1"]);
   });
+  it("被环境挡住的错误码不重排：进 skipped 并说明原因（§26.30）", () => {
+    const { first } = twoPlans();
+    seedJob({ id: "env1", planId: first, target: "jianying", status: "failed", createdAt: "2026-12-04T01:00:00.000Z", errorCode: "capcut_lint_failed", retryable: true, attempt: 1 });
+    seedJob({ id: "env2", planId: first, target: "mp4", status: "failed", createdAt: "2026-12-04T02:00:00.000Z", errorCode: "ffmpeg_exit", retryable: true, attempt: 1 });
+
+    const result = retryFailedDeliveries({
+      projectId: "p1",
+      skipCodes: ["capcut_lint_failed"],
+      now: "2026-12-04T04:00:00.000Z",
+    });
+    expect(result.retried).toEqual(["env2"]);
+    expect(result.skipped).toEqual([{ jobId: "env1", reason: "blocked_by_environment" }]);
+    // 被环境挡住的这条，attempt 不该被白白消耗。
+    expect(getDeliveryJob("env1").status).toBe("failed");
+  });
+
 });

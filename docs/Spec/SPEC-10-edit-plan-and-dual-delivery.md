@@ -1128,7 +1128,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:draftFootprint` | `{ batchId }` | `DraftFootprintDto` |这个批次交付时会有几个草稿、素材复制多少字节（§26.11） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
-| `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
+| `muxi:delivery:retryFailed` | `{ projectId, editPlanId?, skipCodes? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件；`skipCodes` 由界面按环境升级信号点名，被挡住的进 skipped（§25.36 / §26.30） |
 
 **字段名的唯一来源**：上表入参列由 `register-delivery-ipc.ts` 的 zod schema 生成，`tests/spec-ipc-fields.test.ts` 逐 channel 比对——文档与代码再出现字段名分歧时用例直接红。类型与约束不在表里重复，看 schema。`muxi:render:startVariant` 增加可选 `editPlanId` 尚未接线，列为下一阶段任务。
 ### 15.2 变更 channel（向后兼容）
@@ -1613,6 +1613,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十九轮：改版后一键交付（`delivery-revision-handoff.ts`、`DualDeliveryPanel.tsx`，§26.27）——交付调用带显式 planId，不吃选中项的异步状态 |
 | 2026-12-05 | 第二百轮：批量失败逐条清单（`delivery-batch-failures.ts`、`DualDeliveryPanel.tsx`，§26.28）——汇总行之后能点开每一条 |
 | 2026-12-05 | 第二百零一轮：失败归因是环境还是单条（`delivery-batch-failures.ts`，§26.29）——只有「环境码 + 打中多条」才敢说环境 |
+| 2026-12-05 | 第二百零二轮：重试绕开环境类失败（`delivery-retry-env.ts`、`retryFailedDeliveries`，§26.30）——跳过要有依据：只有升级信号才跳 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5778,3 +5779,19 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **实现**：`batchFailureItems()` 顺带给出 `shared`（同码是否也打中别的计划，一次遍历统计）与 `scope`，清单行在动作后面补一句 `data-testid="batch-failure-scope"` 的判断。
 
 **验收**：`tests/delivery-batch-failures.test.ts` 6 例（新增两例：环境码多/单条的分叉、内容码多条仍逐条）。`npx tsc -b --noEmit` 0 error；全量 **268 文件 / 1749 用例 PASS**；`npm run build` PASS。
+
+### 26.30 重试要绕开被环境挡住的那些（2026-12-05，第二百零二轮）
+
+**缺口**：队列头的「重试可重试的失败件」把**所有**可重试失败一起排回队列。草稿库没有 5.9 模板时，`capcut_lint_failed` 重跑必然还是同一个错：白耗三次尝试、把新任务挤到后面，用户还会以为「重试过了还是不行，是软件坏了」。
+
+**做法**：
+
+1. `retryFailedDeliveries` 接受 `skipCodes?: string[]`：命中的失败不进队列，直接进 `skipped`，原因 `blocked_by_environment`（新的跳过原因，写进共享联合类型，界面文案表随之编译失败提醒补齐）。
+2. 界面不重复定义「什么算环境」：`environmentSkipCodes(jobs, escalation)` 复用 §25.139 的升级信号——只有某个环境项**反复失败到被升级**时，才把它对应的错误码交出去跳过。没有升级信号就一条都不跳。
+3. 按钮把代价写在脸上：`重试 2 条（跳过 1 条环境类）`；全被挡住时改文案 `先修环境（2 条被挡住，重试无效）`——比让按钮看起来可用要诚实。
+
+**为什么不把 `capcut_lint_failed` 直接标成不可重试**：它是可重试的（CLI 偶发失败确实能重试成功）。只有**环境项持续报警**时才该跳过——判定依据是这个「此刻的状态」，不是错误码的固有属性。
+
+**顺带修掉的类型漂移**：`retryAllFailed()` 里的返回类型是手写的 `{retried, skipped: Array<{…}>}`，漏了 `plan_changed` 与新的跳过原因 → 改用 `DeliveryRetryFailedResultDto`。
+
+**验收**：`tests/delivery-queue-query.test.ts` 追加 1 例（跳过环境码、attempt 不被消耗）+ `tests/delivery-retry-env.test.ts` 4 例（挑码、无升级信号不跳、次数用尽/不可重试不算 blocked、按钮文案四态）。`npx tsc -b --noEmit` 0 error；全量 **269 文件 / 1754 用例 PASS**；`npm run build` PASS。

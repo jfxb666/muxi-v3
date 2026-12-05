@@ -205,7 +205,12 @@ export interface DeliveryStartManyResultDto {
 }
 
 /** 批量重试时被跳过的原因（服务端与界面共用，避免枚举各写一份）。 */
-export type DeliveryRetrySkipReason = "attempts_exhausted" | "not_retryable" | "plan_changed";
+export type DeliveryRetrySkipReason =
+  | "attempts_exhausted"
+  | "not_retryable"
+  | "plan_changed"
+  /** 环境项没解决：重试只会得到同一个错（§26.30）。 */
+  | "blocked_by_environment";
 
 export interface DeliveryRetryFailedResultDto {
   retried: string[];

@@ -297,6 +297,7 @@ const SKIP_COPY: Record<DeliveryRetrySkipReason, { note: string; action: string 
   attempts_exhausted: { note: "次数已用尽", action: "先修根因，或用「重新生成」换一条新任务" },
   not_retryable: { note: "重跑也不会变", action: "按错误码处理环境或输入，再重建任务" },
   plan_changed: { note: "计划内容已改", action: "旧任务对应的是上一版内容，需要重新开始交付" },
+  blocked_by_environment: { note: "环境项挡住了", action: "先修预检里的环境项，再一起重试" },
 };
 
 /** 批量重试的结果描述：重排了几条、跳过几条、各自为什么跳过、下一步做什么。 */
