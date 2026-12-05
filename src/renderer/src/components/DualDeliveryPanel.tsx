@@ -62,6 +62,7 @@ import { DeliveryJobCard } from "./DeliveryJobCard";
 import { PolicyNotesPanel } from "./PolicyNotesPanel";
 import { DeliveryQueue } from "./DeliveryQueue";
 import { DeliveryAuditPanel } from "./DeliveryAuditPanel";
+import { auditFor, auditScopeNote, type ScopedAudit } from "../lib/delivery-audit-scope";
 import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
 import { DeliveryDiagnosticSummary } from "./DeliveryDiagnosticSummary";
 import type { TimingBaseline } from "../lib/delivery-timings";
@@ -201,7 +202,10 @@ export function DualDeliveryPanel({
   // 项目级交付队列：面板只显示「选中的那个计划」的两条任务，
   // 20 个变体里到底哪一条挂了，此前在界面上看不出来。
   const [queueJobs, setQueueJobs] = useState<DeliveryJobRow[]>([]);
-  const [audit, setAudit] = useState<DeliveryAuditDto | null>(null);
+  // 自检结论带着项目走：切项目后旧结论必须作废，否则会显示成新项目的残留（§26.77）。
+  const [scopedAudit, setScopedAudit] = useState<ScopedAudit | null>(null);
+  const audit = auditFor(scopedAudit, projectId);
+  const auditScopeNoteText = auditScopeNote(scopedAudit, projectId);
   const [timeline, setTimeline] = useState<{ jobId: string; lines: TimelineLine[] } | null>(null);
   const [diagnostics, setDiagnostics] = useState<DeliveryDiagnosticsDto | null>(null);
   const [queueFilter, setQueueFilter] = useState<string | null>(null);
@@ -989,7 +993,7 @@ export function DualDeliveryPanel({
         setError(result.message || result.error || "自检失败");
         return;
       }
-      setAudit(result.data);
+      setScopedAudit({ projectId, audit: result.data });
     } finally {
       setBusy("");
     }
@@ -1357,6 +1361,11 @@ export function DualDeliveryPanel({
 
       {diff && <PlanDiffPanel diff={diff} />}
 
+      {auditScopeNoteText && (
+        <InlineNote tone="warning" icon={undefined}>
+          <span className="text-[9px]">{auditScopeNoteText}</span>
+        </InlineNote>
+      )}
       <DeliveryAuditPanel audit={audit} busy={busy} onRun={() => void runAudit()} />
 
       {diagnostics && (

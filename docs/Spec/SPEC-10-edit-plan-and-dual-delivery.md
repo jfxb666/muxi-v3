@@ -1660,6 +1660,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百四十六轮：删完之后下一步（`cleanup-list.ts`、`DeliveryAuditPanel.tsx`，§26.74）——清单末尾与按钮措辞都指向「重新自检」 |
 | 2026-12-05 | 第二百四十七轮：旧版本成片也是残留（`delivery-consistency.ts`、`cleanup-list.ts`，§26.75）——界面点不到、文件却占着，进清单 |
 | 2026-12-05 | 第二百四十八轮：删完能不能看见效果（`shared/audit-delta.ts`，§26.76）——按路径取差集，清掉与新出现一起说 |
+| 2026-12-05 | 第二百四十九轮：自检结论跟着项目走（`renderer/lib/delivery-audit-scope.ts`，§26.77）——换项目后旧结论隐藏并解释原因 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6524,3 +6525,15 @@ PASS 文档未过期（0.1s）
 3. 新出现与清掉必须一起说：只报清掉等于把「刚又多了两个」藏起来。
 
 面板记住上一次的审计结果（`useRef`，只在组件内，不落库），每次拿到新结果算一次差异，用 mint 色的 `InlineNote` 显示（`data-testid="audit-delta"`）。
+
+
+## 26.77 自检结论必须跟着项目走
+
+面板只有一个 `audit` 状态位，而自检是按项目跑的。切到另一个项目后旧结论**不会失效**——A 项目的残留路径、体量、清理清单会原样显示在 B 项目上。用户照着一份错的清单去删文件，是这一轮里最危险的缺口。
+
+新增 `src/renderer/src/lib/delivery-audit-scope.ts`：
+- `ScopedAudit { projectId, audit }`——结论与项目一起存；
+- `auditFor(scope, projectId)` 只有同一项目才返回结论，否则 `null`；
+- `auditScopeNote(scope, projectId)` 在「有上一份结论、但已换项目」时给一句「自检结论属于上一个项目，已隐藏：在新项目上重新自检」。
+
+面板把 `const [audit, setAudit]` 换成 `scopedAudit`，用 `auditFor` 派生 `audit`（下游 `DeliveryAuditPanel` 的入参不变）。四条边界：同项目照常显示；换项目一律隐藏（不是标灰）；从未自检过两处都静默；隐藏时解释原因，避免用户以为是按钮坏了。
