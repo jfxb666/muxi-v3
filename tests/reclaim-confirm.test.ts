@@ -29,7 +29,7 @@ describe("清理提示", () => {
   it("第一段只说做什么，并说明还要再确认", () => {
     const prompt = reclaimPrompt(report(["/d/a", "/d/b"]), false);
     expect(prompt.armed).toBe(false);
-    expect(prompt.label).toBe("清理 2 项（1 KB）");
+    expect(prompt.label).toBe("清理 2 项（1.0 KB）");
     expect(prompt.detail).toContain("还需要再确认一次");
     expect(prompt.detail).toContain("没有任何任务或产物引用");
   });
@@ -37,7 +37,7 @@ describe("清理提示", () => {
   it("第二段文案改成不可撤销，并列出路径", () => {
     const prompt = reclaimPrompt(report(["/d/a", "/d/b"]), true);
     expect(prompt.armed).toBe(true);
-    expect(prompt.label).toBe("确认删除 2 项（1 KB）");
+    expect(prompt.label).toBe("确认删除 2 项（1.0 KB）");
     expect(prompt.detail).toContain("/d/a");
     expect(prompt.detail).toContain("草稿删掉后无法恢复");
   });
@@ -60,7 +60,7 @@ describe("清理提示", () => {
       refused: [],
       at: "2026-12-05T00:00:00.000Z",
     };
-    expect(reclaimSummary(result)).toBe("已删除 2 项（2 KB）");
+    expect(reclaimSummary(result)).toBe("已删除 2 项（2.0 KB）");
   });
 
   it("结果：有拒绝项时单独说，不混进删除数", () => {
@@ -71,7 +71,7 @@ describe("清理提示", () => {
       refused: [{ path: "/d/z", reason: "不在当前可清理清单内" }],
       at: "2026-12-05T00:00:00.000Z",
     };
-    expect(reclaimSummary(result)).toBe("已删除 1 项（1 KB），1 项被拒绝");
+    expect(reclaimSummary(result)).toBe("已删除 1 项（1.0 KB），1 项被拒绝");
   });
 
   it("结果：一项没删时也给出原因，不说「成功」", () => {
@@ -108,7 +108,7 @@ describe("清理提示", () => {
       ],
       now,
     );
-    expect(line).toBe("上次清理 2 项 · 2 KB · 5 分钟前 · ops@muxi-box");
+    expect(line).toBe("上次清理 2 项 · 2.0 KB · 5 分钟前 · ops@muxi-box");
   });
 
   it("历史行：有被拒项时补一句，时间坏掉不编时间", () => {
@@ -129,7 +129,7 @@ describe("清理提示", () => {
       ],
       now,
     );
-    expect(line).toBe("上次清理 1 项 · 1 KB · 时间未知（1 项被拒） · ops@muxi-box");
+    expect(line).toBe("上次清理 1 项 · 1.0 KB · 时间未知（1 项被拒） · ops@muxi-box");
   });
 
 });

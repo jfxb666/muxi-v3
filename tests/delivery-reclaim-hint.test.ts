@@ -22,7 +22,7 @@ describe("「产物不见了」的第一嫌疑人（§25.137）", () => {
       ]),
       NOW,
     );
-    expect(hint).toBe("1 小时前alice@design-box 清理过 2 项（2 KB）：产物不见了先看这条");
+    expect(hint).toBe("1 小时前alice@design-box 清理过 2 项（2.0 KB）：产物不见了先看这条");
   });
 
   it("超过时间窗就不提：三个月前的清理与今天的失败无关", () => {

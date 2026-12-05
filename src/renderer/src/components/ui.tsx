@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import { AlertTriangle, HelpCircle, Inbox, Loader2, X } from "lucide-react";
 import { getArticleById } from "../lib/help-search";
+import { formatBytes as sharedFormatBytes } from "../../../shared/bytes";
 
 export function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(" ");
@@ -94,12 +95,16 @@ export function shortTimecode(ms: number | null | undefined): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
+/**
+ * 界面上「多少字节」只有一种写法（§26.91）。
+ *
+ * 之前这里有第三份实现（GB 两位小数），而预算与自检用的是 shared/bytes（一位）——
+ * 同一个 2.83 GB 的草稿目录，在两块地方会显示成 2.8 GB 与 2.83 GB。
+ * `null` 仍单独处理：那不是 0 字节，是「不知道」。
+ */
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  return sharedFormatBytes(bytes);
 }
 
 export function formatDateTime(value: string | null | undefined): string {

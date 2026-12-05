@@ -1,4 +1,5 @@
 import type { EditPlanViewDto, PreflightResultDto } from "../../../shared/schemas/delivery-ipc";
+import { formatBytes as sharedFormatBytes } from "../../../shared/bytes";
 
 /**
  * 批量交付前的并发预算（SPEC-10 §25.114）。
@@ -76,13 +77,10 @@ export function estimateBudget(
   return { jobs, totalDurationMs, estimatedBytes, serialMs, freeBytes, verdict };
 }
 
+/** 磁盘体量的写法与 shared/bytes 一致；非法值说「未知」而不是「0 B」（§26.91）。 */
 export function formatDiskBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "未知";
-  const gb = bytes / 1024 ** 3;
-  if (gb >= 1) return `${gb.toFixed(1)} GB`;
-  const mb = bytes / 1024 ** 2;
-  if (mb >= 1) return `${mb.toFixed(0)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
+  return sharedFormatBytes(bytes);
 }
 
 export function formatSpan(ms: number): string {

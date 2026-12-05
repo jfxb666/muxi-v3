@@ -1675,6 +1675,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百六十一轮：改正「交付时才取代」的错误文案（`lib/delivery-revision-handoff.ts`、§26.88）——取代发生在保存时 |
 | 2026-12-05 | 第二百六十二轮：预检时效统一成一个阈值（`shared/preflight-window.ts`，§26.89）——界面说「可用」时行内就该能直接交付 |
 | 2026-12-05 | 第二百六十三轮：取代关系只剩一半要报出来（`delivery-consistency.ts`，§26.90）——落库状态与派生判定必须一致 |
+| 2026-12-05 | 第二百六十四轮：字节写法统一到一处（`shared/bytes.ts`、`ui.tsx`、`delivery-budget.ts`，§26.91）——同一数字不再有两种显示 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6696,3 +6697,14 @@ PASS 文档未过期（0.1s）
 补一条用例：正常改版之后不报；把后继行删掉（`PRAGMA foreign_keys = OFF` 才造得出来）立刻报出「找不到取代它的新版本」。面板文案明确「别手动改状态，从方案重新生成一版即可重建链条」——自检只报不修，这条原则从 §25.x 起没变过。
 
 顺带如实记录一处**既有用例的期望需要收窄**：`tests/delivery-audit-plan-sources.test.ts` 里人造的 `superseded` 计划本就没有后继，它现在会以「取代关系断裂」被报出——那条用例只该断言「素材缺失不报」，于是把断言收窄到 `plan_source_missing`。
+
+
+## 26.91 「多少字节」只有一种写法
+
+同一块面板上，「磁盘占用」用 `delivery-budget.formatDiskBytes`（GB 一位小数）、「检查报告里的体量」用 `shared/bytes.formatBytes`（一位）、而通用组件 `ui.formatBytes` 自己又写了一份（GB **两位**小数）。同一个 2.83 GB 的草稿目录，在页面两处会显示成 `2.8 GB` 与 `2.83 GB`。
+
+现在 `ui.formatBytes` 与 `formatDiskBytes` 都只做一件事：非空/非负判断后转给 `shared/bytes`。`null` 仍单独处理——那是「不知道」，不是 0 字节。
+
+连带影响（已一并更新断言）：`formatDiskBytes(5 MB)` 过去是 `5 MB`、`2048` 是 `2 KB`，统一后是 `5.0 MB` / `2.0 KB`；`reclaim-confirm` 与 `delivery-reclaim-hint` 里的「清理 2 项（1 KB）」变成「（1.0 KB）」，`ops@muxi-box` 因位数变化被截成 `ops@muxi-…`——截断本身是对的（它按宽度截），只是宽度变了。
+
+`tests/bytes-format-consistency.test.ts` 用同一组样本断言三处输出逐字相等，并单独钉住 `null → "—"`。

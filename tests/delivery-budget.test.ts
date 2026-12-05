@@ -75,8 +75,8 @@ describe("并发预算", () => {
 
   it("字节与时长格式化", () => {
     expect(formatDiskBytes(3 * 1024 ** 3)).toBe("3.0 GB");
-    expect(formatDiskBytes(5 * 1024 ** 2)).toBe("5 MB");
-    expect(formatDiskBytes(2048)).toBe("2 KB");
+    expect(formatDiskBytes(5 * 1024 ** 2)).toBe("5.0 MB");
+    expect(formatDiskBytes(2048)).toBe("2.0 KB");
     expect(formatDiskBytes(Number.NaN)).toBe("未知");
     expect(formatSpan(45_000)).toBe("45 秒");
     expect(formatSpan(180_000)).toBe("3 分");
