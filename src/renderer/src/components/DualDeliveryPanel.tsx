@@ -66,7 +66,7 @@ import { auditAgeNote, auditFor, auditScopeNote, type ScopedAudit } from "../lib
 import { timelineLines, type TimelineLine } from "../lib/delivery-timeline";
 import { DeliveryDiagnosticSummary } from "./DeliveryDiagnosticSummary";
 import type { TimingBaseline } from "../lib/delivery-timings";
-import { statsLine, statsTone, windowLine } from "../lib/delivery-stats-view";
+import { statsLine, statsScopeNote, statsTone, windowLine } from "../lib/delivery-stats-view";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { healthChip } from "../lib/delivery-health-view";
@@ -1217,7 +1217,7 @@ export function DualDeliveryPanel({
             {stats && statsLine(stats) && (
               <span
                 className="text-[9.5px]"
-                title="取消不计入分母；判定少于 3 次时不给成功率"
+                title={"取消不计入分母；判定少于 3 次时不给成功率。" + statsScopeNote()}
                 style={{ color: "var(--color-text-dim)" }}
               >
                 <Chip tone={statsTone(stats)} title={windowLine(stats) ?? undefined}>

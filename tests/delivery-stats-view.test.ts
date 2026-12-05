@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { statsLine, statsTone, windowLine } from "../src/renderer/src/lib/delivery-stats-view";
+import { statsLine, statsTone, windowLine, statsScopeNote } from "../src/renderer/src/lib/delivery-stats-view";
 
 const base = {
   total: 12,
@@ -71,5 +71,12 @@ describe("窗口行", () => {
     expect(windowLine(null)).toBeNull();
     expect(windowLine({ ...base, windowDays: null, window: null })).toBeNull();
     expect(windowLine({ ...base, windowDays: 7, window: { days: 7, total: 0, decided: 0, successRate: null } })).toBeNull();
+  });
+});
+
+describe("统计口径说明", () => {
+  it("说清统计不受队列读取条数影响", () => {
+    expect(statsScopeNote()).toContain("全部交付记录");
+    expect(statsScopeNote()).toContain("不受队列读取条数影响");
   });
 });

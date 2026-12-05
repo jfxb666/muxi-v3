@@ -1700,6 +1700,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十一轮：报告先说哪些能一键清（`cleanup-list.ts`、§26.113）——清单与报告共用 `cleanableIssues` 口径 |
 | 2026-12-05 | 第二百九十二轮：交付史条数上限要说出来（`delivery-chain-view.ts`、§26.114）——读满即可能被截断，标题与列表都标出 |
 | 2026-12-05 | 第二百九十三轮：队列读满时说清还有更早的没读（`DeliveryQueue.tsx`、§26.115）——上限提成 `JOB_PAGE_LIMIT` 与读取同源 |
+| 2026-12-05 | 第二百九十四轮：统计是「全量」，队列是「最近一批」（`delivery-stats-view.ts`、§26.116）——口径写进 chip 的悬停说明 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7006,3 +7007,12 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 不传 `readLimit` 就不提示：调用方没声明限制，界面不该凭空说「可能有更多」。
 
 `tests/delivery-queue.render.test.ts` +3 例（读满提示、未满不提示、不传不提示）。
+
+
+## 26.116 统计是「全量」，队列是「最近一批」
+
+面板标题栏的统计 chip（`交付 12 次 · 成功 9 · …`）来自 `muxi:delivery:stats`，服务端按**全部交付记录**聚合；而队列列表只读 `JOB_PAGE_LIMIT`（40）条（§26.115 刚在队列头写了这件事）。两个数字天然对不上，界面却只解释了「取消不计入分母」——用户很容易把差异当成统计错。
+
+改法（`src/renderer/src/lib/delivery-stats-view.ts`）：新增 `statsScopeNote()` 返回「按全部交付记录统计，不受队列读取条数影响」，拼进统计 chip 外层 `title`（与「取消不计入分母」「判定少于 3 次时不给成功率」并列）。
+
+`tests/delivery-stats-view.test.ts` +1 例。

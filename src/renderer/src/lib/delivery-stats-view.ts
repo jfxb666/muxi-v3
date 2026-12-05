@@ -9,6 +9,16 @@ import type { DeliveryStatsDto } from "../../../shared/schemas/delivery-ipc";
 
 export type StatsTone = "mint" | "warning" | "danger" | "neutral";
 
+/**
+ * 统计口径说明（§26.116）。
+ *
+ * 计数在服务端按**全部交付记录**聚合，队列只读最近一批；两者数字对不上是正常的。
+ * 不写这句，用户会拿「队列 40 条」去对「交付 52 次」，然后怀疑统计错了。
+ */
+export function statsScopeNote(): string {
+  return "按全部交付记录统计，不受队列读取条数影响";
+}
+
 export function statsTone(stats: DeliveryStatsDto | null | undefined): StatsTone {
   if (!stats || stats.decided === 0) return "neutral";
   if (stats.successRate === null) return "neutral";
