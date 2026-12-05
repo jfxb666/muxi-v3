@@ -4998,3 +4998,13 @@ FROM assets a WHERE a.project_id = ?
 **验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS（4.25s）；`tests/renderer-dto-coverage.test.ts` 6 例（新增 3 例：projects 块无 `=> Promise<unknown>`、assets 区分列表行与单行、行类型来自 shared 且服务层只剩转出）；全量 **242 文件 / 1611 用例 PASS**。棘轮 `Promise<unknown>` **150 → 138**。
 
 **一个诚实的注记**：这轮的基线第一次写成 139，跑出来是 138 —— 因为 `grep -c "Promise<unknown>"` 会把注释里提到这个短语的那一行也算进去。改成按 `=>\s*Promise<unknown>` 计数后是 138，测试也改成同样的正则，注释不再影响计数。
+
+**追加（同一轮，被一次复活的文件逼出来的）**：提交前 `src/shared/dto/scan.js` 又出现了（只有 `use strict` 的空壳，来源是某次 emit）。它在 vitest 里会遮蔽同名 `.ts` —— 默认 `resolve.extensions` 把 `.js` 排在 `.ts` 之前。删文件只能治这一次，所以给 `vitest.config.ts` 显式改成源码优先：
+
+```ts
+resolve: {
+  extensions: [".mjs", ".mts", ".ts", ".tsx", ".jsx", ".js", ".json"],
+}
+```
+
+改完全量复跑仍 **242 文件 / 1611 用例 PASS**（首跑 4 例 9–11s 超时，串行复跑 32 例全绿后全量复跑全绿 —— 仍是并行重用例的既有抖动）。
