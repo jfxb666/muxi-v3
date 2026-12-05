@@ -23,6 +23,21 @@ export function parseAcceptanceArgs(argv) {
 }
 
 /**
+ * 按子句挑验收行（§26.125）。
+ *
+ * 验收的三条 it 各打印很多行，vitest 的 `-t` 只能筛「用例名」，筛不了「第 7 行」——
+ * 所以子集只能在行这一层做：命中 `PASS | …` 整行里任意位置即可（阶段名与说明都算）。
+ *
+ * @param {string[]} lines
+ * @param {string | null} only
+ */
+export function filterAcceptanceLines(lines, only) {
+  if (!only) return lines;
+  const needle = only.toLowerCase();
+  return lines.filter((line) => line.toLowerCase().includes(needle));
+}
+
+/**
  * @param {string[]} lines 原始输出行（`PASS | 阶段 | 说明`）
  * @param {{ generatedAt: string, head: string, node: string, ffmpeg: string }} meta
  */

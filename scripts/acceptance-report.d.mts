@@ -47,3 +47,6 @@ export interface AcceptanceArgs {
 }
 
 export function parseAcceptanceArgs(argv: readonly string[]): AcceptanceArgs;
+
+/** 按子句挑验收行（§26.125）：子集运行只能按「行」筛，`-t` 筛的是用例名。 */
+export function filterAcceptanceLines(lines: readonly string[], only: string | null): string[];

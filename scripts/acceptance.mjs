@@ -15,15 +15,21 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { buildAcceptanceTable, diffAcceptanceTables, parseAcceptanceArgs, renderAcceptanceDiff } from "./acceptance-report.mjs";
+import {
+  buildAcceptanceTable,
+  diffAcceptanceTables,
+  filterAcceptanceLines,
+  parseAcceptanceArgs,
+  renderAcceptanceDiff,
+} from "./acceptance-report.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
 
 // `npm run acceptance -- --only <子句>`：只跑匹配的验收行（§26.125）。
 const { only } = parseAcceptanceArgs(process.argv.slice(2));
+// 子集只能按「行」筛：三条 it 各自打印很多行，`-t` 筛的是用例名（§26.125）。
 const vitestArgs = ["vitest", "run", "tests/acceptance-run.test.ts", "--reporter=basic", "--silent"];
-if (only) vitestArgs.push("-t", only);
 
 const run = spawnSync(npx, vitestArgs, {
   cwd: root,
@@ -52,7 +58,8 @@ const ffmpeg = (() => {
 // 本地时间显式标 +0800：此前 toISOString() 写的是 UTC，17:26 会显示成 09:26。
 const generatedAt = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ") + " +0800";
 
-const built = buildAcceptanceTable(lines, { generatedAt, head, node: process.version, ffmpeg });
+const selected = only ? filterAcceptanceLines(lines, only) : lines;
+const built = buildAcceptanceTable(selected, { generatedAt, head, node: process.version, ffmpeg });
 const { markdown, totals, rows } = built;
 
 const outDir = resolve(root, "docs/acceptance/2026-12-04-spec-10/evidence");
@@ -78,6 +85,11 @@ writeFileSync(mdFile, markdown + diffSection);
 if (only) {
   // 子集运行只写这份 markdown，不覆盖 JSON 快照。
   process.stderr.write(`\n子集运行（--only ${only}）：${totals.passed}/${totals.total} PASS → ${mdFile}\n`);
+  // 一条都没匹配上要当成失败：否则「0/0 PASS」会被读成「都过了」。
+  if (totals.total === 0) {
+    process.stderr.write(`没有匹配「${only}」的验收行。\n`);
+    process.exit(2);
+  }
   process.exit(run.status === 0 && totals.failed === 0 ? 0 : 1);
 }
 writeFileSync(

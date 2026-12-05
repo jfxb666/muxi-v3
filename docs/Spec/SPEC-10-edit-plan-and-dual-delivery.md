@@ -7122,8 +7122,9 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 
 `npm run acceptance -- --only 取消`（或 `--only=取消`）：
 
-- `scripts/acceptance-report.mjs` 新增 `parseAcceptanceArgs(argv)`（纯函数，可测）；
-- `scripts/acceptance.mjs` 命中时给 vitest 加 `-t <子句>`，只跑匹配的验收用例；
+- `scripts/acceptance-report.mjs` 新增 `parseAcceptanceArgs(argv)` 与 `filterAcceptanceLines(lines, only)`（纯函数，可测）；
+- `scripts/acceptance.mjs` 按**行**筛（`§26.125 更正`）：三条 `it` 各自打印很多行，vitest 的 `-t` 只筛「用例名」，实测 `-t 取消` 把三条全 skipped、结果 0/0 PASS——看起来像全过，实际一条没跑。改成先跑完再按行挑，命中 `PASS | …` 里任意位置（阶段名或说明）即可；
+- 一条都没匹配上**退出码 2** 并打印「没有匹配…的验收行」：`0/0 PASS` 不能被读成「都过了」；
 - 输出写到 `evidence/acceptance-partial.md`，**不读也不写** `acceptance-table.json` / `.prev.json`，结尾多打一行「子集运行（--only …）」——让人一眼看出这份结果不是全量基线。
 
 `tests/acceptance-args.test.ts` 4 例（`--only X`、`--only=X`、无参数、空值当没给）。
