@@ -76,6 +76,7 @@ import { tasksLinkForVariant } from "../lib/delivery-task-link";
 import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-sync";
 import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory } from "../lib/delivery-selection-memory";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
+import { planCheckNote } from "../lib/delivery-plan-checks";
 
 /**
  * 双交付面板（导出页）：把 CEP 计划与 MP4 / 剪映两条交付任务暴露给用户。
@@ -1661,6 +1662,27 @@ export function DualDeliveryPanel({
                             {chainDeltas.get(row.id)}
                           </div>
                         )}
+                        {(() => {
+                          // 计划级检查（连续性、含片尾总时长等）此前只落库不展示，
+                          // 提示等于没做。失败压过提示，详情进 title（§26.18）。
+                          const note = planCheckNote(row.checks ?? []);
+                          if (!note) return null;
+                          return (
+                            <div
+                              className="max-w-[200px] truncate text-[9px]"
+                              data-testid={`plan-check-note-${row.id}`}
+                              title={note.title}
+                              style={{
+                                color:
+                                  note.tone === "danger"
+                                    ? "var(--color-danger, #dc2626)"
+                                    : "var(--color-warning, #d97706)",
+                              }}
+                            >
+                              {note.label}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="whitespace-nowrap">
                         v{row.planVersion}

@@ -1601,6 +1601,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百八十七轮：候选资格三条规则（`src/main/services/edit-plan-service.ts` 的 `variantSourceChecks`，§26.15）——旧版 `validateVariant` 拦下的「未过审 / 证据不可自动渲染 / 候选重复使用」，新版此前一条都没重放 |
 | 2026-12-05 | 第一百八十八轮：SPEC-09 连续性自查（`sourceContinuityCheck` 复用 `checkContinuousSegments`，§26.16）——旧版可硬拦是因为它没有高光混剪，新版只提示 |
 | 2026-12-05 | 第一百八十九轮：窗口只管主轨（`batchDurationWindowCheck` 改收 `mainDurationMs` + 新增 `batch_total_with_outro`，§26.17）——旧版预算从不含片尾，新版此前把总和交给窗口，等于悄悄变严 |
+| 2026-12-05 | 第一百九十轮：计划级检查进列表（`src/renderer/src/lib/delivery-plan-checks.ts` + 计划行小字，§26.18）——查证发现 `EditPlanViewDto.checks` 从未被渲染，非阻断提示等于写进了没人打开的抽屉 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5500,3 +5501,28 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 1. **片尾/模板素材未在 `assets` 表登记**——现在跳过并告警。可选：放宽 `overlaySchema.assetId` 为可空、或在导入时就把库素材登记成资产；
 2. **视频模板是否循环**——旧版 `durationMs = probe.duration` 且无 loop，短于时间线时尾部留空。保持旧版行为还是循环铺满，属编辑口径；
 3. **一条草稿多时间线**（A 保持一方案一草稿 / B 批次级单草稿多时间线 / C 并存）——`§26.11` 的 `draftFootprint` 已能量化收益，但选哪种是产品结构决策。
+
+### 26.18 计划级检查此前没人看得见（2026-12-05，第一百九十轮）
+
+**查证结果：确实没显示**。渲染层只渲染了两类检查——交付任务的 `job.checks`（`DeliveryJobCard.tsx:69`）与预检的 `preflight.checks`（`DeliveryPreflightPanel.tsx:24`）。计划自己的 `checks`（`edit_plans.validation_json` → `EditPlanViewDto.checks`）**一行都没渲染**，`grep` 全仓只有 DTO 定义与 IPC 透传。
+
+所以 `§26.13`–`§26.17` 新增的 `source_candidate_*`、`batch_hook_reuse`、`seg_source_continuity`、`batch_total_with_outro` 这些检查里，凡是**不阻断**的（`warn`）——连续性、含片尾总时长——都等于写进了一个没人打开的抽屉。改完 `§26.16`／`§26.17` 之后如果不查这一步，我那两条「已具备提示能力」的说法就站不住。
+
+**做法**：`src/renderer/src/lib/delivery-plan-checks.ts` + 计划表行内一行小字。
+
+| 函数 | 语义 |
+| --- | --- |
+| `planCheckCounts(checks)` | `{pass, warn, fail}`，未知状态不计入任何一档 |
+| `planCheckNote(checks)` | 行内提示：**失败压过提示**（一条 fail 比三条 warn 更该先被看见），全 pass 返回 `null` |
+| `planCheckSummary(checks)` | `检查 通过 12 · 提示 2`，全通过时不提失败档 |
+
+三条措辞决策：
+1. **失败优先**——`rejected` 的计划如果只显示「3 条提示」，用户会去调连续性而真正的拦路虎是时长越界；
+2. **只给数量、详情进 `title`**——表格行宽 200px，塞消息会截断成半句，反而误导；
+3. **全 pass 不出现**——常亮的「检查通过」会让人习惯性忽略这一列，等于把提示区变成装饰。
+
+**验证**：`tests/delivery-plan-checks.test.ts` 五例——全 pass → `null`；只有 warn → `{tone:"warning", label:"1 条提示"}`；有 fail → `danger` + 只数失败 + `title` 不含 warn 的消息；超三条 → `title` 追加「另有 N 条」；计数与摘要在缺档时不提该档。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **260 文件 / 1705 用例 PASS**；`npm run build` PASS。
+
+**没做的一件事**：没有把「提示」做成可点击展开的详情面板。行内 `title` 够用一次；要长期看详情应该走「复制检查报告」（`§25.39`）或诊断包，这两条路已经存在，再加一个展开层就是第三种看法。
