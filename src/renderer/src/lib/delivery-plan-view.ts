@@ -79,6 +79,18 @@ export function planViewJobs(jobs: DeliveryJobViewDto[], view: PlanView | null):
  * `planView.kind:"plan"`）表达，界面上只产出一个，另一个只能靠记忆文件里残存——
  * 现在统一成 `planView`，点同一组再点取消。
  */
+/**
+ * 「只看某一组」指向的计划已经不在队列里时返回它，否则 null（§26.145）。
+ *
+ * 队列是快照数据：重试/重建会换行，切换项目会整批换掉。此时筛选还在、
+ * 列表却是空的——用户看到「只看 …a4xb6t」和一片空白，以为队列坏了。
+ * 这里只负责**判断**，清不清由界面决定（自动清掉会让人不知道发生了什么）。
+ */
+export function stalePlanView(view: PlanView | null, jobs: readonly { editPlanId: string }[]): PlanView | null {
+  if (!view || view.kind !== "plan") return null;
+  return jobs.some((job) => job.editPlanId === view.planId) ? null : view;
+}
+
 export function togglePlanView(current: PlanView | null, planId: string): PlanView | null {
   if (current?.kind === "plan" && current.planId === planId) return null;
   return { kind: "plan", planId };

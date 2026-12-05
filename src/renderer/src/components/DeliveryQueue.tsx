@@ -5,7 +5,7 @@ import { artifactPathOf, heartbeatNote, planQueueGroups, queueLine, queuePlanLin
 import { retryButtonLabel, retrySplit } from "../lib/delivery-retry-env";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
-import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, toggleBucketView, togglePlanView, type PlanView } from "../lib/delivery-plan-view";
+import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, stalePlanView, toggleBucketView, togglePlanView, type PlanView } from "../lib/delivery-plan-view";
 import { untrackedNote, untrackedPlans } from "../lib/delivery-untracked";
 import { filterStack } from "../lib/queue-filter-stack";
 import { filterMemoryKey, parseFilterMemory, serializeFilterMemory } from "../lib/queue-filter-memory";
@@ -110,6 +110,8 @@ export function DeliveryQueue({
   }, [storageKey, planView, filter]);
 
   const activeGroup = filter ? groups.find((group) => group.key === filter) : undefined;
+  // 筛选指向的组已经消失（重试换了行、切了项目）：说清楚，别只留一片空白（§26.145）。
+  const stale = stalePlanView(planView, jobs);
   // 三种筛选收成一句话 + 一次清除（§26.139）：同时开着时，各自一个清除按钮会让人不知道还剩几层。
   const stack = filterStack(
     {
@@ -151,6 +153,16 @@ export function DeliveryQueue({
               {PLAN_BUCKET_COPY[group.bucket]} {group.planIds.length}
             </button>
           ))}
+          {stale && (
+            <span className="flex items-center gap-1" data-testid="stale-plan-view">
+              <span className="text-xs" style={{ color: "var(--color-text-dim)" }}>
+                「{planViewLabel(stale, jobs)}」的方案已不在队列（重试换了行或换了项目）——这一条筛选已经空了
+              </span>
+              <button type="button" className="text-xs underline" onClick={() => setPlanView(null)}>
+                清除这一条
+              </button>
+            </span>
+          )}
         {stack.count > 0 && (
           <span className="flex items-center gap-1" data-testid="filter-stack">
             <Filter size={9} style={{ color: "var(--color-text-dim)" }} />

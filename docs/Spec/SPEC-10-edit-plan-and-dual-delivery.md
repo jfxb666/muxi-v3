@@ -1727,6 +1727,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百二十轮：归组计数与列表同源（`src/renderer/src/lib/delivery-queue.ts`，§26.142）—— 数字必须等于「点下去会看到什么」。 |
 | 2026-12-06 | 第三百二十一轮：选档即收起更窄的组（`src/renderer/src/lib/delivery-plan-view.ts`，§26.143）—— 档比组宽，选档是换一层而不是加一层。 |
 | 2026-12-06 | 第三百二十二轮：计划维度单一来源（`src/renderer/src/lib/delivery-plan-view.ts`、`queue-filter-memory.ts`，§26.144）—— 删掉「没有入口」的 `planOnly` 字段。 |
+| 2026-12-06 | 第三百二十三轮：失效的计划筛选（`src/renderer/src/lib/delivery-plan-view.ts`，§26.145）—— 空列表必须给理由。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7334,3 +7335,11 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   - `queue-filter-memory.ts`：`QueueFilterMemory` 只剩 `{planView, filter}`；**旧版本存下的 `planOnly` 读到时忽略**，不迁移、不解释成筛选。
 - **测试**：新增/改写 5 例——`parseFilterMemory` 忽略旧 `planOnly`、「只看某一组」存在 `planView` 里且超长 id 截断、`scopedJobs` 单一作用域（档与组不再叠加）、`planViewLabel` 说出组号、筛选栈两层。既有 3 处断言随契约更新。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2136 用例 PASS**、`npm run build` PASS。
+
+## 26.145 失效的「只看某一组」要说出来
+
+- **问题**：队列是快照数据。重试/重建会换行（`deliveryKey` 唯一，重置同一行），切换项目会整批换掉。此时「只看 …a4xb6t」还在、列表却是空的——用户看到一条筛选和一片空白，会以为队列坏了，而界面上唯一的相关信号是那个**没有任何说明**的空列表。
+- **改法**：`delivery-plan-view.ts` 新增 `stalePlanView(view, jobs)`——`kind:"plan"` 且没有任何任务属于它时返回这个视图，否则 `null`；档视图没有「失效」概念（档是计数，不是某个具体计划）。界面在筛选条上方给一行 `data-testid="stale-plan-view"`：「只看 …a4xb6t」的方案已不在队列（重试换了行或换了项目）——这一条筛选已经空了，并给「清除这一条」。
+- **为什么不自动清掉**：自动清掉会让人不知道刚才发生了什么（列表突然从空变满），而这正是「状态跳跃」类抱怨的来源。说一句、给一个按钮，用户自己决定。
+- **测试**：`tests/stale-plan-view.test.ts` 5 例（组还在 / 组不在 / 档视图 / 没筛 / 队列为空）。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **338 文件 / 2141 用例 PASS**、`npm run build` PASS。
