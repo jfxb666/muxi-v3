@@ -129,18 +129,18 @@ import type {
         audit: () => Promise<unknown>;
       };
       workflows: {
-        create: (input: { projectId: string; workflowId: "short-drama.batch-edit" }) => Promise<unknown>;
-        list: (input: { projectId: string }) => Promise<unknown>;
-        get: (input: { runId: string }) => Promise<unknown>;
-        events: (input: { runId: string; afterSequence?: number }) => Promise<unknown>;
-        dispatch: (input: { projectId: string; runId: string; approvedStageId?: string }) => Promise<unknown>;
-        retryStage: (input: { runId: string; stageId: string }) => Promise<unknown>;
-        previewInvalidateStage: (input: { runId: string; stageId: string }) => Promise<unknown>;
-        maintenanceSummary: (input: { projectId: string }) => Promise<unknown>;
-        invalidateStage: (input: { runId: string; stageId: string; reason: string; previewToken: string }) => Promise<unknown>;
+        create: (input: import("../../../preload/workflow-contracts").WorkflowCreateInput) => Promise<unknown>;
+        list: (input: import("../../../preload/workflow-contracts").WorkflowProjectInput) => Promise<unknown>;
+        get: (input: import("../../../preload/workflow-contracts").WorkflowRunInput) => Promise<unknown>;
+        events: (input: import("../../../preload/workflow-contracts").WorkflowEventsInput) => Promise<unknown>;
+        dispatch: (input: import("../../../preload/workflow-contracts").WorkflowDispatchInput) => Promise<unknown>;
+        retryStage: (input: import("../../../preload/workflow-contracts").WorkflowStageRefInput) => Promise<unknown>;
+        previewInvalidateStage: (input: import("../../../preload/workflow-contracts").WorkflowStageRefInput) => Promise<unknown>;
+        maintenanceSummary: (input: import("../../../preload/workflow-contracts").WorkflowProjectInput) => Promise<unknown>;
+        invalidateStage: (input: import("../../../preload/workflow-contracts").WorkflowInvalidateStageInput) => Promise<unknown>;
         artifactGcPreview: () => Promise<unknown>;
-        artifactGcRun: (input: { confirm: true; token: string }) => Promise<unknown>;
-        stageRenderJobs: (input: { projectId: string; runId: string; stageId?: string }) => Promise<unknown>;
+        artifactGcRun: (input: import("../../../preload/workflow-contracts").WorkflowGcRunInput) => Promise<unknown>;
+        stageRenderJobs: (input: import("../../../preload/workflow-contracts").WorkflowStageRenderJobsInput) => Promise<unknown>;
       };
       workflowAuto: {
         status: () => Promise<unknown>;

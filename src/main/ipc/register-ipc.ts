@@ -58,9 +58,9 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, assignTemplatesSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, importAssetSchema,
+  createProjectSchema, assignTemplatesSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
-  taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema,
+  taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema, workflowCreateSchema, workflowDispatchSchema, workflowEventsSchema, workflowStageRefSchema, workflowInvalidateStageSchema, workflowGcRunSchema,
 } from "../../shared/schemas/ipc";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -892,7 +892,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:create", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ projectId: z.string().uuid(), workflowId: z.literal("short-drama.batch-edit") }), raw);
+      const input = validate(workflowCreateSchema, raw);
       const project = projectService.getProjectById(input.projectId);
       if (!project) throw new Error("项目不存在");
       if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动短剧批量剪辑工作流");
@@ -911,7 +911,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:get", (_event, raw: unknown) => {
     try {
-      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      const { runId } = validate(runIdOnlySchema, raw);
       const run = workflowService.getWorkflowRun(runId);
       if (!run) throw new Error("工作流不存在");
       return ok(run);
@@ -920,11 +920,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:dispatch", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        runId: z.string().uuid(),
-        approvedStageId: z.string().min(2).max(64).optional(),
-      }), raw);
+      const input = validate(workflowDispatchSchema, raw);
       const run = workflowService.getWorkflowRun(input.runId);
       if (!run) throw new Error("工作流不存在");
       if (run.projectId !== input.projectId) throw new Error("工作流不属于当前项目");
@@ -958,7 +954,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:events", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ runId: z.string().uuid(), afterSequence: z.number().int().min(0).optional() }), raw);
+      const input = validate(workflowEventsSchema, raw);
       if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
       return ok(workflowService.getWorkflowEvents(input.runId, input.afterSequence));
     } catch (err) { return fail(err); }
@@ -975,7 +971,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:retryStage", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64) }), raw);
+      const input = validate(workflowStageRefSchema, raw);
       const run = workflowService.retryFailedWorkflowStage(input.runId, input.stageId);
       void dispatchWorkflowRun({ runId: input.runId }).catch(() => undefined);
       return ok(run);
@@ -984,14 +980,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:previewInvalidateStage", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64) }), raw);
+      const input = validate(workflowStageRefSchema, raw);
       return ok(workflowMaintenance.previewWorkflowStageInvalidation(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:workflows:invalidateStage", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ runId: z.string().uuid(), stageId: z.string().min(2).max(64), reason: z.string().trim().min(1).max(1000), previewToken: z.string().uuid() }), raw);
+      const input = validate(workflowInvalidateStageSchema, raw);
       if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
       const invalidated = workflowMaintenance.invalidateWorkflowStageAndDependents(input);
       void dispatchWorkflowRun({ runId: input.runId }).catch(() => undefined);
@@ -1015,7 +1011,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:artifactGcRun", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ confirm: z.literal(true), token: z.string().uuid() }), raw);
+      const input = validate(workflowGcRunSchema, raw);
       return ok(await workflowMaintenance.executeWorkflowArtifactGc({ token: input.token }));
     } catch (err) { return fail(err); }
   });

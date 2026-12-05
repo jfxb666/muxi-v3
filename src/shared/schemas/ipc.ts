@@ -44,6 +44,7 @@ export const applyRelocationSchema = z.object({
 });
 
 export const batchIdSchema = z.object({ batchId: z.string().uuid() });
+export const runIdOnlySchema = z.object({ runId: z.string().uuid() });
 export const projectIdSchema = z.object({ projectId: z.string().uuid() });
 export const assetIdSchema = z.object({ assetId: z.string().uuid() });
 export const clipIdSchema = z.object({ clipId: z.string().uuid() });
@@ -120,4 +121,37 @@ export const savePlanSchema = z.object({
     role: z.string().max(20).optional(),
   })).min(1).max(40),
   label: z.string().max(100).optional(),
+});
+
+export const workflowCreateSchema = z.object({
+  projectId: z.string().uuid(),
+  workflowId: z.literal("short-drama.batch-edit"),
+});
+
+export const workflowDispatchSchema = z.object({
+  projectId: z.string().uuid(),
+  runId: z.string().uuid(),
+  approvedStageId: z.string().min(2).max(64).optional(),
+});
+
+export const workflowEventsSchema = z.object({
+  runId: z.string().uuid(),
+  afterSequence: z.number().int().min(0).optional(),
+});
+
+export const workflowStageRefSchema = z.object({
+  runId: z.string().uuid(),
+  stageId: z.string().min(2).max(64),
+});
+
+export const workflowInvalidateStageSchema = z.object({
+  runId: z.string().uuid(),
+  stageId: z.string().min(2).max(64),
+  reason: z.string().trim().min(1).max(1000),
+  previewToken: z.string().uuid(),
+});
+
+export const workflowGcRunSchema = z.object({
+  confirm: z.literal(true),
+  token: z.string().uuid(),
 });

@@ -14,6 +14,11 @@ import type {
 import type {
   BatchAssignOutrosInput, BatchAssignTemplatesInput, BatchPackagingAssignmentsInput, BatchSavePlanInput,
 } from "./batch-contracts";
+import type {
+  WorkflowCreateInput, WorkflowDispatchInput, WorkflowEventsInput, WorkflowGcRunInput,
+  WorkflowInvalidateStageInput, WorkflowProjectInput, WorkflowRunInput, WorkflowStageRefInput,
+  WorkflowStageRenderJobsInput,
+} from "./workflow-contracts";
 
 type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -163,18 +168,18 @@ const api = {
     cancelRun: (input: { runId: string }) => invoke("muxi:ai:agentRunCancel", input),
   },
   workflows: {
-    create: (input: { projectId: string; workflowId: "short-drama.batch-edit" }) => invoke("muxi:workflows:create", input),
-    list: (input: { projectId: string }) => invoke("muxi:workflows:list", input),
-    get: (input: { runId: string }) => invoke("muxi:workflows:get", input),
-    events: (input: { runId: string; afterSequence?: number }) => invoke("muxi:workflows:events", input),
-    stageRenderJobs: (input: { projectId: string; runId: string; stageId?: string }) => invoke("muxi:workflows:stageRenderJobs", input),
-    dispatch: (input: { projectId: string; runId: string; approvedStageId?: string }) => invoke("muxi:workflows:dispatch", input),
-    retryStage: (input: { runId: string; stageId: string }) => invoke("muxi:workflows:retryStage", input),
-    previewInvalidateStage: (input: { runId: string; stageId: string }) => invoke("muxi:workflows:previewInvalidateStage", input),
-    invalidateStage: (input: { runId: string; stageId: string; reason: string; previewToken: string }) => invoke("muxi:workflows:invalidateStage", input),
-    maintenanceSummary: (input: { projectId: string }) => invoke("muxi:workflows:maintenanceSummary", input),
+    create: (input: WorkflowCreateInput) => invoke("muxi:workflows:create", input),
+    list: (input: WorkflowProjectInput) => invoke("muxi:workflows:list", input),
+    get: (input: WorkflowRunInput) => invoke("muxi:workflows:get", input),
+    events: (input: WorkflowEventsInput) => invoke("muxi:workflows:events", input),
+    stageRenderJobs: (input: WorkflowStageRenderJobsInput) => invoke("muxi:workflows:stageRenderJobs", input),
+    dispatch: (input: WorkflowDispatchInput) => invoke("muxi:workflows:dispatch", input),
+    retryStage: (input: WorkflowStageRefInput) => invoke("muxi:workflows:retryStage", input),
+    previewInvalidateStage: (input: WorkflowStageRefInput) => invoke("muxi:workflows:previewInvalidateStage", input),
+    invalidateStage: (input: WorkflowInvalidateStageInput) => invoke("muxi:workflows:invalidateStage", input),
+    maintenanceSummary: (input: WorkflowProjectInput) => invoke("muxi:workflows:maintenanceSummary", input),
     artifactGcPreview: () => invoke("muxi:workflows:artifactGcPreview"),
-    artifactGcRun: (input: { confirm: true; token: string }) => invoke("muxi:workflows:artifactGcRun", input),
+    artifactGcRun: (input: WorkflowGcRunInput) => invoke("muxi:workflows:artifactGcRun", input),
   },
   workflowAuto: {
     status: () => invoke("muxi:workflowAuto:status"),

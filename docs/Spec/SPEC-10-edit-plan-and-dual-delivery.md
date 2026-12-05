@@ -4730,3 +4730,20 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **232 文件 / 1560 用例 PASS**；`npm run build` PASS（3.52s）。
 
 **遗留**：`assets`、`workflows`、`approvals`、`templates`、`outros`、`quality` 等组的入参仍是内联形状或 handler 内匿名 schema，按组继续收敛。
+
+### 25.161 工作流类入参契约：作废阶段必须有令牌，GC 必须显式确认（2026-12-05，第一百六十一轮）
+
+**问题**：`workflows` 的十一个方法里，七个 handler 用匿名 `z.object` 校验，界面另写一份内联类型。其中两个形状藏着不可省的安全语义，而内联类型把它们写成了普通字段：
+
+1. `invalidateStage` 的 `previewToken`（`z.string().uuid()`）是「这次作废对应哪次预览」的凭据。界面上它只是一个 `string`，看起来和 `reason` 同级；缺了它服务端才拒——用户点按钮之后才知道作废不了。
+2. `artifactGcRun` 的 `confirm: z.literal(true)`。`true` 是字面量，不是 `boolean`：写成 `confirm: someBoolean` 的代码永远不会通过，而内联类型里写的正是 `true` 之外还允许别的东西。
+
+**改法**：
+
+1. 七个 schema 提到 `src/shared/schemas/ipc.ts` 具名导出：`workflowCreateSchema`、`workflowDispatchSchema`、`workflowEventsSchema`、`workflowStageRefSchema`、`workflowInvalidateStageSchema`、`workflowGcRunSchema`，以及单字段的 `runIdOnlySchema`（`workflows.get` 用它，顺手把 handler 里那处内联替换掉）。
+2. `src/preload/workflow-contracts.ts` 九个形状；preload 十一处、`global.d.ts` 整块改为引用（这个块是逐行重写的，避免字符串替换在别的命名空间误命中）。
+3. `tests/ipc-input-workflows.test.ts`：九条 `Equal<>` 双向断言 + 三条运行期边界（作废缺令牌被拒、GC 缺 `confirm` 被拒、`confirm: false` 被拒）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **233 文件 / 1563 用例 PASS**；`npm run build` PASS（3.45s）。
+
+**遗留**：`assets`、`templates`、`outros`、`quality`、`approvals`、`exports`、`providers`、`ai` 等组仍是内联形状。下一轮做 `assets`（`import`/`probe`/`relink` 一族，参数含路径与批量选择，最容易传错）。
