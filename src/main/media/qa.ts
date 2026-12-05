@@ -117,6 +117,30 @@ export function parseVolumeDetect(stderr: string): { meanDb: number | null; maxD
   };
 }
 
+/**
+ * 量一条成片的最大音量（dB）。
+ *
+ * 为什么需要它：静音段的渲染方式是**插入静音音轨**（`ffmpeg.ts:141-150` 的 anullsrc），
+ * 所以「方案全段静音」的成片里**一定**有音频流，只是内容无声。用「有没有音轨」判断静音段
+ * 会把正确产物判成错误（验收里当场见过：`方案全段静音，但成片里仍有音轨`）。
+ * 真正的判据是「这条音轨有没有声音」，也就是 max_volume。
+ */
+export async function measureMaxVolumeDb(outputPath: string): Promise<number | null> {
+  try {
+    const result = await runFfmpegCapture(outputPath, [
+      "-af",
+      "volumedetect",
+      "-vn",
+      "-f",
+      "null",
+      "-",
+    ]);
+    return parseVolumeDetect(result.stderr).maxDb;
+  } catch {
+    return null;
+  }
+}
+
 export function parseSignalStats(output: string): LumaSample[] {
   const samples: LumaSample[] = [];
   let pendingTimeMs: number | null = null;

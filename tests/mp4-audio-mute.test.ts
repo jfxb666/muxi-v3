@@ -26,10 +26,23 @@ describe("静音段在成片里要真的生效", () => {
     expect(check?.message).toContain("没有音轨");
   });
 
-  it("全段静音但成片仍有音轨 → fail", () => {
-    const check = audioCheck({ audioPresent: true, muteSegments: 2, totalSegments: 2 });
+  it("全段静音但成片音轨有声 → fail（判据是音量，不是有没有音轨）", () => {
+    const check = audioCheck({ audioPresent: true, maxVolumeDb: -12.4, muteSegments: 2, totalSegments: 2 });
     expect(check).toMatchObject({ status: "fail" });
-    expect(check?.message).toContain("仍有音轨");
+    expect(check?.message).toContain("音轨有声");
+    expect(check?.message).toContain("-12.4dB");
+  });
+
+  it("全段静音、音轨存在但无声 → pass：静音段是插 anullsrc 实现的（§26.130）", () => {
+    const check = audioCheck({ audioPresent: true, maxVolumeDb: -91, muteSegments: 2, totalSegments: 2 });
+    expect(check).toMatchObject({ status: "pass" });
+    expect(check?.message).toContain("无声");
+  });
+
+  it("有音轨但没量到音量 → warn：「没核到」不能写成通过", () => {
+    const check = audioCheck({ audioPresent: true, muteSegments: 2, totalSegments: 2 });
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check?.message).toContain("没量到");
   });
 
   it("混有静音段且成片有音轨 → pass 并说明比例", () => {
@@ -62,7 +75,7 @@ describe("片尾有声时全段静音不算没有音轨（§26.124）", () => {
   });
 
   it("主轨全静音 + 图片片尾（已被跳过）：成片不该有音轨", () => {
-    const check = audioCheck({ audioPresent: true, muteSegments: 2, totalSegments: 2, outroHasAudio: false });
+    const check = audioCheck({ audioPresent: true, maxVolumeDb: -3, muteSegments: 2, totalSegments: 2, outroHasAudio: false });
     expect(check).toMatchObject({ status: "fail" });
   });
 });

@@ -674,6 +674,8 @@ export interface Mp4PortResult {
   outroSkipped?: "image" | null;
   /** 成片里到底有没有音轨：ffprobe 读出来的；null 表示这次没读到（不能当通过）。 */
   audioPresent?: boolean | null;
+  /** 成片的最大音量（dB）；静音段渲染会插入静音音轨，只能靠它判断「真的有声音」（§26.130）。 */
+  maxVolumeDb?: number | null;
   /** 字幕是否真的烧进画面；旁挂 SRT 路径留作核对。 */
   subtitlesBurned?: boolean;
   srtPath?: string | null;
@@ -865,6 +867,7 @@ function finishMp4(
     sequenceVerified: result.sequenceSource === "probed",
     // 静音段（§26.87/§26.123）：全段静音时成片应彻底没有音轨，混有配音时应有。
     audioPresent: result.audioPresent ?? null,
+    maxVolumeDb: result.maxVolumeDb ?? null,
     muteSegments: plan.spec.segments.filter((segment) => segment.audioMode === "mute").length,
     totalSegments: plan.spec.segments.length,
     // 视频片尾会带声音；图片片尾不进来（§26.4）。
@@ -886,6 +889,11 @@ function finishMp4(
       sizeBytes: result.sizeBytes,
       durationMs: result.durationMs,
       sequence: result.sequence,
+      // 音轨的事实也放进 facts：卡片、诊断包、验收都要能直接读「成片到底有没有声音」，
+      // 而不是去 checks 里翻 evidence（§26.130）。
+      audioPresent: result.audioPresent ?? null,
+      maxVolumeDb: result.maxVolumeDb ?? null,
+      outroSkipped: result.outroSkipped ?? null,
     },
     now,
     () => {

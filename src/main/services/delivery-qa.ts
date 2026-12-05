@@ -37,6 +37,15 @@ function make(
   return { id, level, status, message, evidence };
 }
 
+/**
+ * 判定「这条音轨是静音」的最大音量上限（dB）。
+ *
+ * 为什么不是「没有音频流」：静音段的渲染方式是插入 anullsrc（`ffmpeg.ts:141-150`），
+ * 成全片必须保持统一的流，所以全段静音的成片**一定**有音频流，只是内容无声。
+ * -50dB 是 ffmpeg 静音检测的常用量级（数字化静音实测在 -91dB 左右），留足余量。
+ */
+export const SILENT_MAX_DB = -50;
+
 export interface Mp4Facts {
   exists: boolean;
   sizeBytes: number;
@@ -61,6 +70,8 @@ export interface Mp4Facts {
   outroSkipped?: "image" | null;
   /** ffprobe 读到的音轨存在性：null 表示没读到（不能当通过）。 */
   audioPresent?: boolean | null;
+  /** 成片音频的最大音量（dB）；`null` = 没测到（不是「无声」）。 */
+  maxVolumeDb?: number | null;
   /** 方案里被标成静音的段数与总段数（§26.123）：全静音时成片应当没有音轨。 */
   muteSegments?: number;
   totalSegments?: number;
@@ -201,8 +212,9 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
       },
     });
   }
-  // 静音段（§26.123）：全段静音时 MP4 应当彻底没有音轨——这是唯一能**从产物证明**
-  // 「audioMode 生效了」的地方；混有配音时反而应当有音轨。没读到音轨信息就不出结论。
+  // 静音段（§26.123/§26.130）：全段静音时要证明的是「音频流里的声音确实没了」，
+  // 而不是「没有音频流」——渲染器会给静音段插一条 anullsrc 静音轨，音轨必然存在。
+  // 判据因此是 max_volume（实测 dB），没量到就不出结论。
   if (facts.audioPresent !== null && facts.audioPresent !== undefined && facts.muteSegments !== undefined) {
     const total = facts.totalSegments ?? 0;
     // 片尾是独立轨：它有声的时候，主轨全静音也不等于成片没有音轨（§26.124）。
@@ -214,11 +226,25 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
         make("mp4_audio_mute", "A", "pass", "主轨全段静音，成片里的声音来自片尾"),
       );
     } else if (allMuted) {
-      checks.push(
-        facts.audioPresent
-          ? make("mp4_audio_mute", "A", "fail", "方案全段静音，但成片里仍有音轨")
-          : make("mp4_audio_mute", "A", "pass", "方案全段静音，成片没有音轨"),
-      );
+      const measured = facts.maxVolumeDb ?? null;
+      if (!facts.audioPresent) {
+        checks.push(make("mp4_audio_mute", "A", "pass", "方案全段静音，成片没有音轨"));
+      } else if (measured === null) {
+        checks.push(make("mp4_audio_mute", "A", "warn", "方案全段静音，成片有音轨但没量到音量"));
+      } else if (measured <= SILENT_MAX_DB) {
+        checks.push(
+          make("mp4_audio_mute", "A", "pass", `方案全段静音，成片音轨无声（最大 ${measured.toFixed(1)}dB）`, {
+            maxVolumeDb: measured,
+          }),
+        );
+      } else {
+        checks.push(
+          make("mp4_audio_mute", "A", "fail", `方案全段静音，但成片音轨有声（最大 ${measured.toFixed(1)}dB）`, {
+            maxVolumeDb: measured,
+            threshold: SILENT_MAX_DB,
+          }),
+        );
+      }
     } else if (partial) {
       checks.push(
         facts.audioPresent

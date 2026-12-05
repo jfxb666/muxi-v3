@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-06 02:27 +0800",
-  "head": "6b53625",
+  "generatedAt": "2026-12-06 04:41 +0800",
+  "head": "a9d92a5",
   "node": "v24.21.0",
   "ffmpeg": "9.0.1-essentials_build-www.gyan.dev Copy",
-  "passed": 33,
-  "total": 33,
+  "passed": 34,
+  "total": 34,
   "rows": [
     {
       "status": "PASS",
@@ -24,7 +24,7 @@
     {
       "status": "PASS",
       "stage": "CEP 派生",
-      "detail": "plan plan_zfh4rnvkej0jwtfqrj9bm4eh21 v1 / validated / 期望时长 2200ms / warnings 1"
+      "detail": "plan plan_84rj90zrm75gbmbwaghh70476p v1 / validated / 期望时长 2200ms / warnings 1"
     },
     {
       "status": "PASS",
@@ -49,7 +49,12 @@
     {
       "status": "PASS",
       "stage": "耗时",
-      "detail": "port 666ms / qa 1ms"
+      "detail": "port 818ms / qa 1ms"
+    },
+    {
+      "status": "PASS",
+      "stage": "静音",
+      "detail": "succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB） · 音轨 有（无声更关键） · 最大音量 -91.0dB"
     },
     {
       "status": "PASS",
@@ -64,7 +69,7 @@
     {
       "status": "PASS",
       "stage": "批量执行",
-      "detail": "方案 B 47f4972a status=succeeded attempt=1"
+      "detail": "方案 B 9cf89efb status=succeeded attempt=1"
     },
     {
       "status": "PASS",
@@ -74,7 +79,7 @@
     {
       "status": "PASS",
       "stage": "批量重建",
-      "detail": "任务 47f4972a mode=recreate attempt=0 status=queued"
+      "detail": "任务 9cf89efb mode=recreate attempt=0 status=queued"
     },
     {
       "status": "PASS",
@@ -84,7 +89,7 @@
     {
       "status": "PASS",
       "stage": "自检",
-      "detail": "检查 2 条交付任务，不一致 0 项"
+      "detail": "检查 3 条交付任务，不一致 0 项"
     },
     {
       "status": "PASS",
@@ -94,7 +99,7 @@
     {
       "status": "PASS",
       "stage": "自检找残留",
-      "detail": "报出 1 个失败草稿残留（C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\dsh-win-bash-4076-00327f4e\\muxi-acceptance-S1ioel\\drafts\\MUXI-FAILED-1，2 字节）"
+      "detail": "报出 1 个失败草稿残留（C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\dsh-win-bash-4076-00327f4e\\muxi-acceptance-Ch1cdT\\drafts\\MUXI-FAILED-1，2 字节）"
     },
     {
       "status": "PASS",
@@ -119,7 +124,7 @@
     {
       "status": "PASS",
       "stage": "失败指到段",
-      "detail": "第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 3199971767: 0.  1.101"
+      "detail": "第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 3199971767:  10.  1.101"
     },
     {
       "status": "PASS",

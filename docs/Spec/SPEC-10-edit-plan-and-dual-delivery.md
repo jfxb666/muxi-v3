@@ -1712,6 +1712,8 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第三百零三轮：验收脚本支持只跑子集（`scripts/acceptance.mjs`、§26.125）——`--only` 不污染全量快照 |
 | 2026-12-06 | 第三百零六轮：草稿缺一条轨判 fail（`src/main/edit-plan/draft-tracks.ts`、`src/main/services/delivery-qa.ts`，§26.128）—— 读不到轨只是证据缺失，仍按 warn；整条轨缺失是交付内容少了。 |
 | 2026-12-06 | 第三百零七轮：同位置轨角色（`src/main/edit-plan/draft-tracks.ts`，§26.129）—— 片尾与模板互换位置时数量一致，加轨名角色比对。 |
+| 2026-12-06 | 第三百零八轮：静音判据改成量音量（`src/main/media/qa.ts`、`src/main/services/delivery-qa.ts`，§26.130）—— 静音段渲染插的是 anullsrc 静音轨，「有没有音轨」判错了产物。 |
+| 2026-12-06 | 第三百零九轮：小节编号乱序的守卫（`tests/spec-section-order.test.ts`，§26.131）—— 编号唯一/递增/标题级三条源码断言，抓出 26.4、26.3 两处错位并修好。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5249,6 +5251,20 @@ expect(service).not.toContain("export interface BackupManifest {");
 2. **`expectedDurationMs` 含片尾 vs 批次时长预算只看主轨。** 旧版批次预算只约束主轨（片尾是独立轨，不计入方案时长）；CEP 的 `expectedDurationMs = Σ片段 + 片尾`。当前处置：`from-variant.ts` 的预算告警**仍按主轨**计算（`totalMs = mainDurationMs`），而 CEP 的 `expectedDurationMs` 含片尾——两者会在「方案刚好卡在区间上界 + 有片尾」时出现「预算告警不报、校验却可能超窗」的分歧。需要口径：预算是否把片尾算进去。
 3. **video 模板是否循环。** 旧版只写一条带 `durationMs` 的 item，没有循环标记；本轮按「不循环」写入（`loop` 仅 image 模板为 true）。若旧版剪映里实际是铺满（重复填充），这里应改为 `loop: true`。
 
+### 26.3 验证
+
+`tests/edit-plan-overlays.test.ts` 7 例：纯文本片尾跳过、image 片尾 3000ms、video 模板取探测时长且不循环、image 模板用主轨时长且 `loop`、未登记素材跳过、项目外素材跳过（CEP 禁绝对路径）、文件不存在抛 `source_missing`。全量 **243 文件 / 1625 用例 PASS**，`tsc -b --noEmit` 0 error，`npm run build` PASS。
+
+### 26.4 片尾进 MP4（同一轮补齐的连带项）
+
+旧版只产出剪映草稿，片尾只存在于草稿的第二条轨；新版多了一条 MP4 交付，因此必须自己回答「片尾进不进成片」。处置：
+
+- **视频片尾**：拼在最后一帧之后（`delivery-ports.ts` 的 mp4 端口把它作为额外一段追加），成片时长 = 主轨 + 片尾，`mp4_duration` 按该期望值核对。
+- **图片片尾**：不是视频流，`ffmpeg` 的 concat 拼不进去。**不假装成功**——`outroSkipped: "image"` 回传，QA 记 `mp4_outro_skipped`（A 类 warn，文案「MP4 只渲染了主轨：图片片尾需要单独编码后再拼接」），并且 `mp4_duration` 的期望值扣除片尾（否则一张图片片尾会让每条交付都误报时长漂移）。
+- 段序与画面来源比对仍只覆盖主轨：片尾是追加在末尾的，主轨各段在时间线上的偏移不变。
+
+**验证**：`tests/delivery-mp4-outro.test.ts` 2 例（真 FFmpeg）——视频片尾成片 3500ms 且无 `mp4_outro_skipped`；图片片尾记 warn 且时长按 2000ms 主轨核对通过。全量 **244 文件 / 1627 用例 PASS**。
+
 ### 26.5 一组多方案：一条草稿多条时间线 vs 一方案一草稿
 
 **差距（本轮的核对结论，未改实现）。**
@@ -5272,20 +5288,6 @@ expect(service).not.toContain("export interface BackupManifest {");
 **本轮已落地的部分（(a) 的前提）：** 批次级挑选规则 `src/renderer/src/lib/delivery-batch-select.ts` —— `batchDeliverablePlans(plans)` 只取 `validated|locked`，且同一 `variantId` 只留版本号最大的那份（同一方案的 v1/v2 都还 `validated` 时一起交出去会得到两条重复草稿）；`batchDeliverableNote(...)` 给出「可交付 3 条（覆盖 3 条方案），跳过 2 条（未校验 / 已被取代 / 旧版本）」。4 例单测。
 
 批量启动本身不需要新服务：`muxi:delivery:startMany` 已经接受 `editPlanIds` 列表、只做一次环境预检、逐条核对版本指纹。
-
-### 26.4 片尾进 MP4（同一轮补齐的连带项）
-
-旧版只产出剪映草稿，片尾只存在于草稿的第二条轨；新版多了一条 MP4 交付，因此必须自己回答「片尾进不进成片」。处置：
-
-- **视频片尾**：拼在最后一帧之后（`delivery-ports.ts` 的 mp4 端口把它作为额外一段追加），成片时长 = 主轨 + 片尾，`mp4_duration` 按该期望值核对。
-- **图片片尾**：不是视频流，`ffmpeg` 的 concat 拼不进去。**不假装成功**——`outroSkipped: "image"` 回传，QA 记 `mp4_outro_skipped`（A 类 warn，文案「MP4 只渲染了主轨：图片片尾需要单独编码后再拼接」），并且 `mp4_duration` 的期望值扣除片尾（否则一张图片片尾会让每条交付都误报时长漂移）。
-- 段序与画面来源比对仍只覆盖主轨：片尾是追加在末尾的，主轨各段在时间线上的偏移不变。
-
-**验证**：`tests/delivery-mp4-outro.test.ts` 2 例（真 FFmpeg）——视频片尾成片 3500ms 且无 `mp4_outro_skipped`；图片片尾记 warn 且时长按 2000ms 主轨核对通过。全量 **244 文件 / 1627 用例 PASS**。
-
-### 26.3 验证
-
-`tests/edit-plan-overlays.test.ts` 7 例：纯文本片尾跳过、image 片尾 3000ms、video 模板取探测时长且不循环、image 模板用主轨时长且 `loop`、未登记素材跳过、项目外素材跳过（CEP 禁绝对路径）、文件不存在抛 `source_missing`。全量 **243 文件 / 1625 用例 PASS**，`tsc -b --noEmit` 0 error，`npm run build` PASS。
 
 ### 26.6 旧版十个阶段 → 新版能力对照（2026-12-05，第一百七十八轮）
 
@@ -7131,17 +7133,41 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 
 `tests/acceptance-args.test.ts` 4 例（`--only X`、`--only=X`、无参数、空值当没给）。
 
-### 26.128 草稿里缺一条轨不是「细节差异」
+## 26.128 草稿里缺一条轨不是「细节差异」
 
 - **原来的判定**：`draft_tracks` 只比「轨数」与「每条轨的条目数」，任一不同都判 **warn**。于是「模板轨整条没写进草稿」和「第 2 条轨的条目差 1 个」在界面上长得一模一样——前者是用户拿到的东西与方案不符（片尾/模板没了），后者多半是分段边界差一条，属于可接受的漂移。
 - **改法**：`compareTracks` 的结果加 `missingTracks`（`expected.length - actual.length` 的差值，按位置对齐，缺的算最后几条）；`buildJianyingChecks` 里 `missingTracks > 0` → **fail**（`草稿少了 N 条轨：…`），其余不一致仍 `warn`。
 - **一处必须区分的边界**：`actualTracks === null`（`capcut tracks` 读不到）时 `missingTracks = 0`——读失败是**证据缺失**，只能说「没核到」，不能据此断言片尾/模板没进草稿。守卫用例 `tests/draft-tracks-check.test.ts` 的「读不到轨信息给 warn 而不是 pass」当场把我第一版（`null` 时把每条期望轨都算缺失）判红，这是对的：那会把「读不到」升级成「确认丢失」，是最容易被误信的假结论。
 - **验证**：`tests/draft-tracks.test.ts` 8 例（新增「轨数少于期望 → missingTracks 记缺口」「条目数不同但轨数对得上 → missingTracks 为 0」）、`tests/draft-tracks-check.test.ts` 10 例（新增「整条轨缺失判 fail，条目数不同仍只 warn」）。
 
-### 26.129 同位置的轨角色：数量都对得上，也可能放反了
+## 26.129 同位置的轨角色：数量都对得上，也可能放反了
 
 - **留下的缝**：`draft_tracks` 上一轮只看「轨数」与「每条轨的条目数」。片尾轨与模板轨**互换位置**时（各 1 条、条目都是 1），两个数完全一致 → 判 pass。但堆叠顺序决定谁压住谁：模板铺满主轨 + 片尾，被放到片尾下面就成了「片尾被模板盖住」。
 - **做法**：`roleOfTrackName(name)` 按适配器给轨加的固定前缀认角色（`jianying-adapter.ts:139` 主视频轨 / `:150` 片尾 / `:184` 模板）；`compareTracks` 逐位置比对角色，不一致记「第 2 条轨是模板，期望是片尾」。**名字读不出来（返回 `null`）时跳过**——认不出身份就不猜，避免把适配器改名误报成结构错误。
 - **严重度**：仍走 warn（位置错但内容都在，属于可修不致命），与「缺轨判 fail」区分开：缺轨是内容少了，错位是摆放错了。
 - 验证：`tests/draft-tracks.test.ts` 11 例（新增「按轨名分工角色」「互换位置要报出来」「名字读不出来不误报」）。
 
+## 26.130 静音段在成片里「有音轨但无声」——判据改成量音量
+
+- **验收行暴露的真问题**：为了把 §26.123 的「静音能从产物证明」落进 33 行验收，我加了一行「静音」（全部素材 `has_audio=0` 的方案 → 交付 → 读 `facts`）。第一次跑就红：
+  `方案全段静音，但成片里仍有音轨`。
+- **根因不在 QA，在判据的假设**：静音段的渲染方式是**插入一条 anullsrc 静音音轨**（`src/main/media/ffmpeg.ts:141-150`），拼片时每条分段都要有统一的流，所以「全段静音」的成片**一定**有音频流，只是内容无声。§26.123 写「应当彻底没有音轨」时没核对这条实现。
+- **改法**：`src/main/media/qa.ts` 新增 `measureMaxVolumeDb(outputPath)`（`volumedetect`，复用既有 `parseVolumeDetect`）；端口在 ffprobe 之后量一次，`Mp4PortResult.maxVolumeDb` → `Mp4Facts.maxVolumeDb`，QA 判定改为：
+  - 全段静音、没有音频流 → pass（仍允许）；
+  - 有音频流但**没量到** → **warn**（「没核到」不能写成通过）；
+  - 有音频流且 `max_volume <= SILENT_MAX_DB (-50dB)` → pass（「成片音轨无声（最大 -91.0dB）」）；
+  - 有音频流且有声 → **fail**（「成片音轨有声（最大 -12.4dB）」）。
+- **顺带补的事实**：`facts` 里此前只有 `outputPath/sizeBytes/durationMs/sequence`，音轨相关全在 checks 的 evidence 里——卡片、诊断包、验收都得翻 evidence 才能说「有没有声音」。现在 `audioPresent`/`maxVolumeDb`/`outroSkipped` 直接进 `facts`。
+- **实测**：验收新增第 34 行 `PASS | 静音 | succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB）`（`npm run acceptance` 34/34、`exit=0`）；`tests/mp4-audio-mute.test.ts` 10 例（新增「音轨有声 → fail 带 dB」「音轨无声 → pass」「没量到 → warn」，并改掉两条按「有没有音轨」判定的旧断言）。全量 **329 文件 / 2067 用例**。
+
+## 26.131 小节编号乱序：文档自己长出来的问题，用一条源码级守卫钉住
+
+- **怎么发现的**：为 §26.130 补守卫时顺手加了 `tests/spec-section-order.test.ts`（编号唯一 / 编号递增 / §26.61 起统一 `##`），第一次跑就报 `26.5 → 26.4` —— SPEC 里 §26.4「片尾进 MP4」写在 §26.5 之后。
+- **修的过程比报错本身更值钱**：把两块对调后又报 `26.4 → 26.3`，再对调一次才单调。说明乱序不是一处笔误，而是「小节按写作时间追加、编号按主题分配」这种习惯的自然产物：一次追加两节、编号又跨了主题时就会错位。
+- **为什么现在才管**：以前没人按编号遍历（我核对「§26.61–§26.129 在不在」时用的是 `grep '^### 26\.'`，而新增的几节写成了 `###` 与 `##` 混用），错位与级别不一致一起把「按标题过滤」这件事变成了不可信的检查手段。
+- **守卫**（`tests/spec-section-order.test.ts`，3 例，纯源码断言）：
+  1. 编号唯一——同一节号出现两次是复制粘贴的典型后果；
+  2. 编号递增——后出现的小节号必须更大（这一条抓出了上面两处乱序）；
+  3. §26.61 起必须用 `##`——同级标题两种写法，任何按标题级过滤的检查都会漏节。
+- **代价**：调整顺序会动到正文的位置（本节写完后 `git diff` 里就出现了 40 行的搬移），所以只在守卫红时做、且只搬整块（从本节标题到下一节标题），不改块内文字。
+- **实测**：`grep -n '^#\{2,4\} 26\.\(3\|4\|5\|6\)'` 显示 26.3 → 26.4 → 26.5 → 26.6 单调；`npx vitest run tests/spec-section-order.test.ts` 3/3 PASS；全量 **330 文件 / 2070 用例**、`npm run build` PASS。

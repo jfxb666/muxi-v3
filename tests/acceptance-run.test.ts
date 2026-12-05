@@ -143,6 +143,58 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
 
       // ── 7. 聚合视图（UI 消费的就是这个形状）────────────────────
       const aggregate = aggregateDelivery(plan.id);
+
+      // ── 6a. 静音（§26.123/§26.124）：素材本身没有音轨时，成片里不该凭空多出一条 ──
+      // 判据来自 ffprobe 读回的产物（`facts.audioPresent`），不是我们按方案算出来的结论。
+      // 单独一个批次：塞进主批次会改变「批量交付 started 2」的口径。
+      const SILENT_BATCH = "77777777-7777-4777-8777-777777777777";
+      const SILENT_VARIANT = "88888888-8888-4888-8888-888888888888";
+      db.prepare(
+        `INSERT INTO batches (id, project_id, name, target_count, duration_min_sec, duration_max_sec)
+         VALUES (?, ?, '静音批次', 10, 1, 30)`
+      ).run(SILENT_BATCH, PROJECT_ID);
+      db.prepare(`INSERT INTO variants (id, batch_id, strategy_type, title) VALUES (?, ?, 'auto', '静音方案')`).run(
+        SILENT_VARIANT,
+        SILENT_BATCH
+      );
+      // 素材表对 (project_id, source_path) 有唯一约束，所以静音素材得是不同路径的文件（内容照抄）。
+      const silentFiles = files.map((file, index) => {
+        const target = join(work, `media/silent-${index + 1}.mp4`);
+        fs.copyFileSync(file, target);
+        return target;
+      });
+      const silentAssets = silentFiles.map((file, index) => {
+        const silentId = "99999999-9999-4999-8999-99999999999" + index;
+        db.prepare(
+          `INSERT INTO assets (id, project_id, source_path, content_hash, duration_ms, width, height, fps, has_audio, availability_status, file_size_bytes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'available', ?)`
+        ).run(silentId, PROJECT_ID, file, sha(index), 2000, 320, 240, 25, 1024);
+        return silentId;
+      });
+      silentAssets.forEach((assetId, index) => {
+        seg.run(`sq${index}`, SILENT_VARIANT, assetId, index, ["hook", "body", "ending"][index], 0, 800);
+      });
+      const silentPlan = createEditPlanFromVariant({ variantId: SILENT_VARIANT, createdBy: "acceptance-run" }).plan;
+      const silentGate = { ready: preflightReady, targets: ["mp4"], checks: preflight.checks, specSha256: silentPlan.specSha256 };
+      const silentJobId = startDelivery({ editPlanId: silentPlan.id, targets: ["mp4"], preflight: silentGate }).jobs[0]!.id;
+      for (let tick = 0; tick < 6; tick += 1) {
+        await runDeliveryTickOnce(undefined, createDefaultDeliveryPorts());
+        const status = getDeliveryJob(silentJobId).status;
+        if (status === "succeeded" || status === "failed") break;
+      }
+      const silentJob = getDeliveryJob(silentJobId);
+      const muteCheck = silentJob.checks.find((check) => check.id === "mp4_audio_mute");
+      // facts 是 Record<string, unknown>：这里显式收窄，别让断言跑在 {} 上。
+      const silentFacts = (silentJob.facts ?? {}) as { audioPresent?: boolean | null; maxVolumeDb?: number | null };
+      const audioPresent = silentFacts.audioPresent;
+      const maxVolumeDb = silentFacts.maxVolumeDb ?? null;
+      report(
+        "静音",
+        // 静音段渲染时插的是 anullsrc，成片**会**有音频流：判据是「这条流有没有声音」（§26.130）。
+        silentJob.status === "succeeded" && muteCheck?.status === "pass" && maxVolumeDb !== null && maxVolumeDb <= -50,
+        `${silentJob.status} · ${muteCheck?.message ?? "检查缺失"} · 音轨 ${audioPresent === false ? "无" : audioPresent === true ? "有（无声更关键）" : "未读到"} · 最大音量 ${maxVolumeDb === null ? "未测到" : `${maxVolumeDb.toFixed(1)}dB`}`
+      );
+
       report("聚合", aggregate.overall === "succeeded", `overall=${aggregate.overall}`);
 
 

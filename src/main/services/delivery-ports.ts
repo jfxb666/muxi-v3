@@ -6,6 +6,7 @@ import type { CepOverlay, CepSpec } from "../edit-plan/schemas";
 import { draftManifest, draftTracks } from "../edit-plan/draft-manifest";
 import { parseTracksOutput, type ActualTrack } from "../edit-plan/draft-tracks";
 import { createDraftCliRunner, defaultCapcutCliPath } from "./draft-library-probe";
+import { measureMaxVolumeDb } from "../media/qa";
 import {
   ffmpegBurnSubtitles,
   ffmpegRenderSegments,
@@ -202,6 +203,8 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         fs.renameSync(burned, outputPath);
       }
       const probe = await ffprobeMedia(outputPath).catch(() => null);
+      // 静音段的成片里仍有音频流（插入的是 anullsrc），所以「有没有声音」只能靠量音量（§26.130）。
+      const maxVolumeDb = probe?.hasAudio ? await measureMaxVolumeDb(outputPath) : null;
       // 画面来源证据：逐段取「成片中点那一帧」与「声明素材对应偏移处那一帧」比对。
       // 不用场景检测：实测 testsrc→smptebars 这类切换 scene 分数测不出来（阈值降到 0.02 仍漏），
       // 而缩略帧平均色差异很明显。见 mp4-frame-probe.ts 顶部说明。
@@ -238,6 +241,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         srtPath,
         frameCoverage,
         audioPresent: probe?.hasAudio ?? null,
+        maxVolumeDb,
       };
     },
 
