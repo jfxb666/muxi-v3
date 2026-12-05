@@ -28,7 +28,7 @@ vi.mock("../src/main/database/connection", () => ({
   },
 }));
 
-import { createEditPlanFromVariant, getEditPlan } from "../src/main/services/edit-plan-service";
+import { createEditPlanFromVariant, getEditPlan, reviseEditPlan } from "../src/main/services/edit-plan-service";
 import { deliveryChainHistory } from "../src/main/services/delivery-chain";
 import { aggregateDelivery, cancelDelivery, claimNextDeliveryJob, getDeliveryJob, listDeliveryJobs, recoverInterruptedDeliveries, retryDelivery, startDeliveries, startDelivery } from "../src/main/services/delivery-service";
 import { runDeliveryTickOnce } from "../src/main/services/delivery-driver";
@@ -379,6 +379,28 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
         `v1 ${v1After.status} · 旧任务重试被拒 ${driftCode}（已取代的计划不许再排队，哪怕内容逐字相同）· v2 是第 ${v2.plan.planVersion} 版 · 历史里只有 v${versions.join("/")} 的交付 · 记录 ${chain.entries.length} 条`,
       );
 
+      // ── 12. 新版本自己也要能交付，并且被历史链认出来 ────────────────────
+      // 第 3 段素材在失败路径里被写成了垃圾字节，所以这里改版去掉它：内容变了，
+      // 也顺带验证「改过的版本」能落库、能交付、能在历史里和旧版并列。
+      const kept = v2.plan.spec.segments.slice(0, 2).map((segment) => ({
+        assetId: segment.assetId,
+        srcInMs: segment.srcInMs,
+        srcOutMs: segment.srcOutMs,
+      }));
+      const v3 = reviseEditPlan({ editPlanId: v2.plan.id, segments: kept, createdBy: "acceptance", now: new Date(Date.now() + 120_000).toISOString() });
+      const v3Gate = { ready: true, targets: ["mp4"], specSha256: v3.specSha256, checks: [] };
+      const v3Started = startDelivery({ editPlanId: v3.id, targets: ["mp4"], preflight: v3Gate });
+      const v3JobId = v3Started.jobs.find((item) => item.target === "mp4")!.id;
+      await runDeliveryTickOnce(undefined, createDefaultDeliveryPorts());
+      const v3Job = getDeliveryJob(v3JobId);
+      const chain2 = deliveryChainHistory({ editPlanId: v3.id, limit: 50 });
+      const chainVersions = chain2.versions.slice().sort((a, b) => a - b);
+      const versionsSeen = new Set(chain2.entries.map((entry) => entry.planVersion));
+      report(
+        "新版本交付",
+        v3Job.status === "succeeded" && v3.planVersion > v2.plan.planVersion && chainVersions.length >= 2 && versionsSeen.has(v3.planVersion) && versionsSeen.has(plan.planVersion),
+        `v${v3.planVersion} ${v3Job.status} ${v3Job.error?.code ?? ""} · 历史版本 [${chainVersions.join(", ")}] · 记录 ${chain2.entries.length} 条`,
+      );
       const summary = lines.splice(0).join("\n");
       // eslint-disable-next-line no-console
       console.log("\n" + summary + "\n");
