@@ -1684,6 +1684,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百七十五轮：创建期提示落成 `plan_note`（`edit-plan-service.ts`，§26.97）——一次性提示条关掉就没人知道为什么少了片尾 |
 | 2026-12-05 | 第二百七十六轮：改版带着创建期提示（`edit-plan-service.ts`，§26.98）——v1 看得见的事 v2 不该看不见 |
 | 2026-12-05 | 第二百七十七轮：草稿足迹算上片尾/模板（`draft-footprint-service.ts`，§26.99）——合并草稿的省量一直被算小 |
+| 2026-12-05 | 第二百七十八轮：重新校验保留创建期提示（`edit-plan-service.ts`，§26.100）——校验一次就「什么都没说」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6800,3 +6801,12 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 现在 `readAssetIds` 除了 `sources[].assetId` 还收 `outro.assetId` 与 `template.assetId`（`null` 与缺字段都跳过），并按 id 去重——同一素材既作主轨又作片尾时只算一次、也在 `union` 里只占一份。
 
 `tests/draft-footprint-overlays.test.ts` 2 例：片尾+模板的体量进 `currentMediaBytes`；同一素材只算一次。断言直接比 `model.currentMediaBytes`/`mergedMediaBytes`——`FootprintModel.plans` 是**条数**不是数组，第一版写成 `model.plans[0]` 被 tsc 拦下（`TS7053`）。
+
+
+## 26.100 重新校验不该抹掉创建期的提示
+
+`validateEditPlan` 把 `validation_json` 整份替换成新一轮 `checks`——于是「片尾素材未登记，暂未写入 CEP」这类 `plan_note` 在用户点一次「重新校验」之后就消失了，而它说的仍是同一个 spec 的同一个事实。用户看到的效果是：计划本来解释得清，校验一次就变得「什么都没说」。
+
+现在重新校验把旧 `validation_json` 里的 `plan_note` 原样留在末尾（其余检查全部用新结果，旧的「通过/失败」不保留——那是当次判断）。`notes` 不参与 `status` 计算。
+
+`tests/edit-plan-note-survives-revalidate.test.ts` 2 例：带 note 的重校验后还在（返回值与库里都还在）、没有 note 不会凭空多一条。第一版写了个 `carried.some(...) ? result.status : result.status` 的恒等表达式，删掉了——提示本来就不该影响状态。

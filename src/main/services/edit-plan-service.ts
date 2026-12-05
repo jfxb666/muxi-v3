@@ -590,6 +590,11 @@ export async function validateEditPlan(input: {
   const envelope = parseJson<CepEnvelope>(row.envelope_json, {} as CepEnvelope);
   const document = { schemaVersion: 1 as const, envelope, spec };
   const result = await validateCepDocument(document, input.resolver);
+  // 重新校验会整份替换 checks，但创建期的提示（片尾素材未登记……）说的是 spec 里的既有事实，
+  // 不会因为又跑了一遍校验就变成假的 —— 不带着走，用户重校验一次就再也看不到它（§26.100）。
+  const carried = parseJson<{ checks?: PlanCheck[] }>(row.validation_json, {})
+    .checks?.filter((item) => item.id === "plan_note") ?? [];
+  const checks: PlanCheck[] = carried.length > 0 ? [...result.checks, ...carried] : result.checks;
   const now = input.now ?? new Date().toISOString();
 
   const written = getDatabase()
@@ -598,7 +603,7 @@ export async function validateEditPlan(input: {
           SET status = ?, validation_json = ?, validated_at = ?, updated_at = ?
         WHERE id = ? AND status IN ('draft','validated','rejected')`
     )
-    .run(result.status, JSON.stringify({ status: result.status, checks: result.checks }), now, now, row.id);
+    .run(result.status, JSON.stringify({ status: result.status, checks }), now, now, row.id);
   // 读与写之间可能被 lock / supersede：写不进去就说清当前状态，不谎报「已校验」。
   if (Number(written.changes) !== 1) {
     throw new DeliveryError("invalid_state", `CEP 状态已变为 ${requireRow(row.id).status}，校验结果未写入`, {
