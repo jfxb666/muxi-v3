@@ -5,7 +5,7 @@ import { artifactPathOf, heartbeatNote, planQueueGroups, queueLine, queuePlanLin
 import { retryButtonLabel, retrySplit } from "../lib/delivery-retry-env";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
-import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, type PlanView } from "../lib/delivery-plan-view";
+import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, toggleBucketView, type PlanView } from "../lib/delivery-plan-view";
 import { untrackedNote, untrackedPlans } from "../lib/delivery-untracked";
 import { filterStack } from "../lib/queue-filter-stack";
 import { filterMemoryKey, parseFilterMemory, serializeFilterMemory } from "../lib/queue-filter-memory";
@@ -145,11 +145,11 @@ export function DeliveryQueue({
               data-testid={"plan-bucket-" + group.bucket}
               style={planView?.kind === "bucket" && planView.bucket === group.bucket ? { borderColor: "var(--color-primary)" } : undefined}
               title="只看这一档的计划"
-              onClick={() =>
-                setPlanView((current) =>
-                  current?.kind === "bucket" && current.bucket === group.bucket ? null : { kind: "bucket", bucket: group.bucket },
-                )
-              }
+              onClick={() => {
+                setPlanView((current) => toggleBucketView(current, group.bucket));
+                // 选档即收起更窄的「只看这一组」：两层叠加常得到空集，看起来像这一档坏了（§26.143）。
+                setPlanOnly(null);
+              }}
             >
               {PLAN_BUCKET_COPY[group.bucket]} {group.planIds.length}
             </button>

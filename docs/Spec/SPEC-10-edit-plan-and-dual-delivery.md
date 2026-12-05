@@ -1725,6 +1725,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十八轮：筛选覆盖度（`src/renderer/src/lib/queue-filter-stack.ts`，§26.140）—— 筛掉一部分才补「显示 N / 共 M」。 |
 | 2026-12-06 | 第三百一十九轮：筛选按项目记住（`src/renderer/src/lib/queue-filter-memory.ts`，§26.141）—— 去别处看完回来还是原样。 |
 | 2026-12-06 | 第三百二十轮：归组计数与列表同源（`src/renderer/src/lib/delivery-queue.ts`，§26.142）—— 数字必须等于「点下去会看到什么」。 |
+| 2026-12-06 | 第三百二十一轮：选档即收起更窄的组（`src/renderer/src/lib/delivery-plan-view.ts`，§26.143）—— 档比组宽，选档是换一层而不是加一层。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7312,3 +7313,11 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - 队列总览（进行中/失败/成功/共）仍按全部任务算：那是「队列有多少」，不是「筛出多少」，两者混在一起反而更容易误读。
 - **测试**：`tests/delivery-queue-groups.test.ts` 4 例（只看组的作用域、无作用域原样、档与组叠加、**计数只数作用域内的失败**——筛到 plan_a 后不出现 plan_b 那条）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2133 用例 PASS**、`npm run build` PASS。
+
+## 26.143 选档即收起更窄的组
+
+- **问题**：计划档按钮上的数字是 `planBuckets(jobs)` 按**全队列**算的，而「只看这一组」（`planOnly`）是更窄的一层。两层同时开着时点档得到的是**交集**——常常是空的：按钮写着「已取代 3」，点下去一条也不显示，看起来像这一档坏了。
+- **改法**：`src/renderer/src/lib/delivery-plan-view.ts` 新增 `toggleBucketView(current, bucket)`：同一档再点取消，换档切过去，原先的「只看某个计划」视图被直接替换（不留两种作用域叠加）；组件在选档时同时 `setPlanOnly(null)`——档比组宽，选档就是「换一层看」，不是「再加一层」。
+- 没有把 `planBuckets` 改成按 `planOnly` 算：那样档按钮会跟着组变，用户会失去「这一档一共有几份计划」这个全局量。
+- **测试**：`tests/delivery-plan-view.test.ts` 2 例（换档/取消、从「只看计划」切到档视图）。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2135 用例 PASS**、`npm run build` PASS。

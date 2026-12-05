@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planBuckets, planViewJobs, planViewLabel } from "../src/renderer/src/lib/delivery-plan-view";
+import { planBuckets, planViewJobs, planViewLabel, toggleBucketView } from "../src/renderer/src/lib/delivery-plan-view";
 import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
 
 function job(planId: string, status: DeliveryJobViewDto["status"]): DeliveryJobViewDto {
@@ -67,5 +67,20 @@ describe("计划分档与只看某一档（SPEC-10 §25.145）", () => {
     const jobs = [job("d", "succeeded"), job("d", "failed"), job("e", "succeeded"), job("e", "failed")];
     expect(planViewLabel({ kind: "bucket", bucket: "partial" }, jobs)).toBe("只看部分成功（2 个计划）");
     expect(planViewLabel({ kind: "plan", planId: "d" }, jobs)).toBe("只看 1 个计划");
+  });
+});
+
+describe("选档即收起更窄的组（§26.143）", () => {
+  it("点另一档切过去；点同一档取消", () => {
+    expect(toggleBucketView(null, "failed")).toEqual({ kind: "bucket", bucket: "failed" });
+    expect(toggleBucketView({ kind: "bucket", bucket: "partial" }, "failed")).toEqual({ kind: "bucket", bucket: "failed" });
+    expect(toggleBucketView({ kind: "bucket", bucket: "failed" }, "failed")).toBeNull();
+  });
+
+  it("原先是「只看某个计划」时，点档直接换成档视图（不留两种作用域叠加）", () => {
+    expect(toggleBucketView({ kind: "plan", planId: "plan_a" }, "allSucceeded")).toEqual({
+      kind: "bucket",
+      bucket: "allSucceeded",
+    });
   });
 });

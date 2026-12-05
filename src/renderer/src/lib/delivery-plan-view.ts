@@ -64,6 +64,19 @@ export function planViewJobs(jobs: DeliveryJobViewDto[], view: PlanView | null):
 }
 
 /** 筛选中/清除条的文案：说清现在只看什么、涉及几个计划。 */
+/**
+ * 点计划档按钮后的视图（§26.143）。
+ *
+ * 档比「只看这一组」宽：档能一次命中好几份计划，组只命中一份。两个同时开着时，
+ * 点档得到的是交集——常常是空的，而按钮上的数字是全队列算的（`planBuckets(jobs)`），
+ * 于是「点了显示 0 条」被读成「这一档坏了」。所以选档即收起更窄的那一层（组），
+ * 单点同一档仍是取消。
+ */
+export function toggleBucketView(current: PlanView | null, bucket: PlanBucket): PlanView | null {
+  if (current?.kind === "bucket" && current.bucket === bucket) return null;
+  return { kind: "bucket", bucket };
+}
+
 export function planViewLabel(view: PlanView, jobs: DeliveryJobViewDto[]): string {
   if (view.kind === "plan") return "只看 1 个计划";
   const group = planBuckets(jobs).find((item) => item.bucket === view.bucket);
