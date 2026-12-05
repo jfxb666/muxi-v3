@@ -222,6 +222,25 @@ function l2Checks(doc: CepDocument, specBytes: number): { checks: PlanCheck[]; t
         })
   );
 
+  // 旧版 validate-iterate 的逐段规则：同一素材上重叠超过 500ms 视为剪重了；
+  // 完全相同的区间（同素材、同入出点）视为同一段被放了两遍（§26.8）。
+  const overlap = findOverlap(spec.segments);
+  checks.push(
+    overlap === null
+      ? check("seg_overlap", "L2", "pass", "同一素材上相邻段没有超过 500ms 的重叠")
+      : check("seg_overlap", "L2", "fail", `segments[${overlap.right}] 与 segments[${overlap.left}] 在同素材上重叠 ${overlap.ms}ms`, {
+          ...overlap,
+        })
+  );
+  const duplicate = findDuplicate(spec.segments);
+  checks.push(
+    duplicate === null
+      ? check("seg_duplicate", "L2", "pass", "没有完全重复的段")
+      : check("seg_duplicate", "L2", "fail", `segments[${duplicate.right}] 与 segments[${duplicate.left}] 完全相同`, {
+          ...duplicate,
+        })
+  );
+
   // I8：字幕落在时间线内且不两两完全重叠。
   const totalMs = deriveExpectedDurationMs({ segments: spec.segments, outro: spec.outro });
   const badCaption = spec.captions.segments.find(
@@ -398,6 +417,40 @@ export async function validateCepDocument(
 }
 
 /** 只跑 L2（不需要文件系统）：用于 IPC 的"保存前快速校验"。 */
+interface OverlapHit {
+  left: number;
+  right: number;
+  ms: number;
+}
+
+/** 同素材上重叠超过 500ms 的第一对段（旧版阈值）。 */
+function findOverlap(segments: CepSpec["segments"]): OverlapHit | null {
+  for (let right = 1; right < segments.length; right += 1) {
+    const current = segments[right]!;
+    for (let left = 0; left < right; left += 1) {
+      const earlier = segments[left]!;
+      if (earlier.assetId !== current.assetId) continue;
+      const overlapMs =
+        Math.min(earlier.srcOutMs, current.srcOutMs) - Math.max(earlier.srcInMs, current.srcInMs);
+      if (overlapMs > 500) return { left, right, ms: overlapMs };
+    }
+  }
+  return null;
+}
+
+/** 同素材、同入出点的第一对段：同一段被放了两遍。 */
+function findDuplicate(segments: CepSpec["segments"]): { left: number; right: number } | null {
+  const seen = new Map<string, number>();
+  for (let position = 0; position < segments.length; position += 1) {
+    const segment = segments[position]!;
+    const key = `${segment.assetId}:${segment.srcInMs}:${segment.srcOutMs}`;
+    const first = seen.get(key);
+    if (first !== undefined) return { left: first, right: position };
+    seen.set(key, position);
+  }
+  return null;
+}
+
 export function validateSemanticsOnly(doc: CepDocument): PlanValidationResult {
   const specBytes = Buffer.byteLength(canonicalJson(doc.spec), "utf8");
   const l2 = l2Checks(doc, specBytes);

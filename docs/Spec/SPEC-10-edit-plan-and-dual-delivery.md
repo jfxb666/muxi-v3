@@ -5226,3 +5226,34 @@ expect(service).not.toContain("export interface BackupManifest {");
 接线时被四道守卫逼着同步：channel 集合（`tests/delivery-ipc.test.ts`）、`_ipcInputLocks` +
 `DELIVERY_CHANNEL_LOCK_KEYS`（少一条 `tsc` 就报）、preload 与 `global.d.ts`（渲染层拿不到方法）、
 以及 §15.1 表行（缺行 `tests/spec-ipc-fields.test.ts` 直接红）。
+
+### 26.8 `validate-iterate` 对齐：逐段规则与上限容差（2026-12-05，第一百八十轮）
+
+旧版在写草稿前跑一个 `validate-iterate` 阶段（`short-drama-batch/executors.ts:452`），逐方案比对「落盘方案 vs 计划」，逐段检查时间码、候选审批状态、证据、可用性，另外还有两条**新版此前没有**的规则：
+
+| 旧版规则 | 原代码 | 新版此前 |
+| --- | --- | --- |
+| 同一素材重叠 > 500ms 判为「剪重了」 | `executors.ts:501`（`Math.min(endA,endB) - Math.max(startA,startB) > 500`） | 只查区间合法，**没有**跨段重叠检查 |
+| 同一候选在方案里重复出现 | `executors.ts:500` | CEP 没有 `candidateId`，等价规则也缺 |
+
+**本轮补上两条 L2 检查**（`src/main/edit-plan/validate.ts`）：
+
+- `seg_overlap`：同一 `assetId` 上任意两段重叠超过 500ms → `fail`，`message` 指明段号与重叠毫秒数；≤500ms 视为交界抖动，`pass`；不同素材的相同时间码不算重叠（不同机位叠同一段是合法剪辑）。
+- `seg_duplicate`：同素材、同入出点出现两次 → `fail`。CEP 里没有候选 ID，所以这里用「区间完全相同」作为「同一段被放了两遍」的等价判据；入点不同不算重复（那是刻意的重复使用）。
+
+**上限容差**（`src/main/services/edit-plan-service.ts` 的 `batchDurationWindowCheck`）：
+
+旧版的上限是 `duration_max_sec + duration_tolerance_sec`，下限严格。新版此前一律严格比较上限——**比旧版更严**，超出容忍带一点点的方案会被判超限。本轮按旧版口径改为 `hiMs = (max + tolerance) * 1000`，`message` 与 `evidence` 都写明「含 Ns 上限容差」，避免用户看到「60s 上限却是 75s 通过」时以为是 bug。
+
+> **这是一次契约宽松化**，按「新版完全实现旧版规格」的指示做出，记录在此以便回退：把 `hiMs` 改回 `row.hi * 1000` 即恢复严格口径，`tests/edit-plan-window-tolerance.test.ts` 的「上限内 + 容差内」用例会立刻变红。
+
+**没做的部分**：旧版其余逐段检查（候选 `review_status === "approved"`、`evidence_status` 可自动渲染、素材 `availability_status`）在新版属于 L3（`source_material` / `source_hash` / `source_duration`）的职责范围，只是判据来源不同（CEP 走 `assets` 表而不是 `candidates`）。这部分不重复实现，避免同一件事两个判据。
+
+**验证**：
+
+| 用例文件 | 例数 | 守什么 |
+| --- | --- | --- |
+| `tests/edit-plan-segment-rules.test.ts` | 5 | 重叠 >500ms 判 fail 并指出段号；≤500ms pass；跨素材不算；完全重复 fail；入点不同 pass |
+| `tests/edit-plan-window-tolerance.test.ts` | 3 | 75s 对 60s+30s 容差 → pass 且文案含容差；105s → fail 且计划 `rejected`；下限不给容差 |
+
+全量 **249 文件 / 1654 用例**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

@@ -289,11 +289,12 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
 function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: number): PlanCheck | null {
   if (!batchId) return null;
   const row = getDatabase()
-    .prepare("SELECT duration_min_sec AS lo, duration_max_sec AS hi FROM batches WHERE id = ?")
-    .get(batchId) as { lo: number; hi: number } | undefined;
+    .prepare("SELECT duration_min_sec AS lo, duration_max_sec AS hi, duration_tolerance_sec AS tol FROM batches WHERE id = ?")
+    .get(batchId) as { lo: number; hi: number; tol: number } | undefined;
   if (!row) return null;
   const loMs = row.lo * 1000;
-  const hiMs = row.hi * 1000;
+  // 旧版 validate-iterate 的口径：上限之外还给 duration_tolerance_sec 的容差，下限严格（§26.8）。
+  const hiMs = (row.hi + row.tol) * 1000;
   const ok = expectedDurationMs >= loMs && expectedDurationMs <= hiMs;
   return {
     id: 'batch_duration_window',
@@ -301,9 +302,9 @@ function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: nu
     status: ok ? 'pass' : 'fail',
     severity: ok ? 'info' : 'blocking',
     message: ok
-      ? `总时长 ${expectedDurationMs}ms 落在批次窗口 [${loMs}, ${hiMs}]ms`
-      : `总时长 ${expectedDurationMs}ms 超出批次窗口 [${loMs}, ${hiMs}]ms，请回到编排里调整片段`,
-    evidence: { expectedDurationMs, minMs: loMs, maxMs: hiMs },
+      ? `总时长 ${expectedDurationMs}ms 落在批次窗口 [${loMs}, ${hiMs}]ms（含 ${row.tol}s 上限容差）`
+      : `总时长 ${expectedDurationMs}ms 超出批次窗口 [${loMs}, ${hiMs}]ms（含 ${row.tol}s 上限容差），请回到编排里调整片段`,
+    evidence: { expectedDurationMs, minMs: loMs, maxMs: hiMs, toleranceSec: row.tol },
   };
 }
 
