@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { PageHeader, useConfirmRequest } from "../components/ui";
 import { AgentStarterGuide } from "../components/AgentStarterGuide";
 import { buildStarterGuideSteps, STARTER_QUESTIONS } from "../lib/agent-starter-guide";
+import { trimChatHistory } from "../lib/chat-history";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 type Provider = { id: string; display_name: string; enabled: number; hasKey: boolean; default_model: string };
@@ -437,7 +438,7 @@ export function AgentWorkbenchPage() {
     setNotice("");
     try {
       if (selectedProjectId === "__all__") {
-        const result = await window.muxi.ai.portfolioChat({ message, history: chatLines.slice(-8) }) as Result<{ reply: string; providerReady: boolean; projectCount: number }>;
+        const result = await window.muxi.ai.portfolioChat({ message, history: trimChatHistory(chatLines) }) as Result<{ reply: string; providerReady: boolean; projectCount: number }>;
         if (!result.ok) throw new Error(result.error);
         if (sentAt !== sendSequence.current) return;
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);
@@ -446,7 +447,7 @@ export function AgentWorkbenchPage() {
         setActiveRun(null);
         setNotice("跨项目会话为只读规划，不会启动生产任务；执行时请切换到具体项目。");
       } else {
-        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: chatLines.slice(-8) }) as Result<{ reply: string; run?: AgentRun | null; workflowRun?: { id: string; status: string } | null; proposal?: { kind: "scan_assets" | "prepare_local_evidence" | "short_drama_batch_edit"; label: string; blockedReason?: string } | null }>;
+        const result = await window.muxi.ai.agentChat({ projectId: selectedProjectId, message, history: trimChatHistory(chatLines) }) as Result<{ reply: string; run?: AgentRun | null; workflowRun?: { id: string; status: string } | null; proposal?: { kind: "scan_assets" | "prepare_local_evidence" | "short_drama_batch_edit"; label: string; blockedReason?: string } | null }>;
         if (!result.ok) throw new Error(result.error);
         if (sentAt !== sendSequence.current) return;
         setChatLines((current) => [...current, { role: "assistant", content: result.data.reply }]);

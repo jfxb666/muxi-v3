@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { CHAT_HISTORY_CONTENT_MAX, CHAT_HISTORY_LIMIT } from "../chat-limits";
+
 export type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 export type IpcResponse = IpcResult;
 
@@ -276,3 +278,52 @@ export const providerSetRoleSchema = z.object({
 // getRole 一直用 z.string().min(1)：角色名打错一个字，返回的是「未配置」而不是参数错误，
 // 界面会把「拼错」当成「没设」。这里与 setRole 共用同一个枚举（§25.164）。
 export const providerGetRoleSchema = z.object({ role: agentModelRoleSchema });
+
+export { CHAT_HISTORY_CONTENT_MAX, CHAT_HISTORY_LIMIT };
+
+const chatHistoryShape = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().max(CHAT_HISTORY_CONTENT_MAX),
+});
+
+export const chatHistoryEntrySchema = chatHistoryShape;
+
+export const aiAnalyzeSchema = z.object({
+  projectId: z.string().uuid(),
+  assetId: z.string().uuid(),
+  userHint: z.string().max(2000).optional(),
+  targetCount: z.number().int().min(1).max(20).default(5),
+  includeVisualEvidence: z.boolean().default(false),
+});
+
+export const aiRequestPreviewSchema = z.object({
+  userHint: z.string().max(2000).optional(),
+  assetId: z.string().uuid().optional(),
+  targetCount: z.number().int().min(1).max(20).optional(),
+  includeVisualEvidence: z.boolean().default(false),
+});
+
+export const portfolioKnowledgeSearchSchema = z.object({
+  query: z.string().trim().min(1).max(80),
+  limit: z.number().int().min(1).max(50).optional(),
+});
+
+export const portfolioChatSchema = z.object({
+  message: z.string().trim().min(1).max(3000),
+  history: z.array(chatHistoryEntrySchema).max(CHAT_HISTORY_LIMIT).optional(),
+});
+
+export const agentChatSchema = z.object({
+  projectId: z.string().uuid(),
+  message: z.string().trim().min(1).max(2000),
+  history: z.array(chatHistoryEntrySchema).max(CHAT_HISTORY_LIMIT).optional(),
+});
+
+export const agentRunStartSchema = z.object({
+  projectId: z.string().uuid(),
+  tool: z.enum(["scan_project", "prepare_local_evidence"]),
+  approved: z.literal(true),
+});
+
+export const agentRunIdSchema = z.object({ runId: z.string().uuid() });
+export const agentRunListSchema = z.object({ projectId: z.string().uuid() });

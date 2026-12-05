@@ -1577,6 +1577,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百四十二轮：方案级交付史按版本链串起来（`delivery-chain.ts` + `muxi:delivery:chainHistory`，§25.142）——v1 的失败不因 v2 成功而消失 |
 | 2026-12-05 | 第一百六十三轮：批次剩余十二个入口契约化，挖出「界面传不进去」的 `maxHookReuse`/`maxEndingReuse`（`src/shared/schemas/ipc.ts` + `batch-contracts.ts`，§25.163）——服务端一直支持，界面从来没有传过 |
 | 2026-12-05 | 第一百六十四轮：Provider 入参契约化，读角色的枚举把「拼错」和「没设」分开（`src/shared/schemas/ipc.ts` + `provider-contracts.ts`，§25.164）——getRole 曾用宽容字符串，打错一字母即显示「未配置」 |
+| 2026-12-05 | 第一百六十五轮：两个聊天入口共用历史上限，界面先裁剪（`chat-limits.ts` + `chat-history.ts`，§25.165）——agentChat 曾限 1200 字，1300 字的回复会让下一次提问整次失败 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4808,3 +4809,29 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 `ProviderUpdateInput.apiKey` 保持可选且 `min(1)`：允许「不传」表示不换密钥，不允许传空串表示「清空密钥」。密钥清空没有语义（Provider 没密钥不可用），把空串留给「忘了填」的误操作更安全。
 
 **验收**：`tsc -b --noEmit` 0 error；全量 **237 文件 / 1576 用例 PASS**；`npm run build` PASS。
+
+### 25.165 两个聊天入口的历史上限对齐：1300 字的消息曾让其中一个入口整次失败（2026-12-05，第一百六十五轮）
+
+`ai:agentChat` 的历史单条上限是 **1200**，`ai:portfolioChat` 是 **1600**。界面只有一种拼装方式——拿当前对话的最后 8 条直接发出去，单条内容**没有裁剪**。
+
+于是同一个动作在两条路径上表现不同：模型回一段 1300 字的分析，用户接着提问——
+
+- 在「作品集」入口：正常；
+- 在「项目 Agent」入口：整次 `invalid_input`，界面上只会显示参数错误。
+
+用户看到的是「聊天坏了」，而真实原因是上一句回复太长。这类缺陷不会在短对话里出现，只在真正用过一阵子之后出现。
+
+**做法**
+
+1. `src/shared/chat-limits.ts`：`CHAT_HISTORY_CONTENT_MAX = 1600`、`CHAT_HISTORY_LIMIT = 8`——主进程与界面共用一份，不把 zod 拖进渲染层包体。
+2. `src/shared/schemas/ipc.ts` 的 `chatHistoryEntrySchema` 与两个 chat schema 都引用它；顺带把九个 AI 入参全部具名化（`aiAnalyzeSchema`、`aiRequestPreviewSchema`、`portfolioKnowledgeSearchSchema`、`portfolioChatSchema`、`agentChatSchema`、`agentRunStartSchema`、`agentRunIdSchema`、`agentRunListSchema`）。
+3. `src/renderer/src/lib/chat-history.ts`：`trimChatHistory(lines, {limit, maxContent})`——只做两件事：取最近 N 条、把超长内容截到上限并补「…」。`role` 与顺序不动，入参数组不改。
+4. 三处调用点（`AgentPage`、`AgentWorkbenchPage` 的两个入口）改为先裁剪再发。
+
+**为什么在界面裁、而不是把服务端上限调大**
+
+服务端上限是防护，不是容量声明。把 1200 调成 1600 只是把失败点往后挪，一旦模型输出更长又会重现。界面先裁是确定性的：发出去的内容永远在协议范围内，且截断在消息里可见（末尾「…」），用户能看出历史少了一截。
+
+**取舍**：截的是**尾部**（保留开头）。历史消息是上下文而不是证据，开头通常带主题，尾部丢掉的代价最小；反过来截头会让模型以为对话从中间开始。
+
+**验收**：`tsc -b --noEmit` 0 error；全量 **238 文件 / 1586 用例 PASS**；`npm run build` PASS。用例：`tests/ai-input-schemas.test.ts`（1300 字在两个入口都通过、1601 字都拒、第 9 条历史被拒、`approved` 只能是 true）、`tests/chat-history.test.ts`（条数、截断、角色、不可变、上限可注入）。

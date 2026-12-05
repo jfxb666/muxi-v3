@@ -58,7 +58,7 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, assignTemplatesSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
+  createProjectSchema, assignTemplatesSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, aiAnalyzeSchema, aiRequestPreviewSchema, portfolioKnowledgeSearchSchema, portfolioChatSchema, agentChatSchema, agentRunStartSchema, agentRunIdSchema, agentRunListSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema, workflowCreateSchema, workflowDispatchSchema, workflowEventsSchema, workflowStageRefSchema, workflowInvalidateStageSchema, workflowGcRunSchema,
 } from "../../shared/schemas/ipc";
@@ -677,13 +677,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:ai:analyze", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        assetId: z.string().uuid(),
-        userHint: z.string().max(2000).optional(),
-        targetCount: z.number().int().min(1).max(20).default(5),
-        includeVisualEvidence: z.boolean().default(false),
-      }), raw);
+      const input = validate(aiAnalyzeSchema, raw);
       const requestedRole = input.includeVisualEvidence ? "agent_production_vision" : "story_analysis";
       const requestedStatus = providerService.getRoleStatus(requestedRole);
       const activeRole = requestedStatus?.ready ? requestedRole : "story_analysis";
@@ -700,12 +694,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:ai:requestPreview", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        userHint: z.string().max(2000).optional(),
-        assetId: z.string().uuid().optional(),
-        targetCount: z.number().int().min(1).max(20).optional(),
-        includeVisualEvidence: z.boolean().default(false),
-      }), raw);
+      const input = validate(aiRequestPreviewSchema, raw);
       const requestedRole = input.includeVisualEvidence ? "agent_production_vision" : "story_analysis";
       const requestedStatus = providerService.getRoleStatus(requestedRole);
       const activeRole = requestedStatus?.ready ? requestedRole : "story_analysis";
@@ -736,20 +725,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:ai:portfolioKnowledgeSearch", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        query: z.string().trim().min(1).max(80),
-        limit: z.number().int().min(1).max(50).optional(),
-      }), raw);
+      const input = validate(portfolioKnowledgeSearchSchema, raw);
       return ok(portfolioKnowledgeSearch.searchPortfolioKnowledge(input.query, input.limit));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:ai:portfolioChat", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        message: z.string().trim().min(1).max(3000),
-        history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(1600) })).max(8).optional(),
-      }), raw);
+      const input = validate(portfolioChatSchema, raw);
       const result = await replyToPortfolioAgent(input);
       agentConversationStore.appendAgentConversationTurn("production_portfolio", "portfolio", input.message, result.reply);
       return ok(result);
@@ -758,14 +741,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:ai:agentChat", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        message: z.string().trim().min(1).max(2000),
-        history: z.array(z.object({
-          role: z.enum(["user", "assistant"]),
-          content: z.string().max(1200),
-        })).max(8).optional(),
-      }), raw);
+      const input = validate(agentChatSchema, raw);
       const reply = await replyToAgent(input);
       // Chat never mutates local state on its own: a model verdict is a proposal until the
       // operator presses the matching confirm control, which calls the dedicated start IPC.
@@ -788,18 +764,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:ai:agentRunStart", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        projectId: z.string().uuid(),
-        tool: z.enum(["scan_project", "prepare_local_evidence"]),
-        approved: z.literal(true),
-      }), raw);
+      const input = validate(agentRunStartSchema, raw);
       return ok(agentRuntime.startAgentRun(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:ai:agentRunGet", (_event, raw: unknown) => {
     try {
-      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      const { runId } = validate(agentRunIdSchema, raw);
       const run = agentRuntime.getAgentRun(runId);
       if (!run) throw new Error("Agent 任务不存在或已过期");
       return ok(run);
@@ -808,7 +780,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:ai:agentRunList", (_event, raw: unknown) => {
     try {
-      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      const { projectId } = validate(agentRunListSchema, raw);
       return ok(agentRuntime.listAgentRuns(projectId));
     } catch (err) { return fail(err); }
   });
@@ -818,7 +790,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:ai:agentRunCancel", (_event, raw: unknown) => {
     try {
-      const { runId } = validate(z.object({ runId: z.string().uuid() }), raw);
+      const { runId } = validate(agentRunIdSchema, raw);
       return ok(agentRuntime.cancelAgentRun(runId));
     } catch (err) { return fail(err); }
   });
@@ -873,7 +845,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:list", (_event, raw: unknown) => {
     try {
-      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      const { projectId } = validate(projectIdSchema, raw);
       return ok(workflowService.listWorkflowRuns(projectId));
     } catch (err) { return fail(err); }
   });
@@ -966,7 +938,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:workflows:maintenanceSummary", (_event, raw: unknown) => {
     try {
-      const { projectId } = validate(z.object({ projectId: z.string().uuid() }), raw);
+      const { projectId } = validate(projectIdSchema, raw);
       if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
       const summary = workflowMaintenance.getWorkflowMaintenanceSummary(projectId);
       return ok(summary);

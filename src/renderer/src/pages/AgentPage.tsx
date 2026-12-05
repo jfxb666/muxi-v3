@@ -7,6 +7,7 @@ import {
 import { Button, Chip, PageHeader, useConfirmRequest } from "../components/ui";
 import { nextStepAction, productionStages, stageReadiness, workflowProgress, STAGE_PAGE_ROUTES, type AssistantOverview } from "../lib/next-step";
 import { formatWorkflowStageDuration } from "../lib/workflow-duration";
+import { trimChatHistory } from "../lib/chat-history";
 
 type AgentRoute =
   | "projects" | "assets" | "analysis" | "candidates"
@@ -450,7 +451,7 @@ export function AgentPage() {
     if (!text || sending || !projectId) return;
     const requestProjectId = projectId;
     const requestSequence = ++chatRequestSequence.current;
-    const history = messages.slice(-8).map((item) => ({ role: item.role, content: item.text }));
+    const history = trimChatHistory(messages.map((item) => ({ role: item.role, content: item.text })));
     setMessages((current) => [...current, makeMessage("user", text)]);
     setDraft("");
     setError(null);
