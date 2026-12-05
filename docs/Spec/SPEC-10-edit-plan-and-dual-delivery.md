@@ -1714,6 +1714,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百零七轮：同位置轨角色（`src/main/edit-plan/draft-tracks.ts`，§26.129）—— 片尾与模板互换位置时数量一致，加轨名角色比对。 |
 | 2026-12-06 | 第三百零八轮：静音判据改成量音量（`src/main/media/qa.ts`、`src/main/services/delivery-qa.ts`，§26.130）—— 静音段渲染插的是 anullsrc 静音轨，「有没有音轨」判错了产物。 |
 | 2026-12-06 | 第三百零九轮：小节编号乱序的守卫（`tests/spec-section-order.test.ts`，§26.131）—— 编号唯一/递增/标题级三条源码断言，抓出 26.4、26.3 两处错位并修好。 |
+| 2026-12-06 | 第三百一十轮：静音从草稿回读（`src/main/edit-plan/draft-volume.ts`，§26.132）—— 主轨 volume 读回来判 pass/fail，读不到才退回 warn。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7171,3 +7172,19 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   3. §26.61 起必须用 `##`——同级标题两种写法，任何按标题级过滤的检查都会漏节。
 - **代价**：调整顺序会动到正文的位置（本节写完后 `git diff` 里就出现了 40 行的搬移），所以只在守卫红时做、且只搬整块（从本节标题到下一节标题），不改块内文字。
 - **实测**：`grep -n '^#\{2,4\} 26\.\(3\|4\|5\|6\)'` 显示 26.3 → 26.4 → 26.5 → 26.6 单调；`npx vitest run tests/spec-section-order.test.ts` 3/3 PASS；全量 **330 文件 / 2070 用例**、`npm run build` PASS。
+
+## 26.132 静音到底写进草稿没有：从 `draft_content.json` 回读主轨音量
+
+- **原来的说法撑不住**：`draft_audio_mute` 从 §26.87 起一直是 `warn`，理由是「草稿侧无法回读校验」。但 §26.130 已经把 MP4 侧做到了「量音量、按 dB 判」，草稿侧还停在「我尽力了」——同一件事两条交付证据强度差一档，且用户看到 warn 时并不知道该去看什么。
+- **判据其实就在文件里**：我们的草稿是 `capcut-cli` 刚写出的**明文** `draft_content.json`（`jianying-adapter.ts:502` 也在读同一份文件），主轨分段上的 `volume` 就是我们通过 `compile` 传进去的 0（`node_modules/capcut-cli/dist/compile.js:985-986` 的 `segment.volume = item.volume`）。
+- **新增** `src/main/edit-plan/draft-volume.ts`：
+  - `mainTrackVolumes(contentText)` —— 优先按轨名（`主视频轨`）找主轨，名字不可靠时退回第一个 `type === "video"` 的轨；缺 `volume` 字段按剪映默认 **1**（不是 0：缺字段不等于静音）；不是 JSON / 没有 `tracks` / 没有视频轨一律 `null`。
+  - `readDraftVolumes(draftPath)` —— 读磁盘，读不到（11.x 加密、权限、格式变化）返回 `null`，**不抛**。
+- **接线**：jianying 端口在草稿落盘后回读，`JianyingPortResult.mainVolumes` / `mainTrackName` → `JianyingFacts.muteVolumes` / `totalSegments`；`draftMuteCheck(facts)` 四档：
+  - 读到且全为 0 → **pass**（「从草稿回读确认：主轨 N 段音量全为 0」）；
+  - 读到但仍有段 `volume > 0` → **fail**（「草稿里还有 1/2 段有音量：静音要求没写进草稿」）——写入没生效是缺陷，不是提示；
+  - 草稿分段数与方案段数对不上 → **warn**（不猜对应关系，只说没核到）；
+  - 读不到 → **warn**（沿用旧文案的意思，措辞改为「没能从草稿回读校验」）。
+- **边界（本次明确的）**：`volume` 缺省按 1、段数不匹配不下结论、加密草稿退回 warn。这三条都写成了用例，因为它们正是「把没核到写成通过」的三种典型路径。
+- **实测与限制**：`tests/draft-volume.test.ts` 6 例（按名/退回第一个视频轨/非 JSON/无 tracks/明文草稿/二进制内容）、`tests/draft-tracks-check.test.ts` 扩到 12 例（四档判定 + 无静音段不出检查）。**真机剪映交付在本机仍是 BLOCKED**（§26.2① 与 R11：库里没有 5.9.x 种子），所以 `pass` 分支只有单测覆盖，端到端待环境具备后补一行验收；这一点不写成「已验证」。
+- 全量 **331 文件 / 2079 用例 PASS**、`npm run build` PASS（4.35s）。

@@ -75,6 +75,8 @@ export interface Mp4Facts {
   /** 方案里被标成静音的段数与总段数（§26.123）：全静音时成片应当没有音轨。 */
   muteSegments?: number;
   totalSegments?: number;
+  /** 从草稿回读的主轨逐段音量（§26.132）：null/缺省 = 没读到（加密或格式变化）。 */
+  muteVolumes?: readonly number[] | null;
   /** 片尾是否引入声音（§26.124）：片尾有声时「全段静音」不代表成片没有音轨。 */
   outroHasAudio?: boolean;
   /** 覆盖范围：没有它就只能说「核过的都对」，不能说「都对」。 */
@@ -303,6 +305,10 @@ export interface JianyingFacts {
   expectedTracks?: Array<{ role: "main" | "outro" | "template"; startMs: number; durationMs: number; itemCount: number }>;
   /** 方案里被标成静音的段数（§26.87）：MP4 会真静音，草稿侧没有这个字段。 */
   muteSegments?: number;
+  /** 方案总段数：回读音量时用来判断「草稿分段与方案段对得上」（§26.132）。 */
+  totalSegments?: number;
+  /** 从草稿回读的主轨逐段音量：null/缺省 = 没读到（加密或格式变化）。 */
+  muteVolumes?: readonly number[] | null;
   /** 方案的字幕模式与条数（§26.119）：适配器当前不写字幕轨，只能如实说明。 */
   captionsMode?: "burned_in" | "oversight_only" | "none";
   captionSegments?: number;
@@ -362,19 +368,11 @@ export function buildJianyingChecks(facts: JianyingFacts): DeliveryCheck[] {
       : make("draft_cli_version", "B", "fail", `capcut-cli 版本漂移：${facts.capcutCliVersion} ≠ ${facts.expectedCapcutCliVersion}`)
   );
 
-  // 静音段：MP4 端口按 audioMode 真静音（§26.87），草稿侧从 §26.117 起也写 `volume: 0`；
-  // 但 capcut-cli 的 `tracks` 不回读音量，所以这里仍然是 warn——「已写入但没能回读校验」，
-  // 旧文案「剪映草稿没有逐段静音字段」在 §26.117 之后已经不成立（§26.122 更正）。
+  // 静音段：MP4 端口按 audioMode 真静音（§26.87），草稿侧从 §26.117 起也写 `volume: 0`。
+  // 从 §26.132 起**真的回读草稿**：`draft_content.json` 的主轨分段里有 `volume`，
+  // 与我们刚写的那份草稿核对，比「已写入但无法校验」强得多；读不到（11.x 加密）退回 warn。
   if (facts.muteSegments !== undefined && facts.muteSegments > 0) {
-    checks.push(
-      make(
-        "draft_audio_mute",
-        "A",
-        "warn",
-        `方案里有 ${facts.muteSegments} 段标成静音：MP4 已按要求静音，草稿里这些段的音量也按 0 写入，但草稿侧无法回读校验，导入后请确认`,
-        { muteSegments: facts.muteSegments },
-      ),
-    );
+    checks.push(draftMuteCheck(facts));
   }
 
   // 字幕：MP4 侧按模式真烧或只留校对（§26.55），草稿侧适配器当前**不写字幕轨**
@@ -526,4 +524,50 @@ export function buildParityChecks(facts: ParityFacts): DeliveryCheck[] {
   );
 
   return checks;
+}
+
+/**
+ * 草稿里的静音段到底是不是真的 0 音量（§26.132）。
+ *
+ * 三种结果要分清：**读到且全是 0** 才算通过；**读到却还有声音**是缺陷（写入没生效）；
+ * **读不到**（加密草稿、格式变化）只能 warn——「没核到」不能写成通过，也不能写成失败。
+ */
+function draftMuteCheck(facts: JianyingFacts): DeliveryCheck {
+  const muted = facts.muteSegments ?? 0;
+  const volumes = facts.muteVolumes;
+  if (!volumes || volumes.length === 0) {
+    return make(
+      "draft_audio_mute",
+      "A",
+      "warn",
+      `方案里有 ${muted} 段标成静音：草稿里按 0 音量写入，但没能从草稿回读校验（加密或格式变化），导入后请确认`,
+      { muteSegments: muted, verified: false },
+    );
+  }
+  // 段数对不上时不猜对应关系：只能说明「没核到」，不能拿错位的音量下结论。
+  if (volumes.length !== (facts.totalSegments ?? volumes.length)) {
+    return make(
+      "draft_audio_mute",
+      "A",
+      "warn",
+      `草稿主轨 ${volumes.length} 段与方案 ${facts.totalSegments ?? 0} 段对不上，静音是否落实没核到`,
+      { muteSegments: muted, volumes: volumes.length },
+    );
+  }
+  const audible = volumes.filter((volume) => volume > 0).length;
+  return audible === 0
+    ? make(
+        "draft_audio_mute",
+        "A",
+        "pass",
+        `从草稿回读确认：主轨 ${volumes.length} 段音量全为 0（方案里 ${muted} 段标成静音）`,
+        { muteSegments: muted, volumes: volumes.length },
+      )
+    : make(
+        "draft_audio_mute",
+        "A",
+        "fail",
+        `草稿里还有 ${audible}/${volumes.length} 段有音量：静音要求没写进草稿`,
+        { muteSegments: muted, audible },
+      );
 }

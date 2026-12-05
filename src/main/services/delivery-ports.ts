@@ -7,6 +7,7 @@ import { draftManifest, draftTracks } from "../edit-plan/draft-manifest";
 import { parseTracksOutput, type ActualTrack } from "../edit-plan/draft-tracks";
 import { createDraftCliRunner, defaultCapcutCliPath } from "./draft-library-probe";
 import { measureMaxVolumeDb } from "../media/qa";
+import { readDraftVolumes } from "../edit-plan/draft-volume";
 import {
   ffmpegBurnSubtitles,
   ffmpegRenderSegments,
@@ -266,6 +267,8 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         if (!draft) throw new DeliveryError("capcut_spawn_failed", "capcut-cli 未返回草稿结果");
         const sidecar = await readSidecar(result.multiTimeline.draftPath);
         const actualTracks = await readActualTracks(result.multiTimeline.draftPath);
+        // 静音是否真的写进草稿，只能从草稿本身读（§26.132）：读不到就退回 warn，不假装校验过。
+        const volumes = readDraftVolumes(result.multiTimeline.draftPath);
         context.onProgress({ stage: "verifying_draft", percent: 90 });
         return {
           draftName: draft.draftName,
@@ -288,6 +291,8 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
           manifest: draftManifest(spec),
           tracks: draftTracks(spec),
           actualTracks,
+          mainVolumes: volumes ? volumes.volumes : null,
+          mainTrackName: volumes ? volumes.trackName : null,
         };
       } catch (error) {
         if (error instanceof DeliveryError) throw error;

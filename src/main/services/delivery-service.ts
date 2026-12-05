@@ -706,6 +706,10 @@ export interface JianyingPortResult {
   tracks?: Array<{ role: "main" | "outro" | "template"; startMs: number; durationMs: number; itemCount: number }>;
   /** 从草稿真读回的轨（§26.60），读不到为 null。 */
   actualTracks?: Array<{ index: number; type: string; name: string; segments: number; durationUs: number }> | null;
+  /** 主轨逐段音量（§26.132）：读不到为 null（加密/格式变化），不能当 0 处理。 */
+  mainVolumes?: number[] | null;
+  /** 读到的主轨名（诊断用）。 */
+  mainTrackName?: string | null;
 }
 
 export interface DeliveryPortContext {
@@ -969,6 +973,8 @@ function finishJianying(
     expectedTracks: result.tracks ?? draftTracks(plan.spec),
     // 静音段数来自 CEP 本身：草稿侧没有这个字段，QA 只能如实提示（§26.87）。
     muteSegments: plan.spec.segments.filter((segment) => segment.audioMode === "mute").length,
+    // 静音是否真的落进草稿：从草稿回读主轨音量（§26.132）；读不到就是 null。
+    muteVolumes: result.mainVolumes ?? null,
     // 字幕模式与条数同样来自 CEP：草稿侧不写字幕轨，QA 只能如实提示（§26.119）。
     captionsMode: plan.spec.captions.mode,
     captionSegments: plan.spec.captions.segments.length,

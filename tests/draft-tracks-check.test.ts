@@ -63,16 +63,34 @@ describe("轨结构的实测检查（§26.60）", () => {
   });
 });
 
-describe("静音段在两条交付上的差异（§26.87）", () => {
+describe("静音段在两条交付上的差异（§26.87 / §26.132）", () => {
   const muteCheck = (facts: JianyingFacts) =>
     buildJianyingChecks(facts).find((check) => check.id === "draft_audio_mute");
 
-  it("方案有静音段时如实提示，不假装草稿也静了音", () => {
+  it("回读不到草稿音量时如实说「没核到」，不写成通过", () => {
     const check = muteCheck({ ...base, muteSegments: 2 });
     expect(check).toMatchObject({ status: "warn", level: "A" });
     expect(check?.message).toContain("2 段");
-    expect(check?.message).toContain("草稿里这些段的音量也按 0 写入");
-    expect(check?.evidence).toEqual({ muteSegments: 2 });
+    expect(check?.message).toContain("没能从草稿回读校验");
+    expect(check?.evidence).toEqual({ muteSegments: 2, verified: false });
+  });
+
+  it("回读到主轨音量全为 0 时给 pass（这才是证据）", () => {
+    const check = muteCheck({ ...base, muteSegments: 2, totalSegments: 2, muteVolumes: [0, 0] });
+    expect(check).toMatchObject({ status: "pass" });
+    expect(check?.message).toContain("音量全为 0");
+  });
+
+  it("回读到还有音量时判 fail：写入没生效是缺陷，不是提示", () => {
+    const check = muteCheck({ ...base, muteSegments: 2, totalSegments: 2, muteVolumes: [0, 0.8] });
+    expect(check).toMatchObject({ status: "fail" });
+    expect(check?.message).toContain("1/2 段有音量");
+  });
+
+  it("草稿分段数与方案对不上时不猜对应关系，只报「没核到」", () => {
+    const check = muteCheck({ ...base, muteSegments: 2, totalSegments: 3, muteVolumes: [0, 0] });
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check?.message).toContain("对不上");
   });
 
   it("没有静音段时不出现这条检查", () => {
