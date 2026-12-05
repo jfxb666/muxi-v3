@@ -286,10 +286,7 @@ import type {
         cancel: (input: DeliveryCancelInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
         retry: (input: DeliveryRetryInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryJobViewDto>>;
         retryFailed: (input: DeliveryRetryFailedInput) => Promise<
-          import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{
-            retried: string[];
-            skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
-          }>
+          import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryRetryFailedResultDto>
         >;
         diagnose: (input: DeliveryDiagnoseInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryDiagnosticsDto>>;
         exportDiagnostics: (input: DeliveryExportDiagnosticsInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<{ path: string }>>;

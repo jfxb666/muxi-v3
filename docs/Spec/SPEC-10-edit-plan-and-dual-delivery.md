@@ -4654,3 +4654,26 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **228 文件 / 1548 用例 PASS**；`npm run build` PASS。
 
 **过程记录**：面板里原来的类型是手写的内联结构，缺 `editPlanId`，`tsc` 报 `TS2345` 当场指出来——改成 `IpcResult<DeliveryStartManyResultDto>` 后才对得上。**手写内联 DTO 是负债**：共享 DTO 改一处，手写版不会跟着变。
+
+### 25.157 批量重试的跳过原因只有一个定义（2026-12-05，第一百五十七轮）
+
+**问题**：`retryFailedDeliveries` 的跳过原因在服务端有三个值（`attempts_exhausted` / `not_retryable` / `plan_changed`），而渲染层与 `global.d.ts` 各自手写 `"attempts_exhausted" | "not_retryable"` 两份。于是 `plan_changed` 这一类跳过**在界面上根本不会出现**——三条里有一条被静默吞掉，用户看到「已重新排队 2 条」却不知道另外几条去哪了。
+
+**改法（单一来源）**：
+
+- `src/shared/schemas/delivery-ipc.ts` 新增 `DeliveryRetrySkipReason` 与 `DeliveryRetryFailedResultDto`；
+- 服务端 `RetryFailedResult` 改为 `type RetryFailedResult = DeliveryRetryFailedResultDto`；
+- `global.d.ts` 的 `retryFailed` 返回类型改为该 DTO（删掉手写内联结构）；
+- 渲染层 `describeRetryOutcome(result: DeliveryRetryFailedResultDto)` 用 `Record<DeliveryRetrySkipReason, {note, action}>` 查表——**将来再加一个原因，编译器会直接报缺项**，而不是等用户发现某类失败凭空消失。
+
+**文案带动作**，不再是「（次数已用尽）」这种只描述状态的说法：
+
+| 原因 | 措辞 | 下一步 |
+| --- | --- | --- |
+| `attempts_exhausted` | 次数已用尽 | 先修根因，或用「重新生成」换一条新任务 |
+| `not_retryable` | 重跑也不会变 | 按错误码处理环境或输入，再重建任务 |
+| `plan_changed` | 计划内容已改 | 旧任务对应的是上一版内容，需要重新开始交付 |
+
+**测试**：`tests/delivery-retry-outcome.test.ts` 4 例（三种原因的措辞与动作、`plan_changed` 单独成句、三因同现按字母序稳定、全空时明说）。既有 `tests/delivery-queue-lines.test.ts:202` 的断言随文案更新（原文断言「跳过 1 条（次数已用尽）」——它把一个**缺信息的说法**写成了期望值，这正是文案升级要改的地方）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **229 文件 / 1552 用例 PASS**；`npm run build` PASS。

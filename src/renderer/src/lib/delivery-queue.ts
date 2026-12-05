@@ -7,7 +7,12 @@
  * 结论全部由后端已给的 code / retryable / attempt 决定，前端不另造规则。
  */
 
-import type { DeliveryJobViewDto, DeliveryStatusDto } from "../../../shared/schemas/delivery-ipc";
+import type {
+  DeliveryJobViewDto,
+  DeliveryRetryFailedResultDto,
+  DeliveryRetrySkipReason,
+  DeliveryStatusDto,
+} from "../../../shared/schemas/delivery-ipc";
 import { planBuckets, type PlanBucket } from "./delivery-plan-view";
 import { recreateMark } from "./delivery-reuse-note";
 
@@ -288,17 +293,25 @@ export function retryableFailedJobs(jobs: DeliveryJobViewDto[]): DeliveryJobView
   );
 }
 
-/** 批量重试的结果描述：重排了几条、跳过了几条、为什么跳过。 */
-export function describeRetryOutcome(result: {
-  retried: string[];
-  skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" }>;
-}): string {
-  const exhausted = result.skipped.filter((item) => item.reason === "attempts_exhausted").length;
-  const notRetryable = result.skipped.filter((item) => item.reason === "not_retryable").length;
+const SKIP_COPY: Record<DeliveryRetrySkipReason, { note: string; action: string }> = {
+  attempts_exhausted: { note: "次数已用尽", action: "先修根因，或用「重新生成」换一条新任务" },
+  not_retryable: { note: "重跑也不会变", action: "按错误码处理环境或输入，再重建任务" },
+  plan_changed: { note: "计划内容已改", action: "旧任务对应的是上一版内容，需要重新开始交付" },
+};
+
+/** 批量重试的结果描述：重排了几条、跳过几条、各自为什么跳过、下一步做什么。 */
+export function describeRetryOutcome(result: DeliveryRetryFailedResultDto): string {
   const parts: string[] = [];
   if (result.retried.length > 0) parts.push("已重新排队 " + result.retried.length + " 条");
-  if (exhausted > 0) parts.push("跳过 " + exhausted + " 条（次数已用尽）");
-  if (notRetryable > 0) parts.push("跳过 " + notRetryable + " 条（错误重跑也不会变）");
+
+  const byReason = new Map<DeliveryRetrySkipReason, number>();
+  for (const item of result.skipped) byReason.set(item.reason, (byReason.get(item.reason) ?? 0) + 1);
+  const reasons = [...byReason.keys()].sort();
+  for (const reason of reasons) {
+    const copy = SKIP_COPY[reason];
+    parts.push("跳过 " + byReason.get(reason)! + " 条（" + copy.note + "：" + copy.action + "）");
+  }
+
   if (parts.length === 0) return "没有可重试的失败任务";
   return parts.join("；");
 }

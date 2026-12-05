@@ -12,6 +12,7 @@ import {
   type DeliveryErrorCode,
 } from "../edit-plan/errors";
 import type { DeliveryTarget } from "../edit-plan/schemas";
+import type { DeliveryRetryFailedResultDto } from "../../shared/schemas/delivery-ipc";
 import { deriveTimeline, type RationalFps } from "../edit-plan/time";
 import { CAPCUT_CLI_VERSION, resolveJianyingDraftsDir } from "../workflows/short-drama-batch/jianying-adapter";
 import { getEditPlan, type EditPlanView } from "./edit-plan-service";
@@ -1225,10 +1226,7 @@ export interface RetryFailedInput {
   now?: string;
 }
 
-export interface RetryFailedResult {
-  retried: string[];
-  skipped: Array<{ jobId: string; reason: "attempts_exhausted" | "not_retryable" | "plan_changed" }>;
-}
+export type RetryFailedResult = DeliveryRetryFailedResultDto;
 
 export function retryFailedDeliveries(input: RetryFailedInput): RetryFailedResult {
   const now = input.now ?? new Date().toISOString();

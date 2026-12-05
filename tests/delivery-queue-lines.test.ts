@@ -209,7 +209,7 @@ describe("队列行解释", () => {
       ],
     });
     expect(text).toContain("已重新排队 2 条");
-    expect(text).toContain("跳过 1 条（次数已用尽）");
-    expect(text).toContain("跳过 2 条（错误重跑也不会变）");
+    expect(text).toContain("跳过 1 条（次数已用尽：先修根因");
+    expect(text).toContain("跳过 2 条（重跑也不会变：按错误码处理");
   });
 });

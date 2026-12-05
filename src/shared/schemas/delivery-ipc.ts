@@ -126,6 +126,14 @@ export interface DeliveryStartManyResultDto {
   failed: Array<{ editPlanId: string; code: string; message: string }>;
 }
 
+/** 批量重试时被跳过的原因（服务端与界面共用，避免枚举各写一份）。 */
+export type DeliveryRetrySkipReason = "attempts_exhausted" | "not_retryable" | "plan_changed";
+
+export interface DeliveryRetryFailedResultDto {
+  retried: string[];
+  skipped: Array<{ jobId: string; reason: DeliveryRetrySkipReason }>;
+}
+
 export interface DeliveryJobViewDto {
   id: string;
   projectId: string;
