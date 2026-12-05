@@ -1123,6 +1123,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:reclaimHistory` | `{ projectId, limit? }` | `ReclaimHistoryDto` | 最近若干次清理的审计记录，新的在前（§25.118） |
 | `muxi:delivery:diskUsage` | `{ projectId }` | `DiskUsageReportDto` | 成品/草稿/数据库三处占用：只扫不删、有界扫描（§25.115） |
 | `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
+| `muxi:delivery:chainHistory` | `{ editPlanId, limit? }` | `DeliveryChainHistoryDto` |版本链上这个方案交出去过几次、哪一版成的（§25.142） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件（§25.36） |
@@ -1573,6 +1574,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百三十九轮：同一环境项反复失败时升级成一个动作（`delivery-env-escalation.ts` + `EnvEscalationStrip.tsx`，§25.139）——三次 disk_full 不是三个错误，是一句「腾多少」 |
 | 2026-12-05 | 第一百四十轮：环境项没解决时，重试按钮改成「先处理它」（`delivery-retry-gate.ts`，§25.140）——只拦确有失败卡在它上面的环境项 |
 | 2026-12-05 | 第一百四十一轮：成功时记下从第几次失败恢复（`facts.recoveredFrom` + `recoveryNote`，§25.141）——重试三次成功与一次成功不再长得一样 |
+| 2026-12-05 | 第一百四十二轮：方案级交付史按版本链串起来（`delivery-chain.ts` + `muxi:delivery:chainHistory`，§25.142）——v1 的失败不因 v2 成功而消失 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4367,3 +4369,28 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-recovery.test.ts` 3 例（首次成功无记录、重试后成功带 `{attempt:1,errorCode:'ffmpeg_exit'}`、两次失败的最后一次不带记录）+ `tests/delivery-recovery-note.test.ts` 5 例（文案、首次成功、失败中、未记录、字段坏掉）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **213 文件 / 1473 用例 PASS**；`npm run build` PASS。
+
+### 25.142 「这个方案交过几次」是版本链的问题（2026-12-05，第一百四十二轮）
+
+**问题**：计划粒度的足迹（§25.111）只回答「这一版交过几次」。但用户想知道的是「这个方案交出去过几次、哪一版成的」——v1 失败、v2 成功后，v1 的那些失败从界面上消失了，于是「上次为什么失败」永远没有答案。
+
+**做法**：`src/main/services/delivery-chain.ts` 的 `deliveryChainHistory({ editPlanId, limit })` 按 `variant_id` 串起整条版本链，而不是按 `edit_plan_id`：
+
+- `variantId` 为空（手工建的计划，不属于任何变体）时只回它自己，**不牵连同批次的其它计划**——同批次不等于同一个方案；
+- `entries` 按 `rowid DESC` 给出（最近在前），每条形如 `{planId, planVersion, target, status, attempt, startedAt, finishedAt, errorCode}`；
+- `versions` 取自**返回页**出现的版本号，升序。这一点写在类型注释里：`limit` 截断后 `versions` 只覆盖这一页，界面不该把它当成「全部版本」；
+- `limit` 夹在 1–200。
+
+**界面**：面板在引导条下方加一个 `<details data-testid="plan-history">`，标题就是一句话概括「交付史 5 条（v1–v3）· 最近 v2 mp4 成功（第 2 次）」，展开后逐条列 `v2 · mp4 · 成功 · 第 1 次 · 12-05 07:52`。三条口径：
+
+1. 没交过时写「这个方案还没交过」，不是「交付史 0 条」；
+2. 只有一版时不写 `（v3–v3）` 这种范围；
+3. 未知状态原样显示，不猜成「成功」；时间坏掉写破折号。
+
+展开才读（`onToggle`），选中计划变化时清空——把上一条计划的交付史挂在新计划下面，比不显示更糟。
+
+**测试**：`tests/delivery-chain-history.test.ts` 5 例（跨版本保留 v1 失败、同版本两目标按写入倒序、无 variant 只回自己、limit 生效、无任务返回空）+ `tests/delivery-chain-view.test.ts` 6 例（未交过文案、跨版本范围、单版不写范围、逐条格式、limit 只截显示、未知状态与坏时间）。
+
+**被自己的守卫拦下两次**：加 channel 后 `tests/delivery-ipc.test.ts` 的「注册 29 个契约 channel」与 `tests/spec-ipc-fields.test.ts` 的「每个注册的 channel 都有表行」同时报红——这正是它们该做的事；补上 SPEC §15.1 表行（channel 面 29 → 30）即恢复。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **215 文件 / 1484 用例 PASS**；`npm run build` PASS。

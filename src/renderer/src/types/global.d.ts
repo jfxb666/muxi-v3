@@ -303,6 +303,7 @@ import type {
         reclaimHistory: (input: import("../../../preload/ipc-contracts").DeliveryReclaimHistoryInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").ReclaimHistoryDto>>;
         diskUsage: (input: import("../../../preload/ipc-contracts").DeliveryDiskUsageInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DiskUsageReportDto>>;
         planHistory: (input: import("../../../preload/ipc-contracts").DeliveryPlanHistoryInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").PlanDeliveryCountDto[]>>;
+        chainHistory: (input: import("../../../preload/ipc-contracts").DeliveryChainHistoryInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryChainHistoryDto>>;
       };
       appVersion: string;
     };

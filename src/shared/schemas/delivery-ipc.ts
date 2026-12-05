@@ -458,3 +458,23 @@ export interface DeliveryDiagnosticsDto {
   /** 本项目最近一次预检结论；`unknown` 表示没查过，不等于正常。 */
   lastPreflight: EnvironmentHealthDto | null;
 }
+
+/** 版本链上的一次交付（SPEC-10 §25.142）。 */
+export interface DeliveryChainEntryDto {
+  planId: string;
+  planVersion: number;
+  target: "mp4" | "jianying";
+  status: string;
+  attempt: number;
+  startedAt: string;
+  finishedAt: string | null;
+  errorCode: string | null;
+}
+
+export interface DeliveryChainHistoryDto {
+  variantId: string | null;
+  /** 出现在返回页里的版本号，升序。 */
+  versions: number[];
+  /** 最近在前。 */
+  entries: DeliveryChainEntryDto[];
+}

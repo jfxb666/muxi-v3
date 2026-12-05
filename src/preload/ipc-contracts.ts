@@ -182,6 +182,11 @@ export interface DeliveryPlanHistoryInput {
   editPlanIds?: string[];
 }
 
+export interface DeliveryChainHistoryInput {
+  editPlanId: string;
+  limit?: number;
+}
+
 export interface DeliveryStatsInput {
   projectId: string;
   editPlanId?: string | null;

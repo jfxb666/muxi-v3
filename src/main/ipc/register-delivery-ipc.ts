@@ -21,6 +21,7 @@ import {
 import { preflightDelivery } from "../services/delivery-preflight";
 import { timingBaseline } from "../services/delivery-baseline";
 import { deliveryStats, planDeliveryHistory } from "../services/delivery-stats";
+import { deliveryChainHistory } from "../services/delivery-chain";
 import { deliveryOverview } from "../services/delivery-overview";
 import { healthFor, rememberProjectPreflight } from "../services/delivery-health";
 import { measureDiskUsage } from "../services/delivery-disk-usage";
@@ -135,6 +136,11 @@ const planHistorySchema = z.object({
 });
 type PlanHistoryInput = z.infer<typeof planHistorySchema>;
 const healthSchema = z.object({ projectId: uuid });
+const chainHistorySchema = z.object({
+  editPlanId: editPlanId,
+  limit: z.number().int().min(1).max(200).optional(),
+});
+type ChainHistoryInput = z.infer<typeof chainHistorySchema>;
 type HealthInput = z.infer<typeof healthSchema>;
 const overviewSchema = z.object({
   projectId: uuid,
@@ -561,6 +567,15 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
     }
   });
 
+  handle("muxi:delivery:chainHistory", (_event, raw: unknown) => {
+    try {
+      const input = parseInput(chainHistorySchema, raw);
+      return ok(deliveryChainHistory(input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   handle("muxi:delivery:stats", (_event, raw: unknown) => {
     try {
       const input = parseInput(statsSchema, raw);
@@ -695,6 +710,7 @@ const _ipcInputLocks: {
   reclaimHistory: LockInput<ReclaimHistoryInput, SchemaInputOf<typeof reclaimHistorySchema>>;
   diskUsage: LockInput<DiskUsageInput, SchemaInputOf<typeof diskUsageSchema>>;
   planHistory: LockInput<PlanHistoryInput, SchemaInputOf<typeof planHistorySchema>>;
+  chainHistory: LockInput<ChainHistoryInput, SchemaInputOf<typeof chainHistorySchema>>;
 } = {
   create: true,
   createFromVariant: true,
@@ -728,6 +744,7 @@ const _ipcInputLocks: {
   reclaimHistory: true,
   diskUsage: true,
   planHistory: true,
+  chainHistory: true,
 };
 void _ipcInputLocks;
 
@@ -773,5 +790,6 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:reclaimHistory": "reclaimHistory",
   "muxi:delivery:diskUsage": "diskUsage",
   "muxi:delivery:planHistory": "planHistory",
+  "muxi:delivery:chainHistory": "chainHistory",
   "muxi:delivery:executeNext": null,
 };

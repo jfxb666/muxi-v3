@@ -15,6 +15,7 @@ import { reuseNote } from "../lib/delivery-reuse-note";
 import { buildHandoffText } from "../lib/delivery-handoff";
 import { comparisonNote } from "../lib/delivery-comparison";
 import { escalateEnvironment } from "../lib/delivery-env-escalation";
+import { chainLines, chainSummary } from "../lib/delivery-chain-view";
 import { EnvEscalationStrip } from "./EnvEscalationStrip";
 import { burnChoiceHint, readBurnChoice, saveBurnChoice, type BurnChoice } from "../lib/caption-burn-choice";
 import { onboardingComplete, onboardingSteps } from "../lib/delivery-onboarding";
@@ -91,6 +92,7 @@ import type {
   DeliveryOverviewDto,
   DeliveryStatsDto,
   DeliveryDiagnosticsDto,
+  DeliveryChainHistoryDto,
   EditPlanViewDto as EditPlanRow,
 } from "../../../shared/schemas/delivery-ipc";
 
@@ -611,6 +613,16 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     };
   }, [selectedPlanId, loadDelivery]);
 
+  // 交付史按版本链读：v1 的失败不因为 v2 成功而消失（§25.142）。
+  async function loadChain(open: boolean) {
+    if (!open || !selectedPlanId) return;
+    setChainBusy(true);
+    const result = await window.muxi.delivery.chainHistory({ editPlanId: selectedPlanId, limit: 20 });
+    setChainBusy(false);
+    if (result.ok) setChainHistory(result.data);
+    else setNotice(result.error);
+  }
+
   async function retryAllFailed() {
     setBusy("retryAll");
     setError(null);
@@ -688,6 +700,8 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     setDiff(null);
   }, [selectedPlanId]);
   const [preflight, setPreflight] = useState<PreflightResultDto | null>(null);
+  const [chainHistory, setChainHistory] = useState<DeliveryChainHistoryDto | null>(null);
+  const [chainBusy, setChainBusy] = useState(false);
   // 磁盘占用：只扫不删，有界扫描；按需刷新，不跟着 3 秒轮询跑（§25.115）。
   const [usage, setUsage] = useState<DiskUsageReportDto | null>(null);
   // 可清理清单只报「无引用」项；删除是两段式（§25.117）。
@@ -850,6 +864,9 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
       cancelled = true;
     };
   }, [plans]);
+  useEffect(() => {
+    setChainHistory(null);
+  }, [selectedPlanId]);
   const filterCounts = planFilterCounts(plans, deliveryFactsOf);
   const selectedPlans = plans.filter((plan) => selectedPlanIds.includes(plan.id));
   const impact = selectionImpact(selectedPlans, deliveryCounts);
@@ -902,6 +919,26 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
           </span>
         </div>
       )}
+
+      {selectedPlanId && (
+          <details
+            className="mx-3 mb-1 rounded-md border px-3 py-1.5 text-[10.5px]"
+            data-testid="plan-history"
+            style={{ borderColor: "var(--color-border)" }}
+            onToggle={(event) => void loadChain((event.currentTarget as HTMLDetailsElement).open)}
+          >
+            <summary className="cursor-pointer select-none" style={{ color: "var(--color-text-dim)" }}>
+              {chainBusy ? "读取交付史…" : chainHistory ? chainSummary(chainHistory) : "交付史（展开看这个方案交过几次）"}
+            </summary>
+            {chainHistory && chainHistory.entries.length > 0 && (
+              <ul className="mt-1 space-y-0.5 font-mono text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
+                {chainLines(chainHistory, 10).map((line, index) => (
+                  <li key={`${index}-${line}`}>{line}</li>
+                ))}
+              </ul>
+            )}
+          </details>
+        )}
       <PanelHead
         title="双交付（CEP）"
         icon={ClipboardList}
