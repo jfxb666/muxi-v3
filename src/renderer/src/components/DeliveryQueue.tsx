@@ -5,6 +5,7 @@ import { artifactPathOf, heartbeatNote, queueLine, queuePlanLine, queueSummary, 
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
 import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, type PlanView } from "../lib/delivery-plan-view";
+import { untrackedNote, untrackedPlans } from "../lib/delivery-untracked";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
 import type { EnvEscalation } from "../lib/delivery-env-escalation";
@@ -29,6 +30,7 @@ export function DeliveryQueue({
   filter,
   onFilter,
   onOpenArtifact,
+  plans = [],
   nowMs = Date.now(),
 }: {
   jobs: DeliveryJobRow[];
@@ -45,6 +47,8 @@ export function DeliveryQueue({
   onFilter: (next: string | null) => void;
   /** 打开这条任务自己的产物；参数是任务 facts 里的绝对路径。 */
   onOpenArtifact?: (path: string) => void;
+  /** 只在筛选时用来数「还没交过」的计划；不传就不提示。 */
+  plans?: Array<{ id: string }>;
   /** 计算「多久没心跳」的参照时刻；默认取渲染时刻，测试注入固定值。 */
   nowMs?: number;
 }) {
@@ -58,6 +62,7 @@ export function DeliveryQueue({
   const groups = failureBreakdown(jobs);
   const breakdown = breakdownLine(groups);
   const visible = filterByGroup(planViewJobs(jobs, planView), filter);
+  const untracked = untrackedNote(untrackedPlans(plans, jobs, planView));
 
   return (
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
@@ -90,6 +95,11 @@ export function DeliveryQueue({
           >
             <Filter size={9} /> {planViewLabel(planView, jobs)} · 清除
           </button>
+        )}
+        {untracked && (
+          <span className="text-[9.5px]" data-testid="plan-untracked" style={{ color: "var(--color-text-dim)" }}>
+            {untracked}
+          </span>
         )}
         {planLine && (
           <span className="text-[9.5px]" data-testid="queue-plan-rollup" style={{ color: "var(--color-text-dim)" }}>

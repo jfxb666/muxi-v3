@@ -4453,3 +4453,19 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-plan-view.test.ts` 5 例（顺序固定、按档筛、按计划筛、`null` 原样返回、文案计数）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **218 文件 / 1501 用例 PASS**；`npm run build` PASS。
+
+### 25.146 「没交过」和「被筛掉了」要说清楚（2026-12-05，第一百四十六轮）
+
+**问题**：队列只装交过的活，刚生成、还没点「开始交付」的计划不在里面。一旦按档筛选，这些计划不出现在任何一档里——用户点「只看失败」之后看不见某个计划，会以为它消失了。
+
+**做法**：`src/renderer/src/lib/delivery-untracked.ts`：
+
+- `untrackedPlans(plans, jobs, view)`：**只在筛选激活时**计数；`view === null` 恒为 0，因为那时计划表就在队列旁边，再提醒一遍是噪音；
+- `untrackedNote(count)`：`count <= 0` 返回 `null`，不渲染空提示；否则「另有 N 个计划还没交过，不在上面任何一档里」。
+- 队列接收可选 `plans` prop（面板传 `plans`），筛选按钮旁渲染 `data-testid="plan-untracked"`；不传 `plans` 就完全不提示，避免在别的调用点上假装知道计划总数。
+
+**为什么数「从未进过队列」而不是「不在当前筛选结果里」**：后者会把「筛选掉了但交过」也算进来，句子就变成永远成立的废话。泡沫只有一种可靠的边界：队列里根本没有它的任务。
+
+**测试**：`tests/delivery-untracked.test.ts` 4 例（无筛选不提醒、只数没交过的、全交过为 0、文案边界）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **219 文件 / 1505 用例 PASS**；`npm run build` PASS。
