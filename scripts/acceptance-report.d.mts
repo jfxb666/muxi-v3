@@ -19,3 +19,24 @@ export interface AcceptanceTable {
 }
 
 export function buildAcceptanceTable(lines: readonly string[], meta: AcceptanceMeta): AcceptanceTable;
+
+export interface AcceptanceDiff {
+  added: Array<{ stage: string; status: string }>;
+  removed: Array<{ stage: string; status: string }>;
+  turnedRed: Array<{ stage: string; status: string }>;
+  turnedGreen: Array<{ stage: string; status: string }>;
+}
+
+export interface AcceptanceSnapshotMeta {
+  generatedAt: string;
+  head: string;
+  passed: number;
+  total: number;
+}
+
+export function diffAcceptanceTables(
+  previous: ReadonlyArray<{ stage: string; status: string }>,
+  current: ReadonlyArray<{ stage: string; status: string }>,
+): AcceptanceDiff;
+
+export function renderAcceptanceDiff(diff: AcceptanceDiff, previousMeta: AcceptanceSnapshotMeta | null): string;

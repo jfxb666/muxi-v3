@@ -47,3 +47,58 @@ export function buildAcceptanceTable(lines, meta) {
     rows,
   };
 }
+
+/**
+ * 和上一次快照比：验收的人真正想知道的是「这版比上版好了还是坏了」，不是单次全绿。
+ *
+ * 按 `阶段` 配对（同一份脚本里阶段名唯一），新增/消失/由绿转红/由红转绿四类分开列。
+ * 只报结论变化，不报说明文字的变化——说明本来就会随版本漂移，逐字比对会淹没真信号。
+ *
+ * @param {Array<{stage: string, status: string}>} previous
+ * @param {Array<{stage: string, status: string}>} current
+ */
+export function diffAcceptanceTables(previous, current) {
+  const before = new Map(previous.map((row) => [row.stage, row.status]));
+  const after = new Map(current.map((row) => [row.stage, row.status]));
+  const added = [];
+  const removed = [];
+  const turnedRed = [];
+  const turnedGreen = [];
+  for (const [stage, status] of after) {
+    if (!before.has(stage)) {
+      added.push({ stage, status });
+      continue;
+    }
+    const was = before.get(stage);
+    if (was === "PASS" && status !== "PASS") turnedRed.push({ stage, status });
+    if (was !== "PASS" && status === "PASS") turnedGreen.push({ stage, status });
+  }
+  for (const [stage, status] of before) {
+    if (!after.has(stage)) removed.push({ stage, status });
+  }
+  return { added, removed, turnedRed, turnedGreen };
+}
+
+/** 把差异渲染成 Markdown 小节；完全没有变化时明确写「与上次相同」。 */
+export function renderAcceptanceDiff(diff, previousMeta) {
+  const lines = ["## 与上次相比", ""];
+  if (previousMeta) {
+    lines.push(`上次：${previousMeta.generatedAt} · HEAD ${previousMeta.head}（${previousMeta.passed}/${previousMeta.total} PASS）`, "");
+  }
+  const parts = [
+    ["由绿转红", diff.turnedRed],
+    ["新增", diff.added],
+    ["消失", diff.removed],
+    ["由红转绿", diff.turnedGreen],
+  ];
+  const touched = parts.filter(([, rows]) => rows.length > 0);
+  if (touched.length === 0) {
+    lines.push("与上次相同：没有新增、消失或结论变化的检查项。", "");
+    return lines.join("\n");
+  }
+  for (const [label, rows] of touched) {
+    lines.push(`- **${label}**：${rows.map((row) => `${row.stage}（${row.status}）`).join("、")}`);
+  }
+  lines.push("");
+  return lines.join("\n");
+}

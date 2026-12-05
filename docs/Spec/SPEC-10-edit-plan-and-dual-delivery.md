@@ -1619,6 +1619,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百零八轮：被取代计划的旧任务不许排队（`retryDelivery`，§26.36）——按计划状态判，不按内容指纹判 |
 | 2026-12-05 | 第二百零九轮：新版本交付进历史链（`tests/acceptance-run.test.ts`，§26.37）——`versions` 只含真有交付的版本 |
 | 2026-12-05 | 第二百一十轮：验收输出写成表格（`scripts/acceptance-report.mjs`，§26.38）——由同一份输出生成，不另写摘要 |
+| 2026-12-05 | 第二百一十一轮：验收快照互相比对（`scripts/acceptance-report.mjs`，§26.39）——只比结论，「消失」必报 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5876,3 +5877,22 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **时区**：生成时间用 `+0800` 显式标注（此前直接 `toISOString()` 写的是 UTC，17:26 会显示成 09:26，读报告的人会以为跑错时间）。
 
 **验收**：`npm run acceptance` **27/27 PASS，`exit=0`**，表格首行 `生成时间：2026-12-05 17:26 +0800 / HEAD：d414b00`；`tests/acceptance-report.test.ts` 5 例（去重、失败计数与 `**FAIL**`、竖线转义、表头 meta、空输入不编造）。全量 **270 文件 / 1760 用例 PASS**；`npm run build` PASS。
+
+### 26.39 验收快照要能对比，不只是一张全绿的表（2026-12-05，第二百一十一轮）
+
+**动机**：`acceptance-table.md` 只描述「这一次」。验收的人真正要问的是「这版比上版好了还是坏了」——单次全绿看不出 Regression，也看不出「上版有、这版没了」。
+
+**做法**：
+
+1. `npm run acceptance` 每次写 `acceptance-table.json`（本次快照：`generatedAt/head/node/ffmpeg/passed/total/rows`），覆盖前把旧的改名 `acceptance-table.prev.json`。
+2. `diffAcceptanceTables(previous, current)` 按 `阶段` 配对，分四类：**由绿转红 / 新增 / 消失 / 由红转绿**。
+3. `renderAcceptanceDiff` 渲染成「## 与上次相比」小节，附上次的时间与 HEAD；没有任何变化时写「与上次相同：没有新增、消失或结论变化的检查项」，第一次跑写「这是第一份快照，没有可比的基线」。
+
+**两个刻意的口径**：
+
+- **只比结论，不比说明文字**。说明本来就随版本漂移（这次把 `attempt=2 → 3` 的措辞改过），逐字比对会淹没真信号——有用例钉住「说明变了但结论没变不算差异」。
+- **「消失」必须单独报**。悄悄少一行检查最容易糊弄过去：27 行变 26 行、全绿、没人发现少的是「自检」。所以 removed 自成一类并计入输出。
+
+**排序**：由绿转红排最前——这是唯一需要立刻停手的一类。
+
+**验收**：`npm run acceptance` 连跑两次，第二次末节输出「上次：2026-12-05 17:33 +0800 · HEAD 55a8feb（27/27 PASS）／与上次相同」；`tests/acceptance-diff.test.ts` 5 例（无变化、转红排在新增前、消失必报、转绿单列、说明变化不算差异）。全量 **271 文件 / 1765 用例 PASS**；`npm run build` PASS。
