@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FolderOpen, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { Chip, InlineNote } from "./ui";
 import { auditIssueLine, auditKindCopy, auditSummary, buildAuditReport, sortAuditIssues } from "../lib/delivery-audit-view";
 import { buildCleanupList } from "../../../shared/cleanup-list";
+import { auditDelta, auditDeltaText } from "../../../shared/audit-delta";
 import { copyText } from "../lib/delivery-report";
 import type { DeliveryAuditDto } from "../../../shared/schemas/delivery-ipc";
 
@@ -22,6 +23,15 @@ export function DeliveryAuditPanel({
   onRun: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  // 两次自检之间残留的变化：用户最想知道「我刚删的生效了吗」（§26.76）。
+  const previousRef = useRef<DeliveryAuditDto | null>(null);
+  const [delta, setDelta] = useState<string | null>(null);
+  useEffect(() => {
+    if (!audit) return;
+    const text = auditDeltaText(auditDelta(previousRef.current, audit));
+    previousRef.current = audit;
+    setDelta(text);
+  }, [audit]);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   const issues = audit ? sortAuditIssues(audit.issues) : [];
   const cleanup = audit ? buildCleanupList(audit) : null;
@@ -86,6 +96,13 @@ export function DeliveryAuditPanel({
           </button>
         )}
       </div>
+      {delta && (
+        <InlineNote tone="mint" icon={ShieldCheck}>
+          <span className="text-[9px]" data-testid="audit-delta">
+            {delta}
+          </span>
+        </InlineNote>
+      )}
       {audit && issues.length > 0 && (
         <InlineNote tone="warning" icon={XCircle}>
           <span className="text-[9px]">
