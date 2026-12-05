@@ -4486,3 +4486,24 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-selection.test.ts` 4 例（稳定置顶、空选中/不存在的计划、计数、文案）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **220 文件 / 1509 用例 PASS**；`npm run build` PASS。
+
+### 25.148 记住上次看的计划，但绝不记住一个已经不存在的（2026-12-05，第一百四十八轮）
+
+**问题**：面板切走再回来（或刷新窗口），选中态回到「第一个方案」，用户得重新找刚才那条——尤其在十几个变体里翻找时最恼人。
+
+**做法**：`src/renderer/src/lib/delivery-selection-memory.ts`：
+
+- `planMemoryKey(projectId)` = `muxi.cep.plan.<projectId>`：记忆**按项目**分开，切项目不会串；
+- `parsePlanMemory(raw)`：空串 / 纯空白 / `null` 一律当作没有记忆（不是「记忆了一个空串」）；
+- `pickRestoredPlanId(plans, memory)`：记忆里的 id 仍在这批计划里才用它，否则退回第一个可见计划；没有计划时返回空串，**不编 id**；
+- `serializePlanMemory(id)`：写回原值，空串表示「回到未选」，让读侧只有一条判断路径。
+
+面板在 `loadPlans` 里用记忆替换「一律取第一个」，并加一个 `useEffect([projectId, selectedPlanId])` 在选中变化时写回。
+
+**为什么记忆要能被安全丢弃**：计划被取代（`superseded`）、被删、或换到别的项目后，旧 id 指的东西已经不存在。此时停在 `a` 上比停止记忆更糟——看起来像选了一个方案，实际什么都没加载。
+
+**测试**：`tests/delivery-selection-memory.test.ts` 5 例（项目隔离、空白归一、命中、失效退化、无计划给空串）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **221 文件 / 1514 用例 PASS**；`npm run build` PASS。
+
+**过程中被编译器纠正两处**：`EditPlanRowDto` 不存在（类型是 `EditPlanViewDto`）；import 追加位置靠 import 语句锚点，先写的裸字符串拼接因 `CRLF` 与既有 `import { ... }` 形状不同而 MISS。

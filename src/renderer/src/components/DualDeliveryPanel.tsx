@@ -63,6 +63,7 @@ import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEn
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
+import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory } from "../lib/delivery-selection-memory";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 
 /**
@@ -206,7 +207,11 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
         // 足迹是加分项：取不到就不显示徽标，不打扰主流程。
       });
     setPlanTotal(result.data.total);
-    if (!selectedRef.current && result.data.plans.length > 0) setSelectedPlanId(result.data.plans[0].id);
+    if (!selectedRef.current) {
+      const memory = parsePlanMemory(window.localStorage.getItem(planMemoryKey(projectId)));
+      const restored = pickRestoredPlanId(result.data.plans, memory);
+      if (restored) setSelectedPlanId(restored);
+    }
   }, [call, projectId]);
 
   const loadDelivery = useCallback(async (planId: string) => {
@@ -757,6 +762,12 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     // 计划换了，上一次的预检结论就不再成立。
     setPreflight(null);
   }, [selectedPlanId]);
+
+  // 选中计划写进项目维度记忆：切走再回来不必重新找（§25.148）。
+  useEffect(() => {
+    if (!selectedPlanId) return;
+    window.localStorage.setItem(planMemoryKey(projectId), serializePlanMemory(selectedPlanId));
+  }, [projectId, selectedPlanId]);
   const [chain, setChain] = useState<PlanChainEntryDto[]>([]);
   useEffect(() => {
     let alive = true;
@@ -1685,3 +1696,4 @@ export function DualDeliveryPanel({ projectId }: { projectId: string }) {
     </Panel>
   );
 }
+
