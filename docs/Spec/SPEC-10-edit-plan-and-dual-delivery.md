@@ -1655,6 +1655,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百四十一轮：失败草稿给「打开失败草稿」（`DeliveryJobCard.tsx`，§26.69）——现场还在磁盘上，就别让人自己翻目录 |
 | 2026-12-05 | 第二百四十二轮：自检列出失败时留下的草稿目录（`delivery-consistency.ts`，§26.70）——只报不删，顺带修了 projectId 分支漏选 checks_json 的 bug |
 | 2026-12-05 | 第二百四十三轮：残留草稿的体量（`directory-size.ts`、`shared/bytes.ts`，§26.71）——量出来才谈得上要不要清，截断就说「至少」 |
+| 2026-12-05 | 第二百四十四轮：自检条目「在文件夹中打开」（`delivery-consistency.ts`、`DeliveryAuditPanel.tsx`，§26.72）——看到残留在哪，才谈得上删不删 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6458,3 +6459,12 @@ PASS 文档未过期（0.1s）
 `auditDeliveryJobs` 的 detail 变成「失败时留下的草稿目录还在：<路径>（12.3 MB，37 个文件）」，并在 `DeliveryAuditResult` 上汇总 `failedDraftBytes` / `failedDraftTruncated`；`DeliveryAuditDto` 同名可选字段（旧调用方看不到即当作 0）。`auditSummary` 在有残留时给「…发现 3 项不一致（失败草稿残留 12.3 MB）」，截断时写「以上」。
 
 边界：没有残留就不提体量（0 B 不是信息）；目录已被删掉不回退成 0 而是一条都不报（§26.70 的口径不变）；`truncated` 绝不被抹平成完整值。
+
+
+## 26.72 自检的每一条都能「去看一眼」
+
+§26.70–§26.71 让残留被看见、被量出体量，但条目只有一个路径字符串，点不动。用户要的判断（删不删）发生在文件管理器里，所以这一步必须能到达。
+
+改法：`DeliveryInconsistency`（与 DTO）加可选 `path`，只在**确实有磁盘位置**时给出——`draft_failed_orphan` 是草稿目录、`plan_draft_orphan` 是旧版草稿目录、`mp4_output_missing` 是成片所在目录（文件已经不在了，定位目录才是可行的动作）。自检面板明细里对带 `path` 的条目渲染「在文件夹中打开」（`data-testid="audit-open-<jobId|planId>"`），走已有的 `muxi:shell:showItemInFolder`。
+
+边界：**仍然只报不删**；行状态矛盾类（`dangling_reference`/`cancelled_with_artifact`/`succeeded_without_artifact`）没有可指的位置，不出现按钮；`path` 是可选字段，旧调用方读到 `undefined` 就当作「指不了」。

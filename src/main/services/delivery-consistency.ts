@@ -46,6 +46,8 @@ export interface DeliveryInconsistency {
   editPlanId: string;
   target: string;
   detail: string;
+  /** 这一条指向的磁盘位置（草稿目录 / 成片文件）；没有就是 undefined（§26.72）。 */
+  path?: string;
 }
 
 export interface DeliveryAuditResult {
@@ -101,8 +103,15 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
   let rendersChecked = 0;
   let failedDraftBytes = 0;
   let failedDraftTruncated = false;
-  const push = (row: JobRow, kind: DeliveryInconsistencyKind, detail: string) =>
-    issues.push({ kind, jobId: row.id, editPlanId: row.edit_plan_id, target: row.target, detail });
+  const push = (row: JobRow, kind: DeliveryInconsistencyKind, detail: string, diskPath?: string) =>
+    issues.push({
+      kind,
+      jobId: row.id,
+      editPlanId: row.edit_plan_id,
+      target: row.target,
+      detail,
+      ...(diskPath ? { path: diskPath } : {}),
+    });
 
   for (const row of rows) {
     const hasArtifact = Boolean(row.render_job_id || row.draft_export_id);
@@ -123,7 +132,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
           | undefined;
         if (output && !fs.existsSync(output.output_path)) {
           rendersChecked += 1;
-          push(row, "mp4_output_missing", `成片文件不在磁盘上：${output.output_path}`);
+          push(row, "mp4_output_missing", `成片文件不在磁盘上：${output.output_path}`, path.dirname(output.output_path));
         }
       }
     }
@@ -134,7 +143,12 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
         const size = directorySize(failedDraft);
         failedDraftBytes += size.bytes;
         if (size.truncated) failedDraftTruncated = true;
-        push(row, "draft_failed_orphan", `失败时留下的草稿目录还在：${failedDraft}（${formatBytes(size.bytes)}${size.truncated ? "，至少" : ""}，${size.files} 个文件）`);
+        push(
+          row,
+          "draft_failed_orphan",
+          `失败时留下的草稿目录还在：${failedDraft}（${formatBytes(size.bytes)}${size.truncated ? "，至少" : ""}，${size.files} 个文件）`,
+          failedDraft
+        );
       }
     }
     if (row.draft_export_id) {
@@ -151,6 +165,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
       editPlanId: draft.editPlanId,
       target: "",
       detail: `计划 v${draft.planVersion} 已被取代，但它生成的草稿目录还在：${draft.draftName}（${draft.timelineCount} 条时间线）`,
+      path: draft.draftPath,
     });
   }
 

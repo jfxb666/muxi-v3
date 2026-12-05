@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, ShieldCheck, XCircle } from "lucide-react";
+import { FolderOpen, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { Chip, InlineNote } from "./ui";
 import { auditIssueLine, auditKindCopy, auditSummary, buildAuditReport, sortAuditIssues } from "../lib/delivery-audit-view";
 import { copyText } from "../lib/delivery-report";
@@ -80,6 +80,17 @@ export function DeliveryAuditPanel({
               <div className="ml-1 text-[8.5px]" style={{ color: "var(--color-text-dim)" }}>
                 {auditKindCopy(issue.kind).hint}
               </div>
+              {/* 有具体的磁盘位置就给一个「去看一眼」；删不删仍然是用户的决定（§26.72）。 */}
+              {issue.path && (
+                <button
+                  className="mui-btn ml-1 !px-1.5 !py-0.5 !text-[8.5px]"
+                  data-testid={`audit-open-${issue.jobId || issue.editPlanId}`}
+                  onClick={() => void window.muxi.shell.showItemInFolder(issue.path!)}
+                  title="在系统文件管理器里定位"
+                >
+                  <FolderOpen size={9} /> 在文件夹中打开
+                </button>
+              )}
             </li>
           ))}
         </ul>

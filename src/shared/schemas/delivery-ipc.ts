@@ -400,6 +400,8 @@ export interface DeliveryInconsistencyDto {
   editPlanId: string;
   target: string;
   detail: string;
+  /** 这一条指向的磁盘位置；没有就是 undefined（§26.72）。 */
+  path?: string;
 }
 
 /** 交付历史统计：取消不进分母，样本不足时 `successRate` 为 null。 */
