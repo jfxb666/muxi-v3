@@ -211,3 +211,68 @@ export const batchStartRenderSchema = z.object({
   outputDir: z.string().max(1000).optional(),
   workflow: renderWorkflowContextSchema.optional(),
 });
+
+export const agentModelRoleSchema = z.enum([
+  "story_analysis",
+  "variant_planning",
+  "quality_review",
+  "agent_production_primary",
+  "agent_production_vision",
+  "agent_production_fast",
+  "agent_developer_primary",
+  "agent_developer_code",
+  "agent_developer_fast",
+]);
+
+export const providerCreateSchema = z.object({
+  displayName: z.string().min(1).max(100),
+  baseUrl: z.string().min(1).max(500),
+  apiKey: z.string().min(1).max(500),
+  defaultModel: z.string().min(1).max(100),
+  timeoutMs: z.number().int().min(5000).max(300000).optional(),
+  maxRetries: z.number().int().min(0).max(5).optional(),
+  inputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
+  outputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
+});
+
+export const providerUpdateSchema = z.object({
+  providerId: z.string().uuid(),
+  displayName: z.string().min(1).max(100).optional(),
+  baseUrl: z.string().min(1).max(500).optional(),
+  apiKey: z.string().min(1).max(500).optional(),
+  defaultModel: z.string().min(1).max(100).optional(),
+  timeoutMs: z.number().int().min(5000).max(300000).optional(),
+  maxRetries: z.number().int().min(0).max(5).optional(),
+  inputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
+  outputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
+});
+
+export const providerIdOnlySchema = z.object({ providerId: z.string().uuid() });
+
+export const providerModelsSchema = z.object({
+  providerId: z.string().uuid(),
+  refresh: z.boolean().optional(),
+});
+
+export const providerAddModelSchema = z.object({
+  providerId: z.string().uuid(),
+  modelId: z.string().min(1).max(150),
+  displayName: z.string().max(150).optional(),
+});
+
+export const providerTestModelSchema = z.object({
+  providerId: z.string().uuid(),
+  modelId: z.string().max(150).optional(),
+  jsonMode: z.boolean().optional(),
+  prompt: z.string().max(2000).optional(),
+});
+
+export const providerSetRoleSchema = z.object({
+  role: agentModelRoleSchema,
+  providerId: z.string().uuid(),
+  model: z.string().min(1).max(100),
+});
+
+// getRole 一直用 z.string().min(1)：角色名打错一个字，返回的是「未配置」而不是参数错误，
+// 界面会把「拼错」当成「没设」。这里与 setRole 共用同一个枚举（§25.164）。
+export const providerGetRoleSchema = z.object({ role: agentModelRoleSchema });

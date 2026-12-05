@@ -58,7 +58,7 @@ import { getDatabasePath, closeDatabase, getDatabase } from "../database/connect
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, assignTemplatesSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
+  createProjectSchema, assignTemplatesSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
   taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema, workflowCreateSchema, workflowDispatchSchema, workflowEventsSchema, workflowStageRefSchema, workflowInvalidateStageSchema, workflowGcRunSchema,
 } from "../../shared/schemas/ipc";
@@ -602,33 +602,14 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:providers:create", (_event, raw: unknown) => {
     try {
-      const input = z.object({
-        displayName: z.string().min(1).max(100),
-        baseUrl: z.string().min(1).max(500),
-        apiKey: z.string().min(1).max(500),
-        defaultModel: z.string().min(1).max(100),
-        timeoutMs: z.number().int().min(5000).max(300000).optional(),
-        maxRetries: z.number().int().min(0).max(5).optional(),
-        inputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
-        outputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
-      }).parse(raw);
+      const input = providerCreateSchema.parse(raw);
       return ok(providerService.createProvider(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:providers:update", (_event, raw: unknown) => {
     try {
-      const input = z.object({
-        providerId: z.string().uuid(),
-        displayName: z.string().min(1).max(100).optional(),
-        baseUrl: z.string().min(1).max(500).optional(),
-        apiKey: z.string().min(1).max(500).optional(),
-        defaultModel: z.string().min(1).max(100).optional(),
-        timeoutMs: z.number().int().min(5000).max(300000).optional(),
-        maxRetries: z.number().int().min(0).max(5).optional(),
-        inputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
-        outputPricePerMillion: z.number().min(0).max(10000).nullable().optional(),
-      }).parse(raw);
+      const input = providerUpdateSchema.parse(raw);
       const { providerId, ...rest } = input;
       return ok(providerService.updateProvider(providerId, rest));
     } catch (err) { return fail(err); }
@@ -636,7 +617,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:providers:delete", (_event, raw: unknown) => {
     try {
-      const { providerId } = validate(z.object({ providerId: z.string().uuid() }), raw);
+      const { providerId } = validate(providerIdOnlySchema, raw);
       providerService.deleteProvider(providerId);
       return ok(null);
     } catch (err) { return fail(err); }
@@ -644,7 +625,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:providers:test", async (_event, raw: unknown) => {
     try {
-      const { providerId } = validate(z.object({ providerId: z.string().uuid() }), raw);
+      const { providerId } = validate(providerIdOnlySchema, raw);
       const result = await providerService.testProviderConnection(providerId);
       return ok(result);
     } catch (err) { return fail(err); }
@@ -652,10 +633,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:providers:models", async (_event, raw: unknown) => {
     try {
-      const { providerId, refresh } = validate(z.object({
-        providerId: z.string().uuid(),
-        refresh: z.boolean().optional(),
-      }), raw);
+      const { providerId, refresh } = validate(providerModelsSchema, raw);
       if (refresh === false) return ok({ stored: providerService.listProviderModels(providerId) });
       return ok(await providerService.refreshProviderModels(providerId));
     } catch (err) { return fail(err); }
@@ -663,37 +641,28 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:providers:addModel", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        providerId: z.string().uuid(),
-        modelId: z.string().min(1).max(150),
-        displayName: z.string().max(150).optional(),
-      }), raw);
+      const input = validate(providerAddModelSchema, raw);
       return ok(providerService.addManualProviderModel(input.providerId, input.modelId, input.displayName));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:providers:testModel", async (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({
-        providerId: z.string().uuid(),
-        modelId: z.string().max(150).optional(),
-        jsonMode: z.boolean().optional(),
-        prompt: z.string().max(2000).optional(),
-      }), raw);
+      const input = validate(providerTestModelSchema, raw);
       return ok(await providerService.testProviderModel(input));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:providers:tests", (_event, raw: unknown) => {
     try {
-      const { providerId } = validate(z.object({ providerId: z.string().uuid() }), raw);
+      const { providerId } = validate(providerIdOnlySchema, raw);
       return ok(providerService.listProviderTests(providerId));
     } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("muxi:providers:setRole", (_event, raw: unknown) => {
     try {
-      const input = validate(z.object({ role: z.enum(["story_analysis", "variant_planning", "quality_review", "agent_production_primary", "agent_production_vision", "agent_production_fast", "agent_developer_primary", "agent_developer_code", "agent_developer_fast"]), providerId: z.string().uuid(), model: z.string().min(1).max(100) }), raw);
+      const input = validate(providerSetRoleSchema, raw);
       providerService.setProviderRole(input.role, input.providerId, input.model);
       return ok(null);
     } catch (err) { return fail(err); }
@@ -701,7 +670,7 @@ function registerIpcHandlersGuarded(): void {
 
   ipcMain.handle("muxi:providers:getRole", (_event, raw: unknown) => {
     try {
-      const { role } = validate(z.object({ role: z.string().min(1) }), raw);
+      const { role } = validate(providerGetRoleSchema, raw);
       return ok(providerService.getRoleStatus(role));
     } catch (err) { return fail(err); }
   });

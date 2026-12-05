@@ -1576,6 +1576,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百四十一轮：成功时记下从第几次失败恢复（`facts.recoveredFrom` + `recoveryNote`，§25.141）——重试三次成功与一次成功不再长得一样 |
 | 2026-12-05 | 第一百四十二轮：方案级交付史按版本链串起来（`delivery-chain.ts` + `muxi:delivery:chainHistory`，§25.142）——v1 的失败不因 v2 成功而消失 |
 | 2026-12-05 | 第一百六十三轮：批次剩余十二个入口契约化，挖出「界面传不进去」的 `maxHookReuse`/`maxEndingReuse`（`src/shared/schemas/ipc.ts` + `batch-contracts.ts`，§25.163）——服务端一直支持，界面从来没有传过 |
+| 2026-12-05 | 第一百六十四轮：Provider 入参契约化，读角色的枚举把「拼错」和「没设」分开（`src/shared/schemas/ipc.ts` + `provider-contracts.ts`，§25.164）——getRole 曾用宽容字符串，打错一字母即显示「未配置」 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4784,3 +4785,26 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 `Equal` 用的是「函数同构」比较而不是 `extends` 单向可赋值：单向可赋值放过「界面多一个字段」和「可选性写反」这两类最常见的漂移，而这正是本轮要防的。代价是契约文件与 schema 必须**逐字段**对齐，多写一个可选字段就红——对入参来说，这个严格度是对的。
 
 **验收**：`tsc -b --noEmit` 0 error；全量 **236 文件 / 1571 用例 PASS**；`npm run build` PASS。反证：把 `BatchCreateInput.maxHookReuse` 删掉，`tests/batch-input-schemas.test.ts` 顶部七条断言之一 `TS2344`。
+
+### 25.164 Provider 入参契约化：读角色的枚举把「拼错」和「没设」分开（2026-12-05，第一百六十四轮）
+
+这一组有八个匿名 `z.object`，是全仓库风险最高的一组：`apiKey` 是密钥，`role` 决定哪家模型处理剧情分析还是开发者代码，`modelId` 决定测的是哪个模型。字段名或枚举值写错不会报错，只会把东西送到别的地方。
+
+契约化过程中确认了一处真实的行为缺陷：
+
+> `providers.setRole` 用九个角色名的严格枚举，`providers.getRole` 却用 `z.string().min(1)`。于是角色名打错一个字母（`stroy_analysis`）时，读角色不会报错，服务层查不到配置就返回 `null`，界面把它显示成「未配置」；用户以为没设过，其实只是拼错了。
+
+现在读写共用一个 `agentModelRoleSchema`：拼错就是参数错误（`invalid_input` 带 `role` 字段），不再伪装成「没有配置」。界面侧的 `AgentModelRole` 联合类型与 schema 的取值集合用 `Equal` 锁死，新增角色必须两处同时改。
+
+**做法**
+
+1. `src/shared/schemas/ipc.ts` 新增 `agentModelRoleSchema` 与七个入参 schema（`providerCreateSchema`、`providerUpdateSchema`、`providerIdOnlySchema`、`providerModelsSchema`、`providerAddModelSchema`、`providerTestModelSchema`、`providerSetRoleSchema`、`providerGetRoleSchema`）。
+2. `register-ipc.ts` 十处替换为具名；匿名 `validate(z.object(` 计数 **63 → 55**，棘轮基线下调。
+3. 新增 `src/preload/provider-contracts.ts`（九个类型，含 `ProviderUpdateInput` 的「不改密钥就不传 `apiKey`」语义），`index.ts` 的 `providers` 块整体改为引用它。
+4. `tests/provider-input-schemas.test.ts`：九个 `Equal` 断言 + 四条行为用例——拼错角色名被拒、`agent_developer_slow` 被拒、创建必须带密钥而改名不必、`testModel` 提示词 2001 字被拒。
+
+**取舍**
+
+`ProviderUpdateInput.apiKey` 保持可选且 `min(1)`：允许「不传」表示不换密钥，不允许传空串表示「清空密钥」。密钥清空没有语义（Provider 没密钥不可用），把空串留给「忘了填」的误操作更安全。
+
+**验收**：`tsc -b --noEmit` 0 error；全量 **237 文件 / 1576 用例 PASS**；`npm run build` PASS。

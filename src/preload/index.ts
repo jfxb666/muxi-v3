@@ -24,6 +24,16 @@ import type {
   BatchUpdateBudgetInput,
   VariantIdInput,
 } from "./batch-contracts";
+import type {
+  ProviderAddModelInput,
+  ProviderCreateInput,
+  ProviderGetRoleInput,
+  ProviderIdInput,
+  ProviderModelsInput,
+  ProviderSetRoleInput,
+  ProviderTestModelInput,
+  ProviderUpdateInput,
+} from "./provider-contracts";
 import type { AssetImportInput, AssetProjectInput, AssetRefInput } from "./asset-contracts";
 import type {
   WorkflowCreateInput, WorkflowDispatchInput, WorkflowEventsInput, WorkflowGcRunInput,
@@ -113,24 +123,16 @@ const api = {
   },
   providers: {
     list: () => invoke("muxi:providers:list"),
-    create: (input: {
-      displayName: string; baseUrl: string; apiKey: string; defaultModel: string;
-      timeoutMs?: number; maxRetries?: number;
-      inputPricePerMillion?: number | null; outputPricePerMillion?: number | null;
-    }) => invoke("muxi:providers:create", input),
-    update: (input: {
-      providerId: string; displayName?: string; baseUrl?: string; apiKey?: string; defaultModel?: string;
-      timeoutMs?: number; maxRetries?: number;
-      inputPricePerMillion?: number | null; outputPricePerMillion?: number | null;
-    }) => invoke("muxi:providers:update", input),
-    delete: (input: { providerId: string }) => invoke("muxi:providers:delete", input),
-    test: (input: { providerId: string }) => invoke("muxi:providers:test", input),
-    models: (input: { providerId: string; refresh?: boolean }) => invoke("muxi:providers:models", input),
-    addModel: (input: { providerId: string; modelId: string; displayName?: string }) => invoke("muxi:providers:addModel", input),
-    testModel: (input: { providerId: string; modelId?: string; jsonMode?: boolean; prompt?: string }) => invoke("muxi:providers:testModel", input),
-    tests: (input: { providerId: string }) => invoke("muxi:providers:tests", input),
-    setRole: (input: { role: string; providerId: string; model: string }) => invoke("muxi:providers:setRole", input),
-    getRole: (input: { role: string }) => invoke("muxi:providers:getRole", input),
+    create: (input: ProviderCreateInput) => invoke("muxi:providers:create", input),
+    update: (input: ProviderUpdateInput) => invoke("muxi:providers:update", input),
+    delete: (input: ProviderIdInput) => invoke("muxi:providers:delete", input),
+    test: (input: ProviderIdInput) => invoke("muxi:providers:test", input),
+    models: (input: ProviderModelsInput) => invoke("muxi:providers:models", input),
+    addModel: (input: ProviderAddModelInput) => invoke("muxi:providers:addModel", input),
+    testModel: (input: ProviderTestModelInput) => invoke("muxi:providers:testModel", input),
+    tests: (input: ProviderIdInput) => invoke("muxi:providers:tests", input),
+    setRole: (input: ProviderSetRoleInput) => invoke("muxi:providers:setRole", input),
+    getRole: (input: ProviderGetRoleInput) => invoke("muxi:providers:getRole", input),
   },
   agentActivity: {
     list: (input: { limit?: number }) => invoke("muxi:agentActivity:list", input),
