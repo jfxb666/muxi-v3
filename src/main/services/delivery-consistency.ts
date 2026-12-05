@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { policyBench, type BenchSpec, type PolicyBench } from "../../shared/policy-bench";
 import path from "node:path";
 import { getDatabase } from "../database/connection";
 import { directorySize, formatBytes } from "./directory-size";
@@ -62,6 +63,8 @@ export interface DeliveryAuditResult {
   rendersChecked: number;
   /** 参与素材检查的可交付计划数（validated / locked）。 */
   plansChecked: number;
+  /** 待定口径的实测：片尾占比、模板缺口（§26.82）。 */
+  policy: PolicyBench;
   /** 失败草稿残留合计（字节）；`truncated: true` 表示至少这么多（§26.71）。 */
   failedDraftBytes: number;
   /** 旧版本草稿目录合计（字节，§26.73）。 */
@@ -242,6 +245,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     draftsChecked: drafts.length,
     rendersChecked,
     plansChecked: plans.length,
+    policy: policyBench(planSpecs(input.projectId)),
     failedDraftBytes,
     failedDraftTruncated,
     orphanDraftBytes: orphanBytes,
@@ -319,6 +323,19 @@ interface PlanSources {
  * 只做存在性检查，不做哈希：审计是用户随时点的按钮，把整个项目的素材重算一遍哈希会让它从
  * 「顺手看一眼」变成「去泡杯茶」。哈希不一致由交付时的 `source_hash` 拦。
  */
+function planSpecs(projectId?: string): BenchSpec[] {
+  const db = getDatabase();
+  const query = `SELECT p.spec_json FROM edit_plans p WHERE p.status IN ('validated', 'locked')${projectId ? " AND p.project_id = ?" : ""}`;
+  const rows = (projectId ? db.prepare(query).all(projectId) : db.prepare(query).all()) as unknown as Array<{ spec_json: string }>;
+  return rows.flatMap((row) => {
+    try {
+      return [JSON.parse(row.spec_json) as BenchSpec];
+    } catch {
+      return [];
+    }
+  });
+}
+
 function planSources(projectId?: string): PlanSources[] {
   const db = getDatabase();
   const query = `SELECT p.id, p.plan_version, p.spec_json, pr.root_path

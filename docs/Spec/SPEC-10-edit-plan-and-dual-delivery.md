@@ -1665,6 +1665,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十一轮：任务 facts 只留一个读取口（`shared/job-facts.ts`，§26.79）——同一份形状不再在三个文件里各写一遍 |
 | 2026-12-05 | 第二百五十二轮：facts 强转的守卫（`tests/job-facts-guard.test.ts`，§26.80）——收拾干净之后再加一道棘轮 |
 | 2026-12-05 | 第二百五十三轮：验收补残留两行（`tests/acceptance-run.test.ts`，§26.81）——自检报出失败草稿残留、删掉后不再报，29/29 PASS |
+| 2026-12-05 | 第二百五十四轮：待定口径算成数字（`shared/policy-bench.ts`，§26.82）——拍板前先看片尾占比与模板缺口 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6592,3 +6593,15 @@ PASS 文档未过期（0.1s）
 - **删掉不再报**：删掉目录后再自检，同一路径不再出现在残留里。
 
 写法上的两点：直接改库而不是跑剪映，因为本机没有 5.9.x 种子（R11），这里要验的是自检读不读得到现场；`checks_json` 的形状是 `{checks, facts}` 两段，写成裸数组会让 `facts` 读成 `undefined`（第一次就这么错的）。
+
+
+## 26.82 把两条待定口径的代价算成数字
+
+§26.2 里有两条口径在等产品拍板：批次预算算不算片尾、视频模板要不要循环。争的是形容词，决定的却是数字——所以先算出来。
+
+新增 `src/shared/policy-bench.ts`：
+- `planBench(spec)` → `{mainMs, outroMs, outroRatio, templateGapMs}`；`templateGapMs` 只在模板**短于**主轨时为正（模板更长时不循环也不缺画面，不该报缺口）。
+- `policyBench(specs)` → 带片尾的方案数与片尾合计、这些方案的主轨合计（用来算占比）、模板短于主轨的方案数与缺口合计；主轨为 0 的方案不参与（它不是「小片尾」，是坏数据）。
+- `policyBenchText(bench)` → 「带片尾 2/3 条，片尾合计 12.0 秒（主轨的 7%）；模板短于主轨 1 条，缺口合计 40.0 秒——循环与否就差这么多」。
+
+自检结果新增 `policy` 字段（`auditDeliveryJobs` 直接读 `edit_plans.spec_json`），面板以 `data-testid="policy-bench"` 显示一行。三条口径：只读 `validated|locked`（与交付口径一致）；解析失败的 spec 跳过而不是当 0；没有片尾也没有模板时明说「暂时不影响结果」，不给空话。
