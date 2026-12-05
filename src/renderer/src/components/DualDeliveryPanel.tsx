@@ -71,6 +71,7 @@ import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
 import { PLAN_BUCKET_COPY, bucketForCounts } from "../lib/delivery-plan-view";
+import { returnLinks, returnNote } from "../lib/delivery-return-link";
 import { batchDeliverableNote, batchDeliverablePlans } from "../lib/delivery-batch-select";
 import { footprintLine } from "../../../shared/plan-footprint";
 import { useNavigate } from "react-router-dom";
@@ -1176,6 +1177,26 @@ export function DualDeliveryPanel({
         )}
       <PolicyNotesPanel />
       {dialog}
+      {(() => {
+        const back = returnLinks(projectId);
+        const note = returnNote({ planId: initialPlanId ?? "", variantId: initialVariantId, audit: initialAudit });
+        if (back.length === 0) return null;
+        return (
+          <div data-testid="delivery-return" className="mb-2 flex flex-wrap items-center gap-1.5 text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>
+            {note && <span className="mr-1">{note}</span>}
+            {back.map((link) => (
+              <button
+                key={link.key}
+                data-testid={"return-" + link.key}
+                className="mui-btn mui-btn-ghost h-6 px-2 text-[9.5px]"
+                onClick={() => navigate(link.to)}
+              >
+                {link.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
       <PanelHead
         title="双交付（CEP）"
         icon={ClipboardList}

@@ -1636,6 +1636,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十二轮：成片文件缺失自检（`delivery-consistency.ts`，§26.50）——succeeded 不等于文件还在 |
 | 2026-12-05 | 第二百二十三轮：自检报告可复制（`delivery-audit-view.ts`，§26.51）——按类型分组、带处置说明，空清单只两行 |
 | 2026-12-05 | 第二百二十四轮：概览页直达自检（`delivery-deep-link.ts`，§26.52）——发现不一致不再要用户自己找过去 |
+| 2026-12-05 | 第二百二十五轮：交付链路的回去入口（`delivery-return-link.ts`，§26.53）——看完自检不再只能后退 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6194,4 +6195,18 @@ PASS 文档未过期（0.1s）
 **边界**：`plan` 与 `audit` 可同时出现（`plan` 优先于 `variant`）；不要求自检时不带任何多余参数，URL 保持可读。
 
 **验收**：`tests/audit-deeplink.test.ts` 5 例（导出/读回、默认不带参数、plan 与 audit 共存且 `variant` 被忽略、面板只跑一次、概览卡指向带 `audit=1`）。全量 **288 文件 / 1826 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
+
+### 26.53 交付链路的回去入口（2026-12-05，第二百二十五轮）
+
+**问题**：`§26.9`（批次页 → 导出页）与 `§26.52`（概览页 → 自检）都是「过去」，回来只能靠浏览器后退。后退会丢掉选中状态，也退不到「另一个页面」——用户看完自检要回任务页处理，后退给不了。
+
+**做法**：`src/renderer/src/lib/delivery-return-link.ts`
+
+- `returnLinks(projectId)` → 三个稳定目标：项目流程 / 任务 / 批次，路径用 `encodeURIComponent` 拼，**没有 projectId 就返回空数组**（不指向不存在的页面）；
+- `returnNote(entry)` 说明「你是从哪儿过来的」：自检进来的提示「问题清单在上方，处理完回任务或批次继续」，批次页进来的提示「这一版没生成时可以在这里生成」，从计划列表进来的提示「可以直接对这一版发起交付」，平进（无参数）不打扰；
+- 面板标题上方一行 `data-testid="delivery-return"`，三个按钮 `return-workflow` / `return-tasks` / `return-batches`。
+
+**边界**：目标地址是固定的三个页面，不读 `history.back()`——后退在 SPA 里会退到上一个选中态，用户要的是「回去继续处理」。说明文字按入口类型分三档，而不是一句通用的「返回」。
+
+**验收**：`tests/delivery-return-link.test.ts` 7 例（三目标同项目、`encodeURIComponent`、空 projectId 返回空、三种提示、面板渲染返回条）。全量 **289 文件 / 1833 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
 
