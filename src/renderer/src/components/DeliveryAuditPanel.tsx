@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { Chip, InlineNote } from "./ui";
-import { auditIssueLine, auditKindCopy, auditSummary, sortAuditIssues } from "../lib/delivery-audit-view";
+import { auditIssueLine, auditKindCopy, auditSummary, buildAuditReport, sortAuditIssues } from "../lib/delivery-audit-view";
+import { copyText } from "../lib/delivery-report";
 import type { DeliveryAuditDto } from "../../../shared/schemas/delivery-ipc";
 
 /**
@@ -20,6 +21,7 @@ export function DeliveryAuditPanel({
   onRun: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   const issues = audit ? sortAuditIssues(audit.issues) : [];
 
   return (
@@ -33,6 +35,20 @@ export function DeliveryAuditPanel({
         >
           {busy === "audit" ? <Loader2 size={10} className="animate-spin" /> : <ShieldCheck size={10} />} 自检
         </button>
+        {audit && audit.issues.length > 0 && (
+          <button
+            className="mui-chip text-[9px]"
+            data-testid="audit-copy"
+            onClick={() => {
+              void copyText(buildAuditReport(audit)).then((ok) => {
+                setCopied(ok ? "ok" : "fail");
+                window.setTimeout(() => setCopied(""), 2000);
+              });
+            }}
+          >
+            {copied === "ok" ? "已复制" : copied === "fail" ? "复制失败" : "复制自检报告"}
+          </button>
+        )}
         {audit && (
           <span className="text-[9.5px]" style={{ color: audit.issues.length > 0 ? "var(--color-warning)" : "var(--color-mint)" }}>
             {auditSummary(audit)}

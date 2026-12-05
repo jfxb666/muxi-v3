@@ -471,6 +471,10 @@ export interface DeliveryAuditDto {
   checked: number;
   /** 参与素材存在性检查的可交付计划数；旧调用方看不到这个字段时为 undefined。 */
   plansChecked?: number;
+  /** 参与「孤儿草稿」检查的草稿行数（§26.49）。 */
+  draftsChecked?: number;
+  /** 参与「成片文件还在不在」检查的任务数（§26.50）。 */
+  rendersChecked?: number;
   issues: DeliveryInconsistencyDto[];
 }
 

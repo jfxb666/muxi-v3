@@ -77,3 +77,31 @@ export function auditIssueLine(issue: DeliveryInconsistencyDto): string {
   const target = issue.target === "mp4" ? "MP4" : "剪映";
   return `${copy.label}·${target}·${issue.jobId.slice(0, 12)}：${issue.detail}`;
 }
+
+/**
+ * 自检结果的可复制文本（SPEC-10 §26.51）。
+ *
+ * 界面上的清单适合看，不适合转述：验收时要贴给别人的是「现在有什么不对」，
+ * 而不是「你去看那个面板」。所以给一段固定格式的纯文本——和检查报告（§25.x）同一思路。
+ *
+ * 空清单也给一行结论，不输出空段落：空白看起来像没跑过。
+ */
+export function buildAuditReport(audit: DeliveryAuditDto, now: Date = new Date()): string {
+  const lines: string[] = [`[CEP 自检报告] ${now.toISOString()}`];
+  const issues = sortAuditIssues(audit.issues);
+  lines.push(`范围：${auditSummary(audit)}`);
+  if (issues.length === 0) return lines.join("\n");
+  // 按类型分组：同类问题连着读，比按严重程度交叉排更容易核对。
+  const groups = new Map<string, DeliveryInconsistencyDto[]>();
+  for (const issue of issues) {
+    const list = groups.get(issue.kind) ?? [];
+    list.push(issue);
+    groups.set(issue.kind, list);
+  }
+  for (const [kind, list] of groups) {
+    lines.push("", `${auditKindCopy(kind).label}（${list.length} 条）`);
+    lines.push(`  处置：${auditKindCopy(kind).hint}`);
+    list.forEach((issue, index) => lines.push(`  ${index + 1}) ${auditIssueLine(issue)}`));
+  }
+  return lines.join("\n");
+}
