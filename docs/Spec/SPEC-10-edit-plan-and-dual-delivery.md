@@ -4469,3 +4469,20 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-untracked.test.ts` 4 例（无筛选不提醒、只数没交过的、全交过为 0、文案边界）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **219 文件 / 1505 用例 PASS**；`npm run build` PASS。
+
+### 25.147 选中一个计划，队列里那几行要让路（2026-12-05，第一百四十七轮）
+
+**问题**：点计划表的一行，上方卡片切过去了，但队列里属于它的行可能已经滚出视野。两处视线对不上，最坏的解释是「这个计划没有任务」——而它其实刚失败过。
+
+**做法**：`src/renderer/src/lib/delivery-selection.ts`：
+
+- `prioritizeSelected(jobs, selectedPlanId)`：**稳定置顶**，即把该计划的行整体前移、各自组内顺序不变；不是对整个队列排序——排序会打乱「最近写入在前」这个既有语义；
+- `selectedRowCount` / `selectionNote`：`0` 条时返回 `null`，否则「选中的计划有 N 条任务，已置顶」。置顶必须说出来，否则用户以为队列顺序本来如此。
+
+队列渲染顺序改为 `prioritizeSelected(filterByGroup(planViewJobs(jobs, planView), filter), selectedPlanId)`——筛选（§25.145/§25.146）与置顶是两个正交维度，置顶在筛选之后做，不会把被筛掉的行捞回来。
+
+**边界**：没有选中（`""`）或选中的计划不在队列里时，原样返回**同一个数组引用**，不做无意义复制——这个函数会被每次渲染调用。
+
+**测试**：`tests/delivery-selection.test.ts` 4 例（稳定置顶、空选中/不存在的计划、计数、文案）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **220 文件 / 1509 用例 PASS**；`npm run build` PASS。

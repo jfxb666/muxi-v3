@@ -6,6 +6,7 @@ import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
 import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, type PlanView } from "../lib/delivery-plan-view";
 import { untrackedNote, untrackedPlans } from "../lib/delivery-untracked";
+import { prioritizeSelected, selectedRowCount, selectionNote } from "../lib/delivery-selection";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
 import type { EnvEscalation } from "../lib/delivery-env-escalation";
@@ -61,8 +62,9 @@ export function DeliveryQueue({
   const healthLine = queueHealthLine({ health, jobs });
   const groups = failureBreakdown(jobs);
   const breakdown = breakdownLine(groups);
-  const visible = filterByGroup(planViewJobs(jobs, planView), filter);
+  const visible = prioritizeSelected(filterByGroup(planViewJobs(jobs, planView), filter), selectedPlanId);
   const untracked = untrackedNote(untrackedPlans(plans, jobs, planView));
+  const selection = selectionNote(selectedRowCount(jobs, selectedPlanId));
 
   return (
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
@@ -95,6 +97,11 @@ export function DeliveryQueue({
           >
             <Filter size={9} /> {planViewLabel(planView, jobs)} · 清除
           </button>
+        )}
+        {selection && (
+          <span className="text-[9.5px]" data-testid="plan-selection" style={{ color: "var(--color-text-dim)" }}>
+            {selection}
+          </span>
         )}
         {untracked && (
           <span className="text-[9.5px]" data-testid="plan-untracked" style={{ color: "var(--color-text-dim)" }}>
