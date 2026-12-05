@@ -426,10 +426,20 @@ function planSources(projectId?: string): PlanSources[] {
 
 function readSourcePaths(specJson: string): string[] {
   try {
-    const spec = JSON.parse(specJson) as { sources?: Array<{ relPath?: unknown }> };
-    return (spec.sources ?? [])
-      .map((source) => source.relPath)
-      .filter((relPath): relPath is string => typeof relPath === "string" && relPath.length > 0);
+    const spec = JSON.parse(specJson) as {
+      sources?: Array<{ relPath?: unknown }>;
+      outro?: { relPath?: unknown } | null;
+      template?: { relPath?: unknown } | null;
+    };
+    // 片尾/模板是独立轨，素材不在 sources 里（§26.96）：只读 sources 时
+    // 自检说「素材都在」，而交付会在写草稿前失败。
+    const candidates = [
+      ...(spec.sources ?? []).map((source) => source.relPath),
+      spec.outro?.relPath,
+      spec.template?.relPath,
+    ];
+    const paths = candidates.filter((relPath): relPath is string => typeof relPath === "string" && relPath.length > 0);
+    return [...new Set(paths)];
   } catch {
     // 存了却解析不出来，比「素材丢了」更值得说：当作全部缺失，让这条计划出现在清单里。
     return ["<规格无法解析>"];
