@@ -14,6 +14,7 @@ import { recreateNote } from "../lib/delivery-mode-note";
 import { provenanceLine, provenanceState, provenanceWarning, recreateAvailability } from "../lib/delivery-provenance";
 import { elapsedSince, estimateRemaining, formatDuration as formatElapsed } from "../lib/delivery-timing";
 import type { DeliveryJobViewDto as DeliveryJobRow } from "../../../shared/schemas/delivery-ipc";
+import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-focus";
 
 /**
  * 一条交付任务卡片。
@@ -35,6 +36,7 @@ export function DeliveryJobCard({
   selectedPlanSha,
   selectedPlanDurationMs,
   comparison,
+  onFixSegment,
 }: {
   target: "mp4" | "jianying";
   job: DeliveryJobRow | null;
@@ -53,6 +55,8 @@ export function DeliveryJobCard({
   selectedPlanDurationMs?: number | null;
   /** 同一计划同一目标「上次成功」的对照结论；`null` 表示没有可比的上一次。 */
   comparison?: string | null;
+  /** 失败指到某一段时，把编辑器滚到那一段；没有段号时不渲染这个入口。 */
+  onFixSegment?: () => void;
 }) {
   const meta = job ? JOB_STATUS[job.status] ?? { label: job.status, tone: "neutral" as const } : null;
   const running = job ? ACTIVE.has(job.status) : false;
@@ -88,6 +92,7 @@ export function DeliveryJobCard({
   const guide = job?.status === "failed" ? troubleshootingFor(job.error?.code) : null;
   // 只有终态才谈证据：排队中的任务没有 checks，显示「未校验」会吓人。
   const modeNote = job ? recreateNote(job) : null;
+  const focusText = job ? failureFocusText(failureSegmentIndex(job)) : null;
   const evidence = job && ["succeeded", "failed", "cancelled"].includes(job.status) ? deliveryEvidence(job.checks, target) : [];
   const Icon = target === "mp4" ? Film : Scissors;
 
@@ -169,6 +174,16 @@ export function DeliveryJobCard({
                   <Chip tone={item.tone}>{item.label}</Chip>
                 </span>
               ))}
+            </div>
+          )}
+          {focusText && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid="job-fix-segment">
+              <span className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{focusText}</span>
+              {onFixSegment && (
+                <button type="button" className="mui-chip text-[9px]" disabled={busy !== ""} onClick={onFixSegment}>
+                  去改这一段
+                </button>
+              )}
             </div>
           )}
           {modeNote && (

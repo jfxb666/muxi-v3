@@ -77,6 +77,7 @@ import { tasksLinkForVariant } from "../lib/delivery-task-link";
 import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-sync";
 import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory } from "../lib/delivery-selection-memory";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
+import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-focus";
 import { planCheckNote } from "../lib/delivery-plan-checks";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
@@ -1932,6 +1933,7 @@ export function DualDeliveryPanel({
           ) : null}
 
           {plan ? (
+            <div id="plan-segment-editor">
             <EditPlanSegmentEditor
               plan={plan}
               busy={busy !== ""}
@@ -1942,7 +1944,11 @@ export function DualDeliveryPanel({
                 return { minMs: Math.round(row.minSec * 1000), maxMs: Math.round(row.maxSec * 1000) };
               })()}
               onSave={(segments) => void saveRevision(segments)}
+              focusIndex={failureSegmentIndex(
+                aggregate?.jobs.find((item) => item.status === "failed" && item.editPlanId === plan.id) ?? null
+              )}
             />
+            </div>
           ) : null}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -1964,6 +1970,7 @@ export function DualDeliveryPanel({
                   comparison={job ? comparisonNote(queueJobs, job) : null}
                   onTimeline={() => job && void loadTimeline(job)}
                   onRecreate={() => void startDeliveryFlow("recreate")}
+                  onFixSegment={() => document.getElementById("plan-segment-editor")?.scrollIntoView({ block: "center", behavior: "smooth" })}
                 />
               );
             })}

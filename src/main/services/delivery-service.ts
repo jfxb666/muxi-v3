@@ -1104,13 +1104,27 @@ function failJob(row: DeliveryJobRow, error: unknown, now: string): DeliveryJobV
   const normalized = toDeliveryError(error);
   const retryable = normalized.retryable && row.attempt < row.max_attempts;
   const finalCode = normalized.code;
+  // 失败详情同时进 facts：诊断包读事件，界面读 job.facts——
+  // 卡片上要能直接说「就是第 3 段坏了」，不该为了一个段号再跑一次诊断。
+  const previous = parseJson<{ checks?: DeliveryCheck[]; facts?: Record<string, unknown> }>(row.checks_json, {});
+  const facts = {
+    ...(previous.facts ?? {}),
+    errorDetails: normalized.details ?? null,
+  };
   getDatabase()
     .prepare(
       `UPDATE delivery_jobs
-          SET status = 'failed', error_code = ?, error_message = ?, finished_at = ?, updated_at = ?
+          SET status = 'failed', error_code = ?, error_message = ?, checks_json = ?, finished_at = ?, updated_at = ?
         WHERE id = ? AND status IN ('running','verifying')`
     )
-    .run(finalCode, normalized.message, now, now, row.id);
+    .run(
+      finalCode,
+      normalized.message,
+      JSON.stringify({ checks: previous.checks ?? [], facts }),
+      now,
+      now,
+      row.id
+    );
   // 失败事件带上 details（例如 ffmpeg_exit 的 segmentIndex），诊断包里才能指到具体段。
   recordEvent(
     row,

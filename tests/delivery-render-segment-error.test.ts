@@ -205,6 +205,10 @@ describe.skipIf(!FFMPEG)("坏素材的失败要指到具体段", () => {
       .prepare("SELECT payload_json FROM delivery_events WHERE delivery_job_id = ? AND kind = 'failed' ORDER BY rowid DESC")
       .get(job.id) as { payload_json: string };
     expect(JSON.parse(failedEvent.payload_json).details?.segmentIndex).toBe(2);
+
+    // 同一份详情也要进 facts：界面读 job.facts，不该为拿一个段号再跑一次诊断（§26.26）
+    const facts = job.facts as { errorDetails?: { segmentIndex?: number } } | null;
+    expect(facts?.errorDetails?.segmentIndex).toBe(2);
   }, 60_000);
 
   it("单段短路路径同样带段号信息（第 1 段）", async () => {

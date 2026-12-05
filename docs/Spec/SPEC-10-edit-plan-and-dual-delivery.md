@@ -1609,6 +1609,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十五轮：批量重建（`src/renderer/src/lib/delivery-batch-recreate.ts`，§26.23）——`startMany` 早就有 `mode`，界面却只发 `ensure`，整批失败只能一条条点 |
 | 2026-12-05 | 第一百九十六轮：验收脚本覆盖批量（`tests/acceptance-run.test.ts`，§26.24）——主路径只跑单条，批量交付/幂等/重建/复用账此前没有机器可跑的证据 |
 | 2026-12-05 | 第一百九十七轮：验收只跑成功路径（`tests/acceptance-run.test.ts`，§26.25）——补 5 行失败路径：坏素材 → `ffmpeg_exit` → 诊断包指到第 3 段 |
+| 2026-12-05 | 第一百九十八轮：失败段号进卡片与编辑器（`delivery-failure-focus.ts`、`DeliveryJobCard.tsx`、`EditPlanSegmentEditor.tsx`，§26.26）——顺带纠正「revise 没有入口」的误判 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5713,3 +5714,17 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **证据**：`docs/acceptance/2026-12-04-spec-10/evidence/acceptance-run-2026-12-05.txt` 重跑为 **22 行**（主路径 17 + 失败路径 5），`exit=0`；`ACCEPTANCE_REPORT.md` 同步。
 
 **验收**：`npm run acceptance` 22/22 PASS；`npx tsc -b --noEmit` 0 error；全量 **265 文件 / 1733 用例 PASS**。
+
+### 26.26 失败之后「改这一段」：段号从证据走到编辑器（2026-12-05，第一百九十八轮）
+
+**先纠正我上一轮说错的话**：我说「`reviseEditPlan` 只有 IPC，没有入口」。核对后发现入口一直在——`src/renderer/src/components/EditPlanSegmentEditor.tsx` 与面板的 `saveRevision()`（§25.12 就做完了）。真实缺口是另一件事：**失败卡片不说坏在第几段**，编辑器也不会滚到那一段，用户得自己拿段号数表格。
+
+**三段改动**：
+
+1. `src/main/services/delivery-service.ts` 的 `failJob()`：失败详情除了写进 `failed` 事件（诊断包读），现在同时合并进 `checks_json.facts.errorDetails`（界面读）。理由很直接——卡片上要能立刻说「就是第 3 段坏了」，不该为了一个段号再跑一次诊断包。
+2. `src/renderer/src/lib/delivery-failure-focus.ts`：`failureSegmentIndex(job)` 只认 `facts.errorDetails.segmentIndex` 的**非负整数**（`-1`、`1.5`、`"3"` 一律当没有——宁可不说，也不要说错段）；`failureFocusText(index)` 把 0 起下标翻成「第 N 段」并给出下一步。
+3. `DeliveryJobCard` 在失败时渲染 `data-testid="job-fix-segment"` 一行带「去改这一段」按钮；`EditPlanSegmentEditor` 新增 `focusIndex` prop，高亮该行（`data-focused="true"`）并 `scrollIntoView`，`useEffect` 只依赖 `focusIndex`——**滚一下不该触发编辑**。面板把 `scrollIntoView` 绑到 `#plan-segment-editor`。
+
+**一条边界**：只有 `status === "failed"` 且段号合法时才出现提示。`cancelled`、`succeeded`、`ffmpeg_exit` 之外的失败（例如 `qc_failed`）没有段号，就不显示——空提示比错提示更糟。
+
+**验收**：`tests/delivery-failure-focus.test.ts` 5 例（读数、非失败任务、五种坏段号、卡片出现入口、无段号时不出现）+ `tests/delivery-render-segment-error.test.ts` 追加 1 条断言（`job.facts.errorDetails.segmentIndex === 2`）。`npx tsc -b --noEmit` 0 error；全量 **266 文件 / 1738 用例 PASS**。

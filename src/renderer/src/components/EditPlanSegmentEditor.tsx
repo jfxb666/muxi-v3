@@ -74,6 +74,7 @@ export function EditPlanSegmentEditor({
   busy,
   locked,
   window: batchWindowMs,
+  focusIndex = null,
   onSave,
 }: {
   plan: { id: string; spec: unknown; planVersion: number };
@@ -81,6 +82,8 @@ export function EditPlanSegmentEditor({
   locked: boolean;
   /** 批次时长窗口（毫秒）；为 null 时界面明说「无法判断」，不猜结论。 */
   window?: BatchWindow | null;
+  /** 失败任务指到的段（0 起）：高亮并滚到那一行，用户不必自己数。 */
+  focusIndex?: number | null;
   onSave: (segments: DraftSegment[]) => void;
 }) {
   const [draft, setDraft] = useState<DraftSegment[]>(() => segmentsOfPlan(plan));
@@ -94,6 +97,12 @@ export function EditPlanSegmentEditor({
     }
   }, []);
 
+  // 失败卡片说「坏在第 3 段」时，把那一行滚进视野——但不改草稿，滚一下不该触发编辑。
+  useEffect(() => {
+    if (focusIndex === null) return;
+    const row = document.querySelector(`[data-testid="segment-row-${focusIndex}"]`);
+    row?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusIndex]);
   // 选中别的计划时重置草稿；同一计划校验/交付后（spec 未变）不打断用户正在做的编辑。
   useEffect(() => {
     const base = segmentsOfPlan(plan);
@@ -232,7 +241,12 @@ export function EditPlanSegmentEditor({
               const next = draft[index + 1];
               const joined = Boolean(next && next.assetId === segment.assetId && next.srcInMs === segment.srcOutMs);
               return (
-                <tr key={`${segment.assetId}-${index}`}>
+                <tr
+                  key={`${segment.assetId}-${index}`}
+                  data-testid={`segment-row-${index}`}
+                  data-focused={focusIndex === index ? "true" : undefined}
+                  style={focusIndex === index ? { background: "var(--color-warning-soft, rgba(224,175,104,0.16))" } : undefined}
+                >
                   <td className="font-mono">{index + 1}</td>
                   <td className="font-mono text-[9.5px]" title={segment.assetId}>{segment.assetId.slice(0, 8)}…</td>
                   <td className="font-mono text-[9.5px]">{seconds(segment.srcInMs)}–{seconds(segment.srcOutMs)}</td>
