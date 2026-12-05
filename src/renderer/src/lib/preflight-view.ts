@@ -99,3 +99,19 @@ export function preflightStaleNote(
   if (minutes === null || minutes < thresholdMinutes) return null;
   return "磁盘、草稿库与 CLI 都可能已变，建议重跑预检再开始";
 }
+
+/**
+ * 行尾快捷交付前是否必须先跑一次预检（SPEC-10 §25.155）。
+ * 没有结论、结论过期、结论说不能开始——三种都先检查，别让用户点了交付才知道。
+ */
+export function needsPreflightFirst(
+  preflight: { ready: boolean; checkedAt: string } | null,
+  nowMs: number,
+  thresholdMinutes: number = PREFLIGHT_STALE_MINUTES,
+): boolean {
+  if (!preflight) return true;
+  if (!preflight.ready) return true;
+  const minutes = preflightAgeMinutes(preflight.checkedAt, nowMs);
+  if (minutes === null) return true;
+  return minutes >= thresholdMinutes;
+}

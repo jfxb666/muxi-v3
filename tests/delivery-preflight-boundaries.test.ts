@@ -1,3 +1,4 @@
+import { needsPreflightFirst } from "../src/renderer/src/lib/preflight-view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -157,5 +158,26 @@ describe("drafts_dir 的三种坏情况", () => {
     expect(dirCheck?.status).toBe("pass");
     expect(libraryCheck?.status).toBe("pass");
     fs.rmSync(drafts, { recursive: true, force: true });
+  });
+});
+
+describe("行尾交付前是否必须先预检（SPEC-10 §25.155）", () => {
+  const now = Date.parse("2026-12-05T10:00:00.000Z");
+
+  it("没有结论 → 必须先检查", () => {
+    expect(needsPreflightFirst(null, now)).toBe(true);
+  });
+
+  it("结论说不能开始 → 必须先检查（别让用户点了交付才知道）", () => {
+    expect(needsPreflightFirst({ ready: false, checkedAt: new Date(now - 1000).toISOString() }, now)).toBe(true);
+  });
+
+  it("结论过期 → 重新检查；刚检查过 → 直接用", () => {
+    expect(needsPreflightFirst({ ready: true, checkedAt: new Date(now - 11 * 60_000).toISOString() }, now)).toBe(true);
+    expect(needsPreflightFirst({ ready: true, checkedAt: new Date(now - 2 * 60_000).toISOString() }, now)).toBe(false);
+  });
+
+  it("时间不可解析当作过期，宁可多跑一次", () => {
+    expect(needsPreflightFirst({ ready: true, checkedAt: "not-a-date" }, now)).toBe(true);
   });
 });

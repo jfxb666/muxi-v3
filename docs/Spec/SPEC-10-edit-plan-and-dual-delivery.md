@@ -4620,3 +4620,20 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-row-action.test.ts` 5 例（新的可交、锁定可交、三态阻断各有原因、三种在跑、失败可再交）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **227 文件 / 1540 用例 PASS**；`npm run build` PASS。
+
+### 25.155 从行尾交付前，先把预检补上（2026-12-05，第一百五十五轮）
+
+**问题**：上一轮给了行尾「交付」按钮，但预检结论是**按选中计划**加载的。用户对另一行点交付，pipeline 会走到 `preflight_failed` 才告诉他环境不行——那是一次白跑。
+
+**做法**：
+
+- `needsPreflightFirst(preflight, nowMs, threshold)`（`src/renderer/src/lib/preflight-view.ts`）：没有结论、结论不可开始、结论过期（默认 10 分钟）、时间不可解析——四种都返回 `true`；
+- 面板新增 `startFromRow(planId)`：先 `setSelectedPlanId(planId)`，再按上面的判断跑一次该计划的 `delivery.preflight`，失败就报错并停在这里（附「预检未通过」的提示），成功才继续 `startDeliveryFlow`。
+
+**为什么先跑预检而不是先跑交付**：交付会写 `delivery_jobs` 行、拉渲染、可能占几分钟；预检只是读磁盘与 CLI 版本。代价差两个数量级，顺序应该按代价排。
+
+**为什么该判定放在渲染层而不是服务层**：服务层**已经**在 `startDelivery` 里强制预检（§25.x 的 `preflight_gate`），这里做的是「别让用户点了才失败」的体验层前置，不是重复校验。两层各管一件事：服务层保证正确性，渲染层减少无谓往返。
+
+**测试**：`tests/delivery-preflight-boundaries.test.ts` 追加 4 例（无结论、不可开始、过期/新鲜、时间不可解析）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **227 文件 / 1544 用例 PASS**；`npm run build` PASS。

@@ -41,6 +41,7 @@ import {
 import { blockerLine, planBlockers, planNeedsAttention } from "../lib/plan-blockers";
 import { indexDeliveryCounts, planDeliveryBadge } from "../lib/plan-delivery-badge";
 import { rowDeliveryAction } from "../lib/delivery-row-action";
+import { needsPreflightFirst } from "../lib/preflight-view";
 import {
   currentVersionNotice,
   deliverButtonLabel,
@@ -490,6 +491,27 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
     } finally {
       setBusy("");
     }
+  }
+
+  // 行尾交付：先确保有一份针对这条计划的预检结论，再开始（§25.155）。
+  async function startFromRow(planId: string) {
+    setSelectedPlanId(planId);
+    if (needsPreflightFirst(preflight, Date.now())) {
+      setBusy("start");
+      setError(null);
+      try {
+        const result = (await window.muxi.delivery.preflight({ editPlanId: planId })) as IpcResult<unknown>;
+        if (!result.ok) {
+          setError(result.message || "预检失败");
+          if ((result.code || result.error) === "preflight_failed") setNotice("预检未通过，先按提示处理环境再交付");
+          return;
+        }
+        setPreflight(result.data as typeof preflight);
+      } finally {
+        setBusy("");
+      }
+    }
+    await startDeliveryFlow("ensure", false, planId);
   }
 
   async function startDeliveryFlow(mode: "ensure" | "recreate", acknowledge = false, explicitPlanId?: string) {
@@ -1603,7 +1625,7 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
                               onClick={(event) => {
                                 event.stopPropagation();
                                 setSelectedPlanId(row.id);
-                                void startDeliveryFlow("ensure", false, row.id);
+                                void startFromRow(row.id);
                               }}
                             >
                               {action.label}
