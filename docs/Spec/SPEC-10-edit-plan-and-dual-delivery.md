@@ -1707,6 +1707,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十八轮：A 类差异提示在卡片上要看得见（`delivery-evidence.ts`、§26.120）——汇总 chip 只收 A 类 warn |
 | 2026-12-05 | 第二百九十九轮：MP4 侧的 A 类差异也要看得见（`delivery-evidence.ts`、§26.121）——`notesChip` 两分支共用 |
 | 2026-12-05 | 第三百轮：更正 §26.87 的静音文案（`delivery-qa.ts`、§26.122）——§26.117 之后草稿已写 volume 0 |
+| 2026-12-05 | 第三百零一轮：静音段在成片里要能从产物证明（`delivery-qa.ts`、§26.123）——`mp4_audio_mute` 用 ffprobe 音轨回读 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7086,3 +7087,16 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 改法：`draft_audio_mute` 的注释与消息都改成当前事实——`MP4 已按要求静音，草稿里这些段的音量也按 0 写入，但草稿侧无法回读校验，导入后请确认`。`capcut-cli tracks` 不返回音量，所以这条仍然是 A 类 **warn** 而不是 pass：「写进去了但没能核到」与「核过了」不是一回事。
 
 `tests/draft-tracks-check.test.ts` 的断言同步（`§26.87` 那一例）。
+
+
+## 26.123 静音段在成片里要能从产物证明
+
+§26.117 让草稿侧写了 `volume: 0`，但 MP4 侧此前只有「端口按 `audioMode` 决定要不要那条音轨」（`delivery-ports.ts:143`），**没有任何检查回读成片**。于是「静音生效了吗」只能靠读代码相信，产物本身不说话——而这正是 §26.87 那条 warn 一直存在的原因。
+
+事实链：`ffprobeMedia(outputPath)` 本来就返回 `hasAudio`（`delivery-ports.ts:204` 已经调过，只是为了拿时长），把它带出来即可：
+
+- `Mp4PortResult.audioPresent: boolean | null`（null = 没读到，不能当通过）；
+- `Mp4Facts.audioPresent` + `muteSegments` + `totalSegments`，由 `finishMp4` 从 CEP 与端口结果填；
+- 新检查 `mp4_audio_mute`（A 类）：全段静音 + 无音轨 → **pass**；全段静音 + 仍有音轨 → **fail**（说明 audioMode 没生效）；混有静音 + 有音轨 → pass（`1/2 段静音，成片保留音轨`）；混有静音却没有音轨 → warn（配音也丢了）；没有静音段或没读到音轨信息 → 不出这条检查。
+
+`tests/mp4-audio-mute.test.ts` 6 例。

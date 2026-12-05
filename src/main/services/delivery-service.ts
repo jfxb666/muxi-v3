@@ -672,6 +672,8 @@ export interface Mp4PortResult {
   frameCoverage?: { checked: number[]; skipped: number[]; unverified: number[]; total: number } | null;
   /** 图片片尾无法直接进入 MP4 拼接（不是视频流），置为 "image" 让 QA 如实记账。 */
   outroSkipped?: "image" | null;
+  /** 成片里到底有没有音轨：ffprobe 读出来的；null 表示这次没读到（不能当通过）。 */
+  audioPresent?: boolean | null;
   /** 字幕是否真的烧进画面；旁挂 SRT 路径留作核对。 */
   subtitlesBurned?: boolean;
   srtPath?: string | null;
@@ -861,6 +863,10 @@ function finishMp4(
     expectedSequence: plan.spec.segments.map((segment) => segment.assetId),
     actualSequence: result.sequence,
     sequenceVerified: result.sequenceSource === "probed",
+    // 静音段（§26.87/§26.123）：全段静音时成片应彻底没有音轨，混有配音时应有。
+    audioPresent: result.audioPresent ?? null,
+    muteSegments: plan.spec.segments.filter((segment) => segment.audioMode === "mute").length,
+    totalSegments: plan.spec.segments.length,
     frameMatches: result.frameMatches ?? null,
     frameCoverage: result.frameCoverage ?? null,
     templateInPlan: plan.spec.template !== null,

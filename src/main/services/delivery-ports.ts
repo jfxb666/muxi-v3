@@ -237,6 +237,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
         subtitlesBurned: burn.burn,
         srtPath,
         frameCoverage,
+        audioPresent: probe?.hasAudio ?? null,
       };
     },
 

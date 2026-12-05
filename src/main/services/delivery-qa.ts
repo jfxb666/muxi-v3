@@ -59,6 +59,11 @@ export interface Mp4Facts {
   templateInPlan?: boolean;
   /** 图片片尾没能进入 MP4：时长要对齐主轨，并且必须如实说明少了一条轨。 */
   outroSkipped?: "image" | null;
+  /** ffprobe 读到的音轨存在性：null 表示没读到（不能当通过）。 */
+  audioPresent?: boolean | null;
+  /** 方案里被标成静音的段数与总段数（§26.123）：全静音时成片应当没有音轨。 */
+  muteSegments?: number;
+  totalSegments?: number;
   /** 覆盖范围：没有它就只能说「核过的都对」，不能说「都对」。 */
   frameCoverage?: { checked: number[]; skipped: number[]; unverified: number[]; total: number } | null;
 }
@@ -194,6 +199,30 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
       },
     });
   }
+  // 静音段（§26.123）：全段静音时 MP4 应当彻底没有音轨——这是唯一能**从产物证明**
+  // 「audioMode 生效了」的地方；混有配音时反而应当有音轨。没读到音轨信息就不出结论。
+  if (facts.audioPresent !== null && facts.audioPresent !== undefined && facts.muteSegments !== undefined) {
+    const total = facts.totalSegments ?? 0;
+    const allMuted = total > 0 && facts.muteSegments === total;
+    const partial = facts.muteSegments > 0 && !allMuted;
+    if (allMuted) {
+      checks.push(
+        facts.audioPresent
+          ? make("mp4_audio_mute", "A", "fail", "方案全段静音，但成片里仍有音轨")
+          : make("mp4_audio_mute", "A", "pass", "方案全段静音，成片没有音轨"),
+      );
+    } else if (partial) {
+      checks.push(
+        facts.audioPresent
+          ? make("mp4_audio_mute", "A", "pass", `${facts.muteSegments}/${total} 段静音，成片保留音轨（其余段有配音）`)
+          : make("mp4_audio_mute", "A", "warn", `方案混有 ${facts.muteSegments} 段静音，但成片完全没有音轨`, {
+              muteSegments: facts.muteSegments,
+              totalSegments: total,
+            }),
+      );
+    }
+  }
+
   // 字幕（§25.124）：声明 burned_in 就必须真的烧过，且旁挂 SRT 在盘上。
   if (facts.captionsRequested) {
     const burned = facts.subtitlesBurned === true;
