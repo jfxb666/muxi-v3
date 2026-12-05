@@ -294,6 +294,7 @@ export function createDefaultDeliveryPorts(): DeliveryPorts {
             draftPath: error.draftPath,
             stage: error.stage,
             tracks,
+            expected: draftTracks(spec),
           });
         }
         throw new DeliveryError(classifyCapcutFailure(message), message);

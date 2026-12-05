@@ -1647,6 +1647,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十三轮：草稿落盘后失败时记下轨结构（`jianying-adapter.ts` 的 `NativeDraftError` + `delivery-ports.ts` 失败详情，§26.61）——失败详情直接给出那份草稿的实测分轨 |
 | 2026-12-05 | 第二百三十四轮：失败详情里的草稿现场回到卡片（`delivery-failure-draft.ts` + `DeliveryJobCard.tsx`，§26.62）——几轨、各多少条一眼看到 |
 | 2026-12-05 | 第二百三十五轮：复制的检查报告带上草稿现场（`delivery-report.ts`，§26.63）——贴进问题单的那份不再缺最有用的一行 |
+| 2026-12-05 | 第二百三十六轮：把「结构不合法」翻译成「少了哪条轨」（`delivery-ports.ts` 的 `expected` + `delivery-failure-draft.ts`，§26.64）——差集由预期轨与实测轨直接得出 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6363,3 +6364,11 @@ PASS 文档未过期（0.1s）
 改法：`delivery-report.ts` 在「错误」之后、统计之前插入一行，内容直接复用 `failureDraftText(failureDraft(job))`，前缀「失败时草稿: 」。理由与卡片同一条：这行只在 `facts.errorDetails` 真有草稿现场时出现，`ffmpeg_exit` 之类不写空行。
 
 守卫扩到 `tests/delivery-report.test.ts` 11 例（新增「错误详情里有草稿现场时，报告写明几轨与条目分布」）。
+
+## 26.64 把「结构不合法」翻译成「少了哪条轨」
+
+结构自查失败时，适配器给的是「多时间线结构自查未通过：<若干条检查详情>」——对能读代码的人够用，对正要交付的人不够：他要的是「我该改哪一项」。计划要求的轨（`draftTracks(spec)`：有片尾就有 outro 轨、有模板就有 template 轨）与实测轨（`readActualTracks`）本来都在手上，差集是免费的。
+
+改动两处：端口把 `expected: draftTracks(spec)` 一起放进失败详情；渲染层 `failureDraftGap(facts)` 给出「少了 template 轨」/「多出 audio 轨」，`failureDraftText` 把它接在行尾括号里。
+
+口径：`expected` 为空（旧任务、非草稿失败）时返回 null，不猜；轨顺序不参与比较，只比 id 集合——顺序不对是另一类问题，混进来会让这句话变模糊。守卫 `tests/delivery-failure-draft.test.ts` 9 例。
