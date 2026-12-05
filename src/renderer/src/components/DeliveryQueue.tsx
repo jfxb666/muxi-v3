@@ -7,6 +7,7 @@ import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
 import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, type PlanView } from "../lib/delivery-plan-view";
 import { untrackedNote, untrackedPlans } from "../lib/delivery-untracked";
+import { filterStack } from "../lib/queue-filter-stack";
 import { prioritizeSelected, selectedRowCount, selectionNote } from "../lib/delivery-selection";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
@@ -73,6 +74,13 @@ export function DeliveryQueue({
   );
   const untracked = untrackedNote(untrackedPlans(plans, jobs, planView));
   const selection = selectionNote(selectedRowCount(jobs, selectedPlanId));
+  const activeGroup = filter ? groups.find((group) => group.key === filter) : undefined;
+  // 三种筛选收成一句话 + 一次清除（§26.139）：同时开着时，各自一个清除按钮会让人不知道还剩几层。
+  const stack = filterStack({
+    plan: planView ? planViewLabel(planView, jobs) : null,
+    group: activeGroup ? activeGroup.label + " " + activeGroup.count : null,
+    planGroup: planOnly ? "组 …" + planOnly.slice(-6) : null,
+  });
 
   return (
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
@@ -106,25 +114,25 @@ export function DeliveryQueue({
               {PLAN_BUCKET_COPY[group.bucket]} {group.planIds.length}
             </button>
           ))}
-        {planOnly && (
-          <button
-            type="button"
-            className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
-            data-testid="plan-only-clear"
-            onClick={() => setPlanOnly(null)}
-          >
-            <Filter size={9} /> 只看 …{planOnly.slice(-6)} · 清除
-          </button>
-        )}
-        {planView && (
-          <button
-            type="button"
-            className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
-            data-testid="plan-view-clear"
-            onClick={() => setPlanView(null)}
-          >
-            <Filter size={9} /> {planViewLabel(planView, jobs)} · 清除
-          </button>
+        {stack.count > 0 && (
+          <span className="flex items-center gap-1" data-testid="filter-stack">
+            <Filter size={9} style={{ color: "var(--color-text-dim)" }} />
+            <span className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }} title="按「计划档 → 失败归组 → 只看组」的顺序叠加">
+              {stack.text}
+            </span>
+            <button
+              type="button"
+              className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]"
+              data-testid="filter-clear-all"
+              onClick={() => {
+                setPlanView(null);
+                setPlanOnly(null);
+                onFilter(null);
+              }}
+            >
+              全部清除
+            </button>
+          </span>
         )}
         {selection && (
           <span className="text-[9.5px]" data-testid="plan-selection" style={{ color: "var(--color-text-dim)" }}>

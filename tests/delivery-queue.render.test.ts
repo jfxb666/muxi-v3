@@ -3,6 +3,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DeliveryJobViewDto } from "../src/shared/schemas/delivery-ipc";
 import { DeliveryQueue } from "../src/renderer/src/components/DeliveryQueue";
+import { failureBreakdown } from "../src/renderer/src/lib/delivery-failure-breakdown";
 
 function job(overrides: Partial<DeliveryJobViewDto>): DeliveryJobViewDto {
   return {
@@ -202,5 +203,24 @@ describe("队列按计划分组（§26.136）", () => {
   it("全部是单条任务时一个组头都不画（组头只解决「看不出是一伙」的问题）", () => {
     const markup = render([job({ id: "job_x", editPlanId: "plan_x" }), job({ id: "job_y", editPlanId: "plan_y" })]);
     expect(markup).not.toContain('data-testid="queue-group"');
+  });
+});
+
+describe("筛选栈（§26.139）", () => {
+  it("开着筛选时用一句话说清「筛了几层、都在筛什么」，并给一次清除", () => {
+    const failed = job({
+      id: "job_fail",
+      status: "failed",
+      error: { code: "ffmpeg_exit", message: "第 3 段渲染失败", retryable: true },
+    });
+    const keys = failureBreakdown([failed]);
+    const markup = render([failed], "", keys[0]?.key ?? null);
+    expect(markup).toContain('data-testid="filter-stack"');
+    expect(markup).toContain("筛选：");
+    expect(markup).toContain('data-testid="filter-clear-all"');
+  });
+
+  it("没有筛选时不出现筛选栈（空话不该占一行）", () => {
+    expect(render([job({ id: "job_plain" })])).not.toContain('data-testid="filter-stack"');
   });
 });
