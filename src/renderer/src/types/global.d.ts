@@ -3,6 +3,15 @@ export {};
 /** 扫描任务行：与 `scan-service` 的 `ScanRunRow` 同一份定义，不再在界面上重写一遍。 */
 type ScanRunDto = import("../../../shared/dto/scan").ScanRunRow;
 type ScanResult<T> = import("../../../shared/schemas/ipc").IpcResult<T>;
+// 工程与素材的行类型来自 shared/dto（§25.171）：主进程返回什么、界面就声明什么。
+type ProjectRowDto = import("../../../shared/dto/project").ProjectRow;
+type ProjectOverviewDto = import("../../../shared/dto/project").ProjectOverviewRow;
+type ProjectRelocationPlanDto = import("../../../shared/dto/project").RelocationPlanRow;
+type ProjectRelocationResultDto = import("../../../shared/dto/project").RelocationResultRow;
+type SampleProjectDto = import("../../../shared/dto/project").SampleProjectRow;
+type AssetRowDto = import("../../../shared/dto/asset").AssetRow;
+type AssetListRowDto = import("../../../shared/dto/asset").AssetListRow;
+type AssetImportDto = import("../../../shared/dto/asset").AssetImportRow;
 
 declare global {
 import type {
@@ -15,22 +24,22 @@ import type {
   interface Window {
     muxi: {
       projects: {
-        list: () => Promise<import("../../../shared/schemas/ipc").IpcResponse>;
-        overviews: () => Promise<import("../../../shared/schemas/ipc").IpcResponse>;
-        create: (input: import("../../../preload/project-contracts").ProjectCreateInput) => Promise<unknown>;
-        get: (input: import("../../../preload/project-contracts").ProjectIdInput) => Promise<unknown>;
-        rename: (input: import("../../../preload/project-contracts").ProjectRenameInput) => Promise<unknown>;
-        relinkRoot: (input: import("../../../preload/project-contracts").ProjectRelinkInput) => Promise<unknown>;
-        planRelocation: (input: import("../../../preload/project-contracts").ProjectRelocationPlanInput) => Promise<unknown>;
-        applyRelocation: (input: import("../../../preload/project-contracts").ProjectApplyRelocationInput) => Promise<unknown>;
-        delete: (input: import("../../../preload/project-contracts").ProjectDeleteInput) => Promise<unknown>;
-        createSample: () => Promise<unknown>;
+        list: () => Promise<ScanResult<ProjectRowDto[]>>;
+        overviews: () => Promise<ScanResult<ProjectOverviewDto[]>>;
+        create: (input: import("../../../preload/project-contracts").ProjectCreateInput) => Promise<ScanResult<ProjectRowDto>>;
+        get: (input: import("../../../preload/project-contracts").ProjectIdInput) => Promise<ScanResult<ProjectRowDto>>;
+        rename: (input: import("../../../preload/project-contracts").ProjectRenameInput) => Promise<ScanResult<ProjectRowDto>>;
+        relinkRoot: (input: import("../../../preload/project-contracts").ProjectRelinkInput) => Promise<ScanResult<ProjectRowDto>>;
+        planRelocation: (input: import("../../../preload/project-contracts").ProjectRelocationPlanInput) => Promise<ScanResult<ProjectRelocationPlanDto>>;
+        applyRelocation: (input: import("../../../preload/project-contracts").ProjectApplyRelocationInput) => Promise<ScanResult<ProjectRelocationResultDto>>;
+        delete: (input: import("../../../preload/project-contracts").ProjectDeleteInput) => Promise<ScanResult<null>>;
+        createSample: () => Promise<ScanResult<SampleProjectDto>>;
       };
       assets: {
-        import: (input: import("../../../preload/asset-contracts").AssetImportInput) => Promise<unknown>;
-        list: (input: import("../../../preload/asset-contracts").AssetProjectInput) => Promise<unknown>;
-        remove: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<unknown>;
-        recheck: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<unknown>;
+        import: (input: import("../../../preload/asset-contracts").AssetImportInput) => Promise<ScanResult<AssetImportDto>>;
+        list: (input: import("../../../preload/asset-contracts").AssetProjectInput) => Promise<ScanResult<AssetListRowDto[]>>;
+        remove: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<ScanResult<null>>;
+        recheck: (input: import("../../../preload/asset-contracts").AssetRefInput) => Promise<ScanResult<AssetRowDto>>;
       };
       // 扫描是第一批把返回值类型化的分组（§25.170）：状态轮询最容易在形状上犯错，
       // 「还在扫」与「扫完了」共用同一个 Promise<unknown> 时，判空全靠调用方记得。

@@ -1,4 +1,8 @@
 import { getDatabase } from "../database/connection";
+import type { ProjectOverviewRow, ProjectRow, ProjectRootStatus } from "../../shared/dto/project";
+
+// 行类型的唯一来源在 shared/dto/project.ts（§25.171）：主进程、preload、界面共用一份。
+export type { ProjectOverviewRow, ProjectRow, ProjectRootStatus };
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,47 +30,15 @@ export function createProject(input: CreateProjectInput) {
 
 export function getProjectById(id: string) {
   const db = getDatabase();
-  return db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as
-    | {
-        id: string; name: string; root_path: string; settings_version: number;
-        rights_confirmed_at: string | null; rights_scope: string;
-        created_at: string; updated_at: string;
-      }
-    | undefined;
+  return db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined;
 }
 
 export function listProjects() {
   const db = getDatabase();
-  return db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all() as Array<{
-    id: string;
-    name: string;
-    root_path: string;
-    settings_version: number;
-    rights_confirmed_at: string | null;
-    rights_scope: string;
-    created_at: string;
-    updated_at: string;
-  }>;
+  return db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all() as unknown as ProjectRow[];
 }
 
-export interface ProjectOverview {
-  id: string;
-  name: string;
-  root_path: string;
-  root_status: ProjectRootStatus;
-  rights_confirmed_at: string | null;
-  updated_at: string;
-  asset_count: number;
-  assets_ready: number;
-  analyzed_count: number;
-  pending_candidates: number;
-  approved_candidates: number;
-  completed_renders: number;
-  export_count: number;
-  last_export_at: string | null;
-}
-
-export type ProjectRootStatus = "available" | "empty" | "missing" | "not_directory" | "unreadable";
+export type ProjectOverview = ProjectOverviewRow;
 
 export function inspectProjectRoot(rootPath: string): ProjectRootStatus {
   try {

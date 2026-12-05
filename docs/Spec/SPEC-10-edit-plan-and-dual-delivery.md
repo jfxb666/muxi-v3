@@ -1583,6 +1583,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百六十八轮：跨项目挂接的审计与回归（`tests/story-cross-project.test.ts`，§25.168）——服务层已兜住，但结论要有用例 |
 | 2026-12-05 | 第一百六十九轮：匿名 IPC 入参清零并把棘轮升级为结构约束（`z.object` 76 → 0，§25.169）——`validate(z.` 在 ipc 目录里一律算违规 |
 | 2026-12-05 | 第一百七十轮：渲染层出参从扫描分组开始类型化（`shared/dto/scan.ts` + 棘轮 155 → 150，§25.170）——类型 import 也受 preload 的 rootDir 约束 |
+| 2026-12-05 | 第一百七十一轮：工程与素材出参类型搬进 shared（`shared/dto/project.ts`、`shared/dto/asset.ts`，§25.171）——素材列表行带派生列，和单行不是同一个类型 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4971,3 +4972,29 @@ is not under 'rootDir' 'src/preload'.
 **棘轮**：`tests/renderer-dto-coverage.test.ts` 冻结 `Promise<unknown>` 数量为 **150**（155 − 5），并单独断言扫描块无 `unknown`、行类型只有一份定义（shared 提供 → main 转出 → 界面引用）。
 
 **验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS；该用例 3 例 PASS；全量 **242 文件 / 1608 用例 PASS**（首跑 4 例 10s 超时，串行复跑 32 例全绿后全量复跑全绿——仍是并行重用例的既有抖动）。
+
+### 25.171 工程与素材的出参类型：把匿名行搬进 shared（2026-12-05，第一百七十一轮）
+
+接着 §25.170 的扫描分组，这轮收 **工程 8 个 + 素材 4 个**返回值。这批比扫描更值得收，因为它们的行结构原本是**匿名内联类型**，散在 `project-service.ts` / `asset-service.ts` / `portability-service.ts` 里，写两遍（`get` 一份、`list` 一份）而不共享。
+
+**搬完后有个细节值得单独说：素材的「列表行」不等于「单行」。**
+
+```sql
+-- listAssets：基础行 + 四个派生列
+SELECT a.*,
+       (SELECT ar.status FROM analysis_runs …)        AS analysis_status,
+       (SELECT ar.error_message FROM analysis_runs …) AS analysis_error,
+       (SELECT COUNT(*) FROM candidates … 'pending')  AS pending_candidates,
+       (SELECT COUNT(*) FROM candidates … 'approved') AS approved_candidates
+FROM assets a WHERE a.project_id = ?
+```
+
+界面在素材表里读 `pending_candidates` 决定要不要显示「待审 N 条」；这个列**单行查询里没有**。所以 shared 里是两个类型：`AssetRow`（表行）与 `AssetListRow extends AssetRow`（带派生列）。声明成同一个类型，要么让 `list` 的字段变成「可能 undefined」，要么让人在单行上误读 `pending_candidates` 得到 `undefined` —— 两种都是运行时才发现的错。
+
+**迁移计划的 `digest`** 同理：`planRelocation` 返回的 `RelocationPlanRow` 带 `digest`，`applyRelocation` 靠它确认「用户看到的就是要执行的那份」。以前 d.ts 写 `Promise<unknown>`，`applyRelocation(input.plan)` 里的 plan 从哪来、要不要带 digest，全靠读实现才知道。
+
+**做法**：`src/shared/dto/project.ts`（`ProjectRow` / `ProjectRootStatus` / `ProjectOverviewRow` / `RelocationStatus` / `RelocationEntryRow` / `RelocationPlanRow` / `RelocationResultRow` / `SampleProjectRow`）与 `src/shared/dto/asset.ts`（`AssetRow` / `AssetImportRow` / `AssetListRow`）。主进程服务改成 `import type` + `export type`，旧的导出名（`ProjectOverview`、`RelocationPlan`、`RelocationResult`）保留为别名，调用方不用全线改名。界面侧 `global.d.ts` 里 12 个 `Promise<unknown>`／`IpcResponse` 换成具体类型。
+
+**验收**：`tsc -b --noEmit` 0 error；`npm run build` PASS（4.25s）；`tests/renderer-dto-coverage.test.ts` 6 例（新增 3 例：projects 块无 `=> Promise<unknown>`、assets 区分列表行与单行、行类型来自 shared 且服务层只剩转出）；全量 **242 文件 / 1611 用例 PASS**。棘轮 `Promise<unknown>` **150 → 138**。
+
+**一个诚实的注记**：这轮的基线第一次写成 139，跑出来是 138 —— 因为 `grep -c "Promise<unknown>"` 会把注释里提到这个短语的那一行也算进去。改成按 `=>\s*Promise<unknown>` 计数后是 138，测试也改成同样的正则，注释不再影响计数。

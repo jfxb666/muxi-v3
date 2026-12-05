@@ -6,6 +6,9 @@ import { ffprobeMedia } from "../media/ffmpeg";
 import { createHash } from "node:crypto";
 import { touchProject } from "./project-service";
 import { log, sanitizeLogMessage } from "./logger";
+import type { AssetImportRow, AssetListRow, AssetRow } from "../../shared/dto/asset";
+
+export type { AssetImportRow, AssetListRow, AssetRow };
 
 export interface ImportAssetInput {
   projectId: string;
@@ -161,17 +164,7 @@ export function setAssetThumbnail(assetId: string, thumbnailPath: string): void 
 
 export function getAssetById(id: string) {
   const db = getDatabase();
-  return db.prepare("SELECT * FROM assets WHERE id = ?").get(id) as
-    | {
-        id: string; project_id: string; source_path: string; content_hash: string | null;
-        duration_ms: number | null; width: number | null; height: number | null; fps: number | null;
-        video_codec: string | null; audio_codec: string | null; has_audio: number;
-        file_size_bytes: number | null; availability_status: string; rights_note: string | null;
-        probe_error: string | null; thumbnail_path: string | null; source_mtime_ms: number | null;
-        last_scanned_at: string | null; scan_run_id: string | null;
-        created_at: string; updated_at: string;
-      }
-    | undefined;
+  return db.prepare("SELECT * FROM assets WHERE id = ?").get(id) as AssetRow | undefined;
 }
 
 export function listAssets(projectId: string) {
@@ -183,12 +176,7 @@ export function listAssets(projectId: string) {
             (SELECT COUNT(*) FROM candidates c WHERE c.asset_id = a.id AND c.review_status = 'pending') AS pending_candidates,
             (SELECT COUNT(*) FROM candidates c WHERE c.asset_id = a.id AND c.review_status = 'approved') AS approved_candidates
        FROM assets a WHERE a.project_id = ? ORDER BY a.created_at ASC`
-  ).all(projectId) as Array<NonNullable<ReturnType<typeof getAssetById>> & {
-    analysis_status: string | null;
-    analysis_error: string | null;
-    pending_candidates: number;
-    approved_candidates: number;
-  }>;
+  ).all(projectId) as unknown as AssetListRow[];
 }
 
 export function removeAsset(assetId: string) {

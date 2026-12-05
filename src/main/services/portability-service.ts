@@ -3,31 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../database/connection";
 import { inImmediateTransaction } from "../database/transaction";
+import type { RelocationEntryRow, RelocationPlanRow, RelocationResultRow, RelocationStatus as RelocationStatusRow } from "../../shared/dto/project";
 
-export type RelocationStatus = "relocatable" | "outside_root" | "no_relative_path";
-
-export interface RelocationEntry {
-  assetId: string;
-  oldPath: string;
-  relativePath: string | null;
-  status: RelocationStatus;
-}
-
-export interface RelocationPlan {
-  projectId: string;
-  oldRoot: string;
-  newRoot: string;
-  generatedAt: string;
-  digest: string;
-  entries: RelocationEntry[];
-}
-
-export interface RelocationResult {
-  updated: number;
-  skippedConflicts: number;
-  missingAfterMove: number;
-  outsideRoot: number;
-}
+// 形状定义在 shared/dto/project.ts（§25.171），这里只是沿用旧名字，避免调用方全线改名。
+export type RelocationStatus = RelocationStatusRow;
+export type RelocationEntry = RelocationEntryRow;
+export type RelocationPlan = RelocationPlanRow;
+export type RelocationResult = RelocationResultRow;
 
 function normalizeRoot(value: string): string {
   return path.resolve(value).replace(/[\\/]+$/, "");
