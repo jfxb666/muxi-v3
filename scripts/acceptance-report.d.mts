@@ -40,3 +40,10 @@ export function diffAcceptanceTables(
 ): AcceptanceDiff;
 
 export function renderAcceptanceDiff(diff: AcceptanceDiff, previousMeta: AcceptanceSnapshotMeta | null): string;
+
+/** `npm run acceptance -- --only <子句>` 的参数（§26.125）。 */
+export interface AcceptanceArgs {
+  only: string | null;
+}
+
+export function parseAcceptanceArgs(argv: readonly string[]): AcceptanceArgs;
