@@ -91,3 +91,24 @@ describe("自检面板的渲染", () => {
     expect(render(null, "audit")).toContain("animate-spin");
   });
 });
+
+describe("计划级问题（素材不在磁盘上）", () => {
+  const planIssue = { kind: "plan_source_missing", jobId: "", editPlanId: "plan_q7fk3m2pa4xb6t5rczwd8nj3yh", target: "", detail: "计划 v1 引用的素材已不在磁盘上：media/a1.mp4" };
+
+  it("没有任务、只有计划级问题时，也要给结论", () => {
+    expect(auditSummary({ checked: 0, plansChecked: 3, issues: [planIssue] })).toBe("检查 0 条交付任务、3 份可交付计划，发现 1 项不一致");
+  });
+
+  it("计划级问题按计划 id 说，不套「剪映/MP4」", () => {
+    const line = auditIssueLine(planIssue);
+    expect(line).toContain("计划 plan_q7fk3m2");
+    expect(line).not.toContain("剪映");
+    expect(line).not.toContain("MP4");
+  });
+
+  it("有专属措辞，且解释为什么现在才出现", () => {
+    const copy = auditKindCopy("plan_source_missing");
+    expect(copy.label).toBe("素材已不在磁盘上");
+    expect(copy.hint).toContain("校验时素材还在");
+  });
+});

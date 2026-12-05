@@ -25,6 +25,10 @@ const KIND_COPY: Record<string, AuditKindCopy> = {
     label: "产物行已丢失",
     hint: "任务指向的记录不存在，通常来自手工改库或外键被关掉的历史数据。",
   },
+  plan_source_missing: {
+    label: "素材已不在磁盘上",
+    hint: "这份计划校验时素材还在。文件被挪走、删掉或换了机器之后，计划本身不会自动重验，交付会在渲染那一刻才失败。把素材放回原处，或从方案重新生成计划。",
+  },
 };
 
 export function auditKindCopy(kind: string): AuditKindCopy {
@@ -34,26 +38,32 @@ export function auditKindCopy(kind: string): AuditKindCopy {
 /** 严重程度：说「已完成」却没有东西最误导，排前面。 */
 const ORDER: Record<string, number> = {
   succeeded_without_artifact: 0,
-  cancelled_with_artifact: 1,
-  dangling_reference: 2,
+  plan_source_missing: 1,
+  cancelled_with_artifact: 2,
+  dangling_reference: 3,
 };
 
 export function sortAuditIssues(issues: DeliveryInconsistencyDto[]): DeliveryInconsistencyDto[] {
   return [...issues].sort((left, right) => {
     const byKind = (ORDER[left.kind] ?? 9) - (ORDER[right.kind] ?? 9);
     if (byKind !== 0) return byKind;
-    return left.jobId.localeCompare(right.jobId);
+    // 计划级问题的 jobId 是空串，按计划 id 排；否则同级别内部会退化成「全部相等」。
+    return (left.jobId || left.editPlanId).localeCompare(right.jobId || right.editPlanId);
   });
 }
 
 export function auditSummary(audit: DeliveryAuditDto): string {
-  if (audit.checked === 0) return "还没有交付任务可供自检";
-  if (audit.issues.length === 0) return `检查 ${audit.checked} 条交付任务，没有发现不一致`;
-  return `检查 ${audit.checked} 条交付任务，发现 ${audit.issues.length} 项不一致`;
+  const plans = audit.plansChecked ?? 0;
+  const scope = plans > 0 ? `${audit.checked} 条交付任务、${plans} 份可交付计划` : `${audit.checked} 条交付任务`;
+  if (audit.checked === 0 && plans === 0) return "还没有交付任务可供自检";
+  if (audit.issues.length === 0) return `检查 ${scope}，没有发现不一致`;
+  return `检查 ${scope}，发现 ${audit.issues.length} 项不一致`;
 }
 
 export function auditIssueLine(issue: DeliveryInconsistencyDto): string {
   const copy = auditKindCopy(issue.kind);
+  // 计划级问题没有任务也没有目标：硬套「剪映/MP4」会把它说成另一个任务的问题。
+  if (!issue.jobId) return `${copy.label}·计划 ${issue.editPlanId.slice(0, 12)}：${issue.detail}`;
   const target = issue.target === "mp4" ? "MP4" : "剪映";
   return `${copy.label}·${target}·${issue.jobId.slice(0, 12)}：${issue.detail}`;
 }

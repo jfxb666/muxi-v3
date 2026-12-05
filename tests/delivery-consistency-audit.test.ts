@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../src/main/database/migrations";
-import { buildCepSpec, seedProject } from "./helpers/cep-fixture";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { MEDIA_REL_PATH, buildCepSpec, seedProject } from "./helpers/cep-fixture";
 
 const testState = vi.hoisted(() => ({ db: null as DatabaseSync | null }));
 
@@ -18,6 +21,11 @@ import { startDelivery } from "../src/main/services/delivery-service";
 import { auditDeliveryJobs } from "../src/main/services/delivery-consistency";
 
 let db: DatabaseSync;
+let testRoot = "";
+
+afterEach(() => {
+  fs.rmSync(testRoot, { recursive: true, force: true });
+});
 
 function newJob(targets: Array<"mp4" | "jianying"> = ["mp4"]): { jobId: string; planId: string } {
   const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "test" });
@@ -55,7 +63,11 @@ beforeEach(() => {
   db = new DatabaseSync(":memory:");
   runMigrations(db);
   testState.db = db;
-  seedProject(db, "C:/tmp/p1");
+  // 计划级素材检查要读磁盘：项目根用一个真实临时目录，并放好夹具引用的那个文件。
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-audit-"));
+  fs.writeFileSync(path.join(root, MEDIA_REL_PATH), "x");
+  testRoot = root;
+  seedProject(db, root);
 });
 
 afterEach(() => {

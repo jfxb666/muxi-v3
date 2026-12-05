@@ -3,6 +3,9 @@ import type { CepSpec } from "../../src/main/edit-plan/schemas";
 
 export const SOURCE_SHA = "a".repeat(64);
 
+/** 夹具里唯一的素材相对路径；测试需要真实落盘时按它建文件。 */
+export const MEDIA_REL_PATH = "source.mp4";
+
 /**
  * SPEC-10 §7.10 的最小自洽 fixture：单素材、三段各 30s、无片尾。
  * 期望时长 = 90000ms，fps = 30/1。
@@ -13,7 +16,7 @@ export function buildCepSpec(overrides: Partial<CepSpec> = {}): CepSpec {
       {
         assetId: "a1",
         assetSha256: SOURCE_SHA,
-        relPath: "source.mp4",
+        relPath: MEDIA_REL_PATH,
         durationMs: 300000,
         width: 1080,
         height: 1920,

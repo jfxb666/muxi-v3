@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { getDatabase } from "../database/connection";
 
 /**
@@ -17,7 +19,22 @@ import { getDatabase } from "../database/connection";
 export type DeliveryInconsistencyKind =
   | "cancelled_with_artifact"
   | "succeeded_without_artifact"
-  | "dangling_reference";
+  | "dangling_reference"
+  | "plan_source_missing";
+
+/**
+ * 一条计划级问题：`jobId` 为空串。
+ *
+ * 计划是任务的上游，它的素材丢了跟「某个任务的行状态矛盾」不是同一层。放在同一个列表里是因为
+ * 用户要的是「现在有什么不对」这一张清单；分成两个面板，等于让用户自己拼。
+ */
+export interface PlanSourceIssue {
+  kind: "plan_source_missing";
+  jobId: "";
+  editPlanId: string;
+  target: "";
+  detail: string;
+}
 
 export interface DeliveryInconsistency {
   kind: DeliveryInconsistencyKind;
@@ -29,6 +46,8 @@ export interface DeliveryInconsistency {
 
 export interface DeliveryAuditResult {
   checked: number;
+  /** 参与素材检查的可交付计划数（validated / locked）。 */
+  plansChecked: number;
   issues: DeliveryInconsistency[];
 }
 
@@ -72,5 +91,70 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     }
   }
 
-  return { checked: rows.length, issues };
+  const plans = planSources(input.projectId);
+  for (const plan of plans) {
+    for (const relPath of plan.missing) {
+      issues.push({
+        kind: "plan_source_missing",
+        jobId: "",
+        editPlanId: plan.planId,
+        target: "",
+        detail: `计划 v${plan.planVersion} 引用的素材已不在磁盘上：${relPath}`,
+      });
+    }
+  }
+
+  return { checked: rows.length, plansChecked: plans.length, issues };
+}
+
+interface PlanRow {
+  id: string;
+  plan_version: number;
+  spec_json: string;
+  root_path: string | null;
+}
+
+interface PlanSources {
+  planId: string;
+  planVersion: number;
+  missing: string[];
+}
+
+/**
+ * 可交付计划引用的素材是否还在磁盘上。
+ *
+ * `source_material` 只在创建与校验那一刻跑过：素材被人挪走、清盘、换机之后，计划本身没有重新
+ * 校验，界面上仍然是「校验通过」，直到点「开始交付」才在端口里炸。这条审计让它在自检里露出来。
+ *
+ * 只做存在性检查，不做哈希：审计是用户随时点的按钮，把整个项目的素材重算一遍哈希会让它从
+ * 「顺手看一眼」变成「去泡杯茶」。哈希不一致由交付时的 `source_hash` 拦。
+ */
+function planSources(projectId?: string): PlanSources[] {
+  const db = getDatabase();
+  const query = `SELECT p.id, p.plan_version, p.spec_json, pr.root_path
+     FROM edit_plans p JOIN projects pr ON pr.id = p.project_id
+     WHERE p.status IN ('validated', 'locked')${projectId ? " AND p.project_id = ?" : ""}
+     ORDER BY p.updated_at DESC`;
+  const rows = (projectId ? db.prepare(query).all(projectId) : db.prepare(query).all()) as unknown as PlanRow[];
+
+  return rows.map((row) => {
+    const relPaths = readSourcePaths(row.spec_json);
+    const root = row.root_path;
+    const missing = root
+      ? relPaths.filter((relPath) => !fs.existsSync(path.join(root, relPath)))
+      : relPaths;
+    return { planId: row.id, planVersion: row.plan_version, missing };
+  });
+}
+
+function readSourcePaths(specJson: string): string[] {
+  try {
+    const spec = JSON.parse(specJson) as { sources?: Array<{ relPath?: unknown }> };
+    return (spec.sources ?? [])
+      .map((source) => source.relPath)
+      .filter((relPath): relPath is string => typeof relPath === "string" && relPath.length > 0);
+  } catch {
+    // 存了却解析不出来，比「素材丢了」更值得说：当作全部缺失，让这条计划出现在清单里。
+    return ["<规格无法解析>"];
+  }
 }

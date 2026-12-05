@@ -464,6 +464,8 @@ export interface TimingBaselineDto {
 
 export interface DeliveryAuditDto {
   checked: number;
+  /** 参与素材存在性检查的可交付计划数；旧调用方看不到这个字段时为 undefined。 */
+  plansChecked?: number;
   issues: DeliveryInconsistencyDto[];
 }
 

@@ -1604,6 +1604,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十轮：计划级检查进列表（`src/renderer/src/lib/delivery-plan-checks.ts` + 计划行小字，§26.18）——查证发现 `EditPlanViewDto.checks` 从未被渲染，非阻断提示等于写进了没人打开的抽屉 |
 | 2026-12-05 | 第一百九十一轮：DTO 字段使用率守卫（`tests/dto-field-usage.test.ts` + `planVersionTitle`/`planLockBadge`，§26.19）——审计出 4 个死字段，守卫自身两次假绿（helper 藏字段、import 行冒充调用） |
 | 2026-12-05 | 第一百九十二轮：锁定入口（`DualDeliveryPanel.tsx`，§26.20）——`editPlans:lock` 一直有接口、没有按钮，补上并加共用确认弹窗与三条源码守卫 |
+| 2026-12-05 | 第一百九十三轮：自检补素材存在性（`src/main/services/delivery-consistency.ts` 的 `planSources`，§26.21）——`source_material` 只在创建/校验时跑过，素材被删后计划仍显示可交付 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5584,3 +5585,34 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **顺带记录一个被放弃的守卫**：本轮先尝试用脚本扫「IPC 收下但服务层从不读」的字段（按 `parseInput(X, raw)` → `ok(fn({` 配对，再到 `src/main/services/*.ts` 里查字段是否出现在函数体）。结果是连片假阳性——`const X = z.object({...})` 的单行写法与多行嵌套对象让 schema 与字段解析错位（报出 `editPlans:diff 未读 targets, mode, acknowledgeWarnings` 这种明显串行的结论）。**会乱报的守卫比没有守卫更糟**：它会把「读代码」这件事替换成「相信一个不做准的脚本」。已删除脚本，改为逐处人工核对（`acknowledgeWarnings`/`mode`/`targets`/`limit`/`statuses`/`createdBy` 在 `delivery-service.ts`、`edit-plan-service.ts`、`edit-plan-silence.ts` 中的出现次数均非零）。
 
 **验证**：`npx tsc -b --noEmit` 0 error；新增 3 例、全量 **262 文件 / 1713 用例 PASS**；`npm run build` PASS。
+
+### 26.21 自检只查了任务的内部一致性，没查素材还在不在（2026-12-05，第一百九十三轮）
+
+**缺口**：`auditDeliveryJobs` 查三件事——已取消却挂产物、已完成却没产物、子行 id 悬空。这三条都是**行与行之间**的矛盾。计划引用的素材文件是否还在磁盘上，没人查。
+
+而 `source_material` / `source_hash` 只在两个时刻跑过：`createEditPlan` 与 `validateEditPlan`。此后不管发生什么，计划都保持「校验通过」：
+
+| 发生的事 | 计划状态 | 用户看到 | 实际 |
+| --- | --- | --- | --- |
+| 素材被挪走 / 清盘 / 换机器 | `validated` | 绿色「可交付」 | 点「开始交付」才在端口里失败 |
+| 计划验完之后才丢的文件 | `locked` | 版本格显示「锁」 | 同上，且不会自动重验 |
+
+任务级审计看不见这类问题，因为**任务还没创建**。用户点自检得到「没有发现不一致」，而实际上一交付就会挂。
+
+**做法**（`src/main/services/delivery-consistency.ts`）：
+
+- 新增 `planSources()`：查 `status IN ('validated','locked')` 的计划，JOIN `projects` 拿 `root_path`，从 `spec_json` 读 `sources[].relPath`，逐个 `existsSync`。
+- 产出新 kind `plan_source_missing`，字段 `jobId: ""`、`target: ""`、`editPlanId` 填计划 id，`detail` 形如「计划 v1 引用的素材已不在磁盘上：media/a1.mp4」。
+- `DeliveryAuditResult` 新增 `plansChecked`（参与检查的计划数），`checked` 仍是任务数——两件事分开报，因为「查了 12 个任务」和「查了 3 份计划的素材」不是同一个动作。
+
+**三个刻意的取舍**：
+
+1. **只查存在性，不查哈希**。自检是用户随手点的按钮；对整个项目的素材重算 SHA-256 会让它从「顺手看一眼」变成「去泡杯茶」。哈希对不上由交付时的 `source_hash` 拦——那里本来就要读一遍。
+2. **`draft` / `rejected` / `superseded` 不查**。它们不是可交付状态，素材丢了也不影响任何正在进行的交付；把它们算进来会让清单一夜之间变长，用户就不看了。
+3. **`spec_json` 解析失败按「全部缺失」报**，`detail` 写「规格无法解析」。存了却读不出来，比素材丢失更该被看见。
+
+**展示**（`src/renderer/src/lib/delivery-audit-view.ts`）：新增 `plan_source_missing` 的措辞——标签「素材已不在磁盘上」，提示「这份计划校验时素材还在……把素材放回原处，或从方案重新生成计划」。排序放在第 2 位（仅次于「说完成却没产物」）。`auditIssueLine` 对 `jobId === ""` 走另一条格式：`素材已不在磁盘上·计划 plan_q7fk3m2：…`——硬套「剪映/MP4」会把计划级问题说成某个任务的问题。`auditSummary` 在有 `plansChecked` 时把两边的检查范围都说出来。
+
+**验证**：`tests/delivery-audit-plan-sources.test.ts` 5 例（在→不出；删→出且带计划 id；非可交付状态不查；规格坏→按缺失报；多素材只报缺的那个）+ `tests/delivery-audit-panel.test.ts` 3 例（只有计划级问题时的结论、计划级单行格式、专属措辞）。`tests/delivery-consistency-audit.test.ts` 与 `tests/helpers/cep-fixture.ts` 同步：夹具的项目根改成真实临时目录并落一个 `source.mp4`（`MEDIA_REL_PATH`），否则新的检查会把旧夹具的每个计划都报成缺素材——这正是它该报的，只是旧夹具从没打算让文件存在。
+
+`npx tsc -b --noEmit` 0 error；全量 **263 文件 / 1721 用例 PASS**；`npm run build` PASS。
