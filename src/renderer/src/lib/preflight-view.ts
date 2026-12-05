@@ -75,7 +75,10 @@ export function preflightBlocksStart(counts: PreflightCounts): boolean {
  * 成立；超过就只提示，不阻止——用户可能只是去泡了杯咖啡，不该因此被拦。
  * 内容层的过期（版本/目标不一致）由主进程的闸门拦，不在这里判。
  */
-export const PREFLIGHT_STALE_MINUTES = 10;
+import { PREFLIGHT_STALE_MINUTES as SHARED_PREFLIGHT_STALE_MINUTES } from "../../../shared/preflight-window";
+
+/** 时效阈值只有一份定义，这里只是转出（§26.89）。 */
+export const PREFLIGHT_STALE_MINUTES = SHARED_PREFLIGHT_STALE_MINUTES;
 
 export function preflightAgeMinutes(checkedAt: string, nowMs: number): number | null {
   const at = Date.parse(checkedAt);

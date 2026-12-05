@@ -54,11 +54,12 @@ describe("环境健康快照", () => {
     expect(health.fails[0]?.message).toBe("不通过");
   });
 
-  it("没有 fail 但超过 30 分钟是 stale，不是 ready", () => {
+  it("没有 fail 但超过阈值是 stale，不是 ready", () => {
     rememberProjectPreflight("p1", result(["pass"]));
-    expect(healthFor("p1", { now: "2026-12-04T10:30:00.000Z" }).state).toBe("ready");
-    expect(healthFor("p1", { now: "2026-12-04T10:31:00.000Z" }).state).toBe("stale");
-    expect(DEFAULT_STALE_MINUTES).toBe(30);
+    expect(healthFor("p1", { now: "2026-12-04T10:05:00.000Z" }).state).toBe("ready");
+    expect(healthFor("p1", { now: "2026-12-04T10:11:00.000Z" }).state).toBe("stale");
+    // 与界面「先做一次预检」用的是同一个数（§26.89）。
+    expect(DEFAULT_STALE_MINUTES).toBe(10);
   });
 
   it("阈值可注入，便于测试与将来的设置项", () => {

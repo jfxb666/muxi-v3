@@ -1673,6 +1673,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十九轮：未通过的检查就地可读（`lib/delivery-plan-checks.ts`、`DualDeliveryPanel.tsx`，§26.86）——详情不再只藏在 title 里 |
 | 2026-12-05 | 第二百六十轮：静音段的双交付差异如实提示（`delivery-qa.ts`、`delivery-service.ts`，§26.87）——MP4 静音、草稿不静音，不能假装一致 |
 | 2026-12-05 | 第二百六十一轮：改正「交付时才取代」的错误文案（`lib/delivery-revision-handoff.ts`、§26.88）——取代发生在保存时 |
+| 2026-12-05 | 第二百六十二轮：预检时效统一成一个阈值（`shared/preflight-window.ts`，§26.89）——界面说「可用」时行内就该能直接交付 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6671,3 +6672,12 @@ PASS 文档未过期（0.1s）
 这处错话的代价是具体的：用户以为「先交付旧版本也来得及」，而实际上那条计划从保存那一刻起就再也交不出去（`startDelivery` 只收 `validated|locked`，§26.12）——他会对着一个必然失败的按钮点两次才反应过来。
 
 文案改为「已保存 v3：用这一版交付。旧版本在保存时就已标为已取代，交付它会被服务端拒绝。」，并补一条回归用例（`tests/edit-plan-superseded-guards.test.ts`）钉住代码事实：改版一成功、**未做任何交付**，旧版本状态已是 `superseded`。
+
+
+## 26.89 「上次预检还能不能用」只能有一个答案
+
+同一个问题在两个地方各有一份答案：渲染层 `PREFLIGHT_STALE_MINUTES = 10`（超过就不许从行内直接交付，§26.155），主进程健康快照 `DEFAULT_STALE_MINUTES = 30`（超过才算 `stale`）。于是 20 分钟前查过的机器会同时显示「环境可用」和「先做一次预检再交付」——用户只能认为其中一个是错的。
+
+新增 `src/shared/preflight-window.ts` 的 `PREFLIGHT_STALE_MINUTES = 10`：`preflight-view.ts` 转出它（保持 `export const` 的字面形态，`tests/spec-drift.test.ts` 依赖这行存在），`delivery-health.ts` 的 `DEFAULT_STALE_MINUTES` 直接取它。`tests/preflight-window-consistency.test.ts` 断言三处相等。
+
+取 10 分钟而不是 30：紧的那个已经决定了用户能不能从行内开始交付，松的那个只决定界面标不标「过期」。**一个约束应当只有一个数**——两处不一致时，用户看到的是「系统自相矛盾」，比多一次预检贵得多。

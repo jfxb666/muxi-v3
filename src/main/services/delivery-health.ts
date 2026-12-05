@@ -1,5 +1,7 @@
 import type { PreflightResult } from "./delivery-preflight";
 
+import { PREFLIGHT_STALE_MINUTES } from "../../shared/preflight-window";
+
 /**
  * 环境健康快照：把「上次预检看到的结论」记住，并标明它有多旧。
  *
@@ -15,7 +17,7 @@ import type { PreflightResult } from "./delivery-preflight";
  *   环境可能仍然可用，只是我们不再替它担保。
  */
 
-export const DEFAULT_STALE_MINUTES = 30;
+export const DEFAULT_STALE_MINUTES = PREFLIGHT_STALE_MINUTES;
 
 export type EnvironmentHealthState = "unknown" | "ready" | "blocked" | "stale";
 
