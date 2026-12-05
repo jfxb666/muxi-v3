@@ -97,3 +97,28 @@ describe("A 类差异提示在卡片上可见（§26.120）", () => {
     expect(chips.some((chip) => chip.id === "notes")).toBe(false);
   });
 });
+
+describe("MP4 侧的 A 类差异也可见（§26.121）", () => {
+  it("片尾是图片只能跳过时报一条差异", () => {
+    const chips = deliveryEvidence(
+      [pass("mp4_frame_source_match"), { id: "mp4_outro_skipped", status: "warn", message: "方案带图片片尾，MP4 只渲染了主轨", level: "A" }],
+      "mp4",
+    );
+    const notes = chips.find((chip) => chip.id === "notes");
+    expect(notes).toMatchObject({ label: "1 条交付差异", tone: "warning" });
+    expect(notes?.detail).toContain("只渲染了主轨");
+  });
+
+  it("模板不进 MP4 也要说", () => {
+    const chips = deliveryEvidence(
+      [{ id: "mp4_template_absent", status: "warn", message: "方案带模板轨，MP4 不含模板", level: "A" }],
+      "mp4",
+    );
+    expect(chips.find((chip) => chip.id === "notes")?.label).toBe("1 条交付差异");
+  });
+
+  it("MP4 侧没有 A 类 warn 时不出", () => {
+    const chips = deliveryEvidence([pass("mp4_frame_source_match")], "mp4");
+    expect(chips.some((chip) => chip.id === "notes")).toBe(false);
+  });
+});

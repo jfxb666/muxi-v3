@@ -1705,6 +1705,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十六轮：素材帧率与画布不一致时如实说（`validate.ts`、§26.118）——只报告不换算 |
 | 2026-12-05 | 第二百九十七轮：字幕在两条交付上的差异要说清（`delivery-qa.ts`、§26.119）——`draft_captions` 按模式给 warn |
 | 2026-12-05 | 第二百九十八轮：A 类差异提示在卡片上要看得见（`delivery-evidence.ts`、§26.120）——汇总 chip 只收 A 类 warn |
+| 2026-12-05 | 第二百九十九轮：MP4 侧的 A 类差异也要看得见（`delivery-evidence.ts`、§26.121）——`notesChip` 两分支共用 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7066,3 +7067,12 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 `delivery-evidence.ts` 在剪映分支末尾补一条汇总 chip：`notes`，标签 `${n} 条交付差异`，tone 固定 `warning`，`detail` 把所有 A 类 warn 的消息用「；」连起来（悬停能读全）。判定按 `level === "A" && status === "warn"`——B 类 warn（例如「侧车未记录时长」）是「这条证据弱」，不是「两条交付不一样」，不并进这条 chip。
 
 `tests/delivery-evidence.test.ts` +3 例（静音+字幕汇总成一条、无 A 类 warn 不出、B 类 warn 不算）。
+
+
+## 26.121 MP4 侧的 A 类差异也要看得见
+
+§26.120 只补了剪映分支。MP4 侧同样有两条「成立但不一样」的 A 类 warn：`mp4_outro_skipped`（§26.4，方案带图片片尾、MP4 只渲染主轨）与 `mp4_template_absent`（§26.96，方案带模板轨、MP4 不含模板）。它们此前也只躺在 checks 里——卡片上三条绿灯，用户在导出页看不到「这条成片少了片尾」。
+
+把 §26.120 的内联汇总提成 `notesChip(checks)`，两个分支都调用：MP4 分支在 `sequence` 之后、`return` 之前推入，剪映分支替换原内联代码。
+
+`tests/delivery-evidence.test.ts` +3 例（图片片尾跳过、模板缺席、无 A 类 warn 不出）。

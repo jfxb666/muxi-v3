@@ -44,6 +44,18 @@ function chip(
   return { id, label, tone: TONE_BY_STATUS[status] ?? "neutral", detail };
 }
 
+/** A 类 warn 的汇总 chip（§26.120/§26.121）：交付成立，但两条链路或两侧内容不一样。 */
+function notesChip(checks: readonly CheckLike[] | null | undefined): EvidenceChip | null {
+  const notes = (checks ?? []).filter((check) => check.level === "A" && check.status === "warn");
+  if (notes.length === 0) return null;
+  return {
+    id: "notes",
+    label: `${notes.length} 条交付差异`,
+    tone: "warning",
+    detail: notes.map((check) => check.message ?? check.id).join("；"),
+  };
+}
+
 export function deliveryEvidence(
   checks: readonly CheckLike[] | null | undefined,
   target: "mp4" | "jianying",
@@ -70,6 +82,10 @@ export function deliveryEvidence(
     if (sequence && sequence.status !== "pass") {
       chips.push(chip("sequence", "段序未验证", sequence.status, sequence.message ?? ""));
     }
+    // MP4 侧也有 A 类差异（片尾是图片只能跳过、方案带模板但 MP4 不含模板），
+    // 之前这些提示同样只躺在 checks 里（§26.121）。
+    const mp4Notes = notesChip(checks);
+    if (mp4Notes) chips.push(mp4Notes);
     return chips;
   }
 
@@ -84,14 +100,7 @@ export function deliveryEvidence(
 
   // A 类的 warn（静音、帧率、字幕、轨道粒度……）是「交付成立但有差异」，
   // 此前只在失败清单里出现，而失败清单只列 fail——所以这些提示在卡片上一直是隐形的（§26.120）。
-  const notes = (checks ?? []).filter((check) => check.level === "A" && check.status === "warn");
-  if (notes.length > 0) {
-    chips.push({
-      id: "notes",
-      label: `${notes.length} 条交付差异`,
-      tone: "warning",
-      detail: notes.map((check) => check.message ?? check.id).join("；"),
-    });
-  }
+  const notes = notesChip(checks);
+  if (notes) chips.push(notes);
   return chips;
 }
