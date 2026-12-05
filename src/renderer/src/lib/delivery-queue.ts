@@ -177,6 +177,25 @@ export interface QueueGroup {
   label: string;
 }
 
+/** 组内状态分布：只列出现过的档，按「最需要看」的顺序排（§26.137）。 */
+export function groupStatusCounts(rows: readonly DeliveryJobViewDto[]): string {
+  const counts = { active: 0, failed: 0, queued: 0, done: 0, cancelled: 0 };
+  for (const row of rows) {
+    if (row.status === "running" || row.status === "verifying") counts.active += 1;
+    else if (row.status === "failed") counts.failed += 1;
+    else if (row.status === "succeeded") counts.done += 1;
+    else if (row.status === "cancelled") counts.cancelled += 1;
+    else counts.queued += 1;
+  }
+  const parts: string[] = [];
+  if (counts.active > 0) parts.push(counts.active + " 进行中");
+  if (counts.failed > 0) parts.push(counts.failed + " 失败");
+  if (counts.queued > 0) parts.push(counts.queued + " 排队");
+  if (counts.done > 0) parts.push(counts.done + " 成功");
+  if (counts.cancelled > 0) parts.push(counts.cancelled + " 已取消");
+  return parts.join(" · ");
+}
+
 export function planQueueGroups(rows: readonly DeliveryJobViewDto[]): QueueGroup[] {
   const order: string[] = [];
   const byPlan = new Map<string, DeliveryJobViewDto[]>();
@@ -195,7 +214,9 @@ export function planQueueGroups(rows: readonly DeliveryJobViewDto[]): QueueGroup
       const label = planVersionLabel(row.planVersion, row.planIsHead);
       if (!versions.includes(label)) versions.push(label);
     }
-    return { planId, rows: groupRows, label: versions.join(" / ") + " · " + groupRows.length + " 条" };
+    const counts = groupRows.length > 1 ? groupStatusCounts(groupRows) : "";
+    const suffix = counts ? "（" + counts + "）" : "";
+    return { planId, rows: groupRows, label: versions.join(" / ") + " · " + groupRows.length + " 条" + suffix };
   });
 }
 

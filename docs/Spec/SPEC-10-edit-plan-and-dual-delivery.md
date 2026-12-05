@@ -1719,6 +1719,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十二轮：覆盖层位置回读（`src/main/edit-plan/draft-overlay-range.ts`，§26.134）—— 片尾/模板落在哪一段，从草稿读回来按 100ms 容差判。 |
 | 2026-12-06 | 第三百一十三轮：草稿事实单次读取（`src/main/edit-plan/draft-readback.ts`，§26.135）—— 音量与覆盖层位置不再各读一次文件。 |
 | 2026-12-06 | 第三百一十四轮：队列按方案分组（`src/renderer/src/lib/delivery-queue.ts`，§26.136）—— 只收拢不排序，单行组不画组头。 |
+| 2026-12-06 | 第三百一十五轮：组头状态分布（`src/renderer/src/lib/delivery-queue.ts`，§26.137）—— 只列出现过的档，按最需要看的顺序。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7244,3 +7245,15 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - `DeliveryQueue` 改为按组渲染，组内多于一行时画 `data-testid="queue-group"`：`方案 …a4xb6t · v3 · 2 条`。
 - **测试**：`tests/delivery-queue-groups.test.ts` 4 例（收拢顺序、版本标签去重与并列、版本未知不猜、单行组与空输入）+ `tests/delivery-queue.render.test.ts` 2 例（有重复方案时出现且只出现一个组头；全是单条时一个都不画）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **335 文件 / 2104 用例 PASS**、`npm run build` PASS。
+
+## 26.137 组头带上状态分布：一眼看出是哪一组卡住
+
+- **问题**：§26.136 的组头只说「v3 · 2 条」。多版本并行、每个方案各有两条任务时，五个组头长得一模一样——看不出哪一组在跑、哪一组卡住，还是得逐行读。
+- **改法**：`src/renderer/src/lib/delivery-queue.ts` 新增 `groupStatusCounts(rows)`，组内多于一行时把分布拼进组头：
+  - 只列**出现过的**档（全绿的一组不写「0 失败」）；
+  - 顺序按「最需要看」排：**进行中 → 失败 → 排队 → 成功 → 已取消**；
+  - `verifying` 归「进行中」、`queued` 归「排队」——用户关心的是「在动」还是「在等」，不是状态机名字；
+  - 单行组不写分布（条数已经说完了）。
+- 效果：`方案 …a4xb6t · v3 · 2 条（1 进行中 · 1 失败）`。
+- **测试**：`tests/delivery-queue-groups.test.ts` 4 例（排序、`verifying`/`queued` 归类、单行组不写、组头整体形态），原两条断言随标签更新。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **335 文件 / 2108 用例 PASS**、`npm run build` PASS。
