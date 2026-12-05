@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { policyBench, type BenchSpec, type PolicyBench } from "../../shared/policy-bench";
-import { overlayBindingBench, type OverlayBindingBench } from "../../shared/overlay-bench";
+import { overlayBindingBench, unregisteredOverlays, type OverlayBindingBench, type UnregisteredOverlay } from "../../shared/overlay-bench";
 import path from "node:path";
 import { getDatabase } from "../database/connection";
 import { directorySize, formatBytes } from "./directory-size";
@@ -68,6 +68,8 @@ export interface DeliveryAuditResult {
   policy: PolicyBench;
   /** 片尾/模板绑定里有多少条素材没登记（§26.83）。 */
   overlays: OverlayBindingBench;
+  /** 没登记的绑定明细（最多 20 条，§26.84）。 */
+  overlayIssues: UnregisteredOverlay[];
   /** 失败草稿残留合计（字节）；`truncated: true` 表示至少这么多（§26.71）。 */
   failedDraftBytes: number;
   /** 旧版本草稿目录合计（字节，§26.73）。 */
@@ -250,6 +252,7 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     plansChecked: plans.length,
     policy: policyBench(planSpecs(input.projectId)),
     overlays: overlayBindingBench(db, input.projectId),
+    overlayIssues: unregisteredOverlays(db, input.projectId),
     failedDraftBytes,
     failedDraftTruncated,
     orphanDraftBytes: orphanBytes,

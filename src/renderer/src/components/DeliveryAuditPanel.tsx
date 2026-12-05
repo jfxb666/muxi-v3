@@ -43,6 +43,7 @@ export function DeliveryAuditPanel({
   // 两条待定口径的实测：拍板之前先看数字（§26.82）。
   const benchText = audit?.policy ? policyBenchText(audit.policy) : null;
   const overlayText = audit?.overlays ? overlayBindingText(audit.overlays) : null;
+  const overlayIssues = audit?.overlayIssues ?? [];
 
   return (
     <div className="px-3 pt-2" data-testid="delivery-audit">
@@ -115,6 +116,15 @@ export function DeliveryAuditPanel({
         <p className="mt-1 text-[9px] text-ink/55" data-testid="overlay-bench">
           {overlayText}
         </p>
+      )}
+      {overlayIssues.length > 0 && (
+        <ul className="mt-1 space-y-0.5" data-testid="overlay-issues">
+          {overlayIssues.map((item) => (
+            <li key={item.kind + item.path} className="text-[9px] text-ink/55">
+              {item.kind === "outro" ? "片尾" : "模板"}「{item.name}」的素材没登记：{item.path}
+            </li>
+          ))}
+        </ul>
       )}
       {benchText && (
         <p className="mt-1 text-[9px] text-ink/55" data-testid="policy-bench">

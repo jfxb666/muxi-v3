@@ -1668,6 +1668,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十四轮：待定口径算成数字（`shared/policy-bench.ts`，§26.82）——拍板前先看片尾占比与模板缺口 |
 | 2026-12-05 | 第二百五十五轮：口径实测的守卫（`tests/delivery-consistency-audit.test.ts`，§26.82）——片尾/模板从 spec 算、脏 spec 不拖垮审计 |
 | 2026-12-05 | 第二百五十六轮：没登记素材的代价（`shared/overlay-bench.ts`，§26.83）——「跳过并告警」变成可数的条数 |
+| 2026-12-05 | 第二百五十七轮：被跳过的绑定指名道姓（`shared/overlay-bench.ts`，§26.84）——汇总之后给可执行的明细 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6619,3 +6620,12 @@ PASS 文档未过期（0.1s）
 - `overlayBindingText(bench)`：「片尾/模板绑定 5 条，其中 2 条的素材没登记进项目，生成 CEP 时会被跳过并告警」；全登记时明说「不会跳过」（否则用户读不出沉默的含义）。
 
 自检结果新增 `overlays` 字段，面板 `data-testid="overlay-bench"` 显示。至此 §26.2 四条待定事项里，三条都有了数字：片尾占比、模板缺口、未登记素材的绑定数。
+
+
+## 26.84 被跳过的绑定要指名道姓
+
+§26.83 说了「其中 2 条会被跳过」，但用户拿这条信息做不了事：他得知道是**哪两个**片尾/模板，才能去登记素材。
+
+新增 `unregisteredOverlays(db, projectId?, limit = 20)`：返回 `{kind: "outro" | "template", name, path}`，按 kind 分组、组内按名称排序，最多 20 条。自检结果带 `overlayIssues`，面板以 `data-testid="overlay-issues"` 逐条列出「片尾「片尾A」的素材没登记：D:\x\lost.mp4」。
+
+三条口径：**上限 20**（这是行动指引，不是导出工具；上百条时先解决「为什么这么多没登记」）；只列没登记的，已登记的不占位；名称取自库表（`outro_library.name` / `presentation_templates.name`），不用路径冒充身份。

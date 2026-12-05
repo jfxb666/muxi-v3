@@ -161,3 +161,19 @@ describe("素材没登记的代价（§26.83）", () => {
     expect(audit.overlays.templateBindings).toBe(0);
   });
 });
+
+describe("没登记的绑定要指名道姓（§26.84）", () => {
+  it("明细里给出类型、名称与路径，且与汇总条数一致", () => {
+    db.prepare("INSERT INTO assets (id, project_id, source_path, has_audio, availability_status) VALUES ('a1', 'p1', ?, 1, 'available')").run(path.join(testRoot, MEDIA_REL_PATH));
+    db.prepare("INSERT INTO outro_library (id, project_id, name, asset_path, asset_kind) VALUES ('o1', 'p1', '片尾B', ?, 'video')").run(path.join(testRoot, MEDIA_REL_PATH));
+    db.prepare("INSERT INTO outro_library (id, project_id, name, asset_path, asset_kind) VALUES ('o2', 'p1', '片尾A', 'D:/x/lost.mp4', 'video')").run();
+    seedBatch(db, { projectId: "p1", batchId: "b1", variantId: "v1" });
+    seedBatch(db, { projectId: "p1", batchId: "b2", variantId: "v2" });
+    db.prepare("INSERT INTO variant_outro_assignments (id, variant_id, outro_id, assignment_strategy, outro_version, snapshot_json) VALUES ('a1', 'v1', 'o1', 'manual', 1, '{}')").run();
+    db.prepare("INSERT INTO variant_outro_assignments (id, variant_id, outro_id, assignment_strategy, outro_version, snapshot_json) VALUES ('a2', 'v2', 'o2', 'manual', 1, '{}')").run();
+
+    const audit = auditDeliveryJobs({ projectId: "p1" });
+    expect(audit.overlays.outroUnregistered).toBe(1);
+    expect(audit.overlayIssues).toEqual([{ kind: "outro", name: "片尾A", path: "D:/x/lost.mp4" }]);
+  });
+});
