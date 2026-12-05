@@ -133,3 +133,21 @@ describe("清理提示", () => {
   });
 
 });
+
+describe("清理范围只到草稿库", () => {
+  it("第一段就说明成片不在范围内", () => {
+    const report = { totalBytes: 2048, items: [{ path: "/d/a", bytes: 2048 }] } as unknown as ReclaimReportDto;
+    const prompt = reclaimPrompt(report, false);
+    expect(prompt.detail).toContain("只覆盖草稿库目录");
+    expect(prompt.detail).toContain("成片文件（含旧版本成片）不在范围内");
+  });
+
+  it("确认那一步仍然带着范围说明", () => {
+    const report = { totalBytes: 2048, items: [{ path: "/d/a", bytes: 2048 }] } as unknown as ReclaimReportDto;
+    expect(reclaimPrompt(report, true).detail).toContain("只覆盖草稿库目录");
+  });
+
+  it("没有可清理项时不显示范围说明", () => {
+    expect(reclaimPrompt({ totalBytes: 0, items: [] } as unknown as ReclaimReportDto, false).detail).toBe("");
+  });
+});

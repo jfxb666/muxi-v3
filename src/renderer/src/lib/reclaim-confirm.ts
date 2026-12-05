@@ -16,6 +16,12 @@ export interface ReclaimPrompt {
 
 const PREVIEW_PATHS = 3;
 
+/**
+ * 清理范围只到草稿库目录（服务端 `findReclaimable` 只扫 `draftsRoot`），成片文件不在其中。
+ * 这条必须在点下去**之前**说清：用户按「清理能腾出空间」的预期操作，成片会一直留着（§26.112）。
+ */
+const SCOPE_NOTE = "清理只覆盖草稿库目录；成片文件（含旧版本成片）不在范围内。";
+
 export function reclaimPrompt(report: ReclaimReportDto | null, armed: boolean): ReclaimPrompt {
   const items = report?.items ?? [];
   if (!report || items.length === 0) {
@@ -33,7 +39,7 @@ export function reclaimPrompt(report: ReclaimReportDto | null, armed: boolean): 
     return {
       visible: true,
       label: `确认删除 ${items.length} 项（${size}）`,
-      detail: `${preview}${more}\n\n草稿删掉后无法恢复。`,
+      detail: `${preview}${more}\n\n草稿删掉后无法恢复。\n${SCOPE_NOTE}`,
       armed: true,
     };
   }
@@ -41,7 +47,7 @@ export function reclaimPrompt(report: ReclaimReportDto | null, armed: boolean): 
   return {
     visible: true,
     label: `清理 ${items.length} 项（${size}）`,
-    detail: `${preview}${more}\n\n这些路径没有任何任务或产物引用。点击后还需要再确认一次。`,
+    detail: `${preview}${more}\n\n这些路径没有任何任务或产物引用。点击后还需要再确认一次。\n${SCOPE_NOTE}`,
     armed: false,
   };
 }
