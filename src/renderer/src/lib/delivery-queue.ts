@@ -8,6 +8,7 @@
  */
 
 import type { DeliveryJobViewDto, DeliveryStatusDto } from "../../../shared/schemas/delivery-ipc";
+import { planBuckets, type PlanBucket } from "./delivery-plan-view";
 import { recreateMark } from "./delivery-reuse-note";
 
 export interface QueueLine {
@@ -251,29 +252,16 @@ export function queuePlanRollup(jobs: DeliveryJobViewDto[]): {
   failed: number;
   inFlight: number;
 } {
-  const byPlan = new Map<string, DeliveryJobViewDto[]>();
-  for (const job of jobs) {
-    const list = byPlan.get(job.editPlanId) ?? [];
-    list.push(job);
-    byPlan.set(job.editPlanId, list);
-  }
-  let allSucceeded = 0;
-  let partial = 0;
-  let failed = 0;
-  let inFlight = 0;
-  for (const list of byPlan.values()) {
-    const statuses = list.map((job) => job.status);
-    if (statuses.some((status) => status === "queued" || status === "running" || status === "verifying")) {
-      inFlight += 1;
-    } else if (statuses.every((status) => status === "succeeded")) {
-      allSucceeded += 1;
-    } else if (statuses.some((status) => status === "succeeded") && statuses.some((status) => status === "failed")) {
-      partial += 1;
-    } else if (statuses.some((status) => status === "failed")) {
-      failed += 1;
-    }
-  }
-  return { plans: byPlan.size, allSucceeded, partial, failed, inFlight };
+  const buckets = planBuckets(jobs);
+  const count = (bucket: PlanBucket) => buckets.find((group) => group.bucket === bucket)?.planIds.length ?? 0;
+  const plans = new Set(jobs.map((job) => job.editPlanId)).size;
+  return {
+    plans,
+    allSucceeded: count("allSucceeded"),
+    partial: count("partial"),
+    failed: count("failed"),
+    inFlight: count("inFlight"),
+  };
 }
 
 /** 计划级一行摘要；只有一个计划时不说话（那一行的任务已经全部列在下面）。 */

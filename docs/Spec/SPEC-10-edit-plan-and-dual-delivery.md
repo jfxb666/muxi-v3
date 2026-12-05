@@ -4432,3 +4432,24 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-queue-rollup.test.ts` 5 例（两目标全成、一成一败算部分、全败才算失败且取消不占档、有在跑不提前定档、单计划不说话）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量首跑 4 例 5s 超时（`dependency-aware workflow dispatcher`、`workflow artifact store`、`workflow stage claiming`、`自动调度执行`），原样重跑 **217 文件 / 1496 用例 PASS**；`npm run build` PASS。超时仍是并行负载下的旧抖动，处理方式不变：串行复跑确认，不放宽阈值。
+
+### 25.145 汇总行里的数字应该能点进去（2026-12-05，第一百四十五轮）
+
+**问题**：§25.144 的计划级汇总回答「几个计划成了」，但没回答「**哪个**计划没成」。用户看到「1 个部分成功」，仍要在 40 行队列里找那一行。
+
+**做法**：新增 `src/renderer/src/lib/delivery-plan-view.ts`，把分类口径收在一个地方：
+
+- `planBuckets(jobs)` → `{ bucket, planIds }[]`，顺序固定（全部成功 → 部分 → 失败 → 在跑），空档不返回；
+- `planViewJobs(jobs, view)`：`view` 是 `{kind:"bucket"}` 或 `{kind:"plan"}`，`null` 时原样返回（保持后端排序）；
+- `planViewLabel(view, jobs)`：「只看部分成功（2 个计划）」「只看 1 个计划」。
+
+`queuePlanRollup`（§25.144）改为从 `planBuckets` 派生，避免「头部数字」和「筛选结果」各判一次而给出不一致的结论。队列里每个非空档渲染成按钮，点一次筛到该档、再点取消；筛选中显示「只看… · 清除」。合计不超过 1 个计划时不渲染按钮——没有选择比一个只有一个选项的按钮好。
+
+**两个边界**：
+
+1. 计划还在跑时不放进「成功/失败」档，所以它不会在跑的中途被筛进某个结论里；
+2. 只看某一档时，档内**所有**计划的任务都显示，而不是只显示第一个——「只看部分成功」若只给一个计划，用户会以为另一个已经好了。
+
+**测试**：`tests/delivery-plan-view.test.ts` 5 例（顺序固定、按档筛、按计划筛、`null` 原样返回、文案计数）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **218 文件 / 1501 用例 PASS**；`npm run build` PASS。

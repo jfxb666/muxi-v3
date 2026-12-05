@@ -1,8 +1,10 @@
-import { FolderOpen, Loader2, RotateCcw } from "lucide-react";
+import { useState } from "react";
+import { Filter, FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
 import { artifactPathOf, heartbeatNote, queueLine, queuePlanLine, queueSummary, retryableFailedJobs, siblingNote } from "../lib/delivery-queue";
 import { queueHealthLine } from "../lib/delivery-queue-health";
 import { retryGate } from "../lib/delivery-retry-gate";
+import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, type PlanView } from "../lib/delivery-plan-view";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
 import type { EnvEscalation } from "../lib/delivery-env-escalation";
@@ -47,18 +49,48 @@ export function DeliveryQueue({
   nowMs?: number;
 }) {
   if (jobs.length === 0) return null;
+  const [planView, setPlanView] = useState<PlanView | null>(null);
   const stats = queueSummary(jobs);
+  const buckets = planBuckets(jobs);
   const planLine = queuePlanLine(jobs);
   const gate = retryGate({ jobs, health, escalation });
   const healthLine = queueHealthLine({ health, jobs });
   const groups = failureBreakdown(jobs);
   const breakdown = breakdownLine(groups);
-  const visible = filterByGroup(jobs, filter);
+  const visible = filterByGroup(planViewJobs(jobs, planView), filter);
 
   return (
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>项目交付队列</span>
+        {buckets.length > 1 &&
+          buckets.map((group) => (
+            <button
+              key={group.bucket}
+              type="button"
+              className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+              data-testid={"plan-bucket-" + group.bucket}
+              style={planView?.kind === "bucket" && planView.bucket === group.bucket ? { borderColor: "var(--color-primary)" } : undefined}
+              title="只看这一档的计划"
+              onClick={() =>
+                setPlanView((current) =>
+                  current?.kind === "bucket" && current.bucket === group.bucket ? null : { kind: "bucket", bucket: group.bucket },
+                )
+              }
+            >
+              {PLAN_BUCKET_COPY[group.bucket]} {group.planIds.length}
+            </button>
+          ))}
+        {planView && (
+          <button
+            type="button"
+            className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
+            data-testid="plan-view-clear"
+            onClick={() => setPlanView(null)}
+          >
+            <Filter size={9} /> {planViewLabel(planView, jobs)} · 清除
+          </button>
+        )}
         {planLine && (
           <span className="text-[9.5px]" data-testid="queue-plan-rollup" style={{ color: "var(--color-text-dim)" }}>
             {planLine}

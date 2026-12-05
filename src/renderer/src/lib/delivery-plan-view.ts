@@ -1,0 +1,72 @@
+import type { DeliveryJobViewDto } from "../../../shared/schemas/delivery-ipc";
+
+/**
+ * 计划级分档（SPEC-10 §25.144/§25.145）。
+ *
+ * 任务行是单目标的，计划级结论只能从任务行推：这是唯一的分类口径，
+ * 队列汇总的数字与「点进去只看这一档」的筛选都从它来，避免两处各判一次。
+ */
+
+export type PlanBucket = "allSucceeded" | "partial" | "failed" | "inFlight";
+
+export const PLAN_BUCKET_COPY: Record<PlanBucket, string> = {
+  allSucceeded: "全部成功",
+  partial: "部分成功",
+  failed: "失败",
+  inFlight: "在跑",
+};
+
+export interface PlanBucketView {
+  bucket: PlanBucket;
+  planIds: string[];
+}
+
+function bucketOf(statuses: string[]): PlanBucket | null {
+  if (statuses.some((status) => status === "queued" || status === "running" || status === "verifying")) {
+    return "inFlight";
+  }
+  if (statuses.every((status) => status === "succeeded")) return "allSucceeded";
+  if (statuses.includes("succeeded") && statuses.includes("failed")) return "partial";
+  if (statuses.includes("failed")) return "failed";
+  return null;
+}
+
+/** 按计划分组后分档；空档不返回，顺序固定（成功 → 部分 → 失败 → 在跑）。 */
+export function planBuckets(jobs: DeliveryJobViewDto[]): PlanBucketView[] {
+  const byPlan = new Map<string, string[]>();
+  for (const job of jobs) {
+    const statuses = byPlan.get(job.editPlanId) ?? [];
+    statuses.push(job.status);
+    byPlan.set(job.editPlanId, statuses);
+  }
+  const groups: Record<PlanBucket, string[]> = { allSucceeded: [], partial: [], failed: [], inFlight: [] };
+  for (const [planId, statuses] of byPlan) {
+    const bucket = bucketOf(statuses);
+    if (bucket) groups[bucket].push(planId);
+  }
+  return (["allSucceeded", "partial", "failed", "inFlight"] as const)
+    .filter((bucket) => groups[bucket].length > 0)
+    .map((bucket) => ({ bucket, planIds: groups[bucket] }));
+}
+
+/** 只看某一档，或只看某一个计划。 */
+export type PlanView = { kind: "bucket"; bucket: PlanBucket } | { kind: "plan"; planId: string };
+
+export function planViewJobs(jobs: DeliveryJobViewDto[], view: PlanView | null): DeliveryJobViewDto[] {
+  if (!view) return jobs;
+  if (view.kind === "plan") return jobs.filter((job) => job.editPlanId === view.planId);
+  const ids = new Set(
+    planBuckets(jobs)
+      .filter((group) => group.bucket === view.bucket)
+      .flatMap((group) => group.planIds),
+  );
+  return jobs.filter((job) => ids.has(job.editPlanId));
+}
+
+/** 筛选中/清除条的文案：说清现在只看什么、涉及几个计划。 */
+export function planViewLabel(view: PlanView, jobs: DeliveryJobViewDto[]): string {
+  if (view.kind === "plan") return "只看 1 个计划";
+  const group = planBuckets(jobs).find((item) => item.bucket === view.bucket);
+  const count = group?.planIds.length ?? 0;
+  return `只看${PLAN_BUCKET_COPY[view.bucket]}（${count} 个计划）`;
+}
