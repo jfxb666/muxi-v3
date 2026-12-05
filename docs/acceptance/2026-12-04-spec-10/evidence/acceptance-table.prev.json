@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-06 04:38 +0800",
+  "generatedAt": "2026-12-06 04:41 +0800",
   "head": "a9d92a5",
   "node": "v24.21.0",
   "ffmpeg": "9.0.1-essentials_build-www.gyan.dev Copy",
-  "passed": 33,
+  "passed": 34,
   "total": 34,
   "rows": [
     {
@@ -24,7 +24,7 @@
     {
       "status": "PASS",
       "stage": "CEP 派生",
-      "detail": "plan plan_d1dy32za9e3g08jenn8w4ybtcz v1 / validated / 期望时长 2200ms / warnings 1"
+      "detail": "plan plan_84rj90zrm75gbmbwaghh70476p v1 / validated / 期望时长 2200ms / warnings 1"
     },
     {
       "status": "PASS",
@@ -49,12 +49,12 @@
     {
       "status": "PASS",
       "stage": "耗时",
-      "detail": "port 786ms / qa 1ms"
+      "detail": "port 818ms / qa 1ms"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "stage": "静音",
-      "detail": "succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB） · 音轨 未读到 · 最大音量 未测到"
+      "detail": "succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB） · 音轨 有（无声更关键） · 最大音量 -91.0dB"
     },
     {
       "status": "PASS",
@@ -69,7 +69,7 @@
     {
       "status": "PASS",
       "stage": "批量执行",
-      "detail": "方案 B 8effa724 status=succeeded attempt=1"
+      "detail": "方案 B 9cf89efb status=succeeded attempt=1"
     },
     {
       "status": "PASS",
@@ -79,7 +79,7 @@
     {
       "status": "PASS",
       "stage": "批量重建",
-      "detail": "任务 8effa724 mode=recreate attempt=0 status=queued"
+      "detail": "任务 9cf89efb mode=recreate attempt=0 status=queued"
     },
     {
       "status": "PASS",
@@ -99,7 +99,7 @@
     {
       "status": "PASS",
       "stage": "自检找残留",
-      "detail": "报出 1 个失败草稿残留（C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\dsh-win-bash-4076-00327f4e\\muxi-acceptance-EuljOM\\drafts\\MUXI-FAILED-1，2 字节）"
+      "detail": "报出 1 个失败草稿残留（C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\dsh-win-bash-4076-00327f4e\\muxi-acceptance-Ch1cdT\\drafts\\MUXI-FAILED-1，2 字节）"
     },
     {
       "status": "PASS",
