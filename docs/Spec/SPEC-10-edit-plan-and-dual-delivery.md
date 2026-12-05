@@ -1580,6 +1580,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百六十五轮：两个聊天入口共用历史上限，界面先裁剪（`chat-limits.ts` + `chat-history.ts`，§25.165）——agentChat 曾限 1200 字，1300 字的回复会让下一次提问整次失败 |
 | 2026-12-05 | 第一百六十六轮：开发者对话的历史也并入共享上限（`developerChatSchema` + `trimChatHistory`，§25.166）——「历史消息」曾有三个上限：1200 / 1600 / 2000 |
 | 2026-12-05 | 第一百六十七轮：剧情知识图谱的八个入参具名化（`storyReviewSchema` + `story-contracts.ts`，§25.167）——审阅状态与审阅目标拆成两个枚举 |
+| 2026-12-05 | 第一百六十八轮：跨项目挂接的审计与回归（`tests/story-cross-project.test.ts`，§25.168）——服务层已兜住，但结论要有用例 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -4878,3 +4879,26 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **一个没改的发现，写在这里备查**：`createEntity` / `createEvent` 的 handler 里有 `if (!projectService.getProjectById(projectId)) throw new Error("项目不存在")`，而 `createRelation` / `createEventLink` / `createThread` / `linkCandidate` 没有这层检查。它不在这轮范围内（属于 handler 行为而非入参契约），但如果服务层没有隐式校验，跨项目挂接就是可能的——下一轮先核实服务层，再决定是否补。
 
 **验收**：`tsc -b --noEmit` 0 error；`tests/story-input-schemas.test.ts` + 棘轮 10 例 PASS；全量 **240 文件 / 1599 用例 PASS**；`npm run build` PASS。
+
+### 25.168 跨项目边界的审计结论：服务层兜住了，但先补证据（2026-12-05，第一百六十八轮）
+
+上一轮结尾留了一个待核实的发现：`createEntity` / `createEvent` 的 handler 会先查「项目是否存在」，而 `createRelation` / `createEventLink` / `createThread` / `linkCandidate` 没有那层检查。这轮读完服务层，结论是**四者都已经在服务层校验**，handler 那层检查对前两者是冗余（无害）。
+
+具体证据（`src/main/services/story-knowledge-service.ts`）：
+
+- `createStoryRelation`：`assertProjectEntity(db, projectId, subjectEntityId)` 与 `objectEntityId` 各一次；
+- `createStoryEventLink`：两端事件的查询都带 `WHERE id = ? AND project_id = ?`；
+- `createStoryThread`：逐个 `events[].eventId` 同样带 `AND project_id = ?`，且 `previousTimelineKey` 校验沿原剧时间线递增；
+- `linkCandidateToStoryEvent`：候选与事件都带 `AND project_id = ?`，另有两条更细的约束——`candidate.asset_id !== event.source_asset_id` 报「必须来自同一原视频」，时间段无重叠报「没有重叠，不能建立证据关联」；`threadId` 还会校验该事件确实属于该剧情线。
+
+**但「我读过，所以安全」不是证据。** 这类错误是图谱里最贵的一种：把 A 剧的人物接进 B 剧，界面照常显示、导出照常成功，只有成片里两个人莫名其妙认识。所以补 `tests/story-cross-project.test.ts` 五条：
+
+1. 甲剧人物 + 乙剧人物建立关系 → 拒「不属于当前项目」；
+2. 甲剧事件与乙剧事件建立因果 → 拒；
+3. 剧情线混入乙剧事件 → 拒，**并断言整条回滚**（`story_threads` 里 0 行）——半成功会留下一条只有两个事件之一的线；
+4. 乙剧的高光候选挂到甲剧事件 → 拒；
+5. 同项目但不同原视频的候选挂事件 → 拒「必须来自同一原视频」（同项目不等于同一集，跨集挂接会让证据时间码失去意义）。
+
+**顺手记下的两个实现事实**：`candidates` 表没有 `title` 列（描述字段是 `reason`），列顺序是 `(id, asset_id, project_id, …)`——不是直觉上的 `(id, project_id, asset_id, …)`。写测试时我先按直觉写，`table candidates has no column named title` 与 `FOREIGN KEY constraint failed` 各报一次，都是这条顺序/命名差异造成的。
+
+**验收**：`tsc -b --noEmit` 0 error；`tests/story-cross-project.test.ts` 5 例 PASS；全量 **241 文件 / 1604 用例 PASS**；`npm run build` PASS。
