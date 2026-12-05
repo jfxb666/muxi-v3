@@ -863,6 +863,7 @@ function finishMp4(
     sequenceVerified: result.sequenceSource === "probed",
     frameMatches: result.frameMatches ?? null,
     frameCoverage: result.frameCoverage ?? null,
+    templateInPlan: plan.spec.template !== null,
     outroSkipped: result.outroSkipped ?? null,
     subtitlesBurned: result.subtitlesBurned === true,
     srtPath: result.srtPath ?? null,

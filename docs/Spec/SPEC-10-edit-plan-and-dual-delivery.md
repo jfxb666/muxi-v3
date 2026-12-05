@@ -1678,6 +1678,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百六十四轮：字节写法统一到一处（`shared/bytes.ts`、`ui.tsx`、`delivery-budget.ts`，§26.91）——同一数字不再有两种显示 |
 | 2026-12-05 | 第二百七十轮：片尾/模板素材也在 L3 被检查（`validate.ts`、§26.92）——独立轨的素材不在 sources 里，之前一路绿灯到交付才失败 |
 | 2026-12-05 | 第二百七十一轮：拷贝估算算上片尾/模板（`validate.ts`，§26.93）——独立轨的体量之前漏算，预检的磁盘判断跟着偏小 |
+| 2026-12-05 | 第二百七十二轮：MP4 不含模板轨要说出来（`delivery-qa.ts`、`delivery-service.ts`，§26.94）——少一条轨不能当没发生 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6734,3 +6735,14 @@ PASS 文档未过期（0.1s）
 现在 L4 在 sources 之后补一段：`spec.outro` / `spec.template` 带 `relPath` 且不在 `sources` 内、且解析得到的，体量累加进 `estimatedCopyBytes`；解析不到的不编造（L3 的 `overlay_material` 已经会拦），路径与主轨相同时不重复计。
 
 `tests/edit-plan-overlay-copy-budget.test.ts` 4 例：无片尾只数主轨、带片尾多算 40MB、路径重合不重复计、解析不到不编造。
+
+
+## 26.94 MP4 不含模板轨，要说出来
+
+MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg` 的 concat 拼不进去。用户拿到 MP4 打开一看没有模板，要么以为模板没生效（去翻绑定），要么以为这就是最终成片（拿去发布）。
+
+现在 `Mp4Facts` 多一个 `templateInPlan`，`finishMp4` 传 `plan.spec.template !== null`；为真时出 A 类 `mp4_template_absent` **warn**：「方案带模板轨，MP4 不含模板：模板只在剪映草稿里生效」。
+
+三条口径：方案没有模板时不出这条（常亮警告等于没警告）；它是 warn 不是 fail（成片本身可用）；不改变其它检查的结论。
+
+`tests/delivery-mp4-template-note.test.ts` 3 例，第三条用「去掉本条后两份结论逐项相等」来钉「它不连带别的东西」。顺带记下 `RationalFps` 的字段是 `{fpsNum, fpsDen}`（`src/main/edit-plan/time.ts:11`），不是 `{num, den}`。

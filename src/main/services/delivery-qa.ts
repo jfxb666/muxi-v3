@@ -55,6 +55,8 @@ export interface Mp4Facts {
   captionsRequested?: boolean;
   /** 逐段的「成片帧 vs 素材帧」比对结果；null/缺省表示没测到（不能当通过）。 */
   frameMatches?: readonly { index: number; outputMs: number; sourceMs: number; diff: number; ok: boolean }[] | null;
+  /** CEP 声明了模板轨：MP4 端口不渲染模板，得如实说明「这一条轨只在草稿里」。 */
+  templateInPlan?: boolean;
   /** 图片片尾没能进入 MP4：时长要对齐主轨，并且必须如实说明少了一条轨。 */
   outroSkipped?: "image" | null;
   /** 覆盖范围：没有它就只能说「核过的都对」，不能说「都对」。 */
@@ -86,6 +88,12 @@ export function buildMp4Checks(facts: Mp4Facts): DeliveryCheck[] {
       : make("mp4_file_size", "A", "fail", "MP4 为空文件")
   );
 
+  if (facts.templateInPlan === true) {
+    // 模板是常驻叠加轨，MP4 端口只拼主轨 + 片尾：这一条不能说成「已渲染」。
+    checks.push(
+      make("mp4_template_absent", "A", "warn", "方案带模板轨，MP4 不含模板：模板只在剪映草稿里生效")
+    );
+  }
   if (facts.outroSkipped === "image") {
     // 图片片尾不是视频流，ffmpeg 的 concat 拼不进去：宁可少一条轨，也要把这件事说出来。
     checks.push(
