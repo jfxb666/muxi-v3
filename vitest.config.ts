@@ -6,6 +6,11 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     // Windows 上 SQLite 的 -shm/-wal 偶发未释放会让清理抛 EBUSY；见 tests/setup-fs-retry.ts。
     setupFiles: ["tests/setup-fs-retry.ts"],
+    // 默认 5s 对「真 fs + 真 sqlite」的 workflow 用例不够：并行跑时会偶发超时，
+    // 而超时让 npm run verify 随机变红——不可信的守卫等于没有守卫（§26.43）。
+    // 放宽到 20s 换稳定；真正的性能回归由 acceptance 的单条耗时记录来盯。
+    testTimeout: 20000,
+    hookTimeout: 20000,
     server: {
       deps: {
         external: [/^node:/],

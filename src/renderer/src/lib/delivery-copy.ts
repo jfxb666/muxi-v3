@@ -18,7 +18,7 @@ export interface DeliveryErrorCopy {
   retryable: boolean;
 }
 
-const ERROR_COPY: Record<DeliveryErrorCode, DeliveryErrorCopy> = {
+export const DELIVERY_ERROR_COPY: Record<DeliveryErrorCode, DeliveryErrorCopy> = {
   spec_invalid: {
     title: "编辑方案不合法",
     hint: "重新生成 CEP，或回到编排里修正片段（绝对路径、越界时间码都会被拒）。",
@@ -184,7 +184,7 @@ const STAGE_COPY: Record<string, string> = {
 export function deliveryErrorCopy(code: string | null | undefined): DeliveryErrorCopy {
   if (!code) return EMPTY_COPY;
   // 后端码是联合类型，但历史任务里可能存着已下线的码：未知码走兜底而不是崩。
-  return (ERROR_COPY as Record<string, DeliveryErrorCopy>)[code] ?? EMPTY_COPY;
+  return (DELIVERY_ERROR_COPY as Record<string, DeliveryErrorCopy>)[code] ?? EMPTY_COPY;
 }
 
 export function deliveryStageCopy(stage: string | null | undefined): string {
