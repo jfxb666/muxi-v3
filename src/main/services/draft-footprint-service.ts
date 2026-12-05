@@ -9,7 +9,8 @@ import { planBench } from "../../shared/policy-bench";
  * 口径与 `delivery-batch-select.ts` 的 `batchDeliverablePlans` 一致：只算 `validated|locked`，
  * 同一方案只取 `planVersion` 最大的一版——因为那才是「批量交付」真的会建草稿的集合。
  * 字节只认 `assets.file_size_bytes`；缺大小的素材不计入字节，但在 `missingSizeAssets` 里报数，
- * 免得把一个偏小的数字当成全貌。
+ * 免得把一个偏小的数字当成全貌。片尾/模板是独立轨，素材不在 `sources` 里，但**一样进草稿目录**，
+ * 所以它们的体量也必须算进来（§26.99）。
  */
 export interface DraftFootprint {
   batchId: string;
@@ -110,11 +111,22 @@ function planBenchOf(specJson: string): number | null {
   }
 }
 
+interface SpecWithOverlays {
+  sources?: Array<{ assetId?: unknown }>;
+  outro?: { assetId?: unknown } | null;
+  template?: { assetId?: unknown } | null;
+}
+
 function readAssetIds(specJson: string): string[] {
   try {
-    const parsed = JSON.parse(specJson) as { sources?: Array<{ assetId?: unknown }> };
+    const parsed = JSON.parse(specJson) as SpecWithOverlays;
     const sources = Array.isArray(parsed.sources) ? parsed.sources : [];
-    return sources.map((source) => (typeof source.assetId === "string" ? source.assetId : "")).filter(Boolean);
+    const overlays = [parsed.outro, parsed.template];
+    const ids = [
+      ...sources.map((source) => source.assetId),
+      ...overlays.map((overlay) => overlay?.assetId),
+    ].filter((id): id is string => typeof id === "string" && id.length > 0);
+    return [...new Set(ids)];
   } catch {
     // 读不出来的 spec 视为没有素材：宁可少算，不要瞎算。
     return [];

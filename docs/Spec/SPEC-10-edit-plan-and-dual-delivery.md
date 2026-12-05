@@ -1683,6 +1683,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百七十四轮：自检也查片尾/模板文件（`delivery-consistency.ts`，§26.96）——同一盲区在第四处补齐 |
 | 2026-12-05 | 第二百七十五轮：创建期提示落成 `plan_note`（`edit-plan-service.ts`，§26.97）——一次性提示条关掉就没人知道为什么少了片尾 |
 | 2026-12-05 | 第二百七十六轮：改版带着创建期提示（`edit-plan-service.ts`，§26.98）——v1 看得见的事 v2 不该看不见 |
+| 2026-12-05 | 第二百七十七轮：草稿足迹算上片尾/模板（`draft-footprint-service.ts`，§26.99）——合并草稿的省量一直被算小 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6790,3 +6791,12 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 现在改版把 `base.checks` 里 `id === "plan_note"` 的消息原文带进新版本的 `notes`。三条口径：只带 `plan_note`（其它检查由新版本自己重算，带过来会和当前事实打架）；原文不改字（它是历史说明，不是当下判断）；v1 没有就不凭空造。
 
 `tests/edit-plan-note-carried.test.ts` 2 例。
+
+
+## 26.99 草稿足迹要算上片尾与模板
+
+`batchDraftFootprint` 的素材字节只从 `spec.sources` 取，而片尾/模板是独立轨、素材不在 `sources` 里——但它们在交付时**一样被复制进草稿目录**。于是「合并成一条草稿能省多少」这个数字一直偏小，而它正是 §26.5 (A)/(B)/(C) 三个方案的判据。
+
+现在 `readAssetIds` 除了 `sources[].assetId` 还收 `outro.assetId` 与 `template.assetId`（`null` 与缺字段都跳过），并按 id 去重——同一素材既作主轨又作片尾时只算一次、也在 `union` 里只占一份。
+
+`tests/draft-footprint-overlays.test.ts` 2 例：片尾+模板的体量进 `currentMediaBytes`；同一素材只算一次。断言直接比 `model.currentMediaBytes`/`mergedMediaBytes`——`FootprintModel.plans` 是**条数**不是数组，第一版写成 `model.plans[0]` 被 tsc 拦下（`TS7053`）。
