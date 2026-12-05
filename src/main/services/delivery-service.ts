@@ -1195,6 +1195,12 @@ function headPlanOf(planId: string): { id: string; specSha256: string } | null {
  * 如果计划内容已经改过，重试只会把过时内容再验一遍——用户等 30 秒，拿到的
  * 是一份「旧内容的成片」，还以为它就是现在这份。这种情况必须让他去重做。
  */
+function planStatusOf(editPlanId: string): string | null {
+  const row = getDatabase().prepare("SELECT status FROM edit_plans WHERE id = ?").get(editPlanId) as
+    | { status: string }
+    | undefined;
+  return row?.status ?? null;
+}
 function planVersionDrifted(row: DeliveryJobRow): boolean {
   const head = headPlanOf(row.edit_plan_id);
   // 计划读不到（被删）时不在这里断言漂移：让后续的正常路径报具体原因。
@@ -1204,6 +1210,12 @@ function planVersionDrifted(row: DeliveryJobRow): boolean {
 export function retryDelivery(input: { jobId: string; now?: string }): DeliveryJobView {
   const row = getRow(input.jobId);
   if (!row) throw new DeliveryError("delivery_not_found", `交付任务不存在：${input.jobId}`);
+  // 计划被取代后不能再排队：哪怕内容逐字相同，这条任务代表的是「已退休的版本」。
+  if (planStatusOf(row.edit_plan_id) === "superseded") {
+    throw new DeliveryError("job_version_drift", "旧版本内容：这条任务所属的计划已被新版本取代，请用当前版本重做", {
+      planId: row.edit_plan_id,
+    });
+  }
   if (row.status !== "failed" && row.status !== "cancelled") {
     throw new DeliveryError("invalid_state", `只有 failed/cancelled 任务可重试，当前 ${row.status}`, { jobId: row.id });
   }
@@ -1214,6 +1226,7 @@ export function retryDelivery(input: { jobId: string; now?: string }): DeliveryJ
       { jobSha: row.spec_sha256 },
     );
   }
+
   if (row.attempt >= row.max_attempts) {
     throw new DeliveryError("attempts_exhausted", "重试次数已用尽", { attempt: row.attempt, maxAttempts: row.max_attempts });
   }

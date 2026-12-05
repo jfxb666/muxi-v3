@@ -1616,6 +1616,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百零二轮：重试绕开环境类失败（`delivery-retry-env.ts`、`retryFailedDeliveries`，§26.30）——跳过要有依据：只有升级信号才跳 |
 | 2026-12-05 | 第二百零六轮：取消与崩溃恢复进验收（`tests/acceptance-run.test.ts`，§26.34）——不退还 attempt：恢复不等于重来 |
 | 2026-12-05 | 第二百零七轮：反复取消进验收（`tests/acceptance-run.test.ts`，§26.35）——上限处必须明确拒绝，不许悄悄回队列 |
+| 2026-12-05 | 第二百零八轮：被取代计划的旧任务不许排队（`retryDelivery`，§26.36）——按计划状态判，不按内容指纹判 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5832,3 +5833,15 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **为什么不把上限改成 5 让它「跑满三轮」**：`max_attempts` 是产品契约（默认 3），为了让测试好看去动契约，等于把验证对象改掉。
 
 **验收**：`npm run acceptance` **25/25 PASS，`exit=0`**；`evidence/acceptance-run-2026-12-05.txt` 已重写（末行即本行）；`ACCEPTANCE_REPORT.md` 24/24 → 25/25。
+
+### 26.36 被取代的计划，旧任务不许再排队（2026-12-05，第二百零八轮）
+
+**验收写出来才发现的真 defect**：`retryDelivery` 只拦「内容漂移」（`headPlanOf().specSha256 !== row.spec_sha256`）。如果新版内容**逐字相同**（同一方案的 v2 只是重新生成过），指纹一样 → 不判漂移 → 只要 `attempt` 还没用尽，**已取代计划上的旧任务仍会被排回队列**。用户看到「重试成功排上了」，跑的是退休版本的内容。
+
+**修法**：`retryDelivery` 在漂移检查之前加一条硬规则——`planStatusOf(row.edit_plan_id) === "superseded"` → `job_version_drift`，消息「旧版本内容：这条任务所属的计划已被新版本取代，请用当前版本重做」。判断依据是**计划的状态**，不是内容指纹：退休就是退休。
+
+**一个必须解释的取舍**：这条守卫放在 `attempts_exhausted` 之前。原来的顺序是「先报次数用尽」——那会给出「过阵子再试」的错觉；版本被取代是**永久性**结论，先说它，用户才不会白等。
+
+**为什么消息沿用「旧版本内容」**：既有用例按这句话断言（§25.134）。把新原因写成同一族措辞，语义更准，也不必为了换个说法去改旧断言——改断言容易掩盖真问题。
+
+**验收**：`npm run acceptance` **26/26 PASS，`exit=0`**（新增「跨版本」行：v1 被取代 → 旧任务重试被拒 `job_version_drift` → 历史链只含 v1 交付记录）；`tests/delivery-retry-drift.test.ts` 追加 1 例（内容逐字相同、仅状态被取代，重试仍拒），全量 **269 文件 / 1755 用例 PASS**；`npm run build` PASS。

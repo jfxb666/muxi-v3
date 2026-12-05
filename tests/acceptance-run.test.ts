@@ -29,6 +29,7 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { createEditPlanFromVariant, getEditPlan } from "../src/main/services/edit-plan-service";
+import { deliveryChainHistory } from "../src/main/services/delivery-chain";
 import { aggregateDelivery, cancelDelivery, claimNextDeliveryJob, getDeliveryJob, listDeliveryJobs, recoverInterruptedDeliveries, retryDelivery, startDeliveries, startDelivery } from "../src/main/services/delivery-service";
 import { runDeliveryTickOnce } from "../src/main/services/delivery-driver";
 import { createDefaultDeliveryPorts } from "../src/main/services/delivery-ports";
@@ -359,6 +360,23 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
         "反复取消",
         monotonic && attempts.length >= 2 && refusals.includes("attempts_exhausted") && seqs.every((value, index) => index === 0 || value > seqs[index - 1]),
         `attempt=${attempts.join(" → ")}（沿用上一条任务的重置计数）· 拒绝：${refusals.join(", ")} · 事件 ${kinds.length} 条`,
+      );
+
+      // ── 11. 跨版本：旧任务不能重试，历史要按版本串起来 ──────────────────
+      const v2 = createEditPlanFromVariant({ variantId: plan.variantId!, createdBy: "acceptance", supersedesPlanId: plan.id });
+      const v1After = getEditPlan(plan.id);
+      let driftCode = "";
+      try {
+        retryDelivery({ jobId: loopTarget.id, now: new Date(Date.now() + 90_000).toISOString() });
+      } catch (err) {
+        driftCode = (err as { code?: string }).code ?? "unknown";
+      }
+      const chain = deliveryChainHistory({ editPlanId: v2.plan.id, limit: 50 });
+      const versions = chain.versions.slice().sort((a, b) => a - b);
+      report(
+        "跨版本",
+        v1After.status === "superseded" && driftCode === "job_version_drift" && getDeliveryJob(loopTarget.id).status === "cancelled" && v2.plan.planVersion > plan.planVersion && chain.entries.length > 0,
+        `v1 ${v1After.status} · 旧任务重试被拒 ${driftCode}（已取代的计划不许再排队，哪怕内容逐字相同）· v2 是第 ${v2.plan.planVersion} 版 · 历史里只有 v${versions.join("/")} 的交付 · 记录 ${chain.entries.length} 条`,
       );
 
       const summary = lines.splice(0).join("\n");

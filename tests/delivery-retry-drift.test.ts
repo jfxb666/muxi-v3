@@ -92,6 +92,16 @@ describe("重试 vs 重做：计划改过就不许重试（§25.134）", () => {
     expect(getDeliveryJob(jobId).status).toBe("failed");
   });
 
+  it("计划被取代后，旧任务不许再排队——哪怕内容逐字相同（§26.36）", async () => {
+    const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
+    const jobId = await failedJob(plan.id);
+
+    // 内容一个字都没改，只是被新版本取代：旧任务代表「已退休的版本」。
+    db.prepare("UPDATE edit_plans SET status = 'superseded' WHERE id = ?").run(plan.id);
+
+    expect(() => retryDelivery({ jobId })).toThrow(/已被新版本取代/);
+    expect(getDeliveryJob(jobId).status).toBe("failed");
+  });
   it("计划没改过时重试照常（不是一律拒绝）", async () => {
     const plan = createEditPlan({ projectId: "p1", spec: buildCepSpec(), createdBy: "tester" });
     const jobId = await failedJob(plan.id);
