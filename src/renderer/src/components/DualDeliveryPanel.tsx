@@ -1429,6 +1429,7 @@ export function DualDeliveryPanel({
         onOpenArtifact={(path) => void window.muxi.shell.showItemInFolder(path)}
         plans={plans}
         readLimit={JOB_PAGE_LIMIT}
+        projectId={projectId}
       />
 
       <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">

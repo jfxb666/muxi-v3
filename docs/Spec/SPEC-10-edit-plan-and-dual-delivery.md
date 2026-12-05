@@ -1723,6 +1723,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百一十六轮：点组头只看这一组（`src/renderer/src/lib/delivery-queue.ts`，§26.138）—— 组从视觉分组变成可用的筛选。 |
 | 2026-12-06 | 第三百一十七轮：筛选栈（`src/renderer/src/lib/queue-filter-stack.ts`，§26.139）—— 三种筛选一句话 + 一次清除。 |
 | 2026-12-06 | 第三百一十八轮：筛选覆盖度（`src/renderer/src/lib/queue-filter-stack.ts`，§26.140）—— 筛掉一部分才补「显示 N / 共 M」。 |
+| 2026-12-06 | 第三百一十九轮：筛选按项目记住（`src/renderer/src/lib/queue-filter-memory.ts`，§26.141）—— 去别处看完回来还是原样。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7290,3 +7291,15 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
   - 组件传入 `{shown: visible.length, total: jobs.length}`。
 - **测试**：`tests/queue-filter-stack.test.ts` 4 例（补一句、不补、没筛、异常数字）；`tests/delivery-queue.render.test.ts` 1 例（真实渲染里出现「队列 2 条中 1 条在显示」）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **336 文件 / 2123 用例 PASS**、`npm run build` PASS。
+
+## 26.141 三层筛选按项目记住
+
+- **问题**：`planView` / `filter` / `planOnly` 都是组件内 state。多版本排查的动线是「筛好 → 去批次页看那条 → 回来接着筛」，而一离开导出页三层全清空，回来要重新点三下。
+- **改法**：新增 `src/renderer/src/lib/queue-filter-memory.ts`（`filterMemoryKey(projectId)` / `parseFilterMemory` / `serializeFilterMemory`，键前缀 `muxi.cep.queueFilters.<projectId>`，与 §25.148 的计划选择记忆同一套策略）；`DeliveryQueue` 新增可选 `projectId`：
+  - **惰性初始化**：首帧就是上次的样子，不闪一下「全部」再跳回筛选态；
+  - 失败归组由父组件持有，只在挂载时回写一次「没在筛但存了筛」的情况，避免覆盖用户刚点的选择；
+  - 三层全空时**删键**而不是存一个空对象；
+  - 读不到 / 坏 JSON / 认不出的档位一律退回「没有筛选」——旧版本残留不该被解释成「筛出空结果的筛选」；
+  - 存储异常（隐私模式、配额满）吞掉：记不住只是下次要重点，不是错误。
+- **测试**：`tests/queue-filter-memory.test.ts` 6 例（键隔离、往返、三空不写、坏 JSON/非对象、认不出的档位、超长 planId 截断）。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **337 文件 / 2129 用例 PASS**、`npm run build` PASS。

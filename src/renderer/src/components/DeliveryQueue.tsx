@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Filter, FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { Chip } from "./ui";
 import { artifactPathOf, filterByPlan, heartbeatNote, planQueueGroups, queueLine, queuePlanLine, queueSummary, siblingNote } from "../lib/delivery-queue";
@@ -8,6 +8,7 @@ import { retryGate } from "../lib/delivery-retry-gate";
 import { PLAN_BUCKET_COPY, planBuckets, planViewJobs, planViewLabel, type PlanView } from "../lib/delivery-plan-view";
 import { untrackedNote, untrackedPlans } from "../lib/delivery-untracked";
 import { filterStack } from "../lib/queue-filter-stack";
+import { filterMemoryKey, parseFilterMemory, serializeFilterMemory } from "../lib/queue-filter-memory";
 import { prioritizeSelected, selectedRowCount, selectionNote } from "../lib/delivery-selection";
 import { breakdownLine, failureBreakdown, filterByGroup, toggleGroupFilter } from "../lib/delivery-failure-breakdown";
 import type { DeliveryJobViewDto as DeliveryJobRow, EnvironmentHealthDto } from "../../../shared/schemas/delivery-ipc";
@@ -21,6 +22,16 @@ import type { EnvEscalation } from "../lib/delivery-env-escalation";
  * 这里的三条规则——可重试数量由后端判定、进行中必须显示第几次、没耗时就写没有——
  * 一旦被改坏，用户看到的就是「按钮点了没反应」。
  */
+/** 读不到 / 存坏了都当「没有筛选」；筛选只是视图状态，不该因为存储问题报错（§26.141）。 */
+function readMemory(key: string | null) {
+  if (!key) return null;
+  try {
+    return parseFilterMemory(window.localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
 export function DeliveryQueue({
   jobs,
   busy,
@@ -36,6 +47,7 @@ export function DeliveryQueue({
   plans = [],
   nowMs = Date.now(),
   readLimit,
+  projectId,
 }: {
   jobs: DeliveryJobRow[];
   busy: string;
@@ -57,10 +69,14 @@ export function DeliveryQueue({
   nowMs?: number;
   /** 读取时的条数上限：读满就可能还有更早的记录没读，头部要说明（§26.115）。 */
   readLimit?: number;
+  /** 有值时按项目记住三层筛选（§26.141）；不传就不记，行为与之前一致。 */
+  projectId?: string;
 }) {
   if (jobs.length === 0) return null;
-  const [planView, setPlanView] = useState<PlanView | null>(null);
-  const [planOnly, setPlanOnly] = useState<string | null>(null);
+  const storageKey = projectId ? filterMemoryKey(projectId) : null;
+  // 惰性初始化：首帧就是上次的样子，不闪一下「全部」再跳回筛选态。
+  const [planView, setPlanView] = useState<PlanView | null>(() => readMemory(storageKey)?.planView ?? null);
+  const [planOnly, setPlanOnly] = useState<string | null>(() => readMemory(storageKey)?.planOnly ?? null);
   const stats = queueSummary(jobs);
   const buckets = planBuckets(jobs);
   const planLine = queuePlanLine(jobs);
@@ -74,6 +90,27 @@ export function DeliveryQueue({
   );
   const untracked = untrackedNote(untrackedPlans(plans, jobs, planView));
   const selection = selectionNote(selectedRowCount(jobs, selectedPlanId));
+  // 失败归组由父组件持有，只能回写一次；只回写「没在筛但存了筛」的情况，避免覆盖用户刚点的选择。
+  useEffect(() => {
+    if (!storageKey || filter !== null) return;
+    const stored = readMemory(storageKey)?.filter ?? null;
+    if (stored !== null) onFilter(stored);
+    // 只在挂载时对齐一次：之后 filter 的变化都来自用户。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+
+  // 三层任一变化就记一份；三层都空则删键（不留空对象）。
+  useEffect(() => {
+    if (!storageKey) return;
+    const raw = serializeFilterMemory({ planView, filter, planOnly });
+    try {
+      if (raw === null) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, raw);
+    } catch {
+      // 记不住不是错误：隐私模式或配额满时，筛选状态退回本次会话有效。
+    }
+  }, [storageKey, planView, filter, planOnly]);
+
   const activeGroup = filter ? groups.find((group) => group.key === filter) : undefined;
   // 三种筛选收成一句话 + 一次清除（§26.139）：同时开着时，各自一个清除按钮会让人不知道还剩几层。
   const stack = filterStack(
