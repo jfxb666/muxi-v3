@@ -38,6 +38,7 @@ export function buildCleanupList(audit: DeliveryAuditDto, now: Date = new Date()
     `生成时间: ${now.toISOString()}`,
     `共 ${cleanable.length} 个目录，合计 ${formatBytes(bytes)}${unknown > 0 ? `（另有 ${unknown} 个大小未知）` : ""}`,
     "只列出目录路径；MUXI 不会替你删除，删之前请确认剪映里不再需要它们。",
+    "删完之后回到面板点「重新自检」——自检不会自己重跑，旧结论会一直摆在那里。",
   ];
 
   for (const kind of Object.keys(KIND_HEADING)) {

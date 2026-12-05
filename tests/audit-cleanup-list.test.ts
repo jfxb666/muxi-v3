@@ -18,6 +18,9 @@ const audit = (issues: ReturnType<typeof issue>[]): DeliveryAuditDto => ({ check
 
 const now = new Date("2026-12-05T13:00:00.000Z");
 
+const render = (value: DeliveryAuditDto) =>
+  renderToStaticMarkup(h(DeliveryAuditPanel, { audit: value, busy: "", onRun: () => {} }));
+
 describe("清理清单", () => {
   it("没有可清条目时返回 null（不打空清单）", () => {
     expect(buildCleanupList(audit([issue("dangling_reference")]), now)).toBeNull();
@@ -45,19 +48,31 @@ describe("清理清单", () => {
   it("没有路径的条目不算可清（清单只给能指的东西）", () => {
     expect(buildCleanupList(audit([issue("draft_failed_orphan", { bytes: 10 })]), now)).toBeNull();
   });
+
+  it("清单末尾写清「删完点重新自检」，因为自检不会自动重跑", () => {
+    const text = buildCleanupList(
+      audit([issue("draft_failed_orphan", { path: "/d/MUXI-9", bytes: 10, files: 1 })]),
+      now
+    );
+    expect(text).toContain("重新自检");
+    expect(text).toContain("不会自己重跑");
+  });
 });
 
 describe("面板上的入口", () => {
-  const render = (value: DeliveryAuditDto) =>
-    renderToStaticMarkup(h(DeliveryAuditPanel, { audit: value, busy: "", onRun: () => {} }));
-
   it("有可清目录时出现「复制清理清单」", () => {
     const html = render(audit([issue("draft_failed_orphan", { path: "/d/MUXI-9", bytes: 2048, files: 3 })]));
     expect(html).toContain('data-testid="audit-copy-cleanup"');
   });
 
   it("只有状态矛盾时不出现（没有可清的东西）", () => {
-    const html = render(audit([issue("dangling_reference")]));
-    expect(html).not.toContain('data-testid="audit-copy-cleanup"');
+    expect(render(audit([issue("dangling_reference")]))).not.toContain('data-testid="audit-copy-cleanup"');
+  });
+
+  it("有问题时按钮叫「重新自检」，干净时叫「自检」", () => {
+    expect(render(audit([issue("dangling_reference")]))).toContain("重新自检");
+    const clean = render(audit([]));
+    expect(clean).toContain("自检");
+    expect(clean).not.toContain("重新自检");
   });
 });

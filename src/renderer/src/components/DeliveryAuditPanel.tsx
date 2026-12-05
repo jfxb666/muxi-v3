@@ -33,9 +33,14 @@ export function DeliveryAuditPanel({
           className="mui-btn !px-2 !py-0.5 !text-[9.5px]"
           disabled={busy !== ""}
           onClick={onRun}
-          title="只读检查：已完成却没产物、已取消却挂产物、产物行丢失"
+          title={
+            audit && audit.issues.length > 0
+              ? "只读检查：删过残留目录之后点这里刷新结论，自检不会自动重跑"
+              : "只读检查：已完成却没产物、已取消却挂产物、产物行丢失、素材与草稿残留"
+          }
         >
-          {busy === "audit" ? <Loader2 size={10} className="animate-spin" /> : <ShieldCheck size={10} />} 自检
+          {busy === "audit" ? <Loader2 size={10} className="animate-spin" /> : <ShieldCheck size={10} />}{" "}
+          {audit && audit.issues.length > 0 ? "重新自检" : "自检"}
         </button>
         {audit && audit.issues.length > 0 && (
           <button
