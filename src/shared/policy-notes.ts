@@ -33,9 +33,9 @@ export const OPEN_POLICY_QUESTIONS: PolicyQuestion[] = [
   },
   {
     id: "video-template-loop",
-    title: "视频模板要不要循环铺满",
-    current: "按「不循环」写入（只有图片模板标循环）",
-    impact: "若剪映里实际是铺满，视频模板会只出现一次而不是覆盖整条时间线",
+    title: "视频模板循环的口径要不要写进契约",
+    current: "适配器按视频模板自身时长重复铺满、末条裁到时间线结束（jianying-adapter.ts:127-140）；overlay.loop 字段只作登记，与实际行为不一致",
+    impact: "换人改实现时若照 loop 字段理解，会把铺满改成只出现一次；契约要么如实标 loop，要么删掉这个字段",
   },
 ];
 

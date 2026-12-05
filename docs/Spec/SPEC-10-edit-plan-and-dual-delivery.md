@@ -1642,6 +1642,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十八轮：渲染失败的自由文本该做什么（`render-error-advice.ts`，§26.56）——七条可识别特征，认不出就不猜 |
 | 2026-12-05 | 第二百二十九轮：草稿是用哪些文件拼出来的（`draft-manifest.ts`，§26.57）——补回旧版 workflow manifest 的素材清单 |
 | 2026-12-05 | 第二百三十轮：卡片上能看到那条草稿用了哪些文件（`draft-manifest-view.ts`，§26.58）——清单从 facts 走到界面 |
+| 2026-12-05 | 第二百三十一轮：草稿里该有几条轨，以及一条写错的口径（`draft-manifest.ts`，§26.59）——轨结构进 facts；视频模板循环口径改正 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6292,4 +6293,18 @@ PASS 文档未过期（0.1s）
 **为什么 MP4 侧不渲染**：MP4 的 segments 就是成片本身，清单没有额外信息；剪映侧才有「草稿里的轨 ↔ 磁盘文件」这层对应。
 
 **验收**：`tests/draft-manifest-view.test.ts` 6 例（按文件数概括、逐段区间与角色、无清单返回 null、缺失字段占位、空段说明白、卡片只对剪映侧渲染）。全量 **294 文件 / 1864 用例 PASS**；`npx tsc -b --noEmit` 0 error。
+
+### 26.59 草稿里该有几条轨，以及一条写错的口径（2026-12-05，第二百三十一轮）
+
+**补的**：`draftTracks(spec)`（`src/main/edit-plan/draft-manifest.ts`）按 CEP 算出**应有**轨结构：
+
+- `main`：`startMs 0`、`durationMs` = 各段 `srcOutMs - srcInMs` 之和、`itemCount` = 段数；
+- `outro`：从主轨末尾开始，`itemCount 1`；
+- `template`：`startMs 0`、`durationMs` = 主轨 + 片尾；图片模板 `itemCount 1`，视频模板 `ceil(总长 / 模板时长)`（与适配器 `jianying-adapter.ts:127-140` 的铺满 + 裁尾一致）。
+
+端口返回 `tracks`，`finishJianying` 写进 `facts.tracks`。**它是期望值，不是从草稿读回的**——交付侧只看得到时间线数量，看不到每条轨放了什么；文档里也这么写，免得被当成实测。
+
+**顺手修的真错**：`src/shared/policy-notes.ts` 的 `video-template-loop` 原写「按「不循环」写入（只有图片模板标循环）」，与代码相反——适配器对视频模板是**重复铺满、末条裁齐**。这条文案会让用户基于错误前提拍板，改成如实描述，并把问题重述为「契约里的 `overlay.loop` 要不要如实反映实际行为」：字段现在只作登记，换人改实现时照它理解就会把铺满改成只出现一次。
+
+**验收**：`tests/edit-plan-draft-manifest.test.ts` 8 例（原 5 + 主轨/片尾轨/图片与视频模板轨 3 例）；`tests/policy-notes.test.ts` 6 例（原 4 + 口径不得写「不循环」2 例，其中一条直接断言适配器源码里有铺满循环）。全量 **294 文件 / 1869 用例 PASS**；`npx tsc -b --noEmit` 0 error。
 

@@ -698,6 +698,8 @@ export interface JianyingPortResult {
   sequence: string[];
   /** 这次草稿用了哪些文件、哪一段源码（§26.57）；旧版把等价信息写进 workflow manifest。 */
   manifest?: DraftManifest;
+  /** 应有轨结构（主轨 / 片尾 / 模板），按 CEP 算，不是从草稿读回（§26.59）。 */
+  tracks?: Array<{ role: "main" | "outro" | "template"; startMs: number; durationMs: number; itemCount: number }>;
 }
 
 export interface DeliveryPortContext {
@@ -968,6 +970,7 @@ function finishJianying(
     durationMs: result.sumDurationUs === null ? null : Math.round(result.sumDurationUs / 1000),
     sequence: result.sequence,
     manifest: result.manifest ?? null,
+    tracks: result.tracks ?? null,
   };
   return settle(row, plan, checks, facts, now, () => {
     // 回填子行也要带状态：settle 的条件更新若因取消而未生效，这里就不该再挂草稿行。

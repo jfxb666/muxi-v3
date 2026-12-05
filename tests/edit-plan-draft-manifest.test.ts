@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftManifest } from "../src/main/edit-plan/draft-manifest";
+import { draftManifest, draftTracks } from "../src/main/edit-plan/draft-manifest";
 import { buildCepSpec } from "./helpers/cep-fixture";
 import type { CepSpec } from "../src/main/edit-plan/schemas";
 
@@ -46,5 +46,33 @@ describe("清单进交付任务的 facts（§26.57）", () => {
     const service = readFileSync("src/main/services/delivery-service.ts", "utf8");
     expect(service).toContain("manifest: result.manifest ?? null");
     expect(service).toContain("manifest?: DraftManifest");
+  });
+});
+
+describe("草稿里该有几条轨（§26.59）", () => {
+  const spec = buildCepSpec();
+
+  it("只有主轨时：起始 0、时长等于各段之和、条目数等于段数", () => {
+    const tracks = draftTracks(spec);
+    expect(tracks).toHaveLength(1);
+    expect(tracks[0].role).toBe("main");
+    expect(tracks[0].startMs).toBe(0);
+    expect(tracks[0].itemCount).toBe(spec.segments.length);
+    const sum = spec.segments.reduce((total, segment) => total + segment.srcOutMs - segment.srcInMs, 0);
+    expect(tracks[0].durationMs).toBe(sum);
+  });
+
+  it("片尾轨从主轨末尾开始", () => {
+    const withOutro = { ...spec, outro: { kind: "asset" as const, assetId: "a1", libraryId: null, relPath: "outro.mp4", assetSha256: null, durationMs: 3000, displayName: "片尾" } } as CepSpec;
+    const tracks = draftTracks(withOutro);
+    expect(tracks[1]).toMatchObject({ role: "outro", startMs: tracks[0].durationMs, durationMs: 3000, itemCount: 1 });
+  });
+
+  it("图片模板一条铺满；视频模板按时长重复铺满并裁尾", () => {
+    const image = { ...spec, template: { kind: "asset" as const, assetId: "a1", libraryId: null, relPath: "tpl.png", assetSha256: null, durationMs: 500, displayName: "模板" } } as CepSpec;
+    expect(draftTracks(image)[1].itemCount).toBe(1);
+    const video = { ...spec, template: { kind: "asset" as const, assetId: "a1", libraryId: null, relPath: "tpl.mp4", assetSha256: null, durationMs: 4000, displayName: "模板" } } as CepSpec;
+    const mainMs = draftTracks(video)[0].durationMs;
+    expect(draftTracks(video)[1].itemCount).toBe(Math.ceil(mainMs / 4000));
   });
 });
