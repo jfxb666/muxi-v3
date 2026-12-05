@@ -29,7 +29,7 @@ vi.mock("../src/main/database/connection", () => ({
 }));
 
 import { createEditPlanFromVariant, getEditPlan } from "../src/main/services/edit-plan-service";
-import { aggregateDelivery, getDeliveryJob, startDelivery } from "../src/main/services/delivery-service";
+import { aggregateDelivery, getDeliveryJob, listDeliveryJobs, startDeliveries, startDelivery } from "../src/main/services/delivery-service";
 import { runDeliveryTickOnce } from "../src/main/services/delivery-driver";
 import { createDefaultDeliveryPorts } from "../src/main/services/delivery-ports";
 import { preflightDelivery } from "../src/main/services/delivery-preflight";
@@ -144,6 +144,62 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
       const aggregate = aggregateDelivery(plan.id);
       report("聚合", aggregate.overall === "succeeded", `overall=${aggregate.overall}`);
 
+
+      // ── 7a. 批量入口（§26.24）：一次交付多条、跑完、再交一次仍幂等、整批重建 ──
+      const VARIANT_B = "44444444-4444-4444-8444-444444444444";
+      db.prepare(`INSERT INTO variants (id, batch_id, strategy_type, title) VALUES (?, ?, 'auto', '验收方案 B')`).run(VARIANT_B, BATCH_ID);
+      ["hook", "body", "ending"].forEach((role, index) => {
+        seg.run(`sb${index}`, VARIANT_B, assetIds[index], index, role, [0, 300, 0][index], [500, 1200, 800][index]);
+      });
+      const planB = createEditPlanFromVariant({ variantId: VARIANT_B, createdBy: "acceptance-run" }).plan;
+      const expectedFor = (items: typeof plan[]) => Object.fromEntries(items.map((item) => [item.id, item.specSha256]));
+      const envPreflight = { ready: preflightReady, checks: preflight.checks };
+
+      const batch1 = startDeliveries({
+        editPlanIds: [plan.id, planB.id],
+        expectedSpecSha256: expectedFor([plan, planB]),
+        targets: ["mp4"],
+        preflight: envPreflight,
+      });
+      report("批量交付", batch1.failed.length === 0 && batch1.started.length === 2,
+        `started ${batch1.started.length} / failed ${batch1.failed.length}` +
+        (batch1.failed.length === 0 ? "" : `（${batch1.failed.map((item) => item.code).join(",")}）`));
+
+      // 批量跑完：与单条同一套端口，只是任务多了几条。
+      for (let tick = 0; tick < 8; tick += 1) {
+        await runDeliveryTickOnce(undefined, createDefaultDeliveryPorts());
+        const pending = listDeliveryJobs({ projectId: PROJECT_ID }).filter((item) => item.status === "queued" || item.status === "running");
+        if (pending.length === 0) break;
+      }
+      const jobsForB = () => listDeliveryJobs({ projectId: PROJECT_ID, editPlanId: planB.id });
+      const settledB = jobsForB()[0]!;
+      report("批量执行", settledB.status === "succeeded", `方案 B ${settledB.id.slice(0, 8)} status=${settledB.status} attempt=${settledB.attempt}`);
+
+      const beforeReuse = jobsForB().length;
+      const batch2 = startDeliveries({
+        editPlanIds: [plan.id, planB.id],
+        expectedSpecSha256: expectedFor([plan, planB]),
+        targets: ["mp4"],
+        preflight: envPreflight,
+      });
+      report("批量幂等", batch2.failed.length === 0 && jobsForB().length === beforeReuse,
+        `方案 B 任务数 ${beforeReuse} → ${jobsForB().length}（成功后不应换新任务）`);
+
+      // 重建不是换行：同一个 deliveryKey 复用同一行，清空尝试次数与结果，从第 1 次重来（§15.5）。
+      const batch3 = startDeliveries({
+        editPlanIds: [planB.id],
+        expectedSpecSha256: expectedFor([planB]),
+        targets: ["mp4"],
+        mode: "recreate",
+        preflight: envPreflight,
+      });
+      const recreated = jobsForB()[0]!;
+      report("批量重建",
+        batch3.failed.length === 0 && recreated.id === settledB.id && recreated.mode === "recreate" && recreated.attempt === 0 && recreated.status === "queued",
+        `任务 ${recreated.id.slice(0, 8)} mode=${recreated.mode} attempt=${recreated.attempt} status=${recreated.status}`);
+
+      const reuseCheck = planB.checks.find((check) => check.id === "batch_hook_reuse");
+      report("复用账", reuseCheck != null, reuseCheck ? `${reuseCheck.status}：${reuseCheck.message}` : "检查缺失");
       // ── 8. 数据自洽：跑完一条完整交付后，库里不该有状态与产物矛盾 ──
       const audit = auditDeliveryJobs({ projectId: PROJECT_ID });
       const auditDetail = `检查 ${audit.checked} 条交付任务，不一致 ${audit.issues.length} 项`;

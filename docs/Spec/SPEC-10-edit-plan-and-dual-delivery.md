@@ -1607,6 +1607,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十三轮：自检补素材存在性（`src/main/services/delivery-consistency.ts` 的 `planSources`，§26.21）——`source_material` 只在创建/校验时跑过，素材被删后计划仍显示可交付 |
 | 2026-12-05 | 第一百九十四轮：重建任务的语义（`src/renderer/src/lib/delivery-mode-note.ts`，§26.22）——`mode: recreate` 失败与普通失败长得一样，用户会把「重建」当「重试」 |
 | 2026-12-05 | 第一百九十五轮：批量重建（`src/renderer/src/lib/delivery-batch-recreate.ts`，§26.23）——`startMany` 早就有 `mode`，界面却只发 `ensure`，整批失败只能一条条点 |
+| 2026-12-05 | 第一百九十六轮：验收脚本覆盖批量（`tests/acceptance-run.test.ts`，§26.24）——主路径只跑单条，批量交付/幂等/重建/复用账此前没有机器可跑的证据 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5662,3 +5663,30 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **为什么候选只看最近一次交付**：`deliveryKey` 保证同一份规格同档位只有一条任务；但计划改过（新版本）或重建过，就会有**多条**任务属于同一计划。用「最近一条」判断当前状态，比「曾经失败过」更诚实——后者会把修好之后又失败的历史也算进来。
 
 **验收**：`tests/delivery-batch-recreate.test.ts` 5 例（只挑最近失败的、早败后成不挑、不可交付不挑、次数用尽被标出、文案含「换新任务」与用尽条数）。`npx tsc -b --noEmit` 0 error；全量首跑 4 例超时（两例真 FFmpeg 的片尾用例 6s、两例 workflow 重用例 8–10s），原样复跑 **265 文件 / 1732 用例全 PASS**——并行 + 真编码/真 fs 的既有抖动，不放宽阈值。
+
+### 26.24 验收脚本只跑了单条：批量入口没有机器可跑的证据（2026-12-05，第一百九十六轮）
+
+**缺口**：`npm run acceptance` 覆盖的是「一条方案 → CEP → 预检 → 交付 → QA → 聚合 → 自检 → 诊断包」这条主路径。而 §26.23 之后，面板上的主要动作变成了**批量**：交付整批、再造一次、整批重建。这三件事只有单测（各自断言函数），没有一条命令能把它们连同真 FFmpeg 一起跑一遍并打印结论。
+
+对「验收」来说这是要命的：单测证明函数对，`npm run acceptance` 才证明**串起来也对**。
+
+**做法**（`tests/acceptance-run.test.ts`，新增 5 行结论）：
+
+| 环节 | 断言 |
+| --- | --- |
+| 批量交付 | 两条计划一起 `startDeliveries` → `started 2 / failed 0` |
+| 批量执行 | 跑调度直到队列空 → 方案 B 的任务 `succeeded` |
+| 批量幂等 | 成功后再发一次 → 任务数 `1 → 1`，不换新任务 |
+| 批量重建 | `mode: "recreate"` → **同一行**、`mode=recreate`、`attempt=0`、回到 `queued` |
+| 复用账 | 方案 B 的 `batch_hook_reuse` 检查存在（本机 `warn`：片段没有候选指纹） |
+
+**两个被脚本纠正的判断**（都是我写断言时想当然了）：
+
+1. 第一版断言「重建产生一行新任务」→ 实测**复用同一行**。`deliveryKey` 唯一，重建的语义是「把这一行的尝试次数与结果清空」而不是「再插一行」；两条计划同规格时之所以不撞键，是 `startDelivery` 在跨计划命中时把 planId 混进了 key（§25.124）。断言改回「同一 id + `mode=recreate` + `attempt=0`」。
+2. 第二版仍有问题：方案 B 的任务此时还是 `queued`（批量只排队、没跑），而重建只重置**终态**行，于是 `mode` 原样返回 `ensure`。这不是 bug，是我把「重建」当成了「随时可重置」。脚本因此补了一步「批量执行」——先把队列跑空，再谈重建。
+
+**证据落盘**：`docs/acceptance/2026-12-04-spec-10/evidence/acceptance-run-2026-12-05.txt`（头部记 HEAD `daaa89e`、node、capcut-cli，正文 17 行结论，末行 `exit=0`）。`ACCEPTANCE_REPORT.md` 的 AC-3 机器侧与命令表改指这份新证据，行数 10/10 → 17/17。
+
+**为什么仍放在 vitest 里**：服务层经连接层依赖 `app.getPath("userData")`，mock 由测试文件装；独立进程要复刻这套环境只会得到另一套不可信的脚手架。取舍的一直是「一份能贴进报告的干净输出 + 退出码」，不是「脱离测试运行器」（§25.32）。
+
+**验收**：`npm run acceptance` 17 行全 PASS、`exit=0`；`npx tsc -b --noEmit` 0 error；全量 **265 文件 / 1732 用例 PASS**；`npm run build` PASS。
