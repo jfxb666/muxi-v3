@@ -351,7 +351,7 @@ export function TasksPage() {
 
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-render-failed">{error}</ErrorBanner>}
 
-      {projectId && <ProjectDeliverySummaryCard projectId={projectId} />}
+      {projectId && <ProjectDeliverySummaryCard projectId={projectId} renderFailed={taskSummary.failed} />}
 
       {visibleTasks.length === 0 ? (
         <Panel padded>

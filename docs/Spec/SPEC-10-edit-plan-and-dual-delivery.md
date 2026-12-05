@@ -1637,6 +1637,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百二十三轮：自检报告可复制（`delivery-audit-view.ts`，§26.51）——按类型分组、带处置说明，空清单只两行 |
 | 2026-12-05 | 第二百二十四轮：概览页直达自检（`delivery-deep-link.ts`，§26.52）——发现不一致不再要用户自己找过去 |
 | 2026-12-05 | 第二百二十五轮：交付链路的回去入口（`delivery-return-link.ts`，§26.53）——看完自检不再只能后退 |
+| 2026-12-05 | 第二百二十六轮：同一页面两套数字的边界（`delivery-scope-note.ts`，§26.54）——说明渲染任务与交付任务互不包含 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6209,4 +6210,18 @@ PASS 文档未过期（0.1s）
 **边界**：目标地址是固定的三个页面，不读 `history.back()`——后退在 SPA 里会退到上一个选中态，用户要的是「回去继续处理」。说明文字按入口类型分三档，而不是一句通用的「返回」。
 
 **验收**：`tests/delivery-return-link.test.ts` 7 例（三目标同项目、`encodeURIComponent`、空 projectId 返回空、三种提示、面板渲染返回条）。全量 **289 文件 / 1833 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
+
+### 26.54 同一页面两套数字的边界（2026-12-05，第二百二十六轮）
+
+**问题**：任务页顶部三张卡（进行中 / 失败·取消 / 已完成）数的是 **渲染任务**（编码成片），紧接着的交付摘要数的是 **交付任务**（CEP → MP4 / 剪映草稿）。两者互不包含：渲染成功但草稿交付失败是常态，渲染失败时也可能根本没有交付任务。两个数字挨着放而不说明范围，用户会当成同一件事的两种说法。
+
+**做法**：`src/renderer/src/lib/delivery-scope-note.ts`
+
+- `deliveryScopeLabel(summary)`：0 条时写「还没有交付任务」，否则「交付任务 N 条」；
+- `crossScopeNote(renderFailed, deliveryFailed)`：两类都有失败 → 「渲染失败 2 条 · 交付失败 1 条：前者是编码，后者是草稿或成片交付，互不包含」；只有一边 → 「…（上面另一项为空是正常的：两类任务互不包含）」；都没失败 → `null`（不多说一句）；
+- `ProjectDeliverySummaryCard` 新增可选 `renderFailed`，渲染 `data-testid="cross-scope-note"`；`TasksPage` 把顶部的 `taskSummary.failed` 传下去。
+
+**不做的**：不合并两个数字、不改渲染任务的定义。合并会掩盖「编码没问题但草稿交付挂了」这种最需要看清的状态；要的是让用户知道自己在看哪一层。
+
+**验收**：`tests/delivery-scope-note.test.ts` 6 例（0 条措辞、数量与范围、两类都失败、单边解释、无失败不多说、卡片与页面接线）。全量 **290 文件 / 1839 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
 
