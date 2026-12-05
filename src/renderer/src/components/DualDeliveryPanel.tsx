@@ -63,6 +63,8 @@ import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEn
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
 import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
+import { useNavigate } from "react-router-dom";
+import { tasksLinkForVariant } from "../lib/delivery-task-link";
 import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-sync";
 import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory } from "../lib/delivery-selection-memory";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
@@ -119,6 +121,7 @@ const PLAN_PAGE_SIZE = 30;
 
 export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: string; initialPlanId?: string }) {
   // 注意：hooks 必须在任何 return 之前——空 projectId 的守卫放在调用点（ExportPage）。
+  const navigate = useNavigate();
   const [plans, setPlans] = useState<EditPlanRow[]>([]);
   // 计划行的交付足迹：一次请求拿全项目，不逐行查（§25.111）。
   const [deliveryCounts, setDeliveryCounts] = useState<Map<string, import("../../../shared/schemas/delivery-ipc").PlanDeliveryCountDto>>(new Map());
@@ -1005,6 +1008,17 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
             {aggregate && <Chip tone={anyActive ? "warning" : aggregate.overall === "succeeded" ? "mint" : aggregate.overall === "partial" ? "warning" : "neutral"}>
               {aggregate.overall === "not_started" ? "未开始" : aggregate.overall === "partial" ? "部分成功" : aggregate.overall}
             </Chip>}
+            {tasksLinkForVariant(projectId, plan?.variantId ?? null) && (
+              <button
+                type="button"
+                className="text-[10px]"
+                style={{ color: "var(--color-accent)" }}
+                onClick={() => navigate(tasksLinkForVariant(projectId, plan?.variantId ?? null) as string)}
+                data-testid="plan-task-link"
+              >
+                看该方案的渲染任务
+              </button>
+            )}
             <Chip tone={healthChip(health).tone} title={healthChip(health).detail}>
               {healthChip(health).label}
             </Chip>

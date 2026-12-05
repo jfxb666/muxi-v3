@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../components/ui";
 import { StatusBadge } from "../components/StatusBadge";
 import { ErrorBanner, PageHeader, Panel, PanelHead, cx } from "../components/ui";
 import { ProjectDeliverySummaryCard } from "../components/ProjectDeliverySummaryCard";
+import { filterTasksByVariant, variantFilterLabel } from "../lib/delivery-task-link";
 
 interface TaskRow {
   id: string;
@@ -129,6 +130,8 @@ export function TasksPage() {
   const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get("task"));
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
+  // 从导出页带过来「只看该方案」（§25.152）。
+  const [variantFilter, setVariantFilter] = useState<string>(() => searchParams.get("variant") ?? "");
   const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -220,11 +223,12 @@ export function TasksPage() {
 
   const hasActive = useMemo(() => tasks.some((task) => activeStatuses.includes(task.status)), [tasks]);
   const visibleTasks = useMemo(() => {
+    const scoped = filterTasksByVariant(tasks, variantFilter);
     const normalized = query.trim().toLocaleLowerCase();
-    if (!normalized) return tasks;
-    return tasks.filter((task) => [taskTitle(task), task.id, task.status, task.progress_stage, task.error_code || "", task.error_message || "", task.output_path, task.variant_title || "", task.batch_name || ""]
+    if (!normalized) return scoped;
+    return scoped.filter((task) => [taskTitle(task), task.id, task.status, task.progress_stage, task.error_code || "", task.error_message || "", task.output_path, task.variant_title || "", task.batch_name || ""]
       .some((value) => value.toLocaleLowerCase().includes(normalized)));
-  }, [tasks, query]);
+  }, [tasks, query, variantFilter]);
   const taskSummary = useMemo(() => ({
     active: tasks.filter((task) => activeStatuses.includes(task.status)).length,
     failed: tasks.filter((task) => retryStatuses.includes(task.status)).length,
@@ -332,6 +336,17 @@ export function TasksPage() {
           <input className="mui-input min-w-[180px] flex-1 sm:max-w-[320px]" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务、方案、批次或错误…" aria-label="搜索当前任务列表" />
         </div>
         <div className="text-[10px]" style={{color:"var(--color-text-dim)"}}>当前筛选载入 {tasks.length} 条 · 匹配 {visibleTasks.length} 条 · 每 2.5 秒自动同步</div>
+        {variantFilter && (
+          <button
+            type="button"
+            className="ml-2 inline-flex items-center gap-1 text-[10px]"
+            style={{ color: "var(--color-accent)" }}
+            onClick={() => setVariantFilter("")}
+            data-testid="task-variant-filter"
+          >
+            {variantFilterLabel(visibleTasks.length)} · 清除
+          </button>
+        )}
       </section>
 
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-render-failed">{error}</ErrorBanner>}

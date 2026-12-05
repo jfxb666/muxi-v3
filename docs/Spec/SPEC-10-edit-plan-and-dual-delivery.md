@@ -4565,3 +4565,21 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **224 文件 / 1527 用例 PASS**；`npm run build` PASS。
 
 **过程记录**：模板字符串写进 bash 的 `node -e "…"` 里被 shell 吃掉（`navigate()` 变成零参数，tsc 报 `Expected 1-2 arguments, but got 0`），改用 `edit` 工具写那一行——这是本轮第二次踩同一个坑（前一次在 §25.146 的 `sed`）。
+
+### 25.152 从计划回到它的渲染任务，不靠眼睛找（2026-12-05，第一百五十二轮）
+
+**问题**：上一轮打通了任务页 → 导出页；反向没有。选中一条计划后想知道「它的渲染任务跑成什么样」是自然的下一个问题，但任务页有几百条，翻找等于没有这一步。
+
+**做法**：
+
+- `src/renderer/src/lib/delivery-task-link.ts`：`tasksLinkForVariant(projectId, variantId)`（缺一个就返回 `null`，不指路）、`filterTasksByVariant`（空条件返回**同一引用**）、`variantFilterLabel(count)`；
+- 面板标题栏加「看该方案的渲染任务」，跳到 `/project/<id>/tasks?variant=<variantId>`；
+- `TasksPage` 读 `?variant=`，`visibleTasks` 先按方案过滤再走搜索词；顶部显示「只看该方案 · N 条 · 清除」，清除即恢复全量。
+
+**为什么按 `variant_id` 而不是计划 id**：任务行没有 `edit_plan_id`（渲染任务先于 CEP 存在），而 `variant_id` 是两边的公共键。用计划 id 会得到一个永远为空的过滤。
+
+**测试**：`tests/delivery-task-link.test.ts` 4 例（链接生成、过滤、引用不变、标签）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **225 文件 / 1531 用例 PASS**；`npm run build` PASS。
+
+**过程记录（两处自伤，都被工具当场抓住）**：①用 `node -e` 做字符串替换时，模板字符串被 shell 吃掉，`navigate()` 变成零参；②替换的锚点文本包含 `</div>` 与它自己的文字，结果把「当前筛选载入 N 条 …」整句吞掉——读完文件发现后补回。**替换前先 `read` 目标行，锚点不要跨内容边界**。
