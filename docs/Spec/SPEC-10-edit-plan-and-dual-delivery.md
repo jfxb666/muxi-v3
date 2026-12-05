@@ -1593,6 +1593,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百七十七轮：批次级交付的挑选规则（`delivery-batch-select.ts`，§26.5）——同方案只交最高版本，并把「一草稿多时间线」的差距与三方案写进 §26.5 |
 | 2026-12-05 | 第一百七十八轮：音频落点吸附（`src/main/edit-plan/audio-snap.ts`+`src/main/media/silence-probe.ts`+`src/main/services/edit-plan-silence.ts`，§26.6/§26.7）——把旧版 audio-snap 补成「只建议不自动应用」，并留下十个阶段的对照矩阵 |
 | 2026-12-05 | 第一百七十九轮：吸附建议接线（`muxi:editPlans:snap` + `src/renderer/src/lib/delivery-snap-view.ts`，§26.7）——把「可挪几处、为什么有不吸的」说成一句人话，界面只给建议不给「应用」 |
+| 2026-12-05 | 第一百八十一轮：跨页面直达交付（`src/renderer/src/lib/delivery-deep-link.ts` + 批次页/导出页/面板，§26.9）——批次页每条方案多一个「交付」，URL 优先于记忆 |
 | 2026-12-04 | 第一百零六轮：列表批量回查（`readExtras` + `toView(row, extras?)`，§25.106）——回查次数与行数脱钩（40 行从 160 次降到 4 次） |
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
@@ -5257,3 +5258,28 @@ expect(service).not.toContain("export interface BackupManifest {");
 | `tests/edit-plan-window-tolerance.test.ts` | 3 | 75s 对 60s+30s 容差 → pass 且文案含容差；105s → fail 且计划 `rejected`；下限不给容差 |
 
 全量 **249 文件 / 1654 用例**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 26.9 两条路径之一是死路：批次页看到方案，却回不到它的交付（2026-12-05，第一百八十一轮）
+
+**问题**：双交付面板只在导出页。用户在批次页看方案列表时，每行只有「渲染」；想交付必须换页、再在计划表里按标题认人。方案名相近（同一批次里「三分钟反转」×5）时，认错一条就白跑一次渲染。
+
+**做法**：URL 就是接口，不新增 IPC。
+
+- `src/renderer/src/lib/delivery-deep-link.ts` 的 `exportRoute(projectId, { planId?, variantId? })`：有具体计划用 `?plan=`，只有方案用 `?variant=`；两者都给时 plan 优先（plan 更具体，一个方案可能有多版计划）。
+- 批次页每行加「交付」按钮（`data-testid="variant-deliver-<id>"`）跳到该路由。
+- 导出页用 `readDeliveryEntry(searchParams)` 解析，把 `initialPlanId` / `initialVariantId` 交给面板。
+
+**面板侧的优先级**（`DualDeliveryPanel`）：
+
+1. URL 的 `plan` 且确实在计划表里；
+2. 否则 `variant` 对应的**最新**计划（`planVersion` 降序取第一条）；
+3. 否则上次记忆；
+4. 否则列表第一条。
+
+第 2 条是这次的关键：从方案页过来的人手里只有方案 ID，他要的是「这条方案现在能交的那一版」，而不是某一版的具体 ID。
+
+**没有计划时说什么**：`variantEntryNotice()` 给一句话——「已定位到该方案：还没有可交付的 CEP，点『从方案生成 CEP』即可创建后再交付」。落点是正确的地方、少了第一步，不能显示成错误，也不能让面板空着让人以为页面坏了。
+
+**取舍**：没有做成「从方案页直接触发创建 CEP」。跳页只是导航，创建是写操作；写操作应当发生在用户看得见 CEP 的地方（导出页），否则用户在批次页点一下，后台就多出一条计划、版本号还前进了一位。
+
+**验收**：`tests/delivery-deep-link.test.ts` 6 例（plan 优先、无参数不塞空查询串、读回时去空白、提示指向下一步而非报错）。全量 **251 文件 / 1663 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。

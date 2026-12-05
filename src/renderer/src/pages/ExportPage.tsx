@@ -11,6 +11,7 @@ import {
 
 import { WorkflowStageFrame } from "../components/WorkflowStageFrame";
 import { DualDeliveryPanel } from "../components/DualDeliveryPanel";
+import { readDeliveryEntry } from "../lib/delivery-deep-link";
 interface ExportCandidate {
   render_job_id: string;
   output_path: string;
@@ -50,7 +51,8 @@ export function ExportPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const requestedRenderJobId = searchParams.get("renderJobId") || "";
-  const requestedPlanId = searchParams.get("plan") || "";
+  const entry = readDeliveryEntry(searchParams);
+  const requestedPlanId = entry.planId;
   const [candidates, setCandidates] = useState<ExportCandidate[]>([]);
   const [records, setRecords] = useState<ExportRecord[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -178,7 +180,9 @@ export function ExportPage() {
         <StatCard label="已导出" value={stats.exported} note="包含 SHA-256 记录" icon={History} tone="primary" />
       </div>
 
-      {projectId && <DualDeliveryPanel projectId={projectId} initialPlanId={requestedPlanId} />}
+      {projectId && (
+        <DualDeliveryPanel projectId={projectId} initialPlanId={entry.planId} initialVariantId={entry.variantId} />
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-[380px_minmax(0,1fr)] gap-3 items-start">
         <div className="space-y-3">

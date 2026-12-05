@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2, ClipboardList, Film, FolderOpen, Layers, Loader2, Play, RefreshCcw, RotateCcw,
   Scissors, ShieldAlert, ShieldCheck, Square, XCircle, ClipboardCopy,
@@ -14,6 +14,7 @@ import { describeRetryOutcome } from "../lib/delivery-queue";
 import { reuseNote } from "../lib/delivery-reuse-note";
 import { buildHandoffText } from "../lib/delivery-handoff";
 import { comparisonNote } from "../lib/delivery-comparison";
+import { variantEntryNotice } from "../lib/delivery-deep-link";
 import { escalateEnvironment } from "../lib/delivery-env-escalation";
 import { chainLines, chainSummary } from "../lib/delivery-chain-view";
 import { chainJump, scrollPlanIntoView } from "../lib/delivery-chain-jump";
@@ -127,7 +128,15 @@ function extractPreflightChecks(details: unknown): Array<{ id: string; message: 
 
 const PLAN_PAGE_SIZE = 30;
 
-export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: string; initialPlanId?: string }) {
+export function DualDeliveryPanel({
+  projectId,
+  initialPlanId,
+  initialVariantId = "",
+}: {
+  projectId: string;
+  initialPlanId?: string;
+  initialVariantId?: string;
+}) {
   // 注意：hooks 必须在任何 return 之前——空 projectId 的守卫放在调用点（ExportPage）。
   const navigate = useNavigate();
   const [plans, setPlans] = useState<EditPlanRow[]>([]);
@@ -200,6 +209,20 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
     return (await fn()) as IpcResult<T>;
   }, []);
 
+  // 从方案页跳过来时，目标可能是「该方案的最新计划」而不是某个具体 planId（§26.9）。
+  const variantPlans = useMemo(() => {
+    if (!initialVariantId) return [];
+    return plans
+      .filter((item) => item.variantId === initialVariantId)
+      .sort((left, right) => right.planVersion - left.planVersion);
+  }, [initialVariantId, plans]);
+
+  // 方案页带来的落点提示：只在「该方案还没有任何计划」时出现（§26.9）。
+  useEffect(() => {
+    if (!initialVariantId || loading) return;
+    if (variantPlans.length === 0) setNotice((current) => current ?? variantEntryNotice(initialVariantId));
+  }, [initialVariantId, loading, variantPlans.length]);
+
   const loadPlans = useCallback(async () => {
     const seq = ++loadSeq.current;
     const result = await call<EditPlanPage>(() => window.muxi.editPlans.list({ projectId, limit: PLAN_PAGE_SIZE }));
@@ -222,11 +245,19 @@ export function DualDeliveryPanel({ projectId, initialPlanId }: { projectId: str
     if (!selectedRef.current) {
       const memory = parsePlanMemory(window.localStorage.getItem(planMemoryKey(projectId)));
       // 从别的页面点过来的目标计划优先于记忆（§25.151）。
-      const preferred = initialPlanId && result.data.plans.some((item) => item.id === initialPlanId) ? initialPlanId : memory;
+      const newestForVariant = initialVariantId
+        ? result.data.plans
+            .filter((item) => item.variantId === initialVariantId)
+            .sort((left, right) => right.planVersion - left.planVersion)[0]?.id
+        : undefined;
+      const preferred =
+        (initialPlanId && result.data.plans.some((item) => item.id === initialPlanId) ? initialPlanId : undefined) ??
+        newestForVariant ??
+        memory;
       const restored = pickRestoredPlanId(result.data.plans, preferred);
       if (restored) setSelectedPlanId(restored);
     }
-  }, [call, projectId]);
+  }, [call, initialPlanId, initialVariantId, projectId]);
 
   const loadDelivery = useCallback(async (planId: string) => {
     if (!planId) {

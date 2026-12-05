@@ -1,8 +1,9 @@
 import { useEffect, useState, useCallback } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { Boxes, Plus, Play, RefreshCw, AlertTriangle, Wallet } from "lucide-react";
 import { PageHeader, ErrorBanner, NoticeBanner } from "../components/ui";
 import { WorkflowModeDetail } from "../components/WorkflowModeDetail";
+import { exportRoute } from "../lib/delivery-deep-link";
 
 interface BudgetStatus {
   scope: "project_ai_spend";
@@ -135,6 +136,7 @@ function QualityCard({ batchId, report }: { batchId: string; report: QualityRepo
 
 export function BatchesPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const navigate = useNavigate();
   const [batches, setBatches] = useState<Batch[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [error, setError] = useState<string | null>(null);
