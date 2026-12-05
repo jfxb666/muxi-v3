@@ -75,6 +75,8 @@ export function nativeSegmentsForPlan(
       height: source.height,
       fps: source.fpsNum / source.fpsDen,
       fileSizeBytes: sizeOf(sourcePath),
+      // 静音段：MP4 侧早就按 `audioMode` 关掉了音轨，草稿侧一直是照播（§26.117 补上）。
+      muted: segment.audioMode === "mute",
       // 适配器当前**不写字幕轨**（jianying-adapter.ts:97-100 的既定产品阶段），
       // 这里仍然透传证据，等字幕轨打开时不用再改映射。
       captions: plan.spec.captions.mode === "burned_in" ? plan.spec.captions.segments : undefined,

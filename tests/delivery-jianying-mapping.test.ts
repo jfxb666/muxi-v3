@@ -83,6 +83,33 @@ describe("CEP → 剪映映射（SPEC-10 §25.18）", () => {
     expect(items.map((item) => item.sourceStart)).toEqual([0, 40, 140]);
   });
 
+  it("静音段在草稿里按到 0，配音段不写 volume", () => {
+    const spec = buildCepSpec();
+    const segments = nativeSegmentsForPlan(planWith(spec), ROOT, { sizeOf }).map((segment, index) =>
+      index === 1 ? { ...segment, muted: true } : segment,
+    );
+    const compiled = buildCapcutTimelineSpec({
+      draftName: resolveDraftNameTemplate(spec.delivery.jianying.draftNameTemplate, { variantId: "v1", planVersion: 1 }),
+      displayName: spec.delivery.jianying.displayName,
+      width: spec.style.canvas.width,
+      height: spec.style.canvas.height,
+      fps: spec.style.canvas.fpsNum / spec.style.canvas.fpsDen,
+      segments,
+    });
+    const items = compiled.tracks[0].items;
+    // 静音段写 0；其它段不写，交给 capcut-cli 用默认音量 1。
+    expect(items[1].volume).toBe(0);
+    expect("volume" in items[0]).toBe(false);
+  });
+
+  it("计划里 audioMode=mute 的段映射成 muted", () => {
+    const spec = buildCepSpec();
+    const muted: CepSpec = { ...spec, segments: spec.segments.map((segment, index) => (index === 0 ? { ...segment, audioMode: "mute" as const } : segment)) };
+    const segments = nativeSegmentsForPlan(planWith(muted), ROOT, { sizeOf });
+    expect(segments[0].muted).toBe(true);
+    expect(segments[1].muted).toBe(false);
+  });
+
   it("草稿名来自模板时必须过适配器的命名规则", () => {
     const name = resolveDraftNameTemplate("muxi_${variantId}_v${planVersion}", { variantId: "v1", planVersion: 7 });
     expect(name).toBe("muxi_v1_v7");

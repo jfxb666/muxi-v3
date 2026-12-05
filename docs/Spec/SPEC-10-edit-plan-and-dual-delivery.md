@@ -1701,6 +1701,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十二轮：交付史条数上限要说出来（`delivery-chain-view.ts`、§26.114）——读满即可能被截断，标题与列表都标出 |
 | 2026-12-05 | 第二百九十三轮：队列读满时说清还有更早的没读（`DeliveryQueue.tsx`、§26.115）——上限提成 `JOB_PAGE_LIMIT` 与读取同源 |
 | 2026-12-05 | 第二百九十四轮：统计是「全量」，队列是「最近一批」（`delivery-stats-view.ts`、§26.116）——口径写进 chip 的悬停说明 |
+| 2026-12-05 | 第二百九十五轮：静音段在草稿里也要真的静音（`jianying-adapter.ts`、§26.117）——`volume: 0` 只写给静音段 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7016,3 +7017,16 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 改法（`src/renderer/src/lib/delivery-stats-view.ts`）：新增 `statsScopeNote()` 返回「按全部交付记录统计，不受队列读取条数影响」，拼进统计 chip 外层 `title`（与「取消不计入分母」「判定少于 3 次时不给成功率」并列）。
 
 `tests/delivery-stats-view.test.ts` +1 例。
+
+
+## 26.117 静音段在草稿里也要真的静音
+
+`audioMode: "mute"` 一直只对 MP4 生效：`delivery-ports.ts:143` 的 `hasAudio: source.hasAudio && segment.audioMode === "source"`。剪映侧 `delivery-jianying-input.ts` 从头到尾没碰过音频（`grep audio delivery-jianying-input.ts` 为空），草稿里每段都按素材原声播放——**同一份 CEP，MP4 是静音的，剪映草稿会出声**，这正是双交付最容易翻车的地方：用户在剪映里微调后导出，成片和预览不一致。
+
+capcut-cli 的 compile spec 支持逐条 `volume`（`node_modules/capcut-cli/dist/compile.js:985-986`，`item.volume !== undefined` 时写入 `segment.volume`），所以不需要新依赖：
+
+- `NativeTimelineSegment` 增 `muted?: boolean`（注释写明「计划里这段是静音的」）；
+- `buildCapcutTimelineSpec` 只在 `muted` 时写 `volume: 0`，其它段**不写**（保留 capcut-cli 的默认 1，避免把「本来有声音」也当成显式配置）；
+- `delivery-jianying-input.ts` 的 `nativeSegmentsForPlan` 把 `segment.audioMode === "mute"` 映射成 `muted`。
+
+`tests/delivery-jianying-mapping.test.ts` +2 例（静音段 `volume === 0` 且非静音段没有 `volume` 键、`audioMode: "mute"` 映射成 `muted`）。

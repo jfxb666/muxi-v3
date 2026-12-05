@@ -37,6 +37,8 @@ export interface NativeTimelineSegment {
   startMs: number;
   endMs: number;
   durationMs: number;
+  /** 计划里这段是静音的（`audioMode: "mute"`）：草稿里要把音量按到 0，否则剪映会出声（§26.117）。 */
+  muted?: boolean;
   captions?: NativeTimelineCaption[];
 }
 
@@ -76,7 +78,7 @@ export interface CapcutCompileSpec {
   tracks: Array<{
     type: "video";
     name: string;
-    items: Array<{ path?: string; text?: string; start: number; duration: number; sourceStart?: number; type?: "video" | "photo" }>;
+    items: Array<{ path?: string; text?: string; start: number; duration: number; sourceStart?: number; type?: "video" | "photo"; volume?: number }>;
   }>;
 }
 
@@ -109,6 +111,8 @@ export function buildCapcutTimelineSpec(input: NativeTimelineSpecInput): CapcutC
       duration: segment.durationMs / 1000,
       sourceStart: segment.startMs / 1000,
       type: "video",
+      // 只有静音段才写 0：其它段不写，让 capcut-cli 用它的默认 1。
+      ...(segment.muted ? { volume: 0 } : {}),
     });
     // ASR/transcript evidence is retained for story analysis, but subtitles are
     // intentionally not emitted into Jianying drafts in the current product phase.
