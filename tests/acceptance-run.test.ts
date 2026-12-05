@@ -225,6 +225,44 @@ describe("主路径验收：方案 → CEP → 预检 → 双交付 → QA → �
         `schema v${diagnostics.schemaVersion} / checks ${diagnostics.checks.length} 项 / audit ${diagnostics.audit.issues.length} 项 / events ${diagnostics.events.length} 条`,
       );
 
+      // ── 10. 残留：失败留下的草稿目录要能被自检逮到，删掉之后不再报 ─────
+      const orphanDir = join(work, "drafts", "MUXI-FAILED-1");
+      mkdirSync(orphanDir, { recursive: true });
+      writeFileSync(join(orphanDir, "draft_content.json"), "{}");
+      const orphanStart = startDelivery({
+        editPlanId: plan.id,
+        targets: ["jianying"],
+        mode: "recreate",
+        preflight: { ready: true, targets: ["jianying"], specSha256: plan.specSha256, checks: [] },
+      });
+      const orphanJobId = orphanStart.jobs.find((item) => item.target === "jianying")!.id;
+      // 直接写成「失败但留下了草稿现场」：这条路要验的是自检，不是真跑剪映（本机没有 5.9.x 种子，R11）。
+      // checks_json 是 {checks, facts} 两段：facts 里记失败现场，界面与自检都读它。
+      db.prepare("UPDATE delivery_jobs SET status = ?, checks_json = ?, error_code = ?, error_message = ? WHERE id = ?").run(
+        "failed",
+        JSON.stringify({
+          checks: [{ id: "draft_export", status: "fail", message: "结构自查没过" }],
+          facts: { draftPath: orphanDir, errorDetails: { draftPath: orphanDir, stage: "structure" } },
+        }),
+        "capcut_structure_failed",
+        "多时间线结构自查没过",
+        orphanJobId,
+      );
+      const auditWithOrphan = auditDeliveryJobs({ projectId: PROJECT_ID });
+      const orphanIssue = auditWithOrphan.issues.find((issue) => issue.kind === "draft_failed_orphan" && issue.path === orphanDir);
+      report(
+        "自检找残留",
+        orphanIssue != null && (orphanIssue.bytes ?? 0) > 0,
+        `报出 ${auditWithOrphan.issues.filter((issue) => issue.kind === "draft_failed_orphan").length} 个失败草稿残留（${orphanIssue?.path ?? "无"}，${orphanIssue?.bytes ?? 0} 字节）`,
+      );
+      rmSync(orphanDir, { recursive: true, force: true });
+      const auditAfterDelete = auditDeliveryJobs({ projectId: PROJECT_ID });
+      const stillReported = auditAfterDelete.issues.some((issue) => issue.kind === "draft_failed_orphan" && issue.path === orphanDir);
+      report(
+        "删掉不再报",
+        !stillReported,
+        `删目录后残留 ${auditAfterDelete.issues.filter((issue) => issue.kind === "draft_failed_orphan").length} 个（目录已不存在就不再提示）`,
+      );
       // ── 汇总输出 ───────────────────────────────────────────────
       const summary = lines.join("\n");
       // eslint-disable-next-line no-console

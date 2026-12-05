@@ -1664,6 +1664,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百五十轮：标出自检有多旧（`renderer/lib/delivery-audit-scope.ts`，§26.78）——手动刷新的界面必须让结论带上时刻 |
 | 2026-12-05 | 第二百五十一轮：任务 facts 只留一个读取口（`shared/job-facts.ts`，§26.79）——同一份形状不再在三个文件里各写一遍 |
 | 2026-12-05 | 第二百五十二轮：facts 强转的守卫（`tests/job-facts-guard.test.ts`，§26.80）——收拾干净之后再加一道棘轮 |
+| 2026-12-05 | 第二百五十三轮：验收补残留两行（`tests/acceptance-run.test.ts`，§26.81）——自检报出失败草稿残留、删掉后不再报，29/29 PASS |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6580,3 +6581,14 @@ PASS 文档未过期（0.1s）
 3. 自己去挖 `.outputPath/.draftPath/.errorDetails` 的文件不超过 3 个——界面可以展示这些值，但不该自己认字段名。
 
 第 3 条刻意留了余量而不是精确等于某个数：它挡的是「数据库形状的外泄」，不是文档洁癖；真需要新增一处时应该先问是不是又该收进 `job-facts`。
+
+
+## 26.81 验收补「残留」两行
+
+`npm run acceptance` 到 §26.52 是 26 行，§26.70–§26.79 的残留能力（失败草稿目录、体量、删除后不再报）一直没有可执行证据。
+
+新增两行：
+- **自检找残留**：把一条 jianying 任务直接置为 `failed`，`checks_json` 写 `{checks, facts:{draftPath, errorDetails}}`，真实建出那个目录 → `auditDeliveryJobs` 报 `draft_failed_orphan` 且 `bytes > 0`；
+- **删掉不再报**：删掉目录后再自检，同一路径不再出现在残留里。
+
+写法上的两点：直接改库而不是跑剪映，因为本机没有 5.9.x 种子（R11），这里要验的是自检读不读得到现场；`checks_json` 的形状是 `{checks, facts}` 两段，写成裸数组会让 `facts` 读成 `undefined`（第一次就这么错的）。
