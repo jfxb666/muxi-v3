@@ -79,6 +79,7 @@ import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 import { failureFocusText, failureSegmentIndex } from "../lib/delivery-failure-focus";
 import { revisionCanDeliver, revisionHandoffText, type RevisionHandoff } from "../lib/delivery-revision-handoff";
+import { batchFailureItems, type BatchFailureItem } from "../lib/delivery-batch-failures";
 import { planCheckNote } from "../lib/delivery-plan-checks";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
@@ -184,6 +185,8 @@ export function DualDeliveryPanel({
   const [busy, setBusy] = useState<string>("");
   /** 改版刚保存时记下它：条带上直接给「用新版交付」，不用用户滚回去找（§26.27）。 */
   const [revisionHandoff, setRevisionHandoff] = useState<RevisionHandoff | null>(null);
+  /** 批量交付没起来的那几条：汇总行只说「3 条」，这里逐条列出来（§26.28）。 */
+  const [batchFailures, setBatchFailures] = useState<BatchFailureItem[]>([]);
   // 锁定不可撤销（只能另存新版本），所以要一次确认；原生 confirm 会冻结渲染进程。
   const { confirm, dialog } = useConfirmRequest();
   const [loading, setLoading] = useState(true);
@@ -593,6 +596,7 @@ export function DualDeliveryPanel({
       // 局部成功是常态：按原因归组说清「起来几条、没起来几条」，不假装全成也不整批失败（§25.156）。
       const summary = summarizeBatchStart(result.data);
       setNotice(summary.line);
+      setBatchFailures(batchFailureItems(result.data, list));
       await loadOverview(selectedPlanId ?? "");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1933,6 +1937,49 @@ export function DualDeliveryPanel({
                   </div>
                 );
               })()}
+            </div>
+          ) : null}
+
+          {batchFailures.length > 0 ? (
+            <div
+              className="mb-2 rounded-[5px] px-3 py-2 text-[10.5px] leading-relaxed"
+              data-testid="batch-failures"
+              style={{ border: "1px solid var(--color-border-strong)" }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span style={{ color: "var(--color-warning, #f59e0b)" }}>
+                  这 {batchFailures.length} 条没起来：点「看这条」跳到对应计划，消息可原样复制
+                </span>
+                <button
+                  type="button"
+                  className="mui-chip text-[9.5px]"
+                  data-testid="batch-failures-dismiss"
+                  onClick={() => setBatchFailures([])}
+                >
+                  收起
+                </button>
+              </div>
+              <ul className="mt-1 space-y-1">
+                {batchFailures.map((item) => (
+                  <li key={item.editPlanId} className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[9.5px]">{item.planVersion === null ? "版本未知" : `v${item.planVersion}`}</span>
+                    <span className="font-mono text-[9.5px]" style={{ color: "var(--color-danger, #e06c75)" }}>{item.code}</span>
+                    <span className="text-[9.5px]" style={{ color: "var(--color-text-dim)" }}>{item.message}</span>
+                    <span className="text-[9.5px]">→ {item.action}</span>
+                    <button
+                      type="button"
+                      className="mui-chip text-[9px]"
+                      data-testid="batch-failure-open"
+                      onClick={() => {
+                        setSelectedPlanId(item.editPlanId);
+                        setBatchFailures([]);
+                      }}
+                    >
+                      看这条
+                    </button>
+                  </li>
+                ))}
+              </ul>
             </div>
           ) : null}
 

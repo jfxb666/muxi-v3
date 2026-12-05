@@ -1611,6 +1611,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百九十七轮：验收只跑成功路径（`tests/acceptance-run.test.ts`，§26.25）——补 5 行失败路径：坏素材 → `ffmpeg_exit` → 诊断包指到第 3 段 |
 | 2026-12-05 | 第一百九十八轮：失败段号进卡片与编辑器（`delivery-failure-focus.ts`、`DeliveryJobCard.tsx`、`EditPlanSegmentEditor.tsx`，§26.26）——顺带纠正「revise 没有入口」的误判 |
 | 2026-12-05 | 第一百九十九轮：改版后一键交付（`delivery-revision-handoff.ts`、`DualDeliveryPanel.tsx`，§26.27）——交付调用带显式 planId，不吃选中项的异步状态 |
+| 2026-12-05 | 第二百轮：批量失败逐条清单（`delivery-batch-failures.ts`、`DualDeliveryPanel.tsx`，§26.28）——汇总行之后能点开每一条 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5743,3 +5744,17 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **为什么不给 `rejected` 也放一个按钮让用户「试试看」**：服务端一定拒（`startDelivery` 只收 `validated|locked`），按下去只会让用户学会不信按钮。
 
 **验收**：`tests/delivery-revision-handoff.test.ts` 5 例（三档文案 + `canDeliver` + 面板源码断言「带显式 planId」与「只在当前计划是本条时显示」）。`npx tsc -b --noEmit` 0 error；全量 **267 文件 / 1743 用例 PASS**；`npm run build` PASS。
+
+### 26.28 批量失败要知道「是哪几条」（2026-12-05，第二百轮）
+
+**缺口**：批量交付后界面只有一行汇总：「3 条没起来：先处理预检列出的环境项」。用户知道有三条、知道该干什么，**但不知道是哪三条**——二十条计划里逐条点开去找，是把我们自己的工作量推给用户。
+
+**做法**：`src/renderer/src/lib/delivery-batch-failures.ts` 的 `batchFailureItems(result, plans)` 逐条产出 `{editPlanId, planVersion, code, message, action}`；面板在汇总行下方渲染清单 `data-testid="batch-failures"`，每条一行：`v3 · preflight_failed · 草稿库没有 5.9.x 模板 → 先处理预检列出的环境项`，末尾「看这条」按钮把该计划选中并收起清单。
+
+**三条口径**：
+
+1. **版本从计划列表取，取不到就写「版本未知」**——计划可能已被删除或换了库，不猜版本号；
+2. **消息保留服务端原文**，动作另给一列：原文用于贴进对话与搜日志，动作是我们的判断，两者混在一起就没法区分「系统说了什么」与「我们建议什么」；
+3. **未知错误码不编动作**，统一「查看错误信息」——编一句像样的假动作比不编更糟。
+
+**验收**：`tests/delivery-batch-failures.test.ts` 4 例（版本/动作映射、缺失计划写 null、未知码、空失败）。`npx tsc -b --noEmit` 0 error；全量 **268 文件 / 1747 用例 PASS**；`npm run build` PASS。
