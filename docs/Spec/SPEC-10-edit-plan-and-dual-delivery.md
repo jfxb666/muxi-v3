@@ -1632,6 +1632,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百一十八轮：口径行内提示（`delivery-plan-checks.ts`，§26.46）——有片尾且超窗的方案行上直接写「预算按主轨算」 |
 | 2026-12-05 | 第二百一十九轮：改版重算字幕（`edit-plan-service.ts`，§26.47）——片段一变，时间线相对的字幕坐标就全错位 |
 | 2026-12-05 | 第二百二十轮：字幕变化进提示（`caption-diff.ts`，§26.48）——改版后说清「动了几条」，烧录前可确认 |
+| 2026-12-05 | 第二百二十一轮：孤儿草稿自检（`delivery-consistency.ts`，§26.49）——已取代版本的草稿目录只报不删 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6115,4 +6116,20 @@ PASS 文档未过期（0.1s）
 **边界**：spec 结构不是预期形状（`captions.segments` 不是数组）时静默跳过，不猜也不崩；条数从 0 到 0 也不提示。
 
 **验收**：`tests/caption-diff.test.ts` 6 例 + `tests/caption-diff-note-wiring.test.ts` 2 例（面板确实拼上了，且结构异常时跳过）。全量 **283 文件 / 1808 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
+
+### 26.49 「孤儿草稿」：已取代版本的草稿目录还占着磁盘（2026-12-05，第二百二十一轮）
+
+**问题**：同一方案重新生成之后，旧版本的草稿目录不会自动消失。`draft_exports` 只记路径，没人回收——目录占着磁盘，而且会让剪映里出现两份名字相近的草稿。`§26.21` 的自检只管「计划引用的素材还在不在」，不看产物侧。
+
+**做法**：`orphanDrafts(projectId?)`（`src/main/services/delivery-consistency.ts`）查 `draft_exports JOIN edit_plans WHERE status = 'superseded'`，**只保留目录仍存在**的行，`auditDeliveryJobs` 把它作为 `plan_draft_orphan` 并入同一张清单，`DeliveryAuditResult` 增加 `draftsChecked`。
+
+三条边界：
+
+1. **只报不删**——删目录是破坏性动作，必须由人确认（与 `§26.21` 同一原则）；
+2. **目录不在就不报**——那不叫孤儿，叫已经清理过；
+3. **当前版本（`locked`/`validated`）不算孤儿**——它还能用，删了就是事故。
+
+**展示**：`delivery-audit-view.ts` 加「草稿目录属于旧版本」，排序放在最后（`4`）——它不影响交付正确性，只是磁盘卫生。
+
+**验收**：`tests/delivery-orphan-drafts.test.ts` 4 例（报一条并指明版本与时间线数 / 目录已删不报 / 当前版本不报 / 按项目过滤）。全量 **284 文件 / 1812 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run verify` 三步全绿。
 

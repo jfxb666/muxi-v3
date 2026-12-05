@@ -20,7 +20,8 @@ export type DeliveryInconsistencyKind =
   | "cancelled_with_artifact"
   | "succeeded_without_artifact"
   | "dangling_reference"
-  | "plan_source_missing";
+  | "plan_source_missing"
+  | "plan_draft_orphan";
 
 /**
  * 一条计划级问题：`jobId` 为空串。
@@ -46,6 +47,8 @@ export interface DeliveryInconsistency {
 
 export interface DeliveryAuditResult {
   checked: number;
+  /** 参与「孤儿草稿」检查的草稿行数。 */
+  draftsChecked: number;
   /** 参与素材检查的可交付计划数（validated / locked）。 */
   plansChecked: number;
   issues: DeliveryInconsistency[];
@@ -91,6 +94,17 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     }
   }
 
+  const drafts = orphanDrafts(input.projectId);
+  for (const draft of drafts) {
+    issues.push({
+      kind: "plan_draft_orphan",
+      jobId: "",
+      editPlanId: draft.editPlanId,
+      target: "",
+      detail: `计划 v${draft.planVersion} 已被取代，但它生成的草稿目录还在：${draft.draftName}（${draft.timelineCount} 条时间线）`,
+    });
+  }
+
   const plans = planSources(input.projectId);
   for (const plan of plans) {
     for (const relPath of plan.missing) {
@@ -104,9 +118,56 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     }
   }
 
-  return { checked: rows.length, plansChecked: plans.length, issues };
+  return { checked: rows.length, draftsChecked: drafts.length, plansChecked: plans.length, issues };
 }
 
+
+/**
+ * 属于「已被取代」版本的草稿目录（SPEC-10 §26.49）。
+ *
+ * 同一方案重新生成之后，旧版本的草稿目录不会自动消失：`draft_exports` 只记路径，
+ * 没人回收。目录占着磁盘、还会让用户在剪映里看到两个同名近似的草稿。
+ *
+ * 只报不删：删目录是破坏性动作，必须由人确认。目录已经不在了就不报——那不是「孤儿」，
+ * 那是已经被清理过。
+ */
+export interface OrphanDraft {
+  draftExportId: string;
+  editPlanId: string;
+  planVersion: number;
+  draftName: string;
+  draftPath: string;
+  timelineCount: number;
+}
+
+export function orphanDrafts(projectId?: string): OrphanDraft[] {
+  const db = getDatabase();
+  const sql = [
+    "SELECT d.id, d.edit_plan_id, d.draft_name, d.draft_path, d.timeline_count, p.plan_version",
+    "FROM draft_exports d",
+    "INNER JOIN edit_plans p ON p.id = d.edit_plan_id",
+    projectId ? "WHERE p.status = 'superseded' AND d.project_id = ?" : "WHERE p.status = 'superseded'",
+    "ORDER BY p.plan_version ASC",
+  ].join(" ");
+  const rows = (projectId ? db.prepare(sql).all(projectId) : db.prepare(sql).all()) as unknown as Array<{
+    id: string;
+    edit_plan_id: string;
+    draft_name: string;
+    draft_path: string;
+    timeline_count: number;
+    plan_version: number;
+  }>;
+  return rows
+    .filter((row) => fs.existsSync(row.draft_path))
+    .map((row) => ({
+      draftExportId: row.id,
+      editPlanId: row.edit_plan_id,
+      planVersion: row.plan_version,
+      draftName: row.draft_name,
+      draftPath: row.draft_path,
+      timelineCount: row.timeline_count,
+    }));
+}
 interface PlanRow {
   id: string;
   plan_version: number;
