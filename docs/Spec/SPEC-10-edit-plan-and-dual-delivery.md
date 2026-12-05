@@ -1689,6 +1689,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百八十轮：崩溃恢复记下崩在哪一步（`delivery-service.ts`，§26.102）——重排后仍能解释「为什么这次又慢」 |
 | 2026-12-05 | 第二百八十一轮：时间线读「崩在哪」（`delivery-timeline.ts`，§26.103）——数据有了，话也得说 |
 | 2026-12-05 | 第二百八十二轮：检查摘要接进界面（`DualDeliveryPanel.tsx`、§26.104）——写了没接的导出等于没有 |
+| 2026-12-05 | 第二百八十三轮：纯函数库无孤儿导出（`tests/renderer-lib-exports-used.test.ts`、§26.105）——导出即承诺，孤儿要么接错要么是死代码 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6850,3 +6851,15 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 现在按钮的 `title` 是 `<摘要>｜展开明细`：悬停即得 `检查 通过 12 · 提示 1｜展开明细`。没有失败或提示时按钮不出现，摘要自然也不出现（没有可展开的东西）。
 
 `tests/plan-check-summary-used.test.ts` 1 例：断言面板确实引入 `planCheckSummary` 且把它拼进 `title`——这类「写了没接」的回归，光靠单测发现不了。
+
+
+## 26.105 渲染层纯函数库没有孤儿导出
+
+`src/renderer/src/lib` 是纯函数层，导出就是承诺。扫一遍发现六处「导出但没人用」：
+
+- `captionKey`（`caption-diff.ts`）——真正的死代码，连自己文件里都没用，删掉；
+- `TIGHT_RATIO`、`quietDuration`、`isKnownHelpRoute`、`DEFAULT_IPC_SLOW_MS`、`RENDER_FAILURE_STATUSES`——只在自家文件内部使用，去掉 `export`。导出以后编译器就再也不帮你发现它变成孤儿了。
+
+守卫 `tests/renderer-lib-exports-used.test.ts`：扫每个 `export function` / `export const`，在同文件以外的 `src/` 与 `tests/` 里找一次引用；找不到就报 `文件: 名字`。注入 `ZzOrphanProbe` 反证会红，撤回后转绿——**先确认守卫真的会红**，再让它转绿。
+
+同类问题上一轮已经出现过一次（`planCheckSummary` 写了没接，§26.104）：那一次是人肉眼发现的，这一条让它以后能被机器发现。

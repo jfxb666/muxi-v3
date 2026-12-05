@@ -19,7 +19,7 @@ export const NOMINAL_BYTES_PER_SECOND = 400 * 1024;
 /** 每个任务的固定开销：起进程、解复用、QA、落库。 */
 export const JOB_OVERHEAD_MS = 5_000;
 /** 占用超过剩余空间的这个比例就算「紧张」。 */
-export const TIGHT_RATIO = 0.5;
+const TIGHT_RATIO = 0.5;
 
 export interface BudgetEstimate {
   jobs: number;

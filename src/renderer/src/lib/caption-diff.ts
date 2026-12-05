@@ -79,8 +79,3 @@ export function captionDiffNote(diff: CaptionDiff): string | null {
   if (diff.removed > 0) parts.push(`少了 ${diff.removed} 条`);
   return `字幕 ${diff.before} → ${diff.after} 条：${parts.join("、")}（烧录前确认一次）`;
 }
-
-/** 供逐字比对的稳定键，测试里也用得到。 */
-export function captionKey(caption: CaptionLike): string {
-  return keyOf(caption);
-}

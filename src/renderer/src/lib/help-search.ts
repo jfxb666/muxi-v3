@@ -49,7 +49,7 @@ export function getRelatedArticles(article: HelpArticle): HelpArticle[] {
 }
 
 // 校验 relatedRoutes 指向真实路由；含 :projectId 的路径由页面在拿到项目上下文后替换。
-export function isKnownHelpRoute(path: string): boolean {
+function isKnownHelpRoute(path: string): boolean {
   return knownHelpRoutes.has(path);
 }
 

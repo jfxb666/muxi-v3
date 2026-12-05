@@ -137,7 +137,7 @@ export const QUIET_HEARTBEAT_MS = 2 * 60_000;
  * 3. 阈值内返回 null：每行都挂一句「刚刚有动静」会把真正的问题行淹掉。
  */
 /** 心跳停顿的时长说法：秒/分钟/小时，取整到用户能感知的量级。 */
-export function quietDuration(ms: number): string {
+function quietDuration(ms: number): string {
   const seconds = Math.max(Math.round(ms / 1000), 1);
   if (seconds < 60) return `${seconds} 秒`;
   const minutes = Math.round(seconds / 60);

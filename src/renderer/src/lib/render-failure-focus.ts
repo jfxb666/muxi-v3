@@ -12,7 +12,7 @@ export interface RenderFailureLike {
 }
 
 /** 与任务页顶部「失败 / 取消」统计同一口径。 */
-export const RENDER_FAILURE_STATUSES = ["failed", "qa_failed"] as const;
+const RENDER_FAILURE_STATUSES = ["failed", "qa_failed"] as const;
 
 function stampOf(task: RenderFailureLike): string {
   return task.updated_at || task.created_at || "";

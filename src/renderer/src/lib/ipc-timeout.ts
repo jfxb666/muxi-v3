@@ -35,7 +35,7 @@ export interface InvokeTimeoutOptions {
 }
 
 export const DEFAULT_IPC_TIMEOUT_MS = 8000;
-export const DEFAULT_IPC_SLOW_MS = 1500;
+const DEFAULT_IPC_SLOW_MS = 1500;
 
 /**
  * 包一层超时。注意：超时后原请求仍然可能返回，必须自己兜住它的 rejection，
