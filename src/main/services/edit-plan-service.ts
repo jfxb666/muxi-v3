@@ -3,6 +3,7 @@ import { inImmediateTransaction } from "../database/transaction";
 import { generatePlanId, specSha256Of } from "../edit-plan/canonical";
 import { DeliveryError } from "../edit-plan/errors";
 import { isAutoRenderEligible } from "../ai/evidence-logic";
+import { checkContinuousSegments, loadProjectSeries } from "./continuous-range";
 import type { CepEnvelope, CepSpec } from "../edit-plan/schemas";
 import { deriveExpectedDurationMs } from "../edit-plan/time";
 import { parseCepSpec } from "../edit-plan/validate";
@@ -256,11 +257,13 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
       variantId: input.variantId ?? null,
       assetIds: spec.segments.map((segment) => segment.assetId),
     });
+    const continuityCheck = sourceContinuityCheck(input.projectId, spec);
     const checks = [
       ...semantics.checks,
       ...(windowCheck ? [windowCheck] : []),
       ...reuseChecks,
       ...sourceChecks,
+      ...(continuityCheck ? [continuityCheck] : []),
     ];
     const rejected =
       semantics.status === "rejected" ||
@@ -311,6 +314,35 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
  * 批次时长窗口（I13）。批次或窗口缺失时返回 null（不凭猜测拦人）。
  * ms → s 取半开区间：视频必须 >= min*1000 且 <= max*1000。
  */
+/**
+ * SPEC-09 连续成片自查（旧版 `validateVariant` 的硬约束，见 `src/main/services/continuous-range.ts`）。
+ *
+ * 旧版所有方案都由连续生成器产出，「中间不许剪掉内容」可以硬拦；新版允许高光混剪，
+ * 同一份规格在这里可能完全合法。所以这里只给**提示**：告诉用户这条方案不是连续成片、
+ * 哪几段跳了内容，要不要改由他决定（§26.16）。
+ *
+ * 复用旧版的 `checkContinuousSegments` 而不另写一份——同一规则两处实现，迟早分叉。
+ */
+function sourceContinuityCheck(projectId: string, spec: CepSpec): PlanCheck | null {
+  const series = loadProjectSeries(getDatabase(), projectId);
+  const violations = checkContinuousSegments(
+    spec.segments.map((segment) => ({
+      assetId: segment.assetId,
+      startMs: segment.srcInMs,
+      endMs: segment.srcOutMs,
+    })),
+    series
+  );
+  if (violations.length === 0) return null;
+  return {
+    id: "seg_source_continuity",
+    level: "L2",
+    status: "warn",
+    severity: "warning",
+    message: `这条方案不是 SPEC-09 连续成片：${violations.slice(0, 3).join("；")}`,
+    evidence: { violations: violations.slice(0, 10), total: violations.length },
+  };
+}
 /**
  * 候选资格（旧版 `validateVariant` 的三条硬规则）。
  *

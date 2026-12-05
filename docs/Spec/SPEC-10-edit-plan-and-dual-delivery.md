@@ -1599,6 +1599,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零五轮：队列行显示心跳停顿（`DeliveryJobView.heartbeatAt` + `heartbeatNote`，§25.105）——“rendering 42%”不再分不清“在跑”与“死了” |
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
 | 2026-12-05 | 第一百八十七轮：候选资格三条规则（`src/main/services/edit-plan-service.ts` 的 `variantSourceChecks`，§26.15）——旧版 `validateVariant` 拦下的「未过审 / 证据不可自动渲染 / 候选重复使用」，新版此前一条都没重放 |
+| 2026-12-05 | 第一百八十八轮：SPEC-09 连续性自查（`sourceContinuityCheck` 复用 `checkContinuousSegments`，§26.16）——旧版可硬拦是因为它没有高光混剪，新版只提示 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5436,3 +5437,27 @@ expect(service).not.toContain("export interface BackupManifest {");
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **257 文件 / 1693 用例 PASS**；`npm run build` PASS。
 
 **仍未重放的一条**：`checkContinuousSegments`（SPEC-09 连续性：成片必须是原片的一段连续区间，中间不许剪掉内容）。它依赖 `loadProjectSeries` 的整剧集序列，属于「计划级判断需要项目级上下文」，本轮没有强行塞进来——已记入 `§26.2` 待办。
+
+### 26.16 SPEC-09 连续性：旧版可以硬拦，新版只能提示（2026-12-05，第一百八十八轮）
+
+**旧版规则**：`validateVariant`（`src/main/services/variant-validator.ts:116-120`）调用 `checkContinuousSegments`（`src/main/services/continuous-range.ts:137`），把方案片段与整剧集序列比对，任一条不满足就 `failed`：
+
+- 片段不许超出素材时长；
+- 相邻片段必须落在相邻剧集（`currentAsset.index === previousAsset.index + 1`）；
+- 前一段必须播到该集结尾（容差 `EDGE_TOLERANCE_MS = 150`）；
+- 后一段必须从该集开头开始；
+- 同一素材不许在一方案里出现两次。
+
+**为什么新版不能照抄成 fail**：旧版所有方案都由连续生成器（`expandToDuration` / `expandContinuousRange`）产出，「中间不许剪掉内容」是生成器的必然结果，所以校验可以硬拦而不会误伤。新版允许**高光混剪**——一条方案故意跳过中间内容是完全合法的编辑选择。把这条规则照搬成 `fail`，会把新版最正常的用法判死。
+
+**做法**：`src/main/services/edit-plan-service.ts` 新增 `sourceContinuityCheck(projectId, spec)`，产出 L2 `seg_source_continuity`，**状态恒为 `warn`**，消息写明「这条方案不是 SPEC-09 连续成片」并列出前三条违规，`evidence` 带完整列表（最多 10 条）。不参与 `rejected` 判定。
+
+**关键实现选择：复用而不是重写**。直接 import 旧版的 `checkContinuousSegments` 与 `loadProjectSeries`，把 CEP 的 `srcInMs/srcOutMs` 映射成它们的 `startMs/endMs`。理由和 `§26.12` 的 `isAutoRenderEligible` 一样——同一规则两处实现，等谁先改就分叉。`tests/implementation-uniqueness.test.ts` 这类守卫也是为这个。
+
+**验证**：`tests/edit-plan-continuity.test.ts` 四例——同集 `0 → 片尾` 不出现该检查且 `validated`；集内跳一块 → `warn` 且消息含「没有播到该集结尾」，计划仍 `validated`；跨集跳集（e1 → e3）→ `warn` 且提到「跳过」；warn 不进 `rejected` 判定。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **258 文件 / 1697 用例 PASS**；`npm run build` PASS。
+
+**过程留痕**：全量首跑时 `tests/delivery-mp4-outro.test.ts` 两例（7.4s / 6.5s）与两个 workflow 用例（5.9–6.2s）报超时，单跑与紧随其后的全量复跑均全绿——仍是并行负载下重用例撞 5s 默认阈值的既有抖动，不放宽阈值。
+
+**至此 `§26.6` 十项之外的三条校验规则（候选资格、复用上限、连续性）在 `§26.13`–`§26.16` 全部有了落点**：前两条可硬拦，第三条只提示，理由是「旧版没有高光混剪，新版有」。
