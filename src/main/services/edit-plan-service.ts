@@ -198,6 +198,9 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
   const spec = parseCepSpec(input.spec);
   const now = input.now ?? new Date().toISOString();
   const expectedDurationMs = deriveExpectedDurationMs({ segments: spec.segments, outro: spec.outro });
+  // 批次时长窗口只管主轨：旧版策划器按 segments 铺满的区间判 min/max（
+  // `src/main/services/story-batch-planner.ts:149`），片尾是 draft-build 才挂上去的，从不参与预算（§26.17）。
+  const mainDurationMs = deriveExpectedDurationMs({ segments: spec.segments, outro: null });
   const planSha = specSha256Of(spec);
 
   if (input.supersedesPlanId) {
@@ -241,7 +244,8 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
     const semantics = validateSemanticsOnly(document);
     // I13：批次时长窗口是产品侧约束（用户设的 30–60s），语义校验看不到批次表，
     // 这里补一次，让"越界"在创建阶段就被记为 rejected，而不是等到执行时才发现。
-    const windowCheck = batchDurationWindowCheck(input.batchId ?? null, expectedDurationMs);
+    const windowCheck = batchDurationWindowCheck(input.batchId ?? null, mainDurationMs);
+    const outroWindowCheck = batchOutroWindowCheck(input.batchId ?? null, mainDurationMs, expectedDurationMs, spec.outro);
     // 复用上限：旧版在策划阶段就算好了「同一开头/结尾在项目内最多用几次」，但它只管
     // 策划给出的方案；手动/导入/改版产生的方案绕过了那一道。这里按 variant_segments
     // 的事实再核一次，越界在创建阶段就记成 rejected（§26.13）。
@@ -264,6 +268,7 @@ export function createEditPlan(input: CreateEditPlanInput): EditPlanView {
       ...reuseChecks,
       ...sourceChecks,
       ...(continuityCheck ? [continuityCheck] : []),
+      ...(outroWindowCheck ? [outroWindowCheck] : []),
     ];
     const rejected =
       semantics.status === "rejected" ||
@@ -506,6 +511,34 @@ function batchReuseChecks(input: {
     build("ending", endingSegment.role, endingSegment, batch.endings),
     ...unverified,
   ];
+}
+/**
+ * 含片尾的总时长越界（只提示）。
+ *
+ * 旧版预算不管片尾，所以「含片尾超出窗口」不该判 rejected；但它是真实存在的风险——
+ * 平台侧对总时长有硬性上限时，用户需要提前知道。这里只给 warn，并说清口径差异。
+ */
+function batchOutroWindowCheck(
+  batchId: string | null,
+  mainDurationMs: number,
+  expectedDurationMs: number,
+  outro: CepSpec["outro"]
+): PlanCheck | null {
+  if (!batchId || !outro) return null;
+  const row = getDatabase()
+    .prepare("SELECT duration_max_sec AS hi, duration_tolerance_sec AS tol FROM batches WHERE id = ?")
+    .get(batchId) as { hi: number; tol: number } | undefined;
+  if (!row) return null;
+  const hiMs = (row.hi + row.tol) * 1000;
+  if (expectedDurationMs <= hiMs) return null;
+  return {
+    id: "batch_total_with_outro",
+    level: "L2",
+    status: "warn",
+    severity: "warning",
+    message: `含片尾总时长 ${expectedDurationMs}ms 超出批次窗口上限 ${hiMs}ms，但批次预算只统计主轨 ${mainDurationMs}ms（旧版口径），因此不判超预算；如平台对成片总时长有硬性上限，请注意片尾的 ${outro.durationMs}ms`,
+    evidence: { expectedDurationMs, mainDurationMs, outroMs: outro.durationMs, maxMs: hiMs },
+  };
 }
 function batchDurationWindowCheck(batchId: string | null, expectedDurationMs: number): PlanCheck | null {
   if (!batchId) return null;

@@ -1600,6 +1600,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-04 | 第一百零四轮：心跳过期自动退回（`src/main/services/delivery-service.ts` 的 `requeueStaleDeliveries` + 调度器，§25.104）——进程还活着、子进程已死的任务不再永远挂在 running |
 | 2026-12-05 | 第一百八十七轮：候选资格三条规则（`src/main/services/edit-plan-service.ts` 的 `variantSourceChecks`，§26.15）——旧版 `validateVariant` 拦下的「未过审 / 证据不可自动渲染 / 候选重复使用」，新版此前一条都没重放 |
 | 2026-12-05 | 第一百八十八轮：SPEC-09 连续性自查（`sourceContinuityCheck` 复用 `checkContinuousSegments`，§26.16）——旧版可硬拦是因为它没有高光混剪，新版只提示 |
+| 2026-12-05 | 第一百八十九轮：窗口只管主轨（`batchDurationWindowCheck` 改收 `mainDurationMs` + 新增 `batch_total_with_outro`，§26.17）——旧版预算从不含片尾，新版此前把总和交给窗口，等于悄悄变严 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5461,3 +5462,41 @@ expect(service).not.toContain("export interface BackupManifest {");
 **过程留痕**：全量首跑时 `tests/delivery-mp4-outro.test.ts` 两例（7.4s / 6.5s）与两个 workflow 用例（5.9–6.2s）报超时，单跑与紧随其后的全量复跑均全绿——仍是并行负载下重用例撞 5s 默认阈值的既有抖动，不放宽阈值。
 
 **至此 `§26.6` 十项之外的三条校验规则（候选资格、复用上限、连续性）在 `§26.13`–`§26.16` 全部有了落点**：前两条可硬拦，第三条只提示，理由是「旧版没有高光混剪，新版有」。
+
+### 26.17 批次时长窗口只管主轨：把旧版口径还回来（2026-12-05，第一百八十九轮）
+
+**这是一处「新版比旧版更严」的偏差，不是松弛**。旧版策划器按 `segments` 铺满的区间判 `min/max`：
+
+```ts
+// src/main/services/story-batch-planner.ts:227-229, 149
+const minMs = batch.duration_min_sec * 1000;
+const maxMs = (batch.duration_max_sec + batch.duration_tolerance_sec) * 1000;
+...
+if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
+```
+
+`expanded.totalMs` 是**主轨跨度**——片尾是 `draft-build` 阶段才从 `variant_outro_assignments` 挂上去的，策划器根本看不到它。
+
+新版此前把 `expectedDurationMs`（`Σ段 + outro.durationMs`，见 `deriveExpectedDurationMs`）交给 `batch_duration_window`。后果：同一条方案，旧版通过、新版被判超预算。在 `§26.2` 里它被我列成「待用户拍板」，但那其实是**口径错误**而不是产品选择——「新版完全实现旧版规格」已经给出了答案，不需要再问。
+
+**做法**：
+
+| 改动 | 位置 |
+| --- | --- |
+| 新增 `mainDurationMs = deriveExpectedDurationMs({ segments, outro: null })` | `createEditPlan` |
+| `batch_duration_window` 改用 `mainDurationMs` | 同上 |
+| 新增 `batch_total_with_outro`（L2 `warn`） | `batchOutroWindowCheck` |
+
+`batch_total_with_outro` 只在「有片尾且含片尾总时长超上限」时出现，消息把口径写明：「含片尾总时长 120000ms 超出批次窗口上限 90000ms，但批次预算只统计主轨 90000ms（旧版口径），因此不判超预算；如平台对成片总时长有硬性上限，请注意片尾的 30000ms」。
+
+**为什么不是直接 fail**：旧版不判，而「平台侧对总时长有硬上限」是平台事实、不是本产品能定的规则。把不确定的东西做成 `warn` + 说清数字，用户两秒钟能自己判断；做成 `fail` 就是拿别人的规则替用户否决方案。
+
+**验证**：`tests/edit-plan-window-main-track.test.ts` 三例——主轨 90s 落在 30–60s+30s 容差内、加 30s 片尾后 120s 超上限 → 窗口 `pass`、备注 `warn`、计划仍 `validated`；主轨本身越界 → `fail` + `rejected`（与片尾无关）；无片尾 → 不出现备注。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **259 文件 / 1700 用例 PASS**；`npm run build` 通过。
+
+**`§26.2` 剩三项仍等用户拍板**（都由外部约束或结构性取舍决定，代码猜不出来）：
+
+1. **片尾/模板素材未在 `assets` 表登记**——现在跳过并告警。可选：放宽 `overlaySchema.assetId` 为可空、或在导入时就把库素材登记成资产；
+2. **视频模板是否循环**——旧版 `durationMs = probe.duration` 且无 loop，短于时间线时尾部留空。保持旧版行为还是循环铺满，属编辑口径；
+3. **一条草稿多时间线**（A 保持一方案一草稿 / B 批次级单草稿多时间线 / C 并存）——`§26.11` 的 `draftFootprint` 已能量化收益，但选哪种是产品结构决策。
