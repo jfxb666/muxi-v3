@@ -554,6 +554,8 @@ export interface DeliveryDiagnosticsDto {
     }>;
     lastAt: string | null;
   };
+  /** 一句话摘要 + 下一步（§26.68）。 */
+  summary: import("../diagnostics-summary").DiagnosticsSummary;
   /**
    * 失败时那份草稿的现场（§26.67）：几轨、各多少条、与计划要求差哪条。
    * 只在端口失败且失败详情里带草稿时出现；`gap` 是「少了 template 轨」这类结论。

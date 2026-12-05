@@ -1651,6 +1651,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十七轮：结构自查失败不再给重试（`capcut_structure_failed` 新码，§26.65）——确定性失败不该消耗重试额度 |
 | 2026-12-05 | 第二百三十八轮：草稿现场那一行本来永远不会出现（`DeliveryJobCard.tsx`，§26.66）——端口失败时 checks 为空，挂在失败清单里等于不显示 |
 | 2026-12-05 | 第二百三十九轮：草稿现场进诊断包正文（`shared/draft-failure.ts` + `delivery-diagnostics.ts`，§26.67）——判据一份，卡片/报告/诊断包共用 |
+| 2026-12-05 | 第二百四十轮：诊断包第一屏给结论与下一步（`shared/diagnostics-summary.ts` + 文案表迁 `shared/delivery-copy.ts`，§26.68）——读包的人不拼字段 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6404,3 +6405,16 @@ PASS 文档未过期（0.1s）
 2. 诊断包新增顶层 `failureDraft: (FailureDraftFacts & { gap }) | null`，服务端用同一份判据算好 `gap`。没有草稿现场时是 `null` 而不是空对象——「没有」与「有但为空」在报障时是两回事。
 
 守卫：`tests/delivery-diagnostics.test.ts` 加两例（有现场时 `gap === "少了 outro 轨"`；无现场时为 `null`）。
+
+
+## 26.68 诊断包第一屏：一句话说清「失败在哪、下一步做什么」
+
+诊断包是发给别人看的：事件流说明「发生过什么」，但收到包的人第一眼要的是结论与动作。以前只有事件流 + 一堆结构字段，读包的人得自己把错误码、环境项、草稿现场、清理记录拼起来——而拼接规则只存在于界面代码里。
+
+三步：
+
+1. 文案表从渲染层搬到 `src/shared/delivery-copy.ts`（`DELIVERY_ERROR_COPY` / `deliveryErrorCopy` / `deliveryStageCopy` / `canRetry`），渲染层 `src/renderer/src/lib/delivery-copy.ts` 改成纯转出——界面与诊断包从此用同一份说法，`tests/delivery-copy-parity.test.ts` 原样通过。
+2. 新增 `src/shared/diagnostics-summary.ts`：`diagnosticsSummary(input)` → `{ headline, next, facts }`。`headline` 是「交付失败：<文案标题>」或「交付成功」；`next` 是文案里的动作 + 环境项名（环境类失败先修环境，别反复重试）；`facts` 收草稿现场（几轨、差哪条）、「本项目最近清理过产物」、「预检结论已过期」、「预检当时就判为不可交付」。
+3. 诊断包新增顶层 `summary`，服务端把 `environment` / `reclaim` / `lastPreflight` 提到局部变量后用同一份值算摘要（而不是各算一遍）。
+
+不认识的错误码也给一句人话并把码带上（`交付以「failed」结束（some_new_code）`），`next` 留空而不是编一个动作。守卫：`tests/diagnostics-summary.test.ts` 6 例 + `tests/delivery-diagnostics.test.ts` 加了 headline/facts 断言。

@@ -288,6 +288,8 @@ describe("诊断包里的清理记录（§25.137）", () => {
 
     expect(diagnostics.failureDraft?.draftPath).toBe("/d/MUXI-7");
     expect(diagnostics.failureDraft?.gap).toBe("少了 outro 轨");
+    expect(diagnostics.summary.headline).toBe("交付失败：草稿结构与我们算的不一致");
+    expect(diagnostics.summary.facts.join("\n")).toContain("少了 outro 轨");
   });
 
   it("没有草稿现场时这一节是 null，不是空对象", () => {

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { failureDraft, failureDraftGap, type FailureDraftFacts } from "../../shared/draft-failure";
+import { diagnosticsSummary, type DiagnosticsSummary } from "../../shared/diagnostics-summary";
 import path from "node:path";
 import { app } from "electron";
 import { getDatabase } from "../database/connection";
@@ -45,6 +46,8 @@ export interface DeliveryDiagnostics {
     batchId: string | null;
   };
   fingerprint: FingerprintReport;
+  /** 一句话摘要 + 下一步（§26.68）：收到包的人不读事件流也能判断。 */
+  summary: DiagnosticsSummary;
   /** 失败时那份草稿的现场（§26.67）。 */
   failureDraft: (FailureDraftFacts & { gap: string | null }) | null;
   job: {
@@ -184,8 +187,28 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
       ? String((lastProgress.payload as { stage?: unknown }).stage ?? "") || null
       : null;
 
+  const environment = environmentCheckForCode(row.error_code);
+  const reclaimRecords = listReclaimRecords(row.project_id, RECLAIM_RECORDS_IN_DIAGNOSTICS).map((record) => ({
+    id: record.id,
+    requestedBy: record.requestedBy,
+    removedCount: record.removedCount,
+    removedBytes: record.removedBytes,
+    createdAt: record.createdAt,
+  }));
+  const lastPreflight = healthFor(row.project_id, { now: now.toISOString() });
+  // 收到诊断包的人第一眼要「失败在哪、下一步做什么」，不读事件流（§26.68）。
+  const summary = diagnosticsSummary({
+    status: row.status,
+    errorCode: row.error_code,
+    environment,
+    failureDraft: draft,
+    lastPreflight: lastPreflight ? { state: lastPreflight.state, headline: preflightHeadline(lastPreflight) } : null,
+    lastReclaimAt: reclaimRecords[0]?.createdAt ?? null,
+  });
+
   return {
     schemaVersion: 1,
+    summary,
     generatedAt: now.toISOString(),
     app: {
       version: app.getVersion(),
@@ -237,19 +260,16 @@ export function buildDeliveryDiagnostics(jobId: string, now: Date = new Date()):
       target: row.target,
       excludeJobId: row.id,
     }),
-    environment: environmentCheckForCode(row.error_code),
-    reclaim: (() => {
-      const records = listReclaimRecords(row.project_id, RECLAIM_RECORDS_IN_DIAGNOSTICS).map((record) => ({
-        id: record.id,
-        requestedBy: record.requestedBy,
-        removedCount: record.removedCount,
-        removedBytes: record.removedBytes,
-        createdAt: record.createdAt,
-      }));
-      return { records, lastAt: records[0]?.createdAt ?? null };
-    })(),
-    lastPreflight: healthFor(row.project_id, { now: now.toISOString() }),
+    environment,
+    reclaim: { records: reclaimRecords, lastAt: reclaimRecords[0]?.createdAt ?? null },
+    lastPreflight,
   };
+}
+
+function preflightHeadline(health: { fails: Array<{ message: string }>; warns: Array<{ message: string }> }): string {
+  const fails = health.fails.map((item) => item.message);
+  if (fails.length > 0) return fails.slice(0, 2).join("；");
+  return health.warns.map((item) => item.message).slice(0, 1).join("；");
 }
 
 function readCapcutCliVersion(): string | null {
