@@ -210,3 +210,22 @@ describe("交付来源证据行", () => {
     expect(unknown).not.toContain("与当前选中版本不一致");
   });
 });
+
+describe("失败时的草稿现场（§26.66）", () => {
+  it("端口失败、没有任何检查项时也要显示草稿行", () => {
+    const job = baseJob({
+      status: "failed",
+      target: "jianying",
+      error: { code: "capcut_structure_failed", message: "多时间线结构自查未通过：timeline_count", retryable: false },
+      facts: { errorDetails: { draftPath: "/d/MUXI-7", stage: "structure", tracks: [{ id: "main", entries: 2 }], expected: [{ id: "main" }, { id: "outro" }] } },
+    } as Partial<DeliveryJobViewDto>);
+    const html = render(job, "jianying");
+    expect(html).toContain('data-testid="failed-draft"');
+    expect(html).toContain("少了 outro 轨");
+  });
+
+  it("没有草稿现场时这一行不出现", () => {
+    const html = render(baseJob({ status: "failed", target: "mp4", error: { code: "ffmpeg_exit", message: "第 3 段渲染失败", retryable: true } } as Partial<DeliveryJobViewDto>), "mp4");
+    expect(html).not.toContain('data-testid="failed-draft"');
+  });
+});

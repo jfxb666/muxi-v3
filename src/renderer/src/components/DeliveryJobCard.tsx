@@ -257,11 +257,6 @@ export function DeliveryJobCard({
                   </li>
                 ))}
               </ul>
-              {draftLine && (
-                <p className="mt-0.5 text-[9px]" style={{ color: "var(--color-text-dim)" }} data-testid="failed-draft" title={draftFacts?.draftPath ?? undefined}>
-                  {draftLine}
-                </p>
-              )}
               <div className="mt-1 flex items-center gap-1.5">
                 {(failureLines.length > 2 || failureLines.some((line) => line.evidence)) && (
                   <button
@@ -286,6 +281,11 @@ export function DeliveryJobCard({
                 </button>
               </div>
             </div>
+          )}
+          {draftLine && (
+            <p className="mt-1 text-[9px]" style={{ color: "var(--color-text-dim)" }} data-testid="failed-draft" title={draftFacts?.draftPath ?? undefined}>
+              {draftLine}
+            </p>
           )}
           <div className="mt-2 flex items-center gap-1.5">
             {job.status === "failed" && canRetry(job.error?.retryable, job.attempt, job.maxAttempts) && (

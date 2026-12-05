@@ -1649,6 +1649,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百三十五轮：复制的检查报告带上草稿现场（`delivery-report.ts`，§26.63）——贴进问题单的那份不再缺最有用的一行 |
 | 2026-12-05 | 第二百三十六轮：把「结构不合法」翻译成「少了哪条轨」（`delivery-ports.ts` 的 `expected` + `delivery-failure-draft.ts`，§26.64）——差集由预期轨与实测轨直接得出 |
 | 2026-12-05 | 第二百三十七轮：结构自查失败不再给重试（`capcut_structure_failed` 新码，§26.65）——确定性失败不该消耗重试额度 |
+| 2026-12-05 | 第二百三十八轮：草稿现场那一行本来永远不会出现（`DeliveryJobCard.tsx`，§26.66）——端口失败时 checks 为空，挂在失败清单里等于不显示 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6381,3 +6382,12 @@ PASS 文档未过期（0.1s）
 改法：新增错误码 `capcut_structure_failed`（不可重试）。`classifyCapcutFailure` 在 lint 分支之前先认两条确定性的消息（`多时间线结构自查`、`没有剪映原生时间线文件`）；`delivery-copy.ts` 与 `delivery-troubleshooting.ts` 各补一条（动作都是「看差集→查绑定→导诊断包」，不写「重试」）。
 
 这同时**推翻了 §26.61 的一处判断**：那里说「结构自查失败归 `capcut_lint_failed`（动作是看结构）」。当时只考虑了「别多出一个码」，没考虑可重试性——码是对了语义、错了动作。守卫 `tests/native-draft-error.test.ts` 的断言随之改为 `capcut_structure_failed`。
+
+
+## 26.66 草稿现场那一行本来永远不会出现（自查出的缺陷）
+
+§26.62 把「失败时草稿几轨」渲染在失败清单里，而失败清单只在 `failureLines.length > 0` 时渲染。偏偏这类失败的 checks 是空的：`failJob` 保留的是上一轮 QA 的检查，而端口在 QA 之前就抛了 `NativeDraftError`。结果这行信息**一行也不会显示**——测试没发现，是因为当时只测了纯函数，没测卡片在「端口失败、无检查项」时的渲染。
+
+改法：把该行从失败清单里提出来，作为独立的 `data-testid="failed-draft"` 段落渲染；条件只剩「有没有草稿现场」。新增两条渲染用例：端口失败且 `checks: []` 时必须出现（并含差集「少了 outro 轨」）；`ffmpeg_exit` 这类没有草稿现场时不出现。
+
+教训写成规矩：**信息挂在哪个区块，就要想清楚那个区块在目标场景下是否渲染**——纯函数测试覆盖不到这一点，渲染测试才覆盖得到。
