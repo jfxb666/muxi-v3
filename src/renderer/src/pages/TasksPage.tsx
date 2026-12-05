@@ -6,6 +6,7 @@ import {
 import { ConfirmDialog } from "../components/ui";
 import { StatusBadge } from "../components/StatusBadge";
 import { ErrorBanner, PageHeader, Panel, PanelHead, cx } from "../components/ui";
+import { ProjectDeliverySummaryCard } from "../components/ProjectDeliverySummaryCard";
 
 interface TaskRow {
   id: string;
@@ -334,6 +335,8 @@ export function TasksPage() {
       </section>
 
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-render-failed">{error}</ErrorBanner>}
+
+      {projectId && <ProjectDeliverySummaryCard projectId={projectId} />}
 
       {visibleTasks.length === 0 ? (
         <Panel padded>

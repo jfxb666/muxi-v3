@@ -4523,3 +4523,27 @@ drifted ⟺ head(spec_sha256) ≠ job.spec_sha256
 **测试**：`tests/delivery-entry-sync.test.ts` 5 例（反查、缺批次/无计划、方案为空、幂等、换批次清理）。
 
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **222 文件 / 1519 用例 PASS**；`npm run build` PASS。
+
+### 25.150 不必进导出页才知道这个项目有没有交付要处理（2026-12-05，第一百五十轮）
+
+**问题**：交付状态只活在导出页。用户在任务页/概览页看到「任务完成」，却不知道这个项目还有几条交付挂在失败上——要不要处理、去哪处理，都得先想起来导出页。
+
+**做法**：
+
+- `src/renderer/src/lib/delivery-project-summary.ts` 的 `summarizeProjectDelivery(jobs)`：只做读数与措辞，不发请求；
+- `src/renderer/src/components/ProjectDeliverySummaryCard.tsx`：挂到 `TasksPage`，一次 `delivery.list({projectId, limit: 100})`，只读、只有「刷新」按钮；
+- 摘要行形如「12 条交付 · 2 条在跑 · 9 条成功 · 1 条失败 · 其中 1 条可重试」。
+
+**三条计数口径**（都有用例）：
+
+1. **取消不算失败**。`cancelled` 是用户自己的决定，混进「失败」会让人以为系统出了问题；
+2. **可重试 = 后端说可重试 且 还有次数**。`attempt >= maxAttempts` 的失败不再提示可重试——否则用户点下去只会得到「次数已用尽」；
+3. **语气降档**：失败但无一可重试时用 `warning` 而不是 `danger`——喊「需要处理」却没有可点的动作，是把人往死胡同里引。
+
+概览页只给只读摘要，不给「开始交付」按钮：交付入口只有导出页一处，两处入口会让流程分叉。
+
+**测试**：`tests/delivery-project-summary.test.ts` 4 例（空态、在跑/成功分列、可重试口径、语气降档）。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **223 文件 / 1523 用例 PASS**；`npm run build` PASS。
+
+**过程记录**：初版把 `cancelled` 并进 `failed` 并留了一段空的 `partial` 累加，测试通过但那两个设计都是错的——是我读自己代码时发现并改掉的（`cancelled` 计入会让「1 条失败」变成「2 条失败」）。
