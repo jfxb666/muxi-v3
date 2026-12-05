@@ -73,3 +73,27 @@ describe("剪映证据", () => {
     expect(withParity.find((chip) => chip.id === "parity")?.tone).toBe("mint");
   });
 });
+
+describe("A 类差异提示在卡片上可见（§26.120）", () => {
+  const warn = (id: string, message: string, level = "A") => ({ id, status: "warn", message, level });
+
+  it("静音/字幕这类 warn 出一条汇总 chip", () => {
+    const chips = deliveryEvidence(
+      [pass("draft_sidecar_present"), pass("draft_lint"), warn("draft_audio_mute", "方案里有 2 段标成静音"), warn("draft_captions", "方案选了烧录字幕")],
+      "jianying",
+    );
+    const notes = chips.find((chip) => chip.id === "notes");
+    expect(notes).toMatchObject({ label: "2 条交付差异", tone: "warning" });
+    expect(notes?.detail).toContain("方案里有 2 段标成静音");
+  });
+
+  it("没有 A 类 warn 时不出这条 chip", () => {
+    const chips = deliveryEvidence([pass("draft_sidecar_present"), pass("draft_lint")], "jianying");
+    expect(chips.some((chip) => chip.id === "notes")).toBe(false);
+  });
+
+  it("B 类 warn（如侧车未记录时长）不算交付差异", () => {
+    const chips = deliveryEvidence([warn("draft_duration", "侧车未记录时长", "B")], "jianying");
+    expect(chips.some((chip) => chip.id === "notes")).toBe(false);
+  });
+});

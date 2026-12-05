@@ -22,6 +22,8 @@ export interface CheckLike {
   id: string;
   status: string;
   message?: string;
+  /** A 类 = 「够用但仍然不一样」的那一档差异提示（§26.120）。 */
+  level?: string;
 }
 
 const TONE_BY_STATUS: Record<string, EvidenceTone> = {
@@ -79,5 +81,17 @@ export function deliveryEvidence(
   );
   const parity = byId.get("delivery_parity_duration");
   if (parity) chips.push(chip("parity", "两侧时长一致", parity.status, parity.message ?? ""));
+
+  // A 类的 warn（静音、帧率、字幕、轨道粒度……）是「交付成立但有差异」，
+  // 此前只在失败清单里出现，而失败清单只列 fail——所以这些提示在卡片上一直是隐形的（§26.120）。
+  const notes = (checks ?? []).filter((check) => check.level === "A" && check.status === "warn");
+  if (notes.length > 0) {
+    chips.push({
+      id: "notes",
+      label: `${notes.length} 条交付差异`,
+      tone: "warning",
+      detail: notes.map((check) => check.message ?? check.id).join("；"),
+    });
+  }
   return chips;
 }

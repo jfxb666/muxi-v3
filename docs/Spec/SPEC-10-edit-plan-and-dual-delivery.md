@@ -1704,6 +1704,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十五轮：静音段在草稿里也要真的静音（`jianying-adapter.ts`、§26.117）——`volume: 0` 只写给静音段 |
 | 2026-12-05 | 第二百九十六轮：素材帧率与画布不一致时如实说（`validate.ts`、§26.118）——只报告不换算 |
 | 2026-12-05 | 第二百九十七轮：字幕在两条交付上的差异要说清（`delivery-qa.ts`、§26.119）——`draft_captions` 按模式给 warn |
+| 2026-12-05 | 第二百九十八轮：A 类差异提示在卡片上要看得见（`delivery-evidence.ts`、§26.120）——汇总 chip 只收 A 类 warn |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -7056,3 +7057,12 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - `none` → 不出这条检查（没有字幕可谈）。
 
 `tests/draft-tracks-check.test.ts` +3 例（烧录、只校对、none 不出）。
+
+
+## 26.120 A 类差异提示在卡片上要看得见
+
+`draft_audio_mute`（§26.87）、`canvas_fps`（§26.118）、`draft_captions`（§26.119）都是 A 类 warn——「交付成立，但两条链路不一样」。它们此前在卡片上**完全隐形**：证据 chip 只认 `mp4_frame_source_match`/`draft_sidecar_present`/`draft_lint`/`delivery_parity_duration`，而失败清单只列 `fail`。用户看到三条绿灯，以为什么都不用管，`draft_captions` 的「剪映草稿没有字幕轨」就躺在 checks 里没人读。
+
+`delivery-evidence.ts` 在剪映分支末尾补一条汇总 chip：`notes`，标签 `${n} 条交付差异`，tone 固定 `warning`，`detail` 把所有 A 类 warn 的消息用「；」连起来（悬停能读全）。判定按 `level === "A" && status === "warn"`——B 类 warn（例如「侧车未记录时长」）是「这条证据弱」，不是「两条交付不一样」，不并进这条 chip。
+
+`tests/delivery-evidence.test.ts` +3 例（静音+字幕汇总成一条、无 A 类 warn 不出、B 类 warn 不算）。
