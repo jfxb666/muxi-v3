@@ -83,6 +83,7 @@ import { revisionCanDeliver, revisionHandoffText, type RevisionHandoff } from ".
 import { batchFailureItems, failureScopeText, type BatchFailureItem } from "../lib/delivery-batch-failures";
 import { retrySplit } from "../lib/delivery-retry-env";
 import { planCheckNote, policyRowNote } from "../lib/delivery-plan-checks";
+import { captionDiff, captionDiffNote } from "../lib/caption-diff";
 import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
 /**
@@ -723,10 +724,18 @@ export function DualDeliveryPanel({
       }
       setSelectedPlanId(result.data.id);
       setRevisionHandoff({ planId: result.data.id, planVersion: result.data.planVersion, status: result.data.status });
+      const captionNote = (() => {
+        const before = (plan.spec as { captions?: { segments?: unknown } } | null)?.captions?.segments;
+        const after = (result.data.spec as { captions?: { segments?: unknown } } | null)?.captions?.segments;
+        if (!Array.isArray(before) || !Array.isArray(after)) return null;
+        // 字幕坐标由服务端重算（§26.47）：这里只负责说清「动了几条」（§26.48）。
+        return captionDiffNote(captionDiff(before, after));
+      })();
       setNotice(
-        result.data.status === "validated"
+        (result.data.status === "validated"
           ? `已保存 v${result.data.planVersion}，可以点「开始交付」。`
-          : `已保存 v${result.data.planVersion}，但校验未通过（${result.data.status}）：先看校验原因再交付。`
+          : `已保存 v${result.data.planVersion}，但校验未通过（${result.data.status}）：先看校验原因再交付。`) +
+          (captionNote ? ` ${captionNote}` : "")
       );
       await loadPlans();
     } finally {
