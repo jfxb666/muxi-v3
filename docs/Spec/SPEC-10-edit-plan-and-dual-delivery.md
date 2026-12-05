@@ -1603,6 +1603,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百八十九轮：窗口只管主轨（`batchDurationWindowCheck` 改收 `mainDurationMs` + 新增 `batch_total_with_outro`，§26.17）——旧版预算从不含片尾，新版此前把总和交给窗口，等于悄悄变严 |
 | 2026-12-05 | 第一百九十轮：计划级检查进列表（`src/renderer/src/lib/delivery-plan-checks.ts` + 计划行小字，§26.18）——查证发现 `EditPlanViewDto.checks` 从未被渲染，非阻断提示等于写进了没人打开的抽屉 |
 | 2026-12-05 | 第一百九十一轮：DTO 字段使用率守卫（`tests/dto-field-usage.test.ts` + `planVersionTitle`/`planLockBadge`，§26.19）——审计出 4 个死字段，守卫自身两次假绿（helper 藏字段、import 行冒充调用） |
+| 2026-12-05 | 第一百九十二轮：锁定入口（`DualDeliveryPanel.tsx`，§26.20）——`editPlans:lock` 一直有接口、没有按钮，补上并加共用确认弹窗与三条源码守卫 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5560,3 +5561,26 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **过程留痕**：全量首跑 3 例超时（7.7s / 24s / 14.5s，均为真 fs/sqlite 的 workflow 重用例），紧随其后的全量复跑 261/1710 全绿——仍是并行负载撞默认阈值的既有抖动。
 
 **没做的事**：没有按「字段未用 → 删掉 DTO 字段」处理。DTO 是对外契约（诊断包、导出、未来的批次级视图都要用），界面上不显示不等于数据没价值；真正的界限是「能说清为什么不用」，说不清才该删。
+
+### 26.20 锁定这一步在界面上不存在（2026-12-05，第一百九十二轮）
+
+**根因**：`muxi:editPlans:lock` → `lockEditPlan` 从 v30 起就在 IPC 与 preload 里可用，`locked` 也是 `startDelivery` 允许的两种状态之一（`validated | locked`）。但渲染层从来没有调用过它——`grep lockEditPlan src/renderer` 为空。也就是说：**`locked` 是一个只能由别的代码路径产生的状态**，普通用户在导出页走不到「把这一版批准为基线」这一步。
+
+这类缺口的特点是不会报错。`lockEditPlan` 有测试、有 SPEC 行、有 preload 方法，全都「绿」；缺的是那一颗按钮。前几轮修 `checks` 没人渲染（§26.18）、`lockedAt` 没人用（§26.19）是同一族问题的另外两个面。
+
+**本轮做法**（`src/renderer/src/components/DualDeliveryPanel.tsx`）：
+
+| 位置 | 改动 | 为什么 |
+| --- | --- | --- |
+| 行内操作列 | 新增「锁定」，`data-testid="plan-row-lock"` | 与「校验 / 交付 / 吸附建议 / 重新派生」放在同一处，用户处理一版计划时动作在一行里 |
+| 出现条件 | 仅 `row.status === "validated"` | `draft` 没校验过、`rejected` 有硬伤、`locked` 已锁、`superseded` 已过期——这四种出现「锁定」都是误导 |
+| 执行方式 | `useConfirmRequest` 的 `confirm({...})` | 锁定不可撤销（只能另存新版本），需要一次明确确认；仓库约定禁用原生 `window.confirm`（会冻结渲染进程，`src/renderer/src/components/ui.tsx:760`） |
+| 成功反馈 | 提示「已锁定 v3：内容不再变，后续修改请另存新版本」+ 刷新该行 | 说清后果，而不是只说「成功」 |
+
+**为什么不是「一键锁定」**：锁定的语义是「这一版定稿」，之后吸附建议、改段、重新派生都不会再写进它。一次误点就把一版内容冻住，代价远大于多一次确认。
+
+**守卫**：`tests/plan-lock-entry.test.ts` 三条源码断言——按钮与 `editPlans.lock` 调用在、走 `useConfirmRequest` 且不出现 `window.confirm(`、`validated` 守卫在按钮上方 400 字内。它们钉的是「入口存在」这件事，而不是某段 JSX 的写法：按钮可以被重排，但删掉就会红。
+
+**顺带记录一个被放弃的守卫**：本轮先尝试用脚本扫「IPC 收下但服务层从不读」的字段（按 `parseInput(X, raw)` → `ok(fn({` 配对，再到 `src/main/services/*.ts` 里查字段是否出现在函数体）。结果是连片假阳性——`const X = z.object({...})` 的单行写法与多行嵌套对象让 schema 与字段解析错位（报出 `editPlans:diff 未读 targets, mode, acknowledgeWarnings` 这种明显串行的结论）。**会乱报的守卫比没有守卫更糟**：它会把「读代码」这件事替换成「相信一个不做准的脚本」。已删除脚本，改为逐处人工核对（`acknowledgeWarnings`/`mode`/`targets`/`limit`/`statuses`/`createdBy` 在 `delivery-service.ts`、`edit-plan-service.ts`、`edit-plan-silence.ts` 中的出现次数均非零）。
+
+**验证**：`npx tsc -b --noEmit` 0 error；新增 3 例、全量 **262 文件 / 1713 用例 PASS**；`npm run build` PASS。

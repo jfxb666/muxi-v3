@@ -3,7 +3,7 @@ import {
   CheckCircle2, ClipboardList, Film, FolderOpen, Layers, Loader2, Play, RefreshCcw, RotateCcw,
   Scissors, ShieldAlert, ShieldCheck, Square, XCircle, ClipboardCopy,
 } from "lucide-react";
-import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar } from "./ui";
+import { Chip, EmptyState, formatDateTime, InlineNote, Panel, PanelHead, ProgressBar, useConfirmRequest } from "./ui";
 import { canRetry, deliveryErrorCopy, deliveryStageCopy } from "../lib/delivery-copy";
 import { deliveryEvidence } from "../lib/delivery-evidence";
 import { buildCheckReport, copyText, failedCheckLines } from "../lib/delivery-report";
@@ -179,6 +179,8 @@ export function DualDeliveryPanel({
   // 预检提醒需要用户二次确认：这里存待确认的那一组 checks，避免“点一次就偷偷放行”。
   const [ackNeeded, setAckNeeded] = useState<{ planId: string; mode: "ensure" | "recreate"; checks: Array<{ id: string; message: string }> } | null>(null);
   const [busy, setBusy] = useState<string>("");
+  // 锁定不可撤销（只能另存新版本），所以要一次确认；原生 confirm 会冻结渲染进程。
+  const { confirm, dialog } = useConfirmRequest();
   const [loading, setLoading] = useState(true);
   // 项目级交付队列：面板只显示「选中的那个计划」的两条任务，
   // 20 个变体里到底哪一条挂了，此前在界面上看不出来。
@@ -464,6 +466,35 @@ export function DualDeliveryPanel({
   }
 
   /** 吸附建议：只读——吸附会改段长，可能撞批次预算，所以这里只给结论不下手（§26.7）。 */
+  /** 批准这一版作为基线（§26.20）：locked 之后内容不再变，改版只能 supersede。 */
+  async function lockRow(row: EditPlanRow) {
+    confirm({
+      title: "锁定这一版",
+      confirmLabel: "锁定 v" + row.planVersion,
+      description: (
+        <span>
+          v{row.planVersion} 锁定后内容不再变：吸附建议、改段、重新派生都不会再写进这一版，后续修改需要另存新版本。
+        </span>
+      ),
+      run: async () => {
+        setBusy("lock-" + row.id);
+        setNotice(null);
+        try {
+          const raw = await window.muxi.editPlans.lock({ editPlanId: row.id });
+          const result = raw as IpcResult<{ id: string; status: string }>;
+          if (!result.ok) {
+            setError(result.message || "锁定失败");
+            return;
+          }
+          setNotice("已锁定 v" + row.planVersion + "：内容不再变，后续修改请另存新版本");
+          await loadOverview(row.id);
+        } finally {
+          setBusy("");
+        }
+      },
+    });
+  }
+
   async function suggestSnap(row: EditPlanRow) {
     setBusy(`snap-${row.id}`);
     setError(null);
@@ -1099,6 +1130,7 @@ export function DualDeliveryPanel({
             )}
           </details>
         )}
+      {dialog}
       <PanelHead
         title="双交付（CEP）"
         icon={ClipboardList}
@@ -1776,6 +1808,21 @@ export function DualDeliveryPanel({
                             </button>
                           );
                         })()}
+                        {row.status === "validated" && (
+                          <button
+                            className="mui-btn !px-2 !py-0.5 !text-[9.5px] mr-1"
+                            disabled={busy !== ""}
+                            title="批准这一版作为基线：内容不再变，后续修改需要另存新版本"
+                            data-testid="plan-row-lock"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelectedPlanId(row.id);
+                              void lockRow(row);
+                            }}
+                          >
+                            {busy === `lock-${row.id}` ? "…" : "锁定"}
+                          </button>
+                        )}
                         <button
                           className="mui-btn !px-2 !py-0.5 !text-[9.5px] mr-1"
                           disabled={busy !== "" || row.status === "superseded"}
