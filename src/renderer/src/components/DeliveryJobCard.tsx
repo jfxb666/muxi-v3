@@ -93,7 +93,7 @@ export function DeliveryJobCard({
     <div className="rounded-lg p-2.5" style={{ border: "1px solid var(--color-border, rgba(255,255,255,0.08))" }}>
       <div className="flex items-center gap-2">
         <Icon size={12} style={{ color: "var(--color-text-muted)" }} />
-        <span className="text-[10.5px]" style={{ color: "var(--color-text)" }}>{TARGET_LABEL[target]}</span>
+        <span className="text-[10.5px]" style={{ color: "var(--color-text)" }} title={job ? `交付档位 v${job.profileVersion}` : undefined}>{TARGET_LABEL[target]}</span>
         <span className="ml-auto flex items-center gap-1.5">
           {job && <Chip tone={meta!.tone}>{meta!.label}</Chip>}
           {job && job.attempt > 0 && (

@@ -1602,6 +1602,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第一百八十八轮：SPEC-09 连续性自查（`sourceContinuityCheck` 复用 `checkContinuousSegments`，§26.16）——旧版可硬拦是因为它没有高光混剪，新版只提示 |
 | 2026-12-05 | 第一百八十九轮：窗口只管主轨（`batchDurationWindowCheck` 改收 `mainDurationMs` + 新增 `batch_total_with_outro`，§26.17）——旧版预算从不含片尾，新版此前把总和交给窗口，等于悄悄变严 |
 | 2026-12-05 | 第一百九十轮：计划级检查进列表（`src/renderer/src/lib/delivery-plan-checks.ts` + 计划行小字，§26.18）——查证发现 `EditPlanViewDto.checks` 从未被渲染，非阻断提示等于写进了没人打开的抽屉 |
+| 2026-12-05 | 第一百九十一轮：DTO 字段使用率守卫（`tests/dto-field-usage.test.ts` + `planVersionTitle`/`planLockBadge`，§26.19）——审计出 4 个死字段，守卫自身两次假绿（helper 藏字段、import 行冒充调用） |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5526,3 +5527,36 @@ if (expanded.totalMs < minMs || expanded.totalMs > maxMs) continue;
 **验收**：`npx tsc -b --noEmit` 0 error；全量 **260 文件 / 1705 用例 PASS**；`npm run build` PASS。
 
 **没做的一件事**：没有把「提示」做成可点击展开的详情面板。行内 `title` 够用一次；要长期看详情应该走「复制检查报告」（`§25.39`）或诊断包，这两条路已经存在，再加一个展开层就是第三种看法。
+
+### 26.19 死字段与假绿：一次字段使用率审计（2026-12-05，第一百九十一轮）
+
+**上一轮的教训可以推广**：`EditPlanViewDto.checks` 穿过 IPC 到了渲染层却没人渲染，靠肉眼撞见是运气。这一轮把审计做成守卫，并在过程中抓到自己的**假绿**。
+
+**审计结果**（`EditPlanViewDto` 17 字段 / `DeliveryJobViewDto` 25 / `DeliveryAggregateDto` 5）：
+
+| 字段 | 之前 | 处理 |
+| --- | --- | --- |
+| `checks` | 未渲染 | 上一轮已接进计划行（§26.18） |
+| `lockedAt` | 未引用 | 版本单元格加「锁」标记 + title 说明「内容已锁定于 …，只能通过新版本改」 |
+| `supersedesPlanId` | 未引用 | 版本单元格 title 写「取代 plan_xxxxx…」 |
+| `profileVersion` | 未引用 | 任务卡目标名的 title：`交付档位 v1` |
+| `draftExportId` | 未引用 | **保留未用**，白名单写明理由：内部外键，界面用 `draftPath` 更直接 |
+
+**守卫**：`tests/dto-field-usage.test.ts` 五例——三个 DTO 各自「没有白名单外的未引用字段」；白名单字段若被引用则报错要求删除；白名单字段若已从 DTO 移除也报错。
+
+**假绿与修正**：第一版守卫只看「字段是否出现在渲染层代码里」。我删掉组件对 `planVersionTitle(row)` 的调用，测试**依然全绿**——因为字段名出现在 `delivery-plan-view.ts` 的实现里，而那个文件也在渲染层。也就是说：**把字段塞进一个没人调用的 helper，就能骗过这条守卫**。
+
+补上第二条判据后才真正起效：渲染层每个导出函数都必须有其它文件引用它，且**引用不能只是 `import` 语句**（第二版仍然漏在这里——`import { planVersionTitle }` 这行本身就包含该名字，删掉调用仍算「被引用」）。第三版剥掉所有 `import` 行后，删调用立刻变红：
+
+```
+× 计划视图的导出函数都有界面在调用（helper 死了，字段就跟着死）
+  → 这些导出没有任何界面文件引用：planVersionTitle: expected [ 'planVersionTitle' ] to deeply equal []
+```
+
+恢复调用后 5 例全绿。三种写法、两次假绿，这条守卫才算真的能挡住东西。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **261 文件 / 1710 用例 PASS**；`npm run build` PASS。
+
+**过程留痕**：全量首跑 3 例超时（7.7s / 24s / 14.5s，均为真 fs/sqlite 的 workflow 重用例），紧随其后的全量复跑 261/1710 全绿——仍是并行负载撞默认阈值的既有抖动。
+
+**没做的事**：没有按「字段未用 → 删掉 DTO 字段」处理。DTO 是对外契约（诊断包、导出、未来的批次级视图都要用），界面上不显示不等于数据没价值；真正的界限是「能说清为什么不用」，说不清才该删。

@@ -78,3 +78,28 @@ export function bucketForCounts(count: { total: number; succeeded: number; faile
   if (count.succeeded >= count.total) return "allSucceeded";
   return "partial";
 }
+
+/**
+ * 版本单元格的 title（§26.19）：把「这一版取代了谁」和「锁没锁」写进悬浮说明。
+ *
+ * 这两条一直躺在 DTO 里没被用过（`supersedesPlanId` / `lockedAt`）——它们不是没用，
+ * 是行里放不下。悬浮说明正好是放「一句话来龙去脉」的地方。
+ */
+export function planVersionTitle(row: {
+  planVersion: number;
+  status: string;
+  isHead: boolean;
+  supersedesPlanId: string | null;
+  lockedAt: string | null;
+}): string {
+  const parts = [`v${row.planVersion}`, row.status, row.isHead ? "当前版本" : "历史"];
+  if (row.supersedesPlanId) parts.push(`取代 ${row.supersedesPlanId.slice(0, 13)}…`);
+  if (row.lockedAt) parts.push(`锁定于 ${row.lockedAt.slice(0, 16).replace("T", " ")}`);
+  return parts.join(" · ");
+}
+
+/** 行内「锁」标记：锁定的版本内容不再变，这一点值得在列表里一眼看见。 */
+export function planLockBadge(lockedAt: string | null): { label: string; title: string } | null {
+  if (!lockedAt) return null;
+  return { label: "锁", title: `内容已锁定于 ${lockedAt.slice(0, 16).replace("T", " ")}，只能通过新版本改` };
+}

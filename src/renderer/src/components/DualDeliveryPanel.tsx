@@ -77,6 +77,7 @@ import { clearVariantOnBatchChange, entryFromPlan } from "../lib/delivery-entry-
 import { planMemoryKey, parsePlanMemory, pickRestoredPlanId, serializePlanMemory } from "../lib/delivery-selection-memory";
 import { ACTIVE, JOB_STATUS, PLAN_STATUS, TARGET_LABEL, formatDuration } from "../lib/delivery-labels";
 import { planCheckNote } from "../lib/delivery-plan-checks";
+import { planLockBadge, planVersionTitle } from "../lib/delivery-plan-view";
 
 /**
  * 双交付面板（导出页）：把 CEP 计划与 MP4 / 剪映两条交付任务暴露给用户。
@@ -1684,8 +1685,22 @@ export function DualDeliveryPanel({
                           );
                         })()}
                       </td>
-                      <td className="whitespace-nowrap">
+                      <td className="whitespace-nowrap" title={planVersionTitle(row)}>
                         v{row.planVersion}
+                        {(() => {
+                          const lock = planLockBadge(row.lockedAt);
+                          if (!lock) return null;
+                          return (
+                            <span
+                              className="ml-1 text-[10px]"
+                              data-testid={`plan-lock-${row.id}`}
+                              title={lock.title}
+                              style={{ color: "var(--color-mint)" }}
+                            >
+                              {lock.label}
+                            </span>
+                          );
+                        })()}
                         {row.isHead ? (
                           <span className="ml-1 text-[10px]" style={{ color: "var(--color-mint)" }}>
                             链头
