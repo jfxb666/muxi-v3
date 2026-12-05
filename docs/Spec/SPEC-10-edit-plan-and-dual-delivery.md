@@ -1699,6 +1699,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百九十轮：清理按钮写明它管不到成片（`reclaim-confirm.ts`、§26.112）——范围说明进悬停清单，两段式都带 |
 | 2026-12-05 | 第二百九十一轮：报告先说哪些能一键清（`cleanup-list.ts`、§26.113）——清单与报告共用 `cleanableIssues` 口径 |
 | 2026-12-05 | 第二百九十二轮：交付史条数上限要说出来（`delivery-chain-view.ts`、§26.114）——读满即可能被截断，标题与列表都标出 |
+| 2026-12-05 | 第二百九十三轮：队列读满时说清还有更早的没读（`DeliveryQueue.tsx`、§26.115）——上限提成 `JOB_PAGE_LIMIT` 与读取同源 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6991,3 +6992,17 @@ MP4 端口只拼「主轨 + 视频片尾」：模板是常驻叠加轨，`ffmpeg
 同文件既有断言随之更新（`limit 只截显示` 那条原来断言长度 2，现在应为 2 条记录 + 1 行说明）。
 
 `tests/delivery-chain-view.test.ts` +4 例。
+
+
+## 26.115 队列读满时说清「还有更早的没读」
+
+面板拉队列是 `window.muxi.delivery.list({ projectId, limit: 40 })`，表头写「项目交付队列」+ 各状态计数。**条数正好 40 时，可能还有更早的记录没读到**，计数会被读成「总计」。交付史刚补过同类提示（§26.114），队列这一处同样是「查到的数」与「一共的数」混在一起。
+
+改法：
+
+- `DeliveryQueue` 新增可选 `readLimit?: number`：`jobs.length >= readLimit` 时，在「项目交付队列」后补一句 `只读最近 40 条，更早的没读`（`data-testid="queue-truncated"`，`title` 说明更早记录不在这里）；
+- 面板把 `40` 提成常量 `JOB_PAGE_LIMIT`，同时用于 `delivery.list` 与 `readLimit` 传参——两处必须同源，否则表头说的是 40、实际读的是别的数。
+
+不传 `readLimit` 就不提示：调用方没声明限制，界面不该凭空说「可能有更多」。
+
+`tests/delivery-queue.render.test.ts` +3 例（读满提示、未满不提示、不传不提示）。

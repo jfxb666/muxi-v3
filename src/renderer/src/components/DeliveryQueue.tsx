@@ -34,6 +34,7 @@ export function DeliveryQueue({
   onOpenArtifact,
   plans = [],
   nowMs = Date.now(),
+  readLimit,
 }: {
   jobs: DeliveryJobRow[];
   busy: string;
@@ -53,6 +54,8 @@ export function DeliveryQueue({
   plans?: Array<{ id: string }>;
   /** 计算「多久没心跳」的参照时刻；默认取渲染时刻，测试注入固定值。 */
   nowMs?: number;
+  /** 读取时的条数上限：读满就可能还有更早的记录没读，头部要说明（§26.115）。 */
+  readLimit?: number;
 }) {
   if (jobs.length === 0) return null;
   const [planView, setPlanView] = useState<PlanView | null>(null);
@@ -71,6 +74,16 @@ export function DeliveryQueue({
     <div className="px-3 pt-2.5" data-testid="delivery-queue">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>项目交付队列</span>
+        {typeof readLimit === "number" && readLimit > 0 && jobs.length >= readLimit && (
+          <span
+            className="text-[10px]"
+            data-testid="queue-truncated"
+            style={{ color: "var(--color-text-dim)" }}
+            title="队列只读最近一批任务，更早的记录不在这里"
+          >
+            {"只读最近 " + readLimit + " 条，更早的没读"}
+          </span>
+        )}
         {buckets.length > 1 &&
           buckets.map((group) => (
             <button

@@ -151,3 +151,38 @@ describe("按原因聚合的筛选", () => {
     expect(render([job({ id: "j1", status: "succeeded", error: null })])).not.toContain("failure-breakdown");
   });
 });
+
+function withReadLimit(jobs: DeliveryJobViewDto[], readLimit: number): string {
+  return renderToStaticMarkup(
+    h(DeliveryQueue, {
+      jobs,
+      busy: "",
+      selectedPlanId: "",
+      onRetryAll: () => {},
+      onSelectPlan: () => {},
+      filter: null,
+      onFilter: () => {},
+      readLimit,
+      nowMs: Date.parse("2026-12-05T00:00:00.000Z"),
+    } as never),
+  );
+}
+
+describe("队列读满时说清还有更早的没读", () => {
+  it("条数正好等于上限时表头提示", () => {
+    const jobs = [job({ id: "j1" }), job({ id: "j2" })];
+    const html = withReadLimit(jobs, 2);
+    expect(html).toContain("queue-truncated");
+    expect(html).toContain("只读最近 2 条，更早的没读");
+  });
+
+  it("少于上限时不提示", () => {
+    const html = withReadLimit([job({ id: "j1" })], 40);
+    expect(html).not.toContain("queue-truncated");
+  });
+
+  it("不传上限时不提示（调用方没声明限制就别说限制）", () => {
+    const html = render([job({ id: "j1" })]);
+    expect(html).not.toContain("queue-truncated");
+  });
+});

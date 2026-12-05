@@ -142,6 +142,8 @@ function extractPreflightChecks(details: unknown): Array<{ id: string; message: 
 
 
 const PLAN_PAGE_SIZE = 30;
+/** 队列一次读多少条；读满时 DeliveryQueue 会在表头说明还有更早的没读（§26.115）。 */
+const JOB_PAGE_LIMIT = 40;
 
 export function DualDeliveryPanel({
   projectId,
@@ -338,7 +340,7 @@ export function DualDeliveryPanel({
   );
 
   const loadQueue = useCallback(async () => {
-    const result = (await window.muxi.delivery.list({ projectId, limit: 40 })) as IpcResult<DeliveryJobRow[]>;
+    const result = (await window.muxi.delivery.list({ projectId, limit: JOB_PAGE_LIMIT })) as IpcResult<DeliveryJobRow[]>;
     // 队列是辅助视图：读失败不该把面板顶成错误态，用户仍可在计划卡片上操作。
     if (!result.ok) return;
     setQueueJobs(result.data);
@@ -1426,6 +1428,7 @@ export function DualDeliveryPanel({
         onFilter={setQueueFilter}
         onOpenArtifact={(path) => void window.muxi.shell.showItemInFolder(path)}
         plans={plans}
+        readLimit={JOB_PAGE_LIMIT}
       />
 
       <div className="px-3 pt-2 flex flex-wrap items-center gap-2 text-[10.5px]">
