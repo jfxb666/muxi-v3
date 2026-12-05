@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../database/connection";
+import { directorySize, formatBytes } from "./directory-size";
 
 /**
  * 交付数据的自洽审计。
@@ -55,6 +56,9 @@ export interface DeliveryAuditResult {
   rendersChecked: number;
   /** 参与素材检查的可交付计划数（validated / locked）。 */
   plansChecked: number;
+  /** 失败草稿残留合计（字节）；`truncated: true` 表示至少这么多（§26.71）。 */
+  failedDraftBytes: number;
+  failedDraftTruncated: boolean;
   issues: DeliveryInconsistency[];
 }
 
@@ -95,6 +99,8 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
 
   const issues: DeliveryInconsistency[] = [];
   let rendersChecked = 0;
+  let failedDraftBytes = 0;
+  let failedDraftTruncated = false;
   const push = (row: JobRow, kind: DeliveryInconsistencyKind, detail: string) =>
     issues.push({ kind, jobId: row.id, editPlanId: row.edit_plan_id, target: row.target, detail });
 
@@ -125,7 +131,10 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     if (row.status === "failed" && row.target === "jianying") {
       const failedDraft = failedDraftPath(row.checks_json);
       if (failedDraft && fs.existsSync(failedDraft)) {
-        push(row, "draft_failed_orphan", `失败时留下的草稿目录还在：${failedDraft}`);
+        const size = directorySize(failedDraft);
+        failedDraftBytes += size.bytes;
+        if (size.truncated) failedDraftTruncated = true;
+        push(row, "draft_failed_orphan", `失败时留下的草稿目录还在：${failedDraft}（${formatBytes(size.bytes)}${size.truncated ? "，至少" : ""}，${size.files} 个文件）`);
       }
     }
     if (row.draft_export_id) {
@@ -158,7 +167,15 @@ export function auditDeliveryJobs(input: { projectId?: string } = {}): DeliveryA
     }
   }
 
-  return { checked: rows.length, draftsChecked: drafts.length, rendersChecked, plansChecked: plans.length, issues };
+  return {
+    checked: rows.length,
+    draftsChecked: drafts.length,
+    rendersChecked,
+    plansChecked: plans.length,
+    failedDraftBytes,
+    failedDraftTruncated,
+    issues,
+  };
 }
 
 

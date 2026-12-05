@@ -1654,6 +1654,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百四十轮：诊断包第一屏给结论与下一步（`shared/diagnostics-summary.ts` + 文案表迁 `shared/delivery-copy.ts`，§26.68）——读包的人不拼字段 |
 | 2026-12-05 | 第二百四十一轮：失败草稿给「打开失败草稿」（`DeliveryJobCard.tsx`，§26.69）——现场还在磁盘上，就别让人自己翻目录 |
 | 2026-12-05 | 第二百四十二轮：自检列出失败时留下的草稿目录（`delivery-consistency.ts`，§26.70）——只报不删，顺带修了 projectId 分支漏选 checks_json 的 bug |
+| 2026-12-05 | 第二百四十三轮：残留草稿的体量（`directory-size.ts`、`shared/bytes.ts`，§26.71）——量出来才谈得上要不要清，截断就说「至少」 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -6444,3 +6445,16 @@ PASS 文档未过期（0.1s）
 4. `checks_json` 坏掉或没有 `errorDetails` 时安静跳过，不抛（自检本身绝不能因为脏数据挂掉）。
 
 顺带修了一个真 bug：`auditDeliveryJobs` 的 `projectId` 分支 SQL 没选 `checks_json`（另一分支选了），导致「按项目自检」时这一项永远不出现——两条分支选同一组列才对。用例正是按项目过滤写的，一跑就红。
+
+
+## 26.71 残留草稿占多少空间，量出来再说要不要清
+
+§26.70 只说「目录还在」。用户要判断的是「值不值得清」，所以体量必须量。
+
+新增 `src/main/services/directory-size.ts`：`directorySize(dirPath, { maxFiles = 5000, maxDirs = 500 })` → `{ bytes, files, truncated }`。有上限是必须的——草稿目录里有成百上千个 json 缓存，几万文件时同步遍历会让整个自检卡住。超上限就 `truncated: true`，让文案说「至少这么多」，而不是给一个假装完整的数字。读不到大小的文件按 0 计（宁可低估，不编数字）。
+
+`formatBytes` 放进 `src/shared/bytes.ts`：主进程的审计 detail 与渲染层的汇总都用它，同一句话不能有两个说法。
+
+`auditDeliveryJobs` 的 detail 变成「失败时留下的草稿目录还在：<路径>（12.3 MB，37 个文件）」，并在 `DeliveryAuditResult` 上汇总 `failedDraftBytes` / `failedDraftTruncated`；`DeliveryAuditDto` 同名可选字段（旧调用方看不到即当作 0）。`auditSummary` 在有残留时给「…发现 3 项不一致（失败草稿残留 12.3 MB）」，截断时写「以上」。
+
+边界：没有残留就不提体量（0 B 不是信息）；目录已被删掉不回退成 0 而是一条都不报（§26.70 的口径不变）；`truncated` 绝不被抹平成完整值。

@@ -477,6 +477,10 @@ export interface DeliveryAuditDto {
   draftsChecked?: number;
   /** 参与「成片文件还在不在」检查的任务数（§26.50）。 */
   rendersChecked?: number;
+  /** 失败草稿残留合计（字节，§26.71）。 */
+  failedDraftBytes?: number;
+  /** 体量被上限截断：`failedDraftBytes` 只是「至少这么多」。 */
+  failedDraftTruncated?: boolean;
   issues: DeliveryInconsistencyDto[];
 }
 
