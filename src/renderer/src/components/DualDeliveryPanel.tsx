@@ -1741,8 +1741,12 @@ export function DualDeliveryPanel({
                         })()}
                         <button
                           className="mui-btn !px-2 !py-0.5 !text-[9.5px] mr-1"
-                          disabled={busy !== ""}
-                          title="按静音区间算出可以吸附的切点；只给建议，不改计划"
+                          disabled={busy !== "" || row.status === "superseded"}
+                          title={
+                            row.status === "superseded"
+                              ? "已被取代：吸附建议只对最新版本有意义"
+                              : "按静音区间算出可以吸附的切点；只给建议，不改计划"
+                          }
                           data-testid="plan-row-snap"
                           onClick={(event) => {
                             event.stopPropagation();

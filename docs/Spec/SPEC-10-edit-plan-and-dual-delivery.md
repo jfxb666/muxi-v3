@@ -5333,3 +5333,32 @@ expect(service).not.toContain("export interface BackupManifest {");
 2. 我一开始把期望值写成「两方案各用 a1+a2，合计 600 MB」，实际夹具里第二条只用了 a1，正确合计是 400 MB。**是测试纠正了我的心算**，实现没问题。
 
 **验收**：`tests/plan-footprint.test.ts` 5 例（共用素材省 2/3、零共享、单方案、空批次、脏数据不给负值）+ `tests/draft-footprint-service.test.ts` 4 例（只取最高版本、缺大小报数、被取代/未校验不计、坏 spec 标 `empty`）。全量 **254 文件 / 1676 用例 PASS**；`tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 26.12 被取代的版本没有可利用的入口——查证与上锁（2026-12-05，第一百八十四轮）
+
+**我怀疑的缺陷**：`superseded` 的计划如果还能「校验 / 锁定 / 改版 / 从方案重生成 / 开始交付」，用户就可能拿到一份**指向旧内容**的新交付，而新版的唯一承诺是「交付的就是你看的那一版」。
+
+**查证结果是：五条入口都已拦住**。不是修 bug，是确认这件事已经成立，并把它钉住。
+
+| 入口 | 位置 | 拒绝方式 |
+| --- | --- | --- |
+| 开始交付 | `delivery-service.ts` 的 `startDelivery` | 计划状态必须是 `validated` / `locked`，否则 `invalid_state` |
+| 重新校验 | `edit-plan-service.ts` 的 `validateEditPlan` | `invalid_state`「已被取代的 CEP 不再重新校验」，且写在 `requireRow` 之后、解析素材之前 |
+| 锁定 | `lockEditPlan` | `invalid_state`「已被取代的 CEP 不能锁定」 |
+| 改版 | `reviseEditPlan` | `invalid_state`「请基于最新版本改版」 |
+| 从方案重生成 | `regenerateEditPlanFromPlan` | `invalid_state`「请在链尾版本上重生成」 |
+
+界面侧也一致：`src/renderer/src/lib/delivery-row-action.ts:29` 把 superseded 渲染成 `{kind:"blocked", label:"已取代", reason:"有更新版本，交付旧版本没有意义"}`（按钮 `disabled`），表头的「校验 / 开始交付」都显式排除 superseded。
+
+**上锁方式**：`tests/edit-plan-superseded-guards.test.ts` 六例。前五例逐条断言拒绝信息，第六例做总账——依次点五个入口后，`edit_plans` 行数不变、`delivery_jobs` 仍为 0、列表里只有那张旧计划。
+
+其中「校验」那例传了一个**会抛异常的解析器**：`validateEditPlan` 越过状态检查就会去读素材，测试会以「resolver 不应该被调用」失败，而不是悄悄通过。这比断言错误字符串更能证明守卫的位置。
+
+**写测试时撞到的三件事**（都不是猜的，是编译器与用例当场纠正的）：
+1. `seedProject(db, rootPath)` 的默认 id 是 `p1`，而我的计划用的是 UUID —— `batches` 插入直接 `FOREIGN KEY constraint failed`。
+2. `validateEditPlan` 是 **async**（要流式哈希素材），`expect(() => …).toThrow` 永远失败，得用 `rejects`。第五例因此把五次尝试统一走 `Promise.resolve().then(fn)`，同步抛与异步拒绝都能接住。
+3. `listEditPlans` 返回 `{ plans, total }` 而不是数组；`ReviseSegmentInput` 是 `{ assetId, srcInMs, srcOutMs, role?, audioMode? }`，没有 `sourceSegmentIndex`。
+
+**顺带的一处界面收敛**：行内「吸附建议」对 superseded 计划原本仍可点（它只读、不改计划，所以服务端不会拒）。但给一个已被取代的版本算静音吸附没有意义，选中它的按钮已禁用并写明「吸附建议只对最新版本有意义」。
+
+**验收**：`npx tsc -b --noEmit` 0 error；全量 **255 文件 / 1682 用例 PASS**；`npm run build` PASS。
