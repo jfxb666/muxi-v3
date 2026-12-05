@@ -1728,6 +1728,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-06 | 第三百二十一轮：选档即收起更窄的组（`src/renderer/src/lib/delivery-plan-view.ts`，§26.143）—— 档比组宽，选档是换一层而不是加一层。 |
 | 2026-12-06 | 第三百二十二轮：计划维度单一来源（`src/renderer/src/lib/delivery-plan-view.ts`、`queue-filter-memory.ts`，§26.144）—— 删掉「没有入口」的 `planOnly` 字段。 |
 | 2026-12-06 | 第三百二十三轮：失效的计划筛选（`src/renderer/src/lib/delivery-plan-view.ts`，§26.145）—— 空列表必须给理由。 |
+| 2026-12-06 | 第三百二十四轮：口径说法与正文对齐（`src/shared/policy-notes.ts`、§26.2，§26.146）—— 界面说「铺满」、文档说「不循环」，行号还指错了地方。 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5263,7 +5264,10 @@ expect(service).not.toContain("export interface BackupManifest {");
    - (b) 放宽契约：`assetId`/`assetSha256` 允许为 null，取 `libraryId` + `relPath` 寻址；
    - (c) 导入时就登记进 `assets`（会改变素材库语义与去重规则）。
 2. **`expectedDurationMs` 含片尾 vs 批次时长预算只看主轨。** 旧版批次预算只约束主轨（片尾是独立轨，不计入方案时长）；CEP 的 `expectedDurationMs = Σ片段 + 片尾`。当前处置：`from-variant.ts` 的预算告警**仍按主轨**计算（`totalMs = mainDurationMs`），而 CEP 的 `expectedDurationMs` 含片尾——两者会在「方案刚好卡在区间上界 + 有片尾」时出现「预算告警不报、校验却可能超窗」的分歧。需要口径：预算是否把片尾算进去。
-3. **video 模板是否循环。** 旧版只写一条带 `durationMs` 的 item，没有循环标记；本轮按「不循环」写入（`loop` 仅 image 模板为 true）。若旧版剪映里实际是铺满（重复填充），这里应改为 `loop: true`。
+3. **video 模板是否循环。** 实测（2026-12-06，`src/main/workflows/short-drama-batch/jianying-adapter.ts:169-181`）：**适配器确实把视频模板按自身时长重复铺满整条时间线**，末条裁到时间线结束；image 模板写一条覆盖全时长。而 CEP 侧 `overlay.loop` 目前只有 image 模板为 `true`，video 模板不写——也就是**字段只作登记，与实际行为不一致**。可选口径：
+   - (a) 让字段如实：video 模板也写 `loop: true`（契约跟行为走，改一行）；
+   - (b) 删掉这个字段（承认「铺满」是唯一语义，字段是多余的）；
+   - (c) 保留但改名（如 `fillTimeline`），并在 SPEC 里写明「仅为说明，交付端不读」。
 
 ### 26.3 验证
 
@@ -7343,3 +7347,14 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - **为什么不自动清掉**：自动清掉会让人不知道刚才发生了什么（列表突然从空变满），而这正是「状态跳跃」类抱怨的来源。说一句、给一个按钮，用户自己决定。
 - **测试**：`tests/stale-plan-view.test.ts` 5 例（组还在 / 组不在 / 档视图 / 没筛 / 队列为空）。
 - **实测**：`npx tsc -b --noEmit` 0 error、全量 **338 文件 / 2141 用例 PASS**、`npm run build` PASS。
+
+## 26.146 待拍板的口径：界面说法与 SPEC 正文对不上
+
+- **发现**：`src/shared/policy-notes.ts` 的第三条说「适配器按视频模板自身时长重复铺满（`jianying-adapter.ts:127-140`）」，而 SPEC §26.2 的第 3 条说「本轮按『不循环』写入（`loop` 仅 image 模板为 true），若实际是铺满应改为 `loop: true`」。同一件事两种说法，而且行号是错的——适配器的铺满逻辑在 `:169-181`。
+- **实测**：`src/main/workflows/short-drama-batch/jianying-adapter.ts:169-181` 确实把视频模板按自身时长循环铺，末条裁到时间线结束；image 模板写一条覆盖全时长。所以「铺满」是**已发生的行为**，CEP 的 `overlay.loop`（只有 image 模板为 true）是登记字段、与行为不一致。
+- **改法**：
+  - SPEC §26.2 第 3 条按实测重写，给出三条可选口径（(a) video 也写 `loop: true`、(b) 删掉字段、(c) 改名并注明「交付端不读」），并写明**这是等拍板的项，不是已修的缺陷**。
+  - 界面文案的行号更正为 `:169-181`。
+  - 新增 `tests/policy-notes-drift.test.ts` 3 例：每条口径的关键词必须出现在 §26.2 里；§26.2 必须按实测说「重复铺满整条时间线」且不得再出现「不循环」；界面文案里的行号必须落在适配器文件行数内（行号漂了就等于指错地方）。
+- **为什么不直接改行为**：`loop` 是契约字段，改它等于替产品拍板；本轮只让文档与界面说同一句真话。
+- **实测**：`npx tsc -b --noEmit` 0 error、全量 **339 文件 / 2144 用例 PASS**、`npm run build` PASS。
