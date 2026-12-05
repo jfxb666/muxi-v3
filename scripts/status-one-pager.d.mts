@@ -35,4 +35,6 @@ export function extractPendingItems(spec: string): PendingItem[];
 export function extractStageRows(spec: string): StageRow[];
 export function countChannels(deliverySource: string, ...otherSources: string[]): ChannelCounts;
 export function acceptanceSummary(table: unknown): AcceptanceSummary | null;
+export function stripVolatile(text: string): string;
+export function compareStatus(committed: string, fresh: string): { same: boolean; reason: string | null };
 export function renderOnePager(input: OnePagerInput): string;

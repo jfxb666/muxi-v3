@@ -27,7 +27,9 @@
     "release:new": "node scripts/publish-release.mjs",
     "acceptance": "node scripts/acceptance.mjs",
     "env:check": "node scripts/env-check.mjs",
-    "status": "node scripts/status.mjs"
+    "status": "node scripts/status.mjs",
+    "verify": "node scripts/verify.mjs",
+    "verify:full": "node scripts/verify.mjs --full"
   },
   "dependencies": {
     "electron-log": "^5.4.4",

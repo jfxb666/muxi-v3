@@ -4,6 +4,8 @@ import path from "node:path";
 export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
+    // Windows 上 SQLite 的 -shm/-wal 偶发未释放会让清理抛 EBUSY；见 tests/setup-fs-retry.ts。
+    setupFiles: ["tests/setup-fs-retry.ts"],
     server: {
       deps: {
         external: [/^node:/],

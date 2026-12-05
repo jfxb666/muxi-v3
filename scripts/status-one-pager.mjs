@@ -67,6 +67,27 @@ export function acceptanceSummary(table) {
   return { generatedAt: table.generatedAt ?? null, head: table.head ?? null, passed, total: rows.length };
 }
 
+/** 去掉只在生成时才变的那一行，剩下的才是「事实」。比对过期时用。 */
+export function stripVolatile(text) {
+  return text
+    .split("\n")
+    .filter((line) => !line.startsWith("生成于 "))
+    .join("\n")
+    .trimEnd();
+}
+
+/** 已提交的一页纸是否与责任源一致；不一致时说清是哪一类不一致。 */
+export function compareStatus(committed, fresh) {
+  const left = stripVolatile(committed);
+  const right = stripVolatile(fresh);
+  if (left === right) return { same: true, reason: null };
+  const missing = right.split("\n").filter((line) => line.trim() !== "" && !left.includes(line));
+  return {
+    same: false,
+    reason: missing.length > 0 ? `有 ${missing.length} 行在已提交文件里找不到，例如：${missing[0].trim().slice(0, 80)}` : "内容顺序或措辞不同",
+  };
+}
+
 export function renderOnePager(input) {
   const { generatedAt, head, pending, stages, channels, acceptance, draftsDirVerdict } = input;
   const lines = [];

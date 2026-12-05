@@ -1622,6 +1622,7 @@ stage(jianying-export) 完成 → executor 调 deliveryService.start({targets:['
 | 2026-12-05 | 第二百一十一轮：验收快照互相比对（`scripts/acceptance-report.mjs`，§26.39）——只比结论，「消失」必报 |
 | 2026-12-05 | 第二百一十二轮：环境自检命令（`scripts/env-check.mjs`，§26.40）——一条命令说清卡在哪一项 |
 | 2026-12-05 | 第二百一十三轮：现状一页纸由责任源生成（`scripts/status.mjs`，§26.41）——不手抄、抽不到就说抽不到 |
+| 2026-12-05 | 第二百一十四轮：收口自检命令（`scripts/verify.mjs`，§26.42）——三步一条命令，顺带修掉 EBUSY 抖动 |
 
 
 ## 25. 2026-12-04 代码评审修复与遗留
@@ -5959,4 +5960,44 @@ OK    FFmpeg：ffmpeg version 9.0.1-essentials_build-www.gyan.dev ...
 **本机实跑（HEAD 7707d5f）**：三条待拍板（`overlay.assetId`、片尾算不算预算、video 模板是否循环）、十项阶段「已有 8 + 本轮补齐 2」、验收 27/27、channel 37/195。
 
 **验收**：`tests/status-one-pager.test.ts` 6 例（留空项不把子项算成问题、状态剥括号、抽不到不写暂无、channel 分栏、快照只数 PASS、页面自证来源）。全量 **273 文件 / 1779 用例 PASS**；`npx tsc -b --noEmit` 0 error；`npm run build` PASS。
+
+### 26.42 `npm run verify`：把「能编译 / 全绿 / 文档没过期」做成一条命令（2026-12-05，第二百一十四轮）
+
+**问题**：交付前的三件事一直靠人按顺序手跑——`tsc`、`vitest`、以及「一页纸是不是过期了」。漏任何一步，就会带着红测试或过期文档去汇报。而漏第二步最危险：`vitest run` 的退出码藏在滚动日志里，人容易只看最后几行。
+
+**做法**：`npm run verify`（`scripts/verify.mjs`）依次跑三步，每步打印 `PASS/FAIL` 与耗时，**第一步失败就停**并只打印最后 40 行：
+
+| 步骤 | 命令 | 通过判据 |
+| --- | --- | --- |
+| 类型检查 | `node node_modules/typescript/bin/tsc -b --noEmit` | 退出码 0 |
+| 单元与集成测试 | `node node_modules/vitest/vitest.mjs run --reporter=dot` | 退出码 0，并解析出「N 个用例通过」 |
+| 文档未过期 | `node scripts/status.mjs --check` | 渲染结果与已提交文件一致（忽略「生成于」那一行） |
+
+`npm run verify:full` 追加第四步 `npm run acceptance`（真渲染），用于权威验收。
+
+**为什么直接跑包内 JS 入口而不 `npx`**：Windows 上 `spawn` 一个 `.cmd` 必须 `shell:true`，而 `shell:true` 传参触发 `DEP0190`（参数未转义）——路径里带空格时还会散架。指到 `typescript/bin/tsc` 与 `vitest/vitest.mjs` 就绕开了批处理层。
+
+**顺手修掉一个会让守卫失信的问题（EBUSY）**：首次 `npm run verify` 在测试步骤红了，报
+
+```
+Error: EBUSY: resource busy or locked, unlink '…\muxi-service-x3G3kw\data\muxi.db-shm'
+```
+
+但原样重跑 **274 文件 / 1779 用例全 PASS**。根因是 Windows 上 SQLite 关闭后 `-shm`/`-wal` 句柄偶尔未释放，`rmSync(dir,{recursive:true,force:true})` 抛 `EBUSY`，与被测逻辑无关。这类抖动会让人不信守卫，而「不被信任的守卫等于没有守卫」。
+
+修法：`tests/setup-fs-retry.ts`（`vitest.config.ts` 的 `setupFiles`）只对 `EBUSY`/`EPERM`/`ENOTEMPTY` 做三次短重试（10/30/60ms），其它错误（含 `ENOENT`）原样抛出，`force` 语义不变；`tests/fs-retry-setup.test.ts` 2 例钉住「仍然能删」与「不吞 ENOENT」。
+
+**本机实测（2026-12-05 18:04，HEAD a11b7c9）**：
+
+```
+PASS 类型检查（12.9s）
+PASS 单元与集成测试（33.2s）
+PASS 文档未过期（0.1s）
+
+全部通过：类型检查 12.9s · 单元与集成测试 33.2s · 文档未过期 0.1s
+  单元与集成测试：1784 个用例通过
+  文档未过期：PASS 一页纸与责任源一致（HEAD a11b7c9）
+```
+
+**验收**：`tests/status-freshness.test.ts` 3 例（时间戳/HEAD 变不算过期、事实变了要红并指出第一处、少了内容也要红）+ `tests/fs-retry-setup.test.ts` 2 例；`npm run verify` 三步全 PASS。
 
