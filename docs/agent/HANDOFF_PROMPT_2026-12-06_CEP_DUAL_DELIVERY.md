@@ -20,7 +20,7 @@ git init && git add -A && git commit -m "handoff snapshot 2026-12-06"   # 自建
 
 **可选：完整 git 历史。** 交接方本地有一份 `muxi-v3-full-2026-12-06.bundle`（约 380MB，含全部 1000+ 提交），需要时可另行传输：`git clone muxi-v3-full-2026-12-06.bundle muxi-v3`。
 
-**不要再尝试 `git clone -b fix/muxi-review-remediations-v1`**：该分支在 GitHub 上的远端头落后本地 350+ 提交（交接时凭据受限、未能推送），克隆到的是旧代码。若交接方后续把分支推上去，克隆命令才会与附件等价。
+**2026-12-06 已补推**：远端分支 `fix/muxi-review-remediations-v1` 的头现在等于交接 HEAD（352 个提交已推上去），所以 `git clone -b fix/muxi-review-remediations-v1 https://github.com/jfxb666/muxi-v3.git` 与附件等价；附件仍是**推荐**取码方式（不依赖网络重试，且带校验和）。
 
 ## 1. 装环境（新机器必读）
 
