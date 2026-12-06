@@ -70,6 +70,8 @@ export function acceptanceSummary(table) {
 /** 去掉只在生成时才变的那一行，剩下的才是「事实」。比对过期时用。 */
 export function stripVolatile(text) {
   return text
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
     .split("\n")
     .filter((line) => !line.startsWith("生成于 "))
     .join("\n")

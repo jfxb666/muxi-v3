@@ -1,0 +1,185 @@
+/* ==========================================================================
+   MUXI Atelier Design System — Base Typography, Reset & Accessibility
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+code,
+pre,
+kbd,
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--workspace-accent) 28%, transparent);
+  color: var(--color-text);
+}
+
+/* 统一键盘焦点环：保证键盘导航高可见、鼠标点击不干扰 */
+:where(button, a, [role="button"], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--workspace-accent);
+  outline-offset: 2px;
+}
+
+/* 复选框与单选框统一品牌强调色 */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--workspace-accent);
+}
+
+/* 精密细滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-dim);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.mui-scroll {
+  scrollbar-gutter: stable;
+}
+
+.mui-truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 屏幕阅读器跳转主内容链接 */
+.mui-skip-link {
+  position: fixed;
+  top: -120px;
+  left: 14px;
+  z-index: 120;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-primary-fg);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  box-shadow: var(--shadow-float);
+  transition: top var(--dur-fast) var(--ease-out);
+}
+
+.mui-skip-link:focus-visible {
+  top: 12px;
+}
+
+/* 高对比与系统强制配色适配 */
+@media (prefers-contrast: more), (forced-colors: active) {
+  .mui-card,
+  .mui-panel,
+  .mui-table-wrap,
+  .mui-btn,
+  .mui-input,
+  .mui-select {
+    border-color: CanvasText !important;
+  }
+
+  .mui-nav-item.is-active {
+    outline: 1px solid Highlight;
+  }
+}
+
+/* 尊重系统减少动态效果偏好 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+
+  .mui-skeleton::after,
+  .mui-spinner,
+  .mui-progress[data-indeterminate="true"] > span {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .mui-boot {
+    transition-duration: 80ms !important;
+  }
+
+  .mui-boot__aura,
+  .mui-boot__mark,
+  .mui-boot__ring,
+  .mui-boot__wordmark,
+  .mui-boot__tagline,
+  .mui-boot__line span,
+  .mui-app,
+  .mui-agent-detail {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .mui-nav-item,
+  .mui-btn,
+  .mui-task-row,
+  .mui-home-engine,
+  .mui-home-project-card,
+  .mui-project-card,
+  .mui-workflow-stage-card {
+    transition: none !important;
+  }
+}

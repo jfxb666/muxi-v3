@@ -1,0 +1,19 @@
+
+> muxi-v3@0.3.0 release:smoke
+> node scripts/release-smoke.mjs
+
+{
+  "ok": true,
+  "exePath": "E:\\claude workspace\\muxi-v3\\out\\win-unpacked\\MUXI.exe",
+  "userData": "C:\\Users\\muceng\\AppData\\Local\\Temp\\muxi-release-smoke-P4Hzb4\\userData",
+  "dbPath": "C:\\Users\\muceng\\AppData\\Local\\Temp\\muxi-release-smoke-P4Hzb4\\userData\\data\\muxi.db",
+  "migrationCount": 32,
+  "schemaVersion": 32,
+  "projects": 0,
+  "integrity": "ok",
+  "signature": "NotSigned",
+  "whisperBundled": true,
+  "elapsedMs": 13057,
+  "stdout": "",
+  "stderr": "(node:11288) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `MUXI --trace-warnings ...` to show where the warning was created)"
+}

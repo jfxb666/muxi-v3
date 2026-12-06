@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryBaselineInput, DeliveryHealthInput, DeliveryOverviewInput, DeliveryStatsInput,
-  DeliveryReclaimHistoryInput, DeliveryReclaimInput, DeliveryReclaimablesInput, DeliveryDiskUsageInput, DeliveryPlanHistoryInput, DeliveryChainHistoryInput, DeliveryFootprintInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
+  DeliveryReclaimHistoryInput, DeliveryReclaimInput, DeliveryReclaimablesInput, DeliveryDiskUsageInput, DeliveryPlanHistoryInput, DeliveryChainHistoryInput, DeliveryFootprintInput, DeliveryExportBatchDraftInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
   DeliveryRetryInput, DeliveryStartInput, DeliveryStartManyInput, EditPlanCreateInput, EditPlanDiffInput,
   EditPlanFromBatchInput, EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
@@ -359,8 +359,10 @@ const api = {
     planHistory: (input: DeliveryPlanHistoryInput) => invokeDelivery("muxi:delivery:planHistory", input),
     chainHistory: (input: DeliveryChainHistoryInput) => invokeDelivery("muxi:delivery:chainHistory", input),
     draftFootprint: (input: DeliveryFootprintInput) => invokeDelivery("muxi:delivery:draftFootprint", input),
+    exportBatchDraft: (input: DeliveryExportBatchDraftInput) =>
+      invokeDelivery("muxi:delivery:exportBatchDraft", input),
   },
-  appVersion: "0.2.3",
+  appVersion: "0.3.0",
 };
 
 contextBridge.exposeInMainWorld("muxi", api);

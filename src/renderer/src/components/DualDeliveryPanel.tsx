@@ -69,6 +69,8 @@ import type { TimingBaseline } from "../lib/delivery-timings";
 import { statsLine, statsScopeNote, statsTone, windowLine } from "../lib/delivery-stats-view";
 import { matchesQuery, parseEntryMemory, pickBatchId, pickVariantId, serializeEntryMemory } from "../lib/cep-entry";
 import { DeliveryPreflightPanel } from "./DeliveryPreflightPanel";
+import { BatchMultiTimelineCard } from "./BatchMultiTimelineCard";
+import { DeliveryTimelineBox } from "./DeliveryTimelineBox";
 import { healthChip } from "../lib/delivery-health-view";
 import { PlanDiffPanel } from "./PlanDiffPanel";
 import { PLAN_BUCKET_COPY, bucketForCounts } from "../lib/delivery-plan-view";
@@ -1379,32 +1381,7 @@ export function DualDeliveryPanel({
         <DeliveryDiagnosticSummary diagnostics={diagnostics} onClose={() => setDiagnostics(null)} />
       )}
 
-      {timeline && (
-        <div className="px-3 pt-1" data-testid="delivery-timeline">
-          <div className="flex items-center gap-2">
-            <span className="text-[9.5px]" style={{ color: "var(--color-text-muted)" }}>
-              最近 {timeline.lines.length} 步（按写入顺序）
-            </span>
-            <button className="mui-btn !px-1.5 !py-0.5 !text-[8.5px]" onClick={() => setTimeline(null)}>收起</button>
-          </div>
-          <ol className="mt-0.5 space-y-0.5">
-            {timeline.lines.map((line) => (
-              <li key={line.step} className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>
-                <span className="font-mono">第 {line.step} 步</span> · {line.text}
-                {line.gapMs !== null && line.gapMs >= 1000 && (
-                  <span
-                    className="ml-1"
-                    style={{ color: line.slow ? "var(--color-warning)" : "var(--color-text-dim)" }}
-                    title="距上一步的时间"
-                  >
-                    （+{(line.gapMs / 1000).toFixed(1)}s{line.slow ? " · 偏慢" : ""}）
-                  </span>
-                )}
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
+      {timeline && <DeliveryTimelineBox lines={timeline.lines} onClose={() => setTimeline(null)} />}
 
       {error && (
         <div className="px-3 pt-2 text-[10.5px]" style={{ color: "var(--color-error)" }}>{error}</div>
@@ -2146,6 +2123,13 @@ export function DualDeliveryPanel({
             />
             </div>
           ) : null}
+
+          <BatchMultiTimelineCard
+            projectId={projectId}
+            batches={batches}
+            selectedBatchId={plan?.batchId || genBatch}
+            disabled={busy !== ""}
+          />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {(["mp4", "jianying"] as const).map((target) => {

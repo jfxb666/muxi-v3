@@ -340,8 +340,18 @@ describe("developer agent workspace boundary", () => {
   });
 
   it("rejects symlink reads that escape the selected workspace", async () => {
-    await fs.symlink(path.join(outside, "secret.ts"), path.join(root, "src", "escape.ts"));
-    await expect(readDeveloperWorkspaceFile("src/escape.ts")).rejects.toThrow(/符号链接/);
+    let targetRel = "src/escape.ts";
+    try {
+      await fs.symlink(path.join(outside, "secret.ts"), path.join(root, "src", "escape.ts"));
+    } catch (err) {
+      // 普通 Windows 账户无文件 symlink 权限（EPERM）时，用免特权目录 junction 真实验证越界读取拦截。
+      // 文件名避开 SECRET_NAME，确保确实走到 realpath 符号链接校验分支。
+      if (process.platform !== "win32" || (err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+      await fs.writeFile(path.join(outside, "escaped-note.ts"), "export const leaked = true;\n");
+      await fs.symlink(outside, path.join(root, "src", "escape-dir"), "junction");
+      targetRel = "src/escape-dir/escaped-note.ts";
+    }
+    await expect(readDeveloperWorkspaceFile(targetRel)).rejects.toThrow(/符号链接/);
   });
 
 });

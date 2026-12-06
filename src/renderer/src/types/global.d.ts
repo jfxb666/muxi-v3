@@ -68,8 +68,8 @@ import type {
       clips: {
         create: (input: { projectId: string; assetId: string; name?: string; startMs: number; endMs: number }) => Promise<unknown>;
         list: (input: { projectId: string }) => Promise<unknown>;
-        updateRange: (input: { clipId: string; startMs: number; endMs: number }) => Promise<unknown>;
-        delete: (input: { clipId: string }) => Promise<unknown>;
+        updateRange: (input: { clipId: string; startMs: number; endMs: number }) => Promise<IpcResult<null>>;
+        delete: (input: { clipId: string }) => Promise<IpcResult<null>>;
       };
       render: {
         start: (input: { clipId: string; outputDir?: string; workflow?: { runId: string; stageId: string; idempotencyKey?: string } }) => Promise<unknown>;
@@ -86,8 +86,8 @@ import type {
         events: (input: { jobId: string }) => Promise<unknown>;
       };
       system: {
-        dbPath: () => Promise<unknown>;
-        toolPaths: () => Promise<unknown>;
+        dbPath: () => Promise<IpcResult<string>>;
+        toolPaths: () => Promise<IpcResult<{ ffmpeg: string; ffprobe: string }>>;
         asrStatus: () => Promise<unknown>;
         health: () => Promise<unknown>;
         environmentCheck: () => Promise<unknown>;
@@ -185,10 +185,10 @@ import type {
       };
       candidates: {
         list: (input: { projectId: string }) => Promise<unknown>;
-        review: (input: { candidateId: string; decision: string; reviewerNote?: string }) => Promise<unknown>;
-        updateRange: (input: { clipId: string; startMs: number; endMs: number }) => Promise<unknown>;
-        delete: (input: { clipId: string }) => Promise<unknown>;
-        confirmEvidence: (input: { candidateId: string; note?: string }) => Promise<unknown>;
+        review: (input: { candidateId: string; decision: string; reviewerNote?: string }) => Promise<IpcResult<null>>;
+        updateRange: (input: { clipId: string; startMs: number; endMs: number }) => Promise<IpcResult<null>>;
+        delete: (input: { clipId: string }) => Promise<IpcResult<null>>;
+        confirmEvidence: (input: { candidateId: string; note?: string }) => Promise<IpcResult<null>>;
       };
       evidence: {
         ensure: (input: { projectId: string; assetId: string; force?: boolean }) => Promise<unknown>;
@@ -210,7 +210,7 @@ import type {
         candidateLinks: (input: { projectId: string }) => Promise<unknown>;
       };
       packaging: {
-        chooseAsset: (input: { kind: "template" | "outro" }) => Promise<unknown>;
+        chooseAsset: (input: { kind: "template" | "outro" }) => Promise<IpcResult<string | null>>;
       };
       templates: {
         list: (input?: { projectId?: string }) => Promise<IpcResult<PresentationTemplateRow[]>>;
@@ -275,11 +275,11 @@ import type {
         clearToken: () => Promise<unknown>;
       };
       dialog: {
-        selectDirectory: () => Promise<unknown>;
-        selectFile: () => Promise<unknown>;
+        selectDirectory: () => Promise<IpcResult<string | null>>;
+        selectFile: () => Promise<IpcResult<string | null>>;
       };
       shell: {
-        showItemInFolder: (path: string) => Promise<unknown>;
+        showItemInFolder: (path: string) => Promise<IpcResult<null>>;
       };
       editPlans: {
         create: (input: EditPlanCreateInput) =>
@@ -334,6 +334,7 @@ import type {
         planHistory: (input: import("../../../preload/ipc-contracts").DeliveryPlanHistoryInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").PlanDeliveryCountDto[]>>;
         chainHistory: (input: import("../../../preload/ipc-contracts").DeliveryChainHistoryInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DeliveryChainHistoryDto>>;
         draftFootprint: (input: import("../../../preload/ipc-contracts").DeliveryFootprintInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").DraftFootprintDto>>;
+        exportBatchDraft: (input: import("../../../preload/ipc-contracts").DeliveryExportBatchDraftInput) => Promise<import("../../../shared/schemas/delivery-ipc").DeliveryEnvelope<import("../../../shared/schemas/delivery-ipc").BatchDraftExportResultDto>>;
       };
       appVersion: string;
     };

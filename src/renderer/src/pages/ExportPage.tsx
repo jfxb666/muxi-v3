@@ -198,7 +198,7 @@ export function ExportPage() {
                   <button
                     key={candidate.render_job_id}
                     className={cx("w-full text-left rounded-lg px-2.5 py-2 transition-colors", active && "ring-1 ring-[var(--color-primary)]")}
-                    style={{ background: active ? "rgba(169,182,196,0.12)" : "var(--glass-bg-soft)" }}
+                    style={{ background: active ? "var(--workspace-tint)" : "var(--color-surface-subtle)" }}
                     onClick={() => setSelectedId(candidate.render_job_id)}
                   >
                     <div className="flex items-center gap-2">
@@ -265,8 +265,7 @@ export function ExportPage() {
                 允许覆盖同名文件（关闭时会拒绝覆盖并报错）
               </label>
               {blockedReason && (
-                <div className="text-[10px] rounded-lg px-2.5 py-2"
-                  style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#E8C97A" }}>
+                <div className="mui-help-note">
                   {blockedReason}
                 </div>
               )}
@@ -313,8 +312,8 @@ export function ExportPage() {
                     preload="metadata"
                   />
                   <div className="mui-player-shade" />
-                  <div className="absolute left-3 top-3 rounded-lg px-2.5 py-1 text-[9.5px]"
-                    style={{ background: "rgba(16,14,10,0.66)", border: "1px solid rgba(169,182,196,0.3)", color: "var(--color-text-muted)" }}>
+                  <div className="absolute left-3 top-3 rounded-lg px-2.5 py-1 text-[10.5px] font-medium"
+                    style={{ background: "rgba(11,14,20,0.74)", border: "1px solid rgba(255,255,255,0.16)", color: "#F1F5FB" }}>
                     渲染输出 · 原片直出
                   </div>
                 </div>

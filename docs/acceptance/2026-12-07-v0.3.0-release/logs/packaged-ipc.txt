@@ -1,0 +1,23 @@
+  • electron-builder  version=26.18.0 os=10.0.19045
+  • loaded configuration  file=E:\claude workspace\muxi-v3\electron-builder.ci.config.cjs
+  • executing @electron/rebuild  electronVersion=35.7.5 arch=x64 buildFromSource=false workspaceRoot=E:\claude workspace\muxi-v3 projectDir=./ appDir=./
+  • installing native dependencies  arch=x64
+  • completed installing native dependencies
+  • packaging       platform=win32 arch=x64 electron=35.7.5 appOutDir=out-ci\win-unpacked
+  • using custom unpacked Electron distribution  electronDist=node_modules\electron\dist
+  • copying unpacked Electron  source=E:\claude workspace\muxi-v3\node_modules\electron\dist destination=E:\claude workspace\muxi-v3\out-ci\win-unpacked
+  • searching for node modules  pm=npm searchDir=E:\claude workspace\muxi-v3
+  • duplicate dependency references  dependencies=["react@18.3.1","react@18.3.1","loose-envify@1.4.0","react-dom@18.3.1","react-dom@18.3.1","react@18.3.1","react@18.3.1","loose-envify@1.4.0","@types/react@18.3.31","react@18.3.1"]
+  • updating asar integrity executable resource  executablePath=out-ci\win-unpacked\MUXI.exe
+  • no code signing certificate configured, signing is skipped  path=out-ci\win-unpacked\MUXI.exe
+
+Running 6 tests using 1 worker
+
+  ok 1 e2e\packaged-ipc.spec.ts:53:3 › packaged Windows build › opens the independent Agent Workbench and its production/developer roles (5.2s)
+  ok 2 e2e\packaged-ipc.spec.ts:70:3 › packaged Windows build › agent workbench exposes tool metrics in the detail drawer (3.9s)
+  ok 3 e2e\packaged-ipc.spec.ts:80:3 › packaged Windows build › trusts the packaged renderer and rejects foreign pages (3.3s)
+  ok 4 e2e\packaged-ipc.spec.ts:136:3 › packaged Windows build › blocks main-window navigation to an untrusted URL (3.4s)
+  ok 5 e2e\packaged-ipc.spec.ts:150:3 › packaged Windows build › persists encrypted provider keys and model roles across restarts (6.9s)
+  ok 6 e2e\packaged-ipc.spec.ts:246:3 › packaged Windows build › runs the packaged MVP delivery IPC pipeline (project -> CEP -> MP4 & batch Jianying draft) (16.8s)
+
+  6 passed (40.7s)

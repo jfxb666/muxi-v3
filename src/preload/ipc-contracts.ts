@@ -107,6 +107,14 @@ export interface DeliveryFootprintInput {
   batchId: string;
 }
 
+/** 批次级一草稿多时间线导出入参（§26.5 / §26.149）。 */
+export interface DeliveryExportBatchDraftInput {
+  projectId: string;
+  batchId: string;
+  editPlanIds?: string[];
+  preferPortableBundle?: boolean;
+}
+
 export interface DeliveryStartManyInput {
   editPlanIds: string[];
   /** 必填：每条计划的版本指纹（§25.133）。 */

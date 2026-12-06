@@ -152,7 +152,7 @@ function SegPlayer({
     return () => video.removeEventListener("loadedmetadata", seek);
   }, [assetId, startMs, endMs]);
   return (
-    <div className="mui-player" style={{ aspectRatio: "16 / 9", maxHeight: 380 }}>
+    <div className="mui-player" style={{ aspectRatio: "16 / 9", maxHeight: 248 }}>
       <video
         key={`${assetId}-${startMs}-${endMs}`}
         ref={ref}
@@ -586,14 +586,16 @@ export function CompositionPage() {
         <Panel className="xl:sticky xl:top-3">
           <PanelHead title="可用片段池" icon={Sparkles} meta={`${filteredPool.length}`} />
           {handoffCandidate && (
-            <div className="mx-2 mt-2 rounded-lg border border-sky-400/40 bg-sky-400/10 px-2.5 py-2 text-[10px] text-sky-100">
-              <div className="font-semibold">来自高光审核的已批准候选</div>
-              <div className="mt-1 text-sky-100/75">{timecode(handoffCandidate.start_ms)} → {timecode(handoffCandidate.end_ms)} · {handoffCandidate.reason || evidenceLabel[handoffCandidate.evidence_status]}</div>
-              <div className="mt-1 text-sky-100/70">候选已定位，但不会自动加入时间线；请核对后手动加入。</div>
+            <div className="mx-2 mt-2 rounded-lg border px-2.5 py-2 text-[11px]"
+              style={{ background: "var(--workspace-tint)", borderColor: "var(--workspace-border)", color: "var(--color-text)" }}>
+              <div className="font-semibold" style={{ color: "var(--color-primary)" }}>来自高光审核的已批准候选</div>
+              <div className="mt-1" style={{ color: "var(--color-text-soft)" }}>{timecode(handoffCandidate.start_ms)} → {timecode(handoffCandidate.end_ms)} · {handoffCandidate.reason || evidenceLabel[handoffCandidate.evidence_status]}</div>
+              <div className="mt-1" style={{ color: "var(--color-text-muted)" }}>候选已定位，但不会自动加入时间线；请核对后手动加入。</div>
             </div>
           )}
           {handoffCandidateId && !handoffCandidate && (
-            <div className="mx-2 mt-2 rounded-lg border border-amber-400/30 bg-amber-400/5 px-2.5 py-2 text-[10px] text-amber-200">
+            <div className="mx-2 mt-2 rounded-lg border px-2.5 py-2 text-[11px]"
+              style={{ background: "var(--notice-bg-warning)", borderColor: "var(--notice-border-warning)", color: "var(--color-warning)" }}>
               传入的候选不在当前项目的已批准片段池中，可能已被撤回或不具备证据；请在审核页重新确认。
             </div>
           )}
@@ -607,7 +609,7 @@ export function CompositionPage() {
               const asset = assets[candidate.asset_id];
               return (
                 <div key={candidate.id} className="rounded-lg p-1.5"
-                  style={{ background: candidate.id === handoffCandidateId ? "rgba(232,178,92,0.14)" : "var(--glass-bg-soft)", border: candidate.id === handoffCandidateId ? "1px solid rgba(240,166,60,0.65)" : "1px solid var(--color-border)" }}>
+                  style={{ background: candidate.id === handoffCandidateId ? "var(--workspace-tint)" : "var(--color-surface-subtle)", border: candidate.id === handoffCandidateId ? "1px solid var(--workspace-border)" : "1px solid var(--color-border)" }}>
                   <div className="flex gap-2">
                     <span className="w-[58px] h-[34px] rounded-md overflow-hidden flex-shrink-0" style={{ background: "var(--color-surface-raised)" }}>
                       {asset?.thumbnail_path
@@ -771,14 +773,14 @@ export function CompositionPage() {
             {!currentSegment ? (
               <div className="p-3"><EmptyState icon={Film} title="选择一个片段" hint="右侧可微调入点、出点、角色，并查看证据来源。" /></div>
             ) : (
-              <div className="p-3 space-y-2.5">
-                <div className="relative aspect-video rounded-lg overflow-hidden"
+              <div className="p-2.5 space-y-2">
+                <div className="relative aspect-video max-h-[120px] rounded-lg overflow-hidden"
                   style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)" }}>
                   {currentAsset?.thumbnail_path
                     ? <img src={`muxi-media://thumbnail/${currentAsset.id}`} alt="" className="w-full h-full object-cover" />
                     : <Film size={20} className="absolute inset-0 m-auto" style={{ color: "var(--color-text-dim)" }} />}
-                  <div className="absolute inset-x-0 bottom-0 p-2 text-[9.5px] truncate"
-                    style={{ background: "linear-gradient(0deg,rgba(14,12,9,0.9),transparent)" }}>
+                  <div className="absolute inset-x-0 bottom-0 p-2 text-[10.5px] truncate"
+                    style={{ background: "linear-gradient(0deg,rgba(7,10,15,0.88),transparent)", color: "#F1F5FB" }}>
                     {fileNameOf(currentAsset?.source_path)}
                   </div>
                 </div>

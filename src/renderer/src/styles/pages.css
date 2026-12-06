@@ -1,0 +1,1924 @@
+/* ==========================================================================
+   MUXI Atelier Design System — Workspace & Page Signatures
+   首页、项目管理、工作流、素材、编排、任务中心、设置与双智能体工作台
+   ========================================================================== */
+
+/* ==========================================================================
+   1. 首页工作台（HomePage）
+   ========================================================================== */
+.mui-home-page {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 16px var(--layout-page-gutter) 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mui-home-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 26px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  background-image:
+    radial-gradient(520px 260px at 90% 0%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 72%);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--shadow-panel);
+}
+
+.mui-home-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--glass-highlight), transparent);
+}
+
+.mui-home-hero-grain {
+  display: none;
+}
+
+.mui-home-hero-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
+  gap: 32px;
+  align-items: center;
+}
+
+.mui-home-hero-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.mui-home-kicker {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 10px 4px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-raised);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+}
+
+.mui-home-kicker-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background-color: var(--workspace-tint);
+  color: var(--color-primary);
+}
+
+.mui-home-kicker-divider {
+  width: 1px;
+  height: 11px;
+  background-color: var(--color-border-strong);
+}
+
+.mui-home-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-mint);
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+}
+
+.mui-home-live i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--color-mint);
+}
+
+.mui-home-hero h1 {
+  margin: 18px 0 0;
+  font-size: clamp(30px, 3.2vw, 44px);
+  font-weight: 760;
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+  color: var(--color-text);
+}
+
+.mui-home-hero h1 span {
+  display: block;
+  color: var(--color-primary);
+}
+
+.mui-home-hero-description {
+  margin: 14px 0 0;
+  max-width: 52ch;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--color-text-muted);
+}
+
+.mui-home-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.mui-home-hero-assurance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--color-text-dim);
+}
+
+.mui-home-hero-assurance > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mui-home-assurance-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background-color: var(--color-border-strong);
+}
+
+.mui-home-hero-index {
+  display: none;
+}
+
+/* 右侧工作室实时概览面板 */
+.mui-home-console {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  box-shadow: var(--shadow-sm);
+}
+
+.mui-home-console-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--color-text-dim);
+}
+
+.mui-home-window-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.mui-home-window-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--color-border-strong);
+}
+
+.mui-home-console-live {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-mint);
+  font-weight: 600;
+}
+
+.mui-home-console-live i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--color-mint);
+}
+
+.mui-home-console-focus {
+  padding: 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+}
+
+.mui-home-console-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--color-text-dim);
+  margin-bottom: 10px;
+}
+
+.mui-home-console-project {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mui-home-project-emblem {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background-color: var(--workspace-tint);
+  border: 1px solid var(--workspace-border);
+  color: var(--color-primary);
+}
+
+.mui-home-console-project-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mui-home-console-project-copy strong {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mui-home-console-project-copy span {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.mui-home-console-open {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-raised);
+  color: var(--color-text-muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-home-console-open:hover {
+  background-color: var(--workspace-tint);
+  border-color: var(--workspace-border);
+  color: var(--color-primary);
+}
+
+.mui-home-console-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  overflow: hidden;
+}
+
+.mui-home-console-stats > div {
+  padding: 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mui-home-console-stats > div + div {
+  border-left: 1px solid var(--color-border);
+}
+
+.mui-home-console-stats span {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: var(--color-text-dim);
+}
+
+.mui-home-console-stats strong {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.mui-home-console-stats small {
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+}
+
+.mui-home-console-pipeline {
+  padding-top: 2px;
+}
+
+.mui-home-console-pipeline-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--color-text-dim);
+  margin-bottom: 8px;
+}
+
+.mui-home-pipeline-track {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mui-home-pipeline-step {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+}
+
+.mui-home-pipeline-step span {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--color-primary);
+}
+
+.mui-home-pipeline-step i {
+  display: block;
+  height: 2px;
+  border-radius: 999px;
+  background-color: var(--color-border-strong);
+}
+
+.mui-home-pipeline-step:first-child i {
+  background-color: var(--color-primary);
+}
+
+.mui-home-pipeline-step small {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--color-text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mui-home-console-foot {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--color-text-dim);
+}
+
+.mui-home-warning {
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  background-color: var(--notice-bg-warning);
+  border: 1px solid var(--notice-border-warning-strong);
+  color: var(--color-warning);
+  font-size: 12px;
+}
+
+/* 中部主网格：最近焦点项目 + 双引擎入口 */
+.mui-home-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.75fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.mui-home-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 17px 20px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.mui-home-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.mui-home-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  color: var(--color-text-dim);
+  margin-bottom: 4px;
+}
+
+.mui-home-section-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text);
+}
+
+.mui-home-section-head p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+.mui-home-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mui-home-focus-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mui-home-featured-project {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+}
+
+.mui-home-featured-topline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mui-home-featured-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background-color: var(--workspace-tint);
+  border: 1px solid var(--workspace-border);
+  color: var(--color-primary);
+}
+
+.mui-home-featured-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mui-home-featured-name strong {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mui-home-featured-name span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.mui-home-featured-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mui-home-featured-metric {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mui-home-featured-metric span {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.mui-home-featured-metric strong {
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.mui-home-next-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background-color: var(--notice-bg-primary);
+  border: 1px solid var(--notice-border-primary);
+}
+
+.mui-home-next-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background-color: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  color: var(--color-primary);
+}
+
+.mui-home-next-step > div:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mui-home-next-step > div:nth-child(2) span {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.mui-home-next-step > div:nth-child(2) strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--color-text);
+}
+
+/* 右侧双引擎卡片 */
+.mui-home-engines {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mui-home-engine {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  text-align: left;
+  box-shadow: var(--shadow-panel);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.mui-home-engine:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-float);
+}
+
+.mui-home-engine-workflow:hover {
+  border-color: var(--notice-border-primary);
+}
+
+.mui-home-engine-agent:hover {
+  border-color: var(--notice-border-agent);
+}
+
+.mui-home-engine-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.mui-home-engine-workflow .mui-home-engine-icon {
+  background-color: var(--notice-bg-primary);
+  border: 1px solid var(--notice-border-primary);
+  color: var(--color-primary);
+}
+
+.mui-home-engine-agent .mui-home-engine-icon {
+  background-color: var(--notice-bg-agent);
+  border: 1px solid var(--notice-border-agent);
+  color: var(--color-agent-accent);
+}
+
+.mui-home-engine-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mui-home-engine-copy small {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--color-text-dim);
+}
+
+.mui-home-engine-copy strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.mui-home-engine-copy span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+.mui-home-engine-arrow {
+  color: var(--color-text-dim);
+  flex-shrink: 0;
+  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.mui-home-engine:hover .mui-home-engine-arrow {
+  transform: translate(2px, -2px);
+  color: var(--color-text);
+}
+
+.mui-home-engine-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+/* 最近项目区域 */
+.mui-home-recent-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mui-home-recent-head {
+  align-items: flex-end;
+}
+
+.mui-home-text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 4px 2px;
+  color: var(--color-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mui-home-text-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.mui-home-recent-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mui-home-project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  text-align: left;
+  box-shadow: var(--shadow-sm);
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.mui-home-project-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--workspace-border);
+  box-shadow: var(--shadow-panel);
+}
+
+.mui-home-project-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-primary);
+}
+
+.mui-home-project-number {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--color-text-dim);
+}
+
+.mui-home-project-card-arrow {
+  margin-left: auto;
+  color: var(--color-text-dim);
+}
+
+.mui-home-project-card strong {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mui-home-project-card > span:last-child {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.mui-home-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+.mui-home-footer span:first-child {
+  font-family: var(--font-mono);
+  font-weight: 650;
+  letter-spacing: 0.1em;
+}
+
+/* ==========================================================================
+   2. 项目总览（ProjectsPage）与首次向导（OnboardingWizard）
+   ========================================================================== */
+.mui-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 22px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.mui-hero-copy {
+  position: relative;
+  z-index: 1;
+}
+
+.mui-hero h1,
+.mui-hero h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text);
+}
+
+.mui-hero p {
+  margin: 5px 0 0;
+  max-width: 62ch;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--color-text-muted);
+}
+
+.mui-hero-orb {
+  display: none;
+}
+
+.mui-project-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.mui-project-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--workspace-border);
+  box-shadow: var(--shadow-panel);
+}
+
+.mui-project-cover {
+  position: relative;
+  height: 120px;
+  background: linear-gradient(145deg, var(--color-surface-raised), var(--color-bg));
+  border-bottom: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.mui-project-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mui-project-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(8, 11, 17, 0.25) 0%, transparent 45%, rgba(8, 11, 17, 0.65) 100%);
+  pointer-events: none;
+}
+
+.mui-onboarding-panel {
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-panel);
+}
+
+.mui-onboarding-step {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   3. 生产工作流页（WorkflowPage）
+   ========================================================================== */
+.mui-workflow-page {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px var(--layout-page-gutter) 40px;
+  color: var(--color-text);
+}
+
+.mui-workflow-card {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  padding: 15px 18px;
+}
+
+.mui-workflow-overview {
+  position: relative;
+}
+
+.mui-workflow-stage-card {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  padding: 13px;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-workflow-stage-card:hover {
+  border-color: var(--color-border-strong);
+}
+
+.mui-workflow-stage-summary {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  padding: 13px 15px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* 无边框浅填充面，消除“框套框”视觉套娃 */
+.mui-workflow-subbox {
+  border-radius: var(--radius-sm);
+  border: 0;
+  background-color: var(--color-surface-raised);
+  padding: 10px 12px;
+}
+
+/* ==========================================================================
+   4. 素材管理（AssetsPage）与组合编排（CompositionPage）
+   ========================================================================== */
+.mui-asset-command,
+.mui-edit-bay {
+  display: grid;
+  grid-template-columns: minmax(200px, 0.85fr) minmax(0, 1.45fr);
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.mui-asset-command-copy,
+.mui-edit-bay-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mui-asset-overline,
+.mui-edit-bay-overline {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--color-primary);
+}
+
+.mui-asset-command-copy strong,
+.mui-edit-bay-heading strong {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mui-asset-command-copy > span:last-child,
+.mui-edit-bay-heading > span:last-child {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.mui-asset-metrics,
+.mui-edit-bay-readouts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.mui-asset-metrics > div,
+.mui-edit-bay-readouts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 12px;
+  border-left: 1px solid var(--color-border);
+}
+
+.mui-asset-metrics span,
+.mui-edit-bay-readouts > div > span {
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+}
+
+.mui-asset-metrics strong,
+.mui-edit-bay-readouts strong {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  color: var(--color-text);
+}
+
+.mui-edit-bay-readouts small {
+  font-size: 10.5px;
+  color: var(--color-text-dim);
+}
+
+.mui-asset-metrics .is-warning strong,
+.mui-edit-bay-readouts .is-dirty strong {
+  color: var(--color-warning);
+}
+
+.mui-edit-bay-readouts .is-valid strong {
+  color: var(--color-mint);
+}
+
+.mui-assets-page .group {
+  border-radius: var(--radius-md);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.mui-assets-page .group:hover {
+  border-color: var(--color-border-strong);
+}
+
+.mui-assets-page .mui-asset-card-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--color-border);
+  font-size: 10.5px;
+  color: var(--color-text-dim);
+}
+
+/* 浮动批量操作条 */
+.mui-bulk-bar {
+  background-color: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: var(--shadow-float);
+}
+
+/* ==========================================================================
+   5. 任务中心（TasksPage）与渲染任务（RendersPage）
+   ========================================================================== */
+.mui-task-page .mui-task-command {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.mui-task-page .mui-task-row {
+  border-radius: var(--radius-md);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.mui-task-page .mui-task-row:hover {
+  border-color: var(--color-border-strong);
+  transform: translateY(-1px);
+}
+
+.mui-task-page .mui-task-inspector {
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-panel);
+}
+
+@media (min-width: 1024px) {
+  .mui-task-page .mui-task-inspector {
+    position: sticky;
+    top: 16px;
+    align-self: start;
+    max-height: calc(100vh - 112px);
+    overflow-y: auto;
+  }
+}
+
+.mui-render-job {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.mui-render-job-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mui-render-progress {
+  height: 6px;
+  margin-top: 10px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-raised);
+  overflow: hidden;
+}
+
+.mui-render-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--color-primary-strong), var(--color-primary));
+  transition: width 220ms var(--ease-out);
+}
+
+/* ==========================================================================
+   6. 项目内 AI 智能体（AgentPage）
+   ========================================================================== */
+.mui-agent-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.85fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.mui-agent-context {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--workspace-border);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.mui-agent-context::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--workspace-accent);
+}
+
+.mui-agent-chat-panel {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.mui-agent-privacy {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--notice-border-mint);
+  background-color: var(--notice-bg-mint);
+}
+
+.mui-agent-transcript {
+  min-height: 360px;
+  max-height: 56vh;
+  overflow-y: auto;
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  scrollbar-gutter: stable;
+}
+
+.mui-agent-bubble {
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.68;
+}
+
+.mui-agent-bubble-assistant {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+}
+
+.mui-agent-bubble-user {
+  background: linear-gradient(135deg, var(--workspace-accent), var(--workspace-accent-strong));
+  color: var(--workspace-accent-fg);
+}
+
+.mui-agent-action-card,
+.mui-agent-run-console {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--workspace-border);
+  background-color: var(--color-surface-subtle);
+}
+
+.mui-agent-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-bg);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-composer:focus-within {
+  border-color: var(--workspace-accent);
+  box-shadow: 0 0 0 3px var(--workspace-tint);
+}
+
+.mui-agent-composer .mui-input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  min-height: 62px;
+}
+
+.mui-agent-composer .mui-input:focus {
+  box-shadow: none;
+}
+
+.mui-agent-side-card {
+  border-radius: var(--radius-md);
+}
+
+/* ==========================================================================
+   7. 全局 Agent 工作台（AgentWorkbenchPage — 满高零裁切 · 统一靛蓝主色）
+   ========================================================================== */
+.mui-agent-workbench {
+  height: calc(100vh - var(--topbar-height) - var(--statusbar-height));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
+.mui-agent-workbench .mui-page-head {
+  flex: 0 0 auto;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+}
+
+.mui-agent-workbench .mui-page-subtitle {
+  margin-top: 3px;
+  font-size: 12.5px;
+}
+
+.mui-agent-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mui-agent-mode {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+}
+
+.mui-agent-mode__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 13px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-mode__btn:hover:not(.is-active) {
+  color: var(--color-text);
+}
+
+.mui-agent-mode__btn.is-active {
+  background-color: var(--workspace-accent);
+  color: var(--workspace-accent-fg);
+  box-shadow: var(--shadow-sm);
+}
+
+.mui-agent-detail-btn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-text-muted);
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-detail-btn:hover {
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+  background-color: var(--panel-hover);
+}
+
+.mui-agent-shell {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: 20px;
+  flex: 1;
+  min-height: 0;
+}
+
+.mui-agent-shell.is-solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 去掉外围圆角卡片套娃，改为轻盈分隔栏 */
+.mui-agent-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 2px 14px 2px 0;
+  border-right: 1px solid var(--color-border);
+  background: transparent;
+}
+
+.mui-agent-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-new:hover:not(:disabled) {
+  border-color: var(--workspace-accent);
+  background-color: var(--panel-hover);
+}
+
+.mui-agent-rail__label {
+  padding: 2px 6px 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-text-dim);
+  flex: 0 0 auto;
+}
+
+.mui-agent-rail__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.mui-agent-rail__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-rail__item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mui-agent-rail__item:hover {
+  background-color: var(--panel-hover);
+  color: var(--color-text);
+}
+
+.mui-agent-rail__item.is-active {
+  background-color: var(--workspace-tint);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--workspace-accent);
+}
+
+.mui-agent-rail__item.is-active svg {
+  color: var(--workspace-accent);
+}
+
+.mui-agent-rail__empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--color-text-dim);
+}
+
+.mui-agent-rail__foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  flex: 0 0 auto;
+  padding: 10px 6px 2px;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.mui-agent-rail__foot-link {
+  margin-left: auto;
+  color: var(--workspace-accent);
+  font-weight: 600;
+}
+
+.mui-agent-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.mui-agent-modelbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.mui-agent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--color-warning);
+  flex-shrink: 0;
+}
+
+.mui-agent-dot.is-ready {
+  background-color: var(--color-mint);
+}
+
+.mui-agent-modelbar__text {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.mui-agent-modelbar__link {
+  margin-left: auto;
+  color: var(--workspace-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.mui-agent-modelbar__link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.mui-agent-config {
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  overflow: hidden;
+}
+
+.mui-agent-config > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 650;
+  list-style: none;
+}
+
+.mui-agent-config > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mui-agent-config > summary:hover {
+  background-color: var(--color-surface-subtle);
+}
+
+.mui-agent-config__hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+.mui-agent-config__chevron {
+  margin-left: auto;
+  color: var(--color-text-dim);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-config[open] .mui-agent-config__chevron {
+  transform: rotate(90deg);
+}
+
+.mui-agent-config__body {
+  padding: 0 14px 14px;
+  display: grid;
+  gap: 10px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.mui-agent-notice {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--workspace-tint);
+  border: 1px solid var(--workspace-border);
+  font-size: 12px;
+  color: var(--color-text);
+}
+
+.mui-agent-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+
+.mui-agent-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 4px;
+}
+
+.mui-agent-msg {
+  display: flex;
+}
+
+.mui-agent-msg.is-user {
+  justify-content: flex-end;
+}
+
+.mui-agent-msg.is-agent {
+  justify-content: flex-start;
+}
+
+.mui-agent-msg__bubble {
+  max-width: min(720px, 86%);
+  padding: 10px 15px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  line-height: 1.72;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mui-agent-msg.is-user .mui-agent-msg__bubble {
+  background-color: var(--color-surface-raised);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-strong);
+  border-bottom-right-radius: 5px;
+}
+
+.mui-agent-msg.is-agent .mui-agent-msg__bubble {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  color: var(--color-text);
+  border-radius: 0;
+}
+
+.mui-agent-empty {
+  margin: auto;
+  max-width: 540px;
+  text-align: center;
+  padding: 12px 12px;
+}
+
+.mui-agent-empty__icon {
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background-color: var(--workspace-tint);
+  border: 1px solid var(--workspace-border);
+  color: var(--workspace-accent);
+}
+
+.mui-agent-empty__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text);
+}
+
+.mui-agent-empty__hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--color-text-muted);
+}
+
+.mui-agent-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.mui-agent-suggest__chip {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-text-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-suggest__chip:hover {
+  border-color: var(--workspace-accent);
+  background-color: var(--panel-hover);
+  color: var(--color-text);
+}
+
+.mui-agent-compose {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 6px;
+  padding: 9px 12px 8px;
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: var(--shadow-panel);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-compose:focus-within {
+  border-color: var(--workspace-accent);
+  box-shadow: 0 0 0 3px var(--workspace-tint), var(--shadow-panel);
+}
+
+.mui-agent-compose__input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 4px;
+  min-height: 48px;
+  max-height: 140px;
+  resize: none;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.mui-agent-compose__input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.mui-agent-compose__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.mui-agent-compose__hint {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+.mui-agent-knowledge {
+  flex: 0 0 auto;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.mui-agent-knowledge__summary {
+  padding: 9px 13px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.mui-agent-knowledge__summary::-webkit-details-marker {
+  display: none;
+}
+
+.mui-agent-knowledge__summary::after {
+  content: "›";
+  float: right;
+  color: var(--color-text-dim);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.mui-agent-knowledge[open] .mui-agent-knowledge__summary::after {
+  transform: rotate(90deg);
+}
+
+.mui-agent-knowledge__body {
+  padding: 0 13px 13px;
+}
+
+.mui-agent-detail-mask {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer-backdrop);
+  background: rgba(6, 10, 18, 0.45);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+.mui-agent-detail {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-drawer);
+  width: min(390px, 92vw);
+  display: flex;
+  flex-direction: column;
+  background-color: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+  box-shadow: var(--shadow-modal);
+  animation: mui-detail-in var(--dur-panel) var(--ease-out) both;
+}
+
+@keyframes mui-detail-in {
+  from { transform: translateX(18px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.mui-agent-detail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.mui-agent-detail__body {
+  padding: 16px 16px 24px;
+  display: grid;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+/* ==========================================================================
+   8. 响应式适配（1100px / 900px / 640px）
+   ========================================================================== */
+@media (max-width: 1100px) {
+  .mui-home-hero-grid,
+  .mui-home-main-grid,
+  .mui-agent-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mui-home-recent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mui-agent-shell {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 0;
+  }
+
+  .mui-agent-rail {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .mui-home-page,
+  .mui-workflow-page {
+    padding: 18px 14px calc(92px + env(safe-area-inset-bottom));
+  }
+
+  .mui-home-hero {
+    padding: 22px 20px;
+  }
+
+  .mui-asset-command,
+  .mui-edit-bay {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mui-asset-metrics > div:first-child,
+  .mui-edit-bay-readouts > div:first-child {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .mui-page.max-w-4xl section .mui-settings-budget-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .mui-page.max-w-4xl section .mui-settings-budget-label {
+    grid-column: 1 / -1;
+  }
+
+  /* 窄屏保护：确保批量操作浮条贴紧底部导航上方、不越界且与 FAB 垂直分离 */
+  [data-testid="asset-bulk-bar"] {
+    left: 12px !important;
+    right: 12px !important;
+    bottom: calc(64px + env(safe-area-inset-bottom)) !important;
+    transform: none !important;
+    flex-wrap: wrap;
+    gap: 6px !important;
+    padding: 8px 10px !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .mui-home-featured-metrics,
+  .mui-home-console-stats,
+  .mui-home-pipeline-track {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mui-home-console-stats > div:nth-child(3) {
+    border-left: 0;
+  }
+
+  .mui-home-console-stats > div:nth-child(3),
+  .mui-home-console-stats > div:nth-child(4) {
+    border-top: 1px solid var(--color-border);
+  }
+
+  .mui-home-recent-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mui-home-next-step {
+    flex-wrap: wrap;
+  }
+
+  .mui-home-footer {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .mui-page.max-w-4xl section .mui-settings-budget-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mui-agent-compose__bar {
+    padding-right: 0;
+  }
+}

@@ -2,7 +2,7 @@ import { validateWorkflowDefinition, type WorkflowDefinition } from "../contract
 /** Domain manifest only. The generic kernel must not implement short-drama business rules. */
 export const SHORT_DRAMA_BATCH_WORKFLOW: WorkflowDefinition = validateWorkflowDefinition({
  id: "short-drama.batch-edit", version: "0.3.0", title: "短剧批量剪辑产线", domain: "short-drama",
- description: "从分集素材生成经校验的 MUXI 多时间线包，并在本机剪映版本安全检查允许时生成逐方案原生可编辑草稿；不渲染、不导出成片、不操作剪映界面、不修改原素材。",
+ description: "从分集素材生成经校验的 MUXI 多时间线包与 CEP 双交付方案，支持剪映原生可编辑草稿与一致性校验 MP4 成片；不操作剪映界面、不修改原素材。",
  stages: [
   { id: "inventory", title: "素材盘点与时间轴", description: "探测分集、时长、分辨率、帧率和音轨，建立绝对时间映射。", dependsOn: [], permission: "asset.read", risk: "read_only", outputs: [{ key: "offsets", mediaType: "application/json" }] },
   { id: "ocr", title: "本地场景与对白时间轴", description: "本地场景切分与 Whisper 对白转写，生成场景与对白证据索引；ASR 仅供内部剧情分析，不生成字幕轨。当前不宣称执行画面 OCR。", dependsOn: ["inventory"], permission: "media.process", risk: "media_write", requiresApproval: true, outputs: [{ key: "subtitle_timeline", mediaType: "text/plain" }, { key: "subtitles_absolute", mediaType: "text/tab-separated-values" }] },

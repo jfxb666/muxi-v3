@@ -563,7 +563,7 @@ export function AnalysisPage() {
                 <button
                   key={asset.id}
                   className={cx("w-full flex items-center gap-2 rounded-lg p-1.5 text-left transition-colors", active && "ring-1 ring-[var(--color-primary)]")}
-                  style={{ background: active ? "rgba(169,182,196,0.1)" : "transparent" }}
+                  style={{ background: active ? "var(--workspace-tint)" : "transparent" }}
                   onClick={() => { setActiveAssetId(asset.id); setPreview(null); setConsent(false); }}
                 >
                   <span
@@ -572,8 +572,9 @@ export function AnalysisPage() {
                     aria-checked={checked}
                     aria-label={`${checked ? "取消选择" : "选择"} ${fileNameOf(asset.source_path)}`}
                     style={{
-                      background: checked ? "var(--color-primary-strong)" : "rgba(20,17,12,0.6)",
-                      border: `1px solid ${checked ? "var(--color-primary)" : "rgba(255,255,255,0.18)"}`,
+                      background: checked ? "var(--color-primary)" : "var(--color-surface-raised)",
+                      border: `1px solid ${checked ? "var(--color-primary)" : "var(--color-border-strong)"}`,
+                      color: checked ? "var(--color-primary-fg)" : "var(--color-text)",
                     }}
                     onClick={(event) => { event.stopPropagation(); toggleAsset(asset.id); }}
                   >
@@ -711,7 +712,7 @@ export function AnalysisPage() {
                 </div>
               </div>
 
-              <div className="rounded-xl" style={{ border: "1px dashed rgba(94,100,114,0.6)" }}>
+              <div className="rounded-xl" style={{ border: "1px dashed var(--color-border-strong)" }}>
                 <button
                   type="button"
                   className="flex items-center justify-between w-full px-3 py-2 text-[11px]"

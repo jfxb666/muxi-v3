@@ -191,8 +191,7 @@ export function PageHeader({
                   </ol>
                 )}
                 {section.notes?.map((note, index) => (
-                  <div key={index} className="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
-                    style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#E8C97A" }}>
+                  <div key={index} className="mui-help-note">
                     {note}
                   </div>
                 ))}
@@ -272,10 +271,10 @@ export function StatCard({
   return (
     <div className="mui-stat">
       <div className="mui-stat-label">
-        {Icon && <Icon size={12} style={{ color }} />}
+        {Icon && <Icon size={13} style={{ color }} />}
         {label}
       </div>
-      <div className="mui-stat-value" style={{ color: tone === "neutral" ? "var(--color-text)" : color }}>{value}</div>
+      <div className="mui-stat-value" style={{ color: tone === "danger" ? "var(--color-error)" : "var(--color-text)" }}>{value}</div>
       {note && <div className="mui-stat-note">{note}</div>}
     </div>
   );
@@ -315,17 +314,12 @@ export function ProgressBar({
   indeterminate?: boolean;
   ariaLabel?: string;
 }) {
-  const background =
-    tone === "mint" ? "linear-gradient(90deg,#6E8A3A,#A3C255)" :
-    tone === "warning" ? "linear-gradient(90deg,#8A5E1A,#D9B25E)" :
-    tone === "danger" ? "linear-gradient(90deg,#8A2F22,#E4604E)" :
-    undefined;
   // C-03：progressbar 语义。确定态提供 clamp 后的 aria-valuenow；
   // indeterminate 不提供任何数值，避免屏幕阅读器播报假进度。
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
   return (
     <div
-      className={cx("mui-progress", className)}
+      className={cx("mui-progress", tone !== "primary" && `mui-progress--${tone}`, className)}
       role="progressbar"
       aria-label={ariaLabel}
       aria-valuemin={0}
@@ -335,9 +329,7 @@ export function ProgressBar({
       aria-busy={indeterminate || undefined}
     >
       <span
-        style={indeterminate
-          ? { background }
-          : { width: `${Math.max(0, Math.min(100, value))}%`, background }}
+        style={indeterminate ? undefined : { width: `${Math.max(0, Math.min(100, value))}%` }}
       />
     </div>
   );
@@ -421,10 +413,10 @@ export function InlineNote({
     "var(--notice-border-neutral)";
   return (
     <div
-      className="flex items-start gap-2 rounded-lg px-3 py-2.5 text-[11px] leading-relaxed"
-      style={{ color, border: `1px solid ${border}`, background: "var(--glass-bg-soft)" }}
+      className="mui-inline-note"
+      style={{ color, borderColor: border }}
     >
-      {Icon && <Icon size={13} className="mt-0.5 flex-shrink-0" />}
+      {Icon && <Icon size={14} className="mt-0.5 flex-shrink-0" />}
       <div className="min-w-0">{children}</div>
     </div>
   );
@@ -433,18 +425,14 @@ export function InlineNote({
 export function ErrorBanner({ children, onClose, helpArticleId }: { children: ReactNode; onClose?: () => void; helpArticleId?: string }) {
   const helpArticle = helpArticleId ? getArticleById(helpArticleId) : null;
   return (
-    <div
-      role="alert"
-      className="flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4"
-      style={{ background: "var(--notice-bg-danger)", border: "1px solid var(--notice-border-danger-strong)", color: "var(--color-error)" }}
-    >
-      <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
+    <div role="alert" className="mui-banner-error">
+      <AlertTriangle size={15} className="mt-0.5 flex-shrink-0" />
       <div className="flex-1 min-w-0">
         {children}
         {helpArticle && (
           <div className="mt-1.5" data-testid="error-help-link">
             <button
-              className="text-[11px] underline underline-offset-2"
+              className="text-[11.5px] font-medium underline underline-offset-2"
               style={{ color: "inherit" }}
               onClick={() => { window.location.hash = `/help/${helpArticle.id}`; }}
             >
@@ -453,7 +441,7 @@ export function ErrorBanner({ children, onClose, helpArticleId }: { children: Re
           </div>
         )}
       </div>
-      {onClose && <button type="button" aria-label="关闭错误提示" onClick={onClose} className="mui-icon-btn !w-5 !h-5 text-[10px]">✕</button>}
+      {onClose && <button type="button" aria-label="关闭错误提示" onClick={onClose} className="mui-icon-btn !w-6 !h-6 text-[11px]">✕</button>}
     </div>
   );
 }
@@ -462,12 +450,7 @@ export function NoticeBanner({ children, tone = "mint" }: { children: ReactNode;
   return (
     <div
       role={tone === "warning" ? "alert" : "status"}
-      className="rounded-lg px-3.5 py-2.5 text-[11.5px] mb-4 break-words"
-      style={{
-        background: tone === "warning" ? "var(--notice-bg-warning)" : "var(--notice-bg-mint)",
-        border: `1px solid ${tone === "warning" ? "var(--notice-border-warning-strong)" : "var(--notice-border-mint-strong)"}`,
-        color: tone === "warning" ? "var(--color-warning)" : "var(--color-mint)",
-      }}
+      className={cx("mui-banner-notice", tone === "warning" ? "mui-banner-notice--warning" : "mui-banner-notice--mint")}
     >
       {children}
     </div>
@@ -521,7 +504,7 @@ export function Toggle({
   const toggleId = useId();
   const labelId = useId();
   return (
-    <div className={cx("flex items-start gap-2.5 cursor-pointer", disabled && "opacity-45 cursor-not-allowed")}>
+    <div className={cx("flex items-start gap-2.5", disabled ? "opacity-45 cursor-not-allowed" : "cursor-pointer")}>
       <button
         id={toggleId}
         type="button"
@@ -531,22 +514,12 @@ export function Toggle({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className="relative flex-shrink-0 rounded-full transition-colors"
-        style={{
-          width: 30,
-          height: 17,
-          marginTop: 1,
-          background: checked ? "linear-gradient(90deg,#5E6E82,#A9B6C4)" : "rgba(72,78,92,0.85)",
-          boxShadow: checked ? "0 0 12px rgba(169,182,196,0.4)" : undefined,
-        }}
+        className="mui-toggle-track"
       >
-        <span
-          className="absolute rounded-full bg-white transition-all"
-          style={{ width: 13, height: 13, top: 2, left: checked ? 15 : 2 }}
-        />
+        <span className="mui-toggle-thumb" aria-hidden="true" />
       </button>
       <span className="min-w-0">
-        <label id={labelId} htmlFor={toggleId} className="block text-[11.5px]" style={{ color: "var(--color-text)" }}>{label}</label>
+        <label id={labelId} htmlFor={toggleId} className="block text-[12.5px] font-medium cursor-pointer" style={{ color: "var(--color-text)" }}>{label}</label>
         {hint && <span className="mui-hint block mt-0.5">{hint}</span>}
       </span>
     </div>

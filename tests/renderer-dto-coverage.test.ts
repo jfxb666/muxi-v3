@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
  */
 const ROOT = join(__dirname, "..");
 const SOURCE = readFileSync(join(ROOT, "src", "renderer", "src", "types", "global.d.ts"), "utf8");
-const UNKNOWN_RETURN_BASELINE = 118;
+const UNKNOWN_RETURN_BASELINE = 106;
 
 function unknownReturns(): number {
   return [...SOURCE.matchAll(/=>\s*Promise<unknown>/g)].length;

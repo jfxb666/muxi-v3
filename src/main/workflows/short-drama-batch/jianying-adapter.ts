@@ -525,6 +525,54 @@ async function verifyAndDescribeMultiTimelineDraft(input: {
   return { results, checks };
 }
 
+/**
+ * 内置剪映 5.9.0 最小合法骨架（用于独立草稿包模式或无 5.9.x 种子的隔离目录）。
+ * 经 capcut-cli 0.36.0 `version` 实测返回 app_source=lv, app_version=5.9.0, support.write_guard=ok。
+ */
+function buildBundledJianyingSeedContent(): Record<string, unknown> {
+  return {
+    id: "",
+    name: "",
+    duration: 0,
+    fps: 30,
+    canvas_config: { width: 1080, height: 1920, ratio: "9:16" },
+    platform: {
+      app_source: "lv",
+      app_version: "5.9.0",
+      os: process.platform === "darwin" ? "mac" : "windows",
+    },
+    tracks: [],
+    materials: {
+      videos: [],
+      audios: [],
+      texts: [],
+      stickers: [],
+      video_effects: [],
+      transitions: [],
+      masks: [],
+      chromas: [],
+      audio_fades: [],
+      audio_effects: [],
+      canvases: [],
+      speeds: [],
+      sound_channel_mappings: [],
+      vocal_separations: [],
+      placeholders: [],
+      common_mask: [],
+    },
+    extra_info: { created_via: "capcut-cli" },
+  };
+}
+
+/** 写入草稿库前备份 root_meta_info.json（AGENTS.md §6 硬要求）。 */
+async function backupRootMetaInfo(draftsDir: string): Promise<void> {
+  const metaPath = path.join(draftsDir, "root_meta_info.json");
+  if (!await fs.stat(metaPath).then((stat) => stat.isFile()).catch(() => false)) return;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const backupPath = path.join(draftsDir, `root_meta_info.json.muxi-${stamp}.bak`);
+  await fs.copyFile(metaPath, backupPath);
+}
+
 export async function createNativeJianyingDrafts(input: {
   projectId: string;
   projectName: string;
@@ -549,6 +597,10 @@ export async function createNativeJianyingDrafts(input: {
   }>;
   signal: AbortSignal;
   maxMediaCopyBytes?: number;
+  /** 可选自定义输出草稿目录；省略时写入系统默认剪映草稿库。 */
+  draftsDir?: string;
+  /** 显式允许在目标库无 5.9.x 种子时使用内置剪映 5.9.0 最小骨架（默认 false，严守系统库守卫）。 */
+  allowBundledSeed?: boolean;
 }): Promise<{
   adapterVersion: string;
   estimatedMediaCopyBytes: number;
@@ -569,25 +621,43 @@ export async function createNativeJianyingDrafts(input: {
   if (packageJson.license !== "MIT") throw new Error("剪映草稿适配器许可证与锁定版本不匹配");
 
   const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), "muxi-capcut-"));
-  const jianyingDraftsDir = resolveJianyingDraftsDir();
+  const jianyingDraftsDir = input.draftsDir ? path.resolve(input.draftsDir) : resolveJianyingDraftsDir();
+  const allowBundledSeed = input.allowBundledSeed === true;
+  const seedWarnings: string[] = [];
   try {
+    if (input.draftsDir) {
+      await fs.mkdir(jianyingDraftsDir, { recursive: true });
+    }
+    await backupRootMetaInfo(jianyingDraftsDir);
+
     // Check for the user's existing managed draft store before writing any projects.
     const projectsRun = await runCapcutCli(cliPath, ["projects", "--drafts", jianyingDraftsDir], input.signal);
-    if (projectsRun.status !== 0) throw new Error(`无法定位剪映草稿库：${projectsRun.stderr.slice(-1000)}`);
-    const store = parseJson<CliProjectsResult>(projectsRun.stdout, "projects");
+    if (projectsRun.status !== 0 && !allowBundledSeed) throw new Error(`无法定位剪映草稿库：${projectsRun.stderr.slice(-1000)}`);
+    const store: CliProjectsResult = projectsRun.status === 0
+      ? parseJson<CliProjectsResult>(projectsRun.stdout, "projects")
+      : { ok: true, projects: [] };
     const compatibleSeeds: Array<{ path: string; appVersion: string; mtime: number; own: boolean }> = [];
     for (const project of store.projects || []) {
       const versionRun = await runCapcutCli(cliPath, ["version", project.path], input.signal);
-      if (versionRun.status !== 0) throw new Error("剪映草稿库包含加密或不可读取的工程，无法可靠判断当前编辑器版本；为避免写入错误版本，本次原生导出已停止");
+      if (versionRun.status !== 0) {
+        if (allowBundledSeed) continue;
+        throw new Error("剪映草稿库包含加密或不可读取的工程，无法可靠判断当前编辑器版本；为避免写入错误版本，本次原生导出已停止");
+      }
       const version = parseJson<VersionResult>(versionRun.stdout, "version");
-      if (version.app_source === "unknown") throw new Error("剪映草稿库包含无法识别编辑器来源的工程；为避免模板选择歧义，本次原生导出已停止");
+      if (version.app_source === "unknown") {
+        if (allowBundledSeed) continue;
+        throw new Error("剪映草稿库包含无法识别编辑器来源的工程；为避免模板选择歧义，本次原生导出已停止");
+      }
       if (version.app_source !== "lv") {
+        if (allowBundledSeed) continue;
         throw new Error("剪映草稿库中混入了非剪映工程；为避免 CLI 选错模板，本次原生草稿生成已停止");
       }
       if (!version.app_version?.startsWith("5.9")) {
+        if (allowBundledSeed) continue;
         throw new Error(`当前剪映草稿库可读取的版本为 ${version.app_version || "unknown"}，适配器当前只允许使用 5.9.x 工程作为模板；版本识别不等于桌面导入验收`);
       }
       if (version.support?.write_guard === "refuse") {
+        if (allowBundledSeed) continue;
         throw new Error("capcut-cli 对当前剪映草稿库给出 refuse 写入保护；未创建任何原生工程");
       }
       compatibleSeeds.push({
@@ -599,24 +669,30 @@ export async function createNativeJianyingDrafts(input: {
         own: project.folder.startsWith(`MUXI-${input.projectId.slice(0, 8)}-`),
       });
     }
+    let seedContent: Record<string, unknown>;
     if (compatibleSeeds.length === 0) {
-      throw new Error("未找到可读取的剪映 5.9.x 模板工程。请先在本机剪映 5.9.x 中创建并保存一个空白草稿，再重试；不会使用 CapCut 模板冒充剪映工程");
-    }
-    // --template auto resolves the seed from the store around --out, and --out is a scratch
-    // directory, so auto silently falls back to capcut-cli's bundled CapCut 6.5.0 skeleton.
-    // The seed is therefore chosen here and passed by path.
-    const seedDraftPath = path.dirname(
-      [...compatibleSeeds].sort((left, right) => (left.own === right.own ? right.mtime - left.mtime : left.own ? 1 : -1) || left.path.localeCompare(right.path))[0].path,
-    );
-    // --template <dir> copies the seed's content, so the seed is rebuilt as markers only:
-    // version/settings survive, tracks and material references are dropped.
-    const seedContent = JSON.parse(await fs.readFile(path.join(seedDraftPath, "draft_content.json"), "utf8")) as Record<string, unknown>;
-    seedContent.tracks = [];
-    seedContent.duration = 0;
-    const seedMaterials = seedContent.materials;
-    if (seedMaterials && typeof seedMaterials === "object") {
-      for (const value of Object.values(seedMaterials as Record<string, unknown>)) {
-        if (Array.isArray(value)) value.length = 0;
+      if (!allowBundledSeed) {
+        throw new Error("未找到可读取的剪映 5.9.x 模板工程。请先在本机剪映 5.9.x 中创建并保存一个空白草稿，再重试；不会使用 CapCut 模板冒充剪映工程");
+      }
+      seedContent = buildBundledJianyingSeedContent();
+      seedWarnings.push("目标目录未找到 5.9.x 种子工程，已使用内置剪映 5.9.0 兼容骨架生成草稿（未改动系统高版本加密草稿库）");
+    } else {
+      // --template auto resolves the seed from the store around --out, and --out is a scratch
+      // directory, so auto silently falls back to capcut-cli's bundled CapCut 6.5.0 skeleton.
+      // The seed is therefore chosen here and passed by path.
+      const seedDraftPath = path.dirname(
+        [...compatibleSeeds].sort((left, right) => (left.own === right.own ? right.mtime - left.mtime : left.own ? 1 : -1) || left.path.localeCompare(right.path))[0].path,
+      );
+      // --template <dir> copies the seed's content, so the seed is rebuilt as markers only:
+      // version/settings survive, tracks and material references are dropped.
+      seedContent = JSON.parse(await fs.readFile(path.join(seedDraftPath, "draft_content.json"), "utf8")) as Record<string, unknown>;
+      seedContent.tracks = [];
+      seedContent.duration = 0;
+      const seedMaterials = seedContent.materials;
+      if (seedMaterials && typeof seedMaterials === "object") {
+        for (const value of Object.values(seedMaterials as Record<string, unknown>)) {
+          if (Array.isArray(value)) value.length = 0;
+        }
       }
     }
     const sanitizedSeedPath = path.join(stagingDir, "seed");
@@ -682,7 +758,7 @@ export async function createNativeJianyingDrafts(input: {
     if (matchingProjects.length > 1) throw new Error(`发现多个同名剪映草稿目录，拒绝自动选择：${draftName}`);
     let draftPath = path.join(jianyingDraftsDir, draftName);
     let reused = false;
-    const warnings: string[] = [];
+    const warnings: string[] = [...seedWarnings];
     let timelines = plans.map((plan) => ({ timelineId: "", name: plan.timelineName, variantId: plan.variant.id, durationUs: 0 }));
     let mainTimelineId = "";
     let mediaCopyBytes = 0;

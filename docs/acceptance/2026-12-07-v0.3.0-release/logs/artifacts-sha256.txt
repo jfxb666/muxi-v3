@@ -1,0 +1,6 @@
+7204a3daf1a90a24783bde34f7a3bc2fce29323478044e8e9e54914e1bc4a13c *out/MUXI-Setup-0.3.0.exe
+6730399ad4660d317b72173a7505967d85deb253ac9fb3e22d63f5eaf510811c *out/MUXI-Setup-0.3.0.exe.blockmap
+2450b04aba9eaaf203b4a5e95e7b92d6d6cbbce8eafbc6bb63f6e908ff38da65 *out/latest.yml
+out/MUXI-Setup-0.3.0.exe 233635528 bytes
+out/MUXI-Setup-0.3.0.exe.blockmap 245110 bytes
+out/latest.yml 337 bytes

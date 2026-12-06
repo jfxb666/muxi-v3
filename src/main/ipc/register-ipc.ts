@@ -1,5 +1,6 @@
 import { app, ipcMain, dialog, shell, BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
+import { z } from "zod";
 import { assertTrustedIpcSender } from "./trusted-sender";
 import * as projectService from "../services/project-service";
 import * as assetService from "../services/asset-service";
@@ -7,44 +8,21 @@ import * as clipService from "../services/clip-service";
 import * as renderService from "../services/render-service";
 import * as taskService from "../services/task-service";
 import * as providerService from "../services/provider-service";
-import * as candidateService from "../services/candidate-service";
-import * as batchService from "../services/batch-service";
-import { generateStoryBatchPlan } from "../services/story-batch-planner";
 import * as evidenceService from "../services/evidence-service";
-import * as transcriptionService from "../services/transcription-service";
-import * as storyKnowledgeService from "../services/story-knowledge-service";
-import * as templateLibraryService from "../services/template-library-service";
-import * as planService from "../services/plan-service";
-import { validateVariant, listVariantSimilarities } from "../services/variant-validator";
-import * as reportService from "../services/report-service";
-import * as approvalService from "../services/approval-service";
-import * as backupService from "../services/backup-service";
 import * as diagnosticsService from "../services/diagnostics-service";
+import * as workflowService from "../workflows/workflow-service";
 import * as environmentCheckService from "../services/environment-check-service";
 import * as portabilityService from "../services/portability-service";
-import * as planningQualityService from "../services/planning-quality-service";
-import * as storyReviewImpactService from "../services/story-review-impact-service";
 import * as scanService from "../services/scan-service";
-import * as exportService from "../services/export-service";
 import * as updateService from "../services/update-service";
 import { generateAssetThumbnail } from "../services/thumbnail-service";
 import { createSampleProject } from "../services/sample-service";
 import { analyzeAsset, buildRequestPreview } from "../ai/analysis-service";
 import { replyToAgent, replyToPortfolioAgent } from "../ai/agent-service";
 import { describeChatProposal, describeProposalReply, type WorkflowPrecondition } from "../ai/chat-proposal";
-import * as workflowService from "../workflows/workflow-service";
-import { dispatchWorkflowRun } from "../workflows/executor-registry";
-import {
-  AUTO_DRIVER_LIMITS,
-  getAutoDriverStatus,
-  isAutoDriverTimerActive,
-  runAutoDriverRound,
-  saveAutoDriverConfig,
-} from "../workflows/auto-driver";
-import * as workflowMaintenance from "../workflows/maintenance";
 import { registerEditPlanAndDeliveryIpc } from "./register-delivery-ipc";
-import { listWorkflowRenderJobs } from "../services/workflow-render-link";
-import { SHORT_DRAMA_BATCH_WORKFLOW } from "../workflows/short-drama-batch/workflow";
+import { registerProductionIpc } from "./register-production-ipc";
+import { registerPlanningExportIpc } from "./register-planning-export-ipc";
 import * as agentRuntime from "../ai/agent-runtime";
 import * as agentActionJournal from "../ai/agent-action-journal";
 import { getAgentToolMetrics } from "../ai/agent-metrics";
@@ -54,53 +32,28 @@ import * as agentUsageStore from "../ai/agent-usage-store";
 import * as portfolioKnowledgeSearch from "../services/portfolio-knowledge-search";
 import * as agentActivityStore from "../ai/agent-activity-store";
 import type { ProviderConfig } from "../ai/provider-adapter";
-import { getDatabasePath, closeDatabase, getDatabase } from "../database/connection";
+import { getDatabasePath, closeDatabase } from "../database/connection";
 import { resolveFfmpegPath, resolveFfprobePath } from "../media/ffmpeg";
 import { getWhisperStatus } from "../media/whisper";
 import {
-  createProjectSchema, assignTemplatesSchema, storyReviewSchema, storyReviewImpactSchema, storyEntityCreateSchema, storyEventCreateSchema, storyRelationCreateSchema, storyEventLinkCreateSchema, storyThreadCreateSchema, storyCandidateLinkSchema, batchCreateSchema, batchUpdateBudgetSchema, batchEstimateSchema, batchIdOnlySchema, variantIdOnlySchema, batchRestoreVersionSchema, batchStartRenderSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, aiAnalyzeSchema, aiRequestPreviewSchema, portfolioKnowledgeSearchSchema, portfolioChatSchema, agentChatSchema, agentRunStartSchema, agentRunIdSchema, agentRunListSchema, developerChatSchema, developerPatchIdSchema, developerCheckSchema, assignOutrosSchema, packagingAssignmentsSchema, savePlanSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, batchIdSchema, projectIdSchema, runIdOnlySchema, importAssetSchema,
+  createProjectSchema, providerCreateSchema, providerUpdateSchema, providerIdOnlySchema, providerModelsSchema, providerAddModelSchema, providerTestModelSchema, providerSetRoleSchema, providerGetRoleSchema, aiAnalyzeSchema, aiRequestPreviewSchema, portfolioKnowledgeSearchSchema, portfolioChatSchema, agentChatSchema, agentRunStartSchema, agentRunIdSchema, agentRunListSchema, developerChatSchema, developerPatchIdSchema, developerCheckSchema, renameProjectSchema, relinkProjectRootSchema, planRelocationSchema, applyRelocationSchema, projectIdSchema, importAssetSchema,
   createClipSchema, updateClipRangeSchema, startRenderSchema, assetIdSchema, clipIdSchema, jobIdSchema,
-  taskListSchema, taskDetailSchema, workflowStageRenderJobsSchema, workflowCreateSchema, workflowDispatchSchema, workflowEventsSchema, workflowStageRefSchema, workflowInvalidateStageSchema, workflowGcRunSchema,
+  taskListSchema, taskDetailSchema,
   actionIdSchema,
   agentActionListSchema,
   agentActivityLimitSchema,
-  approvalCreateSchema,
-  backupCreateSchema,
-  candidateIdSchema,
   chatScopeSchema,
-  exportRenderSchema,
   updateSetTokenSchema,
-  backupPreviewSchema,
-  backupRestoreSchema,
-  candidateEvidenceSchema,
-  candidateReviewSchema,
-  diagnosticsExportSchema,
-  evidenceAssetSchema,
   metricsDaysSchema,
-  outroCreateSchema,
-  outroListSchema,
-  outroUpdateSchema,
-  packagingChooseAssetSchema,
   scanIdSchema,
   scanStartSchema,
-  templateCreateSchema,
-  templateListSchema,
-  templateUpdateSchema,
 } from "../../shared/schemas/ipc";
 
-// 这两个形状要引用主进程运行时常量（撤销确认文案、自动调度的上下限），
-// 放进 shared schema 模块就得把主进程常量搬到共享层，代价比重复八行更大。
+// 引用主进程撤销确认文案常量，保持与 agentActionJournal 单一来源。
+const z_string = z.string().min(1).max(1000);
 const agentActionUndoSchema = z.object({
   actionId: z.string().uuid(),
   confirm: z.literal(agentActionJournal.UNDO_CONFIRMATION_TEXT),
-});
-
-const workflowAutoConfigSchema = z.object({
-  enabled: z.boolean().optional(),
-  intervalMs: z.number().int().min(AUTO_DRIVER_LIMITS.minIntervalMs).max(AUTO_DRIVER_LIMITS.maxIntervalMs).optional(),
-  maxRunsPerRound: z.number().int().min(1).max(AUTO_DRIVER_LIMITS.maxRunsPerRound).optional(),
-  maxStagesPerRun: z.number().int().min(1).max(AUTO_DRIVER_LIMITS.maxStagesPerRun).optional(),
-  failureCooldownMs: z.number().int().min(0).max(AUTO_DRIVER_LIMITS.maxFailureCooldownMs).optional(),
 });
 
 
@@ -854,553 +807,9 @@ function registerIpcHandlersGuarded(): void {
     } catch (err) { return fail(err); }
   });
 
-  ipcMain.handle("muxi:workflows:create", (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowCreateSchema, raw);
-      const project = projectService.getProjectById(input.projectId);
-      if (!project) throw new Error("项目不存在");
-      if (!project.rights_confirmed_at) throw new Error("项目尚未确认素材版权或使用授权，不能启动短剧批量剪辑工作流");
-      const run = workflowService.createWorkflowRun({ projectId: input.projectId, definition: SHORT_DRAMA_BATCH_WORKFLOW });
-      void dispatchWorkflowRun({ runId: run.id }).catch(() => undefined);
-      return ok(run);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      return ok(workflowService.listWorkflowRuns(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:get", (_event, raw: unknown) => {
-    try {
-      const { runId } = validate(runIdOnlySchema, raw);
-      const run = workflowService.getWorkflowRun(runId);
-      if (!run) throw new Error("工作流不存在");
-      return ok(run);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:dispatch", async (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowDispatchSchema, raw);
-      const run = workflowService.getWorkflowRun(input.runId);
-      if (!run) throw new Error("工作流不存在");
-      if (run.projectId !== input.projectId) throw new Error("工作流不属于当前项目");
-      return ok(await dispatchWorkflowRun({ runId: input.runId, approvedStageId: input.approvedStageId }));
-    } catch (err) { return fail(err); }
-  });
-
-  // P3 自动调度：默认关闭。status 只读；update 是唯一的开关入口；
-  // runOnce 供"立即推进一轮"，不受开关限制但同样不跨审批门禁、不重试失败阶段。
-  ipcMain.handle("muxi:workflowAuto:status", () => {
-    try { return ok(getAutoDriverStatus()); } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflowAuto:update", (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowAutoConfigSchema, raw);
-      const config = saveAutoDriverConfig(input);
-      return ok({ config, timerActive: isAutoDriverTimerActive() });
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflowAuto:runOnce", async () => {
-    try { return ok(await runAutoDriverRound({ force: true })); } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:events", (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowEventsSchema, raw);
-      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
-      return ok(workflowService.getWorkflowEvents(input.runId, input.afterSequence));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:stageRenderJobs", (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowStageRenderJobsSchema, raw);
-      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
-      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
-      return ok(listWorkflowRenderJobs(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:retryStage", (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowStageRefSchema, raw);
-      const run = workflowService.retryFailedWorkflowStage(input.runId, input.stageId);
-      void dispatchWorkflowRun({ runId: input.runId }).catch(() => undefined);
-      return ok(run);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:previewInvalidateStage", (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowStageRefSchema, raw);
-      return ok(workflowMaintenance.previewWorkflowStageInvalidation(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:invalidateStage", (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowInvalidateStageSchema, raw);
-      if (!workflowService.getWorkflowRun(input.runId)) throw new Error("工作流不存在");
-      const invalidated = workflowMaintenance.invalidateWorkflowStageAndDependents(input);
-      void dispatchWorkflowRun({ runId: input.runId }).catch(() => undefined);
-      return ok(invalidated);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:maintenanceSummary", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
-      const summary = workflowMaintenance.getWorkflowMaintenanceSummary(projectId);
-      return ok(summary);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:artifactGcPreview", async () => {
-    try { return ok(await workflowMaintenance.previewWorkflowArtifactGc()); }
-    catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:workflows:artifactGcRun", async (_event, raw: unknown) => {
-    try {
-      const input = validate(workflowGcRunSchema, raw);
-      return ok(await workflowMaintenance.executeWorkflowArtifactGc({ token: input.token }));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:candidates:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      return ok(candidateService.listCandidates(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:candidates:review", (_event, raw: unknown) => {
-    try {
-      const input = validate(candidateReviewSchema, raw);
-      candidateService.updateCandidateReview(input.candidateId, input.decision, input.reviewerNote);
-      return ok(null);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:candidates:updateRange", (_event, raw: unknown) => {
-    try {
-      const input = validate(updateClipRangeSchema, raw);
-      candidateService.updateCandidateRange(input.clipId, input.startMs, input.endMs);
-      return ok(null);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:candidates:delete", (_event, raw: unknown) => {
-    try {
-      const { clipId } = validate(clipIdSchema, raw);
-      candidateService.deleteCandidate(clipId);
-      return ok(null);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:candidates:confirmEvidence", (_event, raw: unknown) => {
-    try {
-      const input = validate(candidateEvidenceSchema, raw);
-      evidenceService.confirmCandidateEvidence(input.candidateId, input.note);
-      return ok(null);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:evidence:ensure", async (_event, raw: unknown) => {
-    try {
-      const input = validate(evidenceAssetSchema, raw);
-      const asset = assetService.getAssetById(input.assetId);
-      if (!asset) throw new Error("素材不存在");
-      if (asset.project_id !== input.projectId) throw new Error("素材不属于该项目");
-      return ok(await evidenceService.ensureSceneEvidence(input.assetId, { force: input.force }));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:evidence:list", (_event, raw: unknown) => {
-    try {
-      const { assetId } = validate(assetIdSchema, raw);
-      return ok(evidenceService.listEvidenceForAsset(assetId, "scene"));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:evidence:transcribe", async (_event, raw: unknown) => {
-    try {
-      const input = validate(evidenceAssetSchema, raw);
-      const asset = assetService.getAssetById(input.assetId);
-      if (!asset) throw new Error("素材不存在");
-      if (asset.project_id !== input.projectId) throw new Error("素材不属于该项目");
-      return ok(await transcriptionService.ensureTranscriptEvidence(input.assetId, { force: input.force }));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:evidence:transcripts", (_event, raw: unknown) => {
-    try {
-      const { assetId } = validate(assetIdSchema, raw);
-      return ok(evidenceService.listEvidenceForAsset(assetId, "transcript"));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:evidence:forCandidate", (_event, raw: unknown) => {
-    try {
-      const { candidateId } = validate(candidateIdSchema, raw);
-      return ok(evidenceService.getEvidenceForCandidate(candidateId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
-      return ok(storyKnowledgeService.listStoryKnowledge(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:review", (_event, raw: unknown) => {
-    try {
-      const input = validate(storyReviewSchema, raw);
-      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
-      return ok(storyKnowledgeService.updateStoryReviewStatus(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:reviewImpact", (_event, raw: unknown) => {
-    try {
-      const input = validate(storyReviewImpactSchema, raw);
-      return ok(storyReviewImpactService.describeReviewImpact(input.projectId, input.itemType, input.itemId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:createEntity", (_event, raw: unknown) => {
-    try {
-      const input = validate(storyEntityCreateSchema, raw);
-      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
-      return ok(storyKnowledgeService.createStoryEntity(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:createEvent", (_event, raw: unknown) => {
-    try {
-      const input = validate(storyEventCreateSchema, raw);
-      if (!projectService.getProjectById(input.projectId)) throw new Error("项目不存在");
-      return ok(storyKnowledgeService.createStoryEvent(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:createRelation", (_event, raw: unknown) => {
-    try {
-      const input = validate(storyRelationCreateSchema, raw);
-      return ok(storyKnowledgeService.createStoryRelation(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:createEventLink", (_event, raw: unknown) => {
-    try {
-      const input = validate(storyEventLinkCreateSchema, raw);
-      return ok(storyKnowledgeService.createStoryEventLink(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:createThread", (_event, raw: unknown) => {
-    try {
-      const input = validate(storyThreadCreateSchema, raw);
-      return ok(storyKnowledgeService.createStoryThread(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:linkCandidate", (_event, raw: unknown) => {
-    try {
-      const input = validate(storyCandidateLinkSchema, raw);
-      return ok(storyKnowledgeService.linkCandidateToStoryEvent(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:storyKnowledge:candidateLinks", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      if (!projectService.getProjectById(projectId)) throw new Error("项目不存在");
-      return ok(storyKnowledgeService.listCandidateStoryLinks(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:packaging:chooseAsset", async (_event, raw: unknown) => {
-    try {
-      validate(packagingChooseAssetSchema, raw);
-      const result = await dialog.showOpenDialog({
-        properties: ["openFile"],
-        filters: [{ name: "图片与视频素材", extensions: ["png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "m4v"] }],
-      });
-      return ok(result.canceled ? null : result.filePaths[0] ?? null);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:templates:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(templateListSchema, raw);
-      return ok(templateLibraryService.listTemplates(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:templates:create", (_event, raw: unknown) => {
-    try {
-      const input = validate(templateCreateSchema, raw);
-      return ok(templateLibraryService.createTemplate(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:templates:update", (_event, raw: unknown) => {
-    try {
-      const input = validate(templateUpdateSchema, raw);
-      templateLibraryService.updateTemplate(input);
-      return ok(null);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:outros:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(outroListSchema, raw);
-      return ok(templateLibraryService.listOutros(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:outros:create", (_event, raw: unknown) => {
-    try {
-      const input = validate(outroCreateSchema, raw);
-      return ok(templateLibraryService.createOutro(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:outros:update", (_event, raw: unknown) => {
-    try {
-      const input = validate(outroUpdateSchema, raw);
-      templateLibraryService.updateOutro(input);
-      return ok(null);
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:assignTemplates", (_event, raw: unknown) => {
-    try {
-      const input = validate(assignTemplatesSchema, raw);
-      return ok(templateLibraryService.assignTemplatesToBatch(input.batchId, input.templateIds, input.strategy));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:assignOutros", (_event, raw: unknown) => {
-    try {
-      const input = validate(assignOutrosSchema, raw);
-      return ok(templateLibraryService.assignOutrosToBatch(input.batchId, input.outroIds, input.strategy));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:packagingAssignments", (_event, raw: unknown) => {
-    try {
-      const { batchId, projectId } = validate(packagingAssignmentsSchema, raw);
-      return ok(templateLibraryService.listBatchPackagingAssignments(batchId, projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:create", (_event, raw: unknown) => {
-    try {
-      const input = validate(batchCreateSchema, raw);
-      return ok(batchService.createBatch(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:updateBudget", (_event, raw: unknown) => {
-    try {
-      const input = validate(batchUpdateBudgetSchema, raw);
-      return ok(batchService.updateBatchBudget(input.batchId, input.apiBudgetUsd));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      return ok(batchService.listBatches(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:estimate", (_event, raw: unknown) => {
-    try {
-      const input = validate(batchEstimateSchema, raw);
-      return ok(batchService.estimateCapacity(input.projectId, input.durationMinSec, input.durationMaxSec));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:generateStoryPlan", (_event, raw: unknown) => {
-    try {
-      const { batchId } = validate(batchIdOnlySchema, raw);
-      return ok(generateStoryBatchPlan(batchId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:generatePlan", (_event, raw: unknown) => {
-    try {
-      const { batchId } = validate(batchIdOnlySchema, raw);
-      return ok(batchService.generateBatchPlan(batchId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:variants", (_event, raw: unknown) => {
-    try {
-      const { batchId } = validate(batchIdOnlySchema, raw);
-      return ok(batchService.listVariants(batchId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:segments", (_event, raw: unknown) => {
-    try {
-      const { variantId } = validate(variantIdOnlySchema, raw);
-      return ok(batchService.listVariantSegments(variantId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:validate", (_event, raw: unknown) => {
-    try {
-      const { variantId } = validate(variantIdOnlySchema, raw);
-      return ok(validateVariant(variantId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:similarities", (_event, raw: unknown) => {
-    try {
-      const { batchId } = validate(batchIdOnlySchema, raw);
-      const batch = batchService.getBatchById(batchId);
-      if (!batch) throw new Error("批次不存在");
-      return ok(listVariantSimilarities(batchId, batch.dedupe_threshold));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:savePlan", (_event, raw: unknown) => {
-    try {
-      const input = validate(savePlanSchema, raw);
-      return ok(planService.saveVariantPlan(input.variantId, input.segments, input.label));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:versions", (_event, raw: unknown) => {
-    try {
-      const { variantId } = validate(variantIdOnlySchema, raw);
-      return ok(planService.listPlanVersions(variantId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:restoreVersion", (_event, raw: unknown) => {
-    try {
-      const input = validate(batchRestoreVersionSchema, raw);
-      return ok(planService.restorePlanVersion(input.variantId, input.versionId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:batches:startRender", (_event, raw: unknown) => {
-    try {
-      const input = validate(batchStartRenderSchema, raw);
-      return ok(renderService.startVariantRender(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:approvals:create", (_event, raw: unknown) => {
-    try {
-      const input = validate(approvalCreateSchema, raw);
-      return ok(approvalService.createApproval(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:approvals:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      const db = getDatabase();
-      return ok(db.prepare(
-        "SELECT a.*, rj.output_path FROM approvals a JOIN render_jobs rj ON rj.id = a.render_job_id WHERE rj.project_id = ? ORDER BY a.created_at DESC"
-      ).all(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:exports:candidates", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      return ok(exportService.listExportCandidates(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:exports:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      return ok(exportService.listExportRecords(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:exports:export", async (_event, raw: unknown) => {
-    try {
-      const input = validate(exportRenderSchema, raw);
-      return ok(await exportService.exportRender(input));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:quality:baseline", (_event, raw: unknown) => {
-    try {
-      const input = validate(batchIdSchema, raw);
-      const report = planningQualityService.buildBatchQualityReport(input.batchId);
-      // 保留原有的 baseline 顶层字段（variantCount/metrics/averages），另加门槛与策划快照。
-      return ok({ ...report.baseline, threshold: report.threshold, gate: report.gate, stored: report.stored });
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:reports:batch", (_event, raw: unknown) => {
-    try {
-      const { batchId } = validate(batchIdOnlySchema, raw);
-      return ok(reportService.getBatchReport(batchId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:reports:list", (_event, raw: unknown) => {
-    try {
-      const { projectId } = validate(projectIdSchema, raw);
-      return ok(reportService.listBatchReports(projectId));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:backup:create", (_event, raw: unknown) => {
-    try {
-      const input = validate(backupCreateSchema, raw);
-      const targetDir = input.targetDir?.trim() || path.join(app.getPath("userData"), "backups");
-      return ok(backupService.createProjectBackup({ ...input, targetDir }));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:backup:preview", (_event, raw: unknown) => {
-    try {
-      const input = validate(backupPreviewSchema, raw);
-      return ok(backupService.previewProjectBackup(input.backupPath));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:backup:restore", (_event, raw: unknown) => {
-    try {
-      const input = validate(backupRestoreSchema, raw);
-      const targetDir = input.targetDir?.trim() || path.join(app.getPath("userData"), "restores");
-      return ok(backupService.restoreProjectBackup({ ...input, targetDir }));
-    } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:diagnostics:info", async () => {
-    try { return ok(await diagnosticsService.getDiagnosticsInfo()); } catch (err) { return fail(err); }
-  });
-
-  ipcMain.handle("muxi:diagnostics:export", async (_event, raw: unknown) => {
-    try {
-      const input = validate(diagnosticsExportSchema, raw);
-      return ok(await diagnosticsService.exportDiagnostics(input.targetDir));
-    } catch (err) { return fail(err); }
-  });
+  // 领域化拆分的 IPC 注册模块（均在 withTrustedSender 保护域内执行）。
+  const helpers = { ok, fail, validate };
+  registerProductionIpc(helpers);
+  registerPlanningExportIpc(helpers);
 }
-
-import { z } from "zod";
-const z_string = z.string().min(1).max(1000);
 

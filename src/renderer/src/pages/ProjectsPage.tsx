@@ -455,8 +455,8 @@ export function ProjectsPage() {
       return;
     }
     const project = (result.data as { project?: { id: string } } | undefined)?.project;
+    void load();
     if (project?.id) navigate(`/project/${project.id}/assets`);
-    else void load();
   };
 
   const toolsReady = !!health && health.ffmpeg.available && health.ffprobe.available;
@@ -491,44 +491,32 @@ export function ProjectsPage() {
 
       {error && <ErrorBanner onClose={() => setError(null)} helpArticleId="troubleshooting-ffmpeg">{error}</ErrorBanner>}
       {notice && (
-        <div className="mb-4 rounded-lg px-3.5 py-2.5 text-[11.5px]"
-          style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
+        <div className="mui-banner-notice mui-banner-notice--warning">
           {notice}
         </div>
       )}
 
-      <section className="mui-hero mb-4">
-        <div className="mui-hero-copy relative z-10 max-w-[62%]">
-          <div className="mui-eyebrow mb-2">你好，我是小幕</div>
-          <h2 className="text-[24px] font-bold leading-tight">今天也要一起创作精彩的短剧吗？</h2>
-          <p className="mt-2 max-w-[520px]">
-            我不会替你伪造进度或数据。所有素材、候选、渲染与导出状态，都来自这台电脑上的真实工程。
-          </p>
-          <div className="flex flex-wrap items-center gap-2 mt-4">
-            <button className="mui-btn mui-btn-primary !px-4 !py-2" onClick={() => setShowCreate(true)}>
-              <Plus size={15} /> 开始创作
-            </button>
-            <button className="mui-btn mui-btn-ghost !px-3.5 !py-2" onClick={openExistingProject}>
-              <FolderOpen size={14} /> 打开项目目录
-            </button>
-            {projects.length === 0 && onboardingDone && (
-              <button className="mui-btn !px-3.5 !py-2" onClick={handleCreateSample} disabled={creatingSample}>
-                <Sparkles size={14} /> {creatingSample ? "生成样例中…" : "创建样例项目"}
+      {projects.length === 0 && (
+        <section className="mui-hero mb-4">
+          <div className="mui-hero-copy flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="mui-eyebrow mb-1.5">LOCAL-FIRST STUDIO</div>
+              <h2>开始你的第一部短剧工程</h2>
+              <p>所有素材、候选、渲染与导出记录均在本机保存，随时可恢复与追溯。</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="mui-btn" onClick={openExistingProject}>
+                <FolderOpen size={14} /> 打开项目目录
               </button>
-            )}
+              {onboardingDone && (
+                <button className="mui-btn" onClick={handleCreateSample} disabled={creatingSample}>
+                  <Sparkles size={14} /> {creatingSample ? "生成样例中…" : "创建样例项目"}
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-3 mt-4 text-[10px]" style={{ color: "var(--color-text-dim)" }}>
-            <span className="flex items-center gap-1"><CheckCircle2 size={11} style={{ color: "var(--color-mint)" }} /> 本机处理</span>
-            <span className="flex items-center gap-1"><CheckCircle2 size={11} style={{ color: "var(--color-mint)" }} /> 不上传原始素材</span>
-            <span className="flex items-center gap-1"><CheckCircle2 size={11} style={{ color: "var(--color-mint)" }} /> 可恢复任务</span>
-          </div>
-        </div>
-        <div className="mui-hero-orb" />
-        <div className="absolute right-6 top-5 rounded-2xl px-3 py-2 text-[11px] hidden xl:block"
-          style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text-muted)" }}>
-          素材不出本机 · 云端仅发必要文本
-        </div>
-      </section>
+        </section>
+      )}
 
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
         <StatCard label="项目" value={projects.length} note="本机工程记录" icon={FolderOpen} />
@@ -538,15 +526,6 @@ export function ProjectsPage() {
       </div>
 
       {loaded && projects.length > 0 && focusOverview && (
-        <>
-          {/* 首次制作引导：只在项目状态正常时显示；异常场景由下方行动卡的修复动作优先。 */}
-          {!focusRootBroken && !focusRootEmpty && !focusScanFailed && (
-            <FirstRunGuide
-              key={focusOverview.id}
-              projectId={focusOverview.id}
-              overview={focusOverview}
-            />
-          )}
           <div className="mui-card-flat mb-4 px-4 py-3 flex flex-wrap items-center gap-3" data-testid="next-step-card" title={`建议下一步 · ${focusOverview.name}`}>
           <div className="min-w-0 flex-1">
             <div className="mui-eyebrow mb-1">建议下一步 · 最近更新的项目</div>
@@ -591,7 +570,7 @@ export function ProjectsPage() {
             </button>
           ) : focusNextStep ? (
             <button
-              className="mui-btn mui-btn-primary flex-shrink-0"
+              className="mui-btn flex-shrink-0"
               data-testid="next-step-jump"
               onClick={() => navigate(`/project/${focusOverview.id}/${focusNextStep.route}`)}
             >
@@ -599,7 +578,6 @@ export function ProjectsPage() {
             </button>
           ) : null}
           </div>
-        </>
       )}
 
       {showOnboarding && (
@@ -733,8 +711,8 @@ export function ProjectsPage() {
                       {visual?.thumbnailAssetId ? (
                         <img src={`muxi-media://thumbnail/${visual.thumbnailAssetId}`} alt={project.name} />
                       ) : (
-                        <div className="absolute inset-0 flex items-center justify-center" style={{ color: "rgba(196,204,214,0.35)" }}>
-                          <FolderOpen size={32} strokeWidth={1.3} />
+                        <div className="absolute inset-0 flex items-center justify-center" style={{ color: "var(--color-text-dim)" }}>
+                          <FolderOpen size={30} strokeWidth={1.4} />
                         </div>
                       )}
                       <div className="absolute left-3 top-3 z-10">
@@ -743,8 +721,8 @@ export function ProjectsPage() {
                           {displayChip.label}
                         </Chip>
                       </div>
-                      <div className="absolute right-3 top-3 z-10 text-[10px] px-2 py-0.5 rounded-full"
-                        style={{ background: "rgba(20,17,12,0.65)", color: "var(--color-text-muted)" }}>
+                      <div className="absolute right-3 top-3 z-10 text-[11px] font-medium px-2.5 py-0.5 rounded-full"
+                        style={{ background: "rgba(11,14,20,0.74)", border: "1px solid rgba(255,255,255,0.14)", color: "#F1F5FB" }}>
                         {overview?.asset_count ?? 0} 素材
                       </div>
                     </div>
@@ -798,15 +776,17 @@ export function ProjectsPage() {
                         <div className="mt-2.5" data-testid="project-stage-bar">
                           <div className="flex items-center gap-1 flex-wrap">
                             {productionStages(overview).map((stage) => (
-                              <span key={stage.key} className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] flex-shrink-0"
+                              <span key={stage.key} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] flex-shrink-0"
                                 style={{
                                   color: stage.state === "done" ? "var(--color-mint)"
-                                    : stage.state === "active" ? "var(--color-primary-soft)"
+                                    : stage.state === "active" ? "var(--color-primary)"
                                     : "var(--color-text-dim)",
-                                  border: `1px solid ${stage.state === "done" ? "rgba(163,194,85,0.3)"
-                                    : stage.state === "active" ? "var(--color-border)"
+                                  border: `1px solid ${stage.state === "done" ? "var(--notice-border-mint)"
+                                    : stage.state === "active" ? "var(--workspace-border)"
                                     : "var(--color-border)"}`,
-                                  background: stage.state === "active" ? "rgba(169,182,196,0.08)" : "var(--glass-bg-soft)",
+                                  background: stage.state === "done" ? "var(--notice-bg-mint)"
+                                    : stage.state === "active" ? "var(--workspace-tint)"
+                                    : "var(--color-surface-raised)",
                                 }}
                                 title={stage.state === "done" ? `${stage.label}阶段已有真实产出`
                                   : stage.state === "active" ? `${stage.label}阶段待推进`
@@ -815,8 +795,7 @@ export function ProjectsPage() {
                                 <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{
                                   background: stage.state === "done" ? "var(--color-mint)"
                                     : stage.state === "active" ? "var(--color-primary)"
-                                    : "rgba(94,100,114,0.8)",
-                                  boxShadow: stage.state === "active" ? "0 0 8px rgba(169,182,196,0.55)" : undefined,
+                                    : "var(--color-border-strong)",
                                 }} />
                                 {stage.label}
                               </span>
@@ -903,6 +882,16 @@ export function ProjectsPage() {
         </div>
       )}
 
+      {loaded && projects.length > 0 && focusOverview && !focusRootBroken && !focusRootEmpty && !focusScanFailed && (
+        <div className="mt-5">
+          <FirstRunGuide
+            key={focusOverview.id}
+            projectId={focusOverview.id}
+            overview={focusOverview}
+          />
+        </div>
+      )}
+
       {showCreate && (
         <Dialog
           open
@@ -913,8 +902,7 @@ export function ProjectsPage() {
         >
           <div className="p-1 space-y-3.5">
             {health && (!health.ffmpeg.available || !health.ffprobe.available) && (
-              <div className="rounded-lg px-3 py-2 text-[11px]"
-                style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#f3cf9b" }}>
+              <div className="mui-help-note">
                 媒体工具未就绪。请安装 FFmpeg / FFprobe，或通过 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 指定路径。
               </div>
             )}

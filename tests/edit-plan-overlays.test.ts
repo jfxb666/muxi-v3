@@ -144,7 +144,7 @@ describe("CEP 覆盖层对齐旧版（片尾 / 模板）", () => {
     });
   });
 
-  it("video 模板：时长取自素材探测值，铺满而不是循环", () => {
+  it("video 模板：时长取自素材探测值，并按适配器铺满行为声明 loop=true", () => {
     const templatePath = writeFile("media/template.mp4", "template-video");
     seedAsset("a3", templatePath, sha256("template-video"), 8000);
     attachTemplate("t1", "视频模板", "video", templatePath);
@@ -152,9 +152,8 @@ describe("CEP 覆盖层对齐旧版（片尾 / 模板）", () => {
     const result = buildCepSpecFromVariant("v1");
 
     expect(result.spec.template).toEqual(
-      expect.objectContaining({ assetId: "a3", durationMs: 8000, relPath: "media/template.mp4" })
+      expect.objectContaining({ assetId: "a3", durationMs: 8000, loop: true, relPath: "media/template.mp4" })
     );
-    expect(result.spec.template?.loop).toBeUndefined();
   });
 
   it("image 模板：用主轨总时长铺满并标记 loop", () => {
@@ -169,9 +168,27 @@ describe("CEP 覆盖层对齐旧版（片尾 / 模板）", () => {
     );
   });
 
-  it("片尾素材未登记为项目素材：告警跳过，不编指纹", () => {
+  it("图片片尾未登记为项目素材（位于项目内）：按 kind=library 实时算 SHA-256 写入 CEP", () => {
     const orphanPath = writeFile("media/orphan.png", "orphan");
     attachOutro("o1", "未登记片尾", "image", orphanPath);
+
+    const result = buildCepSpecFromVariant("v1");
+
+    expect(result.spec.outro).toEqual(
+      expect.objectContaining({
+        kind: "library",
+        assetId: "lib:o1",
+        libraryId: "o1",
+        relPath: "media/orphan.png",
+        assetSha256: sha256("orphan"),
+        durationMs: 3000,
+      })
+    );
+  });
+
+  it("视频片尾未登记且缺探测时长：仍告警跳过，不编造时长", () => {
+    const orphanVideo = writeFile("media/orphan-outro.mp4", "orphan-video");
+    attachOutro("o2", "未登记视频片尾", "video", orphanVideo);
 
     const result = buildCepSpecFromVariant("v1");
 

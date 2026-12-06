@@ -1,0 +1,1112 @@
+/* ==========================================================================
+   MUXI Atelier Design System — Reusable Components
+   高精密、零冗余、全双主题对齐的组件视觉系统
+   ========================================================================== */
+
+/* ---------- 1. 页面容器与标题层级 ---------- */
+.mui-page {
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 24px var(--layout-page-gutter) 44px;
+}
+
+.mui-page-tight {
+  padding-top: 18px;
+  padding-bottom: 36px;
+}
+
+.mui-app[data-workflow-mode="quick"] .mui-page {
+  max-width: 1360px;
+}
+
+.mui-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.mui-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-text-dim);
+}
+
+.mui-page-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-text);
+}
+
+.mui-page-title h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: var(--color-text);
+}
+
+.mui-page-title svg {
+  color: var(--workspace-accent);
+  flex-shrink: 0;
+}
+
+.mui-page-subtitle {
+  margin-top: 6px;
+  max-width: 68ch;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-text-muted);
+}
+
+.mui-page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mui-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--color-text);
+}
+
+/* ---------- 2. 卡片与面板（纯净平直表面 + 精密 1px 描边） ---------- */
+.mui-card,
+.mui-panel {
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--shadow-panel);
+  overflow: hidden;
+}
+
+.mui-card-body {
+  padding: 18px;
+}
+
+.mui-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.mui-card-flat {
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-card-flat:hover {
+  border-color: var(--color-border-strong);
+}
+
+/* 统计卡片 */
+.mui-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-stat:hover {
+  border-color: var(--color-border-strong);
+}
+
+.mui-stat-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--color-text-muted);
+}
+
+.mui-stat-value {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.mui-stat-note {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  line-height: 1.45;
+}
+
+/* ---------- 3. 按钮与图标按钮 ---------- */
+.mui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-md);
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--shadow-sm);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out);
+}
+
+.mui-btn:hover:not(:disabled) {
+  background-color: var(--panel-hover);
+  border-color: var(--color-text-dim);
+}
+
+.mui-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.mui-btn:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+}
+
+.mui-btn-primary {
+  background: linear-gradient(180deg, var(--workspace-accent), var(--workspace-accent-strong));
+  border-color: color-mix(in srgb, var(--workspace-accent) 60%, transparent);
+  color: var(--workspace-accent-fg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 4px 12px color-mix(in srgb, var(--workspace-accent) 24%, transparent);
+}
+
+.mui-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--workspace-accent), var(--workspace-accent-strong));
+  border-color: var(--workspace-accent);
+  filter: brightness(1.06);
+}
+
+.mui-btn-primary:disabled {
+  background: var(--color-surface-raised);
+  border-color: var(--color-border);
+  color: var(--color-text-dim);
+  opacity: 0.72;
+  box-shadow: none;
+}
+
+.mui-btn-ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--color-text-muted);
+  box-shadow: none;
+}
+
+.mui-btn-ghost:hover:not(:disabled) {
+  background-color: var(--panel-hover);
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.mui-btn-danger {
+  background-color: var(--notice-bg-danger);
+  border-color: var(--notice-border-danger-strong);
+  color: var(--color-error);
+  box-shadow: none;
+}
+
+.mui-btn-danger:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--color-error) 18%, var(--color-surface));
+  border-color: var(--color-error);
+}
+
+.mui-btn-sm {
+  min-height: var(--control-sm);
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.mui-btn-lg {
+  min-height: var(--control-lg);
+  padding: 0 18px;
+  font-size: 13.5px;
+  border-radius: 10px;
+}
+
+.mui-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--color-text-muted);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.mui-icon-btn:hover:not(:disabled) {
+  background-color: var(--panel-hover);
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.mui-icon-btn:disabled {
+  opacity: 0.4;
+}
+
+.mui-icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+/* ---------- 4. 胶囊徽标（Chip & StatusBadge） ---------- */
+.mui-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-raised);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+a.mui-chip:hover,
+button.mui-chip:hover {
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+}
+
+.mui-chip-primary {
+  color: var(--workspace-accent-soft);
+  background-color: var(--workspace-tint);
+  border-color: var(--workspace-border);
+}
+
+.mui-chip-mint {
+  color: var(--color-mint);
+  background-color: var(--notice-bg-mint);
+  border-color: var(--notice-border-mint);
+}
+
+.mui-chip-warning {
+  color: var(--color-warning);
+  background-color: var(--notice-bg-warning);
+  border-color: var(--notice-border-warning);
+}
+
+.mui-chip-danger {
+  color: var(--color-error);
+  background-color: var(--notice-bg-danger);
+  border-color: var(--notice-border-danger);
+}
+
+/* StatusBadge：语义柔和胶囊 */
+.mui-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-raised);
+  color: var(--color-text-muted);
+}
+
+.mui-status-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background-color: currentColor;
+}
+
+.mui-status-badge--primary {
+  color: var(--workspace-accent-soft);
+  background-color: var(--workspace-tint);
+  border-color: var(--workspace-border);
+}
+
+.mui-status-badge--mint {
+  color: var(--color-mint);
+  background-color: var(--notice-bg-mint);
+  border-color: var(--notice-border-mint);
+}
+
+.mui-status-badge--warning {
+  color: var(--color-warning);
+  background-color: var(--notice-bg-warning);
+  border-color: var(--notice-border-warning);
+}
+
+.mui-status-badge--danger {
+  color: var(--color-error);
+  background-color: var(--notice-bg-danger);
+  border-color: var(--notice-border-danger);
+}
+
+/* ---------- 5. 表单控件（Input / Select / Toggle / Segmented / Tabs） ---------- */
+.mui-input,
+.mui-select {
+  width: 100%;
+  min-height: var(--control-md);
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+textarea.mui-input {
+  min-height: 82px;
+  padding: 9px 11px;
+  line-height: 1.6;
+}
+
+.mui-select {
+  width: auto;
+  min-height: 32px;
+  padding: 5px 30px 5px 11px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2399A7BE' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 13px 13px;
+}
+
+html[data-resolved-theme="light"] .mui-select {
+  background-color: var(--color-surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%234D5E76' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.mui-select option,
+select.mui-input option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.mui-input::placeholder {
+  color: var(--color-text-dim);
+}
+
+.mui-input:hover:not(:disabled),
+.mui-select:hover:not(:disabled) {
+  border-color: var(--color-text-dim);
+}
+
+.mui-input:focus,
+.mui-select:focus {
+  outline: none;
+  border-color: var(--workspace-accent);
+  box-shadow: 0 0 0 3px var(--workspace-tint);
+}
+
+.mui-input:disabled,
+.mui-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mui-label,
+.mui-label-strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-soft);
+}
+
+.mui-hint {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--color-text-dim);
+}
+
+/* 分段选择器（Segmented） */
+.mui-seg-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+
+.mui-seg-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 550;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-seg-switch button:hover:not(.is-active) {
+  color: var(--color-text);
+}
+
+.mui-seg-switch button.is-active {
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 拨动开关（Toggle） */
+.mui-toggle-track {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-top: 1px;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-raised);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-toggle-track[aria-checked="true"] {
+  background-color: var(--workspace-accent);
+  border-color: var(--workspace-accent);
+}
+
+.mui-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.mui-toggle-track[aria-checked="true"] .mui-toggle-thumb {
+  transform: translateX(14px);
+}
+
+/* 标签页（Tabs） */
+.mui-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background-color: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+}
+
+.mui-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-tab:hover:not(.is-active) {
+  color: var(--color-text);
+  background-color: var(--panel-hover);
+}
+
+.mui-tab.is-active {
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
+
+/* ---------- 6. 进度条、骨架屏、加载器、空状态 ---------- */
+.mui-progress {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.mui-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--workspace-accent-strong), var(--workspace-accent));
+  transition: width 220ms var(--ease-out);
+}
+
+.mui-progress--mint > span {
+  background: var(--color-mint);
+}
+
+.mui-progress--warning > span {
+  background: var(--color-warning);
+}
+
+.mui-progress--danger > span {
+  background: var(--color-error);
+}
+
+.mui-progress[data-indeterminate="true"] > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  animation: mui-progress-indeterminate 1.25s ease-in-out infinite;
+}
+
+@keyframes mui-progress-indeterminate {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(320%); }
+}
+
+.mui-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-raised);
+}
+
+.mui-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-text) 6%, transparent), transparent);
+  animation: mui-shimmer 1.5s ease-in-out infinite;
+}
+
+@keyframes mui-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+.mui-spinner {
+  animation: mui-spin 0.85s linear infinite;
+}
+
+@keyframes mui-spin {
+  to { transform: rotate(360deg); }
+}
+
+.mui-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 40px 24px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border-strong);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+}
+
+/* ---------- 7. 数据表格 ---------- */
+.mui-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.mui-table-wrap table,
+.mui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.mui-table-wrap thead,
+.mui-table thead {
+  background-color: var(--color-surface-subtle);
+}
+
+.mui-table-wrap th,
+.mui-table th {
+  padding: 10px 14px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.mui-table-wrap td,
+.mui-table td {
+  padding: 10px 14px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-soft);
+  vertical-align: middle;
+}
+
+.mui-table-wrap tbody tr:first-child td,
+.mui-table tbody tr:first-child td {
+  border-top: 0;
+}
+
+.mui-table-wrap tbody tr:hover td,
+.mui-table tbody tr:hover td {
+  background-color: var(--panel-hover);
+}
+
+/* ---------- 8. 弹窗（Dialog & ConfirmDialog） ---------- */
+.mui-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: rgba(6, 10, 18, 0.62);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.mui-modal,
+.mui-dialog {
+  width: min(660px, 100%);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-modal);
+  outline: none;
+}
+
+.mui-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  flex-shrink: 0;
+}
+
+.mui-modal-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--color-text);
+}
+
+.mui-modal-body {
+  padding: 18px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* ---------- 9. 通知横幅与内联提示 ---------- */
+.mui-banner-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-sm);
+  background-color: var(--notice-bg-danger);
+  border: 1px solid var(--notice-border-danger-strong);
+  color: var(--color-error);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.mui-banner-notice {
+  padding: 11px 14px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.mui-banner-notice--mint {
+  background-color: var(--notice-bg-mint);
+  border: 1px solid var(--notice-border-mint-strong);
+  color: var(--color-mint);
+}
+
+.mui-banner-notice--warning {
+  background-color: var(--notice-bg-warning);
+  border: 1px solid var(--notice-border-warning-strong);
+  color: var(--color-warning);
+}
+
+.mui-inline-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.mui-help-note {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--notice-bg-warning);
+  border: 1px solid var(--notice-border-warning);
+  color: var(--color-warning);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ---------- 10. 媒体播放器、缩略图与时间线 ---------- */
+.mui-player {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: #07090D;
+}
+
+.mui-player video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.mui-player-shade {
+  position: absolute;
+  inset: auto 0 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(5, 7, 11, 0.86));
+}
+
+.mui-thumb {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background-color: #090C11;
+}
+
+.mui-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 280ms var(--ease-out);
+}
+
+.mui-timeline-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.mui-timeline-toolbar span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-text);
+  font-weight: 650;
+}
+
+.mui-timeline-toolbar i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background-color: var(--color-primary);
+}
+
+.mui-timeline-toolbar span:last-child {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mui-timeline {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-height: 74px;
+  padding: 8px;
+  overflow-x: auto;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+.mui-timeline-seg {
+  position: relative;
+  min-width: 112px;
+  height: 58px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface-raised);
+  color: #F4F7FC;
+  text-align: left;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.mui-timeline-seg:hover {
+  border-color: var(--color-primary);
+  transform: translateY(-1px);
+}
+
+.mui-timeline-seg.is-active {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+
+.mui-timeline-seg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.85;
+}
+
+.mui-timeline-seg .seg-meta {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 4px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, transparent, rgba(7, 10, 15, 0.88));
+  color: #F8FAFC;
+}
+
+.mui-timeline-ruler {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-dim);
+}
+
+.mui-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  pointer-events: none;
+  background-color: var(--color-primary);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--color-primary) 60%, transparent);
+}
+
+/* ---------- 11. 流程阶段顶框（WorkflowStageFrame — 紧凑精密 Stepper） ---------- */
+.mui-stage-frame {
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+  padding: 10px var(--layout-page-gutter);
+}
+
+.mui-stage-frame-inner {
+  max-width: 1480px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mui-stage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.mui-stage-stepper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.mui-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.mui-stage-pill:hover {
+  background-color: var(--panel-hover);
+  color: var(--color-text);
+}
+
+.mui-stage-pill.is-active {
+  background-color: var(--workspace-tint);
+  border-color: var(--workspace-border);
+  color: var(--color-text);
+  font-weight: 650;
+}
+
+.mui-stage-subbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.mui-stage-step-btn {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background-color: var(--color-surface-raised);
+  text-align: left;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.mui-stage-step-btn:hover {
+  background-color: var(--panel-hover);
+}
+
+.mui-stage-step-btn.is-active {
+  background-color: var(--workspace-tint);
+  border-color: var(--workspace-border);
+}
+
+/* ---------- 12. 响应式页面通用调整 ---------- */
+@media (max-width: 900px) {
+  .mui-page {
+    padding: 18px 14px 32px;
+  }
+
+  .mui-page-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .mui-page-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}

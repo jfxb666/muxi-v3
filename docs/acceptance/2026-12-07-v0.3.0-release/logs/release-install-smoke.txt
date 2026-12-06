@@ -1,0 +1,18 @@
+
+> muxi-v3@0.3.0 release:install-smoke
+> node scripts/installer-smoke.mjs out/MUXI-Setup-0.3.0.exe
+
+{
+  "ok": true,
+  "installerPath": "E:\\claude workspace\\muxi-v3\\out\\MUXI-Setup-0.3.0.exe",
+  "installDir": "C:\\Users\\muceng\\AppData\\Local\\Temp\\muxi-install-smoke-AAXbQl\\app",
+  "installedExe": "C:\\Users\\muceng\\AppData\\Local\\Temp\\muxi-install-smoke-AAXbQl\\app\\MUXI.exe",
+  "userData": "C:\\Users\\muceng\\AppData\\Local\\Temp\\muxi-install-smoke-AAXbQl\\userData",
+  "schemaVersion": 11,
+  "migrationCount": 11,
+  "integrity": "ok",
+  "whisperBundled": true,
+  "uninstaller": "Uninstall MUXI.exe",
+  "installerExitCode": 0,
+  "uninstallerExitCode": 0
+}

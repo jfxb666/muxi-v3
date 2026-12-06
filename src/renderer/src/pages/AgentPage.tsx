@@ -658,25 +658,20 @@ export function AgentPage() {
             </Button>
           </div>
 
-          <div className="mui-agent-privacy rounded-xl border p-3 flex items-start gap-2.5"
-            style={{ borderColor: "var(--workspace-border)", background: "rgba(232,201,122,0.06)" }}>
-            <ShieldCheck size={15} className="mt-0.5 flex-shrink-0" style={{ color: "var(--color-cyan)" }} />
-            <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+          <div className="mui-agent-privacy rounded-xl border p-3 flex items-start gap-2.5">
+            <ShieldCheck size={15} className="mt-0.5 flex-shrink-0" style={{ color: "var(--color-mint)" }} />
+            <p className="text-[11.5px] leading-relaxed" style={{ color: "var(--color-text-soft)" }}>
               普通问答会调用已配置的模型服务，可能产生 API 费用；明确的本地扫描、场景切分或转写指令由主进程本地判断，不发送到聊天模型。普通问答只发送当前用户文字、最近几轮用户文字和项目安全统计，不包含本机路径、素材文件名、视频、音频、缩略图或对白。素材云端分析仍需先预览发送范围和预计费用，再由你明确确认。
             </p>
           </div>
 
-          <div className="mui-agent-transcript min-h-[320px] max-h-[48vh] overflow-y-auto rounded-xl p-3 space-y-3"
-            style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}
+          <div className="mui-agent-transcript space-y-3"
             aria-live="polite" aria-label="与小幕的对话记录">
             {messages.map((message) => (
               <div key={message.id} className={"flex " + (message.role === "user" ? "justify-end" : "justify-start")}>
                 <div className="max-w-[92%] min-w-0 space-y-2">
-                  <div className={"mui-agent-bubble rounded-2xl px-3.5 py-3 text-xs leading-relaxed whitespace-pre-wrap " +
-                    (message.role === "user" ? "mui-agent-bubble-user rounded-br-sm" : "mui-agent-bubble-assistant rounded-bl-sm")}
-                    style={message.role === "user"
-                      ? { background: "linear-gradient(135deg, var(--color-primary-strong), var(--color-primary))", color: "#fff" }
-                      : { background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text)" }}>
+                  <div className={"mui-agent-bubble whitespace-pre-wrap " +
+                    (message.role === "user" ? "mui-agent-bubble-user rounded-br-sm" : "mui-agent-bubble-assistant rounded-bl-sm")}>
                     {message.text}
                   </div>
                   {message.suggestion && (
@@ -748,8 +743,7 @@ export function AgentPage() {
           </div>
 
           {error && (
-            <div className="rounded-lg border px-3 py-2 text-[11px]"
-              style={{ borderColor: "rgba(228,96,78,0.35)", color: "#F0A08A", background: "rgba(228,96,78,0.08)" }}>
+            <div className="mui-banner-error !mb-0">
               {error}
             </div>
           )}
@@ -1015,11 +1009,11 @@ export function AgentPage() {
             <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
               这两个操作只使用本机文件与已有服务。它们不会调用云端模型，也不会产生 API 费用。
             </p>
-            <div className="rounded-lg border p-3 space-y-2" style={{borderColor:"rgba(240,166,60,0.24)",background:"rgba(240,166,60,0.07)"}}>
+            <div className="rounded-lg border p-3 space-y-2" style={{ borderColor: "var(--workspace-border)", background: "var(--workspace-tint)" }}>
               <div className="text-xs font-semibold">从 Agent 交接到生产工作流</div>
-              <p className="text-[10px] leading-relaxed" style={{color:"var(--color-text-muted)"}}>创建绑定当前项目的持久化运行记录，并自动调度无需额外审批的阶段。当前已接入本地素材盘点、场景/对白时间轴、音频停顿索引、剧情分析、批次组合求解、音频落点建议、独立校验、剪映原生草稿导出（环境与门禁满足时）及人工验收清单；每个高风险阶段仍需单独批准。原生草稿兼容性和最终剪辑软件导入仍须人工验收。</p>
+              <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>创建绑定当前项目的持久化运行记录，并自动调度无需额外审批的阶段。当前已接入本地素材盘点、场景/对白时间轴、音频停顿索引、剧情分析、批次组合求解、音频落点建议、独立校验、剪映原生草稿导出（环境与门禁满足时）及人工验收清单；每个高风险阶段仍需单独批准。原生草稿兼容性和最终剪辑软件导入仍须人工验收。</p>
               <Button size="sm" variant="primary" icon={Workflow} loading={workflowCreateBusy} disabled={workflowCreateBusy||!overview?.rights_confirmed_at} onClick={()=>void createProductionWorkflow()}>创建工作流任务</Button>
-              {!overview?.rights_confirmed_at && <p className="text-[10px]" style={{color:"var(--color-warning)"}}>先确认当前项目的素材授权，才能创建工作流。</p>}
+              {!overview?.rights_confirmed_at && <p className="text-[11px]" style={{ color: "var(--color-warning)" }}>先确认当前项目的素材授权，才能创建工作流。</p>}
             </div>
             <Button variant="default" icon={ScanSearch} disabled={scanBusy || agentRunActive || !localToolsReady} loading={scanBusy} onClick={() => void startLocalScan()}>
               扫描 / 更新素材库
@@ -1027,7 +1021,7 @@ export function AgentPage() {
             <Button variant="default" icon={Film} disabled={localBusy || agentRunActive || !overview?.assets_ready || overview.assets_ready > 500 || !localToolsReady} loading={localBusy} onClick={() => void prepareLocalEvidence()}>
               本地分析全部可用素材
             </Button>
-            {!localToolsReady && <div className="rounded-lg border px-3 py-2 text-[10px] leading-relaxed" style={{borderColor:"rgba(217,178,94,0.3)",background:"rgba(217,178,94,0.07)",color:"var(--color-warning)"}}>{!overview?.rights_confirmed_at?"请先在项目设置中确认素材授权。":"项目目录当前不可用，请检查目录位置和读取权限。"}</div>}
+            {!localToolsReady && <div className="mui-help-note !text-[11px]">{!overview?.rights_confirmed_at ? "请先在项目设置中确认素材授权。" : "项目目录当前不可用，请检查目录位置和读取权限。"}</div>}
             <div className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
               单次 Agent 本地证据准备最多处理 500 个可用素材；云端分析仍需单独预览并确认。
             </div>

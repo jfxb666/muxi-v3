@@ -20,6 +20,7 @@ import {
 } from "../services/edit-plan-service";
 import { snapEditPlanToSilence } from "../services/edit-plan-silence";
 import { batchDraftFootprint } from "../services/draft-footprint-service";
+import { exportBatchJianyingDraft } from "../services/batch-draft-delivery";
 import { preflightDelivery } from "../services/delivery-preflight";
 import { timingBaseline } from "../services/delivery-baseline";
 import { deliveryStats, planDeliveryHistory } from "../services/delivery-stats";
@@ -32,7 +33,7 @@ import { auditDeliveryJobs } from "../services/delivery-consistency";
 import type {
   DeliveryAggregateInput, DeliveryAuditInput, DeliveryCancelInput, DeliveryDiagnoseInput, DeliveryExportDiagnosticsInput,
   DeliveryGetInput, DeliveryListInput, DeliveryPreflightInput, DeliveryRetryFailedInput,
-  DeliveryFootprintInput, DeliveryRetryInput, DeliveryStartInput, DeliveryStartManyInput, EditPlanCreateInput, EditPlanDiffInput,
+  DeliveryFootprintInput, DeliveryExportBatchDraftInput, DeliveryRetryInput, DeliveryStartInput, DeliveryStartManyInput, EditPlanCreateInput, EditPlanDiffInput,
   EditPlanFromBatchInput, EditPlanFromVariantInput, EditPlanListInput, EditPlanRefInput, EditPlanRegenerateInput,
   EditPlanReviseInput, EditPlanSupersedeInput,
 } from "../../preload/ipc-contracts";
@@ -225,6 +226,13 @@ const deliveryStartSchema = z.object({
 
 const footprintSchema = z.object({
   batchId: z.string().uuid(),
+});
+
+const exportBatchDraftSchema = z.object({
+  projectId: z.string().uuid(),
+  batchId: z.string().uuid(),
+  editPlanIds: z.array(editPlanId).min(1).max(50).optional(),
+  preferPortableBundle: z.boolean().optional(),
 });
 
 const deliveryStartManySchema = z.object({
@@ -425,6 +433,16 @@ export function registerEditPlanAndDeliveryIpc(handle: typeof ipcMain.handle): v
       // 记住这次结论，供 health 显示「上次检查于…」：用户点过一次预检，就不该再点第二次才看到环境状态。
       rememberProjectPreflight(getEditPlan(input.editPlanId).projectId, result);
       return ok(result);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // 批次级一草稿多时间线交付（§26.5 / §26.149）：支持直写 5.9.x 草稿库或在 11.x 加密环境下安全输出独立多时间线草稿包。
+  handle("muxi:delivery:exportBatchDraft", async (_event, raw: unknown) => {
+    try {
+      const input = parseInput(exportBatchDraftSchema, raw);
+      return ok(await exportBatchJianyingDraft(input));
     } catch (err) {
       return fail(err);
     }
@@ -747,6 +765,7 @@ const _ipcInputLocks: {
   start: LockInput<DeliveryStartInput, SchemaInputOf<typeof deliveryStartSchema>>;
   startMany: LockInput<DeliveryStartManyInput, SchemaInputOf<typeof deliveryStartManySchema>>;
   draftFootprint: LockInput<DeliveryFootprintInput, SchemaInputOf<typeof footprintSchema>>;
+  exportBatchDraft: LockInput<DeliveryExportBatchDraftInput, SchemaInputOf<typeof exportBatchDraftSchema>>;
   get: LockInput<DeliveryGetInput, SchemaInputOf<typeof jobIdSchema>>;
   listJobs: LockInput<DeliveryListInput, SchemaInputOf<typeof deliveryListSchema>>;
   aggregate: LockInput<DeliveryAggregateInput, SchemaInputOf<typeof editPlanIdSchema>>;
@@ -802,6 +821,7 @@ const _ipcInputLocks: {
   planHistory: true,
   chainHistory: true,
   draftFootprint: true,
+  exportBatchDraft: true,
 };
 void _ipcInputLocks;
 
@@ -840,6 +860,7 @@ export const DELIVERY_CHANNEL_LOCK_KEYS: Record<string, keyof typeof _ipcInputLo
   "muxi:delivery:audit": "audit",
   "muxi:delivery:startMany": "startMany",
   "muxi:delivery:draftFootprint": "draftFootprint",
+  "muxi:delivery:exportBatchDraft": "exportBatchDraft",
   "muxi:delivery:baseline": "baseline",
   "muxi:delivery:stats": "stats",
   "muxi:delivery:health": "health",

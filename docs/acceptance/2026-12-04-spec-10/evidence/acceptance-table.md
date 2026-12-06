@@ -1,36 +1,36 @@
 # 主路径验收快照
 
-- 生成时间：2026-12-06 06:59 +0800
-- HEAD：dfdba0e
-- 环境：node v24.21.0 / ffmpeg 9.0.1-essentials_build-www.gyan.dev Copy
+- 生成时间：2026-12-06 23:45 +0800
+- HEAD：f104a5f
+- 环境：node v26.3.0 / ffmpeg N-92722-gf22fcd4483 Copyright (c) 2000-2
 - 结论：**34/34 PASS**
 
 | # | 阶段 | 结论 | 说明 |
 | --- | --- | --- | --- |
-| 1 | 环境 | PASS | node v24.21.0 / ffmpeg version 9.0.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers |
+| 1 | 环境 | PASS | node v26.3.0 / ffmpeg version N-92722-gf22fcd4483 Copyright (c) 2000-2018 the FFmpeg developers |
 | 2 | 素材 | PASS | 3 段彩条 × 2s（hue 旋转区分内容） |
 | 3 | 数据 | PASS | 项目/批次/方案/3 片段/3 素材（duration 窗口 1-30s） |
-| 4 | CEP 派生 | PASS | plan plan_6w3tseg67c5npyww9apfhxhdpv v1 / validated / 期望时长 2200ms / warnings 1 |
+| 4 | CEP 派生 | PASS | plan plan_5d4m634x8cg25mqz5w86fqzpr9 v1 / validated / 期望时长 2200ms / warnings 1 |
 | 5 | 预检 (mp4) | PASS | plan_state:pass sources_present:pass mp4_output_writable:pass disk_space:pass |
 | 6 | 交付 (mp4) | PASS | status=succeeded attempt=1 |
-| 7 | QA: 画面来源 | PASS | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.7） |
+| 7 | QA: 画面来源 | PASS | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.3） |
 | 8 | QA: 时长 | PASS | MP4 时长 2253ms（容差 162ms） |
-| 9 | 耗时 | PASS | port 887ms / qa 1ms |
+| 9 | 耗时 | PASS | port 2160ms / qa 1ms |
 | 10 | 静音 | PASS | succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB） · 音轨 有（无声更关键） · 最大音量 -91.0dB |
 | 11 | 聚合 | PASS | overall=succeeded |
 | 12 | 批量交付 | PASS | started 2 / failed 0 |
-| 13 | 批量执行 | PASS | 方案 B ff5f1067 status=succeeded attempt=1 |
+| 13 | 批量执行 | PASS | 方案 B 42cb99b4 status=succeeded attempt=1 |
 | 14 | 批量幂等 | PASS | 方案 B 任务数 1 → 1（成功后不应换新任务） |
-| 15 | 批量重建 | PASS | 任务 ff5f1067 mode=recreate attempt=0 status=queued |
+| 15 | 批量重建 | PASS | 任务 42cb99b4 mode=recreate attempt=0 status=queued |
 | 16 | 复用账 | PASS | warn：本方案的开头没有候选指纹（手动改过？）：无法核对项目内复用上限 3 次 |
 | 17 | 自检 | PASS | 检查 3 条交付任务，不一致 0 项 |
 | 18 | 诊断包 | PASS | schema v1 / checks 8 项 / audit 0 项 / events 10 条 |
-| 19 | 自检找残留 | PASS | 报出 1 个失败草稿残留（C:\Users\ADMINI~1\AppData\Local\Temp\dsh-win-bash-4076-00327f4e\muxi-acceptance-5o9vzm\drafts\MUXI-FAILED-1，2 字节） |
+| 19 | 自检找残留 | PASS | 报出 1 个失败草稿残留（C:\Users\muceng\AppData\Local\Temp\muxi-acceptance-D5Eavb\drafts\MUXI-FAILED-1，2 字节） |
 | 20 | 删掉不再报 | PASS | 删目录后残留 0 个（目录已不存在就不再提示） |
 | 21 | 坏素材 | PASS | c.mp4 是垃圾字节（5632B） |
 | 22 | 失败路径 | PASS | status=failed code=ffmpeg_exit |
 | 23 | 失败可重试 | PASS | retryable=true |
-| 24 | 失败指到段 | PASS | 第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 3199971767:  10.  1.101 |
+| 24 | 失败指到段 | PASS | 第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 1: .101 / 58.  6.101 |
 | 25 | 诊断包段号 | PASS | code=ffmpeg_exit segmentIndex=2 |
 | 26 | 取消 | PASS | 认领 attempt=1 → 取消后 status=cancelled |
 | 27 | 崩溃恢复 | PASS | requeued=1 status=queued attempt=1 |
@@ -44,6 +44,6 @@
 
 ## 与上次相比
 
-上次：2026-12-06 04:41 +0800 · HEAD a9d92a5（34/34 PASS）
+上次：2026-12-06 22:57 +0800 · HEAD f104a5f（34/34 PASS）
 
 与上次相同：没有新增、消失或结论变化的检查项。

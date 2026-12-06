@@ -50,11 +50,11 @@ function ToolRow({ label, tool, checking, required }: { label: string; tool: { a
         {tool.available ? <CheckCircle2 size={15} style={{ color: "var(--color-mint)" }} /> : <XCircle size={15} style={{ color: "var(--color-error)" }} />}
         {label}
         <span
-          className="text-[10px] px-1.5 py-0.5 rounded flex-shrink-0"
+          className="text-[10.5px] px-1.5 py-0.5 rounded-full flex-shrink-0 font-medium"
           style={{
             color: required ? "var(--color-warning)" : "var(--color-text-dim)",
-            border: `1px solid ${required ? "rgba(217,178,94,0.4)" : "rgba(94,100,114,0.6)"}`,
-            background: "rgba(20,17,12,0.4)",
+            border: `1px solid ${required ? "var(--notice-border-warning)" : "var(--color-border)"}`,
+            background: required ? "var(--notice-bg-warning)" : "var(--color-surface)",
           }}
         >
           {required ? "必需" : "可选"}
@@ -136,7 +136,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               </div>
             )}
             {!toolsReady && !checkingHealth && (
-              <div className="px-3 py-2 rounded text-xs" style={{ background: "var(--color-warning)", color: "#2a1b05" }}>
+              <div className="px-3.5 py-2.5 rounded-lg text-xs leading-relaxed" style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning-strong)", color: "var(--color-warning)" }}>
                 未检测到可用的媒体工具。请安装 FFmpeg 并确保 ffmpeg / ffprobe 在 PATH 中，或设置
                 MUXI_FFMPEG_PATH / MUXI_FFPROBE_PATH 后重启应用。
               </div>

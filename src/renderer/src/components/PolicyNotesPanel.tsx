@@ -8,7 +8,7 @@ export function PolicyNotesPanel() {
   return (
     <details className="mt-3 rounded-lg border border-[var(--line)] px-3 py-2" data-testid="policy-notes">
       <summary className="cursor-pointer text-xs text-[var(--muted)]">
-        待拍板口径 {OPEN_POLICY_QUESTIONS.length} 条（当前按旧版口径处理，点开看影响）
+        MVP 交付口径 {OPEN_POLICY_QUESTIONS.length} 条（已定案并按当前口径执行，点开看详情）
       </summary>
       <ul className="mt-2 space-y-2">
         {OPEN_POLICY_QUESTIONS.map((item) => (

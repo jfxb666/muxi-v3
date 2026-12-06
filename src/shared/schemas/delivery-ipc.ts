@@ -605,3 +605,22 @@ export interface DeliveryChainHistoryDto {
   /** 最近在前。 */
   entries: DeliveryChainEntryDto[];
 }
+
+/** 批次级「一草稿多时间线」剪映交付结果（SPEC-10 §26.5 / §26.149）。 */
+export interface BatchDraftExportResultDto {
+  batchId: string;
+  deliveryMode: "system_library" | "portable_bundle";
+  modeNote: string;
+  draftName: string;
+  draftPath: string;
+  mainTimelineId: string;
+  timelineCount: number;
+  planIds: string[];
+  capcutCliVersion: string;
+  estimatedMediaCopyBytes: number;
+  lintExitCode: number;
+  timelines: Array<{ timelineId: string; timelineName: string; variantId: string }>;
+  checksPassed: number;
+  checksTotal: number;
+  warnings: string[];
+}

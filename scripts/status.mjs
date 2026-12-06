@@ -15,8 +15,13 @@ const exists = (relative) => fs.existsSync(path.join(root, relative));
 const TARGET = "docs/STATUS_ONE_PAGER.md";
 
 const spec = read("docs/Spec/SPEC-10-edit-plan-and-dual-delivery.md");
-const registrations = read("src/main/ipc/register-ipc.ts");
+const ipcDir = path.join(root, "src/main/ipc");
 const deliveryRegistrations = read("src/main/ipc/register-delivery-ipc.ts");
+const otherRegistrations = fs
+  .readdirSync(ipcDir)
+  .filter((name) => name.startsWith("register-") && name.endsWith(".ts") && name !== "register-delivery-ipc.ts")
+  .sort()
+  .map((name) => read(`src/main/ipc/${name}`));
 const tablePath = "docs/acceptance/2026-12-04-spec-10/evidence/acceptance-table.json";
 const acceptance = exists(tablePath) ? acceptanceSummary(JSON.parse(read(tablePath))) : null;
 const head = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -27,7 +32,7 @@ function render(generatedAt) {
     head,
     pending: extractPendingItems(spec),
     stages: extractStageRows(spec),
-    channels: countChannels(deliveryRegistrations, registrations),
+    channels: countChannels(deliveryRegistrations, ...otherRegistrations),
     acceptance,
     draftsDirVerdict: null,
   });

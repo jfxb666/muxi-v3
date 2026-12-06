@@ -25,6 +25,12 @@ import {
   type DeliveryCheck,
   type DeliveryCheckStatus,
 } from "./delivery-qa";
+import {
+  aggregateDeliveryStatus,
+  readExtras,
+  readProgress,
+  toDeliveryJobView,
+} from "./delivery-job-views";
 
 /**
  * SPEC-10 §10–§12：双交付任务。
@@ -139,47 +145,8 @@ function parseJson<T>(raw: string | null, fallback: T): T {
  * 为什么要这个：面板每 3 秒轮询一次，40 行 × 4 次回查就是 160 次 prepare。
  * 回查本身不慢，慢的是「每行都问一遍」这件事——数据没变，问的次数不该随行数增长。
  */
-interface JobExtras {
-  progress: DeliveryJobView["progress"];
-  timings: DeliveryJobView["timings"];
-  planVersion: number | null;
-  planIsHead: boolean | null;
-}
-
-function toView(row: DeliveryJobRow, extras?: JobExtras): DeliveryJobView {
-  if (!DELIVERY_STATUSES.has(row.status as DeliveryStatus)) {
-    throw new DeliveryError("internal_error", `delivery_jobs.status 非法：${row.status}`, { id: row.id });
-  }
-  const payload = parseJson<{ checks?: DeliveryCheck[]; facts?: Record<string, unknown> }>(row.checks_json, {});
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    editPlanId: row.edit_plan_id,
-    target: row.target,
-    status: row.status as DeliveryStatus,
-    mode: row.mode === "recreate" ? "recreate" : "ensure",
-    attempt: row.attempt,
-    maxAttempts: row.max_attempts,
-    deliveryKey: row.delivery_key,
-    specSha256: row.spec_sha256,
-    profileVersion: row.profile_version,
-    renderJobId: row.render_job_id,
-    draftExportId: row.draft_export_id,
-    checks: payload.checks ?? [],
-    facts: payload.facts ?? null,
-    error: row.error_code
-      ? { code: row.error_code, message: row.error_message ?? "", retryable: isRetryableCode(row.error_code as DeliveryErrorCode) }
-      : null,
-    startedAt: row.started_at,
-    finishedAt: row.finished_at,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    progress: extras ? extras.progress : readProgress(row.id),
-    timings: extras ? extras.timings : readTimings(row.id),
-    heartbeatAt: row.heartbeat_at,
-    planVersion: extras ? extras.planVersion : readPlanVersion(row.id),
-    planIsHead: extras ? extras.planIsHead : readPlanIsHead(row.id),
-  };
+function toView(row: DeliveryJobRow, extras?: Parameters<typeof toDeliveryJobView>[1]): DeliveryJobView {
+  return toDeliveryJobView(row, extras);
 }
 
 /**
@@ -205,27 +172,6 @@ function recordProgress(
   recordEvent(row, "progress", { stage: progress.stage, percent }, now);
 }
 
-/**
- * 进度只留最近一条事件：任务表不新增列，也不需要 migration。
- *
- * 排序用 rowid 而不是 created_at：事件是只追加的，rowid 就是写入顺序；
- * 而 created_at 来自注入的 `now`，同一毫秒内多条、或调用方把时钟往回拨，
- * 按时间倒序会取到更早写入的那条——进度看起来「退回去了」。
- */
-function readProgress(jobId: string): DeliveryJobView["progress"] {
-  const row = getDatabase()
-    .prepare(
-      `SELECT payload_json, created_at FROM delivery_events
-        WHERE delivery_job_id = ? AND kind = 'progress'
-        ORDER BY rowid DESC LIMIT 1`
-    )
-    .get(jobId) as { payload_json: string | null; created_at: string } | undefined;
-  if (!row) return null;
-  const payload = parseJson<{ stage?: string; percent?: number }>(row.payload_json, {});
-  const percent = typeof payload.percent === "number" && Number.isFinite(payload.percent) ? payload.percent : null;
-  return { stage: payload.stage ?? "running", percent, at: row.created_at };
-}
-
 function getRow(id: string): DeliveryJobRow | undefined {
   return getDatabase().prepare("SELECT * FROM delivery_jobs WHERE id = ?").get(id) as DeliveryJobRow | undefined;
 }
@@ -248,41 +194,6 @@ export interface ListDeliveryJobsInput {
   statuses?: DeliveryStatus[];
   targets?: DeliveryTarget[];
   limit?: number;
-}
-
-/**
- * 计划版本号。用一次 LEFT JOIN 取，避免逐行子查询；计划被删时外键已置空，
- * 这里仍返回 `null` 而不是猜一个版本。
- */
-function readPlanVersion(jobId: string): number | null {
-  const row = getDatabase()
-    .prepare(
-      [
-        "SELECT p.plan_version AS plan_version",
-        "FROM delivery_jobs j LEFT JOIN edit_plans p ON p.id = j.edit_plan_id",
-        "WHERE j.id = ?",
-      ].join(" "),
-    )
-    .get(jobId) as { plan_version: number | null } | undefined;
-  return row?.plan_version ?? null;
-}
-
-/** 计划是否仍是链头（没有后继取代它）。没有计划行时返回 `null`：未知不等于「不是」。 */
-function readPlanIsHead(jobId: string): boolean | null {
-  const row = getDatabase()
-    .prepare(
-      [
-        "SELECT",
-        "  CASE WHEN p.id IS NULL THEN NULL",
-        "       WHEN EXISTS (SELECT 1 FROM edit_plans c WHERE c.supersedes_plan_id = p.id) THEN 0",
-        "       ELSE 1 END AS is_head",
-        "FROM delivery_jobs j LEFT JOIN edit_plans p ON p.id = j.edit_plan_id",
-        "WHERE j.id = ?",
-      ].join(" "),
-    )
-    .get(jobId) as { is_head: number | null } | undefined;
-  if (!row || row.is_head === null) return null;
-  return row.is_head === 1;
 }
 
 export function listDeliveryJobs(input: ListDeliveryJobsInput): DeliveryJobView[] {
@@ -1518,91 +1429,6 @@ export function requeueStaleDeliveries(
   });
 }
 
-/**
- * 一次查完一批任务的最新进展、终态耗时与所属计划版本。
- *
- * 三条口径与单行版完全一致（都是 rowid 倒序取最新一条），否则面板与详情会给出不同的答案。
- * SQLite 的窗口函数让「每组取最新一条」变成一次查询，不需要每行往返。
- */
-function readExtras(ids: string[]): Map<string, JobExtras> {
-  const result = new Map<string, JobExtras>();
-  if (ids.length === 0) return result;
-  const placeholders = ids.map(() => "?").join(", ");
-
-  const progressRows = getDatabase()
-    .prepare(
-      [
-        "SELECT delivery_job_id, payload_json, created_at FROM (",
-        "  SELECT delivery_job_id, payload_json, created_at,",
-        "         ROW_NUMBER() OVER (PARTITION BY delivery_job_id ORDER BY rowid DESC) AS rn",
-        "    FROM delivery_events",
-        `   WHERE kind = 'progress' AND delivery_job_id IN (${placeholders})`,
-        ") WHERE rn = 1",
-      ].join("\n"),
-    )
-    .all(...ids) as unknown as Array<{ delivery_job_id: string; payload_json: string | null; created_at: string }>;
-
-  const terminalRows = getDatabase()
-    .prepare(
-      [
-        "SELECT delivery_job_id, payload_json FROM (",
-        "  SELECT delivery_job_id, payload_json,",
-        "         ROW_NUMBER() OVER (PARTITION BY delivery_job_id ORDER BY rowid DESC) AS rn",
-        "    FROM delivery_events",
-        `   WHERE kind IN ('succeeded','failed') AND delivery_job_id IN (${placeholders})`,
-        ") WHERE rn = 1",
-      ].join("\n"),
-    )
-    .all(...ids) as unknown as Array<{ delivery_job_id: string; payload_json: string | null }>;
-
-  const planRows = getDatabase()
-    .prepare(
-      [
-        "SELECT j.id AS job_id, p.plan_version AS plan_version,",
-        "       CASE WHEN p.id IS NULL THEN NULL",
-        "            WHEN EXISTS (SELECT 1 FROM edit_plans c WHERE c.supersedes_plan_id = p.id) THEN 0",
-        "            ELSE 1 END AS is_head",
-        "  FROM delivery_jobs j LEFT JOIN edit_plans p ON p.id = j.edit_plan_id",
-        ` WHERE j.id IN (${placeholders})`,
-      ].join("\n"),
-    )
-    .all(...ids) as unknown as Array<{ job_id: string; plan_version: number | null; is_head: number | null }>;
-
-  const progressById = new Map(progressRows.map((row) => [row.delivery_job_id, row]));
-  const terminalById = new Map(terminalRows.map((row) => [row.delivery_job_id, row]));
-  const planById = new Map(planRows.map((row) => [row.job_id, row]));
-
-  for (const id of ids) {
-    const progressRow = progressById.get(id);
-    let progress: DeliveryJobView["progress"] = null;
-    if (progressRow) {
-      const payload = parseJson<{ stage?: string; percent?: number }>(progressRow.payload_json, {});
-      progress = {
-        stage: payload.stage ?? "running",
-        percent: typeof payload.percent === "number" && Number.isFinite(payload.percent) ? payload.percent : null,
-        at: progressRow.created_at,
-      };
-    }
-
-    const payload = parseJson<{ timings?: { portMs?: number; qaMs?: number } }>(
-      terminalById.get(id)?.payload_json ?? null,
-      {},
-    );
-    const timings =
-      payload.timings && typeof payload.timings.portMs === "number" && typeof payload.timings.qaMs === "number"
-        ? { portMs: payload.timings.portMs, qaMs: payload.timings.qaMs }
-        : null;
-
-    const planRow = planById.get(id);
-    const planVersion = planRow?.plan_version ?? null;
-    const isHead = planRow?.is_head === null || planRow?.is_head === undefined ? null : planRow.is_head === 1;
-
-    result.set(id, { progress, timings, planVersion, planIsHead: isHead });
-  }
-
-  return result;
-}
-
 /** 把到期的可重试失败重新排进队列（由宿主定时器调用，例如 5s 一次）。 */
 export function retryDueDeliveries(now = new Date().toISOString()): string[] {
   const rows = getDatabase()
@@ -1628,27 +1454,6 @@ export function retryDueDeliveries(now = new Date().toISOString()): string[] {
     due.push(row.id);
   }
   return due;
-}
-
-/**
- * 聚合：纯函数，9 种组合。
- * partial 只在"一成一败"时出现；任何 running 都压过 queued 的展示优先级。
- */
-function aggregateDeliveryStatus(
-  mp4: DeliveryStatus | null,
-  jianying: DeliveryStatus | null
-): DeliveryAggregate {
-  const statuses = [mp4, jianying].filter((item): item is DeliveryStatus => item !== null);
-  if (statuses.length === 0) return "not_started";
-  if (statuses.some((item) => item === "running" || item === "verifying")) return "running";
-  if (statuses.some((item) => item === "queued")) return "queued";
-  const succeeded = statuses.filter((item) => item === "succeeded").length;
-  if (succeeded === statuses.length) return "succeeded";
-  const failed = statuses.filter((item) => item === "failed").length;
-  const cancelled = statuses.filter((item) => item === "cancelled").length;
-  if (succeeded > 0 && (failed > 0 || cancelled > 0)) return "partial";
-  if (failed > 0) return "failed";
-  return "cancelled";
 }
 
 export interface DeliveryAggregateView {
@@ -1848,18 +1653,4 @@ export function reconcileOrphanDrafts(options: {
     recordEvent(getRow(job.id)!, "orphan_draft_quarantined", { from: draftPath, to: target }, now());
   }
   return { quarantined, skipped };
-}
-
-/** 终态事件里记的耗时；没有终态就没有耗时，别拿 0 冒充。 */
-function readTimings(jobId: string): { portMs: number; qaMs: number } | null {
-  const event = getDatabase()
-    .prepare(
-      // 与 readProgress 同一口径：终态事件也是只追加，取最后写入的那条（created_at 可被时钟影响）。
-      "SELECT payload_json FROM delivery_events WHERE delivery_job_id = ? AND kind IN ('succeeded','failed') ORDER BY rowid DESC LIMIT 1"
-    )
-    .get(jobId) as { payload_json: string | null } | undefined;
-  const payload = parseJson<{ timings?: { portMs?: number; qaMs?: number } }>(event?.payload_json ?? null, {});
-  const timings = payload.timings;
-  if (!timings || typeof timings.portMs !== "number" || typeof timings.qaMs !== "number") return null;
-  return { portMs: timings.portMs, qaMs: timings.qaMs };
 }

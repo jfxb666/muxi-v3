@@ -22,20 +22,20 @@ export const OPEN_POLICY_QUESTIONS: PolicyQuestion[] = [
   {
     id: "outro-budget",
     title: "片尾算不算进批次时长预算",
-    current: "预算只看主轨（旧版口径）；含片尾的总时长超出窗口时给警告，不拒绝",
-    impact: "有片尾的方案在窗口上界附近，可能出现「预算通过、含片尾总长超窗」",
+    current: "已定案（2026-12-06）：预算只约束主轨；片尾独立追加计入 expectedDurationMs，含片尾超窗只给警告不拒绝",
+    impact: "保证与旧版策划窗口口径一致，同时在平台有硬时长上限时提前提醒片尾额外时长",
   },
   {
     id: "overlay-asset",
     title: "片尾/模板素材没登记为项目素材时怎么办",
-    current: "按路径查项目素材表，查不到就跳过该轨并告警（安静降级）",
-    impact: "库里导入的片尾或模板如果没有对应素材行，成片会少一条轨",
+    current: "已定案（2026-12-06）：项目目录内的未登记图片库素材按 kind=library 实时算 SHA-256 写入 CEP；缺探测时长的未登记视频或项目外素材仍告警跳过",
+    impact: "常见图片片尾/模板不再静默丢轨；未探测视频不会盲猜时长导致时间线漂移",
   },
   {
     id: "video-template-loop",
     title: "视频模板循环的口径要不要写进契约",
-    current: "适配器按视频模板自身时长重复铺满、末条裁到时间线结束（jianying-adapter.ts:169-181）；overlay.loop 只在 image 模板为 true，字段与实际行为不一致",
-    impact: "换人改实现时若照 loop 字段理解，会把铺满改成只出现一次；契约要么如实标 loop，要么删掉这个字段",
+    current: "已定案（2026-12-06）：CEP 对图片与视频模板统一写入 loop: true，与适配器按模板时长重复铺满整条时间线（jianying-adapter.ts:169-181）完全对齐",
+    impact: "契约字段与适配器真实行为一致，后续迭代不会再误把铺满改回只播一次",
   },
 ];
 

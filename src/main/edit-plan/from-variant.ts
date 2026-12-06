@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../database/connection";
@@ -125,6 +126,22 @@ interface OverlayResolution {
   warning: string | null;
 }
 
+function sha256FileSync(filePath: string): string {
+  const hash = createHash("sha256");
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    while (true) {
+      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (bytesRead <= 0) break;
+      hash.update(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex");
+}
+
 function findOverlayAsset(projectId: string, assetPath: string): OverlayAssetRow | null {
   const db = getDatabase();
   const forward = assetPath.split(path.sep).join("/");
@@ -170,38 +187,44 @@ function resolveOverlay(input: {
     });
   }
   const asset = findOverlayAsset(input.projectId, row.asset_path);
-  if (!asset || !asset.content_hash || !/^[a-f0-9]{64}$/i.test(asset.content_hash)) {
-    // 契约要求 assetId + 素材指纹：未登记的素材先留空（见 SPEC §26 待定项 ①）。
-    return {
-      value: null,
-      warning: `${label}「${row.name}」的素材未登记为项目素材（缺 SHA-256），暂未写入 CEP`,
-    };
-  }
+  const hasRegisteredHash = Boolean(asset && asset.content_hash && /^[a-f0-9]{64}$/i.test(asset.content_hash));
+  const fallbackAssetId = `lib:${row.id}`.slice(0, 64);
   let relPath: string;
   try {
-    relPath = relativeMediaPath(input.rootPath, row.asset_path, asset.id);
+    relPath = relativeMediaPath(input.rootPath, row.asset_path, asset?.id ?? fallbackAssetId);
   } catch {
     // 旧版允许项目外的绝对路径，CEP 的 I11 不允许：宁可少一条轨也不写非法契约。
     return { value: null, warning: `${label}「${row.name}」的素材不在项目目录内，暂未写入 CEP` };
   }
   const isImage = row.asset_kind === "image";
+  if (!hasRegisteredHash && !isImage) {
+    // 未登记的视频片尾/模板缺少探测时长，不盲猜时长以免时间线漂移。
+    return {
+      value: null,
+      warning: `${label}「${row.name}」的视频素材未登记为项目素材（缺探测时长），暂未写入 CEP`,
+    };
+  }
   let durationMs: number;
   if (isImage) {
     durationMs = kind === "outro" ? IMAGE_OUTRO_DEFAULT_MS : input.mainDurationMs;
-  } else if (asset.duration_ms && asset.duration_ms > 0) {
+  } else if (asset?.duration_ms && asset.duration_ms > 0) {
     durationMs = asset.duration_ms;
   } else {
     return { value: null, warning: `${label}「${row.name}」的视频素材没有探测时长，暂未写入 CEP` };
   }
+  const resolvedKind = hasRegisteredHash ? "asset" : "library";
+  const resolvedAssetId = hasRegisteredHash ? asset!.id : fallbackAssetId;
+  const resolvedSha256 = hasRegisteredHash ? asset!.content_hash!.toLowerCase() : sha256FileSync(row.asset_path);
   return {
     value: {
-      kind: "asset",
-      assetId: asset.id,
+      kind: resolvedKind,
+      assetId: resolvedAssetId,
       libraryId: row.id,
       relPath,
-      assetSha256: asset.content_hash.toLowerCase(),
+      assetSha256: resolvedSha256,
       durationMs,
-      loop: isImage && kind === "template" ? true : undefined,
+      // 适配器对 image/video 模板均按全时长铺满（jianying-adapter.ts:169-181），契约如实标 loop=true。
+      loop: kind === "template" ? true : undefined,
       displayName: row.name.slice(0, 120),
     },
     warning: null,

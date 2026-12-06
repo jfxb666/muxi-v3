@@ -245,7 +245,7 @@ export function EditPlanSegmentEditor({
                   key={`${segment.assetId}-${index}`}
                   data-testid={`segment-row-${index}`}
                   data-focused={focusIndex === index ? "true" : undefined}
-                  style={focusIndex === index ? { background: "var(--color-warning-soft, rgba(224,175,104,0.16))" } : undefined}
+                  style={focusIndex === index ? { background: "var(--notice-bg-warning)" } : undefined}
                 >
                   <td className="font-mono">{index + 1}</td>
                   <td className="font-mono text-[9.5px]" title={segment.assetId}>{segment.assetId.slice(0, 8)}…</td>

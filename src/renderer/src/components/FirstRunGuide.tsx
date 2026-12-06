@@ -67,18 +67,18 @@ export function FirstRunGuide({
       </div>
 
       {!collapsed && (
-      <ol className="mt-3 space-y-1.5" data-guide-steps>
+      <ol className="mt-2.5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-1.5" data-guide-steps>
         {steps.map((step) => {
           const stateColor =
             step.state === "done" ? "var(--color-mint)"
               : step.state === "active" ? "var(--color-primary)"
                 : step.state === "optional" ? "var(--color-text-dim)"
-                  : "rgba(94,100,114,0.8)";
+                  : "var(--color-border-strong)";
           return (
             <li key={step.key}
-              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2"
+              className="flex items-center gap-2 rounded-lg px-2.5 py-2"
               style={{
-                background: step.state === "active" ? "var(--workspace-tint)" : "var(--glass-bg-soft)",
+                background: step.state === "active" ? "var(--workspace-tint)" : "var(--color-surface)",
                 border: `1px solid ${step.state === "active" ? "var(--workspace-border)" : "var(--color-border)"}`,
               }}
               data-testid={`guide-step-${step.key}`}
@@ -86,27 +86,27 @@ export function FirstRunGuide({
             >
               <span className="flex-shrink-0 w-[18px] h-[18px] rounded-full grid place-items-center"
                 style={{
-                  background: step.state === "done" ? "rgba(163,194,85,0.14)" : "rgba(20,17,12,0.5)",
+                  background: step.state === "done" ? "var(--notice-bg-mint)" : step.state === "active" ? "var(--workspace-tint)" : "var(--color-surface-raised)",
                   border: `1px solid ${stateColor}`,
                   color: stateColor,
                 }}
                 aria-hidden="true"
               >
-                {step.state === "done" ? <Check size={11} /> : <Circle size={8} fill={step.state === "active" ? stateColor : "transparent"} />}
+                {step.state === "done" ? <Check size={10} /> : <Circle size={7} fill={step.state === "active" ? stateColor : "transparent"} />}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="text-[11.5px] font-medium flex items-center gap-1.5 flex-wrap" style={{ color: step.state === "done" ? "var(--color-mint)" : "var(--color-text)" }}>
-                  {step.title}
-                  {step.optional && step.state !== "done" && <span className="mui-chip !text-[9px]">可选</span>}
-                  {step.state === "active" && <span className="mui-chip mui-chip-primary !text-[9px]">当前步骤</span>}
+                  <span className="truncate">{step.title}</span>
+                  {step.optional && step.state !== "done" && <span className="mui-chip !text-[9.5px] !min-h-[18px] !py-0">可选</span>}
+                  {step.state === "active" && <span className="mui-chip mui-chip-primary !text-[9.5px] !min-h-[18px] !py-0">当前</span>}
                 </div>
-                <div className="text-[10px] mt-0.5 leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+                <div className="text-[10.5px] mt-0.5 truncate" style={{ color: "var(--color-text-muted)" }} title={step.description}>
                   {step.description}
                 </div>
               </div>
               {!step.optional && step.route && step.state !== "done" && (
                 <button
-                  className="mui-btn !px-2.5 !py-1 !text-[10.5px] flex-shrink-0"
+                  className="mui-btn mui-btn-sm !px-2 !min-h-[26px] !text-[10.5px] flex-shrink-0"
                   data-testid={`guide-step-action-${step.key}`}
                   onClick={() => navigate(`/project/${projectId}/${step.route}`)}
                 >
@@ -115,7 +115,7 @@ export function FirstRunGuide({
               )}
               {!step.optional && step.route && step.state === "done" && (
                 <button
-                  className="mui-btn mui-btn-ghost !px-2.5 !py-1 !text-[10.5px] flex-shrink-0"
+                  className="mui-btn mui-btn-ghost mui-btn-sm !px-2 !min-h-[26px] !text-[10.5px] flex-shrink-0"
                   title="回看该步骤说明"
                   onClick={() => navigate(`/project/${projectId}/${step.route}`)}
                 >

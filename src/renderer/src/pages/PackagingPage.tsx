@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
-import { FileImage, Film, Layers, Plus, Save, Trash2, Upload, X } from "lucide-react";
+import { useNavigate, useParams } from "react-router-dom";
+import { ArrowRight, FileImage, Film, Layers, Plus, Save, Trash2, Upload, X } from "lucide-react";
 import { PageHeader, Panel, PanelHead, NoticeBanner, ErrorBanner } from "../components/ui";
 
 type IpcResult = { ok: boolean; data?: unknown; error?: string };
@@ -26,6 +26,7 @@ function inferAssetKind(path: string): "image" | "video" {
 
 export function PackagingPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const navigate = useNavigate();
   const fieldStyle = { background: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" };
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   const [outros, setOutros] = useState<OutroRow[]>([]);
@@ -141,7 +142,18 @@ export function PackagingPage() {
       <PageHeader
         icon={Layers}
         title="模板与片尾库"
-        subtitle="管理本机可复用的包装模板与片尾文案。模板保存全程展示策略，分配快照绑定当前项目名称；导出时写入剪映草稿的模板末轨与片尾独立轨（剪映内是否正常显示仍待人工验收）。"
+        subtitle="管理本机可复用的包装模板与片尾文案。模板全程铺满展示，片尾作为独立轨追加；配置完成后点击右侧按钮进入双交付导出（MP4 + 剪映多时间线草稿）。"
+        actions={projectId ? (
+          <button
+            type="button"
+            className="mui-btn mui-btn-primary"
+            onClick={() => navigate(`/project/${projectId}/export`)}
+            data-testid="packaging-goto-export"
+          >
+            前往交付导出（MP4 / 剪映草稿）
+            <ArrowRight size={14} />
+          </button>
+        ) : undefined}
       />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {notice && <NoticeBanner>{notice}</NoticeBanner>}

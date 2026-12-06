@@ -124,8 +124,8 @@ function ClipPlayer({
         }}
       />
       <div className="mui-player-shade" />
-      <div className="absolute left-3 top-3 rounded-lg px-2.5 py-1 text-[10px]"
-        style={{ background: "rgba(16,14,10,0.66)", border: "1px solid rgba(169,182,196,0.3)", color: "#B4C0CC" }}>
+      <div className="absolute left-3 top-3 rounded-lg px-2.5 py-1 text-[10.5px] font-mono font-medium"
+        style={{ background: "rgba(11,14,20,0.74)", border: "1px solid rgba(255,255,255,0.16)", color: "#F1F5FB" }}>
         {timecode(startMs)} → {timecode(endMs)} · {((endMs - startMs) / 1000).toFixed(1)}s
       </div>
     </div>
@@ -459,7 +459,7 @@ export function CandidatesPage() {
                     <span>{fileNameOf(selectedAsset.source_path)} · {timecode(selectedAsset.duration_ms)}</span>
                   </div>
                   <div className="relative h-[44px] rounded-lg overflow-hidden"
-                    style={{ background: "rgba(20,17,12,0.72)", border: "1px solid rgba(72,78,92,0.65)" }}>
+                    style={{ background: "var(--color-bg)", border: "1px solid var(--color-border-strong)" }}>
                     {activeAssetCandidates.map((candidate) => {
                       const left = (candidate.start_ms / activeDuration) * 100;
                       const width = Math.max(2.2, ((candidate.end_ms - candidate.start_ms) / activeDuration) * 100);
@@ -471,14 +471,13 @@ export function CandidatesPage() {
                           style={{
                             left: `${left}%`,
                             width: `${Math.min(100 - left, width)}%`,
-                            border: `1px solid ${active ? "var(--color-primary)" : "rgba(142,152,168,0.45)"}`,
-                            background: active ? "rgba(169,182,196,0.35)" : "rgba(142,152,168,0.18)",
-                            boxShadow: active ? "0 0 14px rgba(169,182,196,0.25)" : undefined,
+                            border: `1px solid ${active ? "var(--color-primary)" : "var(--color-border-strong)"}`,
+                            background: active ? "var(--workspace-tint)" : "var(--color-surface-raised)",
                           }}
                           title={`${timecode(candidate.start_ms)} → ${timecode(candidate.end_ms)}`}
                           onClick={() => setSelectedId(candidate.id)}
                         >
-                          <span className="absolute inset-0 flex items-center px-1 text-[8.5px] truncate" style={{ color: "#E2E6EA" }}>
+                          <span className="absolute inset-0 flex items-center px-1.5 font-mono text-[9.5px] truncate" style={{ color: active ? "var(--color-primary)" : "var(--color-text-soft)" }}>
                             {timecode(candidate.start_ms)}
                           </span>
                         </button>
@@ -558,7 +557,7 @@ export function CandidatesPage() {
                         className="flex items-center gap-2.5 px-3 py-2 border-b cursor-pointer"
                         style={{
                           borderColor: "var(--color-border)",
-                          background: active ? "rgba(169,182,196,0.1)" : "transparent",
+                          background: active ? "var(--workspace-tint)" : "transparent",
                         }}
                         onClick={() => setSelectedId(candidate.id)}
                       >
@@ -633,7 +632,7 @@ export function CandidatesPage() {
                   ? <img src={`muxi-media://thumbnail/${selected.asset_id}`} alt="" className="w-full h-full object-cover" />
                   : <Film size={22} className="absolute inset-0 m-auto" style={{ color: "var(--color-text-dim)" }} />}
                 <div className="absolute inset-x-0 bottom-0 p-2 flex items-end justify-between"
-                  style={{ background: "linear-gradient(0deg,rgba(14,12,9,0.9),transparent)" }}>
+                  style={{ background: "linear-gradient(0deg,rgba(7,10,15,0.88),transparent)", color: "#F1F5FB" }}>
                   <span className="text-[10px] font-semibold">{fileNameOf(selectedAsset?.source_path)}</span>
                   <Chip tone={reviewConfig[selected.review_status]?.tone || "warning"}>
                     {reviewConfig[selected.review_status]?.label}
@@ -691,8 +690,7 @@ export function CandidatesPage() {
                   </div>
                   </WorkflowModeDetail>
                 ) : (
-                  <div className="text-[10px] rounded-lg px-2.5 py-2"
-                    style={{ background: "rgba(217,178,94,0.07)", border: "1px solid rgba(217,178,94,0.24)", color: "#E8C97A" }}>
+                  <div className="mui-help-note !text-[11px]">
                     {selected.evidence_status === "human_verified"
                       ? "没有自动证据；已记录人工核实，可进入组合，但不会被显示为场景证据。"
                       : selected.evidence_status === "manual"
@@ -711,9 +709,8 @@ export function CandidatesPage() {
               </div>
 
               {safeJson<string[]>(selected.risk_flags, []).length > 0 && (
-                <div className="rounded-lg px-2.5 py-2 text-[10px]"
-                  style={{ background: "var(--notice-bg-warning)", border: "1px solid var(--notice-border-warning)", color: "#E8C97A" }}>
-                  <div className="flex items-center gap-1 font-medium mb-1"><AlertTriangle size={11} /> 风险提示</div>
+                <div className="mui-help-note !text-[11px]">
+                  <div className="flex items-center gap-1 font-semibold mb-1"><AlertTriangle size={12} /> 风险提示</div>
                   {safeJson<string[]>(selected.risk_flags, []).map((risk) => <div key={risk}>· {risk}</div>)}
                 </div>
               )}

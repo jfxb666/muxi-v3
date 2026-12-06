@@ -546,8 +546,8 @@ export function AgentWorkbenchPage() {
         eyebrow="Agent 工作台"
         title={mode === "production" ? "生产助手" : "开发工程师"}
         subtitle={mode === "production"
-          ? "用自然语言描述目标，小幕读取本机真实状态后给你下一步建议；涉及写入的操作都要你确认。"
-          : "在指定工作区里理解代码、生成待审查补丁，用固定命令做类型检查、测试和构建。"}
+          ? "描述制作目标，小幕基于本机真实状态规划下一步，写入操作均需你确认。"
+          : "在指定工作区理解代码、生成待审补丁，并通过固定命令做检查与构建。"}
         actions={(
           <div className="mui-agent-head-actions">
             <div className="mui-agent-mode" role="tablist" aria-label="Agent 角色">
@@ -661,11 +661,13 @@ export function AgentWorkbenchPage() {
                   <div className="mui-agent-empty__icon"><Sparkles size={20} /></div>
                   <p className="mui-agent-empty__title">今天想做什么？</p>
                   <p className="mui-agent-empty__hint">左侧选择会话范围：跨项目统筹只做只读规划，选具体项目才能执行生产操作。涉及写入或云端的动作都会先让你确认。</p>
-                  <div className="mui-agent-suggest">
-                    {["这个项目现在卡在哪一步？", "有哪些候选还没审核？", "帮我规划三条连续成片"].map((hint) => (
-                      <button key={hint} type="button" className="mui-agent-suggest__chip" onClick={() => setChatInput(hint)}>{hint}</button>
-                    ))}
-                  </div>
+                  {guideDismissed && (
+                    <div className="mui-agent-suggest">
+                      {["这个项目现在卡在哪一步？", "有哪些候选还没审核？", "帮我规划三条连续成片"].map((hint) => (
+                        <button key={hint} type="button" className="mui-agent-suggest__chip" onClick={() => setChatInput(hint)}>{hint}</button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : chatLines.map((line, index) => (
                 <div key={index} className={`mui-agent-msg ${line.role === "user" ? "is-user" : "is-agent"}`}>
@@ -764,7 +766,7 @@ export function AgentWorkbenchPage() {
               </div>
               <div className="flex justify-end"><button type="button" className="text-xs underline" onClick={() => void clearCurrentConversation()} disabled={developerBusy}>清空本机对话</button></div>
               <div className="space-y-2 max-h-64 overflow-y-auto rounded-lg p-3" style={{ background: "var(--glass-bg-soft)" }}>
-                {developerChat.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>例如：先梳理项目架构和测试方式；定位某个 Bug 并提出最小修复；为模块补充单元测试。Agent 会先读取相关源码，补丁只暂存不直接写入。</p> : developerChat.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[95%] rounded-lg px-3 py-2 text-sm text-left whitespace-pre-wrap" style={{ background: line.role === "user" ? "rgba(220,150,55,.16)" : "var(--color-panel)", border: "1px solid var(--color-border)" }}>{line.content}</span></div>)}
+                {developerChat.length === 0 ? <p className="text-sm" style={{ color: "var(--color-text-dim)" }}>例如：先梳理项目架构和测试方式；定位某个 Bug 并提出最小修复；为模块补充单元测试。Agent 会先读取相关源码，补丁只暂存不直接写入。</p> : developerChat.map((line, index) => <div key={index} className={line.role === "user" ? "text-right" : "text-left"}><span className="inline-block max-w-[95%] rounded-lg px-3 py-2 text-sm text-left whitespace-pre-wrap" style={{ background: line.role === "user" ? "var(--notice-bg-primary)" : "var(--color-surface)", border: `1px solid ${line.role === "user" ? "var(--notice-border-primary)" : "var(--color-border)"}` }}>{line.content}</span></div>)}
                 {developerBusy && <div className="text-xs" style={{ color: "var(--color-text-dim)" }}>Agent 正在分析工作区…</div>}
               </div>
               <div className="flex gap-2 items-end">

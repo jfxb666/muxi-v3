@@ -29,4 +29,9 @@ describe("一页纸是否过期（§26.42）", () => {
     expect(compareStatus(page, fresh).same).toBe(false);
     expect(stripVolatile(page)).not.toContain("生成于");
   });
+
+  it("Windows CRLF 检出的文件与 LF 渲染结果比对不能误报过期", () => {
+    const crlfCommitted = page.replace(/\n/g, "\r\n");
+    expect(compareStatus(crlfCommitted, page)).toEqual({ same: true, reason: null });
+  });
 });

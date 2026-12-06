@@ -281,7 +281,7 @@ export function HomePage() {
       </section>
 
       <footer className="mui-home-footer">
-        <span>MUXI / SCREENING ROOM</span>
+        <span>MUXI / STUDIO WORKSPACE</span>
         <span>本地优先。项目数据来自本机数据库；首页不会自动启动任务。</span>
       </footer>
     </div>

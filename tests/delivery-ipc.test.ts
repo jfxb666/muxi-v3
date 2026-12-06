@@ -72,6 +72,7 @@ describe("channel 面", () => {
         "muxi:delivery:planHistory",
         "muxi:delivery:chainHistory",
         "muxi:delivery:draftFootprint",
+        "muxi:delivery:exportBatchDraft",
         "muxi:delivery:cancel",
         "muxi:delivery:diagnose",
         "muxi:delivery:executeNext",

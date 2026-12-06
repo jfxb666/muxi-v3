@@ -509,11 +509,11 @@ export function AssetsPage() {
                     key={asset.id}
                     className={cx(
                       "group rounded-xl overflow-hidden transition-all",
-                      active && "ring-1 ring-[var(--color-primary)] shadow-[0_0_22px_rgba(169,182,196,0.14)]",
+                      active && "ring-1 ring-[var(--color-primary)]",
                     )}
                     style={{
-                      background: "linear-gradient(155deg, var(--color-surface-raised), var(--color-surface))",
-                      border: "1px solid var(--color-border)",
+                      background: "var(--color-surface)",
+                      border: `1px solid ${active ? "var(--workspace-border)" : "var(--color-border)"}`,
                     }}
                     onClick={() => setSelectedId(asset.id)}
                     onDoubleClick={() => {
@@ -529,8 +529,9 @@ export function AssetsPage() {
                       <button
                         className="absolute left-2 top-2 z-10 w-5 h-5 rounded-md flex items-center justify-center"
                         style={{
-                          background: checked ? "var(--color-primary-strong)" : "rgba(20,17,12,0.55)",
-                          border: `1px solid ${checked ? "var(--color-primary)" : "rgba(255,255,255,0.22)"}`,
+                          background: checked ? "var(--color-primary)" : "rgba(11,14,20,0.65)",
+                          border: `1px solid ${checked ? "var(--color-primary)" : "rgba(255,255,255,0.28)"}`,
+                          color: checked ? "var(--color-primary-fg)" : "#FFFFFF",
                         }}
                         onClick={(event) => { event.stopPropagation(); toggleSelection(asset.id); }}
                         aria-label={checked ? "取消选择" : "选择素材"}
@@ -540,13 +541,13 @@ export function AssetsPage() {
                       {asset.availability_status === "available" && (
                         <button
                           className="absolute inset-0 z-[2] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                          style={{ background: "rgba(12,10,8,0.25)" }}
+                          style={{ background: "rgba(9,12,18,0.32)" }}
                           onClick={(event) => { event.stopPropagation(); setPreviewAsset(asset); }}
                           title="预览"
                         >
                           <span className="w-10 h-10 rounded-full flex items-center justify-center"
-                            style={{ background: "rgba(21,18,13,0.72)", border: "1px solid rgba(169,182,196,0.5)", boxShadow: "0 0 20px rgba(169,182,196,0.3)" }}>
-                            <Play size={17} fill="white" style={{ color: "white" }} />
+                            style={{ background: "rgba(11,14,20,0.78)", border: "1px solid rgba(255,255,255,0.28)" }}>
+                            <Play size={16} fill="white" style={{ color: "white" }} />
                           </span>
                         </button>
                       )}
@@ -554,7 +555,7 @@ export function AssetsPage() {
                         <Chip tone={asset.availability_status === "available" ? "mint" : "danger"}>
                           {asset.availability_status === "available" ? "可用" : asset.availability_status === "missing" ? "文件缺失" : "探测失败"}
                         </Chip>
-                        <span className="text-[9.5px] px-1.5 py-0.5 rounded" style={{ background: "rgba(0,0,0,0.65)", color: "#fff" }}>
+                        <span className="text-[10.5px] font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(11,14,20,0.76)", color: "#F1F5FB" }}>
                           {shortTimecode(asset.duration_ms)}
                         </span>
                       </span>
@@ -663,8 +664,8 @@ export function AssetsPage() {
               <EmptyState icon={Film} title="选择一个素材" hint="点击左侧素材卡片查看预览、媒体参数与识别状态。" />
             </div>
           ) : (
-            <div className="p-3 space-y-2.5">
-              <div className="mui-player" style={{ aspectRatio: "16 / 9" }}>
+            <div className="p-2.5 space-y-2">
+              <div className="mui-player" style={{ aspectRatio: "16 / 9", maxHeight: 132 }}>
                 {selected.availability_status === "available" ? (
                   <video
                     key={selected.id}
@@ -682,12 +683,12 @@ export function AssetsPage() {
                 )}
               </div>
               <div>
-                <div className="text-[13px] font-semibold truncate" title={selected.source_path}>当前选中素材</div>
-                <div className="text-[10px] mt-0.5" style={{ color: "var(--color-text-dim)" }}>
+                <div className="text-[12.5px] font-semibold truncate" title={selected.source_path}>当前选中素材</div>
+                <div className="text-[10.5px] mt-0.5" style={{ color: "var(--color-text-dim)" }}>
                   {resolution(selected)} · {selected.fps ? `${selected.fps.toFixed(1)} fps` : "帧率未知"} · {formatBytes(selected.file_size_bytes)}
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[10.5px]">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10.5px]">
                 {[
                   ["时长", shortTimecode(selected.duration_ms)],
                   ["视频编码", selected.video_codec || "—"],
@@ -698,12 +699,15 @@ export function AssetsPage() {
                 ].map(([label, value]) => (
                   <div key={label}>
                     <div style={{ color: "var(--color-text-dim)" }}>{label}</div>
-                    <div className="mt-0.5 truncate" style={{ color: "var(--color-text)" }}>{value}</div>
+                    <div className="truncate" style={{ color: "var(--color-text)" }}>{value}</div>
                   </div>
                 ))}
               </div>
-              <div className="rounded-lg px-2.5 py-2 text-[9.5px] break-all"
-                style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text-dim)" }}>
+              <div
+                className="rounded-lg px-2.5 py-1.5 font-mono text-[10px] truncate"
+                style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)", color: "var(--color-text-dim)" }}
+                title={selected.source_path.replace(/[\\/][^\\/]+$/, "") || selected.source_path}
+              >
                 {selected.source_path.replace(/[\\/][^\\/]+$/, "") || selected.source_path}
               </div>
               <div className="flex gap-1.5">
@@ -732,9 +736,8 @@ export function AssetsPage() {
       </div>
 
       {selectedIds.size > 0 && (
-        <div data-testid="asset-bulk-bar" className="fixed bottom-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl"
-          style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", boxShadow: "0 18px 40px rgba(0,0,0,0.42)" }}>
-          <span className="text-[11px]">已选择 {selectedIds.size} 个素材 · 操作仅作用于选中素材</span>
+        <div data-testid="asset-bulk-bar" className="mui-bulk-bar fixed bottom-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl">
+          <span className="text-[12px] font-medium">已选择 {selectedIds.size} 个素材 · 操作仅作用于选中素材</span>
           <button className="mui-btn !px-2.5 !py-1 !text-[10.5px]" onClick={() => setSelectedIds(new Set())}>清除</button>
           <button className="mui-btn mui-btn-danger !px-2.5 !py-1 !text-[10.5px]" onClick={handleRemoveSelected} data-testid="asset-remove-selected">
             <Trash2 size={12} /> 移除引用

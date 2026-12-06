@@ -1,0 +1,604 @@
+
+> muxi-v3@0.3.0 test
+> vitest run
+
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mE:/claude workspace/muxi-v3[39m
+
+[90mstderr[2m | tests/scan-service.test.ts[2m > [22m[2mproject directory scan[2m > [22m[2mcounts probe failures and finishes with errors
+[22m[39m00:52:30.433 > 素材探测失败 broken.mp4: ffprobe failed
+
+[90mstderr[2m | tests/scan-service.test.ts[2m > [22m[2mproject directory scan[2m > [22m[2mmarks registered assets as missing when their source file disappears
+[22m[39m00:52:30.685 > 扫描发现素材缺失: a.mp4
+
+ [32m✓[39m tests/scan-service.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 1714[2mms[22m[39m
+   [33m[2m✓[22m[39m project directory scan[2m > [22mrecursively ingests videos, skips unsupported and ignored directories [33m 360[2mms[22m[39m
+   [33m[2m✓[22m[39m project directory scan[2m > [22mmarks registered assets as missing when their source file disappears [33m 395[2mms[22m[39m
+ [32m✓[39m tests/delivery-state-transitions.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 1412[2mms[22m[39m
+ [32m✓[39m tests/delivery-service.test.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 2882[2mms[22m[39m
+   [33m[2m✓[22m[39m 执行与一致性 QA（SPEC-10 §10.4 / §13）[2m > [22mmp4 端口成功 → succeeded 且保留 checks 证据 [33m 371[2mms[22m[39m
+   [33m[2m✓[22m[39m 产物事实（UI 靠它给出「打开成片 / 打开草稿」）[2m > [22mmp4 成功后 facts 带 outputPath 与 sizeBytes [33m 937[2mms[22m[39m
+ [32m✓[39m tests/developer-agent-workspace.test.ts [2m([22m[2m20 tests[22m[2m)[22m[33m 3982[2mms[22m[39m
+   [33m[2m✓[22m[39m developer agent workspace boundary[2m > [22mrefuses to overwrite a file changed after the patch was staged [33m 309[2mms[22m[39m
+   [33m[2m✓[22m[39m developer agent workspace boundary[2m > [22mdoes not send the current user message twice when the renderer echoes it in history [33m 408[2mms[22m[39m
+   [33m[2m✓[22m[39m developer agent workspace boundary[2m > [22mcancels a running validation command and never reports it as successful [33m 1004[2mms[22m[39m
+ [32m✓[39m tests/main-exports-used.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 6581[2mms[22m[39m
+   [33m[2m✓[22m[39m 主进程 / shared 没有新增孤儿导出[2m > [22m孤儿集合与基线完全一致（只许减） [33m 6579[2mms[22m[39m
+ [32m✓[39m tests/delivery-recovery-scan.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 6927[2mms[22m[39m
+   [33m[2m✓[22m[39m reconcileOrphanDrafts（崩溃恢复的草稿目录扫描）[2m > [22m交付失败时立刻扫本 job 的遗留目录（不等下次启动） [33m 2094[2mms[22m[39m
+   [33m[2m✓[22m[39m reconcileOrphanDrafts 在真实坏目录下的行为[2m > [22m侧车读不出来（被改成目录）时跳过这一条，后面的孤儿照常隔离 [33m 3826[2mms[22m[39m
+ [32m✓[39m tests/jianying-real-draft.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 8153[2mms[22m[39m
+   [33m[2m✓[22m[39m 真 capcut-cli：草稿写入或草稿库守卫[2m > [22m要么真的写出一套草稿，要么被守卫拦下并归类为环境问题 [33m 8146[2mms[22m[39m
+ [32m✓[39m tests/delivery-preflight-boundaries.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 1957[2mms[22m[39m
+   [33m[2m✓[22m[39m disk_space 的四个边界[2m > [22m读不到磁盘余量 → warn，不猜一个数字 [33m 471[2mms[22m[39m
+   [33m[2m✓[22m[39m 行尾交付前是否必须先预检（SPEC-10 §25.155）[2m > [22m结论说不能开始 → 必须先检查（别让用户点了交付才知道） [33m 770[2mms[22m[39m
+ [32m✓[39m tests/workflow-dispatcher.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 8976[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mruns safe stages, then stops at an explicit approval gate [33m 519[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mwaits without claiming or failing a stage when its executor is not registered [33m 319[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mcontinues an independent branch after an executor fails during the same dispatch [33m 7506[2mms[22m[39m
+   [33m[2m✓[22m[39m dependency-aware workflow dispatcher[2m > [22mcontinues an independent dependency-ready branch when an earlier branch is failed [33m 401[2mms[22m[39m
+ [32m✓[39m tests/backup.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 2515[2mms[22m[39m
+   [33m[2m✓[22m[39m project backup and restore[2m > [22mrejects a backup path that is a file before reading manifest files [33m 433[2mms[22m[39m
+   [33m[2m✓[22m[39m project backup and restore[2m > [22mrejects a manifest-relative ../ escape path (defense in depth) (C-07) [33m 859[2mms[22m[39m
+ [32m✓[39m tests/workflow-render-link.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 1952[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow render link service[2m > [22mwrites a bidirectional association with provenance [33m 800[2mms[22m[39m
+ [32m✓[39m tests/delivery-diagnostics.test.ts [2m([22m[2m17 tests[22m[2m)[22m[33m 2766[2mms[22m[39m
+   [33m[2m✓[22m[39m 交付诊断包（SPEC-10 §25.19）[2m > [22m事件按时间升序，且限制在 200 条以内 [33m 454[2mms[22m[39m
+   [33m[2m✓[22m[39m 交付诊断包（SPEC-10 §25.19）[2m > [22m任务自身状态矛盾时，审计会把它列进诊断包 [33m 765[2mms[22m[39m
+ [32m✓[39m tests/delivery-subtitle-burn.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 6496[2mms[22m[39m
+   [33m[2m✓[22m[39m 真 FFmpeg：字幕烧录改变画面像素[2m > [22m烧录后成片仍可解码、时长不变，且字幕区画面与原始不同 [33m 6495[2mms[22m[39m
+ [32m✓[39m tests/renderer-lib-exports-used.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 10568[2mms[22m[39m
+   [33m[2m✓[22m[39m 渲染层纯函数库没有孤儿导出[2m > [22m每个 export function/const 都被别处引用 [33m 10565[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-from-variant.test.ts [2m([22m[2m15 tests[22m[2m)[22m[33m 1422[2mms[22m[39m
+ [32m✓[39m tests/story-knowledge-service.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 1205[2mms[22m[39m
+ [32m✓[39m tests/delivery-baseline.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 985[2mms[22m[39m
+ [32m✓[39m tests/delivery-disk-usage.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 1546[2mms[22m[39m
+   [33m[2m✓[22m[39m 交付产物磁盘占用[2m > [22m条目超上限时给下限值并告警 [33m 1010[2mms[22m[39m
+ [32m✓[39m tests/delivery-preflight.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 1543[2mms[22m[39m
+   [33m[2m✓[22m[39m 交付预检[2m > [22m素材在、目录可写、CLI 在、草稿库干净 → ready，且给出体积预估 [33m 311[2mms[22m[39m
+   [33m[2m✓[22m[39m 交付预检[2m > [22m体检跑不起来 → 只 warn，不冒充「绝对交不了」 [33m 449[2mms[22m[39m
+ [32m✓[39m tests/delivery-reclaim-run.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 2047[2mms[22m[39m
+   [33m[2m✓[22m[39m 执行清理[2m > [22m指纹一致时删掉勾选项，返回字节数 [33m 651[2mms[22m[39m
+   [33m[2m✓[22m[39m 执行清理[2m > [22m删除成功后写入审计记录，指纹与字节数与结果一致 [33m 463[2mms[22m[39m
+ [32m✓[39m tests/delivery-render-segment-error.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 11774[2mms[22m[39m
+   [33m[2m✓[22m[39m 坏素材的失败要指到具体段[2m > [22m第三段素材损坏时，错误里写明第 3 段与文件（而不是一串 stderr） [33m 8702[2mms[22m[39m
+   [33m[2m✓[22m[39m 坏素材的失败要指到具体段[2m > [22m单段短路路径同样带段号信息（第 1 段） [33m 3067[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-overlays.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 1733[2mms[22m[39m
+   [33m[2m✓[22m[39m CEP 覆盖层对齐旧版（片尾 / 模板）[2m > [22m图片片尾未登记为项目素材（位于项目内）：按 kind=library 实时算 SHA-256 写入 CEP [33m 448[2mms[22m[39m
+   [33m[2m✓[22m[39m CEP 覆盖层对齐旧版（片尾 / 模板）[2m > [22m路径所指文件不存在：抛出 source_missing（旧版在这一点上直接失败） [33m 655[2mms[22m[39m
+ [32m✓[39m tests/delivery-consistency-audit.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 2112[2mms[22m[39m
+   [33m[2m✓[22m[39m 待定口径的实测跟着计划走（§26.82）[2m > [22m片尾与模板从 spec 里算出来，而不是靠文档拍脑袋 [33m 431[2mms[22m[39m
+   [33m[2m✓[22m[39m 没登记的绑定要指名道姓（§26.84）[2m > [22m明细里给出类型、名称与路径，且与汇总条数一致 [33m 658[2mms[22m[39m
+[90mstderr[2m | tests/export-service.test.ts[2m > [22m[2mfinal export[2m > [22m[2mpreserves the existing target when overwrite verification fails
+[22m[39m00:52:42.713 > 导出失败: decode failed
+
+ [32m✓[39m tests/export-service.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 3420[2mms[22m[39m
+   [33m[2m✓[22m[39m final export[2m > [22mcopies an approved render, verifies it and records the export [33m 988[2mms[22m[39m
+   [33m[2m✓[22m[39m final export[2m > [22mrefuses to overwrite an existing file unless explicitly allowed [33m 1797[2mms[22m[39m
+ [32m✓[39m tests/reclaim-attribution.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 588[2mms[22m[39m
+ [32m✓[39m tests/approval-service.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 518[2mms[22m[39m
+ [32m✓[39m tests/delivery-runtime.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 885[2mms[22m[39m
+ [32m✓[39m tests/delivery-event-order.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 699[2mms[22m[39m
+ [32m✓[39m tests/delivery-review-fixes.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 797[2mms[22m[39m
+ [32m✓[39m tests/audit-draft-size.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 989[2mms[22m[39m
+ [32m✓[39m tests/evidence.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 761[2mms[22m[39m
+ [32m✓[39m tests/delivery-reclaim.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 845[2mms[22m[39m
+   [33m[2m✓[22m[39m 可清理清单[2m > [22m目录都读不到时不抛，并给告警 [33m 342[2mms[22m[39m
+ [32m✓[39m tests/delivery-audit-plan-sources.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 799[2mms[22m[39m
+   [33m[2m✓[22m[39m 自检：计划引用的素材还在不在[2m > [22m规格解析不了时按全部缺失报出，而不是静默跳过 [33m 329[2mms[22m[39m
+ [32m✓[39m tests/delivery-missing-mp4.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 516[2mms[22m[39m
+   [33m[2m✓[22m[39m 成片文件不在了（§26.50）[2m > [22m文件在就不报 [33m 328[2mms[22m[39m
+ [32m✓[39m tests/portability-service.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 1244[2mms[22m[39m
+   [33m[2m✓[22m[39m portability service[2m > [22mrelocates assets under the new root and marks present files available [33m 336[2mms[22m[39m
+   [33m[2m✓[22m[39m portability service[2m > [22mkeeps assets outside the old root untouched [33m 324[2mms[22m[39m
+ [32m✓[39m tests/workflow-service.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 16471[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mclaims the first stage, starts it and records the event [33m 336[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mnever hands the same stage to a second dispatcher [33m 370[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mdoes not claim a stage whose dependencies are unfinished [33m 340[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mrejects unknown and terminal runs [33m 7451[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage claiming[2m > [22mblocks a high-risk stage until the user approves it [33m 393[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage completion[2m > [22mrefuses to complete a stage whose artifact was never persisted [33m 398[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage completion[2m > [22mcompletes a stage once the stored object matches and marks the run completed [33m 325[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage completion[2m > [22mrejects a completion without a passing validation report when the stage requires one [33m 6854[2mms[22m[39m
+ [32m✓[39m tests/project-service.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1174[2mms[22m[39m
+   [33m[2m✓[22m[39m project root relinking[2m > [22mupdates the project root while preserving historical asset records [33m 332[2mms[22m[39m
+   [33m[2m✓[22m[39m project root relinking[2m > [22mrejects missing and non-directory targets without changing the root [33m 368[2mms[22m[39m
+ [32m✓[39m tests/workflow-artifact-store.integration.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 16797[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mpersists an object and its reference row with a deterministic uri [33m 371[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mkeeps one physical object when the same content is written from two runs [33m 486[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22moverwrites the reference in place when the same key is written twice in one stage [33m 381[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mreuses a stored object across runs and records the producing run [33m 7502[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mrefuses to reuse an object whose file no longer matches the recorded hash [33m 472[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mverifies size, uri and file existence independently [33m 400[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mserialises concurrent writes of identical content into a single object [33m 3689[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact store (real fs + sqlite)[2m > [22mcleans stale temp files and releases the lock after a failed import [33m 3493[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-silence.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 1359[2mms[22m[39m
+   [33m[2m✓[22m[39m parseSilenceOutput[2m > [22m成对的 start/end 各自成区间 [33m 405[2mms[22m[39m
+   [33m[2m✓[22m[39m parseSilenceOutput[2m > [22m只有结尾一个 start、不知道总时长：不猜 [33m 371[2mms[22m[39m
+ [32m✓[39m tests/delivery-stats.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 918[2mms[22m[39m
+   [33m[2m✓[22m[39m 交付历史统计[2m > [22m少于 3 次判定时不给成功率——1/1 是 100% 但说明不了稳定性 [33m 303[2mms[22m[39m
+ [32m✓[39m tests/multi-timeline-assembler.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 1050[2mms[22m[39m
+   [33m[2m✓[22m[39m multi-timeline assembly[2m > [22massembles one draft with N timelines and passes every structural check [33m 429[2mms[22m[39m
+ [32m✓[39m tests/workflow-auto-driver.test.ts [2m([22m[2m16 tests[22m[2m)[22m[33m 17026[2mms[22m[39m
+   [33m[2m✓[22m[39m 自动调度配置[2m > [22m默认关闭，且只认布尔 true [33m 304[2mms[22m[39m
+   [33m[2m✓[22m[39m 自动调度配置[2m > [22m保存开启后才起定时器，关闭会停掉 [33m 373[2mms[22m[39m
+   [33m[2m✓[22m[39m 自动调度执行[2m > [22m开关关闭时不推进任何工作流，也不写事件 [33m 344[2mms[22m[39m
+   [33m[2m✓[22m[39m 自动调度执行[2m > [22mforce 手动推进一轮：只在开关关闭时也执行一次，并记录审计事件 [33m 7508[2mms[22m[39m
+   [33m[2m✓[22m[39m 自动调度执行[2m > [22m遇到高风险阶段会停下，不会自动批准 [33m 426[2mms[22m[39m
+   [33m[2m✓[22m[39m 自动调度执行[2m > [22m出现失败阶段后进入冷却，下一轮被跳过而不是自动重试 [33m 436[2mms[22m[39m
+   [33m[2m✓[22m[39m 自动调度执行[2m > [22m单次阶段预算生效：maxStagesPerRun=1 时只推进一个阶段 [33m 6865[2mms[22m[39m
+   [33m[2m✓[22m[39m 自动调度执行[2m > [22m已开启时只调间隔不会偷偷推进工作流 [33m 432[2mms[22m[39m
+ [32m✓[39m tests/delivery-projection.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 845[2mms[22m[39m
+ [32m✓[39m tests/delivery-mp4-outro.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 16370[2mms[22m[39m
+   [33m[2m✓[22m[39m 片尾进 MP4[2m > [22m视频片尾真的拼在末尾：成片时长 = 主轨 + 片尾 [33m 9030[2mms[22m[39m
+   [33m[2m✓[22m[39m 片尾进 MP4[2m > [22m图片片尾进不了拼接：如实记 warn，时长按主轨核对 [33m 7337[2mms[22m[39m
+ [32m✓[39m tests/delivery-stale-heartbeat.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 786[2mms[22m[39m
+ [32m✓[39m tests/batch-draft-delivery.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 17787[2mms[22m[39m
+   [33m[2m✓[22m[39m 批次级一草稿多时间线剪映交付（真 FFmpeg + 真 capcut-cli）[2m > [22m将同批次 2 条变体（含视频片尾与图片模板）装入同一条剪映草稿的两条时间线并通过全部结构自检 [33m 17784[2mms[22m[39m
+[90mstderr[2m | tests/asset-recheck.test.ts[2m > [22m[2masset availability recheck[2m > [22m[2mrecords a probe failure instead of pretending the file is usable
+[22m[39m00:52:47.960 > 素材重检失败 bad.mp4: invalid media
+
+ [32m✓[39m tests/asset-recheck.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 498[2mms[22m[39m
+ [32m✓[39m tests/migrations.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 923[2mms[22m[39m
+ [32m✓[39m tests/delivery-list-extras.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 453[2mms[22m[39m
+ [32m✓[39m tests/budget-service.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 927[2mms[22m[39m
+ [32m✓[39m tests/story-batch-planner.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 1067[2mms[22m[39m
+ [32m✓[39m tests/delivery-stats-window.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 585[2mms[22m[39m
+ [32m✓[39m tests/delivery-plan-version.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 489[2mms[22m[39m
+ [32m✓[39m tests/delivery-ipc.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 1127[2mms[22m[39m
+ [32m✓[39m tests/delivery-start-many.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 924[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-diff.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 756[2mms[22m[39m
+ [32m✓[39m tests/workflow-analysis-idempotency.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 678[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow analysis idempotency[2m > [22mreuses completed model analysis and candidate rows for the same workflow source/config [33m 396[2mms[22m[39m
+ [32m✓[39m tests/delivery-retry-drift.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 713[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-service.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 976[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-window-tolerance.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 439[2mms[22m[39m
+ [32m✓[39m tests/delivery-media-reality.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 12198[2mms[22m[39m
+   [33m[2m✓[22m[39m 真 FFmpeg：MP4 交付的成片验证[2m > [22m三段各 2 秒拼成 6 秒，帧数与段边界都经得起 ffprobe 与 blackdetect [33m 12196[2mms[22m[39m
+ [32m✓[39m tests/agent-action-journal.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 577[2mms[22m[39m
+ [32m✓[39m tests/migration-v30.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 524[2mms[22m[39m
+ [32m✓[39m tests/render-pause-resume.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 683[2mms[22m[39m
+ [32m✓[39m tests/delivery-audit-failed-drafts.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 656[2mms[22m[39m
+ [32m✓[39m tests/agent-read-tools.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 619[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-batch.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 484[2mms[22m[39m
+ [32m✓[39m tests/delivery-invariants.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 372[2mms[22m[39m
+ [32m✓[39m tests/diagnostics-service.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 478[2mms[22m[39m
+ [32m✓[39m tests/delivery-queue-query.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 736[2mms[22m[39m
+ [32m✓[39m tests/batch-service.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 553[2mms[22m[39m
+ [32m✓[39m tests/plan-delivery-history.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 775[2mms[22m[39m
+ [32m✓[39m tests/delivery-idempotency.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 363[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-reuse-limits.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 351[2mms[22m[39m
+ [32m✓[39m tests/plan-service.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 351[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-superseded-guards.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 545[2mms[22m[39m
+ [32m✓[39m tests/agent-tool-metrics.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 400[2mms[22m[39m
+ [32m✓[39m tests/delivery-preflight-gate.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 692[2mms[22m[39m
+ [32m✓[39m tests/planning-quality-service.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 417[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-regenerate.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 392[2mms[22m[39m
+ [32m✓[39m tests/story-cross-project.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 442[2mms[22m[39m
+ [32m✓[39m tests/spec-identifiers.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 360[2mms[22m[39m
+   [33m[2m✓[22m[39m SPEC 里提到的标识符都真的存在于代码[2m > [22m没有「文档提了、代码里找不到」的名字 [33m 357[2mms[22m[39m
+ [32m✓[39m tests/template-library-service.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 623[2mms[22m[39m
+ [32m✓[39m tests/draft-footprint-service.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 241[2mms[22m[39m
+ [32m✓[39m tests/story-review-impact.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 238[2mms[22m[39m
+ [32m✓[39m tests/agent-usage-retention.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 331[2mms[22m[39m
+ [32m✓[39m tests/delivery-scenarios.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 774[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-revise-captions.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 354[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-head.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 426[2mms[22m[39m
+ [32m✓[39m tests/delivery-overview.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 589[2mms[22m[39m
+ [32m✓[39m tests/delivery-reuse.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 570[2mms[22m[39m
+ [32m✓[39m tests/delivery-chain-history.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 435[2mms[22m[39m
+ [32m✓[39m tests/qa.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 1372[2mms[22m[39m
+   [33m[2m✓[22m[39m QA checks[2m > [22mfails decodable check for non-media file [33m 1356[2mms[22m[39m
+ [32m✓[39m tests/audit-mp4-orphan.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 393[2mms[22m[39m
+ [32m✓[39m tests/delivery-recovery.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 492[2mms[22m[39m
+ [32m✓[39m tests/delivery-orphan-drafts.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 432[2mms[22m[39m
+ [32m✓[39m tests/batch-service-plan.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 476[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-candidate-eligibility.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 363[2mms[22m[39m
+[90mstdout[2m | tests/recovery-service.test.ts[2m > [22m[2minterrupted render recovery[2m > [22m[2mnever treats a leftover output as a completed current render
+[22m[39m00:52:55.707 > 恢复任务 recovery-job: {"markedFailed":1,"orphanPartials":1,"preservedOutputs":1}
+
+ [32m✓[39m tests/edit-plan-window-main-track.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 226[2mms[22m[39m
+ [32m✓[39m tests/batch-continuous-plan.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 238[2mms[22m[39m
+[90mstdout[2m | tests/recovery-service.test.ts[2m > [22m[2minterrupted render recovery[2m > [22m[2mmarks an interrupted QA pass as failed instead of completed
+[22m[39m00:52:55.933 > 恢复任务 recovery-job: {"markedFailed":1,"orphanPartials":0,"preservedOutputs":1}
+
+[90mstdout[2m | tests/recovery-service.test.ts[2m > [22m[2minterrupted render recovery[2m > [22m[2mmarks interrupted jobs without output as retryable failures
+[22m[39m00:52:55.989 > 恢复任务 recovery-job: {"markedFailed":1,"orphanPartials":0,"preservedOutputs":0}
+
+ [32m✓[39m tests/recovery-service.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 371[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-chain.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 364[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-revise.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 274[2mms[22m[39m
+ [32m✓[39m tests/delivery-recovery-progress.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 230[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-window-delta.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 238[2mms[22m[39m
+ [32m✓[39m tests/task-list.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 297[2mms[22m[39m
+ [32m✓[39m tests/delivery-event-retention.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 535[2mms[22m[39m
+ [32m✓[39m tests/agent-usage-store.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 251[2mms[22m[39m
+ [32m✓[39m tests/delivery-progress-monotonic.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 826[2mms[22m[39m
+   [33m[2m✓[22m[39m 进度只增不减[2m > [22m负数与非有限数按「没有新进度」处理 [33m 347[2mms[22m[39m
+ [32m✓[39m tests/delivery-vertical.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 657[2mms[22m[39m
+   [33m[2m✓[22m[39m 纵向自检：方案 → CEP → 预检 → 双交付 → 改版 → 失败排障[2m > [22m一条链路走完，中途一次失败一次取消，系统仍然自洽 [33m 655[2mms[22m[39m
+ [32m✓[39m tests/analysis-transcript.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 304[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-note-survives-revalidate.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 253[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-overlay-note.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 367[2mms[22m[39m
+ [32m✓[39m tests/portfolio-knowledge-search.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 254[2mms[22m[39m
+ [32m✓[39m tests/implementation-uniqueness.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 152[2mms[22m[39m
+ [32m✓[39m tests/task-service.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 168[2mms[22m[39m
+ [32m✓[39m tests/transcription-service.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 209[2mms[22m[39m
+ [32m✓[39m tests/agent-conversation-store.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 247[2mms[22m[39m
+ [32m✓[39m tests/provider-role-status.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 272[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-note-carried.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 920[2mms[22m[39m
+   [33m[2m✓[22m[39m 改版沿用创建期提示[2m > [22mv1 没有 plan_note → v2 也不凭空造一条 [33m 735[2mms[22m[39m
+ [32m✓[39m tests/delivery-terminal-writes.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 124[2mms[22m[39m
+ [32m✓[39m tests/provider-adapter-security.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 107[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-continuity.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 340[2mms[22m[39m
+ [32m✓[39m tests/agent-activity-store.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 125[2mms[22m[39m
+ [32m✓[39m tests/draft-footprint-overlays.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 109[2mms[22m[39m
+ [32m✓[39m tests/job-facts-guard.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 48[2mms[22m[39m
+ [32m✓[39m tests/delivery-reclaim-trash.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 1362[2mms[22m[39m
+   [33m[2m✓[22m[39m snapshotBeforeDelete（§25.119）[2m > [22m把草稿的结构文件复制到回收站，并报出复制了多少字节 [33m 1031[2mms[22m[39m
+ [32m✓[39m tests/delivery-audit-overlay-sources.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 489[2mms[22m[39m
+   [33m[2m✓[22m[39m 自检要发现片尾文件丢了[2m > [22m片尾不在 → 报 plan_source_missing 并点名路径 [33m 366[2mms[22m[39m
+ [32m✓[39m tests/render-artifacts.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 89[2mms[22m[39m
+ [32m✓[39m tests/dto-field-usage.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 57[2mms[22m[39m
+ [32m✓[39m tests/workflow-artifact-store.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 41[2mms[22m[39m
+ [32m✓[39m tests/ipc-timeout.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 76[2mms[22m[39m
+ [32m✓[39m tests/audit-open-path.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 512[2mms[22m[39m
+   [33m[2m✓[22m[39m 自检：每条残留能直接打开[2m > [22m失败草稿的条目带磁盘路径，面板给「在文件夹中打开」 [33m 353[2mms[22m[39m
+ [32m✓[39m tests/provider-adapter.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 48[2mms[22m[39m
+ [32m✓[39m tests/asset-duplicate.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 153[2mms[22m[39m
+ [32m✓[39m tests/report-api-usage.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 98[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-contract.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 51[2mms[22m[39m
+ [32m✓[39m tests/jianying-adapter.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m tests/delivery-queue.render.test.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 44[2mms[22m[39m
+ [32m✓[39m tests/delivery-job-card.render.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 61[2mms[22m[39m
+ [32m✓[39m tests/environment-check-service.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 595[2mms[22m[39m
+   [33m[2m✓[22m[39m environment check service[2m > [22mreports the draft library as available when the directory exists [33m 538[2mms[22m[39m
+ [32m✓[39m tests/draft-readback.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/delivery-failure-breakdown.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32m✓[39m tests/secret-store.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 4684[2mms[22m[39m
+   [33m[2m✓[22m[39m secret store[2m > [22msets, reads and deletes secrets without leaving temp files [33m 3935[2mms[22m[39m
+   [33m[2m✓[22m[39m secret store[2m > [22mrefuses to read or write when OS encryption is unavailable [33m 713[2mms[22m[39m
+ [32m✓[39m tests/delivery-troubleshooting.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m tests/audit-report.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m tests/delivery-plan-checks.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+ [32m✓[39m tests/acceptance-args.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/story-input-schemas.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m tests/audit-cleanup-list.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m tests/update-core.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m tests/logger.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/help-content.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m tests/delivery-audit-panel.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m tests/delivery-render-parts.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 145[2mms[22m[39m
+ [32m✓[39m tests/delivery-batch-select.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+ [32m✓[39m tests/delivery-failure-focus.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 31[2mms[22m[39m
+ [32m✓[39m tests/delivery-preflight-overlays.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m tests/delivery-jianying-mapping.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/delivery-panels.render.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 27[2mms[22m[39m
+ [32m✓[39m tests/draft-volume.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m tests/analysis-story-schema.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/spec-stage-table.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/spec-drift.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/delivery-diagnostic-summary.render.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/renderer-dto-coverage.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-overlay-material.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/delivery-queue-lines.test.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/plan-segments.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/plan-table-ux.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-overlay-copy-budget.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/agent-tools.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/mp4-frame-probe.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/draft-overlay-range.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/delivery-queue-groups.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/provider-input-schemas.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m tests/delivery-chain-view.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/delivery-evidence.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-segment-rules.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-draft-manifest.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/ipc-contract-consistency.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/env-escalation-strip.render.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/delivery-time-boundaries.test.ts [2m([22m[2m23 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/draft-tracks-check.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/help-v02-content.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/ipc-sender.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/delivery-timeline.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/next-step.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/ipc-input-lock.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/agent-portfolio.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/developer-input-schemas.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/ai-input-schemas.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/preflight-view.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/plan-diff-view.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/plan-lock-entry.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/checklist-error-table.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/policy-notes.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 28[2mms[22m[39m
+ [32m✓[39m tests/ipc-input-batches.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m tests/batch-input-schemas.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m tests/delivery-plan-view.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/mp4-audio-mute.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/plan-segment-nudge.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/planning-quality-gate.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/continuous-range.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/draft-overlay-range-check.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/plan-chain-compare.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/delivery-budget.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/spec-ipc-fields.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/draft-library-probe.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/policy-notes-drift.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/plan-window.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/provider-adapter-multimodal.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/cep-onboarding.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/ipc-input-workflows.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/whisper.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/segment-draft-store.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/fs-retry-setup.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/delivery-diagnostic-summary.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/chat-proposal.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/ipc-input-projects.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/delivery-report.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-audio-snap.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/delivery-mode-note.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/reclaim-confirm.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/status-one-pager.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-chain-jump.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/caption-burn-choice.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/policy-bench.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/delivery-queue-rollup.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/delivery-health.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/schemas.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/delivery-failure-draft.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/provider-service-security.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m tests/delivery-batch-failures.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-fingerprint.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-deep-link.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/queue-filter-stack.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+PASS | 环境 | node v26.3.0 / ffmpeg version N-92722-gf22fcd4483 Copyright (c) 2000-2018 the FFmpeg developers
+PASS | 素材 | 3 段彩条 × 2s（hue 旋转区分内容）
+PASS | 数据 | 项目/批次/方案/3 片段/3 素材（duration 窗口 1-30s）
+PASS | CEP 派生 | plan plan_1gttes1q37d7ja63b5wcnkgrs1 v1 / validated / 期望时长 2200ms / warnings 1
+PASS | 预检 (mp4) | plan_state:pass sources_present:pass mp4_output_writable:pass disk_space:pass
+PASS | 交付 (mp4) | status=succeeded attempt=1
+PASS | QA: 画面来源 | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.3）
+PASS | QA: 时长 | MP4 时长 2253ms（容差 162ms）
+PASS | 耗时 | port 10246ms / qa 2ms
+PASS | 静音 | succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB） · 音轨 有（无声更关键） · 最大音量 -91.0dB
+PASS | 聚合 | overall=succeeded
+PASS | 批量交付 | started 2 / failed 0
+PASS | 批量执行 | 方案 B 39f30d75 status=succeeded attempt=1
+PASS | 批量幂等 | 方案 B 任务数 1 → 1（成功后不应换新任务）
+PASS | 批量重建 | 任务 39f30d75 mode=recreate attempt=0 status=queued
+PASS | 复用账 | warn：本方案的开头没有候选指纹（手动改过？）：无法核对项目内复用上限 3 次
+PASS | 自检 | 检查 3 条交付任务，不一致 0 项
+PASS | 诊断包 | schema v1 / checks 8 项 / audit 0 项 / events 10 条
+PASS | 自检找残留 | 报出 1 个失败草稿残留（C:\Users\muceng\AppData\Local\Temp\muxi-acceptance-PoxUyS\drafts\MUXI-FAILED-1，2 字节）
+PASS | 删掉不再报 | 删目录后残留 0 个（目录已不存在就不再提示）
+ [32m✓[39m tests/delivery-env-escalation.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/ipc-anonymous-schema-baseline.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-scope-note.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/mvp-end-to-end.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 43513[2mms[22m[39m
+   [33m[2m✓[22m[39m MVP 全链路端到端实测（短剧素材 → 剧情图谱 → 批次策划 → CEP → MP4 + 剪映多时间线草稿）[2m > [22m完整跑通短剧 MVP 生产与双交付闭环并产出可解码 MP4 与合规多时间线剪映草稿 [33m 43511[2mms[22m[39m
+ [32m✓[39m tests/plan-chain-delta.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/queue-filter-memory.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/delivery-environment-map.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/cost-estimate.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/plan-selection.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-fps.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/delivery-revision-handoff.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/delivery-batch-recreate.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/caption-diff.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/workflow-duration.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/agent-starter-guide.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/delivery-copy.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/plan-delivery-badge.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/delivery-handoff.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+[90mstdout[2m | tests/acceptance-run.test.ts[2m > [22m[2m主路径验收：方案 → CEP → 预检 → 双交付 → QA → 证据[2m > [22m[2m走完整链路，每个环节都有可打印的结论
+[22m[39m
+PASS | 环境 | node v26.3.0 / ffmpeg version N-92722-gf22fcd4483 Copyright (c) 2000-2018 the FFmpeg developers
+PASS | 素材 | 3 段彩条 × 2s（hue 旋转区分内容）
+PASS | 数据 | 项目/批次/方案/3 片段/3 素材（duration 窗口 1-30s）
+PASS | CEP 派生 | plan plan_1gttes1q37d7ja63b5wcnkgrs1 v1 / validated / 期望时长 2200ms / warnings 1
+PASS | 预检 (mp4) | plan_state:pass sources_present:pass mp4_output_writable:pass disk_space:pass
+PASS | 交付 (mp4) | status=succeeded attempt=1
+PASS | QA: 画面来源 | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.3）
+PASS | QA: 时长 | MP4 时长 2253ms（容差 162ms）
+PASS | 耗时 | port 10246ms / qa 2ms
+PASS | 静音 | succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB） · 音轨 有（无声更关键） · 最大音量 -91.0dB
+PASS | 聚合 | overall=succeeded
+PASS | 批量交付 | started 2 / failed 0
+PASS | 批量执行 | 方案 B 39f30d75 status=succeeded attempt=1
+PASS | 批量幂等 | 方案 B 任务数 1 → 1（成功后不应换新任务）
+PASS | 批量重建 | 任务 39f30d75 mode=recreate attempt=0 status=queued
+PASS | 复用账 | warn：本方案的开头没有候选指纹（手动改过？）：无法核对项目内复用上限 3 次
+PASS | 自检 | 检查 3 条交付任务，不一致 0 项
+PASS | 诊断包 | schema v1 / checks 8 项 / audit 0 项 / events 10 条
+PASS | 自检找残留 | 报出 1 个失败草稿残留（C:\Users\muceng\AppData\Local\Temp\muxi-acceptance-PoxUyS\drafts\MUXI-FAILED-1，2 字节）
+PASS | 删掉不再报 | 删目录后残留 0 个（目录已不存在就不再提示）
+
+
+ [32m✓[39m tests/recreate-availability.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/draft-manifest-view.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/workflow-artifact-lock.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m tests/draft-tracks.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/delivery-queue-health.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/delivery-copy-parity.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/plan-origin.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/cep-entry-selector.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/plan-filter.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/delivery-comparison.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/global-ipc-dto-names.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/similarity.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/acceptance-diff.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/audit-delta.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/render-failure-focus.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/workflow-contracts.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-subtitles.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/ipc-input-assets.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-batch-result.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/diagnostics-summary.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/stale-plan-view.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/delivery-entry-sync.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/candidate-shortcuts.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-reclaim-hint.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/acceptance-report.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/edit-plan-captions.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/workflow-executor-registry.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/render-error-advice.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/env-check.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-selection.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/delivery-timings.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/agent-intent.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/delivery-retry-gate.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/disk.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/plan-blockers.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/plan-version-view.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/chat-history.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-retry-outcome.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-stats-view.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/status-freshness.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/delivery-retry-env.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/delivery-subtitle-qa.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/delivery-health-view.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/draft-timelines.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/delivery-reuse-note.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/delivery-return-link.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/delivery-provenance.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/delivery-audit-scope.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/delivery-recovery-note.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/job-facts.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/channel-sources.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/audit-deeplink.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/error-help-links.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/delivery-row-action.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/delivery-heartbeat-note.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/analysis-visual-preview.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/plan-sort.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/delivery-project-goto.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/redo-cost.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/task-status.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/plan-footprint.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/delivery-untracked.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/delivery-mp4-template-note.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/delivery-task-link.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/delivery-snap-view.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/delivery-badge-bucket.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/spec-section-order.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/resource-estimate.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/shared-visual-tokens.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/delivery-selection-memory.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/delivery-ipc-types.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/native-draft-error.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/plan-check-summary-used.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/caption-diff-note-wiring.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/render-job-field-patch.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/env-check-constants.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/delivery-project-summary.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/workflow-maintenance.test.ts [2m([22m[2m26 tests[22m[2m)[22m[33m 54418[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrefuses to preview a run while any stage is running [33m 306[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrejects execution when persisted dependencies changed after preview and requires a new confirmation [33m 391[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mburns invalidation preview grants after one execution attempt [33m 334[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mresets the stage and its transitive dependants, keeps attempts and clears artifacts and validation [33m 7501[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22minvalidates the whole downstream closure from the root stage [33m 399[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrejects unknown stages without touching the run [33m 478[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrejects an invalid reason before touching the database [33m 402[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrefuses to invalidate while the run is executing [33m 6706[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow stage invalidation (real sqlite)[2m > [22mrolls back every write when the audit event cannot be appended [33m 336[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact garbage collection (real fs + sqlite)[2m > [22mrejects an expired preview token without deleting any object [33m 344[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact garbage collection (real fs + sqlite)[2m > [22mreports mixed GC success and failure with exact reclaimed bytes [33m 431[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact garbage collection (real fs + sqlite)[2m > [22mserialises cache reuse against GC and keeps the referenced cache object readable [33m 371[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact garbage collection (real fs + sqlite)[2m > [22maborts with a fresh preview when the candidate set changed after the preview [33m 317[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact garbage collection (real fs + sqlite)[2m > [22maborts when a new reference appears between preview and confirmation [33m 11008[2mms[22m[39m
+   [33m[2m✓[22m[39m workflow artifact garbage collection (real fs + sqlite)[2m > [22mserialises GC against artifact writes so a live object is never reclaimed [33m 22772[2mms[22m[39m
+ [32m✓[39m tests/plan-policy-note.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/delivery-capcut-classification.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/diagnostics.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/audit-copy-wiring.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m tests/preflight-window-consistency.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/short-drama-executors.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/bytes-format-consistency.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+PASS | 环境 | node v26.3.0 / ffmpeg version N-92722-gf22fcd4483 Copyright (c) 2000-2018 the FFmpeg developers
+PASS | 素材 | 3 段彩条 × 2s（hue 旋转区分内容）
+PASS | 数据 | 项目/批次/方案/3 片段/3 素材（duration 窗口 1-30s）
+PASS | CEP 派生 | plan plan_1gttes1q37d7ja63b5wcnkgrs1 v1 / validated / 期望时长 2200ms / warnings 1
+PASS | 预检 (mp4) | plan_state:pass sources_present:pass mp4_output_writable:pass disk_space:pass
+PASS | 交付 (mp4) | status=succeeded attempt=1
+PASS | QA: 画面来源 | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.3）
+PASS | QA: 时长 | MP4 时长 2253ms（容差 162ms）
+PASS | 耗时 | port 10246ms / qa 2ms
+PASS | 静音 | succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB） · 音轨 有（无声更关键） · 最大音量 -91.0dB
+PASS | 聚合 | overall=succeeded
+PASS | 批量交付 | started 2 / failed 0
+PASS | 批量执行 | 方案 B 39f30d75 status=succeeded attempt=1
+PASS | 批量幂等 | 方案 B 任务数 1 → 1（成功后不应换新任务）
+PASS | 批量重建 | 任务 39f30d75 mode=recreate attempt=0 status=queued
+PASS | 复用账 | warn：本方案的开头没有候选指纹（手动改过？）：无法核对项目内复用上限 3 次
+PASS | 自检 | 检查 3 条交付任务，不一致 0 项
+PASS | 诊断包 | schema v1 / checks 8 项 / audit 0 项 / events 10 条
+PASS | 自检找残留 | 报出 1 个失败草稿残留（C:\Users\muceng\AppData\Local\Temp\muxi-acceptance-PoxUyS\drafts\MUXI-FAILED-1，2 字节）
+PASS | 删掉不再报 | 删目录后残留 0 个（目录已不存在就不再提示）
+PASS | 坏素材 | c.mp4 是垃圾字节（5632B）
+PASS | 失败路径 | status=failed code=ffmpeg_exit
+PASS | 失败可重试 | retryable=true
+PASS | 失败指到段 | 第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 1: .101 / 58.  6.101
+  libavfilter     7. 4
+PASS | 诊断包段号 | code=ffmpeg_exit segmentIndex=2
+PASS | 取消 | 认领 attempt=1 → 取消后 status=cancelled
+PASS | 崩溃恢复 | requeued=1 status=queued attempt=1
+PASS | 反复取消 | attempt=2 → 3（沿用上一条任务的重置计数）· 拒绝：attempts_exhausted, 第 3 轮队列已空 · 事件 17 条
+PASS | 跨版本 | v1 superseded · 旧任务重试被拒 job_version_drift（已取代的计划不许再排队，哪怕内容逐字相同）· v2 是第 2 版 · 历史里只有 v1 的交付 · 记录 1 条
+PASS | 新版本交付 | v3 succeeded  · 历史版本 [1, 3] · 记录 2 条
+[90mstdout[2m | tests/acceptance-run.test.ts[2m > [22m[2m主路径验收：方案 → CEP → 预检 → 双交付 → QA → 证据[2m > [22m[2m失败路径：坏素材让任务失败，诊断包能指到那一段
+[22m[39m
+PASS | 环境 | node v26.3.0 / ffmpeg version N-92722-gf22fcd4483 Copyright (c) 2000-2018 the FFmpeg developers
+PASS | 素材 | 3 段彩条 × 2s（hue 旋转区分内容）
+PASS | 数据 | 项目/批次/方案/3 片段/3 素材（duration 窗口 1-30s）
+PASS | CEP 派生 | plan plan_1gttes1q37d7ja63b5wcnkgrs1 v1 / validated / 期望时长 2200ms / warnings 1
+PASS | 预检 (mp4) | plan_state:pass sources_present:pass mp4_output_writable:pass disk_space:pass
+PASS | 交付 (mp4) | status=succeeded attempt=1
+PASS | QA: 画面来源 | 核了 3/3 段：成片画面都能对回声明素材（最大通道差 0.3）
+PASS | QA: 时长 | MP4 时长 2253ms（容差 162ms）
+PASS | 耗时 | port 10246ms / qa 2ms
+PASS | 静音 | succeeded · 方案全段静音，成片音轨无声（最大 -91.0dB） · 音轨 有（无声更关键） · 最大音量 -91.0dB
+PASS | 聚合 | overall=succeeded
+PASS | 批量交付 | started 2 / failed 0
+PASS | 批量执行 | 方案 B 39f30d75 status=succeeded attempt=1
+PASS | 批量幂等 | 方案 B 任务数 1 → 1（成功后不应换新任务）
+PASS | 批量重建 | 任务 39f30d75 mode=recreate attempt=0 status=queued
+PASS | 复用账 | warn：本方案的开头没有候选指纹（手动改过？）：无法核对项目内复用上限 3 次
+PASS | 自检 | 检查 3 条交付任务，不一致 0 项
+PASS | 诊断包 | schema v1 / checks 8 项 / audit 0 项 / events 10 条
+PASS | 自检找残留 | 报出 1 个失败草稿残留（C:\Users\muceng\AppData\Local\Temp\muxi-acceptance-PoxUyS\drafts\MUXI-FAILED-1，2 字节）
+PASS | 删掉不再报 | 删目录后残留 0 个（目录已不存在就不再提示）
+PASS | 坏素材 | c.mp4 是垃圾字节（5632B）
+PASS | 失败路径 | status=failed code=ffmpeg_exit
+PASS | 失败可重试 | retryable=true
+PASS | 失败指到段 | 第 3 段渲染失败（c.mp4 0-800ms）：FFmpeg 退出码 1: .101 / 58.  6.101
+  libavfilter     7. 4
+PASS | 诊断包段号 | code=ffmpeg_exit segmentIndex=2
+PASS | 取消 | 认领 attempt=1 → 取消后 status=cancelled
+PASS | 崩溃恢复 | requeued=1 status=queued attempt=1
+PASS | 反复取消 | attempt=2 → 3（沿用上一条任务的重置计数）· 拒绝：attempts_exhausted, 第 3 轮队列已空 · 事件 17 条
+PASS | 跨版本 | v1 superseded · 旧任务重试被拒 job_version_drift（已取代的计划不许再排队，哪怕内容逐字相同）· v2 是第 2 版 · 历史里只有 v1 的交付 · 记录 1 条
+PASS | 新版本交付 | v3 succeeded  · 历史版本 [1, 3] · 记录 2 条
+
+
+PASS | 片尾进 CEP | outro=片尾：订阅 warnings=1
+PASS | 片尾素材校验 | fail · 片尾素材不存在：media/outro.mp4
+PASS | 校验后不可交付 | status=draft
+PASS | 队列拦下 | CEP 状态 draft 不允许交付（需 validated 或 locked）
+[90mstdout[2m | tests/acceptance-run.test.ts[2m > [22m[2m主路径验收：方案 → CEP → 预检 → 双交付 → QA → 证据[2m > [22m[2m片尾素材在交付前被挪走：校验拦住，任务进不了队列
+[22m[39m
+PASS | 片尾进 CEP | outro=片尾：订阅 warnings=1
+PASS | 片尾素材校验 | fail · 片尾素材不存在：media/outro.mp4
+PASS | 校验后不可交付 | status=draft
+PASS | 队列拦下 | CEP 状态 draft 不允许交付（需 validated 或 locked）
+
+
+ [32m✓[39m tests/acceptance-run.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 56240[2mms[22m[39m
+   [33m[2m✓[22m[39m 主路径验收：方案 → CEP → 预检 → 双交付 → QA → 证据[2m > [22m走完整链路，每个环节都有可打印的结论 [33m 45392[2mms[22m[39m
+   [33m[2m✓[22m[39m 主路径验收：方案 → CEP → 预检 → 双交付 → QA → 证据[2m > [22m失败路径：坏素材让任务失败，诊断包能指到那一段 [33m 10350[2mms[22m[39m
+   [33m[2m✓[22m[39m 主路径验收：方案 → CEP → 预检 → 双交付 → QA → 证据[2m > [22m片尾素材在交付前被挪走：校验拦住，任务进不了队列 [33m 496[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m341 passed[39m[22m[90m (341)[39m
+[2m      Tests [22m [1m[32m2149 passed[39m[22m[90m (2149)[39m
+[2m   Start at [22m 00:52:26
+[2m   Duration [22m 60.68s[2m (transform 26.81s, setup 19.48s, collect 188.94s, tests 409.20s, environment 135ms, prepare 105.08s)[22m
+

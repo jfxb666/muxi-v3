@@ -20,12 +20,12 @@ describe("待拍板口径（§26.45）", () => {
     expect(() => policyQuestion("nope" as never)).toThrowError(/未知口径问题/);
   });
 
-  it("默认收起，摘要里写明条数与「当前按旧版口径处理」", () => {
+  it("默认收起，摘要里写明条数与已定案状态", () => {
     const html = renderToStaticMarkup(PolicyNotesPanel());
     expect(html).toContain("<details");
     expect(html).not.toContain("<details open");
-    expect(html).toContain("待拍板口径 3 条");
-    expect(html).toContain("当前按旧版口径处理");
+    expect(html).toContain("MVP 交付口径 3 条");
+    expect(html).toContain("已定案并按当前口径执行");
   });
 
   it("展开后每条都能看到当前处置与影响", () => {

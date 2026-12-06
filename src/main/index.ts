@@ -153,6 +153,7 @@ app.whenReady().then(async () => {
     log.info(`识别任务重启恢复: ${interruptedAnalyses} 个中断识别标记为可重试`);
   }
   createMainWindow();
+  startDeliveryDriver({ log });
   startupComplete = true;
   if (pendingSecondInstanceFocus) focusMainWindow();
   scheduleAutoUpdateCheck();
@@ -172,6 +173,8 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  stopDeliveryDriver();
+  abortAllRunningDeliveries();
   stopAutoDriver();
   closeDatabase();
 });

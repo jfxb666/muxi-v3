@@ -1,6 +1,6 @@
 # MUXI 现状一页纸（自动生成，勿手改）
 
-生成于 2026-12-06 19:21:22 +0800 · HEAD 0b3cd2c · 由 `scripts/status-one-pager.mjs` 从 SPEC 与验收快照抽取。
+生成于 2026-12-06 23:45:51 +0800 · HEAD f104a5f · 由 `scripts/status-one-pager.mjs` 从 SPEC 与验收快照抽取。
 改事实请改责任源，然后重跑 `npm run status`。
 
 ## 怎么跑
@@ -13,9 +13,9 @@
 
 ## 当前规模
 
-- 交付面（CEP + 双交付）注册 channel：**37** 个
-- 整个应用的 IPC channel：**195** 个
-- 验收快照：**34/34 PASS**（2026-12-06 06:59 +0800，HEAD dfdba0e）
+- 交付面（CEP + 双交付）注册 channel：**38** 个
+- 整个应用的 IPC channel：**196** 个
+- 验收快照：**34/34 PASS**（2026-12-06 23:45 +0800，HEAD f104a5f）
 - 真机剪映交付：未检查（跑 npm run env:check）
 
 ## 旧版十个阶段
@@ -24,6 +24,6 @@
 
 ## 等你拍板
 
-1. `overlay.assetId` 必填 vs 素材库资产未必登记
-2. `expectedDurationMs` 含片尾 vs 批次时长预算只看主轨
-3. video 模板是否循环
+1. `overlay.assetId` 必填 vs 素材库资产未必登记（2026-12-06 已定案）
+2. `expectedDurationMs` 含片尾 vs 批次时长预算只看主轨（2026-12-06 已定案）
+3. video 模板是否循环（2026-12-06 已定案）

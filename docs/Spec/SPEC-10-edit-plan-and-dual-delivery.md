@@ -1128,6 +1128,7 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_edit_plan ON qa_reports(edit_plan_id);
 | `muxi:delivery:planHistory` | `{ projectId, editPlanIds? }` | `PlanDeliveryCountDto[]` | 每条计划被交付过几次、最后一次成没成（§25.111） |
 | `muxi:delivery:chainHistory` | `{ editPlanId, limit? }` | `DeliveryChainHistoryDto` |版本链上这个方案交出去过几次、哪一版成的（§25.142） |
 | `muxi:delivery:draftFootprint` | `{ batchId }` | `DraftFootprintDto` |这个批次交付时会有几个草稿、素材复制多少字节（§26.11） |
+| `muxi:delivery:exportBatchDraft` | `{ projectId, batchId, editPlanIds?, preferPortableBundle? }` | `BatchDraftExportResultDto` | 批次级一草稿多时间线剪映交付；系统库不兼容 5.9.x 时自动安全降级输出独立草稿包（§26.5 / §26.149） |
 | `muxi:delivery:health` | `{ projectId }` | `{ state, checkedAt, ageMinutes, ready, fails, warns }` | 上次预检的结论与年龄：`unknown` ≠ `ready`，`stale` 表示不再担保（§25.87） |
 | `muxi:delivery:retry` | `{ jobId }` | `DeliveryJobView` | 不自增 attempt（认领时才 +1）；不可重试码 → `not_retryable` |
 | `muxi:delivery:retryFailed` | `{ projectId, editPlanId?, skipCodes? }` | `{ retried, skipped }` | 只重排后端判定可重试且次数未用尽的失败件；`skipCodes` 由界面按环境升级信号点名，被挡住的进 skipped（§25.36 / §26.30） |
@@ -5260,22 +5261,16 @@ expect(service).not.toContain("export interface BackupManifest {");
 
 ### 26.2 留空项（等产品口径，未擅自改契约）
 
-| 事项 | 代码现在的口径 | 一旦改要动哪里 | 影响面 | 详见 |
+| 事项 | 代码现在的口径（2026-12-06 MVP 已定案） | 一旦改要动哪里 | 影响面 | 详见 |
 | --- | --- | --- | --- | --- |
-| 片尾/模板素材没登记为项目素材 | 按路径查 `assets`，查不到就跳过该轨并告警 | `src/main/edit-plan/from-variant.ts` 的 `resolveOverlay`（放宽契约要同时改 `overlaySchema`） | 库导入的片尾/模板会少一条轨，成片/草稿与预期不符 | 下文第 1 条 |
-| 批次时长预算算不算片尾 | 只算主轨；含片尾超窗只给警告不拒绝 | `src/main/services/edit-plan-service.ts` 的窗口检查 + `from-variant.ts` 的预算告警 | 有片尾的方案在窗口上界附近可能「预算过、含片尾超窗」 | 下文第 2 条 |
-| 视频模板的 `loop` 字段口径 | 适配器按自身时长重复铺满；`overlay.loop` 只在 image 模板为 true | `from-variant.ts:204`（写字段）或 `overlaySchema`（删字段） | 换人改实现时按字段理解会把「铺满」改成「只出现一次」 | 下文第 3 条 |
-| 一条草稿多时间线 vs 一方案一草稿 | 一方案一计划、一计划一草稿 | `delivery_jobs` 的键要从计划级上提到批次级（状态机、幂等、恢复、验收都会动） | 同一批次失去「在一条草稿里横向比较」的能力 | §26.5 |
+| 片尾/模板素材没登记为项目素材 | 项目内图片库素材按 `kind: "library"` 实时算 SHA-256 写入 CEP；缺探测时长的未登记视频仍跳过并告警 | `src/main/edit-plan/from-variant.ts` 的 `resolveOverlay` | 图片片尾/模板不再静默丢轨；未探测视频不盲猜时长 | 下文第 1 条 |
+| 批次时长预算算不算片尾 | 已定案：预算只约束主轨；片尾独立追加计入 `expectedDurationMs`，含片尾超窗只给警告不拒绝 | `src/main/services/edit-plan-service.ts` 的窗口检查 + `from-variant.ts` 的预算告警 | 与旧版策划口径一致，同时提前提示平台总时长上限风险 | 下文第 2 条 |
+| 视频模板的 `loop` 字段口径 | 已定案：适配器按自身时长重复铺满，CEP 对图片与视频模板统一写入 `overlay.loop = true` | `from-variant.ts` 与 `overlaySchema` | 契约字段与适配器真实行为完全一致 | 下文第 3 条 |
+| 一条草稿多时间线 vs 一方案一草稿 | 已定案（两者并存）：保留单方案一草稿，同时提供批次级多时间线草稿装配交付 | `delivery-ports.ts` / `delivery-service.ts` / 批次多时间线导出入口 | 既支持单方案快速交付，也保留同批次横向对比能力 | §26.5 |
 
-1. **`overlay.assetId` 必填 vs 素材库资产未必登记。** CEP 的 `overlaySchema` 要求 `assetId`（1–64 字符）与 `assetSha256`，而 `outro_library` / `presentation_templates` 里的素材是用户导入的库资产，**不一定**在 `assets` 表里登记过。当前处置：按路径查 `assets`，查不到就跳过该轨并写告警「素材未登记为项目素材（缺 SHA-256），暂未写入 CEP」。三种可选口径：
-   - (a) 保持现状（缺登记就不写轨，安静降级）；
-   - (b) 放宽契约：`assetId`/`assetSha256` 允许为 null，取 `libraryId` + `relPath` 寻址；
-   - (c) 导入时就登记进 `assets`（会改变素材库语义与去重规则）。
-2. **`expectedDurationMs` 含片尾 vs 批次时长预算只看主轨。** 旧版批次预算只约束主轨（片尾是独立轨，不计入方案时长）；CEP 的 `expectedDurationMs = Σ片段 + 片尾`。当前处置：`from-variant.ts` 的预算告警**仍按主轨**计算（`totalMs = mainDurationMs`），而 CEP 的 `expectedDurationMs` 含片尾——两者会在「方案刚好卡在区间上界 + 有片尾」时出现「预算告警不报、校验却可能超窗」的分歧。需要口径：预算是否把片尾算进去。
-3. **video 模板是否循环。** 实测（2026-12-06，`src/main/workflows/short-drama-batch/jianying-adapter.ts:169-181`）：**适配器确实把视频模板按自身时长重复铺满整条时间线**，末条裁到时间线结束；image 模板写一条覆盖全时长。而 CEP 侧 `overlay.loop` 目前只有 image 模板为 `true`，video 模板不写——也就是**字段只作登记，与实际行为不一致**。可选口径：
-   - (a) 让字段如实：video 模板也写 `loop: true`（契约跟行为走，改一行）；
-   - (b) 删掉这个字段（承认「铺满」是唯一语义，字段是多余的）；
-   - (c) 保留但改名（如 `fillTimeline`），并在 SPEC 里写明「仅为说明，交付端不读」。
+1. **`overlay.assetId` 必填 vs 素材库资产未必登记（2026-12-06 已定案）。** CEP 的 `overlaySchema` 要求 `assetId`（1–64 字符）与 `assetSha256`。现已落地：若 `outro_library` / `presentation_templates` 的图片素材位于项目目录内但未在 `assets` 表登记，不再静默丢轨，而是按 `kind: "library"`（`assetId: "lib:<id>"`）实时分块计算文件 SHA-256 写入 CEP；未登记且缺探测时长的视频素材或项目外素材仍告警跳过，不编造时长。
+2. **`expectedDurationMs` 含片尾 vs 批次时长预算只看主轨（2026-12-06 已定案）。** 批次时长窗口硬约束仅针对主轨（`mainDurationMs`），片尾作为独立轨追加计入 `expectedDurationMs`；含片尾总时长超过批次上限时输出 `batch_total_with_outro` 警告而不拒绝，兼顾策划一致性与平台总时长风险提醒。
+3. **video 模板是否循环（2026-12-06 已定案）。** 实测（`src/main/workflows/short-drama-batch/jianying-adapter.ts:169-181`）：**适配器确实把视频模板按自身时长重复铺满整条时间线**，末条裁到时间线结束；image 模板写一条覆盖全时长。现已落地口径 (a)：CEP 对图片与视频模板统一写入 `overlay.loop = true`，使契约与适配器行为完全一致。
 
 ### 26.3 验证
 
@@ -7377,4 +7372,22 @@ MP4 端口按 `captions.mode` 决定烧不烧（`burnDecision` + `ffmpegBurnSubt
 - **一旦拍板改口径**：验收要补一行到 `tests/acceptance-run.test.ts`（现有 34 行），证据重跑后 `ACCEPTANCE_REPORT.md` 计数同步；`npm run status` 会顺带刷新一页纸。
 
 **验证**：`tests/policy-notes-drift.test.ts` 4 例——每条口径的关键词在 §26.2 正文里、§26.2 按实测描述铺满行为且不再写「不循环」、界面文案行号落在适配器文件内、决策清单表恰好 4 行且每行都指到存在的正文（`下文第 N 条` 或 `§26.x`）。
+
+## 26.148 2026-12-06 MVP 口径定案与责任源对齐
+
+产品负责人于 2026-12-06 批准全量 MVP 落地，§26.2 四条口径与 Q-02 双一等交付边界正式定案并同步落盘：
+
+1. **责任源对齐**：`AGENTS.md` §1、`docs/product/MUXI_IMPLEMENTATION_GAP_AND_TASKS.md`、`docs/CHATGPT_DEVELOPMENT_HANDBOOK.md`、`src/main/workflows/short-drama-batch/workflow.ts` 统一为主交付 = 剪映草稿、校验过关的 MP4 同为一等交付物。
+2. **覆盖层库素材**：`from-variant.ts` 对项目内未登记的图片片尾/模板改用 `kind: "library"` + 实时 SHA-256 写入 CEP，不再静默丢轨；缺探测时长的未登记视频仍告警跳过。
+3. **视频模板循环**：`from-variant.ts` 对图片与视频模板统一写 `loop: true`，与 `jianying-adapter.ts` 重复铺满行为一致。
+4. **批次预算**：维持主轨硬约束 + 含片尾超上限给 `batch_total_with_outro` 提示不拒单。
+
+## 26.149 批次级「一草稿多时间线」与剪映 5.9.0 内置兼容骨架交付
+
+- **问题**：本机剪映 11.x 加密草稿库（`write_guard=refuse` / 无 5.9.x 种子）让真机草稿交付长期阻塞；同时单方案一草稿丢掉了同批次多条时间线横向对比能力（§26.5）。
+- **改法**：
+  - `jianying-adapter.ts` 的 `createNativeJianyingDrafts` 新增可选 `draftsDir` 与 `allowBundledSeed`（默认 `false` 保持原系统库严格守卫不变），并落地写前备份 `root_meta_info.json`；显式开启时可用经 `capcut-cli` 0.36.0 实测 `write_guard=ok` 的内置剪映 5.9.0 最小骨架生成草稿，绝不触碰系统高版本加密草稿库。
+  - 新增 `src/main/services/batch-draft-delivery.ts` 的 `exportBatchJianyingDraft` 及 IPC `muxi:delivery:exportBatchDraft`：将同批次多个已校验 CEP 一次性装配成一条含多时间线的原生剪映草稿；若系统草稿库体检不通过，自动安全降级输出到 `<projectRoot>/exports/jianying-drafts` 独立多时间线草稿包，并如实回传 `deliveryMode` 与 `modeNote`。
+
+
 

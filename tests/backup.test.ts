@@ -234,7 +234,19 @@ describe("project backup and restore", () => {
     fs.rmSync(mediaFile);
     const secretPath = path.join(tempRoot, "outside-secret.txt");
     fs.writeFileSync(secretPath, "TOP-SECRET-OUTSIDE-CONTENT");
-    fs.symlinkSync(secretPath, mediaFile, "file");
+    try {
+      fs.symlinkSync(secretPath, mediaFile, "file");
+    } catch (err) {
+      // 普通 Windows 账户无文件 symlink 权限（EPERM）时，改用免特权 NTFS junction 替换父目录，
+      // 同样真实验证逐级 lstat + realpath 对目录符号链接逃逸的拦截。
+      if (process.platform !== "win32" || (err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+      const mediaParent = path.dirname(mediaFile);
+      const outsideDir = path.join(tempRoot, "outside-media-dir");
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideDir, path.basename(mediaFile)), "TOP-SECRET-OUTSIDE-CONTENT");
+      fs.rmSync(mediaParent, { recursive: true, force: true });
+      fs.symlinkSync(outsideDir, mediaParent, "junction");
+    }
 
     let errorMessage = "";
     try {
@@ -258,8 +270,9 @@ describe("project backup and restore", () => {
     seedProject(db, tempRoot);
     const backup = createProjectBackup({ projectId: "p1", targetDir: backupDir, includeMedia: true });
     // 备份根目录本身的符号链接是合法使用方式（root 的 realpath 即自身基准）。
+    // Windows 上用免特权 junction 等价测试目录符号链接。
     const linkedRoot = path.join(tempRoot, "linked-backup");
-    fs.symlinkSync(backup.backupPath, linkedRoot, "dir");
+    fs.symlinkSync(backup.backupPath, linkedRoot, process.platform === "win32" ? "junction" : "dir");
     const restored = restoreProjectBackup({ backupPath: linkedRoot, targetDir: restoreDir });
     expect(restored.counts.assets).toBe(1);
     expect(fs.existsSync(restored.rootPath)).toBe(true);

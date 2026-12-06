@@ -317,25 +317,30 @@ export function AppShell() {
         跳到主要内容
       </a>
       <aside className="mui-sidebar">
-        <div className="px-4 pt-5 pb-4 flex items-center gap-3">
-          <div className="mui-logo-mark flex-shrink-0" />
+        <div className="mui-sidebar-brand">
+          <div className="mui-logo-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M4 18V6L12 13L20 6V18" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
           <div className="sidebar-brand-text min-w-0">
-            <div className="text-[16px] font-extrabold tracking-[0.16em] mui-glow-text">MUXI</div>
-            <div className="text-[10px] tracking-[0.12em]" style={{ color: "var(--color-text-dim)" }}>让创作更简单</div>
+            <div className="text-[15px] font-extrabold leading-tight mui-glow-text">MUXI</div>
+            <div className="text-[10.5px] mt-0.5 tracking-[0.06em]" style={{ color: "var(--color-text-dim)" }}>让创作更简单</div>
           </div>
         </div>
 
-        <div className="mui-sidebar-section px-3 pb-1">
-          <div className="nav-section mui-eyebrow px-2 mb-1.5">工作空间</div>
+        <div className="mui-sidebar-section">
+          <div className="nav-section">工作空间</div>
           <nav className="space-y-0.5" aria-label="主导航">
             {(workflowMode === "quick" ? primaryNav.filter((item) => item.to === "/") : primaryNav).map((item) => <NavItem key={item.to} item={item} projectId={projectId} activeOverride={item.to.includes("/workflow") && isWorkflowActive} />)}
+            <NavLink to="/projects" className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`} aria-label="项目管理" title="项目管理"><FolderOpen size={16} strokeWidth={1.8} className="flex-shrink-0" /><span className="nav-text truncate">项目管理</span></NavLink>
             <NavLink to="/agent" className={({ isActive }) => `mui-nav-item ${isActive ? "is-active" : ""}`} aria-label="Agent 工作台" title="Agent 工作台"><Bot size={16} strokeWidth={1.8} className="flex-shrink-0" /><span className="nav-text truncate">Agent 工作台</span></NavLink>
           </nav>
         </div>
 
         {projectId && (
-          <div className="mui-sidebar-section px-3 py-2">
-            <div className="nav-section mui-eyebrow px-2 mb-1.5">
+          <div className="mui-sidebar-section">
+            <div className="nav-section">
               {workflowMode === "quick" ? "四步生产流程" : "专业工作台"}
             </div>
             <nav className="space-y-0.5">
@@ -347,30 +352,29 @@ export function AppShell() {
         )}
 
         {workflowMode === "pro" && (
-          <div className="mui-sidebar-section px-3 py-2">
-            <div className="nav-section mui-eyebrow px-2 mb-1.5">专业工具</div>
+          <div className="mui-sidebar-section">
+            <div className="nav-section">专业工具</div>
             <nav className="space-y-0.5">
               {secondaryNav.map((item) => <NavItem key={item.to} item={item} projectId={projectId} />)}
             </nav>
           </div>
         )}
 
-        <div className="sidebar-assistant px-3 mt-auto mb-2">
+        <div className="sidebar-assistant">
           <div className="mui-assistant">
             <div className="mui-avatar">幕</div>
             <div className="mui-bubble min-w-0">
               {overview
-                ? "本地状态已同步，随时可以继续。"
-                : "选好项目后，我会把下一步告诉你。"}
+                ? "本地已同步，随时继续。"
+                : "选定项目后获取下一步建议。"}
             </div>
           </div>
         </div>
 
-        <div className="mui-sidebar-section px-3 pb-3 space-y-1 relative z-10">
-          <div className="sidebar-footnote rounded-lg px-2.5 py-2 text-[10px] flex items-center gap-1.5"
-            style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)", color: "var(--color-text-dim)" }}>
-            <HardDrive size={11} style={{ color: "var(--color-mint)" }} />
-            本机运行 · 素材不出本机
+        <div className="mui-sidebar-foot space-y-0.5 relative z-10">
+          <div className="sidebar-footnote">
+            <HardDrive size={12} style={{ color: "var(--color-mint)" }} />
+            <span className="truncate">本机运行 · 素材不出本机</span>
           </div>
           <NavLink
             to="/help"
@@ -393,13 +397,15 @@ export function AppShell() {
 
       <div className="mui-main">
         <header className="mui-topbar">
-          <div className="mui-topbar-context flex items-center gap-2 min-w-0">
-            <FolderOpen size={14} style={{ color: "var(--color-primary)" }} />
-            <span className="text-[13px] font-semibold truncate max-w-[240px]" title={projectName || undefined}>
+          <div className="mui-topbar-context">
+            <span className="mui-topbar-project-icon" aria-hidden="true">
+              <FolderOpen size={13} />
+            </span>
+            <span className="text-[13.5px] font-semibold truncate max-w-[240px]" title={projectName || undefined}>
               {projectName || "MUXI 工作台"}
             </span>
             {rootPath && (
-              <span className="mui-topbar-path text-[10px] truncate max-w-[300px] hidden 2xl:block" style={{ color: "var(--color-text-dim)" }} title={rootPath}>
+              <span className="mui-topbar-path text-[11px] font-mono truncate max-w-[280px] hidden 2xl:block" style={{ color: "var(--color-text-dim)" }} title={rootPath}>
                 {rootPath}
               </span>
             )}
@@ -473,7 +479,7 @@ export function AppShell() {
               小幕
             </Button>
             {!projectId && (
-              <Button variant="primary" size="sm" onClick={() => navigate("/projects")}>
+              <Button variant="default" size="sm" onClick={() => navigate("/projects")}>
                 选择项目
               </Button>
             )}
@@ -498,7 +504,7 @@ export function AppShell() {
               <span className="mui-status-secondary-optional">导出 {overview.export_count}</span>
             </span>
           )}
-          <span className="ml-auto">MUXI v0.2.3 · Local-first</span>
+          <span className="ml-auto">MUXI v0.3.0 · Local-first</span>
         </footer>
       </div>
 
@@ -547,10 +553,10 @@ export function AppShell() {
             </IconButton>
           </div>
           <div className="mui-assistant-content space-y-3">
-            <div className="mui-bubble" style={{ background: "rgba(240,166,60,0.12)", border: "1px solid rgba(240,166,60,0.22)" }}>
+            <div className="mui-assistant-message">
               {message}
             </div>
-            <div className="mui-card-flat p-3 space-y-2">
+            <div className="mui-card-flat p-3.5 space-y-2">
               <div className="mui-eyebrow">真实状态</div>
               {[
                 ["素材", overview?.asset_count ?? 0],
@@ -560,45 +566,45 @@ export function AppShell() {
                 ["已完成渲染", overview?.completed_renders ?? 0],
                 ["导出记录", overview?.export_count ?? 0],
               ].map(([label, value]) => (
-                <div key={String(label)} className="flex justify-between gap-3">
+                <div key={String(label)} className="flex justify-between gap-3 text-[12px]">
                   <span style={{ color: "var(--color-text-muted)" }}>{label}</span>
-                  <span className="font-semibold">{value}</span>
+                  <span className="font-semibold tabular-nums">{value}</span>
                 </div>
               ))}
             </div>
-            <div className="mui-card-flat p-3 space-y-1.5" style={{ color: "var(--color-text-muted)" }}>
-              <div className="mui-eyebrow">下一步</div>
+            <div className="mui-card-flat p-2.5 space-y-0.5">
+              <div className="mui-eyebrow px-2 pt-1 pb-1">下一步</div>
               <button
-                className="flex items-center justify-between w-full text-left"
+                className="mui-assistant-action-row"
                 onClick={() => { if (projectId) navigate("/project/" + projectId + "/agent"); setAssistantOpen(false); }}
               >
-                <span>进入小幕智能体工作台</span><ChevronRight size={12} />
+                <span>进入小幕智能体工作台</span><ChevronRight size={13} />
               </button>
-              <button className="flex items-center justify-between w-full text-left" onClick={() => navigate("/projects")}>
-                <span>回到项目总览</span><ChevronRight size={12} />
+              <button className="mui-assistant-action-row" onClick={() => navigate("/projects")}>
+                <span>回到项目总览</span><ChevronRight size={13} />
               </button>
               {projectId && (
-                <button className="flex items-center justify-between w-full text-left" onClick={() => navigate(`/project/${projectId}/tasks`)}>
-                  <span>查看任务中心</span><ChevronRight size={12} />
+                <button className="mui-assistant-action-row" onClick={() => navigate(`/project/${projectId}/tasks`)}>
+                  <span>查看任务中心</span><ChevronRight size={13} />
                 </button>
               )}
             </div>
             {pageHelpArticle && (
-              <div className="mui-card-flat p-3 space-y-1.5" data-testid="assistant-related-help">
-                <div className="mui-eyebrow">当前页面相关帮助</div>
+              <div className="mui-card-flat p-2.5 space-y-0.5" data-testid="assistant-related-help">
+                <div className="mui-eyebrow px-2 pt-1 pb-1">当前页面相关帮助</div>
                 <button
-                  className="flex items-center justify-between w-full text-left text-[11px]"
+                  className="mui-assistant-action-row"
                   data-testid="assistant-open-help"
                   onClick={() => { navigate(`/help/${pageHelpArticle.id}`); setAssistantOpen(false); }}
                 >
-                  <span className="min-w-0 truncate">{pageHelpArticle.title}</span><ChevronRight size={12} className="flex-shrink-0" />
+                  <span className="min-w-0 truncate">{pageHelpArticle.title}</span><ChevronRight size={13} className="flex-shrink-0" />
                 </button>
-                <button className="flex items-center justify-between w-full text-left text-[11px]" onClick={() => { navigate("/help"); setAssistantOpen(false); }}>
-                  <span>打开帮助中心</span><ChevronRight size={12} />
+                <button className="mui-assistant-action-row" onClick={() => { navigate("/help"); setAssistantOpen(false); }}>
+                  <span>打开帮助中心</span><ChevronRight size={13} />
                 </button>
               </div>
             )}
-            <p className="text-[10px]" style={{ color: "var(--color-text-dim)" }}>
+            <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-dim)" }}>
               小幕只读取本地数据库与任务状态，不会自动上传素材或产生云端费用。
             </p>
           </div>

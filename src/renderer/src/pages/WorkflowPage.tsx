@@ -277,165 +277,354 @@ export function WorkflowPage() {
   });
 
   return (
-    <div className="mui-workflow-page mx-auto w-full max-w-[1440px] space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="mt-1 text-2xl font-semibold text-slate-100">{projectName} · 生产工作流</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">四个创作阶段，明确每一步的输入、产出和人工确认边界；下方保留五个执行检查点。状态依据项目现有真实统计推导，不代表任务正在自动运行。</p>
+    <div className="mui-workflow-page space-y-5">
+      <header className="mui-page-head !mb-0">
+        <div className="min-w-0">
+          <div className="mui-eyebrow mb-1.5">PRODUCTION WORKFLOW</div>
+          <h1 className="text-[22px] font-bold tracking-[-0.025em]" style={{ color: "var(--color-text)" }}>{projectName} · 生产工作流</h1>
+          <p className="mt-1.5 max-w-2xl text-[13px] leading-6" style={{ color: "var(--color-text-muted)" }}>四个创作阶段，明确每一步的输入、产出和人工确认边界；下方保留五个执行检查点。状态依据项目现有真实统计推导，不代表任务正在自动运行。</p>
         </div>
-        <div className="flex flex-wrap gap-2"><Button variant="default" icon={ListChecks} onClick={() => navigate(`/project/${projectId}/tasks`)}>任务中心</Button><Button variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>切换到 AI 智能体</Button></div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="default" icon={ListChecks} onClick={() => navigate(`/project/${projectId}/tasks`)}>任务中心</Button>
+          <Button variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>切换到 AI 智能体</Button>
+        </div>
       </header>
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {!loading && !overview ? (
-        <div className="rounded-xl border border-slate-700 bg-slate-900/60 p-6">
-          <h2 className="text-base font-semibold text-slate-100">暂时无法打开这个项目</h2>
-          <p className="mt-2 text-sm text-slate-400">项目可能已被删除，或本机项目数据暂时不可用。返回首页后重新选择项目。</p>
+        <div className="mui-workflow-card">
+          <h2 className="text-[15px] font-semibold" style={{ color: "var(--color-text)" }}>暂时无法打开这个项目</h2>
+          <p className="mt-2 text-[13px]" style={{ color: "var(--color-text-muted)" }}>项目可能已被删除，或本机项目数据暂时不可用。返回首页后重新选择项目。</p>
           <Button className="mt-4" variant="default" onClick={() => navigate("/")}>返回首页</Button>
         </div>
       ) : (
       <>
-      {overview && <section className="mui-workflow-project-context rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold text-slate-200">项目共享上下文</div><div className="mt-1 text-xs text-slate-400">素材 {overview.asset_count} · 已识别 {overview.analyzed_count} · 待审核 {overview.pending_candidates} · 已批准 {overview.approved_candidates} · 已渲染 {overview.completed_renders} · 已导出 {overview.export_count}</div></div><div className="flex flex-wrap gap-2"><Chip tone={["available","empty"].includes(overview.root_status)?"mint":"warning"}>{["available","empty"].includes(overview.root_status)?"项目目录可用":"项目目录需检查"}</Chip><Chip tone={overview.rights_confirmed_at?"mint":"warning"}>{overview.rights_confirmed_at?"授权已记录":"授权未记录"}</Chip></div></div>
-      </section>}
-      {overview && progress && <section className="mui-workflow-overview rounded-xl border border-sky-900/60 bg-sky-950/20 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><div className="text-xs font-semibold text-slate-100">四阶段流程 · 五个执行检查点</div><p className="mt-1 text-xs text-slate-400">已有真实产出检查点：{progress.completed}/{progress.total}。这不是任务执行百分比，也不代表 QA 或交付批准。</p></div>
-          <Chip tone={progress.completed === progress.total ? "mint" : "primary"}>{progress.completed === progress.total ? "五个检查点均有产出" : "下一步：" + (routes.find((stage) => stage.key === progress.next)?.title || "查看记录")}</Chip>
-        </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="四阶段流程">
-          {chapters.map((chapter, index) => <button key={chapter.title} type="button" onClick={() => navigate(`/project/${projectId}/${chapter.route}`)}
-            className="rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            style={{ borderColor: chapter.state === "active" ? "var(--workspace-border)" : "var(--color-border)", background: chapter.state === "active" ? "var(--workspace-tint)" : "var(--glass-bg-soft)" }}>
-            <div className="flex items-center justify-between gap-2"><span className="text-[9px]" style={{ color: "var(--color-text-dim)" }}>0{index + 1}</span><span className="h-1.5 w-1.5 rounded-full" style={{ background: chapter.state === "done" ? "var(--color-mint)" : chapter.state === "active" ? "var(--color-primary)" : "var(--color-border-strong)" }} /></div>
-            <div className="mt-1 truncate text-[11px] font-medium" style={{ color: "var(--color-text)" }}>{chapter.title}</div>
-            <div className="mt-0.5 text-[9px]" style={{ color: "var(--color-text-muted)" }}>{chapter.state === "done" ? "已有产出" : chapter.state === "active" ? "当前推进" : "等待前序"}</div>
-          </button>)}
-        </div>
-        <div className="mt-3 grid grid-cols-5 gap-1.5" aria-label="五个执行检查点产出概览">
-          {routes.map((stage) => <div key={stage.key} className="min-w-0">
-            <div className="h-1.5 rounded-full" style={{ background: stage.state === "done" ? "var(--color-mint)" : "var(--color-border)" }} />
-            <div className="mt-1 truncate text-[10px] text-slate-400">{stage.title}</div>
-          </div>)}
-        </div>
-      </section>}
-            {maintenance && <section className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h2 className="text-sm font-semibold text-slate-100">共享任务与产物记录</h2><p className="mt-1 text-xs text-slate-400">与 Agent 工作区读取同一份持久化工作流数据</p></div>
-          <Button size="sm" variant="ghost" onClick={()=>navigate(`/project/${projectId}/tasks`)}>查看任务详情</Button>
-        </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-          {[
-            ["阶段记录",maintenance.stages.length],
-            ["持久化产物",maintenance.artifactCount],
-            ["产物引用空间",formatBytes(maintenance.referencedBytes)],
-            ["复用产物",maintenance.reusedArtifactCount],
-            ["进行中任务",activeTaskCount === null ? "暂不可用" : activeTaskCount],
-          ].map(([label,value])=><div key={String(label)} className="rounded-lg border border-slate-700/70 bg-slate-950/35 px-3 py-2"><div className="text-[10px] text-slate-400">{label}</div><div className="mt-1 text-base font-semibold tabular-nums text-slate-100">{value}</div></div>)}
-        </div>
-        {maintenance.stages.length>0 && <div className="mt-3 flex flex-wrap gap-2">
-          {[
-            ["执行中",maintenance.stages.filter(stage=>stage.status==="running").length,"text-sky-300"],
-            ["失败",maintenance.stages.filter(stage=>stage.status==="failed").length,"text-rose-300"],
-            ["已完成",maintenance.stages.filter(stage=>stage.status==="completed").length,"text-emerald-300"],
-          ].map(([label,count,color])=><span key={String(label)} className={`rounded-md border border-slate-700 px-2 py-1 text-[10px] ${color}`}>{label} {count}</span>)}
-        </div>}
-        {maintenance.stages.some((stage) => stage.status === "failed") && <div className="mt-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div><div className="text-xs font-semibold text-rose-200">发现失败的工作流阶段</div><p className="mt-1 text-[10px] text-rose-200/70">查看失败原因、验证记录与依赖状态后，再决定是否重置并重新排队。</p></div>
-            <Button size="sm" variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>打开维护中心</Button>
-          </div>
-          <div className="mt-2 space-y-1.5">
-            {maintenance.stages.filter((stage) => stage.status === "failed").slice(0, 3).map((stage) => <div key={stage.runId + ":" + stage.stageId} className="rounded-md bg-slate-950/35 px-2.5 py-2 text-[10px]">
-              <div className="font-medium text-slate-200">{stage.stageId} · 第 {stage.attempt} 次尝试</div>
-              <div className="mt-0.5 text-rose-200/80">{stage.error || "阶段失败，尚无错误摘要"}</div>
-            </div>)}
-          </div>
-        </div>}
-      </section>}
-      <section className="mui-workflow-runs rounded-xl border border-slate-700/70 bg-slate-900/60 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><h2 className="text-sm font-semibold text-slate-100">工作流运行记录</h2><p className="mt-1 text-xs text-slate-400">持久化运行、真实阶段执行、依赖状态、审批边界、事件和产物。</p></div>
-          <span className="text-[10px] text-slate-400">{workflowRuns.length} 条运行记录</span>
-        </div>
-        {workflowRuns.length === 0 ? <p className="text-xs text-slate-400">当前项目尚无工作流运行记录。可以从 AI 智能体创建一条待执行工作流。</p> : <>
-          <select className="mui-input w-full sm:max-w-sm" value={selectedRunId} onChange={(event) => setSelectedRunId(event.target.value)}>
-            {workflowRuns.map((run) => <option key={run.id} value={run.id}>{run.title} · {run.status} · {run.id.slice(0,8)}</option>)}
-          </select>
-          {selectedRun && <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-medium text-slate-200">{selectedRun.title}</span><div className="flex flex-wrap items-center gap-2"><span className="text-slate-400">{selectedRun.status} · {new Date(selectedRun.createdAt).toLocaleString()}</span>{["queued","paused"].includes(selectedRun.status) && selectedRun.stages.some((stage) => stage.status === "pending" || stage.status === "ready") && !selectedRun.stages.some((stage) => stage.status === "blocked" || stage.status === "failed") && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id)}>继续调度</Button>}</div></div>
-            {selectedRun.stages.map((stage) => {
-              const stageEvents = workflowEvents.filter((event) => event.stageId === stage.id);
-              const linkedJobs = stageRenderJobs.filter((view) => view.link.stageKey === stage.id);
-              return <div key={stage.id} className="mui-workflow-stage-card rounded-lg border border-slate-700/70 bg-slate-950/40 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-slate-200">{stage.title}</div><div className="flex flex-wrap items-center gap-2"><Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" || stage.status === "blocked" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>{stage.status === "blocked" && stage.error === "该阶段需要用户明确批准后才能执行" && <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id,stage.id)}>批准并执行</Button>}{stage.status === "failed" && <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id,stage.id)}>重新排队</Button>}{["completed","failed","blocked","skipped"].includes(stage.status) && <Button size="sm" variant="ghost" disabled={workflowActionBusy || selectedRun.stages.some((item) => item.status === "running")} onClick={() => void invalidateWorkflowStage(selectedRun.id,stage.id)}>失效此阶段及下游</Button>}</div></div>
-              <div className="mt-1 text-[10px] text-slate-400">阶段任务 ID：{selectedRun.id.slice(0,8)}/{stage.id} · 第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}</div>
-              {stage.id === "duration-solver" && <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-800/50 bg-amber-950/15 px-2.5 py-2 text-[10px] text-amber-100/90"><span>先到高光审核批准至少一条具备可追溯证据的候选，再批准组合求解；模型生成的候选默认仍是待审核。</span><Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/candidates`)}>打开高光审核</Button></div>}
-              {stage.dependsOn.some((dependency) => selectedRun.stages.find((item) => item.id === dependency)?.status !== "completed" && selectedRun.stages.find((item) => item.id === dependency)?.status !== "skipped") && <div className="mt-1 text-[10px] text-amber-300">依赖尚未全部完成；当前阶段不能视为就绪。</div>}
-              {stage.error && <div className="mt-1 text-[11px] text-rose-300">{stage.error}</div>}
-              {stage.artifacts.length > 0 && <div className="mt-2 space-y-1.5">
-                <div className="text-[10px] font-medium text-slate-400">阶段产物（{stage.artifacts.length}）</div>
-                {stage.artifacts.map((artifact) => <div key={artifact.key} className="rounded bg-slate-800/80 px-2.5 py-2 text-[10px] text-slate-300">
-                  <div className="font-medium">{artifact.key} · {artifact.mediaType}</div>
-                  <div className="mt-0.5 break-all text-slate-500">{artifact.uri}</div>
-                  {artifact.sha256 && <div className="mt-0.5 break-all text-slate-500">SHA-256：{artifact.sha256}</div>}
-                </div>)}
-              </div>}
-              {linkedJobs.length > 0 && <div className="mt-2 space-y-1.5">
-                <div className="text-[10px] font-medium text-slate-400">关联渲染任务（{linkedJobs.length}）</div>
-                {linkedJobs.map((view) => <div key={view.link.id} className="rounded bg-slate-800/80 px-2.5 py-2 text-[10px] text-slate-300">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium">渲染任务 {view.job.id.slice(0, 8)} · {view.job.status}</span>
-                    <Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/tasks?task=${view.job.id}`)}>查看任务</Button>
-                  </div>
-                  <div className="mt-0.5 text-slate-500">阶段 {view.link.stageKey}{view.link.idempotencyKey ? ` · 幂等键 ${view.link.idempotencyKey}` : ""} · 关联于 {new Date(view.link.linkedAt).toLocaleString()}</div>
-                  <div className="mt-0.5 text-slate-500">{view.job.progress_stage}{view.job.progress_percent !== null ? ` · ${view.job.progress_percent}%` : ""} · 更新于 {new Date(view.job.updated_at).toLocaleString()}</div>
-                  {view.job.error_message && <div className="mt-0.5 break-all text-rose-300">{view.job.error_message}</div>}
-                </div>)}
-              </div>}
-              <div className="mt-2 rounded-md border border-slate-700/70 bg-slate-900/50 p-2">
-                <div className="mb-1 text-[10px] font-medium text-slate-400">本阶段执行事件 · {stageEvents.length} 条</div>
-                {stageEvents.length ? <div className="max-h-28 space-y-1 overflow-auto">
-                  {stageEvents.slice(-8).map((event) => <div key={event.sequence} className="text-[10px]">
-                    <div className="flex flex-wrap justify-between gap-2 text-slate-500"><span>#{event.sequence} · {event.type}</span><span>{new Date(event.createdAt).toLocaleString()}</span></div>
-                    <div className="mt-0.5 text-slate-300">{event.message}</div>
-                  </div>)}
-                </div> : <p className="text-[10px] text-slate-500">暂无该阶段事件。</p>}
+      {overview && (
+        <section className="mui-workflow-card mui-workflow-project-context">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[13px] font-semibold" style={{ color: "var(--color-text)" }}>项目共享上下文</div>
+              <div className="mt-1 text-[12px] tabular-nums" style={{ color: "var(--color-text-muted)" }}>
+                素材 {overview.asset_count} · 已识别 {overview.analyzed_count} · 待审核 {overview.pending_candidates} · 已批准 {overview.approved_candidates} · 已渲染 {overview.completed_renders} · 已导出 {overview.export_count}
               </div>
-            </div>;
-            })}
-            {selectedRun.stages.some((stage) => stage.id === "human-review" && stage.status === "completed") && <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-[11px] leading-5 text-amber-100/90">自动处理阶段已完成，交付验收报告仍标记为“待人工验收”。交付物以阶段产物为准：环境与门禁满足时生成剪映原生草稿，否则保留标准化交付包；两者都不代表已完成软件导入、视频渲染或最终导出。</div>}
-            <div className="border-t border-slate-700 pt-3"><div className="mb-2 text-xs font-semibold text-slate-200">运行事件</div>
-              {workflowEvents.length === 0 ? <p className="text-[10px] text-slate-400">暂无事件记录。</p> : <div className="max-h-48 space-y-1 overflow-auto">{workflowEvents.slice(-30).map((event) => <div key={event.sequence} className="rounded bg-slate-950/40 px-2.5 py-2 text-[10px]"><div className="flex flex-wrap justify-between gap-2 text-slate-400"><span>#{event.sequence} · {event.type}{event.stageId ? " / " + event.stageId : ""}</span><span>{new Date(event.createdAt).toLocaleString()}</span></div><div className="mt-0.5 text-slate-300">{event.message}</div></div>)}</div>}
             </div>
-          </div>}
-        </>}
+            <div className="flex flex-wrap gap-2">
+              <Chip tone={["available", "empty"].includes(overview.root_status) ? "mint" : "warning"}>
+                {["available", "empty"].includes(overview.root_status) ? "项目目录可用" : "项目目录需检查"}
+              </Chip>
+              <Chip tone={overview.rights_confirmed_at ? "mint" : "warning"}>
+                {overview.rights_confirmed_at ? "授权已记录" : "授权未记录"}
+              </Chip>
+            </div>
+          </div>
+        </section>
+      )}
+      {overview && progress && (
+        <section className="mui-workflow-card mui-workflow-overview">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[13.5px] font-semibold" style={{ color: "var(--color-text)" }}>四阶段流程 · 五个执行检查点</div>
+              <p className="mt-1 text-[12px]" style={{ color: "var(--color-text-muted)" }}>已有真实产出检查点：{progress.completed}/{progress.total}。这不是任务执行百分比，也不代表 QA 或交付批准。</p>
+            </div>
+            <Chip tone={progress.completed === progress.total ? "mint" : "primary"}>
+              {progress.completed === progress.total ? "五个检查点均有产出" : "下一步：" + (routes.find((stage) => stage.key === progress.next)?.title || "查看记录")}
+            </Chip>
+          </div>
+          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4" aria-label="四阶段流程">
+            {chapters.map((chapter, index) => (
+              <button
+                key={chapter.title}
+                type="button"
+                onClick={() => navigate(`/project/${projectId}/${chapter.route}`)}
+                className={`mui-stage-step-btn ${chapter.state === "active" ? "is-active" : ""}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10.5px] font-semibold" style={{ color: chapter.state === "active" ? "var(--color-primary)" : "var(--color-text-dim)" }}>0{index + 1}</span>
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: chapter.state === "done" ? "var(--color-mint)" : chapter.state === "active" ? "var(--color-primary)" : "var(--color-border-strong)" }} />
+                </div>
+                <div className="mt-1 truncate text-[12.5px] font-semibold" style={{ color: "var(--color-text)" }}>{chapter.title}</div>
+                <div className="mt-0.5 text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                  {chapter.state === "done" ? "已有产出" : chapter.state === "active" ? "当前推进" : "等待前序"}
+                </div>
+              </button>
+            ))}
+          </div>
+          <div className="mt-3.5 grid grid-cols-5 gap-2" aria-label="五个执行检查点产出概览">
+            {routes.map((stage) => (
+              <div key={stage.key} className="min-w-0">
+                <div className="h-1.5 rounded-full" style={{ background: stage.state === "done" ? "var(--color-mint)" : "var(--color-border)" }} />
+                <div className="mt-1.5 truncate text-[11px]" style={{ color: "var(--color-text-muted)" }}>{stage.title}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {maintenance && (
+        <section className="mui-workflow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-[14px] font-semibold" style={{ color: "var(--color-text)" }}>共享任务与产物记录</h2>
+              <p className="mt-1 text-[12px]" style={{ color: "var(--color-text-muted)" }}>与 Agent 工作区读取同一份持久化工作流数据</p>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/tasks`)}>查看任务详情</Button>
+          </div>
+          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
+            {[
+              ["阶段记录", maintenance.stages.length],
+              ["持久化产物", maintenance.artifactCount],
+              ["产物引用空间", formatBytes(maintenance.referencedBytes)],
+              ["复用产物", maintenance.reusedArtifactCount],
+              ["进行中任务", activeTaskCount === null ? "暂不可用" : activeTaskCount],
+            ].map(([label, value]) => (
+              <div key={String(label)} className="mui-workflow-subbox">
+                <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>{label}</div>
+                <div className="mt-1 text-[18px] font-bold tabular-nums" style={{ color: "var(--color-text)" }}>{value}</div>
+              </div>
+            ))}
+          </div>
+          {maintenance.stages.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {([
+                ["执行中", maintenance.stages.filter((stage) => stage.status === "running").length, "primary"],
+                ["失败", maintenance.stages.filter((stage) => stage.status === "failed").length, "danger"],
+                ["已完成", maintenance.stages.filter((stage) => stage.status === "completed").length, "mint"],
+              ] as const).map(([label, count, tone]) => (
+                <Chip key={label} tone={tone}>{label} {count}</Chip>
+              ))}
+            </div>
+          )}
+          {maintenance.stages.some((stage) => stage.status === "failed") && (
+            <div className="mt-3 rounded-lg border p-3.5" style={{ background: "var(--notice-bg-danger)", borderColor: "var(--notice-border-danger-strong)" }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[12.5px] font-semibold" style={{ color: "var(--color-error)" }}>发现失败的工作流阶段</div>
+                  <p className="mt-0.5 text-[11.5px]" style={{ color: "var(--color-text-muted)" }}>查看失败原因、验证记录与依赖状态后，再决定是否重置并重新排队。</p>
+                </div>
+                <Button size="sm" variant="default" onClick={() => navigate(`/project/${projectId}/agent`)}>打开维护中心</Button>
+              </div>
+              <div className="mt-2.5 space-y-1.5">
+                {maintenance.stages.filter((stage) => stage.status === "failed").slice(0, 3).map((stage) => (
+                  <div key={stage.runId + ":" + stage.stageId} className="rounded-md px-3 py-2 text-[11.5px]" style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}>
+                    <div className="font-semibold" style={{ color: "var(--color-text)" }}>{stage.stageId} · 第 {stage.attempt} 次尝试</div>
+                    <div className="mt-0.5" style={{ color: "var(--color-error)" }}>{stage.error || "阶段失败，尚无错误摘要"}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+      <section className="mui-workflow-card mui-workflow-runs space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[14px] font-semibold" style={{ color: "var(--color-text)" }}>工作流运行记录</h2>
+            <p className="mt-1 text-[12px]" style={{ color: "var(--color-text-muted)" }}>持久化运行、真实阶段执行、依赖状态、审批边界、事件和产物。</p>
+          </div>
+          <Chip>{workflowRuns.length} 条运行记录</Chip>
+        </div>
+        {workflowRuns.length === 0 ? (
+          <p className="text-[12.5px]" style={{ color: "var(--color-text-muted)" }}>当前项目尚无工作流运行记录。可以从 AI 智能体创建一条待执行工作流。</p>
+        ) : (
+          <>
+            <select className="mui-input w-full sm:max-w-sm" value={selectedRunId} onChange={(event) => setSelectedRunId(event.target.value)}>
+              {workflowRuns.map((run) => <option key={run.id} value={run.id}>{run.title} · {run.status} · {run.id.slice(0, 8)}</option>)}
+            </select>
+            {selectedRun && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+                  <span className="font-semibold" style={{ color: "var(--color-text)" }}>{selectedRun.title}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span style={{ color: "var(--color-text-muted)" }}>{selectedRun.status} · {new Date(selectedRun.createdAt).toLocaleString()}</span>
+                    {["queued", "paused"].includes(selectedRun.status) && selectedRun.stages.some((stage) => stage.status === "pending" || stage.status === "ready") && !selectedRun.stages.some((stage) => stage.status === "blocked" || stage.status === "failed") && (
+                      <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id)}>继续调度</Button>
+                    )}
+                  </div>
+                </div>
+                {selectedRun.stages.map((stage) => {
+                  const stageEvents = workflowEvents.filter((event) => event.stageId === stage.id);
+                  const linkedJobs = stageRenderJobs.filter((view) => view.link.stageKey === stage.id);
+                  return (
+                    <div key={stage.id} className="mui-workflow-stage-card">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[13px] font-semibold" style={{ color: "var(--color-text)" }}>{stage.title}</div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Chip tone={stage.status === "completed" ? "mint" : stage.status === "failed" || stage.status === "blocked" ? "warning" : stage.status === "running" ? "primary" : "neutral"}>{stage.status}</Chip>
+                          {stage.status === "blocked" && stage.error === "该阶段需要用户明确批准后才能执行" && (
+                            <Button size="sm" variant="primary" disabled={workflowActionBusy} onClick={() => void dispatchWorkflow(selectedRun.id, stage.id)}>批准并执行</Button>
+                          )}
+                          {stage.status === "failed" && (
+                            <Button size="sm" variant="ghost" disabled={workflowActionBusy} onClick={() => void retryWorkflowStage(selectedRun.id, stage.id)}>重新排队</Button>
+                          )}
+                          {["completed", "failed", "blocked", "skipped"].includes(stage.status) && (
+                            <Button size="sm" variant="ghost" disabled={workflowActionBusy || selectedRun.stages.some((item) => item.status === "running")} onClick={() => void invalidateWorkflowStage(selectedRun.id, stage.id)}>失效此阶段及下游</Button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mt-1 text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                        阶段任务 ID：{selectedRun.id.slice(0, 8)}/{stage.id} · 第 {stage.attempt} 次尝试 · 依赖：{stage.dependsOn.length ? stage.dependsOn.join("、") : "无"}{stage.validation ? " · 验证：" + stage.validation.status : ""}
+                      </div>
+                      {stage.id === "duration-solver" && (
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11.5px]"
+                          style={{ background: "var(--notice-bg-warning)", borderColor: "var(--notice-border-warning)", color: "var(--color-warning)" }}>
+                          <span>先到高光审核批准至少一条具备可追溯证据的候选，再批准组合求解；模型生成的候选默认仍是待审核。</span>
+                          <Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/candidates`)}>打开高光审核</Button>
+                        </div>
+                      )}
+                      {stage.dependsOn.some((dependency) => selectedRun.stages.find((item) => item.id === dependency)?.status !== "completed" && selectedRun.stages.find((item) => item.id === dependency)?.status !== "skipped") && (
+                        <div className="mt-1.5 text-[11px]" style={{ color: "var(--color-warning)" }}>依赖尚未全部完成；当前阶段不能视为就绪。</div>
+                      )}
+                      {stage.error && <div className="mt-1.5 text-[11.5px]" style={{ color: "var(--color-error)" }}>{stage.error}</div>}
+                      {stage.artifacts.length > 0 && (
+                        <div className="mt-2.5 space-y-1.5">
+                          <div className="text-[11px] font-medium" style={{ color: "var(--color-text-muted)" }}>阶段产物（{stage.artifacts.length}）</div>
+                          {stage.artifacts.map((artifact) => (
+                            <div key={artifact.key} className="mui-workflow-subbox text-[11px]">
+                              <div className="font-semibold" style={{ color: "var(--color-text)" }}>{artifact.key} · {artifact.mediaType}</div>
+                              <div className="mt-0.5 break-all font-mono text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>{artifact.uri}</div>
+                              {artifact.sha256 && <div className="mt-0.5 break-all font-mono text-[10.5px]" style={{ color: "var(--color-text-dim)" }}>SHA-256：{artifact.sha256}</div>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {linkedJobs.length > 0 && (
+                        <div className="mt-2.5 space-y-1.5">
+                          <div className="text-[11px] font-medium" style={{ color: "var(--color-text-muted)" }}>关联渲染任务（{linkedJobs.length}）</div>
+                          {linkedJobs.map((view) => (
+                            <div key={view.link.id} className="mui-workflow-subbox text-[11px]">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold" style={{ color: "var(--color-text)" }}>渲染任务 {view.job.id.slice(0, 8)} · {view.job.status}</span>
+                                <Button size="sm" variant="ghost" onClick={() => navigate(`/project/${projectId}/tasks?task=${view.job.id}`)}>查看任务</Button>
+                              </div>
+                              <div className="mt-0.5" style={{ color: "var(--color-text-dim)" }}>阶段 {view.link.stageKey}{view.link.idempotencyKey ? ` · 幂等键 ${view.link.idempotencyKey}` : ""} · 关联于 {new Date(view.link.linkedAt).toLocaleString()}</div>
+                              <div className="mt-0.5" style={{ color: "var(--color-text-dim)" }}>{view.job.progress_stage}{view.job.progress_percent !== null ? ` · ${view.job.progress_percent}%` : ""} · 更新于 {new Date(view.job.updated_at).toLocaleString()}</div>
+                              {view.job.error_message && <div className="mt-0.5 break-all" style={{ color: "var(--color-error)" }}>{view.job.error_message}</div>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-2.5 rounded-lg border p-2.5" style={{ borderColor: "var(--color-border)", background: "var(--color-surface)" }}>
+                        <div className="mb-1 text-[11px] font-medium" style={{ color: "var(--color-text-muted)" }}>本阶段执行事件 · {stageEvents.length} 条</div>
+                        {stageEvents.length ? (
+                          <div className="max-h-28 space-y-1.5 overflow-auto">
+                            {stageEvents.slice(-8).map((event) => (
+                              <div key={event.sequence} className="text-[11px]">
+                                <div className="flex flex-wrap justify-between gap-2" style={{ color: "var(--color-text-dim)" }}>
+                                  <span>#{event.sequence} · {event.type}</span>
+                                  <span>{new Date(event.createdAt).toLocaleString()}</span>
+                                </div>
+                                <div className="mt-0.5" style={{ color: "var(--color-text-soft)" }}>{event.message}</div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : <p className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>暂无该阶段事件。</p>}
+                      </div>
+                    </div>
+                  );
+                })}
+                {selectedRun.stages.some((stage) => stage.id === "human-review" && stage.status === "completed") && (
+                  <div className="mui-help-note">
+                    自动处理阶段已完成，交付验收报告仍标记为“待人工验收”。交付物以阶段产物为准：环境与门禁满足时生成剪映原生草稿，否则保留标准化交付包；两者都不代表已完成软件导入、视频渲染或最终导出。
+                  </div>
+                )}
+                <div className="border-t pt-3" style={{ borderColor: "var(--color-border)" }}>
+                  <div className="mb-2 text-[12.5px] font-semibold" style={{ color: "var(--color-text)" }}>运行事件</div>
+                  {workflowEvents.length === 0 ? (
+                    <p className="text-[11.5px]" style={{ color: "var(--color-text-muted)" }}>暂无事件记录。</p>
+                  ) : (
+                    <div className="max-h-48 space-y-1.5 overflow-auto">
+                      {workflowEvents.slice(-30).map((event) => (
+                        <div key={event.sequence} className="mui-workflow-subbox text-[11px]">
+                          <div className="flex flex-wrap justify-between gap-2" style={{ color: "var(--color-text-dim)" }}>
+                            <span>#{event.sequence} · {event.type}{event.stageId ? " / " + event.stageId : ""}</span>
+                            <span>{new Date(event.createdAt).toLocaleString()}</span>
+                          </div>
+                          <div className="mt-0.5" style={{ color: "var(--color-text-soft)" }}>{event.message}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </section>
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-        {loading ? [0,1,2,3,4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
-          : routes.map((stage) => <div key={stage.key} className="mui-workflow-stage-summary rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
-            <div className="flex items-center justify-between"><span className="text-xs font-medium text-slate-400">{stage.title}</span>{stage.state === "done" ? <CheckCircle2 size={16} className="text-emerald-400" /> : stage.state === "active" ? <span className="h-2 w-2 rounded-full bg-sky-400" /> : <Circle size={15} className="text-slate-600" />}</div>
-            <div className="mt-1 text-xs text-slate-400">{stage.state === "done" ? "已有真实产出" : stage.state === "active" ? "当前建议推进" : "等待前序阶段"}</div>
-          </div>)}
+        {loading
+          ? [0, 1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-24 rounded-xl" />)
+          : routes.map((stage) => (
+              <div key={stage.key} className="mui-workflow-stage-summary">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12.5px] font-semibold" style={{ color: "var(--color-text)" }}>{stage.title}</span>
+                  {stage.state === "done"
+                    ? <CheckCircle2 size={16} style={{ color: "var(--color-mint)" }} />
+                    : stage.state === "active"
+                      ? <span className="h-2 w-2 rounded-full" style={{ background: "var(--color-primary)" }} />
+                      : <Circle size={15} style={{ color: "var(--color-border-strong)" }} />}
+                </div>
+                <div className="mt-1.5 text-[11.5px]" style={{ color: "var(--color-text-muted)" }}>
+                  {stage.state === "done" ? "已有真实产出" : stage.state === "active" ? "当前建议推进" : "等待前序阶段"}
+                </div>
+              </div>
+            ))}
       </section>
       <section className="space-y-3">
-        <div><h2 className="text-lg font-semibold text-slate-100">阶段交接与操作入口</h2><p className="mt-1 text-xs text-slate-400">每个阶段都说明输入、产出、进入条件与失败后的回退方式。</p></div>
-        {loading ? <div className="space-y-3">{[0,1,2,3,4].map((item) => <Skeleton key={item} className="h-32 rounded-xl" />)}</div>
-          : routes.map((stage) => <article key={stage.key} className="grid gap-4 rounded-xl border border-slate-700/70 bg-slate-900/65 p-4 md:grid-cols-[52px_minmax(0,1fr)_auto] md:items-center md:p-5">
-            <div className="grid h-12 w-12 place-items-center rounded-xl bg-sky-400/10 text-sky-300"><stage.icon size={21} /></div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold text-slate-100">{stage.title}</h3><Chip tone={stage.state === "done" ? "mint" : stage.state === "active" ? "primary" : "neutral"}>{stage.state === "done" ? "已有产出" : stage.state === "active" ? "建议下一步" : "待开始"}</Chip></div>
-              <p className="mt-1 text-sm text-slate-300">{stage.description}</p>
-              {stage.guide && <p className="mt-2 text-xs text-slate-400">{stage.guide.description}</p>}
-              <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${stage.readiness.level === "blocked" ? "border-rose-900/60 bg-rose-950/20" : stage.readiness.level === "attention" ? "border-amber-900/50 bg-amber-950/15" : "border-sky-900/50 bg-sky-950/15"}`}>
-                <span className="font-medium">{stage.readiness.level === "blocked" ? "前置条件" : stage.readiness.level === "attention" ? "需要留意" : "当前就绪"}</span>
-                <div className="mt-1 text-slate-300">{stage.readiness.message}</div>
-              </div>
-              <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2"><div className="rounded-lg bg-slate-950/45 px-3 py-2"><span className="text-slate-500">输入</span><div className="mt-1 text-slate-300">{stage.input}</div></div><div className="rounded-lg bg-slate-950/45 px-3 py-2"><span className="text-slate-500">产出</span><div className="mt-1 text-slate-300">{stage.output}</div></div><div className="rounded-lg border border-sky-900/60 bg-sky-950/20 px-3 py-2"><span className="text-sky-300">进入条件 / 确认点</span><div className="mt-1 text-slate-300">{stage.gate}</div></div><div className="rounded-lg border border-amber-900/50 bg-amber-950/15 px-3 py-2"><span className="text-amber-300">异常恢复</span><div className="mt-1 text-slate-300">{stage.recovery}</div></div></div>
-            </div>
-            <Button variant={stage.state === "active" ? "primary" : "default"} size="sm" onClick={() => navigate(`/project/${projectId}/${stage.route}`)}>打开阶段</Button>
-          </article>)}
+        <div>
+          <h2 className="text-[16px] font-bold" style={{ color: "var(--color-text)" }}>阶段交接与操作入口</h2>
+          <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-text-muted)" }}>每个阶段都说明输入、产出、进入条件与失败后的回退方式。</p>
+        </div>
+        {loading
+          ? <div className="space-y-3">{[0, 1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-32 rounded-xl" />)}</div>
+          : routes.map((stage) => (
+              <article key={stage.key} className="mui-workflow-card grid gap-4 md:grid-cols-[48px_minmax(0,1fr)_auto] md:items-center">
+                <div className="grid h-12 w-12 place-items-center rounded-xl" style={{ background: "var(--workspace-tint)", border: "1px solid var(--workspace-border)", color: "var(--color-primary)" }}>
+                  <stage.icon size={20} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[15px] font-semibold" style={{ color: "var(--color-text)" }}>{stage.title}</h3>
+                    <Chip tone={stage.state === "done" ? "mint" : stage.state === "active" ? "primary" : "neutral"}>
+                      {stage.state === "done" ? "已有产出" : stage.state === "active" ? "建议下一步" : "待开始"}
+                    </Chip>
+                  </div>
+                  <p className="mt-1 text-[13px]" style={{ color: "var(--color-text-soft)" }}>{stage.description}</p>
+                  {stage.guide && <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-text-muted)" }}>{stage.guide.description}</p>}
+                  <div
+                    className="mt-3 rounded-lg border px-3 py-2 text-[12px]"
+                    style={{
+                      background: stage.readiness.level === "blocked" ? "var(--notice-bg-danger)" : stage.readiness.level === "attention" ? "var(--notice-bg-warning)" : "var(--workspace-tint)",
+                      borderColor: stage.readiness.level === "blocked" ? "var(--notice-border-danger)" : stage.readiness.level === "attention" ? "var(--notice-border-warning)" : "var(--workspace-border)",
+                      color: stage.readiness.level === "blocked" ? "var(--color-error)" : stage.readiness.level === "attention" ? "var(--color-warning)" : "var(--color-text)",
+                    }}
+                  >
+                    <span className="font-semibold">{stage.readiness.level === "blocked" ? "前置条件" : stage.readiness.level === "attention" ? "需要留意" : "当前就绪"}</span>
+                    <div className="mt-0.5" style={{ color: "var(--color-text-soft)" }}>{stage.readiness.message}</div>
+                  </div>
+                  <div className="mt-3 grid gap-2 text-[12px] sm:grid-cols-2">
+                    <div className="mui-workflow-subbox">
+                      <span className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>输入</span>
+                      <div className="mt-0.5" style={{ color: "var(--color-text-soft)" }}>{stage.input}</div>
+                    </div>
+                    <div className="mui-workflow-subbox">
+                      <span className="text-[11px]" style={{ color: "var(--color-text-dim)" }}>产出</span>
+                      <div className="mt-0.5" style={{ color: "var(--color-text-soft)" }}>{stage.output}</div>
+                    </div>
+                    <div className="rounded-lg border px-3 py-2" style={{ background: "var(--workspace-tint)", borderColor: "var(--workspace-border)" }}>
+                      <span className="text-[11px] font-semibold" style={{ color: "var(--color-primary)" }}>进入条件 / 确认点</span>
+                      <div className="mt-0.5" style={{ color: "var(--color-text-soft)" }}>{stage.gate}</div>
+                    </div>
+                    <div className="rounded-lg border px-3 py-2" style={{ background: "var(--notice-bg-warning)", borderColor: "var(--notice-border-warning)" }}>
+                      <span className="text-[11px] font-semibold" style={{ color: "var(--color-warning)" }}>异常恢复</span>
+                      <div className="mt-0.5" style={{ color: "var(--color-text-soft)" }}>{stage.recovery}</div>
+                    </div>
+                  </div>
+                </div>
+                <Button variant={stage.state === "active" ? "primary" : "default"} size="sm" onClick={() => navigate(`/project/${projectId}/${stage.route}`)}>打开阶段</Button>
+              </article>
+            ))}
       </section>
-      <div className="rounded-xl border border-sky-900/70 bg-sky-950/30 p-4 text-xs leading-6 text-sky-100/80">阶段完成状态来自项目统计字段（素材数、识别数、已批准候选、渲染数、导出数）。具体任务状态、QA 结论和审批记录仍以各业务页面与任务中心的详细记录为准。</div>
+      <div className="mui-inline-note" style={{ borderColor: "var(--workspace-border)", color: "var(--color-text-muted)" }}>
+        阶段完成状态来自项目统计字段（素材数、识别数、已批准候选、渲染数、导出数）。具体任务状态、QA 结论和审批记录仍以各业务页面与任务中心的详细记录为准。
+      </div>
       </>
       )}
       {dialog}

@@ -1,22 +1,17 @@
-// UX v0.2.2 test-artifact isolation helper.
+// UX test-artifact isolation helper.
 //
-// When MUXI_E2E_ARTIFACTS_DIR is set, every screenshot/report written through
-// this helper goes into a per-spec subdirectory of that root, so historical
-// evidence under docs/ is never overwritten. When it is NOT set, all paths and
-// filenames are exactly the pre-existing defaults.
+// 默认将 e2e 截图统一写入受 gitignore 忽略的 test-results/e2e-screenshots/<specName>，
+// 彻底避免运行 e2e 污染 docs/ 版本控制目录（AGENTS.md §7）。
+// 如显式设置 MUXI_E2E_ARTIFACTS_DIR，则写入 <MUXI_E2E_ARTIFACTS_DIR>/<specName>。
 import fs from "node:fs";
 import path from "node:path";
 
-const artifactsRoot = process.env.MUXI_E2E_ARTIFACTS_DIR;
+const repoRoot = path.resolve(__dirname, "..");
+const defaultArtifactsRoot = path.join(repoRoot, "test-results", "e2e-screenshots");
 
-/**
- * Resolve the directory a spec's screenshots should be written to.
- * With MUXI_E2E_ARTIFACTS_DIR set: <root>/<spec-name>. Without it the
- * historical default path (usually under docs/) is returned unchanged.
- */
-export function resolveScreenshotDir(specName: string, defaultDir: string): string {
-  if (!artifactsRoot) return defaultDir;
-  const dir = path.join(artifactsRoot, specName);
+export function resolveScreenshotDir(specName: string, _legacyDefaultDir: string): string {
+  const rootDir = process.env.MUXI_E2E_ARTIFACTS_DIR || defaultArtifactsRoot;
+  const dir = path.join(rootDir, specName);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }

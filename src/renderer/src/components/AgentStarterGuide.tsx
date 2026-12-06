@@ -29,18 +29,18 @@ export function AgentStarterGuide({
   const allDone = steps.every((step) => step.done);
   return (
     <section
-      className="rounded-xl p-3 space-y-2"
+      className="rounded-xl px-3 py-2.5 space-y-2 flex-shrink-0"
       data-testid="agent-starter-guide"
       aria-label="上手三步"
-      style={{ background: "var(--glass-bg-soft)", border: "1px solid var(--color-border)" }}
+      style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] uppercase tracking-wide" style={{ color: "var(--color-text-dim)" }}>
+        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: "var(--color-text-dim)" }}>
           {allDone ? "上手三步 · 已完成" : `上手三步 · 第 ${Math.min(currentIndex + 1, steps.length)}/${steps.length} 步`}
         </span>
         <button
           type="button"
-          className="text-xs underline inline-flex items-center gap-1"
+          className="text-[11.5px] inline-flex items-center gap-1 hover:underline"
           style={{ color: "var(--color-text-dim)" }}
           onClick={onDismiss}
           data-testid="agent-starter-guide-dismiss"
@@ -48,28 +48,29 @@ export function AgentStarterGuide({
           <X size={12} /> 收起
         </button>
       </div>
-      <ol className="space-y-1.5">
+      <ol className="grid grid-cols-1 md:grid-cols-3 gap-2">
         {steps.map((step, index) => (
           <li
             key={step.id}
             data-testid={`agent-guide-step-${step.id}`}
             data-done={step.done ? "true" : "false"}
-            className="flex items-start gap-2 text-xs"
+            className="flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+            style={{ background: "var(--color-surface-subtle)" }}
           >
             <span
               aria-hidden
-              className="mt-[1px] inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px]"
+              className="mt-[2px] inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold"
               style={{
-                background: step.done ? "var(--color-mint)" : "var(--color-surface-raised)",
-                color: step.done ? "#0b0b0b" : "var(--color-text-dim)",
-                border: step.done ? "none" : "1px solid var(--color-border)",
+                background: step.done ? "var(--notice-bg-mint)" : "var(--color-surface-raised)",
+                color: step.done ? "var(--color-mint)" : "var(--color-text-muted)",
+                border: `1px solid ${step.done ? "var(--notice-border-mint)" : "var(--color-border-strong)"}`,
               }}
             >
               {step.done ? <Check size={10} /> : index + 1}
             </span>
             <div className="min-w-0">
-              <span style={{ color: step.done ? "var(--color-text-dim)" : "var(--color-text)" }}>{step.title}</span>
-              <p className="text-[11px] mt-0.5" style={{ color: "var(--color-text-dim)" }}>
+              <div className="truncate font-medium" style={{ color: step.done ? "var(--color-text-muted)" : "var(--color-text)" }}>{step.title}</div>
+              <p className="text-[10.5px] mt-0.5 truncate" style={{ color: "var(--color-text-dim)" }} title={step.done ? step.doneText : step.hint}>
                 {step.done ? step.doneText : step.hint}
               </p>
             </div>
@@ -77,7 +78,7 @@ export function AgentStarterGuide({
         ))}
       </ol>
       {!allDone && suggestions.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 pt-1">
+        <div className="flex flex-wrap gap-1.5">
           {suggestions.map((hint) => (
             <button key={hint} type="button" className="mui-agent-suggest__chip" onClick={() => onSuggestion(hint)}>
               {hint}
