@@ -5,27 +5,22 @@
 
 你是 MUXI（GitHub `jfxb666/muxi-v3`，公开仓库）的接手 Agent。项目是 Local-first 的 AI 短剧视频生产桌面软件（Electron + React + SQLite + FFmpeg）。**交付物是剪映草稿，不是 MUXI 自己渲染的 MP4**；MP4 用于预览、校验与兜底。
 
-## 0. 把代码搬到这台电脑（三选一）
+## 0. 把代码搬到这台电脑
 
-**A. 克隆仓库分支（首选，带完整历史）**
+**首选：下载 GitHub Release 里的源码包。**
 
-```bash
-git clone -b fix/muxi-review-remediations-v1 https://github.com/jfxb666/muxi-v3.git muxi-v3
-cd muxi-v3 && git log --oneline -1     # 期望 5605414 或更新
-```
-
-**B. 下载 Release 里的源码包（没有 git 权限/网络限制时）**
-
-到仓库 Releases 页下载 `muxi-v3-src-2026-12-06.tar.gz`（约 2.2MB，源码 + 全部 `.md` 文档，不含截图），解压：
+到 `https://github.com/jfxb666/muxi-v3/releases/tag/handoff-2026-12-06` 下载附件 `muxi-v3-src-2026-12-06.tar.gz`（2.7MB，源码 + 全部 `.md` 文档，不含截图与 `node_modules`；SHA256 `c44d067b7bb090e898145804ef49af07ea09494ea955a5f0b9ad154c420cf09e`），然后：
 
 ```bash
-tar -xzf muxi-v3-src-2026-12-06.tar.gz -C muxi-v3 && cd muxi-v3
+mkdir muxi-v3 && tar -xzf muxi-v3-src-2026-12-06.tar.gz -C muxi-v3 && cd muxi-v3
 git init && git add -A && git commit -m "handoff snapshot 2026-12-06"   # 自建本地历史
 ```
 
-**C. 离线完整历史**：`muxi-v3-full-2026-12-06.bundle`（约 380MB），`git clone <bundle路径> muxi-v3` 还原全部提交。
+**注意**：Release 页上的 “Source code (zip / tar.gz)” 指向仓库 `main`（`b4c6f0d`），**不是**交接代码；只有上面这个 `muxi-v3-src-…tar.gz` 附件是。
 
-> A/C 带历史，B 只有快照。三者代码内容一致（同一 HEAD 导出）。
+**可选：完整 git 历史。** 交接方本地有一份 `muxi-v3-full-2026-12-06.bundle`（约 380MB，含全部 1000+ 提交），需要时可另行传输：`git clone muxi-v3-full-2026-12-06.bundle muxi-v3`。
+
+**不要再尝试 `git clone -b fix/muxi-review-remediations-v1`**：该分支在 GitHub 上的远端头落后本地 350+ 提交（交接时凭据受限、未能推送），克隆到的是旧代码。若交接方后续把分支推上去，克隆命令才会与附件等价。
 
 ## 1. 装环境（新机器必读）
 
