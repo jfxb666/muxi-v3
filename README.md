@@ -112,7 +112,7 @@ npm run release:asr-smoke
 npm run release:install-smoke
 ```
 
-- `release:smoke` 使用独立 `MUXI_USER_DATA_DIR` 启动免安装版，验证 schema v10 迁移（10 条）、数据库完整性、签名状态，以及产物内是否包含本地 ASR 的 CLI 与模型。
+- `release:smoke` 使用独立 `MUXI_USER_DATA_DIR` 启动免安装版，从 `src/main/database/migrations.ts` 推导并校验全部迁移（2026-12-07 实测 schema v32 / 32 条）、数据库完整性、签名状态，以及产物内是否包含本地 ASR 的 CLI 与模型。
 - `release:ui-smoke` 用 Playwright 启动免安装版，断言主内容区真实渲染“项目总览”与“本地 ASR”，防止打包后路由空白或资源缺失被数据库冒烟漏过。
 - `release:asr-smoke` 在免安装版里用真实中文 TTS 走“导入素材 → 本地转写 → SQLite 证据”链路，验证打包后的 `resourcesPath` 能正确找到 whisper.cpp 与模型。
 - `release:install-smoke` 将 NSIS 安装包静默安装到临时目录，启动安装版，验证数据库与 ASR 资源，再执行卸载并确认主程序移除。

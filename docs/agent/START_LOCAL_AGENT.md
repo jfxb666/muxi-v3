@@ -74,13 +74,12 @@ npm run electron:dev
 如果接手的是 **CEP 与双交付（MP4 / 剪映）**这条线，也先用上面这份 v0.3.0 提示词；旧版 `HANDOFF_PROMPT_2026-12-06_CEP_DUAL_DELIVERY.md` 与 `HANDOFF_2026-12-06_STATE.md` 保留作历史参考。
 
 要求 Agent：
-1. 先建立当前代码和测试基线。
-2. 核对已提交的双模式导航、主题切换和 Liquid Glass 样式。
-3. 完成剩余页面 UI 和共享组件改造。
-4. 补齐并执行真实测试。
-5. 本地启动 Electron，完成可执行的端到端验证。
-6. 如实标记无法完成的真实剪映验收。
-7. 按主任务文档格式输出最终报告。
+1. 先建立当前代码和测试基线（`npm run typecheck` / `npm test` / `npm run build`）。
+2. 核对 v0.3.0 的样式分层是否成立（`theme.css` 只留设计令牌，`base` / `shell` / `components` / `pages` 各司其职），不要退回单文件写法。
+3. 按 `docs/Spec/SPEC-10-edit-plan-and-dual-delivery.md` 继续 CEP 与双交付的收口，不要新起平行实现。
+4. 补齐并执行真实测试；涉及打包时按需跑 `npm run dist`、`npm run release:smoke`、`npm run release:install-smoke` 与 packaged-ipc E2E。
+5. 本地启动 Electron 做可执行的端到端验证，并如实标记无法完成的剪映真机验收。
+6. 按主任务文档 §9 的报告格式输出最终报告。
 
 ## 7. 安全要求
 
@@ -89,7 +88,7 @@ npm run electron:dev
 - 不把 API Key 写入源码、日志、截图或提交。
 - 不删除用户项目、数据库、素材或旧版剪映草稿。
 - 不覆盖已有导出版本。
-- 不修改 main，不合并 PR #4。
+- 不修改 `main`，不合并 PR。
 - 修改前后检查 `git status` 和 `git diff`。
 
 ## 8. 完成后
@@ -100,6 +99,6 @@ npm run electron:dev
 - UI 截图和逐页验收结果。
 - Electron 与剪映实测范围。
 - 未完成事项和风险。
-- 是否已推送到 `feat/muxi-product-alignment-v1`。
+- 是否已推送到 `fix/muxi-review-remediations-v1`（未经用户明确授权不要 push）。
 
 **只有实际执行并通过的项目才能标记 PASS。**
