@@ -50,3 +50,4 @@
 - `logs/release-install-smoke.txt`
 - `logs/packaged-ipc.txt`
 - `logs/artifacts-sha256.txt`
+- `logs/github-release.txt`（GitHub Release 创建结果：<https://github.com/jfxb666/muxi-v3/releases/tag/v0.3.0>）

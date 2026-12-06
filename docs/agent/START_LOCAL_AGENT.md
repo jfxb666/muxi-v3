@@ -17,19 +17,15 @@
 在终端执行：
 
 ```bash
-git clone https://github.com/jfxb666/muxi-v3.git
+git clone -b fix/muxi-review-remediations-v1 https://github.com/jfxb666/muxi-v3.git
 cd muxi-v3
-git fetch origin
-git switch feat/muxi-product-alignment-v1
-git pull --ff-only origin feat/muxi-product-alignment-v1
-git status
+git log --oneline -3     # 至少包含 74ef07c（v0.3.0）
+git status               # 应为干净工作区
 ```
 
 如果本地已经有仓库，不要重新 clone；先检查 `git status`，保护所有未提交修改，再切换到目标分支并同步远端。
 
-目标分支：`feat/muxi-product-alignment-v1`
-
-PR #4：<https://github.com/jfxb666/muxi-v3/pull/4>
+目标分支：`fix/muxi-review-remediations-v1`（基线提交 `74ef07c`，tag `v0.3.0`）
 
 不要切到 main 开发，不要 force-push，不要合并 PR。
 
@@ -73,11 +69,9 @@ npm run electron:dev
 
 将以下文件完整内容作为 Agent 的主任务指令：
 
-`docs/agent/MUXI_LOCAL_AGENT_HANDOFF_PROMPT.md`
+`docs/agent/HANDOFF_PROMPT_2026-12-07_v0.3.0.md`
 
-如果接手的是 **CEP 与双交付（MP4 / 剪映）**这条线（2026-12-06 起的现状），改用这一份，它是自带的（含边界、验证命令、开放决策）：
-
-`docs/agent/HANDOFF_PROMPT_2026-12-06_CEP_DUAL_DELIVERY.md`（现状快照在同目录 `HANDOFF_2026-12-06_STATE.md`）
+如果接手的是 **CEP 与双交付（MP4 / 剪映）**这条线，也先用上面这份 v0.3.0 提示词；旧版 `HANDOFF_PROMPT_2026-12-06_CEP_DUAL_DELIVERY.md` 与 `HANDOFF_2026-12-06_STATE.md` 保留作历史参考。
 
 要求 Agent：
 1. 先建立当前代码和测试基线。
