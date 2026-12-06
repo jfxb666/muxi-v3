@@ -75,6 +75,10 @@ npm run electron:dev
 
 `docs/agent/MUXI_LOCAL_AGENT_HANDOFF_PROMPT.md`
 
+如果接手的是 **CEP 与双交付（MP4 / 剪映）**这条线（2026-12-06 起的现状），改用这一份，它是自带的（含边界、验证命令、开放决策）：
+
+`docs/agent/HANDOFF_PROMPT_2026-12-06_CEP_DUAL_DELIVERY.md`（现状快照在同目录 `HANDOFF_2026-12-06_STATE.md`）
+
 要求 Agent：
 1. 先建立当前代码和测试基线。
 2. 核对已提交的双模式导航、主题切换和 Liquid Glass 样式。

@@ -3,8 +3,8 @@
 - 日期：2026-12-04
 - 规格：`docs/Spec/SPEC-10-edit-plan-and-dual-delivery.md`
 - 验收清单：`docs/acceptance/2026-12-04-spec-10/ACCEPTANCE_CHECKLIST.md`
-- 基线：HEAD `e431dbbf2815ffe574152fd6cc0f6705c481e0b0`（2026-12-04 09:30 实测）
-- 结论：**机器可达部分 PASS**；**AC-1 打包态 e2e PASS**；**主路径验收 33/33 PASS（主路径 17 + 失败路径 5 + 取消/恢复/反复取消 3 + 跨版本 1 + 片尾素材 4）**；**AC-2 真机剪映 BLOCKED**（草稿库 0 个 5.9.x 种子，清单 §2.0）；**AC-3 帧级比对已并入主路径验收（MP4 侧 PASS）**
+- 基线：HEAD `a71797a`（2026-12-06 07:0x 实测；本报告的数字随每次重跑更新，以 `git rev-parse --short HEAD` 为准）
+- 结论：**机器可达部分 PASS**；**AC-1 打包态 e2e PASS**；**主路径验收 34/34 PASS（主路径 17 + 失败路径 5 + 取消/恢复/反复取消 3 + 跨版本 1 + 片尾素材 4 + 静音 1 + 片尾进 CEP/校验/拦下 3）**；**AC-2 真机剪映 BLOCKED**（草稿库 0 个 5.9.x 种子，清单 §2.0）；**AC-3 帧级比对已并入主路径验收（MP4 侧 PASS）**
 
 ## 1. 三项验收的状态
 
@@ -12,9 +12,9 @@
 | --- | --- | --- |
 | AC-1 打包态 e2e（IPC 在真 Electron 里） | **PASS** | `evidence/ac1-playwright.log`：5 passed（16.8s）；`evidence/ac1-build.log`、`evidence/ac1-builder.log`、`evidence/ac1-env.txt` |
 | AC-2 真机剪映交付（草稿能否打开、轨序/时长/片尾/模板） | **BLOCKED** | 本机草稿库 0 个 5.9.x 种子工程、3 个工程 write_guard=refuse（清单 §2.0 实测表）；需用户按 §2.1 准备环境后执行 |
-| AC-3 真 MP4 帧级比对（时长/帧数/黑场/段序） | **PASS（机器侧）** | `evidence/acceptance-run-2026-12-05.txt`：主路径验收 33/33 PASS（主路径 17 + 失败路径 5 + 取消/恢复/反复取消 3 + 跨版本 1），含画面来源 3/3 段、时长容差内 |
+| AC-3 真 MP4 帧级比对（时长/帧数/黑场/段序） | **PASS（机器侧）** | `evidence/acceptance-run-2026-12-05.txt`：主路径验收 34/34 PASS，含画面来源 3/3 段、时长容差内、静音成片最大音量 -91.0dB |
 
-## 1a. 主路径验收（`npm run acceptance`，2026-12-04 09:30，HEAD `e431dbb`）
+## 1a. 主路径验收（`node scripts/acceptance.mjs`，2026-12-06 07:0x，HEAD `a71797a`）
 
 一条命令走完「方案 → CEP 派生 → 预检 → 交付 → QA → 聚合」全链路（真 FFmpeg 渲染、真 SHA-256），逐环节一行结论。完整输出在 `evidence/acceptance-run-2026-12-05.txt`，摘录：
 
@@ -27,16 +27,16 @@ PASS | QA: 时长 | MP4 时长 2253ms（容差 162ms）
 PASS | 聚合 | overall=succeeded
 ```
 
-复跑方式：`npm run acceptance`（退出码即结论；10 行 `PASS |` 开头为通过）。
+复跑方式：`node scripts/acceptance.mjs`（退出码即结论；`PASS |` 开头的行数即通过数，末行给出 `34/34`）。只跑某一类：`--only 取消`（大小写不敏感，0 行匹配时退出码 2）。
 
 ## 2. 机器侧证据（本轮实跑）
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 类型检查 | `npx tsc -b --noEmit` | **exit 0** |
-| 单元/集成测试 | `npx vitest run` | **123 文件 / 786 用例 PASS** |
-| 主路径验收 | `npm run acceptance` | **33/33 PASS**（`evidence/acceptance-run-2026-12-05.txt`） |
-| 主路径验收（可翻表格） | `npm run acceptance` 生成 | `evidence/acceptance-table.md`（27 行四列，含生成时间与 HEAD） |
+| 单元/集成测试 | `npx vitest run` | **339 文件 / 2145 用例 PASS** |
+| 主路径验收 | `node scripts/acceptance.mjs` | **34/34 PASS**（`evidence/acceptance-run-2026-12-05.txt`） |
+| 主路径验收（可翻表格） | `npm run acceptance` 生成 | `evidence/acceptance-table.md`（34 行四列，含生成时间与 HEAD；上一轮存为 `acceptance-table.prev.json` 以便比对） |
 | 生产构建 | `npm run build` | **PASS** |
 | 打包 | `electron-builder --win dir` | **exit 0**，`out-ci/win-unpacked/MUXI.exe` |
 | 打包态 e2e | `MUXI_PACKAGED_DIR=out-ci npx playwright test e2e/packaged-ipc.spec.ts` | **5 passed / 16.8s** |
