@@ -50,7 +50,8 @@ export async function exportDirectMp4Clips(options: {
   fs.mkdirSync(resolvedOut, { recursive: true });
   const outroById = new Map(outros.map((o) => [o.id, o]));
   const epByNum = new Map(episodes.map((e) => [e.episodeNum, e]));
-  const hasOverlay = Boolean(hardenedOverlayPath && fs.existsSync(hardenedOverlayPath));
+  const overlayPath =
+    hardenedOverlayPath && fs.existsSync(hardenedOverlayPath) ? hardenedOverlayPath : null;
 
   const exportedFiles: ExportMp4ResultDto["exportedFiles"] = [];
 
@@ -69,20 +70,21 @@ export async function exportDirectMp4Clips(options: {
 
       for (let sIdx = 0; sIdx < slices.length; sIdx++) {
         const sl = slices[sIdx];
-        const ep = epByNum.get(sl.episodeNum)!;
+        const ep = epByNum.get(sl.episodeNum);
+        const epHasAudio = ep ? ep.hasAudio : true;
         const partPath = path.join(tempWork, `body_${String(sIdx + 1).padStart(3, "0")}.mp4`);
 
         const args = ["-y", "-v", "error", "-ss", sl.sourceStartSec.toFixed(3), "-i", sl.filePath];
-        if (hasOverlay) {
-          args.push("-i", hardenedOverlayPath!);
+        if (overlayPath) {
+          args.push("-i", overlayPath);
         }
-        if (!ep.hasAudio) {
+        if (!epHasAudio) {
           args.push("-f", "lavfi", "-t", sl.durationSec.toFixed(3), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
         }
 
         args.push("-t", sl.durationSec.toFixed(3));
         const baseScale = `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`;
-        if (hasOverlay) {
+        if (overlayPath) {
           args.push(
             "-filter_complex",
             `[0:v]${baseScale}[bg];[1:v]scale=${canvasWidth}:${canvasHeight}[ov];[bg][ov]overlay=0:0[vout]`,
@@ -92,8 +94,8 @@ export async function exportDirectMp4Clips(options: {
           args.push("-vf", baseScale, "-map", "0:v:0");
         }
 
-        if (!ep.hasAudio) {
-          const audioInIdx = hasOverlay ? 2 : 1;
+        if (!epHasAudio) {
+          const audioInIdx = overlayPath ? 2 : 1;
           args.push("-map", `${audioInIdx}:a:0`);
         } else {
           args.push("-map", "0:a:0?");

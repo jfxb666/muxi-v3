@@ -46,6 +46,7 @@ import {
   saveAppSettings,
   savePlanSession,
 } from "../storage/app-store";
+import { aiProbeEndpoint } from "./ai-gateway";
 import {
   classifyAiModel,
   fetchAvailableAiModels,
@@ -1055,7 +1056,8 @@ export async function testAiProviderConnection(): Promise<{
   const modelInfo = classifyAiModel(settings.aiModel);
   const started = Date.now();
   try {
-    const resp = await fetch(`${settings.aiBaseUrl.replace(/\/+$/, "")}/chat/completions`, {
+    const resp = await aiProbeEndpoint({
+      url: `${settings.aiBaseUrl.replace(/\/+$/, "")}/chat/completions`,
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1066,11 +1068,16 @@ export async function testAiProviderConnection(): Promise<{
         max_tokens: 12,
         messages: [{ role: "user", content: "回复OK" }],
       }),
+      timeoutMs: 20_000,
+      maxRetries: 0,
     });
-    const latencyMs = Date.now() - started;
+    const latencyMs = resp.latencyMs;
     if (!resp.ok) {
-      const txt = await resp.text().catch(() => "");
-      return { ok: false, latencyMs, message: `连接失败 (HTTP ${resp.status}): ${txt.slice(0, 120)}` };
+      return {
+        ok: false,
+        latencyMs,
+        message: `连接失败 (HTTP ${resp.status}): ${resp.bodyText.slice(0, 120)}`,
+      };
     }
 
     // Automatically probe whether this endpoint accepts image/vision frames!

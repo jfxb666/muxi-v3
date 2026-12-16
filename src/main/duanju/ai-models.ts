@@ -3,6 +3,7 @@ import type {
   AiModelInfoDto,
   FetchAiModelsResultDto,
 } from "../../shared/duanju-ipc";
+import { aiProbeEndpoint, type AiFetchLike } from "./ai-gateway";
 
 /**
  * 16x16 纯色极简 PNG（约 90 字节），用于低成本实测 API 接口是否真正支持多模态图像/视频帧输入。
@@ -95,6 +96,7 @@ export async function fetchAvailableAiModels(options: {
   baseUrl: string;
   apiKey: string;
   signal?: AbortSignal;
+  fetchImpl?: AiFetchLike;
 }): Promise<FetchAiModelsResultDto> {
   const baseUrl = options.baseUrl.trim().replace(/\/+$/, "");
   const apiKey = options.apiKey.trim();
@@ -106,26 +108,29 @@ export async function fetchAvailableAiModels(options: {
   }
 
   try {
-    const resp = await fetch(`${baseUrl}/models`, {
+    const resp = await aiProbeEndpoint({
+      url: `${baseUrl}/models`,
       method: "GET",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json",
       },
+      timeoutMs: 20_000,
+      maxRetries: 1,
       signal: options.signal,
+      fetchImpl: options.fetchImpl,
     });
 
     if (!resp.ok) {
-      const txt = await resp.text().catch(() => "");
       return {
         ok: false,
         models: [],
         recommendedModelId: null,
-        message: `拉取模型失败 (HTTP ${resp.status}): ${txt.slice(0, 140)}`,
+        message: `拉取模型失败 (HTTP ${resp.status}): ${resp.bodyText.slice(0, 140)}`,
       };
     }
 
-    const raw = (await resp.json()) as {
+    const raw = JSON.parse(resp.bodyText || "{}") as {
       data?: Array<{ id?: string; name?: string }>;
       models?: Array<{ id?: string; name?: string }>;
     };
@@ -186,11 +191,13 @@ export async function probeModelVisionSupport(options: {
   apiKey: string;
   model: string;
   signal?: AbortSignal;
+  fetchImpl?: AiFetchLike;
 }): Promise<{ ok: boolean; visionSupported: boolean; latencyMs: number; detail: string }> {
   const endpoint = `${options.baseUrl.trim().replace(/\/+$/, "")}/chat/completions`;
   const started = Date.now();
   try {
-    const resp = await fetch(endpoint, {
+    const resp = await aiProbeEndpoint({
+      url: endpoint,
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -212,9 +219,12 @@ export async function probeModelVisionSupport(options: {
           },
         ],
       }),
+      timeoutMs: 20_000,
+      maxRetries: 0,
       signal: options.signal,
+      fetchImpl: options.fetchImpl,
     });
-    const latencyMs = Date.now() - started;
+    const latencyMs = resp.latencyMs;
     if (resp.ok) {
       return {
         ok: true,
@@ -223,7 +233,6 @@ export async function probeModelVisionSupport(options: {
         detail: "实测支持视频画面直看（可跳过 OCR）",
       };
     }
-    const errText = await resp.text().catch(() => "");
     // Vision rejected (400/422) is expected for text-only endpoints
     if (resp.status === 400 || resp.status === 422) {
       return {
@@ -237,7 +246,7 @@ export async function probeModelVisionSupport(options: {
       ok: false,
       visionSupported: false,
       latencyMs,
-      detail: `HTTP ${resp.status}: ${errText.slice(0, 120)}`,
+      detail: `HTTP ${resp.status}: ${resp.bodyText.slice(0, 120)}`,
     };
   } catch (err) {
     return {

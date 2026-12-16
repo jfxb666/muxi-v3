@@ -480,6 +480,22 @@ export const fetchAiModelsSchema = z.object({
   apiKey: z.string().optional(),
 });
 
+export const pickDirectorySchema = z
+  .object({
+    title: z.string().optional(),
+    defaultPath: z.string().optional(),
+  })
+  .optional();
+
+export const pickFileSchema = z
+  .object({
+    title: z.string().optional(),
+    extensions: z.array(z.string().min(1)).optional(),
+  })
+  .optional();
+
+export const setWindowThemeSchema = z.enum(["light", "dark"]);
+
 export interface DuanjuBridge {
   getEnvironment(): Promise<EnvironmentStatusDto>;
   pickDirectory(title?: string, defaultPath?: string): Promise<string | null>;

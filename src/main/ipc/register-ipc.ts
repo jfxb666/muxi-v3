@@ -9,10 +9,13 @@ import {
   IPC_CHANNELS,
   inspectInputsSchema,
   nudgeClipInputSchema,
+  pickDirectorySchema,
+  pickFileSchema,
   previewClipAudioSchema,
   previewOverlaySchema,
   type ProgressEventDto,
   saveSettingsSchema,
+  setWindowThemeSchema,
   updateClipRowSchema,
 } from "../../shared/duanju-ipc";
 import {
@@ -69,26 +72,32 @@ export function registerIpcHandlers(): void {
   });
 
   handleTrusted(IPC_CHANNELS.pickDirectory, async (event, rawArg) => {
-    const opts = (rawArg ?? {}) as { title?: string; defaultPath?: string };
+    const opts = pickDirectorySchema.parse(rawArg) ?? {};
     const win = BrowserWindow.fromWebContents(event.sender);
-    const res = await dialog.showOpenDialog(win ?? undefined!, {
+    const dialogOpts: Electron.OpenDialogOptions = {
       title: opts.title || "选择文件夹",
       defaultPath: opts.defaultPath && fs.existsSync(opts.defaultPath) ? opts.defaultPath : undefined,
       properties: ["openDirectory", "createDirectory"],
-    });
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
     return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
   });
 
   handleTrusted(IPC_CHANNELS.pickFile, async (event, rawArg) => {
-    const opts = (rawArg ?? {}) as { title?: string; extensions?: string[] };
+    const opts = pickFileSchema.parse(rawArg) ?? {};
     const win = BrowserWindow.fromWebContents(event.sender);
-    const res = await dialog.showOpenDialog(win ?? undefined!, {
+    const dialogOpts: Electron.OpenDialogOptions = {
       title: opts.title || "选择文件",
       properties: ["openFile"],
       filters: opts.extensions?.length
         ? [{ name: "支持的文件", extensions: opts.extensions }]
         : undefined,
-    });
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
     return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
   });
 
@@ -205,7 +214,7 @@ export function registerIpcHandlers(): void {
   });
 
   handleTrusted(IPC_CHANNELS.setWindowTheme, (event, rawArg) => {
-    const theme = rawArg === "dark" ? "dark" : "light";
+    const theme = setWindowThemeSchema.catch("light").parse(rawArg);
     nativeTheme.themeSource = theme;
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) {

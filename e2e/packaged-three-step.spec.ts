@@ -45,16 +45,42 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     // Step 1: Bundled media engine must show ready even on stripped PATH
     await expect(page.getByText("内置媒体引擎就绪")).toBeVisible({ timeout: 20_000 });
 
-    // Generate & auto-fill demo short drama
+    // Strict default opt-in: template & outro switches must start OFF
+    const templateSwitch = page.getByRole("switch", { name: "启用或关闭 9:16 模板叠加" });
+    const outroSwitch = page.getByRole("switch", { name: "启用或关闭竖屏片尾轮换" });
+    await expect(templateSwitch).toHaveAttribute("aria-checked", "false");
+    await expect(outroSwitch).toHaveAttribute("aria-checked", "false");
+
+    // Generate & auto-fill demo short drama (turns switches ON automatically)
     await page.getByRole("button", { name: /一键填入演示短剧素材/ }).click();
     await expect(page.getByText(/已识别 4 集/)).toBeVisible({ timeout: 45_000 });
     await expect(page.getByText(/外圈 10px 透明度 = 0（零黑边）/)).toBeVisible({ timeout: 20_000 });
+    await expect(templateSwitch).toHaveAttribute("aria-checked", "true");
+    await expect(outroSwitch).toHaveAttribute("aria-checked", "true");
+
+    // Switch pacing strategy to front_70_30 (黄金前段 7:3)
+    await page.getByRole("tab", { name: "前段 7:3" }).click();
 
     // Run zero-Key 4-clip planning (with real Windows native OCR running against bare Windows PATH!)
     await page.getByRole("button", { name: /一键智能排片/ }).click();
 
-    // Step 2: Plan preview & interactive nudge
+    // Step 2: Plan preview, pacing badge, open/end frame thumbnails, audio preview, spawn variant & delete
     await expect(page.getByText(/《演示短剧_婚礼换新娘》· 4 条排片方案/)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText("黄金前段 7:3")).toBeVisible();
+    await expect(page.locator('img[alt="第 1 条开头画面"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('img[alt="第 1 条结尾画面"]')).toBeVisible({ timeout: 10_000 });
+
+    // Trigger opening 4s audio preview (proves real FFmpeg WAV snippet IPC works on bare PATH)
+    const listenOpenBtn = page.getByRole("button", { name: /听开头 4s/ }).first();
+    await listenOpenBtn.click();
+    await page.waitForTimeout(400);
+
+    // Spawn same-opening variant (4 -> 5 clips), then delete clip #5 cleanly (5 -> 4 clips)
+    await page.getByRole("button", { name: /衍生新结尾/ }).first().click();
+    await expect(page.getByText(/《演示短剧_婚礼换新娘》· 5 条排片方案/)).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "删除第 5 条" }).click();
+    await expect(page.getByText(/《演示短剧_婚礼换新娘》· 4 条排片方案/)).toBeVisible({ timeout: 15_000 });
+
     await page.getByRole("button", { name: /下一步：导入剪映草稿/ }).click();
 
     // Step 3: Set isolated draftsRoot and export multi-timeline JianYing draft
@@ -64,11 +90,13 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
 
     await expect(page.getByText(/草稿生成成功！4 条时间线/)).toBeVisible({ timeout: 20_000 });
 
-    // Verify real files on disk
+    // Verify real plaintext files on disk
     const createdDrafts = fs.readdirSync(draftsRoot);
     expect(createdDrafts.length).toBe(1);
     const draftFolder = path.join(draftsRoot, createdDrafts[0]);
-    expect(fs.existsSync(path.join(draftFolder, "draft_content.json"))).toBe(true);
+    const rootContentPath = path.join(draftFolder, "draft_content.json");
+    expect(fs.existsSync(rootContentPath)).toBe(true);
+    expect(fs.readFileSync(rootContentPath, "utf8").trimStart().startsWith("{")).toBe(true);
     expect(fs.existsSync(path.join(draftFolder, "Timelines", "project.json"))).toBe(true);
     expect(fs.existsSync(path.join(draftFolder, "timeline_layout.json"))).toBe(true);
   } finally {

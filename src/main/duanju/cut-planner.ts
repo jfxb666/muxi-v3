@@ -8,6 +8,7 @@ import type {
   ThinkingDepth,
   VisionQualityMode,
 } from "../../shared/duanju-ipc";
+import { aiChatCompletionText, extractFirstJsonObject } from "./ai-gateway";
 import { snapEndSec, snapStartSec } from "./audio-envelope";
 import { locateAtAbsSec } from "./timeline-probe";
 import {
@@ -529,44 +530,14 @@ async function callOpenAiJson(options: {
   temperature?: number;
   signal?: AbortSignal;
 }): Promise<string> {
-  const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  const resp = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${options.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: options.model,
-      temperature: options.temperature ?? 0.3,
-      messages: options.messages,
-    }),
+  return aiChatCompletionText({
+    baseUrl: options.baseUrl,
+    apiKey: options.apiKey,
+    model: options.model,
+    messages: options.messages,
+    temperature: options.temperature ?? 0.3,
     signal: options.signal,
   });
-
-  if (!resp.ok) {
-    const errBody = await resp.text().catch(() => "");
-    throw new Error(`AI 接口返回 HTTP ${resp.status}: ${errBody.slice(0, 200)}`);
-  }
-
-  const data = (await resp.json()) as {
-    choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
-  };
-  const rawContent = data.choices?.[0]?.message?.content;
-  if (typeof rawContent === "string") return rawContent;
-  if (Array.isArray(rawContent)) {
-    return rawContent.map((part) => part?.text ?? "").join("\n");
-  }
-  return "";
-}
-
-function extractFirstJsonObject<T>(text: string): T {
-  const cleaned = text.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
-  const match = cleaned.match(/\{[\s\S]*\}/);
-  if (!match) {
-    throw new Error("AI 返回内容不包含可解析的 JSON 对象");
-  }
-  return JSON.parse(match[0]) as T;
 }
 
 /**
