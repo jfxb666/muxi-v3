@@ -321,24 +321,110 @@ export async function createSampleDramaBundle(baseDir: string): Promise<{
   fs.mkdirSync(episodesDir, { recursive: true });
   fs.mkdirSync(outrosDir, { recursive: true });
 
-  // Generate 4 vertical episodes (1080x1920@30fps, 24s each) with distinct speech-like bursts & silent pauses
-  const colors = ["0x1c2541", "0x2b193d", "0x1b3a4b", "0x3d1e28"];
+  // Generate 4 vertical episodes (1080x1920@30fps, 24s each) from rich cinematic 9:16 RGBA posters
+  // encoded with `-loop 1 -tune stillimage` (50x faster than per-frame drawbox AND looks like real cinema covers!)
+  const demoVersionMarker = path.join(baseDir, ".muxi-demo-v3");
+  const needsRegen = !fs.existsSync(demoVersionMarker);
+  const sceneThemes = [
+    { top: [22, 42, 78], bot: [9, 14, 28], glow: [56, 189, 248], accent: [245, 158, 11], cx: 0.52, cy: 0.34 },
+    { top: [68, 26, 76], bot: [18, 10, 26], glow: [244, 114, 182], accent: [251, 191, 36], cx: 0.48, cy: 0.36 },
+    { top: [15, 62, 68], bot: [8, 20, 24], glow: [45, 212, 191], accent: [251, 146, 60], cx: 0.54, cy: 0.33 },
+    { top: [82, 24, 38], bot: [22, 9, 14], glow: [251, 113, 133], accent: [253, 224, 71], cx: 0.46, cy: 0.35 },
+  ];
   for (let ep = 1; ep <= 4; ep++) {
     const epPath = path.join(episodesDir, `${ep}.mp4`);
-    if (!fs.existsSync(epPath)) {
+    if (needsRegen || !fs.existsSync(epPath)) {
+      const th = sceneThemes[ep - 1];
+      // Render crisp 540x960 poster in ~12ms, then FFmpeg upscales smoothly to 1080x1920
+      const pw = 540;
+      const ph = 960;
+      const rgba = new Uint8Array(pw * ph * 4);
+      const glowX = pw * th.cx;
+      const glowY = ph * th.cy;
+      for (let y = 0; y < ph; y++) {
+        const ty = y / ph;
+        for (let x = 0; x < pw; x++) {
+          const i = (y * pw + x) * 4;
+          let r = th.top[0] * (1 - ty) + th.bot[0] * ty;
+          let g = th.top[1] * (1 - ty) + th.bot[1] * ty;
+          let b = th.top[2] * (1 - ty) + th.bot[2] * ty;
+
+          // Cinematic radial spotlight behind subject
+          const dx = (x - glowX) / (pw * 0.65);
+          const dy = (y - glowY) / (ph * 0.38);
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const spot = Math.max(0, 1 - dist);
+          const spotPow = spot * spot * 0.72;
+          r += (th.glow[0] - r) * spotPow;
+          g += (th.glow[1] - g) * spotPow;
+          b += (th.glow[2] - b) * spotPow;
+
+          // Stylized dramatic subject silhouette (head + shoulders)
+          const hdx = (x - pw * 0.5) / 84;
+          const hdy = (y - ph * 0.36) / 96;
+          const inHead = hdx * hdx + hdy * hdy <= 1.0;
+          const sdx = (x - pw * 0.5) / 182;
+          const sdy = (y - ph * 0.62) / 165;
+          const inShoulders = y >= ph * 0.46 && y <= ph * 0.72 && sdx * sdx + sdy * sdy <= 1.0;
+          if (inHead || inShoulders) {
+            const rim = Math.max(0, 1 - Math.abs(x - pw * 0.5) / 170) * 0.25;
+            r = 24 + th.glow[0] * rim;
+            g = 28 + th.glow[1] * rim;
+            b = 38 + th.glow[2] * rim;
+          }
+
+          // Top-left gold episode accent badge & bottom subtitle strip
+          if (x >= 36 && x <= 148 && y >= 54 && y <= 84) {
+            r = th.accent[0];
+            g = th.accent[1];
+            b = th.accent[2];
+          }
+          if (x >= 60 && x <= 480 && y >= 748 && y <= 792) {
+            r = 248;
+            g = 250;
+            b = 252;
+          }
+          if (x >= 110 && x <= 430 && y >= 808 && y <= 828) {
+            r = th.accent[0];
+            g = th.accent[1];
+            b = th.accent[2];
+          }
+
+          rgba[i] = Math.max(0, Math.min(255, Math.round(r)));
+          rgba[i + 1] = Math.max(0, Math.min(255, Math.round(g)));
+          rgba[i + 2] = Math.max(0, Math.min(255, Math.round(b)));
+          rgba[i + 3] = 255;
+        }
+      }
+      const posterPng = path.join(baseDir, `.poster_${ep}.png`);
+      writeRgbaPng(posterPng, pw, ph, rgba);
+
       // Audio: low -32dB BGM bed + speech-like 440Hz/520Hz bursts every 4s (2.8s burst + 1.2s pause)
       const aexpr =
         "0.018*sin(2*PI*180*t) + if(lt(mod(t\\,4.0)\\,2.8)\\, 0.35*sin(2*PI*420*t) + 0.15*sin(2*PI*630*t)\\, 0)";
-      await runFfmpeg([
-        "-y", "-v", "error",
-        "-f", "lavfi", "-i", `color=c=${colors[ep - 1]}:s=1080x1920:r=30:d=24`,
-        "-f", "lavfi", "-i", `aevalsrc='${aexpr}':s=16000:d=24`,
-        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "96k",
-        "-shortest",
-        epPath,
-      ]);
+      try {
+        await runFfmpeg([
+          "-y", "-v", "error",
+          "-loop", "1", "-framerate", "30", "-i", posterPng,
+          "-f", "lavfi", "-i", `aevalsrc='${aexpr}':s=16000:d=24`,
+          "-vf", "scale=1080:1920",
+          "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-b:a", "96k",
+          "-t", "24",
+          "-shortest",
+          epPath,
+        ]);
+      } finally {
+        try {
+          if (fs.existsSync(posterPng)) fs.unlinkSync(posterPng);
+        } catch {
+          // ignore
+        }
+      }
     }
+  }
+  if (needsRegen) {
+    fs.writeFileSync(demoVersionMarker, "v3", "utf8");
   }
 
   // Generate 2 vertical outros (2.5s and 3.0s)

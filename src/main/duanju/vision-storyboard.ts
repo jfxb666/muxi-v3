@@ -493,39 +493,56 @@ export async function buildCutPointVerifyGrids(options: {
 }
 
 /**
- * 为 Step 2 成片卡片抽取轻巧清晰的开头/结尾画面缩略图（单张约 4–6 KB JPEG DataURL）。
+ * 为 Step 2 成片卡片抽取高清 9:16 封面图（240×426 Retina JPEG DataURL）。
+ * 若命中的首帧恰逢黑场淡入（高压缩极小体积 < 2.2 KB），自动向片内偏移重试一次，避免出现全黑封面。
  */
+async function extractSingleCoverJpeg(
+  episodes: EpisodeItemDto[],
+  absSec: number,
+  signal?: AbortSignal,
+): Promise<Buffer | null> {
+  const loc = locateAtAbsSec(episodes, Math.max(0, absSec));
+  const buf = await runFfmpegBuffer(
+    [
+      "-v",
+      "error",
+      "-ss",
+      Math.max(0, loc.localSec).toFixed(2),
+      "-i",
+      loc.episode.filePath,
+      "-frames:v",
+      "1",
+      "-vf",
+      "scale=240:426:force_original_aspect_ratio=decrease",
+      "-f",
+      "image2pipe",
+      "-vcodec",
+      "mjpeg",
+      "-q:v",
+      "4",
+      "pipe:1",
+    ],
+    signal,
+  );
+  return buf.byteLength >= 64 ? buf : null;
+}
+
 export async function extractFrameThumbDataUrl(
   episodes: EpisodeItemDto[],
   absSec: number,
   signal?: AbortSignal,
 ): Promise<string | null> {
   try {
-    const loc = locateAtAbsSec(episodes, Math.max(0, absSec));
-    const buf = await runFfmpegBuffer(
-      [
-        "-v",
-        "error",
-        "-ss",
-        Math.max(0, loc.localSec).toFixed(2),
-        "-i",
-        loc.episode.filePath,
-        "-frames:v",
-        "1",
-        "-vf",
-        "scale=162:288:force_original_aspect_ratio=decrease",
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "mjpeg",
-        "-q:v",
-        "6",
-        "pipe:1",
-      ],
-      signal,
-    );
-    if (buf.byteLength < 64) return null;
-    return `data:image/jpeg;base64,${buf.toString("base64")}`;
+    let best = await extractSingleCoverJpeg(episodes, absSec, signal);
+    if (!best) return null;
+    // Anti-black-frame guard: a solid-black 240x426 JPEG is typically < 2.2 KB; sample +0.9s if too empty
+    if (best.byteLength < 2200) {
+      const alt = await extractSingleCoverJpeg(episodes, absSec + 0.9, signal);
+      if (alt && alt.byteLength > best.byteLength) {
+        best = alt;
+      }
+    }
+    return `data:image/jpeg;base64,${best.toString("base64")}`;
   } catch {
     return null;
   }

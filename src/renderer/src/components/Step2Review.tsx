@@ -582,52 +582,68 @@ export function Step2Review({
                 />
               </div>
 
-              {/* 开头金句 vs 结尾悬念（画面缩略图 + 一键原声试听 + 质量评分胶囊 + 前后句微调） */}
-              <div className="grid md:grid-cols-2 gap-3">
-                {/* 高光开头 */}
-                <div className="ios-subcard px-3.5 py-3 flex items-stretch gap-3 relative">
-                  <div
-                    className="absolute left-2 top-3 bottom-3 w-[3px] rounded-full"
-                    style={{ background: "var(--ios-blue)" }}
-                  />
-                  {row.openThumbDataUrl && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleOpenHdFrame(row, "open");
-                      }}
-                      aria-label={`放大查看第 ${row.no} 条开头原帧`}
-                      title="点击放大查看高清原帧与烧录字幕"
-                      className="group relative ml-2 w-11 h-[76px] rounded-[9px] overflow-hidden shrink-0 shadow-sm self-center ios-press"
-                      style={{ border: "1px solid var(--ios-separator-strong)" }}
-                    >
+              {/* 开头封面 vs 结尾封面（Apple TV 风格 9:16 竖版大封面 + 三层呼吸排版） */}
+              <div className="grid md:grid-cols-2 gap-3.5">
+                {/* 高光开头面板 */}
+                <div className="ios-subcard p-3 flex items-stretch gap-3.5 transition-colors">
+                  {/* 9:16 开头电影感封面 */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleOpenHdFrame(row, "open");
+                    }}
+                    aria-label={`放大查看第 ${row.no} 条开头原帧`}
+                    title="点击放大查看 540×960 高清开头封面与烧录字幕"
+                    className="group relative w-[86px] h-[152px] rounded-[14px] overflow-hidden shrink-0 shadow-md ios-press self-center bg-black/80"
+                    style={{ border: "1px solid var(--ios-separator-strong)" }}
+                  >
+                    {row.openThumbDataUrl ? (
                       <img
                         src={row.openThumbDataUrl}
                         alt={`第 ${row.no} 条开头画面`}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
                       />
-                      <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                        <ZoomIn size={13} />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[11px] text-white/60">
+                        无封面
+                      </div>
+                    )}
+                    {/* 顶部磨砂时间码 */}
+                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-semibold tabular-nums text-white bg-black/55 backdrop-blur-md">
+                      EP{row.startEpisodeNum} {fmtTimecode(row.startLocalSec).slice(0, 5)}
+                    </span>
+                    {/* 底部暗角封面标签 */}
+                    <span className="absolute inset-x-0 bottom-0 pt-5 pb-1.5 px-2 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-center justify-between text-[10px] font-semibold text-white">
+                      <span className="flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
+                        开头封面
                       </span>
-                    </button>
-                  )}
-                  <div
-                    className={`flex-1 min-w-0 flex flex-col justify-between gap-1.5 ${
-                      row.openThumbDataUrl ? "" : "pl-2.5"
-                    }`}
-                  >
+                      <ZoomIn size={10} className="opacity-80 group-hover:opacity-100" />
+                    </span>
+                    {/* 悬浮居中放大蒙层 */}
+                    <span className="pointer-events-none absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                      <span className="px-2 py-1 rounded-full text-[10px] font-semibold text-white bg-black/60 backdrop-blur-md flex items-center gap-1">
+                        <ZoomIn size={10} />
+                        放大
+                      </span>
+                    </span>
+                  </button>
+
+                  {/* 右侧三层呼吸内容区 */}
+                  <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5 gap-2">
+                    {/* 层 1：标题 + 星级 + 前后句微调 */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
-                          className="text-[11.5px] font-semibold truncate"
+                          className="text-[12.5px] font-bold shrink-0"
                           style={{ color: "var(--ios-blue-text)" }}
                         >
-                          高光开头 · 提前 {row.startLeadSec.toFixed(2)}s
+                          高光开头
                         </span>
                         {row.openScore !== undefined && openQ && (
                           <span
-                            className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
+                            className="inline-flex items-center gap-0.5 text-[10.5px] font-bold px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
                             style={{ background: openQ.bg, color: openQ.color }}
                           >
                             <Star size={9} fill="currentColor" />
@@ -659,20 +675,39 @@ export function Step2Review({
                         </button>
                       </div>
                     </div>
-                    <p
-                      className="text-[13px] font-medium leading-snug select-text line-clamp-2"
-                      style={{ color: "var(--ios-label)" }}
-                    >
-                      「{row.openText}」
-                    </p>
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <span
-                        className="text-[11px] truncate opacity-85"
+
+                    {/* 层 2：留白标注 + 台词金句 + 完整质量理由 */}
+                    <div className="space-y-1.5 min-w-0">
+                      <div
+                        className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md tabular-nums"
+                        style={{
+                          background: "var(--ios-blue-tint)",
+                          color: "var(--ios-blue-text)",
+                        }}
+                      >
+                        提前 {row.startLeadSec.toFixed(2)}s 起句不吃字
+                      </div>
+                      <p
+                        className="text-[13.5px] font-semibold leading-snug select-text line-clamp-2"
+                        style={{ color: "var(--ios-label)" }}
+                        title={row.openText}
+                      >
+                        「{row.openText}」
+                      </p>
+                      <p
+                        className="text-[11.5px] leading-relaxed line-clamp-2 opacity-85"
                         style={{ color: "var(--ios-label-2)" }}
                         title={row.openReason}
                       >
-                        {row.openReason ? `质量：${row.openReason}` : "人声起句已对齐"}
-                      </span>
+                        {row.openReason || "人声起句已对齐"}
+                      </p>
+                    </div>
+
+                    {/* 层 3：底部独立操作胶囊行 */}
+                    <div
+                      className="flex items-center gap-1.5 pt-1.5"
+                      style={{ borderTop: "1px solid var(--ios-separator)" }}
+                    >
                       {(() => {
                         const key = `${row.no}-open`;
                         const isPlaying = playingKey === key;
@@ -684,7 +719,7 @@ export function Step2Review({
                               e.stopPropagation();
                               void handleToggleAudio(row, "open");
                             }}
-                            className="ios-press shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                            className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors"
                             style={
                               isPlaying
                                 ? { background: "var(--ios-blue)", color: "#FFFFFF" }
@@ -699,74 +734,106 @@ export function Step2Review({
                             ) : (
                               <Volume2 size={11} />
                             )}
-                            <span>{isPlaying ? "停止" : "听开头 4s"}</span>
+                            <span>{isPlaying ? "停止试听" : "听开头 4s"}</span>
                           </button>
                         );
                       })()}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleOpenHdFrame(row, "open");
+                        }}
+                        className="ios-press px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1"
+                        style={{
+                          background: "var(--ios-inset)",
+                          color: "var(--ios-label-2)",
+                        }}
+                      >
+                        <ZoomIn size={10} />
+                        <span>高清封面</span>
+                      </button>
                     </div>
                   </div>
                 </div>
 
-                {/* 悬念结尾 */}
+                {/* 悬念结尾面板 */}
                 <div
-                  className="ios-subcard px-3.5 py-3 flex items-stretch gap-3 relative"
+                  className="ios-subcard p-3 flex items-stretch gap-3.5 transition-colors"
                   style={{
                     borderColor: row.audioCheckOk
                       ? "var(--ios-green-border)"
                       : "var(--ios-orange-border)",
                   }}
                 >
-                  <div
-                    className="absolute left-2 top-3 bottom-3 w-[3px] rounded-full"
-                    style={{
-                      background: row.audioCheckOk ? "var(--ios-green)" : "var(--ios-orange)",
+                  {/* 9:16 结尾电影感封面 */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleOpenHdFrame(row, "end");
                     }}
-                  />
-                  {row.endThumbDataUrl && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleOpenHdFrame(row, "end");
-                      }}
-                      aria-label={`放大查看第 ${row.no} 条结尾原帧`}
-                      title="点击放大查看高清原帧与烧录字幕"
-                      className="group relative ml-2 w-11 h-[76px] rounded-[9px] overflow-hidden shrink-0 shadow-sm self-center ios-press"
-                      style={{ border: "1px solid var(--ios-separator-strong)" }}
-                    >
+                    aria-label={`放大查看第 ${row.no} 条结尾原帧`}
+                    title="点击放大查看 540×960 高清结尾封面与烧录字幕"
+                    className="group relative w-[86px] h-[152px] rounded-[14px] overflow-hidden shrink-0 shadow-md ios-press self-center bg-black/80"
+                    style={{ border: "1px solid var(--ios-separator-strong)" }}
+                  >
+                    {row.endThumbDataUrl ? (
                       <img
                         src={row.endThumbDataUrl}
                         alt={`第 ${row.no} 条结尾画面`}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
                       />
-                      <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                        <ZoomIn size={13} />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[11px] text-white/60">
+                        无封面
+                      </div>
+                    )}
+                    {/* 顶部磨砂时间码 */}
+                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-semibold tabular-nums text-white bg-black/55 backdrop-blur-md">
+                      EP{row.endEpisodeNum} {fmtTimecode(row.endLocalSec).slice(0, 5)}
+                    </span>
+                    {/* 底部暗角封面标签 */}
+                    <span className="absolute inset-x-0 bottom-0 pt-5 pb-1.5 px-2 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-center justify-between text-[10px] font-semibold text-white">
+                      <span className="flex items-center gap-1">
+                        <span
+                          className="w-1.5 h-1.5 rounded-full"
+                          style={{
+                            background: row.audioCheckOk ? "#34D399" : "#FB923C",
+                          }}
+                        />
+                        结尾封面
                       </span>
-                    </button>
-                  )}
-                  <div
-                    className={`flex-1 min-w-0 flex flex-col justify-between gap-1.5 ${
-                      row.endThumbDataUrl ? "" : "pl-2.5"
-                    }`}
-                  >
+                      <ZoomIn size={10} className="opacity-80 group-hover:opacity-100" />
+                    </span>
+                    {/* 悬浮居中放大蒙层 */}
+                    <span className="pointer-events-none absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                      <span className="px-2 py-1 rounded-full text-[10px] font-semibold text-white bg-black/60 backdrop-blur-md flex items-center gap-1">
+                        <ZoomIn size={10} />
+                        放大
+                      </span>
+                    </span>
+                  </button>
+
+                  {/* 右侧三层呼吸内容区 */}
+                  <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5 gap-2">
+                    {/* 层 1：标题 + 星级 + 前后句微调 */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
-                          className="text-[11.5px] font-semibold truncate"
+                          className="text-[12.5px] font-bold shrink-0"
                           style={{
                             color: row.audioCheckOk
                               ? "var(--ios-green-text)"
                               : "var(--ios-orange-text)",
                           }}
                         >
-                          悬念结尾 ·{" "}
-                          {row.audioCheckOk
-                            ? `✓ ${row.audioNote.replace("句尾留白 ", "")}`
-                            : `⚠ ${row.audioNote}`}
+                          悬念结尾
                         </span>
                         {row.endScore !== undefined && endQ && (
                           <span
-                            className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
+                            className="inline-flex items-center gap-0.5 text-[10.5px] font-bold px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
                             style={{ background: endQ.bg, color: endQ.color }}
                           >
                             <Star size={9} fill="currentColor" />
@@ -798,78 +865,115 @@ export function Step2Review({
                         </button>
                       </div>
                     </div>
-                    <p
-                      className="text-[13px] font-medium leading-snug select-text line-clamp-2"
-                      style={{ color: "var(--ios-label)" }}
-                    >
-                      「{row.endText}」
-                    </p>
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <span
-                        className="text-[11px] truncate opacity-85"
+
+                    {/* 层 2：戛然而止状态胶囊 + 台词金句 + 完整质量理由 */}
+                    <div className="space-y-1.5 min-w-0">
+                      <div
+                        className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md tabular-nums"
+                        style={
+                          row.audioCheckOk
+                            ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                            : { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
+                        }
+                      >
+                        {row.audioCheckOk
+                          ? `✓ ${row.audioNote.replace("句尾留白 ", "")}`
+                          : `⚠ ${row.audioNote}`}
+                      </div>
+                      <p
+                        className="text-[13.5px] font-semibold leading-snug select-text line-clamp-2"
+                        style={{ color: "var(--ios-label)" }}
+                        title={row.endText}
+                      >
+                        「{row.endText}」
+                      </p>
+                      <p
+                        className="text-[11.5px] leading-relaxed line-clamp-2 opacity-85"
                         style={{ color: "var(--ios-label-2)" }}
                         title={row.endReason}
                       >
-                        {row.endReason ? `质量：${row.endReason}` : "句尾静音卡点"}
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={swappingClipNo === row.no}
-                          onClick={async (e) => {
-                            e.stopPropagation();
-                            setSwappingClipNo(row.no);
-                            try {
-                              await onSwapEnding(row.no);
-                            } finally {
-                              setSwappingClipNo(null);
+                        {row.endReason || "句尾静音卡点"}
+                      </p>
+                    </div>
+
+                    {/* 层 3：底部独立操作胶囊行 */}
+                    <div
+                      className="flex flex-wrap items-center gap-1.5 pt-1.5"
+                      style={{ borderTop: "1px solid var(--ios-separator)" }}
+                    >
+                      {(() => {
+                        const key = `${row.no}-end`;
+                        const isPlaying = playingKey === key;
+                        const isLoading = loadingAudioKey === key;
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleAudio(row, "end");
+                            }}
+                            className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                            style={
+                              isPlaying
+                                ? { background: "var(--ios-green)", color: "#FFFFFF" }
+                                : { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
                             }
-                          }}
-                          className="ios-press px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
-                          style={{
-                            background: "var(--ios-inset)",
-                            color: "var(--ios-label-2)",
-                          }}
-                          title="保留此开头，智能切换至下一个高分且停顿充足的全新悬念结尾"
-                        >
-                          {swappingClipNo === row.no ? (
-                            <Loader2 size={10} className="animate-spin" />
-                          ) : (
-                            <Shuffle size={10} />
-                          )}
-                          <span>换个结尾</span>
-                        </button>
-                        {(() => {
-                          const key = `${row.no}-end`;
-                          const isPlaying = playingKey === key;
-                          const isLoading = loadingAudioKey === key;
-                          return (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleToggleAudio(row, "end");
-                              }}
-                              className="ios-press shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors"
-                              style={
-                                isPlaying
-                                  ? { background: "var(--ios-green)", color: "#FFFFFF" }
-                                  : { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
-                              }
-                              title="一键试听本条结尾最后 5 秒戛然而止原声"
-                            >
-                              {isLoading ? (
-                                <Loader2 size={10} className="animate-spin" />
-                              ) : isPlaying ? (
-                                <Square size={9} fill="currentColor" />
-                              ) : (
-                                <Volume2 size={11} />
-                              )}
-                              <span>{isPlaying ? "停止" : "听结尾 5s"}</span>
-                            </button>
-                          );
-                        })()}
-                      </div>
+                            title="一键试听本条结尾最后 5 秒戛然而止原声"
+                          >
+                            {isLoading ? (
+                              <Loader2 size={10} className="animate-spin" />
+                            ) : isPlaying ? (
+                              <Square size={9} fill="currentColor" />
+                            ) : (
+                              <Volume2 size={11} />
+                            )}
+                            <span>{isPlaying ? "停止试听" : "听结尾 5s"}</span>
+                          </button>
+                        );
+                      })()}
+
+                      <button
+                        type="button"
+                        disabled={swappingClipNo === row.no}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          setSwappingClipNo(row.no);
+                          try {
+                            await onSwapEnding(row.no);
+                          } finally {
+                            setSwappingClipNo(null);
+                          }
+                        }}
+                        className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
+                        style={{
+                          background: "var(--ios-inset)",
+                          color: "var(--ios-label-2)",
+                        }}
+                        title="保留此开头，智能切换至下一个高分且停顿充足的全新悬念结尾"
+                      >
+                        {swappingClipNo === row.no ? (
+                          <Loader2 size={10} className="animate-spin" />
+                        ) : (
+                          <Shuffle size={10} />
+                        )}
+                        <span>换个结尾</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleOpenHdFrame(row, "end");
+                        }}
+                        className="ios-press px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1"
+                        style={{
+                          background: "var(--ios-inset)",
+                          color: "var(--ios-label-2)",
+                        }}
+                      >
+                        <ZoomIn size={10} />
+                        <span>高清封面</span>
+                      </button>
                     </div>
                   </div>
                 </div>
