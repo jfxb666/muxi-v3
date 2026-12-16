@@ -1,0 +1,522 @@
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Film,
+  Layers,
+  Play,
+  Power,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Video,
+} from "lucide-react";
+import { useState } from "react";
+import type {
+  CutPlanSessionDto,
+  EnvironmentStatusDto,
+  ExportJianyingDraftResultDto,
+  ExportMp4ResultDto,
+} from "../../../shared/duanju-ipc";
+import { JianyingTrackPreview } from "./AppleUi";
+
+interface Step3DeliverProps {
+  session: CutPlanSessionDto;
+  env: EnvironmentStatusDto | null;
+  draftNameInput: string;
+  setDraftNameInput: (v: string) => void;
+  draftsRootInput: string;
+  setDraftsRootInput: (v: string) => void;
+  draftResult: ExportJianyingDraftResultDto | null;
+  mp4Result: ExportMp4ResultDto | null;
+  busyLabel: string | null;
+  jianyingNotice: string | null;
+  refreshingJianying: boolean;
+  closingJianying: boolean;
+  onRefreshJianyingStatus: () => Promise<void>;
+  onCloseJianying: () => Promise<void>;
+  onLaunchJianying: () => Promise<void>;
+  onBackToStep2: () => void;
+  onPickDraftsRoot: () => Promise<void>;
+  onExportJianying: () => Promise<void>;
+  onExportAllMp4: () => Promise<void>;
+  onOpenPath: (targetPath: string) => Promise<void>;
+}
+
+export function Step3Deliver({
+  session,
+  env,
+  draftNameInput,
+  setDraftNameInput,
+  draftsRootInput,
+  setDraftsRootInput,
+  draftResult,
+  mp4Result,
+  busyLabel,
+  jianyingNotice,
+  refreshingJianying,
+  closingJianying,
+  onRefreshJianyingStatus,
+  onCloseJianying,
+  onLaunchJianying,
+  onBackToStep2,
+  onPickDraftsRoot,
+  onExportJianying,
+  onExportAllMp4,
+  onOpenPath,
+}: Step3DeliverProps) {
+  const [copiedPath, setCopiedPath] = useState(false);
+  const hasOutro = session.rows.some((r) => Boolean(r.outroId));
+  const jianyingRunning = Boolean(env?.jianyingRunning);
+  const canLaunchJianying = Boolean(env?.jianyingExePath);
+
+  const handleCopyPath = async (p: string) => {
+    try {
+      await navigator.clipboard.writeText(p);
+      setCopiedPath(true);
+      setTimeout(() => setCopiedPath(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
+    <div className="space-y-4 ios-page-enter pb-6">
+      {/* 紧凑优雅的顶部返回 + 大标题行 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onBackToStep2}
+              className="ios-btn-glass ios-press px-3 py-1.5 rounded-full inline-flex items-center gap-1 text-[12px] font-medium shrink-0"
+              style={{ color: "var(--ios-blue-text)" }}
+            >
+              <ArrowLeft size={13} />
+              <span>返回微调排片</span>
+            </button>
+            <h1 className="text-[22px] font-bold tracking-[-0.025em] leading-tight truncate">
+              交付《{session.dramaTitle}》成片
+            </h1>
+          </div>
+          <p className="text-[12.5px] mt-1" style={{ color: "var(--ios-label-2)" }}>
+            推荐一键写入剪映多时间线草稿（秒级生成、零原片拷贝），支持一键关闭或重启剪映自动刷新草稿列表。
+          </p>
+        </div>
+      </div>
+
+      <div className="grid md:grid-cols-12 gap-5 items-start">
+        {/* 主交付卡片（左 7/12）：剪映专业版多时间线草稿 */}
+        <section
+          className="md:col-span-7 ios-card p-5 space-y-3.5 flex flex-col justify-between"
+          style={{ borderColor: "var(--ios-blue-border)" }}
+        >
+          <div className="space-y-3.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <span
+                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
+                  style={{
+                    background: "var(--ios-blue-tint)",
+                    color: "var(--ios-blue-text)",
+                  }}
+                >
+                  <Layers size={11} />
+                  <span>主推荐 · 秒级免拷贝 · 兼容剪映 11.x / 5.9</span>
+                </span>
+                <h2 className="text-[18.5px] font-bold tracking-tight pt-0.5">
+                  一键导入剪映专业版草稿
+                </h2>
+                <p className="text-[12px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
+                  单个剪映工程内自动生成 {session.rows.length} 条独立可编辑时间线，原片本地直引不复制，不占额外硬盘。
+                </p>
+              </div>
+              <div className="w-11 h-11 ios-squircle ios-icon-brand flex items-center justify-center shrink-0">
+                <Film size={20} />
+              </div>
+            </div>
+
+            {/* 剪映实时状态控制条：刷新状态 + 一键关闭进程 + 一键启动剪映 */}
+            <div
+              className="rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+              style={{
+                background: jianyingRunning ? "var(--ios-orange-tint)" : "var(--ios-green-tint)",
+                border: `1px solid ${jianyingRunning ? "var(--ios-orange-border)" : "var(--ios-green-border)"}`,
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{
+                    background: jianyingRunning ? "var(--ios-orange)" : "var(--ios-green)",
+                  }}
+                />
+                <span
+                  className="font-semibold truncate"
+                  style={{
+                    color: jianyingRunning ? "var(--ios-orange-text)" : "var(--ios-green-text)",
+                  }}
+                >
+                  {jianyingRunning
+                    ? "剪映专业版运行中（建议先关闭再写入）"
+                    : "剪映专业版未运行（可直接安全写入草稿）"}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void onRefreshJianyingStatus()}
+                  disabled={refreshingJianying}
+                  className="ios-press px-2.5 py-1 rounded-full text-[11.5px] font-medium flex items-center gap-1"
+                  style={{
+                    background: "var(--ios-card)",
+                    color: "var(--ios-label-2)",
+                    boxShadow: "var(--ios-shadow-sm)",
+                  }}
+                  title="重新检测剪映运行状态"
+                >
+                  <RefreshCw size={11} className={refreshingJianying ? "animate-spin" : ""} />
+                  <span>刷新状态</span>
+                </button>
+
+                {jianyingRunning ? (
+                  <button
+                    type="button"
+                    onClick={() => void onCloseJianying()}
+                    disabled={closingJianying}
+                    className="ios-press px-2.5 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
+                    style={{
+                      background: "var(--ios-red)",
+                      color: "#FFFFFF",
+                      boxShadow: "var(--ios-shadow-sm)",
+                    }}
+                    title="安全关闭当前运行的剪映进程，避免写入草稿被旧缓存覆盖"
+                  >
+                    <Power size={11} />
+                    <span>{closingJianying ? "正在关闭…" : "一键关闭剪映"}</span>
+                  </button>
+                ) : (
+                  canLaunchJianying && (
+                    <button
+                      type="button"
+                      onClick={() => void onLaunchJianying()}
+                      className="ios-press px-2.5 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
+                      style={{
+                        background: "var(--ios-card)",
+                        color: "var(--ios-blue-text)",
+                        boxShadow: "var(--ios-shadow-sm)",
+                      }}
+                      title="直接启动剪映专业版查看新草稿"
+                    >
+                      <Play size={11} fill="currentColor" />
+                      <span>启动剪映</span>
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            {jianyingNotice && (
+              <div
+                className="rounded-xl px-3 py-2 text-[11.5px] font-medium"
+                style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+              >
+                {jianyingNotice}
+              </div>
+            )}
+
+            {/* 迷你三轨架构示意图 */}
+            <JianyingTrackPreview
+              hasOverlay={Boolean(session.overlay)}
+              hasOutro={hasOutro}
+              timelineCount={session.rows.length}
+            />
+
+            {/* 统一风格 iOS Inset Grouped 表单 */}
+            <div className="ios-subcard overflow-hidden">
+              <div className="px-4 py-2.5 space-y-1">
+                <label
+                  htmlFor="muxi-draft-name"
+                  className="text-[11.5px] font-semibold block"
+                  style={{ color: "var(--ios-label-2)" }}
+                >
+                  剪映草稿名称
+                </label>
+                <input
+                  id="muxi-draft-name"
+                  type="text"
+                  value={draftNameInput}
+                  onChange={(e) => setDraftNameInput(e.target.value)}
+                  className="ios-input w-full px-3 py-2 text-[13px] font-semibold select-text"
+                />
+              </div>
+
+              <div className="ios-grouped-divider" />
+
+              <div className="px-4 py-2.5 space-y-1">
+                <label
+                  htmlFor="muxi-drafts-root"
+                  className="text-[11.5px] font-semibold block"
+                  style={{ color: "var(--ios-label-2)" }}
+                >
+                  剪映草稿根目录（已自动探测）
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="muxi-drafts-root"
+                    type="text"
+                    value={draftsRootInput}
+                    title={draftsRootInput}
+                    onChange={(e) => setDraftsRootInput(e.target.value)}
+                    className="ios-input flex-1 min-w-0 px-3 py-2 text-[12px] font-mono select-text"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void onPickDraftsRoot()}
+                    className="ios-btn-tinted ios-press px-3.5 py-2 text-[12px] font-semibold shrink-0"
+                  >
+                    更改
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={Boolean(busyLabel)}
+              onClick={() => void onExportJianying()}
+              className="ios-btn-primary ios-press w-full py-3 text-[14px] font-semibold flex items-center justify-center gap-2"
+            >
+              <Download size={16} />
+              <span>立即写入剪映草稿（{session.rows.length} 条时间线）</span>
+            </button>
+
+            {/* 写入成功 Apple Green Card */}
+            {draftResult && (
+              <div
+                className="rounded-[20px] p-3.5 space-y-2.5 text-[12px] ios-page-enter"
+                style={{
+                  background: "var(--ios-green-tint)",
+                  border: "1px solid var(--ios-green-border)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    className="font-bold text-[13.5px] flex items-center gap-1.5 min-w-0"
+                    style={{ color: "var(--ios-green-text)" }}
+                  >
+                    <ShieldCheck size={17} className="shrink-0" />
+                    <span className="truncate">
+                      草稿生成成功！{draftResult.timelineCount} 条时间线 · 合计{" "}
+                      {draftResult.totalMinutes} 分钟
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onOpenPath(draftResult.draftPath)}
+                    className="ios-press px-3 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap"
+                    style={{
+                      background: "var(--ios-card-solid)",
+                      color: "var(--ios-green-text)",
+                      boxShadow: "var(--ios-shadow-sm)",
+                    }}
+                  >
+                    <ExternalLink size={11} />
+                    <span>打开草稿文件夹</span>
+                  </button>
+                </div>
+
+                {/* 单行截断路径胶囊 + 复制按钮 */}
+                <div
+                  className="rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2"
+                  style={{ background: "var(--ios-card)" }}
+                >
+                  <span
+                    className="font-mono text-[11px] truncate select-text min-w-0"
+                    style={{ color: "var(--ios-label-2)" }}
+                    title={draftResult.draftPath}
+                  >
+                    {draftResult.draftPath}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPath(draftResult.draftPath)}
+                    className="ios-press text-[11px] font-medium flex items-center gap-1 shrink-0 px-1.5 py-0.5 rounded-md"
+                    style={{ color: "var(--ios-blue-text)" }}
+                    title="复制草稿路径"
+                  >
+                    {copiedPath ? <Check size={11} /> : <Copy size={11} />}
+                    <span>{copiedPath ? "已复制" : "复制"}</span>
+                  </button>
+                </div>
+
+                {draftResult.backedUpEncryptedPath && (
+                  <div
+                    className="text-[11.5px] truncate"
+                    style={{ color: "var(--ios-orange-text)" }}
+                    title={draftResult.backedUpEncryptedPath}
+                  >
+                    旧加密草稿已安全备份：{draftResult.backedUpEncryptedPath}
+                  </div>
+                )}
+
+                <div
+                  className="rounded-xl px-3 py-2 space-y-0.5 text-[11.5px] leading-snug"
+                  style={{ background: "var(--ios-card)", color: "var(--ios-label-2)" }}
+                >
+                  <div className="font-semibold" style={{ color: "var(--ios-label)" }}>
+                    剪映打开三步指引
+                  </div>
+                  <div>1. 若上方显示剪映正在运行，点「一键关闭剪映」彻底退出旧缓存；</div>
+                  <div>
+                    2. 点「启动剪映」或手动打开，点首页「{draftResult.draftName}」（勿点{" "}
+                    <code>_bak_</code>）；
+                  </div>
+                  <div>
+                    3. 左上角时间线标签栏可自由切换全部 {draftResult.timelineCount} 条成片预览或批量导出。
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {draftResult.verify.details.map((item, idx) => (
+                    <span
+                      key={idx}
+                      className="text-[10.5px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap"
+                      style={{
+                        background: "var(--ios-card)",
+                        color: "var(--ios-green-text)",
+                      }}
+                    >
+                      ✓ {item.replace("模板零黑边且仅盖正片", "模板零黑边仅盖正片")}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 辅交付卡片（右 5/12）：直接批量渲染 MP4 */}
+        <section className="md:col-span-5 ios-card p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-3.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <span
+                  className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full"
+                  style={{
+                    background: "var(--ios-inset)",
+                    color: "var(--ios-label-2)",
+                  }}
+                >
+                  免开剪映 · 直接拿成品
+                </span>
+                <h2 className="text-[18.5px] font-bold tracking-tight pt-0.5">
+                  直接批量渲染 MP4 视频
+                </h2>
+              </div>
+              <div className="w-11 h-11 ios-squircle ios-icon-green flex items-center justify-center shrink-0">
+                <Video size={20} />
+              </div>
+            </div>
+
+            <p className="text-[12px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
+              电脑没装剪映、或无需二次精修时，可直接调用内置 FFmpeg 把 {session.rows.length}{" "}
+              条方案一次性合成为成品 MP4（自动跨集拼接{session.overlay ? "、正片叠透明模板" : ""}
+              {hasOutro ? "、片尾轮换拼接" : ""}）。
+            </p>
+
+            {/* 交付规格分组表 */}
+            <div className="ios-subcard overflow-hidden text-[12px]">
+              <div className="px-3.5 py-2.5 flex justify-between items-center">
+                <span style={{ color: "var(--ios-label-3)" }}>封装编码</span>
+                <span className="font-semibold">H.264 / AAC 竖屏 MP4</span>
+              </div>
+              <div className="ios-grouped-divider" />
+              <div className="px-3.5 py-2.5 flex justify-between items-center">
+                <span style={{ color: "var(--ios-label-3)" }}>批量条数</span>
+                <span className="font-semibold tabular-nums">{session.rows.length} 条成片</span>
+              </div>
+              <div className="ios-grouped-divider" />
+              <div className="px-3.5 py-2.5 flex justify-between items-center">
+                <span style={{ color: "var(--ios-label-3)" }}>模板叠加</span>
+                <span className="font-semibold">
+                  {session.overlay ? "已开启（外圈 α=0 零黑边）" : "已关闭（纯净原画面）"}
+                </span>
+              </div>
+              <div className="ios-grouped-divider" />
+              <div className="px-3.5 py-2.5 flex justify-between items-center">
+                <span style={{ color: "var(--ios-label-3)" }}>片尾规则</span>
+                <span className="font-semibold">
+                  {hasOutro ? "自动轮换且不压模板" : "已关闭（纯正片导出）"}
+                </span>
+              </div>
+            </div>
+
+            {/* 选哪一种交付提示 */}
+            <div
+              className="rounded-2xl p-3.5 text-[11.5px] leading-relaxed space-y-1"
+              style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
+            >
+              <div
+                className="font-semibold flex items-center gap-1.5"
+                style={{ color: "var(--ios-label)" }}
+              >
+                <Sparkles size={12} style={{ color: "var(--ios-blue-text)" }} />
+                <span>如何选择交付方式？</span>
+              </div>
+              <div>• 需要加背景音乐、调色或剪映一键成片 → 选左侧「导入剪映草稿」</div>
+              <div>• 已经满意排片，直接发抖音 / 视频号 / 快手 → 选下方「直接渲染 MP4」</div>
+            </div>
+
+            {mp4Result && (
+              <div
+                className="rounded-2xl p-3.5 text-[12px] space-y-2 ios-page-enter"
+                style={{
+                  background: "var(--ios-green-tint)",
+                  border: "1px solid var(--ios-green-border)",
+                }}
+              >
+                <div className="font-semibold" style={{ color: "var(--ios-green-text)" }}>
+                  ✓ 已成功导出 {mp4Result.exportedFiles.length} 个 MP4 文件
+                </div>
+                <div
+                  className="font-mono text-[11px] truncate select-text"
+                  style={{ color: "var(--ios-label-2)" }}
+                  title={mp4Result.outputDir}
+                >
+                  {mp4Result.outputDir}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void onOpenPath(mp4Result.outputDir)}
+                  className="ios-press px-3 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
+                  style={{
+                    background: "var(--ios-card-solid)",
+                    color: "var(--ios-green-text)",
+                    boxShadow: "var(--ios-shadow-sm)",
+                  }}
+                >
+                  <ExternalLink size={11} />
+                  <span>打开视频输出目录</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={Boolean(busyLabel)}
+            onClick={() => void onExportAllMp4()}
+            className="ios-btn-glass ios-press w-full py-3 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
+          >
+            <Video size={15} />
+            <span>选择目录并渲染全部 {session.rows.length} 条 MP4</span>
+          </button>
+        </section>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,174 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type {
+  CutRowDto,
+  EpisodeItemDto,
+  ExportMp4ResultDto,
+  OutroItemDto,
+} from "../../shared/duanju-ipc";
+import { probeMedia, runFfmpeg } from "../media/ffmpeg";
+import { expandContinuousRangeToClips } from "./timeline-probe";
+
+function escapeConcatFile(filePath: string): string {
+  return path.resolve(filePath).replace(/\\/g, "/").replace(/'/g, "'\\''");
+}
+
+/**
+ * 直接导出标准 H.264 + AAC 成片 MP4（供不开剪映直接拿成片的用户使用）：
+ * - 正片跨集区间自动拼接 + 叠加去黑边后的模板 PNG；
+ * - 片尾独立拼接在末尾，片尾绝不叠加模板 PNG。
+ */
+export async function exportDirectMp4Clips(options: {
+  outputDir: string;
+  dramaTitle: string;
+  canvasWidth: number;
+  canvasHeight: number;
+  fps: number;
+  rows: CutRowDto[];
+  episodes: EpisodeItemDto[];
+  outros: OutroItemDto[];
+  hardenedOverlayPath: string | null;
+  onProgress?: (percent: number, detail: string) => void;
+  signal?: AbortSignal;
+}): Promise<ExportMp4ResultDto> {
+  const {
+    outputDir,
+    dramaTitle,
+    canvasWidth,
+    canvasHeight,
+    fps,
+    rows,
+    episodes,
+    outros,
+    hardenedOverlayPath,
+    onProgress,
+    signal,
+  } = options;
+
+  const resolvedOut = path.resolve(outputDir);
+  fs.mkdirSync(resolvedOut, { recursive: true });
+  const outroById = new Map(outros.map((o) => [o.id, o]));
+  const epByNum = new Map(episodes.map((e) => [e.episodeNum, e]));
+  const hasOverlay = Boolean(hardenedOverlayPath && fs.existsSync(hardenedOverlayPath));
+
+  const exportedFiles: ExportMp4ResultDto["exportedFiles"] = [];
+
+  for (let idx = 0; idx < rows.length; idx++) {
+    if (signal?.aborted) throw new Error("TASK_CANCELLED");
+    const row = rows[idx];
+    onProgress?.(
+      Math.round((idx / rows.length) * 100),
+      `正在渲染第 ${row.no} 条成片 (${idx + 1}/${rows.length})…`,
+    );
+
+    const tempWork = fs.mkdtempSync(path.join(os.tmpdir(), `muxi-mp4-${row.no}-`));
+    try {
+      const slices = expandContinuousRangeToClips(episodes, row.startAbsSec, row.endAbsSec);
+      const partFiles: string[] = [];
+
+      for (let sIdx = 0; sIdx < slices.length; sIdx++) {
+        const sl = slices[sIdx];
+        const ep = epByNum.get(sl.episodeNum)!;
+        const partPath = path.join(tempWork, `body_${String(sIdx + 1).padStart(3, "0")}.mp4`);
+
+        const args = ["-y", "-v", "error", "-ss", sl.sourceStartSec.toFixed(3), "-i", sl.filePath];
+        if (hasOverlay) {
+          args.push("-i", hardenedOverlayPath!);
+        }
+        if (!ep.hasAudio) {
+          args.push("-f", "lavfi", "-t", sl.durationSec.toFixed(3), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+        }
+
+        args.push("-t", sl.durationSec.toFixed(3));
+        const baseScale = `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`;
+        if (hasOverlay) {
+          args.push(
+            "-filter_complex",
+            `[0:v]${baseScale}[bg];[1:v]scale=${canvasWidth}:${canvasHeight}[ov];[bg][ov]overlay=0:0[vout]`,
+            "-map", "[vout]",
+          );
+        } else {
+          args.push("-vf", baseScale, "-map", "0:v:0");
+        }
+
+        if (!ep.hasAudio) {
+          const audioInIdx = hasOverlay ? 2 : 1;
+          args.push("-map", `${audioInIdx}:a:0`);
+        } else {
+          args.push("-map", "0:a:0?");
+        }
+
+        args.push(
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
+          "-video_track_timescale", "90000",
+          partPath,
+        );
+        await runFfmpeg(args, signal);
+        partFiles.push(partPath);
+      }
+
+      // Render outro without overlay
+      const outro = row.outroId ? outroById.get(row.outroId) : undefined;
+      if (outro && fs.existsSync(outro.filePath)) {
+        const outroInfo = await probeMedia(outro.filePath);
+        const outroPart = path.join(tempWork, "outro.mp4");
+        const args = ["-y", "-v", "error", "-i", outro.filePath];
+        if (!outroInfo.hasAudio) {
+          args.push("-f", "lavfi", "-t", outro.durationSec.toFixed(3), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+        }
+        args.push(
+          "-vf",
+          `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
+          "-map", "0:v:0",
+          "-map", outroInfo.hasAudio ? "0:a:0?" : "1:a:0",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
+          "-video_track_timescale", "90000",
+          "-shortest",
+          outroPart,
+        );
+        await runFfmpeg(args, signal);
+        partFiles.push(outroPart);
+      }
+
+      const safeTitle = `${dramaTitle}_${String(row.no).padStart(2, "0")}_${row.title}`
+        .replace(/[<>:"/\\|?*]/g, "_")
+        .slice(0, 72);
+      const finalMp4 = path.join(resolvedOut, `${safeTitle}.mp4`);
+
+      if (partFiles.length === 1) {
+        fs.copyFileSync(partFiles[0], finalMp4);
+      } else {
+        const listFile = path.join(tempWork, "concat.txt");
+        fs.writeFileSync(
+          listFile,
+          partFiles.map((p) => `file '${escapeConcatFile(p)}'`).join("\n"),
+          "utf8",
+        );
+        await runFfmpeg(
+          [
+            "-y", "-v", "error",
+            "-f", "concat", "-safe", "0", "-i", listFile,
+            "-c", "copy", "-movflags", "+faststart",
+            finalMp4,
+          ],
+          signal,
+        );
+      }
+
+      const finalProbe = await probeMedia(finalMp4);
+      exportedFiles.push({
+        clipNo: row.no,
+        filePath: finalMp4,
+        durationSec: finalProbe.durationSec,
+      });
+    } finally {
+      try { fs.rmSync(tempWork, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+
+  onProgress?.(100, `已导出 ${exportedFiles.length} 条 MP4 成片`);
+  return { outputDir: resolvedOut, exportedFiles };
+}

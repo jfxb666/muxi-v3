@@ -33,7 +33,7 @@ function startElectron() {
 async function buildMain() {
   const { execSync } = await import("node:child_process");
   execSync("npx tsc -p tsconfig.main.json", { cwd: root, stdio: "inherit", shell: true });
-  execSync("npx tsc -p tsconfig.preload.json", { cwd: root, stdio: "inherit", shell: true });
+  execSync("node scripts/build-preload.mjs", { cwd: root, stdio: "inherit", shell: true });
 }
 
 buildMain()

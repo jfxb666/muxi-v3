@@ -1,14 +1,8 @@
 node_modules/
 dist/
 out/
-out-acceptance/
-out-ci/
-tmp-spec-*/
-tmp-audit-*/
-tmp-tl-probe/
-tmp-mtl-e2e/
-tmp-e2e-artifacts/
-tmp-spike-11x/
+out-*/
+tmp-*/
 coverage/
 test-results/
 playwright-report/
@@ -23,9 +17,8 @@ app-*.txt
 smoke-*.txt
 e2e-*.txt
 minimal*.js
+resources/ffmpeg/*.exe
+resources/ffmpeg/*.dll
 resources/whisper/bin/
 resources/whisper/*.bin
 resources/whisper/*.zip
-
-# 子集验收（npm run acceptance -- --only …）是临时产物，只留全量表格。
-docs/acceptance/**/evidence/acceptance-partial.md

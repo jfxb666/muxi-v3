@@ -1,0 +1,82 @@
+import { _electron as electron, expect, test } from "@playwright/test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a real JianYing multi-timeline draft", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-e2e-clean-"));
+  const userDataDir = path.join(tempDir, "userData");
+  const draftsRoot = path.join(tempDir, "JianyingPro Drafts");
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.mkdirSync(draftsRoot, { recursive: true });
+
+  const packagedDir = process.env.MUXI_PACKAGED_DIR || "out-ci";
+  const exePath = path.resolve(process.cwd(), packagedDir, "win-unpacked", "MUXI.exe");
+  expect(fs.existsSync(exePath)).toBe(true);
+
+  // Verify extraResources actually shipped inside the unpacked app
+  const resourcesDir = path.resolve(process.cwd(), packagedDir, "win-unpacked", "resources");
+  expect(fs.existsSync(path.join(resourcesDir, "ffmpeg", "ffmpeg.exe"))).toBe(true);
+  expect(fs.existsSync(path.join(resourcesDir, "ffmpeg", "ffprobe.exe"))).toBe(true);
+  expect(fs.existsSync(path.join(resourcesDir, "ocr", "win-ocr-batch.ps1"))).toBe(true);
+
+  // Strip PATH to bare Windows system folders so external dev FFmpeg/Python/Node cannot leak in!
+  const cleanEnv: Record<string, string> = {
+    SystemRoot: process.env.SystemRoot || "C:\\Windows",
+    WINDIR: process.env.WINDIR || "C:\\Windows",
+    TEMP: tempDir,
+    TMP: tempDir,
+    USERPROFILE: tempDir,
+    LOCALAPPDATA: path.join(tempDir, "LocalAppData"),
+    APPDATA: path.join(tempDir, "AppData"),
+    PATH: "C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+    MUXI_USER_DATA_DIR: userDataDir,
+  };
+
+  const app = await electron.launch({
+    executablePath: exePath,
+    args: ["--disable-gpu", "--disable-crashpad-reporter"],
+    env: cleanEnv,
+  });
+
+  try {
+    const page = await app.firstWindow();
+
+    // Step 1: Bundled media engine must show ready even on stripped PATH
+    await expect(page.getByText("内置媒体引擎就绪")).toBeVisible({ timeout: 20_000 });
+
+    // Generate & auto-fill demo short drama
+    await page.getByRole("button", { name: /一键填入演示短剧素材/ }).click();
+    await expect(page.getByText(/已识别 4 集/)).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByText(/外圈 10px 透明度 = 0（零黑边）/)).toBeVisible({ timeout: 20_000 });
+
+    // Run zero-Key 4-clip planning (with real Windows native OCR running against bare Windows PATH!)
+    await page.getByRole("button", { name: /一键智能排片/ }).click();
+
+    // Step 2: Plan preview & interactive nudge
+    await expect(page.getByText(/《演示短剧_婚礼换新娘》· 4 条排片方案/)).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: /下一步：导入剪映草稿/ }).click();
+
+    // Step 3: Set isolated draftsRoot and export multi-timeline JianYing draft
+    const rootInputs = page.locator('input.font-mono');
+    await rootInputs.first().fill(draftsRoot);
+    await page.getByRole("button", { name: /立即写入剪映草稿/ }).click();
+
+    await expect(page.getByText(/草稿生成成功！4 条时间线/)).toBeVisible({ timeout: 20_000 });
+
+    // Verify real files on disk
+    const createdDrafts = fs.readdirSync(draftsRoot);
+    expect(createdDrafts.length).toBe(1);
+    const draftFolder = path.join(draftsRoot, createdDrafts[0]);
+    expect(fs.existsSync(path.join(draftFolder, "draft_content.json"))).toBe(true);
+    expect(fs.existsSync(path.join(draftFolder, "Timelines", "project.json"))).toBe(true);
+    expect(fs.existsSync(path.join(draftFolder, "timeline_layout.json"))).toBe(true);
+  } finally {
+    await app.close();
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      // ignore Windows lock cleanup lag
+    }
+  }
+});

@@ -1,4 +1,0 @@
-
-> muxi-v3@0.3.0 typecheck
-> tsc -b --noEmit
-

@@ -1,463 +1,259 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
+import { resolveFfmpegPath, resolveFfprobePath } from "./bundled-paths";
 
-/**
- * 分段渲染失败：带上「第几段、哪段素材、素材内哪一段」。上层若只拿到
- * 「FFmpeg 退出码非 0」，用户看到的是一串 stderr，不知道坏在哪一段。
- */
-export class SegmentRenderError extends Error {
-  readonly segmentIndex: number;
-  readonly inputPath: string;
-  readonly startMs: number;
-  readonly endMs: number;
-
-  constructor(segmentIndex: number, inputPath: string, startMs: number, endMs: number, detail: string) {
-    super(
-      `第 ${segmentIndex + 1} 段渲染失败（${path.basename(inputPath)} ${startMs}-${endMs}ms）：${detail}`,
-    );
-    this.name = "SegmentRenderError";
-    this.segmentIndex = segmentIndex;
-    this.inputPath = inputPath;
-    this.startMs = startMs;
-    this.endMs = endMs;
-  }
-}
-
-export interface ProbeResult {
-  durationMs: number | null;
-  width: number | null;
-  height: number | null;
-  fps: number | null;
-  videoCodec: string | null;
-  audioCodec: string | null;
+export interface MediaProbeInfo {
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: number;
   hasAudio: boolean;
-  fileSizeBytes: number | null;
+  videoCodec: string;
+  audioCodec: string;
 }
 
-export interface FfprobeStream {
-  codec_type?: string;
-  codec_name?: string;
-  width?: number;
-  height?: number;
-  avg_frame_rate?: string;
-  r_frame_rate?: string;
+function parseFrameRate(raw?: string): number {
+  if (!raw || raw === "0/0" || raw === "N/A") return 0;
+  if (raw.includes("/")) {
+    const [n, d] = raw.split("/").map(Number);
+    return Number.isFinite(n) && Number.isFinite(d) && d !== 0 ? n / d : 0;
+  }
+  const v = Number(raw);
+  return Number.isFinite(v) ? v : 0;
 }
 
-export interface FfprobeOutput {
-  streams?: FfprobeStream[];
-  format?: { duration?: string; size?: string };
-}
-
-function parseFps(rate: string | undefined): number | null {
-  if (!rate) return null;
-  const parts = rate.split("/");
-  if (parts.length !== 2) return null;
-  const num = Number(parts[0]);
-  const den = Number(parts[1]);
-  if (!Number.isFinite(num) || !Number.isFinite(den) || den === 0) return null;
-  return num / den;
-}
-
-export function resolveFfprobePath(): string {
-  return process.env.MUXI_FFPROBE_PATH || "ffprobe";
-}
-
-export function resolveFfmpegPath(): string {
-  return process.env.MUXI_FFMPEG_PATH || "ffmpeg";
-}
-
-export function ffprobeMedia(filePath: string): Promise<ProbeResult> {
-  const args = ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", filePath];
+export function probeMedia(filePath: string): Promise<MediaProbeInfo> {
+  const args = [
+    "-v", "error",
+    "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,duration:format=duration",
+    "-of", "json",
+    filePath,
+  ];
   return new Promise((resolve, reject) => {
     const proc = spawn(resolveFfprobePath(), args, { windowsHide: true });
     let stdout = "";
     let stderr = "";
-    proc.stdout.on("data", (chunk) => (stdout += chunk.toString()));
-    proc.stderr.on("data", (chunk) => (stderr += chunk.toString()));
-    proc.on("error", (err) => reject(new Error(`FFprobe 启动失败: ${err.message}`)));
+    proc.stdout.on("data", (c: Buffer) => { stdout += c.toString("utf8"); });
+    proc.stderr.on("data", (c: Buffer) => { stderr += c.toString("utf8"); });
+    proc.on("error", (err) => reject(new Error(`无法启动 FFprobe: ${err.message}`)));
     proc.on("close", (code) => {
       if (code !== 0) {
-        reject(new Error(`FFprobe 退出码 ${code}: ${stderr.slice(0, 500)}`));
+        reject(new Error(`探测媒体失败 (${path.basename(filePath)}): ${stderr.slice(0, 300)}`));
         return;
       }
       try {
-        const parsed: FfprobeOutput = JSON.parse(stdout);
+        const parsed = JSON.parse(stdout || "{}") as {
+          streams?: Array<{
+            codec_type?: string;
+            codec_name?: string;
+            width?: number;
+            height?: number;
+            avg_frame_rate?: string;
+            r_frame_rate?: string;
+            duration?: string;
+          }>;
+          format?: { duration?: string };
+        };
         const streams = parsed.streams ?? [];
-        const videoStream = streams.find((s) => s.codec_type === "video");
-        const audioStream = streams.find((s) => s.codec_type === "audio");
-        const durationSec = parsed.format?.duration ? Number(parsed.format.duration) : null;
+        const v = streams.find((s) => s.codec_type === "video");
+        const a = streams.find((s) => s.codec_type === "audio");
+        const fmtDur = Number(parsed.format?.duration ?? 0);
+        const vidDur = Number(v?.duration ?? 0);
+        const durationSec = Number.isFinite(fmtDur) && fmtDur > 0
+          ? fmtDur
+          : Number.isFinite(vidDur) && vidDur > 0
+          ? vidDur
+          : 0;
+        const fps = parseFrameRate(v?.avg_frame_rate) || parseFrameRate(v?.r_frame_rate) || 30;
         resolve({
-          durationMs: durationSec !== null && Number.isFinite(durationSec) ? Math.round(durationSec * 1000) : null,
-          width: videoStream?.width ?? null,
-          height: videoStream?.height ?? null,
-          fps: parseFps(videoStream?.avg_frame_rate ?? videoStream?.r_frame_rate),
-          videoCodec: videoStream?.codec_name ?? null,
-          audioCodec: audioStream?.codec_name ?? null,
-          hasAudio: !!audioStream,
-          fileSizeBytes: parsed.format?.size ? Number(parsed.format.size) : null,
+          durationSec: Math.round(durationSec * 1000) / 1000,
+          width: v?.width ?? 0,
+          height: v?.height ?? 0,
+          fps: Math.round(fps * 1000) / 1000,
+          hasAudio: Boolean(a),
+          videoCodec: v?.codec_name ?? "",
+          audioCodec: a?.codec_name ?? "",
         });
-      } catch {
-        reject(new Error(`FFprobe 输出解析失败: ${stdout.slice(0, 200)}`));
+      } catch (err) {
+        reject(new Error(`解析媒体信息失败 (${path.basename(filePath)}): ${String(err)}`));
       }
     });
   });
 }
 
-export interface RenderOptions {
-  inputPath: string;
-  outputPath: string;
-  startMs: number;
-  endMs: number;
-  width?: number;
-  height?: number;
-  fps?: number;
-  hasAudio?: boolean;
-  crf?: number;
-  preset?: string;
-  onProgress?: (percent: number, timemarkSec: number) => void;
-  onStderr?: (line: string) => void;
-  signal?: AbortSignal;
-}
-
-export interface RenderResult {
-  exitCode: number;
-  outputPath: string;
-  durationMs: number;
-}
-
-export function ffmpegRenderClip(options: RenderOptions): Promise<RenderResult> {
-  const { inputPath, outputPath, startMs, endMs, onProgress, onStderr, signal } = options;
-  const durationMs = endMs - startMs;
-  const startSec = (startMs / 1000).toFixed(3);
-  const durationSec = (durationMs / 1000).toFixed(3);
-
-  const args = [
-    "-y",
-    "-ss", startSec,
-    "-i", inputPath,
-  ];
-
-  if (options.hasAudio === false) {
-    args.push("-f", "lavfi", "-t", durationSec, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
-  }
-
-  args.push(
-    "-t", durationSec,
-    "-map", "0:v:0",
-  );
-  if (options.hasAudio === false) {
-    args.push("-map", "1:a:0", "-shortest");
-  } else {
-    args.push("-map", "0:a:0?");
-  }
-
-  const filters: string[] = [];
-  if (options.width && options.height) {
-    filters.push(
-      `scale=${options.width}:${options.height}:force_original_aspect_ratio=decrease`,
-      `pad=${options.width}:${options.height}:(ow-iw)/2:(oh-ih)/2`,
-      "setsar=1"
-    );
-  }
-  if (options.fps) filters.push(`fps=${options.fps}`);
-  if (filters.length > 0) args.push("-vf", filters.join(","));
-
-  args.push(
-    "-c:v", "libx264",
-    "-preset", options.preset || "veryfast",
-    "-crf", String(options.crf ?? 23),
-    "-pix_fmt", "yuv420p",
-    "-c:a", "aac",
-    "-ac", "2",
-    "-ar", "48000",
-    "-b:a", "128k",
-    "-video_track_timescale", "90000",
-    "-movflags", "+faststart",
-    "-f", "mp4",
-    "-progress", "pipe:1",
-    "-nostats",
-    outputPath,
-  );
-
+export function runFfmpegBuffer(args: string[], signal?: AbortSignal): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("TASK_CANCELLED"));
+      return;
+    }
     const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
-    let stderrTail = "";
-    let lastTimemarkSec = 0;
-
-    const abortHandler = () => {
-      proc.kill("SIGTERM");
-      setTimeout(() => {
-        if (!proc.killed) proc.kill("SIGKILL");
-      }, 5000);
+    const chunks: Buffer[] = [];
+    let stderr = "";
+    const onAbort = () => {
+      try { proc.kill("SIGKILL"); } catch { /* ignore */ }
     };
-    signal?.addEventListener("abort", abortHandler, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
 
-    proc.stdout.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
-      const timeMatch = text.match(/out_time_ms=(\d+)/);
-      if (timeMatch) {
-        const outTimeMs = Number(timeMatch[1]);
-        lastTimemarkSec = outTimeMs / 1_000_000;
-        if (durationMs > 0 && onProgress) {
-          const pct = Math.min(100, Math.max(0, (outTimeMs / durationMs) * 100));
-          onProgress(pct, lastTimemarkSec);
-        }
-      }
-    });
-
+    proc.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     proc.stderr.on("data", (chunk: Buffer) => {
-      const line = chunk.toString().trim();
-      if (line) {
-        stderrTail = (stderrTail + "\n" + line).slice(-2000);
-        onStderr?.(line);
-      }
+      stderr = (stderr + chunk.toString("utf8")).slice(-2000);
     });
-
     proc.on("error", (err) => {
-      signal?.removeEventListener("abort", abortHandler);
-      reject(new Error(`FFmpeg 启动失败: ${err.message}`));
+      signal?.removeEventListener("abort", onAbort);
+      reject(new Error(`无法启动 FFmpeg: ${err.message}`));
     });
-
     proc.on("close", (code) => {
-      signal?.removeEventListener("abort", abortHandler);
+      signal?.removeEventListener("abort", onAbort);
       if (signal?.aborted) {
-        reject(new Error("FFMPEG_CANCELLED"));
+        reject(new Error("TASK_CANCELLED"));
         return;
       }
       if (code !== 0) {
-        reject(new Error(`FFmpeg 退出码 ${code}: ${stderrTail.slice(-500)}`));
+        reject(new Error(`FFmpeg 执行失败 (code ${code}): ${stderr.slice(-500)}`));
         return;
       }
-      resolve({ exitCode: 0, outputPath, durationMs: Math.round(lastTimemarkSec * 1000) });
+      resolve(Buffer.concat(chunks));
     });
   });
 }
 
-export interface RenderSegmentInput {
-  inputPath: string;
-  startMs: number;
-  endMs: number;
-  hasAudio: boolean;
-}
-
-export interface RenderSegmentsOptions {
-  segments: RenderSegmentInput[];
-  outputPath: string;
-  width?: number;
-  height?: number;
-  fps?: number;
-  crf?: number;
-  preset?: string;
-  onProgress?: (percent: number, timemarkSec: number) => void;
-  onStderr?: (line: string) => void;
-  signal?: AbortSignal;
-  workingDir?: string;
-  resumeCompleted?: number;
-  onSegmentComplete?: (completedCount: number) => void;
-}
-
-function escapeConcatPath(filePath: string): string {
-  return path.resolve(filePath).replace(/\\/g, "/").replace(/'/g, "'\\''");
-}
-
-async function ffmpegConcatParts(
-  partPaths: string[],
-  outputPath: string,
-  signal?: AbortSignal
-): Promise<void> {
-  const listPath = `${outputPath}.concat.txt`;
-  fs.writeFileSync(listPath, partPaths.map((item) => `file '${escapeConcatPath(item)}'`).join("\n"), "utf8");
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const args = [
-        "-y", "-hide_banner", "-nostdin",
-        "-f", "concat", "-safe", "0", "-i", listPath,
-        "-c", "copy",
-        "-movflags", "+faststart",
-        "-f", "mp4",
-        outputPath,
-      ];
-      const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
-      let stderrTail = "";
-      const abortHandler = () => proc.kill("SIGTERM");
-      signal?.addEventListener("abort", abortHandler, { once: true });
-      proc.stderr.on("data", (chunk) => (stderrTail = (stderrTail + chunk.toString()).slice(-2000)));
-      proc.on("error", (err) => {
-        signal?.removeEventListener("abort", abortHandler);
-        reject(new Error(`FFmpeg 拼接启动失败: ${err.message}`));
-      });
-      proc.on("close", (code) => {
-        signal?.removeEventListener("abort", abortHandler);
-        if (signal?.aborted) {
-          reject(new Error("FFMPEG_CANCELLED"));
-        } else if (code !== 0) {
-          reject(new Error(`FFmpeg 拼接退出码 ${code}: ${stderrTail.slice(-500)}`));
-        } else {
-          resolve();
-        }
-      });
-    });
-  } finally {
-    try { fs.unlinkSync(listPath); } catch { /* ignore */ }
-  }
-}
-
-export async function ffmpegRenderSegments(options: RenderSegmentsOptions): Promise<RenderResult> {
-  const { segments, outputPath, onProgress, onStderr, signal } = options;
-  if (segments.length === 0) throw new Error("没有可渲染片段");
-
-  const durations = segments.map((segment) => segment.endMs - segment.startMs);
-  const totalMs = durations.reduce((sum, value) => sum + value, 0);
-
-  if (segments.length === 1) {
-    return ffmpegRenderClip({
-      inputPath: segments[0].inputPath,
-      outputPath,
-      startMs: segments[0].startMs,
-      endMs: segments[0].endMs,
-      width: options.width,
-      height: options.height,
-      fps: options.fps,
-      hasAudio: segments[0].hasAudio,
-      crf: options.crf,
-      preset: options.preset,
-      onProgress,
-      onStderr,
-      signal,
-    });
-  }
-
-  const tempDir = options.workingDir || `${outputPath}.segments`;
-  fs.mkdirSync(tempDir, { recursive: true });
-  const partPaths: string[] = [];
-  let completedMs = 0;
-  let startIndex = Math.min(options.resumeCompleted ?? 0, segments.length);
-
-  try {
-    for (let index = 0; index < startIndex; index++) {
-      const partPath = path.join(tempDir, `part_${String(index + 1).padStart(3, "0")}.mp4`);
-      if (!fs.existsSync(partPath)) {
-        startIndex = index;
-        break;
-      }
-      partPaths.push(partPath);
-      completedMs += durations[index];
-    }
-
-    for (let index = startIndex; index < segments.length; index++) {
-      if (signal?.aborted) throw new Error("FFMPEG_CANCELLED");
-      const segment = segments[index];
-      const partPath = path.join(tempDir, `part_${String(index + 1).padStart(3, "0")}.mp4`);
-      partPaths.push(partPath);
-      const durationMs = durations[index];
-      try {
-        await ffmpegRenderClip({
-          inputPath: segment.inputPath,
-          outputPath: partPath,
-          startMs: segment.startMs,
-          endMs: segment.endMs,
-          width: options.width,
-          height: options.height,
-          fps: options.fps,
-          hasAudio: segment.hasAudio,
-          crf: options.crf,
-          preset: options.preset,
-          signal,
-          onStderr,
-          onProgress: (percent, timemarkSec) => {
-            const overall = ((completedMs + (durationMs * percent) / 100) / totalMs) * 95;
-            onProgress?.(Math.min(95, overall), timemarkSec);
-          },
-        });
-      } catch (error) {
-        if (error instanceof Error && error.message === "FFMPEG_CANCELLED") throw error;
-        throw new SegmentRenderError(
-          index,
-          segment.inputPath,
-          segment.startMs,
-          segment.endMs,
-          error instanceof Error ? error.message : String(error),
-        );
-      }
-      completedMs += durationMs;
-      options.onSegmentComplete?.(index + 1);
-    }
-
-    onProgress?.(97, totalMs / 1000);
-    await ffmpegConcatParts(partPaths, outputPath, signal);
-    onProgress?.(100, totalMs / 1000);
-    return { exitCode: 0, outputPath, durationMs: totalMs };
-  } catch (err) {
-    if (!(err instanceof Error) || err.message !== "FFMPEG_CANCELLED") {
-      try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
-    }
-    throw err;
-  } finally {
-    if (!signal?.aborted) {
-      try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
-    }
-  }
-}
-
-
-export interface BurnSubtitlesOptions {
-  inputPath: string;
-  srtPath: string;
-  outputPath: string;
-  fontSize?: number;
-  marginV?: number;
-  signal?: AbortSignal;
+export async function runFfmpeg(args: string[], signal?: AbortSignal): Promise<void> {
+  await runFfmpegBuffer(args, signal);
 }
 
 /**
- * 把 SRT 烧进画面（§25.124）。
- *
- * 单独一遍而不是并进 `ffmpegRenderSegments`：烧录要在**拼接完成之后**做，字幕时间才
- * 对齐整条时间线；并进拼接那一遍会按段各烧一次，跨界字幕会被切成两半。
+ * 解码视频音轨为 16kHz 单声道 Int16 PCM 采样数组（供 20ms RMS 能量包络计算）。
  */
-export async function ffmpegBurnSubtitles(options: BurnSubtitlesOptions): Promise<void> {
-  const { inputPath, srtPath, outputPath, fontSize = 18, marginV = 36, signal } = options;
-  if (signal?.aborted) throw new Error("FFMPEG_CANCELLED");
-  const style = [
-    `FontSize=${fontSize}`,
-    `Outline=1`,
-    `Shadow=0`,
-    `MarginV=${marginV}`,
-    "Alignment=2",
-  ].join(",");
-  const filter = `subtitles=@SRT@:force_style='${style}'`.replace("@SRT@", escapeSubtitlesPath(srtPath));
-  await new Promise<void>((resolve, reject) => {
-    const args = [
-      "-y", "-hide_banner", "-nostdin",
-      "-i", inputPath,
-      "-vf", filter,
-      "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-      "-c:a", "copy",
-      "-movflags", "+faststart",
-      "-f", "mp4",
-      outputPath,
-    ];
-    const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
-    let stderrTail = "";
-    const abortHandler = () => proc.kill("SIGKILL");
-    signal?.addEventListener("abort", abortHandler, { once: true });
-    proc.stderr.on("data", (chunk) => (stderrTail = (stderrTail + chunk.toString()).slice(-2000)));
-    proc.on("error", (err) => {
-      signal?.removeEventListener("abort", abortHandler);
-      reject(new Error(`FFmpeg 字幕烧录启动失败: ${err.message}`));
-    });
-    proc.on("close", (code) => {
-      signal?.removeEventListener("abort", abortHandler);
-      if (signal?.aborted) reject(new Error("FFMPEG_CANCELLED"));
-      else if (code !== 0) reject(new Error(`FFmpeg 字幕烧录退出码 ${code}: ${stderrTail.slice(-500)}`));
-      else resolve();
-    });
-  });
+export async function decodeMono16kPcm(
+  videoPath: string,
+  options?: { startSec?: number; durationSec?: number; signal?: AbortSignal },
+): Promise<Int16Array> {
+  const args = ["-v", "error"];
+  if (options?.startSec !== undefined && options.startSec > 0) {
+    args.push("-ss", options.startSec.toFixed(3));
+  }
+  if (options?.durationSec !== undefined && options.durationSec > 0) {
+    args.push("-t", options.durationSec.toFixed(3));
+  }
+  args.push("-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1");
+  const buf = await runFfmpegBuffer(args, options?.signal);
+  const sampleCount = Math.floor(buf.byteLength / 2);
+  const out = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    out[i] = buf.readInt16LE(i * 2);
+  }
+  return out;
 }
 
-/** filtergraph 里的文件名：先转正斜杠，再转义 `:` 与 `'`，整体加单引号。 */
-function escapeSubtitlesPath(filePath: string): string {
-  const normalized = path.resolve(filePath).replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
-  return `'${normalized}'`;
+/**
+ * 使用 FFmpeg 解码任意图片/视频单帧为原始 RGBA 像素缓冲。
+ */
+export async function decodeImageRgba(
+  imagePath: string,
+  signal?: AbortSignal,
+): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+  const info = await probeMedia(imagePath);
+  if (info.width <= 0 || info.height <= 0) {
+    throw new Error(`无法读取图像尺寸: ${imagePath}`);
+  }
+  const buf = await runFfmpegBuffer(
+    ["-v", "error", "-i", imagePath, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
+    signal,
+  );
+  const expected = info.width * info.height * 4;
+  if (buf.byteLength < expected) {
+    throw new Error(`图像像素解码长度不足: 期望 ${expected}, 实际 ${buf.byteLength}`);
+  }
+  return {
+    width: info.width,
+    height: info.height,
+    rgba: new Uint8Array(buf.buffer, buf.byteOffset, expected),
+  };
+}
+
+export async function extractVideoFramePng(
+  videoPath: string,
+  atSec: number,
+  outPngPath: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  fs.mkdirSync(path.dirname(outPngPath), { recursive: true });
+  await runFfmpeg(
+    [
+      "-y", "-v", "error",
+      "-ss", Math.max(0, atSec).toFixed(3),
+      "-i", videoPath,
+      "-frames:v", "1",
+      outPngPath,
+    ],
+    signal,
+  );
+}
+
+// ---------------- 纯 Node 内置 zlib 的零依赖 RGBA PNG 编码器 ----------------
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, "ascii");
+  const crcInput = Buffer.concat([typeBuf, data]);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+export function encodeRgbaToPngBuffer(width: number, height: number, rgba: Uint8Array): Buffer {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // 8-bit depth
+  ihdr[9] = 6; // color type 6 = RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = width * 4;
+  const rawScanlines = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const rowOut = y * (stride + 1);
+    rawScanlines[rowOut] = 0; // filter type 0 (None)
+    const rowIn = y * stride;
+    Buffer.from(rgba.buffer, rgba.byteOffset + rowIn, stride).copy(rawScanlines, rowOut + 1);
+  }
+  const compressed = zlib.deflateSync(rawScanlines, { level: 6 });
+  return Buffer.concat([
+    signature,
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", compressed),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+export function writeRgbaPng(filePath: string, width: number, height: number, rgba: Uint8Array): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, encodeRgbaToPngBuffer(width, height, rgba));
 }

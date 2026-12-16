@@ -7,9 +7,11 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "outDir": "dist/preload",
-    "rootDir": "src/preload",
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "outDir": "dist",
+    "rootDir": "src",
     "sourceMap": false
   },
-  "include": ["src/preload/**/*"]
+  "include": ["src/preload/**/*", "src/shared/**/*"]
 }

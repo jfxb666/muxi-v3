@@ -7,19 +7,13 @@
     <script>
       (() => {
         const root = document.documentElement;
-        let theme = "system";
-        let workflowMode = "quick";
+        let theme = "light";
         try {
           const savedTheme = localStorage.getItem("muxi:theme-mode");
-          theme = savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system";
-          workflowMode = localStorage.getItem("muxi:workflow-mode") === "pro" ? "pro" : "quick";
+          theme = savedTheme === "dark" ? "dark" : "light";
         } catch {}
-        const resolvedTheme = theme === "system"
-          ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
-          : theme;
         root.dataset.muxiTheme = theme;
-        root.dataset.resolvedTheme = resolvedTheme;
-        root.dataset.workflowMode = workflowMode;
+        root.dataset.resolvedTheme = theme;
       })();
     </script>
   </head>
