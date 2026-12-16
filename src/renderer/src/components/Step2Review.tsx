@@ -11,15 +11,23 @@ import {
   Eye,
   Info,
   Loader2,
+  Shuffle,
   Sparkles,
   Square,
   Star,
   Trash2,
   Video,
   Volume2,
+  X,
+  Zap,
+  ZoomIn,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { CutPlanSessionDto, CutRowDto } from "../../../shared/duanju-ipc";
+import type {
+  CutPlanSessionDto,
+  CutRowDto,
+  PreviewClipFrameResultDto,
+} from "../../../shared/duanju-ipc";
 import { DramaCoverageTimeline, fmtMinSec, fmtTimecode } from "./AppleUi";
 
 interface Step2ReviewProps {
@@ -29,6 +37,7 @@ interface Step2ReviewProps {
   onNudge: (clipNo: number, target: "start" | "end", direction: -1 | 1) => Promise<void>;
   onTitleBlur: (clipNo: number, newTitle: string) => Promise<void>;
   onSpawnVariant: (clipNo: number) => Promise<void>;
+  onSwapEnding: (clipNo: number) => Promise<void>;
   onDeleteClip: (clipNo: number) => Promise<void>;
   onExportSingleMp4: (clipNo: number) => Promise<void>;
 }
@@ -50,6 +59,7 @@ export function Step2Review({
   onNudge,
   onTitleBlur,
   onSpawnVariant,
+  onSwapEnding,
   onDeleteClip,
   onExportSingleMp4,
 }: Step2ReviewProps) {
@@ -57,9 +67,30 @@ export function Step2Review({
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [loadingAudioKey, setLoadingAudioKey] = useState<string | null>(null);
   const [mutatingClipNo, setMutatingClipNo] = useState<number | null>(null);
+  const [swappingClipNo, setSwappingClipNo] = useState<number | null>(null);
+  const [lightboxFrame, setLightboxFrame] = useState<
+    (PreviewClipFrameResultDto & { row: CutRowDto; part: "open" | "end" }) | null
+  >(null);
+  const [loadingFrame, setLoadingFrame] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
   const safeTotal = Math.max(1, session.inspection.totalDurationSec);
+
+  const handleOpenHdFrame = async (row: CutRowDto, part: "open" | "end") => {
+    setLoadingFrame(true);
+    try {
+      const res = await window.muxi.previewClipFrame({
+        sessionId: session.sessionId,
+        clipNo: row.no,
+        part,
+      });
+      setLightboxFrame({ ...res, row, part });
+    } catch {
+      // ignore transient frame read error
+    } finally {
+      setLoadingFrame(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -214,6 +245,19 @@ export function Step2Review({
                   {session.pacingStrategyUsed === "front_70_30" ? "黄金前段 7:3" : "前段加权 6:4"}
                 </span>
               )}
+              {session.cacheHits &&
+                (session.cacheHits.audio ||
+                  session.cacheHits.subtitles ||
+                  session.cacheHits.directorBatches > 0) && (
+                  <span
+                    className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1 shrink-0"
+                    style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
+                    title="本次命中了本地素材指纹缓存，大幅跳过重复音频/字幕/分镜分析"
+                  >
+                    <Zap size={10} />
+                    <span>缓存加速</span>
+                  </span>
+                )}
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -547,12 +591,26 @@ export function Step2Review({
                     style={{ background: "var(--ios-blue)" }}
                   />
                   {row.openThumbDataUrl && (
-                    <img
-                      src={row.openThumbDataUrl}
-                      alt={`第 ${row.no} 条开头画面`}
-                      className="ml-2 w-11 h-[76px] rounded-[9px] object-cover shrink-0 shadow-sm self-center"
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleOpenHdFrame(row, "open");
+                      }}
+                      aria-label={`放大查看第 ${row.no} 条开头原帧`}
+                      title="点击放大查看高清原帧与烧录字幕"
+                      className="group relative ml-2 w-11 h-[76px] rounded-[9px] overflow-hidden shrink-0 shadow-sm self-center ios-press"
                       style={{ border: "1px solid var(--ios-separator-strong)" }}
-                    />
+                    >
+                      <img
+                        src={row.openThumbDataUrl}
+                        alt={`第 ${row.no} 条开头画面`}
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                        <ZoomIn size={13} />
+                      </span>
+                    </button>
                   )}
                   <div
                     className={`flex-1 min-w-0 flex flex-col justify-between gap-1.5 ${
@@ -665,12 +723,26 @@ export function Step2Review({
                     }}
                   />
                   {row.endThumbDataUrl && (
-                    <img
-                      src={row.endThumbDataUrl}
-                      alt={`第 ${row.no} 条结尾画面`}
-                      className="ml-2 w-11 h-[76px] rounded-[9px] object-cover shrink-0 shadow-sm self-center"
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleOpenHdFrame(row, "end");
+                      }}
+                      aria-label={`放大查看第 ${row.no} 条结尾原帧`}
+                      title="点击放大查看高清原帧与烧录字幕"
+                      className="group relative ml-2 w-11 h-[76px] rounded-[9px] overflow-hidden shrink-0 shadow-sm self-center ios-press"
                       style={{ border: "1px solid var(--ios-separator-strong)" }}
-                    />
+                    >
+                      <img
+                        src={row.endThumbDataUrl}
+                        alt={`第 ${row.no} 条结尾画面`}
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                        <ZoomIn size={13} />
+                      </span>
+                    </button>
                   )}
                   <div
                     className={`flex-1 min-w-0 flex flex-col justify-between gap-1.5 ${
@@ -740,36 +812,64 @@ export function Step2Review({
                       >
                         {row.endReason ? `质量：${row.endReason}` : "句尾静音卡点"}
                       </span>
-                      {(() => {
-                        const key = `${row.no}-end`;
-                        const isPlaying = playingKey === key;
-                        const isLoading = loadingAudioKey === key;
-                        return (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleToggleAudio(row, "end");
-                            }}
-                            className="ios-press shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors"
-                            style={
-                              isPlaying
-                                ? { background: "var(--ios-green)", color: "#FFFFFF" }
-                                : { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={swappingClipNo === row.no}
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            setSwappingClipNo(row.no);
+                            try {
+                              await onSwapEnding(row.no);
+                            } finally {
+                              setSwappingClipNo(null);
                             }
-                            title="一键试听本条结尾最后 5 秒戛然而止原声"
-                          >
-                            {isLoading ? (
-                              <Loader2 size={10} className="animate-spin" />
-                            ) : isPlaying ? (
-                              <Square size={9} fill="currentColor" />
-                            ) : (
-                              <Volume2 size={11} />
-                            )}
-                            <span>{isPlaying ? "停止" : "听结尾 5s"}</span>
-                          </button>
-                        );
-                      })()}
+                          }}
+                          className="ios-press px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
+                          style={{
+                            background: "var(--ios-inset)",
+                            color: "var(--ios-label-2)",
+                          }}
+                          title="保留此开头，智能切换至下一个高分且停顿充足的全新悬念结尾"
+                        >
+                          {swappingClipNo === row.no ? (
+                            <Loader2 size={10} className="animate-spin" />
+                          ) : (
+                            <Shuffle size={10} />
+                          )}
+                          <span>换个结尾</span>
+                        </button>
+                        {(() => {
+                          const key = `${row.no}-end`;
+                          const isPlaying = playingKey === key;
+                          const isLoading = loadingAudioKey === key;
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleToggleAudio(row, "end");
+                              }}
+                              className="ios-press shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                              style={
+                                isPlaying
+                                  ? { background: "var(--ios-green)", color: "#FFFFFF" }
+                                  : { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                              }
+                              title="一键试听本条结尾最后 5 秒戛然而止原声"
+                            >
+                              {isLoading ? (
+                                <Loader2 size={10} className="animate-spin" />
+                              ) : isPlaying ? (
+                                <Square size={9} fill="currentColor" />
+                              ) : (
+                                <Volume2 size={11} />
+                              )}
+                              <span>{isPlaying ? "停止" : "听结尾 5s"}</span>
+                            </button>
+                          );
+                        })()}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -790,6 +890,90 @@ export function Step2Review({
           <ArrowRight size={15} />
         </button>
       </div>
+
+      {/* Apple Liquid Glass 高清原帧放大审片弹窗 */}
+      {(lightboxFrame || loadingFrame) && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="高清原帧预览"
+          onClick={() => !loadingFrame && setLightboxFrame(null)}
+          className="fixed inset-0 z-50 ios-sheet-backdrop flex items-center justify-center p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="ios-sheet w-full max-w-md p-4 space-y-3"
+          >
+            {loadingFrame || !lightboxFrame ? (
+              <div className="py-16 flex flex-col items-center justify-center gap-2.5">
+                <Loader2 size={24} className="animate-spin" style={{ color: "var(--ios-blue)" }} />
+                <span className="text-[12.5px]" style={{ color: "var(--ios-label-2)" }}>
+                  正在抽取 540×960 高清原帧…
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-bold truncate">{lightboxFrame.label}</div>
+                    <div
+                      className="text-[11.5px] font-mono tabular-nums"
+                      style={{ color: "var(--ios-label-3)" }}
+                    >
+                      EP{lightboxFrame.episodeNum} @ {fmtTimecode(lightboxFrame.localSec)}（abs{" "}
+                      {lightboxFrame.absSec.toFixed(1)}s）
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxFrame(null)}
+                    aria-label="关闭原帧预览"
+                    className="ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                <div className="flex justify-center">
+                  <img
+                    src={lightboxFrame.imageDataUrl}
+                    alt={lightboxFrame.label}
+                    className="max-h-[60vh] rounded-2xl object-contain shadow-lg"
+                    style={{ border: "1px solid var(--ios-separator-strong)" }}
+                  />
+                </div>
+
+                <div
+                  className="rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  style={{ background: "var(--ios-subcard)" }}
+                >
+                  <p className="text-[12.5px] font-medium leading-snug select-text min-w-0">
+                    「{lightboxFrame.quote}」
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleAudio(lightboxFrame.row, lightboxFrame.part)}
+                    className="ios-press shrink-0 px-2.5 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
+                    style={{
+                      background:
+                        lightboxFrame.part === "open"
+                          ? "var(--ios-blue-tint)"
+                          : "var(--ios-green-tint)",
+                      color:
+                        lightboxFrame.part === "open"
+                          ? "var(--ios-blue-text)"
+                          : "var(--ios-green-text)",
+                    }}
+                  >
+                    <Volume2 size={11} />
+                    <span>{lightboxFrame.part === "open" ? "试听开头" : "试听结尾"}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

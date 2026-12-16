@@ -4,6 +4,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Eye,
+  FileDown,
   FolderOpen,
   History,
   Loader2,
@@ -45,6 +46,7 @@ interface SettingsSheetProps {
   onPickOutrosDir: () => Promise<void>;
   onClearApiKey: () => Promise<void>;
   onTestAi: () => Promise<void>;
+  onExportDiagnostics: () => Promise<void>;
   onSaveSettings: () => Promise<void>;
 }
 
@@ -98,6 +100,7 @@ export function SettingsSheet({
   onPickOutrosDir,
   onClearApiKey,
   onTestAi,
+  onExportDiagnostics,
   onSaveSettings,
 }: SettingsSheetProps) {
   const [modelSearch, setModelSearch] = useState("");
@@ -124,6 +127,15 @@ export function SettingsSheet({
       widthClass="max-w-xl"
       footer={
         <>
+          <button
+            type="button"
+            onClick={() => void onExportDiagnostics()}
+            className="ios-btn-glass ios-press mr-auto px-3 py-2 text-[12px] font-medium flex items-center gap-1.5"
+            title="导出自动脱敏的诊断日志 JSON（绝不含 API Key），用于快速排查故障"
+          >
+            <FileDown size={13} />
+            <span>导出诊断包</span>
+          </button>
           <button
             type="button"
             onClick={() => void onTestAi()}

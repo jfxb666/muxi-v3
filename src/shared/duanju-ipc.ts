@@ -59,6 +59,17 @@ export type VisionQualityMode = "fast" | "director";
 
 export type PacingStrategy = "balanced" | "front_60_40" | "front_70_30";
 
+export type AnalysisExecutionMeta =
+  | { mode: "local_offline" }
+  | { mode: "text_ai"; model: string; thinkingDepth: ThinkingDepth }
+  | { mode: "vision_direct"; model: string; visionQuality: VisionQualityMode };
+
+export interface CacheHitSummaryDto {
+  audio: boolean;
+  subtitles: boolean;
+  directorBatches: number;
+}
+
 export interface AiModelInfoDto {
   id: string;
   capability: AiCapabilityKind;
@@ -220,8 +231,10 @@ export interface CutPlanSessionDto {
   maxDurationSec: number;
   plannerUsed: "local_rules" | "cloud_ai";
   analysisModeUsed?: "vision_direct" | "text_ai" | "local_offline";
+  execution?: AnalysisExecutionMeta;
   visionQualityUsed?: VisionQualityMode;
   pacingStrategyUsed?: PacingStrategy;
+  cacheHits?: CacheHitSummaryDto;
   aiModelUsed?: string | null;
   aiSummary?: string | null;
   subtitleSource: "win_ocr" | "whisper" | "audio_only" | "vision_direct";
@@ -260,6 +273,27 @@ export interface PreviewClipAudioResultDto {
   audioDataUrl: string;
   durationSec: number;
   label: string;
+}
+
+export interface PreviewClipFrameInputDto {
+  sessionId: string;
+  clipNo: number;
+  part: "open" | "end";
+}
+
+export interface PreviewClipFrameResultDto {
+  imageDataUrl: string;
+  episodeNum: number;
+  localSec: number;
+  absSec: number;
+  quote: string;
+  label: string;
+}
+
+export interface ExportDiagnosticsResultDto {
+  filePath: string;
+  entryCount: number;
+  message: string;
 }
 
 export interface ClipRowActionInputDto {
@@ -411,6 +445,8 @@ export const previewClipAudioSchema = z.object({
   part: z.enum(["open", "end"]),
 });
 
+export const previewClipFrameSchema = previewClipAudioSchema;
+
 export const clipRowActionSchema = z.object({
   sessionId: z.string().min(1),
   clipNo: z.number().int().min(1),
@@ -512,8 +548,10 @@ export interface DuanjuBridge {
   nudgeClipSentence(input: NudgeClipInputDto): Promise<CutPlanSessionDto>;
   updateClipRow(input: UpdateClipRowInputDto): Promise<CutPlanSessionDto>;
   spawnClipVariant(input: ClipRowActionInputDto): Promise<CutPlanSessionDto>;
+  swapClipEnding(input: ClipRowActionInputDto): Promise<CutPlanSessionDto>;
   deleteClipRow(input: ClipRowActionInputDto): Promise<CutPlanSessionDto>;
   previewClipAudio(input: PreviewClipAudioInputDto): Promise<PreviewClipAudioResultDto>;
+  previewClipFrame(input: PreviewClipFrameInputDto): Promise<PreviewClipFrameResultDto>;
   exportJianyingDraft(input: ExportJianyingDraftInputDto): Promise<ExportJianyingDraftResultDto>;
   exportMp4Clips(input: ExportMp4InputDto): Promise<ExportMp4ResultDto>;
   cancelActiveTask(): Promise<{ cancelled: boolean }>;
@@ -527,6 +565,7 @@ export interface DuanjuBridge {
     capability?: AiCapabilityKind;
   }>;
   fetchAiModels(input?: FetchAiModelsInputDto): Promise<FetchAiModelsResultDto>;
+  exportDiagnostics(targetDir?: string): Promise<ExportDiagnosticsResultDto>;
   refreshJianyingStatus(): Promise<JianyingStatusDto>;
   closeJianying(): Promise<{ ok: boolean; running: boolean; message: string }>;
   launchJianying(): Promise<{ ok: boolean; message: string }>;

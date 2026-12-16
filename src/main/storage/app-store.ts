@@ -20,7 +20,7 @@ import { detectDefaultOutrosDir, detectJianyingDraftsRoot } from "../media/bundl
 let dbInstance: DatabaseSync | null = null;
 let customUserDataDir: string | null = null;
 
-function resolveDataDir(): string {
+export function resolveDataDir(): string {
   if (customUserDataDir) return customUserDataDir;
   if (process.env.MUXI_USER_DATA_DIR) {
     return path.resolve(process.env.MUXI_USER_DATA_DIR);

@@ -75,6 +75,18 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await listenOpenBtn.click();
     await page.waitForTimeout(400);
 
+    // Click opening thumbnail to open 540x960 HD Frame Lightbox, verify & close
+    await page.getByRole("button", { name: "放大查看第 1 条开头原帧" }).click();
+    const lightbox = page.getByRole("dialog", { name: "高清原帧预览" });
+    await expect(lightbox).toBeVisible({ timeout: 15_000 });
+    await expect(lightbox.locator("img")).toBeVisible();
+    await page.getByRole("button", { name: "关闭原帧预览" }).click();
+    await expect(lightbox).toBeHidden();
+
+    // One-click swap ending hook on clip #1
+    await page.getByRole("button", { name: /换个结尾/ }).first().click();
+    await page.waitForTimeout(500);
+
     // Spawn same-opening variant (4 -> 5 clips), then delete clip #5 cleanly (5 -> 4 clips)
     await page.getByRole("button", { name: /衍生新结尾/ }).first().click();
     await expect(page.getByText(/《演示短剧_婚礼换新娘》· 5 条排片方案/)).toBeVisible({ timeout: 20_000 });

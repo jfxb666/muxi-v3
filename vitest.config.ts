@@ -9,8 +9,9 @@ export default defineConfig({
     // 默认 5s 对「真 fs + 真 sqlite（32 步 migration）」的 workflow 用例不够：Windows NTFS
     // 并行 fsync 时单测会从 ~8.5s 拉长到 >20s，导致 npm run verify 随机变红（R10 / §26.43）。
     // 放宽到 45s 换 100% 确定性；真正的性能回归由 acceptance 的单条耗时记录来盯。
-    testTimeout: 45000,
-    hookTimeout: 45000,
+    testTimeout: 60000,
+    hookTimeout: 60000,
+    fileParallelism: false,
     server: {
       deps: {
         external: [/^node:/],

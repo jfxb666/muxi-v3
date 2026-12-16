@@ -12,6 +12,7 @@ import {
   pickDirectorySchema,
   pickFileSchema,
   previewClipAudioSchema,
+  previewClipFrameSchema,
   previewOverlaySchema,
   type ProgressEventDto,
   saveSettingsSchema,
@@ -23,6 +24,7 @@ import {
   closeJianyingApp,
   createDemoDrama,
   deleteSessionClipRow,
+  exportAppDiagnostics,
   exportSessionToJianyingDraft,
   exportSessionToMp4,
   fetchAiModelList,
@@ -31,10 +33,12 @@ import {
   launchJianyingApp,
   nudgeSessionClipSentence,
   previewSessionClipAudio,
+  previewSessionClipFrame,
   previewTemplateOverlay,
   refreshJianyingAppStatus,
   refreshSessionClipThumbnails,
   spawnSessionClipVariant,
+  swapSessionClipEnding,
   testAiProviderConnection,
   updateSessionClipRow,
 } from "../duanju/cut-series";
@@ -150,6 +154,11 @@ export function registerIpcHandlers(): void {
     return spawnSessionClipVariant(parsed);
   });
 
+  handleTrusted(IPC_CHANNELS.swapClipEnding, async (_event, rawArg) => {
+    const parsed = clipRowActionSchema.parse(rawArg);
+    return swapSessionClipEnding(parsed);
+  });
+
   handleTrusted(IPC_CHANNELS.deleteClipRow, (_event, rawArg) => {
     const parsed = clipRowActionSchema.parse(rawArg);
     return deleteSessionClipRow(parsed);
@@ -158,6 +167,11 @@ export function registerIpcHandlers(): void {
   handleTrusted(IPC_CHANNELS.previewClipAudio, async (_event, rawArg) => {
     const parsed = previewClipAudioSchema.parse(rawArg);
     return previewSessionClipAudio(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.previewClipFrame, async (_event, rawArg) => {
+    const parsed = previewClipFrameSchema.parse(rawArg);
+    return previewSessionClipFrame(parsed);
   });
 
   handleTrusted(IPC_CHANNELS.exportJianyingDraft, async (_event, rawArg) => {
@@ -190,6 +204,11 @@ export function registerIpcHandlers(): void {
   handleTrusted(IPC_CHANNELS.fetchAiModels, async (_event, rawArg) => {
     const parsed = rawArg ? fetchAiModelsSchema.parse(rawArg) : undefined;
     return fetchAiModelList(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.exportDiagnostics, (_event, rawArg) => {
+    const targetDir = typeof rawArg === "string" && rawArg.trim() ? rawArg.trim() : undefined;
+    return exportAppDiagnostics(targetDir, app.getVersion());
   });
 
   handleTrusted(IPC_CHANNELS.refreshJianyingStatus, () => {

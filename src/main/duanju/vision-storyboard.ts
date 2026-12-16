@@ -220,14 +220,32 @@ export async function buildDirectorEpisodeBatches(options: {
       const epSlice = episodes.slice(b * epsPerBatch, (b + 1) * epsPerBatch);
       if (epSlice.length === 0) break;
 
-      const batchFrames: Array<{ imgPath: string; absSec: number; epNum: number; localSec: number }> = [];
+      const tasks: Array<{ ep: EpisodeItemDto; k: number; localSec: number; outPath: string }> = [];
       for (const ep of epSlice) {
-        if (signal?.aborted) throw new Error("TASK_CANCELLED");
         const span = Math.max(1, ep.durationSec - 2.4);
         for (let k = 0; k < framesPerEp; k++) {
           const localSec =
             framesPerEp > 1 ? 1.2 + (k * span) / (framesPerEp - 1) : ep.durationSec * 0.5;
-          const outPath = path.join(tmpDir, `b${b}_e${ep.episodeNum}_k${k}.jpg`);
+          tasks.push({
+            ep,
+            k,
+            localSec,
+            outPath: path.join(tmpDir, `b${b}_e${ep.episodeNum}_k${k}.jpg`),
+          });
+        }
+      }
+
+      const extractedSlots: Array<{ imgPath: string; absSec: number; epNum: number; localSec: number } | null> =
+        new Array(tasks.length).fill(null);
+      let cursor = 0;
+      let doneTasks = 0;
+      const concurrency = 4;
+
+      const worker = async () => {
+        while (cursor < tasks.length) {
+          if (signal?.aborted) throw new Error("TASK_CANCELLED");
+          const idx = cursor++;
+          const t = tasks[idx];
           try {
             await runFfmpeg(
               [
@@ -235,37 +253,46 @@ export async function buildDirectorEpisodeBatches(options: {
                 "-v",
                 "error",
                 "-ss",
-                Math.max(0, localSec).toFixed(2),
+                Math.max(0, t.localSec).toFixed(2),
                 "-i",
-                ep.filePath,
+                t.ep.filePath,
                 "-frames:v",
                 "1",
                 "-vf",
                 "scale=320:568:force_original_aspect_ratio=decrease,pad=320:568:(ow-iw)/2:(oh-ih)/2:color=black",
                 "-q:v",
                 "5",
-                outPath,
+                t.outPath,
               ],
               signal,
             );
-            if (fs.existsSync(outPath)) {
-              batchFrames.push({
-                imgPath: outPath,
-                absSec: Math.round((ep.absStartSec + localSec) * 10) / 10,
-                epNum: ep.episodeNum,
-                localSec: Math.round(localSec * 10) / 10,
-              });
+            if (fs.existsSync(t.outPath)) {
+              extractedSlots[idx] = {
+                imgPath: t.outPath,
+                absSec: Math.round((t.ep.absStartSec + t.localSec) * 10) / 10,
+                epNum: t.ep.episodeNum,
+                localSec: Math.round(t.localSec * 10) / 10,
+              };
             }
           } catch (err) {
             if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
           }
+          doneTasks++;
+          if (doneTasks % framesPerEp === 0 || doneTasks === tasks.length) {
+            const epDone = Math.min(episodes.length, processedEps + Math.ceil(doneTasks / framesPerEp));
+            onProgress?.(
+              Math.round((epDone / episodes.length) * 100),
+              `导演精看模式：已抽取高清分镜 ${epDone}/${episodes.length} 集`,
+            );
+          }
         }
-        processedEps++;
-        onProgress?.(
-          Math.round((processedEps / episodes.length) * 100),
-          `导演精看模式：已抽取高清分镜 ${processedEps}/${episodes.length} 集`,
-        );
-      }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, () => worker()));
+      processedEps += epSlice.length;
+      const batchFrames = extractedSlots.filter(
+        (x): x is { imgPath: string; absSec: number; epNum: number; localSec: number } => x !== null,
+      );
 
       const sheetCount = Math.ceil(batchFrames.length / framesPerSheet);
       const sheets: VisionStoryboardSheet[] = [];
@@ -502,6 +529,49 @@ export async function extractFrameThumbDataUrl(
   } catch {
     return null;
   }
+}
+
+/**
+ * 为 Step 2 高清放大审片 Lightbox 抽取 540×960 清晰原帧（字幕清晰可读）。
+ */
+export async function extractHdFrameDataUrl(
+  episodes: EpisodeItemDto[],
+  absSec: number,
+  signal?: AbortSignal,
+): Promise<{ imageDataUrl: string; episodeNum: number; localSec: number; absSec: number }> {
+  const clampedAbs = Math.max(0, absSec);
+  const loc = locateAtAbsSec(episodes, clampedAbs);
+  const buf = await runFfmpegBuffer(
+    [
+      "-v",
+      "error",
+      "-ss",
+      Math.max(0, loc.localSec).toFixed(2),
+      "-i",
+      loc.episode.filePath,
+      "-frames:v",
+      "1",
+      "-vf",
+      "scale=540:960:force_original_aspect_ratio=decrease",
+      "-f",
+      "image2pipe",
+      "-vcodec",
+      "mjpeg",
+      "-q:v",
+      "3",
+      "pipe:1",
+    ],
+    signal,
+  );
+  if (buf.byteLength < 64) {
+    throw new Error("未能抽取该时间点的高清原帧");
+  }
+  return {
+    imageDataUrl: `data:image/jpeg;base64,${buf.toString("base64")}`,
+    episodeNum: loc.episode.episodeNum,
+    localSec: Math.round(loc.localSec * 100) / 100,
+    absSec: Math.round(clampedAbs * 100) / 100,
+  };
 }
 
 /**
