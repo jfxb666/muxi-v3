@@ -1,12 +1,16 @@
 import {
   AlertTriangle,
+  Copy,
   History,
+  Minus,
   Moon,
-  Scissors,
   Settings,
+  Sparkles,
+  Square,
   Sun,
   X,
 } from "lucide-react";
+import muxiAppIcon from "./assets/muxi-app-icon.png";
 import { AppleProgressHud, AppleSegmentedControl } from "./components/AppleUi";
 import { HistorySheet, SettingsSheet } from "./components/Modals";
 import { Step1Inputs } from "./components/Step1Inputs";
@@ -18,13 +22,19 @@ export function App() {
   const wf = useMuxiWorkflow();
 
   return (
-    <div className="ios-app-canvas h-screen flex flex-col overflow-hidden select-none">
-      {/* Apple Unified Frosted Glass 顶部一体导航栏（宽屏光学居中） */}
-      <header className="ios-toolbar ios-window-drag relative shrink-0 flex items-center justify-between pl-5 pr-[146px] gap-3 z-30">
+    <div
+      data-maximized={wf.isMaximized ? "true" : "false"}
+      className="ios-window-shell ios-app-canvas h-screen flex flex-col overflow-hidden select-none"
+    >
+      {/* Apple Unified Frosted Glass 顶部一体导航栏（无框圆角自适应 + 精致窗口控制键） */}
+      <header className="ios-toolbar ios-window-drag relative shrink-0 flex items-center justify-between px-4 gap-3 z-30">
         <div className="ios-no-drag flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 ios-squircle ios-icon-brand flex items-center justify-center shrink-0">
-            <Scissors size={16} />
-          </div>
+          <img
+            src={muxiAppIcon}
+            alt="MUXI 图标"
+            className="w-8 h-8 rounded-[9px] shrink-0 object-cover shadow-sm"
+            draggable={false}
+          />
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-bold text-[15px] tracking-tight whitespace-nowrap">
               MUXI 短剧快剪
@@ -58,7 +68,7 @@ export function App() {
 
         <nav
           aria-label="剪辑步骤"
-          className="ios-no-drag shrink-0 xl:absolute xl:left-1/2 xl:-translate-x-1/2"
+          className="ios-no-drag shrink-0"
         >
           <AppleSegmentedControl<StepId>
             ariaLabel="剪辑步骤"
@@ -106,15 +116,112 @@ export function App() {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => wf.setTheme(wf.theme === "dark" ? "light" : "dark")}
-            className="ios-btn-glass ios-press w-8 h-8 rounded-full flex items-center justify-center"
-            aria-label="切换亮暗主题"
-            title={wf.theme === "dark" ? "切换到浅色外观" : "切换到深色外观"}
+          {/* 3 模式主题切换胶囊：浅色 / OLED 暗黑 / 二次元·黄昏星海 */}
+          <div
+            role="group"
+            aria-label="外观主题切换"
+            className="inline-flex items-center p-0.5 rounded-full gap-0.5"
+            style={{
+              background: "var(--ios-inset)",
+              border: "1px solid var(--ios-separator)",
+            }}
           >
-            {wf.theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
-          </button>
+            <button
+              type="button"
+              onClick={() => wf.setTheme("light")}
+              aria-label="浅色外观"
+              aria-pressed={wf.theme === "light"}
+              title="Apple 浅色外观"
+              className="ios-press w-7 h-7 rounded-full flex items-center justify-center transition-all"
+              style={
+                wf.theme === "light"
+                  ? {
+                      background: "var(--ios-segment-thumb)",
+                      color: "var(--ios-blue-text)",
+                      boxShadow: "var(--ios-segment-shadow)",
+                    }
+                  : { color: "var(--ios-label-3)" }
+              }
+            >
+              <Sun size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => wf.setTheme("dark")}
+              aria-label="深色外观"
+              aria-pressed={wf.theme === "dark"}
+              title="Apple OLED 暗黑外观"
+              className="ios-press w-7 h-7 rounded-full flex items-center justify-center transition-all"
+              style={
+                wf.theme === "dark"
+                  ? {
+                      background: "var(--ios-segment-thumb)",
+                      color: "var(--ios-blue-text)",
+                      boxShadow: "var(--ios-segment-shadow)",
+                    }
+                  : { color: "var(--ios-label-3)" }
+              }
+            >
+              <Moon size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => wf.setTheme("anime")}
+              aria-label="二次元黄昏星海主题"
+              aria-pressed={wf.theme === "anime"}
+              title="二次元主题 · 《你的名字。》黄昏星海"
+              className="ios-press h-7 px-2 rounded-full flex items-center gap-1 text-[11px] font-semibold transition-all"
+              style={
+                wf.theme === "anime"
+                  ? {
+                      background: "linear-gradient(135deg, #38BDF8 0%, #8B5CF6 55%, #EC4899 100%)",
+                      color: "#FFFFFF",
+                      boxShadow: "0 2px 8px rgba(236, 72, 153, 0.36)",
+                    }
+                  : { color: "var(--ios-label-2)" }
+              }
+            >
+              <Sparkles size={11} />
+              <span>星海</span>
+            </button>
+          </div>
+
+          <span
+            className="w-px h-4 mx-1"
+            style={{ background: "var(--ios-separator-strong)" }}
+            aria-hidden="true"
+          />
+
+          {/* 柔和圆角窗口控制键（最小化 / 最大化 / 关闭） */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void wf.handleWindowControl("minimize")}
+              aria-label="最小化窗口"
+              title="最小化"
+              className="ios-win-ctrl ios-press"
+            >
+              <Minus size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => void wf.handleWindowControl("toggleMaximize")}
+              aria-label={wf.isMaximized ? "还原窗口" : "最大化窗口"}
+              title={wf.isMaximized ? "还原" : "最大化"}
+              className="ios-win-ctrl ios-press"
+            >
+              {wf.isMaximized ? <Copy size={11} /> : <Square size={11} />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void wf.handleWindowControl("close")}
+              aria-label="关闭窗口"
+              title="关闭"
+              className="ios-win-ctrl ios-win-ctrl-close ios-press"
+            >
+              <X size={13} />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -253,7 +360,7 @@ export function App() {
         cfgOutrosDir={wf.cfgOutrosDir}
         setCfgOutrosDir={wf.setCfgOutrosDir}
         cfgVendor={wf.cfgVendor}
-        setCfgVendor={wf.setCfgVendor}
+        onSelectVendor={wf.handleSelectVendor}
         cfgBaseUrl={wf.cfgBaseUrl}
         setCfgBaseUrl={wf.setCfgBaseUrl}
         cfgModel={wf.cfgModel}

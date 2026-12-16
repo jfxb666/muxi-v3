@@ -12,6 +12,8 @@ import {
 } from "../src/main/duanju/cut-series";
 import {
   closeAppStore,
+  getAppSettings,
+  getRawApiKey,
   saveAppSettings,
   setStoreDataDirForTests,
 } from "../src/main/storage/app-store";
@@ -290,5 +292,44 @@ describe("AnalysisCache, Vision Batch Resume, Step 2 HD Frame/Swap & Redacted Di
     expect(bundleText).not.toContain(rawSecret);
     expect(bundleText).not.toContain(googleSecret);
     expect(bundleText).toContain("[REDACTED]");
+  });
+
+  it("stores independent encrypted API keys per vendor without overwriting other vendors on switch or clear", () => {
+    saveAppSettings({
+      aiVendor: "deepseek",
+      aiBaseUrl: "https://api.deepseek.com/v1",
+      aiModel: "deepseek-chat",
+      apiKey: "sk-deepseek-11112222",
+    });
+
+    const afterGemini = saveAppSettings({
+      aiVendor: "gemini",
+      aiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      aiModel: "gemini-2.5-flash",
+      apiKey: "AIza-gemini-33334444",
+    });
+
+    expect(afterGemini.aiVendor).toBe("gemini");
+    expect(afterGemini.hasApiKey).toBe(true);
+    expect(getRawApiKey("gemini")).toBe("AIza-gemini-33334444");
+    expect(getRawApiKey("deepseek")).toBe("sk-deepseek-11112222");
+
+    const dsProfile = afterGemini.vendorProfiles.find((p) => p.vendor === "deepseek");
+    const gmProfile = afterGemini.vendorProfiles.find((p) => p.vendor === "gemini");
+    expect(dsProfile?.hasApiKey).toBe(true);
+    expect(gmProfile?.hasApiKey).toBe(true);
+
+    // Clearing Gemini key must NOT erase DeepSeek key
+    const afterClearGemini = saveAppSettings({ aiVendor: "gemini", apiKey: "__CLEAR__" });
+    expect(afterClearGemini.hasApiKey).toBe(false);
+    expect(getRawApiKey("gemini")).toBe("");
+    expect(getRawApiKey("deepseek")).toBe("sk-deepseek-11112222");
+
+    // Switching back to DeepSeek restores its saved key & model immediately
+    const backToDs = saveAppSettings({ aiVendor: "deepseek" });
+    expect(backToDs.aiVendor).toBe("deepseek");
+    expect(backToDs.hasApiKey).toBe(true);
+    expect(backToDs.aiModel).toBe("deepseek-chat");
+    expect(getAppSettings().vendorProfiles.filter((p) => p.hasApiKey).length).toBe(1);
   });
 });

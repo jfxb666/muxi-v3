@@ -18,6 +18,7 @@ import {
   saveSettingsSchema,
   setWindowThemeSchema,
   updateClipRowSchema,
+  windowControlSchema,
 } from "../../shared/duanju-ipc";
 import {
   cancelActiveDuanjuTask,
@@ -234,10 +235,9 @@ export function registerIpcHandlers(): void {
 
   handleTrusted(IPC_CHANNELS.setWindowTheme, (event, rawArg) => {
     const theme = setWindowThemeSchema.catch("light").parse(rawArg);
-    nativeTheme.themeSource = theme;
+    nativeTheme.themeSource = theme === "dark" ? "dark" : "light";
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) {
-      win.setBackgroundColor(theme === "dark" ? "#000000" : "#F5F5F7");
       if (typeof win.setTitleBarOverlay === "function") {
         try {
           win.setTitleBarOverlay({
@@ -246,9 +246,24 @@ export function registerIpcHandlers(): void {
             height: 56,
           });
         } catch {
-          // ignore on platforms without titleBarOverlay support
+          // frameless transparent window has custom controls
         }
       }
     }
+  });
+
+  handleTrusted(IPC_CHANNELS.windowControl, (event, rawArg) => {
+    const action = windowControlSchema.parse(rawArg);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return { maximized: false };
+    if (action === "minimize") {
+      win.minimize();
+    } else if (action === "toggleMaximize") {
+      if (win.isMaximized()) win.unmaximize();
+      else win.maximize();
+    } else if (action === "close") {
+      win.close();
+    }
+    return { maximized: win.isMaximized() };
   });
 }

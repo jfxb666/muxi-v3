@@ -2,11 +2,11 @@ import {
   Brain,
   Check,
   ChevronRight,
-  ChevronsUpDown,
   Eye,
   FileDown,
   FolderOpen,
   History,
+  KeyRound,
   Loader2,
   RefreshCw,
   Search,
@@ -31,7 +31,7 @@ interface SettingsSheetProps {
   cfgOutrosDir: string;
   setCfgOutrosDir: (v: string) => void;
   cfgVendor: AiVendorId;
-  setCfgVendor: (v: AiVendorId) => void;
+  onSelectVendor: (v: AiVendorId) => void;
   cfgBaseUrl: string;
   setCfgBaseUrl: (v: string) => void;
   cfgModel: string;
@@ -76,6 +76,15 @@ function modelCapabilityHint(modelId: string, verified: boolean | null): {
   return { label: "文本剧情模型（将走 OCR + 两阶段深度思考 + 本地静音卡点）", tone: "text" };
 }
 
+const VENDOR_SHORT_LABELS: Record<AiVendorId, string> = {
+  deepseek: "DeepSeek",
+  doubao: "豆包方舟",
+  qwen: "通义千问",
+  kimi: "Kimi",
+  gemini: "Gemini",
+  custom: "自定义接口",
+};
+
 export function SettingsSheet({
   open,
   onClose,
@@ -85,7 +94,7 @@ export function SettingsSheet({
   cfgOutrosDir,
   setCfgOutrosDir,
   cfgVendor,
-  setCfgVendor,
+  onSelectVendor,
   cfgBaseUrl,
   setCfgBaseUrl,
   cfgModel,
@@ -112,10 +121,12 @@ export function SettingsSheet({
       : true,
   );
 
-  const isSameAsSavedModel = settings?.aiModel === cfgModel.trim();
+  const selectedProfile = settings?.vendorProfiles?.find((p) => p.vendor === cfgVendor);
+  const configuredCount = (settings?.vendorProfiles ?? []).filter((p) => p.hasApiKey).length;
+  const isSameAsSavedModel = (selectedProfile?.model ?? settings?.aiModel) === cfgModel.trim();
   const capHint = modelCapabilityHint(
     cfgModel,
-    isSameAsSavedModel ? settings?.aiVisionVerified ?? null : null,
+    isSameAsSavedModel ? selectedProfile?.visionVerified ?? null : null,
   );
 
   return (
@@ -163,9 +174,9 @@ export function SettingsSheet({
         </div>
 
         <div className="ios-subcard overflow-hidden">
-          <div className="p-3.5 space-y-1.5">
+          <div className="px-3.5 py-2.5 space-y-1">
             <label
-              className="text-[12px] font-semibold block"
+              className="text-[11.5px] font-semibold block"
               style={{ color: "var(--ios-label-2)" }}
             >
               默认剪映草稿目录
@@ -176,12 +187,12 @@ export function SettingsSheet({
                 value={cfgDraftsRoot}
                 title={cfgDraftsRoot}
                 onChange={(e) => setCfgDraftsRoot(e.target.value)}
-                className="ios-input flex-1 min-w-0 px-3 py-2 text-[12px] font-mono select-text"
+                className="ios-input flex-1 min-w-0 px-3 py-1.5 text-[12px] font-mono select-text"
               />
               <button
                 type="button"
                 onClick={() => void onPickDraftsRoot()}
-                className="ios-btn-tinted ios-press px-3 py-2 text-[12px] font-semibold flex items-center gap-1 shrink-0"
+                className="ios-btn-tinted ios-press px-3 py-1.5 text-[12px] font-semibold flex items-center gap-1 shrink-0"
               >
                 <FolderOpen size={13} />
                 <span>浏览</span>
@@ -191,9 +202,9 @@ export function SettingsSheet({
 
           <div className="ios-grouped-divider" />
 
-          <div className="p-3.5 space-y-1.5">
+          <div className="px-3.5 py-2.5 space-y-1">
             <label
-              className="text-[12px] font-semibold block"
+              className="text-[11.5px] font-semibold block"
               style={{ color: "var(--ios-label-2)" }}
             >
               常用片尾文件夹（开启首页片尾开关时自动带出）
@@ -204,12 +215,12 @@ export function SettingsSheet({
                 value={cfgOutrosDir}
                 title={cfgOutrosDir}
                 onChange={(e) => setCfgOutrosDir(e.target.value)}
-                className="ios-input flex-1 min-w-0 px-3 py-2 text-[12px] font-mono select-text"
+                className="ios-input flex-1 min-w-0 px-3 py-1.5 text-[12px] font-mono select-text"
               />
               <button
                 type="button"
                 onClick={() => void onPickOutrosDir()}
-                className="ios-btn-tinted ios-press px-3 py-2 text-[12px] font-semibold flex items-center gap-1 shrink-0"
+                className="ios-btn-tinted ios-press px-3 py-1.5 text-[12px] font-semibold flex items-center gap-1 shrink-0"
               >
                 <FolderOpen size={13} />
                 <span>浏览</span>
@@ -219,7 +230,7 @@ export function SettingsSheet({
         </div>
       </div>
 
-      {/* 分组 2：AI 选片与模型能力探测 */}
+      {/* 分组 2：多供应商 AI 选片与独立 API Key 库 */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2">
@@ -227,62 +238,104 @@ export function SettingsSheet({
               <Sparkles size={13} />
             </div>
             <span className="text-[12.5px] font-semibold">
-              AI 选片模型与视觉理解能力（单 Key 即开）
+              多供应商 AI 模型库（独立保存各自 API Key）
             </span>
           </div>
+          <span
+            className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1"
+            style={
+              configuredCount > 0
+                ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                : { background: "var(--ios-inset)", color: "var(--ios-label-3)" }
+            }
+          >
+            <KeyRound size={10} />
+            <span>已存 {configuredCount} 个密钥</span>
+          </span>
         </div>
 
         <p className="text-[12px] px-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
-          支持视觉/视频能力的模型（如 Gemini 2.5、Qwen-VL、豆包视觉）会自动跳过 OCR 直接看画面选点；纯文本模型自动走两阶段导演深度思考。
+          每个供应商的 API Key、接口地址与模型名独立加密保存，切换厂商随时复用不覆盖；视觉模型自动跳过 OCR 直看画面。
         </p>
 
         <div className="ios-subcard overflow-hidden">
-          <div className="p-3.5 space-y-1.5">
-            <label
-              className="text-[12px] font-semibold block"
-              style={{ color: "var(--ios-label-2)" }}
-            >
-              模型厂商
-            </label>
-            <div className="relative">
-              <select
-                value={cfgVendor}
-                onChange={(e) => {
-                  const v = e.target.value as AiVendorId;
-                  setCfgVendor(v);
-                  const preset = AI_VENDOR_PRESETS.find((p) => p.id === v);
-                  if (preset && preset.id !== "custom") {
-                    setCfgBaseUrl(preset.baseUrl);
-                    setCfgModel(preset.defaultModel);
-                  }
-                }}
-                className="ios-input w-full appearance-none pl-3.5 pr-9 py-2 text-[12.5px] font-medium cursor-pointer"
+          <div className="px-3.5 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label
+                className="text-[11.5px] font-semibold block"
+                style={{ color: "var(--ios-label-2)" }}
               >
-                {AI_VENDOR_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronsUpDown
-                size={14}
-                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
-                style={{ color: "var(--ios-label-3)" }}
-              />
+                选择或切换供应商（绿点表示已存密钥）
+              </label>
+              {settings?.aiVendor === cfgVendor && selectedProfile?.hasApiKey && (
+                <span
+                  className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
+                  style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+                >
+                  当前生效中
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {AI_VENDOR_PRESETS.map((preset) => {
+                const profile = settings?.vendorProfiles?.find((p) => p.vendor === preset.id);
+                const selected = cfgVendor === preset.id;
+                const isActiveVendor = settings?.aiVendor === preset.id && profile?.hasApiKey;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectVendor(preset.id)}
+                    aria-pressed={selected}
+                    className="ios-press px-2.5 py-1.5 rounded-2xl text-left flex items-center justify-between gap-1.5 transition-all"
+                    style={
+                      selected
+                        ? {
+                            background: "var(--ios-blue-tint)",
+                            color: "var(--ios-blue-text)",
+                            boxShadow: "inset 0 0 0 1.5px var(--ios-blue)",
+                          }
+                        : {
+                            background: "var(--ios-card)",
+                            color: "var(--ios-label)",
+                            boxShadow: "inset 0 0 0 1px var(--ios-separator)",
+                          }
+                    }
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{
+                          background: profile?.hasApiKey
+                            ? "var(--ios-green)"
+                            : "var(--ios-separator-strong)",
+                        }}
+                        title={profile?.hasApiKey ? "已加密保存 API Key" : "尚未保存 API Key"}
+                      />
+                      <span className="text-[12px] font-semibold truncate">
+                        {VENDOR_SHORT_LABELS[preset.id]}
+                      </span>
+                    </span>
+                    {isActiveVendor && (
+                      <Check size={12} className="shrink-0" style={{ color: "var(--ios-blue-text)" }} />
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="ios-grouped-divider" />
 
-          <div className="p-3.5 space-y-1.5">
+          <div className="px-3.5 py-2.5 space-y-1">
             <label
-              className="text-[12px] font-semibold block"
+              className="text-[11.5px] font-semibold block"
               style={{ color: "var(--ios-label-2)" }}
             >
-              API Key{" "}
-              {settings?.hasApiKey && (
+              {VENDOR_SHORT_LABELS[cfgVendor]} API Key{" "}
+              {selectedProfile?.hasApiKey && (
                 <span className="font-normal" style={{ color: "var(--ios-green-text)" }}>
-                  （已加密保存 {settings.apiKeyMasked}）
+                  （已加密保存 {selectedProfile.apiKeyMasked}）
                 </span>
               )}
             </label>
@@ -292,21 +345,23 @@ export function SettingsSheet({
                 value={cfgApiKey}
                 onChange={(e) => setCfgApiKey(e.target.value)}
                 placeholder={
-                  settings?.hasApiKey ? "留空保持原密钥，输入新密钥则覆盖" : "粘贴 sk-... 密钥"
+                  selectedProfile?.hasApiKey
+                    ? "留空保持该厂商原密钥，输入新密钥则更新"
+                    : `粘贴 ${VENDOR_SHORT_LABELS[cfgVendor]} 的 sk-... 密钥`
                 }
-                className="ios-input flex-1 min-w-0 px-3.5 py-2 text-[12.5px] select-text"
+                className="ios-input flex-1 min-w-0 px-3 py-1.5 text-[12px] select-text"
               />
-              {settings?.hasApiKey && (
+              {selectedProfile?.hasApiKey && (
                 <button
                   type="button"
                   onClick={() => void onClearApiKey()}
-                  className="ios-press px-3 py-2 rounded-xl text-[12px] font-semibold shrink-0"
+                  className="ios-press px-3 py-1.5 rounded-xl text-[12px] font-semibold shrink-0"
                   style={{
                     background: "var(--ios-red-tint)",
                     color: "var(--ios-red-text)",
                   }}
                 >
-                  清除
+                  清除此项
                 </button>
               )}
             </div>
@@ -314,16 +369,18 @@ export function SettingsSheet({
 
           <div className="ios-grouped-divider" />
 
-          {/* 接口地址 + 模型名称 + 拉取模型列表 */}
-          <div className="p-3.5 space-y-3">
-            <div className="grid grid-cols-12 gap-3">
-              <div className="col-span-7 space-y-1.5">
-                <label
-                  className="text-[12px] font-semibold block"
-                  style={{ color: "var(--ios-label-2)" }}
-                >
-                  接口地址
-                </label>
+          {/* 接口地址 + 模型名称 + 拉取模型列表（统一底线对齐） */}
+          <div className="px-3.5 py-2.5 space-y-2">
+            <div className="grid grid-cols-12 gap-3 items-end">
+              <div className="col-span-7 space-y-1">
+                <div className="h-5 flex items-center">
+                  <label
+                    className="text-[11.5px] font-semibold block"
+                    style={{ color: "var(--ios-label-2)" }}
+                  >
+                    接口地址
+                  </label>
+                </div>
                 <input
                   type="text"
                   value={cfgBaseUrl}
@@ -332,10 +389,10 @@ export function SettingsSheet({
                   className="ios-input w-full px-3 py-1.5 text-[11.5px] font-mono select-text"
                 />
               </div>
-              <div className="col-span-5 space-y-1.5">
-                <div className="flex items-center justify-between gap-1">
+              <div className="col-span-5 space-y-1">
+                <div className="h-5 flex items-center justify-between gap-1">
                   <label
-                    className="text-[12px] font-semibold block"
+                    className="text-[11.5px] font-semibold block"
                     style={{ color: "var(--ios-label-2)" }}
                   >
                     模型名称

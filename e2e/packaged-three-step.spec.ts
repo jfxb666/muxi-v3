@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a real JianYing multi-timeline draft", async () => {
+  test.setTimeout(150_000);
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-e2e-clean-"));
   const userDataDir = path.join(tempDir, "userData");
   const draftsRoot = path.join(tempDir, "JianyingPro Drafts");

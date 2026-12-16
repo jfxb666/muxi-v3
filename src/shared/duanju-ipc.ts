@@ -51,6 +51,8 @@ export type AiVendorId = (typeof AI_VENDOR_PRESETS)[number]["id"];
 
 export type AiCapabilityKind = "video_native" | "vision_frames" | "text_reasoning" | "text_chat";
 
+export type AppThemeMode = "light" | "dark" | "anime";
+
 export type AnalysisMode = "auto" | "vision_direct" | "text_ai" | "local_offline";
 
 export type ThinkingDepth = "fast" | "deep";
@@ -81,8 +83,20 @@ export interface AiModelInfoDto {
 }
 
 export interface FetchAiModelsInputDto {
+  vendor?: AiVendorId;
   baseUrl?: string;
   apiKey?: string;
+}
+
+export interface AiVendorProfileDto {
+  vendor: AiVendorId;
+  label: string;
+  baseUrl: string;
+  model: string;
+  capability: AiCapabilityKind;
+  visionVerified: boolean | null;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
 }
 
 export interface FetchAiModelsResultDto {
@@ -384,6 +398,7 @@ export interface AppSettingsDto {
   aiVisionVerified: boolean | null;
   hasApiKey: boolean;
   apiKeyMasked: string;
+  vendorProfiles: AiVendorProfileDto[];
 }
 
 export interface SaveSettingsInputDto {
@@ -512,9 +527,12 @@ export const saveSettingsSchema = z.object({
 });
 
 export const fetchAiModelsSchema = z.object({
+  vendor: z.enum(["deepseek", "doubao", "qwen", "kimi", "gemini", "custom"]).optional(),
   baseUrl: z.string().optional(),
   apiKey: z.string().optional(),
 });
+
+export const windowControlSchema = z.enum(["minimize", "toggleMaximize", "close"]);
 
 export const pickDirectorySchema = z
   .object({
@@ -530,7 +548,7 @@ export const pickFileSchema = z
   })
   .optional();
 
-export const setWindowThemeSchema = z.enum(["light", "dark"]);
+export const setWindowThemeSchema = z.enum(["light", "dark", "anime"]);
 
 export interface DuanjuBridge {
   getEnvironment(): Promise<EnvironmentStatusDto>;
@@ -571,7 +589,9 @@ export interface DuanjuBridge {
   launchJianying(): Promise<{ ok: boolean; message: string }>;
   listRecentSessions(): Promise<RecentSessionSummaryDto[]>;
   loadSession(sessionId: string): Promise<CutPlanSessionDto | null>;
-  setWindowTheme(theme: "light" | "dark"): Promise<void>;
+  setWindowTheme(theme: AppThemeMode): Promise<void>;
+  windowControl(action: "minimize" | "toggleMaximize" | "close"): Promise<{ maximized: boolean }>;
+  onWindowState(callback: (state: { maximized: boolean }) => void): () => void;
   getPathForFile(file: File): string;
   onProgress(callback: (event: ProgressEventDto) => void): () => void;
 }

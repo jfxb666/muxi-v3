@@ -1,5 +1,7 @@
 import { app, BrowserWindow, Menu } from "electron";
+import fs from "node:fs";
 import path from "node:path";
+import { IPC_CHANNELS } from "../shared/ipc-channels";
 import { cancelActiveDuanjuTask } from "./duanju/cut-series";
 import { registerIpcHandlers } from "./ipc/register-ipc";
 import { isTrustedRendererUrl } from "./ipc/trusted-sender";
@@ -22,24 +24,20 @@ if (!hasSingleInstanceLock) {
   let mainWindow: BrowserWindow | null = null;
 
   function createMainWindow(): void {
+    const iconCandidate = path.join(__dirname, "../../build/icon.ico");
     const window = new BrowserWindow({
       width: 1320,
       height: 880,
       minWidth: 1020,
       minHeight: 700,
       title: "MUXI 短剧快剪",
-      backgroundColor: "#F5F5F7",
+      ...(fs.existsSync(iconCandidate) ? { icon: iconCandidate } : {}),
+      frame: false,
+      transparent: true,
+      roundedCorners: true,
+      hasShadow: false,
+      backgroundColor: "#00000000",
       autoHideMenuBar: true,
-      titleBarStyle: "hidden",
-      ...(process.platform !== "darwin"
-        ? {
-            titleBarOverlay: {
-              color: "#00000000",
-              symbolColor: "#1D1D1F",
-              height: 56,
-            },
-          }
-        : {}),
       webPreferences: {
         preload: path.join(__dirname, "../preload/index.js"),
         contextIsolation: true,
@@ -48,6 +46,16 @@ if (!hasSingleInstanceLock) {
         webSecurity: true,
       },
     });
+
+    const sendWindowState = () => {
+      if (!window.isDestroyed()) {
+        window.webContents.send(IPC_CHANNELS.windowStateEvent, {
+          maximized: window.isMaximized(),
+        });
+      }
+    };
+    window.on("maximize", sendWindowState);
+    window.on("unmaximize", sendWindowState);
 
     mainWindow = window;
     window.on("closed", () => {

@@ -125,6 +125,10 @@ export function exportDiagnosticBundle(options: {
   const sanitizedSettings = {
     ...options.settings,
     apiKeyMasked: options.settings.hasApiKey ? "[CONFIGURED_REDACTED]" : "",
+    vendorProfiles: (options.settings.vendorProfiles ?? []).map((vp) => ({
+      ...vp,
+      apiKeyMasked: vp.hasApiKey ? "[CONFIGURED_REDACTED]" : "",
+    })),
   };
 
   const payload = {

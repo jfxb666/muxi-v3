@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   AI_VENDOR_PRESETS,
   type AiVendorId,
+  type AiVendorProfileDto,
   type AnalysisMode,
   type AppSettingsDto,
   type CutPlanSessionDto,
@@ -133,26 +134,67 @@ function decryptSecret(stored: string | null): string {
   return "";
 }
 
-export function getRawApiKey(): string {
-  return decryptSecret(getKv("ai_api_key"));
+function maskApiKey(rawKey: string): string {
+  if (rawKey.length > 8) return `${rawKey.slice(0, 4)}••••${rawKey.slice(-4)}`;
+  return rawKey.length > 0 ? "••••••••" : "";
+}
+
+function getActiveVendorId(): AiVendorId {
+  const raw = (getKv("ai_vendor") ?? "deepseek") as AiVendorId;
+  return AI_VENDOR_PRESETS.some((p) => p.id === raw) ? raw : "deepseek";
+}
+
+function readVendorRawKey(vendor: AiVendorId, activeVendor: AiVendorId): string {
+  const perVendor = getKv(`ai_vendor_key:${vendor}`);
+  if (perVendor !== null) return decryptSecret(perVendor);
+  // Seamless migration from single-key legacy storage
+  if (vendor === activeVendor) {
+    return decryptSecret(getKv("ai_api_key"));
+  }
+  return "";
+}
+
+function readVendorProfile(vendor: AiVendorId, activeVendor: AiVendorId): AiVendorProfileDto {
+  const preset = AI_VENDOR_PRESETS.find((p) => p.id === vendor) ?? AI_VENDOR_PRESETS[0];
+  const rawKey = readVendorRawKey(vendor, activeVendor);
+
+  const savedBase = getKv(`ai_vendor_base_url:${vendor}`);
+  const legacyBase = vendor === activeVendor ? getKv("ai_base_url") : null;
+  const baseUrl = (savedBase ?? legacyBase) || preset.baseUrl;
+
+  const savedModel = getKv(`ai_vendor_model:${vendor}`);
+  const legacyModel = vendor === activeVendor ? getKv("ai_model") : null;
+  const model = (savedModel ?? legacyModel) || preset.defaultModel;
+
+  const savedVis = getKv(`ai_vendor_vision_verified:${vendor}`);
+  const legacyVis = vendor === activeVendor ? getKv("ai_vision_verified") : null;
+  const visRaw = savedVis ?? legacyVis;
+  const visionVerified = visRaw === "1" ? true : visRaw === "0" ? false : null;
+
+  const modelInfo = classifyAiModel(model);
+  return {
+    vendor: preset.id,
+    label: preset.label,
+    baseUrl,
+    model,
+    capability: modelInfo.capability,
+    visionVerified,
+    hasApiKey: rawKey.length > 0,
+    apiKeyMasked: maskApiKey(rawKey),
+  };
+}
+
+export function getRawApiKey(vendor?: AiVendorId): string {
+  const activeVendor = getActiveVendorId();
+  const target = vendor ?? activeVendor;
+  return readVendorRawKey(target, activeVendor);
 }
 
 export function getAppSettings(): AppSettingsDto {
-  const vendorRaw = (getKv("ai_vendor") ?? "deepseek") as AiVendorId;
-  const preset = AI_VENDOR_PRESETS.find((p) => p.id === vendorRaw) ?? AI_VENDOR_PRESETS[0];
-  const rawKey = getRawApiKey();
-  const masked =
-    rawKey.length > 8
-      ? `${rawKey.slice(0, 4)}••••${rawKey.slice(-4)}`
-      : rawKey.length > 0
-      ? "••••••••"
-      : "";
-
-  const aiModel = getKv("ai_model") || preset.defaultModel;
-  const modelInfo = classifyAiModel(aiModel);
-  const visionVerifiedRaw = getKv("ai_vision_verified");
-  const aiVisionVerified =
-    visionVerifiedRaw === "1" ? true : visionVerifiedRaw === "0" ? false : null;
+  const activeVendor = getActiveVendorId();
+  const vendorProfiles = AI_VENDOR_PRESETS.map((p) => readVendorProfile(p.id, activeVendor));
+  const activeProfile =
+    vendorProfiles.find((p) => p.vendor === activeVendor) ?? vendorProfiles[0];
 
   const analysisModeRaw = getKv("default_analysis_mode");
   const defaultAnalysisMode: AnalysisMode =
@@ -187,17 +229,38 @@ export function getAppSettings(): AppSettingsDto {
     defaultThinkingDepth,
     defaultVisionQuality,
     defaultPacingStrategy,
-    aiVendor: preset.id,
-    aiBaseUrl: getKv("ai_base_url") || preset.baseUrl,
-    aiModel,
-    aiModelCapability: modelInfo.capability,
-    aiVisionVerified,
-    hasApiKey: rawKey.length > 0,
-    apiKeyMasked: masked,
+    aiVendor: activeProfile.vendor,
+    aiBaseUrl: activeProfile.baseUrl,
+    aiModel: activeProfile.model,
+    aiModelCapability: activeProfile.capability,
+    aiVisionVerified: activeProfile.visionVerified,
+    hasApiKey: activeProfile.hasApiKey,
+    apiKeyMasked: activeProfile.apiKeyMasked,
+    vendorProfiles,
   };
 }
 
 export function saveAppSettings(input: SaveSettingsInputDto): AppSettingsDto {
+  const prevActiveVendor = getActiveVendorId();
+  // Before switching vendors, migrate any legacy single key into the previous active vendor slot so it is never lost!
+  const legacyKey = getKv("ai_api_key");
+  if (legacyKey && getKv(`ai_vendor_key:${prevActiveVendor}`) === null) {
+    setKv(`ai_vendor_key:${prevActiveVendor}`, legacyKey);
+    const legacyBase = getKv("ai_base_url");
+    if (legacyBase && getKv(`ai_vendor_base_url:${prevActiveVendor}`) === null) {
+      setKv(`ai_vendor_base_url:${prevActiveVendor}`, legacyBase);
+    }
+    const legacyModel = getKv("ai_model");
+    if (legacyModel && getKv(`ai_vendor_model:${prevActiveVendor}`) === null) {
+      setKv(`ai_vendor_model:${prevActiveVendor}`, legacyModel);
+    }
+    const legacyVis = getKv("ai_vision_verified");
+    if (legacyVis !== null && getKv(`ai_vendor_vision_verified:${prevActiveVendor}`) === null) {
+      setKv(`ai_vendor_vision_verified:${prevActiveVendor}`, legacyVis);
+    }
+    deleteKv("ai_api_key");
+  }
+
   if (input.draftsRoot !== undefined) setKv("drafts_root", input.draftsRoot.trim());
   if (input.defaultOutrosDir !== undefined) setKv("default_outros_dir", input.defaultOutrosDir.trim());
   if (input.defaultClipCount !== undefined) setKv("default_clip_count", String(input.defaultClipCount));
@@ -222,40 +285,47 @@ export function saveAppSettings(input: SaveSettingsInputDto): AppSettingsDto {
     setKv("default_pacing_strategy", input.defaultPacingStrategy);
   }
 
-  let modelChanged = false;
+  const targetVendor: AiVendorId = input.aiVendor ?? prevActiveVendor;
   if (input.aiVendor !== undefined) {
-    setKv("ai_vendor", input.aiVendor);
-    const preset = AI_VENDOR_PRESETS.find((p) => p.id === input.aiVendor);
-    if (preset && preset.id !== "custom") {
-      if (!input.aiBaseUrl) setKv("ai_base_url", preset.baseUrl);
-      if (!input.aiModel) {
-        setKv("ai_model", preset.defaultModel);
-        modelChanged = true;
-      }
-    }
+    setKv("ai_vendor", targetVendor);
   }
+
+  let modelChanged = false;
   if (input.aiBaseUrl !== undefined) {
-    setKv("ai_base_url", input.aiBaseUrl.trim());
-    modelChanged = true;
+    const trimmed = input.aiBaseUrl.trim();
+    const prevBase = getKv(`ai_vendor_base_url:${targetVendor}`);
+    if (trimmed !== (prevBase ?? "")) modelChanged = true;
+    setKv(`ai_vendor_base_url:${targetVendor}`, trimmed);
+    setKv("ai_base_url", trimmed);
   }
   if (input.aiModel !== undefined) {
-    setKv("ai_model", input.aiModel.trim());
-    modelChanged = true;
+    const trimmed = input.aiModel.trim();
+    const prevModel = getKv(`ai_vendor_model:${targetVendor}`);
+    if (trimmed !== (prevModel ?? "")) modelChanged = true;
+    setKv(`ai_vendor_model:${targetVendor}`, trimmed);
+    setKv("ai_model", trimmed);
   }
 
   if (input.aiVisionVerified !== undefined) {
-    if (input.aiVisionVerified === null) deleteKv("ai_vision_verified");
-    else setKv("ai_vision_verified", input.aiVisionVerified ? "1" : "0");
+    if (input.aiVisionVerified === null) {
+      deleteKv(`ai_vendor_vision_verified:${targetVendor}`);
+      deleteKv("ai_vision_verified");
+    } else {
+      const flag = input.aiVisionVerified ? "1" : "0";
+      setKv(`ai_vendor_vision_verified:${targetVendor}`, flag);
+      setKv("ai_vision_verified", flag);
+    }
   } else if (modelChanged) {
-    // Reset stale vision verification flag whenever endpoint or model changes
+    deleteKv(`ai_vendor_vision_verified:${targetVendor}`);
     deleteKv("ai_vision_verified");
   }
 
   if (input.apiKey === "__CLEAR__") {
-    deleteKv("ai_api_key");
+    deleteKv(`ai_vendor_key:${targetVendor}`);
+    deleteKv(`ai_vendor_vision_verified:${targetVendor}`);
     deleteKv("ai_vision_verified");
   } else if (input.apiKey && input.apiKey.trim().length > 0) {
-    setKv("ai_api_key", encryptSecret(input.apiKey.trim()));
+    setKv(`ai_vendor_key:${targetVendor}`, encryptSecret(input.apiKey.trim()));
   }
 
   return getAppSettings();

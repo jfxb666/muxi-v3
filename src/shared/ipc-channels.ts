@@ -28,5 +28,7 @@ export const IPC_CHANNELS = {
   listRecentSessions: "muxi:sessions:list",
   loadSession: "muxi:sessions:load",
   setWindowTheme: "muxi:window:setTheme",
+  windowControl: "muxi:window:control",
+  windowStateEvent: "muxi:window:state",
   progressEvent: "muxi:duanju:progress",
 } as const;

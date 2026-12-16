@@ -34,6 +34,16 @@ const bridge: DuanjuBridge = {
   listRecentSessions: () => ipcRenderer.invoke(IPC_CHANNELS.listRecentSessions),
   loadSession: (sessionId) => ipcRenderer.invoke(IPC_CHANNELS.loadSession, sessionId),
   setWindowTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.setWindowTheme, theme),
+  windowControl: (action) => ipcRenderer.invoke(IPC_CHANNELS.windowControl, action),
+  onWindowState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { maximized: boolean }) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.windowStateEvent, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.windowStateEvent, listener);
+    };
+  },
   getPathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file) || "";

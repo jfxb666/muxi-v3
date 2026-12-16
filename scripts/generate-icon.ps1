@@ -1,5 +1,7 @@
 param(
-  [string]$OutDir = (Join-Path $PSScriptRoot "..\build")
+  [string]$OutDir = (Join-Path $PSScriptRoot "..\build"),
+  [string]$SourceImage = (Join-Path $PSScriptRoot "..\build\icon-source.jpg"),
+  [string]$RendererAssetPng = (Join-Path $PSScriptRoot "..\src\renderer\src\assets\muxi-app-icon.png")
 )
 
 Add-Type -AssemblyName System.Drawing
@@ -25,87 +27,65 @@ function New-RoundedRectPath {
   return $path
 }
 
-function New-IconBitmap {
+if (-not (Test-Path -LiteralPath $SourceImage)) {
+  throw "Missing bespoke icon source image: $SourceImage"
+}
+
+$srcBitmap = [System.Drawing.Image]::FromFile($SourceImage)
+
+function New-SquircleIconPng {
   param([int]$Size)
 
   $bitmap = New-Object System.Drawing.Bitmap $Size, $Size, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
   $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
   $graphics.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
   $graphics.Clear([System.Drawing.Color]::Transparent)
 
-  $inset = [Math]::Max(1, [Math]::Round($Size * 0.035))
-  $radius = [Math]::Max(2, [Math]::Round($Size * 0.22))
-  $backgroundPath = New-RoundedRectPath $inset $inset ($Size - $inset * 2) ($Size - $inset * 2) $radius
-  $backgroundBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
-    (New-Object System.Drawing.Point 0, 0),
-    (New-Object System.Drawing.Point $Size, $Size),
-    ([System.Drawing.ColorTranslator]::FromHtml("#17142A")),
-    ([System.Drawing.ColorTranslator]::FromHtml("#3D2878"))
-  )
-  $graphics.FillPath($backgroundBrush, $backgroundPath)
+  $inset = [Math]::Max(0.5, [Math]::Round($Size * 0.03))
+  $drawSize = $Size - ($inset * 2)
+  $radius = [Math]::Max(2, [Math]::Round($drawSize * 0.23))
+  $clipPath = New-RoundedRectPath $inset $inset $drawSize $drawSize $radius
 
-  $glowBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(42, 158, 121, 255))
-  $graphics.FillEllipse($glowBrush, -$Size * 0.18, -$Size * 0.18, $Size * 0.92, $Size * 0.92)
+  $graphics.SetClip($clipPath)
+  # Center-crop square from source image to guarantee crisp aspect ratio
+  $minDim = [Math]::Min($srcBitmap.Width, $srcBitmap.Height)
+  $srcX = [int](($srcBitmap.Width - $minDim) / 2)
+  $srcY = [int](($srcBitmap.Height - $minDim) / 2)
+  $srcRect = New-Object System.Drawing.Rectangle $srcX, $srcY, $minDim, $minDim
+  $dstRect = New-Object System.Drawing.RectangleF $inset, $inset, $drawSize, $drawSize
+  $graphics.DrawImage($srcBitmap, $dstRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)
+  $graphics.ResetClip()
 
-  $borderPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(120, 190, 166, 255)), ([Math]::Max(1, $Size * 0.018))
-  $graphics.DrawPath($borderPen, $backgroundPath)
-
-  $markPen = New-Object System.Drawing.Pen ([System.Drawing.ColorTranslator]::FromHtml("#F7F3FF")), ([Math]::Max(2.2, $Size * 0.14))
-  $markPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-  $markPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-  $markPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
-  $points = @(
-    (New-Object System.Drawing.PointF ($Size * 0.28), ($Size * 0.72)),
-    (New-Object System.Drawing.PointF ($Size * 0.28), ($Size * 0.31)),
-    (New-Object System.Drawing.PointF ($Size * 0.50), ($Size * 0.52)),
-    (New-Object System.Drawing.PointF ($Size * 0.72), ($Size * 0.31)),
-    (New-Object System.Drawing.PointF ($Size * 0.72), ($Size * 0.72))
-  )
-  $graphics.DrawLines($markPen, [System.Drawing.PointF[]]$points)
-
-  $accentPath = $null
-  $accentBrush = $null
-  if ($Size -ge 32) {
-    $accentPath = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $accentPath.AddPolygon([System.Drawing.PointF[]]@(
-      (New-Object System.Drawing.PointF ($Size * 0.76), ($Size * 0.19)),
-      (New-Object System.Drawing.PointF ($Size * 0.88), ($Size * 0.25)),
-      (New-Object System.Drawing.PointF ($Size * 0.76), ($Size * 0.31))
-    ))
-    $accentBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
-      (New-Object System.Drawing.Point ($Size * 0.76), ($Size * 0.19)),
-      (New-Object System.Drawing.Point ($Size * 0.88), ($Size * 0.31)),
-      ([System.Drawing.ColorTranslator]::FromHtml("#FFB16E")),
-      ([System.Drawing.ColorTranslator]::FromHtml("#FF7D6B"))
-    )
-    $graphics.FillPath($accentBrush, $accentPath)
-  }
+  # Subtle Apple Liquid Glass specular rim
+  $rimWidth = [Math]::Max(1.0, $Size * 0.014)
+  $rimPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(95, 255, 255, 255)), $rimWidth
+  $graphics.DrawPath($rimPen, $clipPath)
 
   $stream = New-Object System.IO.MemoryStream
   $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
   $bytes = $stream.ToArray()
 
   $stream.Dispose()
-  if ($null -ne $accentBrush) { $accentBrush.Dispose() }
-  if ($null -ne $accentPath) { $accentPath.Dispose() }
-  $markPen.Dispose()
-  $borderPen.Dispose()
-  $glowBrush.Dispose()
-  $backgroundBrush.Dispose()
-  $backgroundPath.Dispose()
+  $rimPen.Dispose()
+  $clipPath.Dispose()
   $graphics.Dispose()
   $bitmap.Dispose()
   return $bytes
 }
 
 foreach ($size in $sizes) {
-  $pngBuffers += ,(New-IconBitmap $size)
+  $pngBuffers += ,(New-SquircleIconPng $size)
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 [System.IO.File]::WriteAllBytes((Join-Path $OutDir "icon-256.png"), $pngBuffers[-1])
+
+$rendererDir = Split-Path -Parent $RendererAssetPng
+New-Item -ItemType Directory -Force -Path $rendererDir | Out-Null
+[System.IO.File]::WriteAllBytes($RendererAssetPng, $pngBuffers[-1])
 
 $icoPath = Join-Path $OutDir "icon.ico"
 $stream = [System.IO.File]::Open($icoPath, [System.IO.FileMode]::Create)
@@ -135,4 +115,5 @@ foreach ($bytes in $pngBuffers) {
 
 $writer.Dispose()
 $stream.Dispose()
-Write-Output "Generated $icoPath"
+$srcBitmap.Dispose()
+Write-Output "Generated bespoke Nano Banana squircle icon: $icoPath & $RendererAssetPng"

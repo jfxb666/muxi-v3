@@ -66,7 +66,7 @@ try {
   await page.getByRole("button", { name: /^设置$/ }).click();
   await page.waitForTimeout(350);
   await snap("03-settings-sheet-light.png", "settings-ai-model-probe");
-  await page.getByRole("button", { name: "关闭" }).click();
+  await page.getByRole("button", { name: "关闭弹窗" }).click();
   await page.waitForTimeout(250);
 
   await page.getByRole("button", { name: /一键智能排片/ }).click();
@@ -74,11 +74,15 @@ try {
   await page.waitForTimeout(450);
   await snap("04-step2-review-light.png", "step2-review-audio-and-variants");
 
-  await page.getByRole("button", { name: "切换亮暗主题" }).click();
+  await page.getByRole("button", { name: "深色外观" }).click();
   await page.waitForTimeout(350);
   await snap("05-step2-review-dark.png", "step2-review-audio-and-variants");
 
-  await page.getByRole("button", { name: "切换亮暗主题" }).click();
+  await page.getByRole("button", { name: "二次元黄昏星海主题" }).click();
+  await page.waitForTimeout(400);
+  await snap("08-step2-review-anime.png", "step2-review-audio-and-variants");
+
+  await page.getByRole("button", { name: "浅色外观" }).click();
   await page.waitForTimeout(250);
   await page.getByRole("button", { name: /下一步：导入剪映草稿/ }).click();
   await page.locator("input.font-mono").first().fill(draftsRoot);
@@ -88,9 +92,13 @@ try {
   await snap("06-step3-deliver-light.png", "step3-jianying-draft-delivery");
 
   await page.getByRole("tab", { name: /1\. 放入素材/ }).click();
-  await page.getByRole("button", { name: "切换亮暗主题" }).click();
+  await page.getByRole("button", { name: "深色外观" }).click();
   await page.waitForTimeout(350);
   await snap("07-step1-ready-dark.png", "step1-inputs-and-switches");
+
+  await page.getByRole("button", { name: "二次元黄昏星海主题" }).click();
+  await page.waitForTimeout(400);
+  await snap("09-step1-ready-anime.png", "step1-inputs-and-switches");
 
   const summary = {
     verifiedAt: new Date().toISOString(),

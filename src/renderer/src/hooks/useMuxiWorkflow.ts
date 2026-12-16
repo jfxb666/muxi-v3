@@ -4,6 +4,7 @@ import type {
   AiVendorId,
   AnalysisMode,
   AppSettingsDto,
+  AppThemeMode,
   CutPlanSessionDto,
   EnvironmentStatusDto,
   ExportJianyingDraftResultDto,
@@ -25,9 +26,12 @@ export type StepId = 1 | 2 | 3;
  */
 export function useMuxiWorkflow() {
   const [step, setStep] = useState<StepId>(1);
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [theme, setTheme] = useState<AppThemeMode>(() => {
     try {
-      return localStorage.getItem("muxi:theme-mode") === "dark" ? "dark" : "light";
+      const saved = localStorage.getItem("muxi:theme-mode");
+      if (saved === "dark" || saved === "anime" || saved === "light") return saved;
+      return "light";
     } catch {
       return "light";
     }
@@ -131,11 +135,24 @@ export function useMuxiWorkflow() {
 
   useEffect(() => {
     void refreshBootState();
-    const unsub = window.muxi.onProgress((evt) => {
+    const unsubProgress = window.muxi.onProgress((evt) => {
       setProgress(evt);
     });
-    return unsub;
+    const unsubWin = window.muxi.onWindowState?.((st) => {
+      setIsMaximized(Boolean(st.maximized));
+    });
+    return () => {
+      unsubProgress();
+      unsubWin?.();
+    };
   }, []);
+
+  const handleWindowControl = async (action: "minimize" | "toggleMaximize" | "close") => {
+    const res = await window.muxi.windowControl?.(action);
+    if (res && typeof res.maximized === "boolean") {
+      setIsMaximized(res.maximized);
+    }
+  };
 
   const handleRefreshJianyingStatus = async (silent = false) => {
     setRefreshingJianying(true);
@@ -478,6 +495,18 @@ export function useMuxiWorkflow() {
     }
   };
 
+  const handleSelectVendor = (vendor: AiVendorId) => {
+    setCfgVendor(vendor);
+    setCfgApiKey("");
+    setFetchedModels([]);
+    setAiTestStatus(null);
+    const savedProfile = settings?.vendorProfiles?.find((p) => p.vendor === vendor);
+    if (savedProfile) {
+      setCfgBaseUrl(savedProfile.baseUrl);
+      setCfgModel(savedProfile.model);
+    }
+  };
+
   const handleSaveSettings = async () => {
     setErrorBanner(null);
     try {
@@ -497,7 +526,10 @@ export function useMuxiWorkflow() {
       setCfgApiKey("");
       const envLatest = await window.muxi.getEnvironment();
       setEnv(envLatest);
-      setAiTestStatus("设置已保存");
+      const savedCount = saved.vendorProfiles.filter((p) => p.hasApiKey).length;
+      setAiTestStatus(
+        `已保存并切换至 ${envLatest.aiVendorLabel}（当前共保存 ${savedCount} 个供应商密钥，互不覆盖）`,
+      );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -508,6 +540,7 @@ export function useMuxiWorkflow() {
     setAiTestStatus("正在拉取远端可用模型并识别视频理解能力…");
     try {
       const res = await window.muxi.fetchAiModels({
+        vendor: cfgVendor,
         baseUrl: cfgBaseUrl,
         apiKey: cfgApiKey.trim() || undefined,
       });
@@ -555,11 +588,11 @@ export function useMuxiWorkflow() {
   };
 
   const handleClearApiKey = async () => {
-    const s = await window.muxi.saveSettings({ apiKey: "__CLEAR__" });
+    const s = await window.muxi.saveSettings({ aiVendor: cfgVendor, apiKey: "__CLEAR__" });
     setSettings(s);
     setFetchedModels([]);
     setEnv(await window.muxi.getEnvironment());
-    setAiTestStatus("已清除 API Key");
+    setAiTestStatus("已清除当前供应商的 API Key（其他供应商密钥保留不受影响）");
   };
 
   const handleLoadRecent = async (sessionId: string) => {
@@ -588,6 +621,8 @@ export function useMuxiWorkflow() {
   return {
     step,
     setStep,
+    isMaximized,
+    handleWindowControl,
     theme,
     setTheme,
     env,
@@ -675,6 +710,7 @@ export function useMuxiWorkflow() {
     handleLaunchJianying,
     handleExportJianying,
     handleExportMp4,
+    handleSelectVendor,
     handleSaveSettings,
     handleFetchModels,
     handleTestAi,

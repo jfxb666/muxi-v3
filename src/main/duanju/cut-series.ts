@@ -1258,8 +1258,11 @@ export async function fetchAiModelList(
   input?: FetchAiModelsInputDto,
 ): Promise<FetchAiModelsResultDto> {
   const settings = getAppSettings();
-  const baseUrl = input?.baseUrl?.trim() || settings.aiBaseUrl;
-  const apiKey = input?.apiKey?.trim() || getRawApiKey();
+  const targetProfile = input?.vendor
+    ? settings.vendorProfiles.find((p) => p.vendor === input.vendor)
+    : undefined;
+  const baseUrl = input?.baseUrl?.trim() || targetProfile?.baseUrl || settings.aiBaseUrl;
+  const apiKey = input?.apiKey?.trim() || getRawApiKey(input?.vendor);
   return fetchAvailableAiModels({ baseUrl, apiKey });
 }
 
