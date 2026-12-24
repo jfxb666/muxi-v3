@@ -14,14 +14,19 @@ import {
   FileText,
   Info,
   Loader2,
+  Lock,
   RefreshCw,
+  Search,
+  ShieldCheck,
   Shuffle,
   Sparkles,
   Square,
   Star,
   Trash2,
+  Unlock,
   Video,
   Volume2,
+  Waves,
   X,
   Zap,
   ZoomIn,
@@ -37,6 +42,7 @@ import type {
 import { DramaCoverageTimeline, fmtMinSec, fmtTimecode } from "./AppleUi";
 import type { ToastTone } from "./ToastHost";
 import { VolumeGainSlider } from "./VolumeGainSlider";
+import { WaveformTrimBar } from "./WaveformTrimBar";
 
 interface Step2ReviewProps {
   session: CutPlanSessionDto;
@@ -49,9 +55,10 @@ interface Step2ReviewProps {
   onSpawnVariant: (clipNo: number) => Promise<void>;
   onSwapEnding: (clipNo: number) => Promise<void>;
   onSwitchOpenAnchor?: (clipNo: number, startAnchorId: string) => Promise<void>;
+  onExactTrim?: (clipNo: number, target: "open" | "end", nextAbsSec: number) => Promise<void>;
   onOpenRunLog?: () => void;
   rerunningAi?: boolean;
-  onRerunAi?: () => Promise<void>;
+  onRerunAi?: (lockedRowNos?: number[]) => Promise<void>;
   onDeleteClip: (clipNo: number) => Promise<void>;
   onExportSingleMp4: (clipNo: number) => Promise<void>;
   onToast?: (message: string, tone?: ToastTone) => void;
@@ -78,6 +85,7 @@ export function Step2Review({
   onSpawnVariant,
   onSwapEnding,
   onSwitchOpenAnchor,
+  onExactTrim,
   onOpenRunLog,
   rerunningAi,
   onRerunAi,
@@ -94,6 +102,35 @@ export function Step2Review({
   const [videoPreview, setVideoPreview] = useState<PreviewClipVideoResultDto | null>(null);
   const [mutatingClipNo, setMutatingClipNo] = useState<number | null>(null);
   const [swappingClipNo, setSwappingClipNo] = useState<number | null>(null);
+  const [lockedRowNos, setLockedRowNos] = useState<number[]>(() =>
+    session.rows.filter((r) => r.locked).map((r) => r.no),
+  );
+  const [clearingFp, setClearingFp] = useState(false);
+  const [waveformTarget, setWaveformTarget] = useState<{ clipNo: number; target: "open" | "end" } | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterMode, setFilterMode] = useState<"all" | "locked" | "unlocked" | "ai" | "gate">("all");
+
+  useEffect(() => {
+    setLockedRowNos(session.rows.filter((r) => r.locked).map((r) => r.no));
+  }, [session.sessionId, session.rows]);
+
+  const toggleLockRow = (clipNo: number) => {
+    setLockedRowNos((prev) =>
+      prev.includes(clipNo) ? prev.filter((n) => n !== clipNo) : [...prev, clipNo],
+    );
+  };
+
+  const handleResetFingerprints = async () => {
+    setClearingFp(true);
+    try {
+      const res = await window.muxi.clearPublishedFingerprints(session.dramaTitle, "series");
+      onToast?.(`已清空《${session.dramaTitle}》历史防撞库指纹（${res.cleared} 条），下次排片可全量重刷`, "success");
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+    } finally {
+      setClearingFp(false);
+    }
+  };
   const [lightboxFrame, setLightboxFrame] = useState<
     (PreviewClipFrameResultDto & { row: CutRowDto; part: "open" | "end" }) | null
   >(null);
@@ -243,6 +280,9 @@ export function Step2Review({
         document
           .getElementById(`muxi-clip-card-${nextNo}`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (e.key.toLowerCase() === "l" && !e.ctrlKey && !e.metaKey && !e.altKey && highlightedNo !== null) {
+        e.preventDefault();
+        toggleLockRow(highlightedNo);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -481,6 +521,23 @@ export function Step2Review({
                         04 复核 {session.runLedgerSummary.audioGateRounds} 轮 · {session.runLedgerSummary.diffCount} 处记录
                       </span>
                     )}
+                    {(session.avoidedPublishedCount ?? 0) > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[10.5px] px-2 py-0.5 rounded-full font-medium"
+                        style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
+                      >
+                        <ShieldCheck size={10} />
+                        <span>二刷防撞库：已避让历史 {session.avoidedPublishedCount} 条</span>
+                        <button
+                          type="button"
+                          disabled={clearingFp}
+                          onClick={() => void handleResetFingerprints()}
+                          className="underline ml-1 hover:opacity-80 disabled:opacity-40"
+                        >
+                          {clearingFp ? "清空中…" : "重置"}
+                        </button>
+                      </span>
+                    )}
                   </div>
                   <p className="leading-relaxed select-text" style={{ color: "var(--ios-label-2)" }}>
                     {session.directorReport?.logline || session.aiSummary}
@@ -492,14 +549,24 @@ export function Step2Review({
                 {onRerunAi && (
                   <button
                     type="button"
-                    disabled={Boolean(rerunningAi)}
-                    onClick={() => void onRerunAi()}
+                    disabled={Boolean(rerunningAi) || lockedRowNos.length >= session.rows.length}
+                    onClick={() => void onRerunAi(lockedRowNos)}
                     className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
                     style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
-                    title="复用本地字幕与音频缓存，直接用当前选中的云端 AI 模型重新排片（免重跑 OCR）"
+                    title={
+                      lockedRowNos.length > 0
+                        ? `保留已锁定的 ${lockedRowNos.length} 条，仅用当前 AI 重排剩余 ${Math.max(0, session.rows.length - lockedRowNos.length)} 条`
+                        : "复用本地字幕与音频缓存，直接用当前选中的云端 AI 模型重新排片（免重跑 OCR）"
+                    }
                   >
                     {rerunningAi ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                    <span>{rerunningAi ? "重审中…" : "重新 AI 审核"}</span>
+                    <span>
+                      {rerunningAi
+                        ? "重审中…"
+                        : lockedRowNos.length > 0
+                        ? `仅重排未锁定 (${Math.max(0, session.rows.length - lockedRowNos.length)} 条)`
+                        : "重新 AI 审核"}
+                    </span>
                   </button>
                 )}
                 {onOpenRunLog && (
@@ -606,9 +673,97 @@ export function Step2Review({
         )}
       </section>
 
+      {/* v2.0 极速审片筛选与一键全锁栏 */}
+      <div className="ios-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+        <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[220px]">
+          <div className="relative flex-1 max-w-[240px]">
+            <Search
+              size={12}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
+              style={{ color: "var(--ios-label-3)" }}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜标题 / 开头句 / 结尾句…"
+              className="ios-input w-full pl-7 pr-2.5 py-1 text-[11.5px] select-text"
+            />
+          </div>
+          {(
+            [
+              { id: "all", label: `全部 (${session.rows.length})` },
+              { id: "locked", label: `已锁 (${lockedRowNos.length})` },
+              { id: "unlocked", label: `未锁 (${Math.max(0, session.rows.length - lockedRowNos.length)})` },
+              { id: "ai", label: "AI 严选" },
+              { id: "gate", label: "04 精修" },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilterMode(f.id)}
+              className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold"
+              style={
+                filterMode === f.id
+                  ? { background: "var(--ios-blue)", color: "#fff" }
+                  : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+              }
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[10.5px] hidden sm:inline" style={{ color: "var(--ios-label-3)" }}>
+            快捷键：↑↓ 切条 · L 锁定
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setLockedRowNos(
+                lockedRowNos.length >= session.rows.length ? [] : session.rows.map((r) => r.no),
+              )
+            }
+            className="ios-btn-glass ios-press px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1"
+          >
+            {lockedRowNos.length >= session.rows.length ? <Unlock size={11} /> : <Lock size={11} />}
+            <span>
+              {lockedRowNos.length >= session.rows.length
+                ? "全部解锁"
+                : `全锁 (${lockedRowNos.length}/${session.rows.length})`}
+            </span>
+          </button>
+        </div>
+      </div>
+
       {/* 成片剪辑卡片列表 */}
       <div className="space-y-3">
-        {session.rows.map((row) => {
+        {(() => {
+          const filteredRows = session.rows.filter((row) => {
+            if (filterMode === "locked" && !lockedRowNos.includes(row.no)) return false;
+            if (filterMode === "unlocked" && lockedRowNos.includes(row.no)) return false;
+            if (filterMode === "ai" && row.origin !== "ai_selected") return false;
+            if (filterMode === "gate" && row.origin !== "audio_gate_repaired") return false;
+            const q = searchQuery.trim().toLowerCase();
+            if (!q) return true;
+            return (
+              row.title.toLowerCase().includes(q) ||
+              (row.openText || "").toLowerCase().includes(q) ||
+              (row.endText || "").toLowerCase().includes(q) ||
+              (row.storyArc || "").toLowerCase().includes(q) ||
+              String(row.no) === q
+            );
+          });
+          if (filteredRows.length === 0) {
+            return (
+              <div className="ios-card p-8 text-center text-[12.5px]" style={{ color: "var(--ios-label-3)" }}>
+                当前筛选条件下没有匹配的切片成片，点击「全部」或清空搜索词即可查看全部条目。
+              </div>
+            );
+          }
+          return filteredRows.map((row) => {
           const isHighlighted = highlightedNo === row.no;
           const startPct = Math.max(0, Math.min(98, (row.startAbsSec / safeTotal) * 100));
           const spanPct = Math.max(
@@ -755,6 +910,28 @@ export function Step2Review({
                       </button>
                     );
                   })()}
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleLockRow(row.no);
+                    }}
+                    className="ios-press px-2.5 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
+                    style={
+                      lockedRowNos.includes(row.no)
+                        ? { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
+                        : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                    }
+                    title={
+                      lockedRowNos.includes(row.no)
+                        ? "已锁定：点击「仅重排未锁定」时将原样保留此条"
+                        : "锁定满意条目，重排时只重算未锁定的其余条目"
+                    }
+                  >
+                    {lockedRowNos.includes(row.no) ? <Lock size={11} /> : <Unlock size={11} />}
+                    <span>{lockedRowNos.includes(row.no) ? "已锁定" : "锁定"}</span>
+                  </button>
 
                   <button
                     type="button"
@@ -1006,6 +1183,30 @@ export function Step2Review({
                         <ZoomIn size={10} />
                         <span>高清封面</span>
                       </button>
+
+                      {onExactTrim && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setWaveformTarget((prev) =>
+                              prev?.clipNo === row.no && prev.target === "open"
+                                ? null
+                                : { clipNo: row.no, target: "open" },
+                            );
+                          }}
+                          className="ios-press px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1"
+                          style={
+                            waveformTarget?.clipNo === row.no && waveformTarget.target === "open"
+                              ? { background: "var(--ios-blue)", color: "#fff" }
+                              : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                          }
+                          title="展开真实 PCM 音频波形，鼠标拖拽 0.02s 级精修开头切点"
+                        >
+                          <Waves size={10} />
+                          <span>波形精修</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1253,10 +1454,46 @@ export function Step2Review({
                         <ZoomIn size={10} />
                         <span>高清封面</span>
                       </button>
+
+                      {onExactTrim && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setWaveformTarget((prev) =>
+                              prev?.clipNo === row.no && prev.target === "end"
+                                ? null
+                                : { clipNo: row.no, target: "end" },
+                            );
+                          }}
+                          className="ios-press px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1"
+                          style={
+                            waveformTarget?.clipNo === row.no && waveformTarget.target === "end"
+                              ? { background: "var(--ios-green)", color: "#fff" }
+                              : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                          }
+                          title="展开真实 PCM 音频波形，鼠标拖拽 0.02s 级精修结尾戛然而止切点"
+                        >
+                          <Waves size={10} />
+                          <span>波形精修</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
               </div>
+
+              {onExactTrim && waveformTarget?.clipNo === row.no && (
+                <WaveformTrimBar
+                  sessionId={session.sessionId}
+                  workflowKind="series"
+                  clipNo={row.no}
+                  target={waveformTarget.target}
+                  label={waveformTarget.target === "open" ? `第 ${row.no} 条 · 高光开头` : `第 ${row.no} 条 · 悬念结尾`}
+                  onApplySec={(nextSec) => onExactTrim(row.no, waveformTarget.target, nextSec)}
+                  onClose={() => setWaveformTarget(null)}
+                />
+              )}
 
               {/* 可展开：为什么选这个开头 & 同区间真实落选候选对比 */}
               {row.rationale && (
@@ -1395,7 +1632,8 @@ export function Step2Review({
               )}
             </article>
           );
-        })}
+        });
+        })()}
       </div>
 
       {/* 底部主操作 */}

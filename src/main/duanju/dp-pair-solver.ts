@@ -1,6 +1,7 @@
 import type {
   EpisodeItemDto,
   PacingStrategy,
+  PublishedFingerprintRecordDto,
   RejectedCandidateEvidenceDto,
   SentenceAnchorDto,
 } from "../../shared/duanju-ipc";
@@ -42,11 +43,65 @@ export interface SolvedClipPair {
   isFallback?: boolean;
 }
 
+export interface LockedAnchorConstraint {
+  startAbsSec: number;
+  endAbsSec: number;
+  startAnchorId?: string | null;
+  endAnchorId?: string | null;
+  openText?: string;
+  endText?: string;
+}
+
 export interface DpSolverResult {
   pairs: SolvedClipPair[];
   peakSecondCoverage: number;
   relaxedOpenUniqueness: boolean;
   maxSameOpeningUsed: number;
+  avoidedPublishedCount: number;
+}
+
+function normalizeFpQuote(raw: string): string {
+  return (raw || "").toLowerCase().replace(/[^\u4e00-\u9fffa-z0-9]/g, "");
+}
+
+/**
+ * 判定某个候选句点是否撞上本剧历史已发指纹（支持 ep{N}@{localSec}:{quote} 精确时间窗 ±3.5s 与台词子串双重比对）。
+ */
+export function matchesPublishedSignature(
+  anchor: SentenceAnchorDto,
+  sig: string,
+  episodes: EpisodeItemDto[],
+  which: "open" | "end" = "open",
+): boolean {
+  const s = (sig || "").trim();
+  if (!s) return false;
+  const epMatch = s.match(/^ep(\d+)@(\d+(?:\.\d+)?)(?::(.*))?$/i);
+  if (epMatch) {
+    const epNum = Number(epMatch[1]);
+    const sigLocalSec = Number(epMatch[2]);
+    const sigQuote = (epMatch[3] ?? "").trim();
+    if (anchor.episodeNum === epNum) {
+      const ep = episodes.find((e) => e.episodeNum === epNum);
+      const anchorLocal =
+        which === "end"
+          ? Math.max(0, anchor.absEndSec - (ep?.absStartSec ?? 0))
+          : Math.max(0, anchor.absStartSec - (ep?.absStartSec ?? 0));
+      if (Math.abs(anchorLocal - sigLocalSec) <= 3.5) {
+        return true;
+      }
+    }
+    if (sigQuote.length >= 6) {
+      const na = normalizeFpQuote(anchor.text);
+      const nq = normalizeFpQuote(sigQuote);
+      if (na.length >= 6 && nq.length >= 6 && (na.includes(nq) || nq.includes(na))) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const na = normalizeFpQuote(anchor.text);
+  const ns = normalizeFpQuote(s.includes(":") ? s.slice(s.indexOf(":") + 1) : s);
+  return na.length >= 6 && ns.length >= 6 && (na.includes(ns) || ns.includes(na));
 }
 
 function isLowInfoGreetingOrWord(text: string): boolean {
@@ -208,6 +263,9 @@ function solvePass(options: {
   maxCoverageCap: number;
   totalDurationSec: number;
   pacingStrategy: PacingStrategy;
+  lockedAnchors?: LockedAnchorConstraint[];
+  publishedHookIds?: Set<string>;
+  publishedEndIds?: Set<string>;
 }): Array<{ open: ScoredOpenCandidate; end: ScoredEndCandidate; score: number }> {
   const {
     openPool,
@@ -219,9 +277,15 @@ function solvePass(options: {
     maxCoverageCap,
     totalDurationSec,
     pacingStrategy,
+    lockedAnchors = [],
+    publishedHookIds = new Set<string>(),
+    publishedEndIds = new Set<string>(),
   } = options;
 
-  const targets = buildStaggeredTargets(clipCount, minBody, maxBody);
+  const targetToPick = Math.max(0, clipCount - lockedAnchors.length);
+  if (targetToPick === 0) return [];
+
+  const targets = buildStaggeredTargets(targetToPick, minBody, maxBody);
   const chosen: Array<{ open: ScoredOpenCandidate; end: ScoredEndCandidate; score: number }> = [];
   const usedEndIds = new Set<string>();
   const usedEndTexts = new Set<string>();
@@ -229,27 +293,39 @@ function solvePass(options: {
   const openTextCounts = new Map<string, number>();
   const cov = new Map<number, number>();
 
+  for (const lk of lockedAnchors) {
+    if (lk.endAnchorId) usedEndIds.add(lk.endAnchorId);
+    if (lk.endText) usedEndTexts.add(lk.endText);
+    if (lk.startAnchorId) openIdCounts.set(lk.startAnchorId, (openIdCounts.get(lk.startAnchorId) ?? 0) + 1);
+    if (lk.openText) openTextCounts.set(lk.openText, (openTextCounts.get(lk.openText) ?? 0) + 1);
+    const s0 = Math.floor(lk.startAbsSec);
+    const s1 = Math.ceil(lk.endAbsSec + 0.35);
+    for (let s = s0; s < s1; s++) {
+      cov.set(s, (cov.get(s) ?? 0) + 1);
+    }
+  }
+
   const playableSpan = Math.max(1, totalDurationSec - minBody);
   const idealStartFor = (slot: number) => {
-    if (clipCount <= 1) return 0;
+    if (targetToPick <= 1) return 0;
     if (pacingStrategy === "front_70_30") {
-      const f = Math.max(1, Math.round(clipCount * 0.7));
+      const f = Math.max(1, Math.round(targetToPick * 0.7));
       return slot < f
         ? (slot / Math.max(1, f - 1)) * (playableSpan * 0.48)
-        : playableSpan * 0.52 + ((slot - f) / Math.max(1, clipCount - f - 1)) * (playableSpan * 0.46);
+        : playableSpan * 0.52 + ((slot - f) / Math.max(1, targetToPick - f - 1)) * (playableSpan * 0.46);
     }
     if (pacingStrategy === "front_60_40") {
-      const f = Math.max(1, Math.round(clipCount * 0.6));
+      const f = Math.max(1, Math.round(targetToPick * 0.6));
       return slot < f
         ? (slot / Math.max(1, f - 1)) * (playableSpan * 0.55)
-        : playableSpan * 0.56 + ((slot - f) / Math.max(1, clipCount - f - 1)) * (playableSpan * 0.42);
+        : playableSpan * 0.56 + ((slot - f) / Math.max(1, targetToPick - f - 1)) * (playableSpan * 0.42);
     }
-    return (slot / Math.max(1, clipCount - 1)) * playableSpan;
+    return (slot / Math.max(1, targetToPick - 1)) * playableSpan;
   };
 
   // Beam-like greedy selection with strong coverage cap penalty + strictly increasing end preference
   let prevEndSec = -1;
-  for (let slot = 0; slot < clipCount; slot++) {
+  for (let slot = 0; slot < targetToPick; slot++) {
     const targetDur = targets[slot];
     const idealStart = idealStartFor(slot);
     let best: { open: ScoredOpenCandidate; end: ScoredEndCandidate; score: number } | null = null;
@@ -263,13 +339,25 @@ function solvePass(options: {
       const lowInfoPenalty = isLowInfoGreetingOrWord(op.anchor.text) ? 3.2 : 0;
       const reusePenalty = oidCnt * (pacingStrategy === "front_70_30" ? 1.0 : 5.0);
       const distPenalty = Math.abs(op.anchor.absStartSec - idealStart) / Math.max(60, totalDurationSec * 0.45);
+      const publishedOpenPenalty = publishedHookIds.has(op.anchor.id) ? 6.5 : 0;
 
       for (const en of endPool) {
         if (usedEndIds.has(en.anchor.id) || usedEndTexts.has(en.anchor.text)) continue;
         const bodyDur = en.anchor.absEndSec + 0.38 - op.anchor.absStartSec;
         if (bodyDur < minBody || bodyDur > maxBody) continue;
         // Encourage unique non-nested ranges
-        if (chosen.some((c) => Math.abs(c.open.anchor.absStartSec - op.anchor.absStartSec) < 1.5 && Math.abs(c.end.anchor.absEndSec - en.anchor.absEndSec) < 15)) {
+        if (
+          chosen.some(
+            (c) =>
+              Math.abs(c.open.anchor.absStartSec - op.anchor.absStartSec) < 1.5 &&
+              Math.abs(c.end.anchor.absEndSec - en.anchor.absEndSec) < 15,
+          ) ||
+          lockedAnchors.some(
+            (lk) =>
+              Math.abs(lk.startAbsSec - op.anchor.absStartSec) < 1.5 &&
+              Math.abs(lk.endAbsSec - en.anchor.absEndSec) < 15,
+          )
+        ) {
           continue;
         }
         const durFitPenalty = Math.abs(bodyDur - targetDur) / Math.max(30, (maxBody - minBody) * 0.7);
@@ -282,6 +370,7 @@ function solvePass(options: {
         const covPenalty = covExcess > 0 ? covExcess * 12.0 : 0;
         const nonMonoPenalty = en.anchor.absEndSec < prevEndSec ? 0.65 : 0;
         const silBonus = en.anchor.postSilenceSec >= 0.42 ? 0.5 : en.anchor.postSilenceSec >= 0.35 ? 0.2 : -4.0;
+        const publishedEndPenalty = publishedEndIds.has(en.anchor.id) ? 8.0 : 0;
 
         // Overlap penalty against already chosen rows to eliminate 100% nesting
         let maxOverlapRatio = 0;
@@ -302,6 +391,8 @@ function solvePass(options: {
           silBonus -
           lowInfoPenalty -
           reusePenalty -
+          publishedOpenPenalty -
+          publishedEndPenalty -
           distPenalty * 1.2 -
           durFitPenalty * 0.65 -
           covPenalty -
@@ -351,6 +442,8 @@ export function solveOptimalClipPairs(options: {
   maxBody: number;
   pacingStrategy?: PacingStrategy;
   maxSecondCoverage?: number;
+  avoidPublishedFingerprints?: PublishedFingerprintRecordDto[];
+  lockedAnchors?: LockedAnchorConstraint[];
 }): DpSolverResult {
   const {
     scoredOpens,
@@ -365,6 +458,8 @@ export function solveOptimalClipPairs(options: {
     maxBody,
     pacingStrategy = "balanced",
     maxSecondCoverage = 5,
+    avoidPublishedFingerprints = [],
+    lockedAnchors = [],
   } = options;
 
   // Merge AI scored candidates with safe anchor fallbacks (keeping AI scores dominant)
@@ -404,6 +499,31 @@ export function solveOptimalClipPairs(options: {
     })
     .sort((a, b) => b.score - a.score);
 
+  // Build historical published-fingerprint penalty sets for true cross-batch anti-collision
+  const publishedHookIds = new Set<string>();
+  const publishedEndIds = new Set<string>();
+  if (avoidPublishedFingerprints.length > 0) {
+    for (const op of openPool) {
+      if (
+        avoidPublishedFingerprints.some((fp) =>
+          matchesPublishedSignature(op.anchor, fp.hookSig, episodes, "open"),
+        )
+      ) {
+        publishedHookIds.add(op.anchor.id);
+      }
+    }
+    for (const en of endPool) {
+      if (
+        avoidPublishedFingerprints.some((fp) =>
+          matchesPublishedSignature(en.anchor, fp.endSig, episodes, "end"),
+        )
+      ) {
+        publishedEndIds.add(en.anchor.id);
+      }
+    }
+  }
+
+  const targetRemaining = Math.max(0, clipCount - lockedAnchors.length);
   const strictMaxOpen = pacingStrategy === "front_70_30" ? 2 : 1;
   let picked = solvePass({
     openPool,
@@ -415,11 +535,14 @@ export function solveOptimalClipPairs(options: {
     maxCoverageCap: maxSecondCoverage,
     totalDurationSec,
     pacingStrategy,
+    lockedAnchors,
+    publishedHookIds,
+    publishedEndIds,
   });
   let relaxedOpenUniqueness = false;
   let maxSameOpeningUsed = strictMaxOpen;
 
-  if (picked.length < clipCount && strictMaxOpen < 2) {
+  if (picked.length < targetRemaining && strictMaxOpen < 2) {
     const retry = solvePass({
       openPool,
       endPool,
@@ -430,6 +553,9 @@ export function solveOptimalClipPairs(options: {
       maxCoverageCap: maxSecondCoverage,
       totalDurationSec,
       pacingStrategy,
+      lockedAnchors,
+      publishedHookIds,
+      publishedEndIds,
     });
     if (retry.length > picked.length) {
       picked = retry;
@@ -439,7 +565,7 @@ export function solveOptimalClipPairs(options: {
   }
 
   // Last-resort relaxation of coverage cap when total footage is genuinely short
-  if (picked.length < clipCount) {
+  if (picked.length < targetRemaining) {
     const retryCap = solvePass({
       openPool,
       endPool,
@@ -450,6 +576,9 @@ export function solveOptimalClipPairs(options: {
       maxCoverageCap: Math.max(maxSecondCoverage + 3, clipCount),
       totalDurationSec,
       pacingStrategy,
+      lockedAnchors,
+      publishedHookIds,
+      publishedEndIds,
     });
     if (retryCap.length > picked.length) {
       picked = retryCap;
@@ -459,6 +588,11 @@ export function solveOptimalClipPairs(options: {
   }
 
   const selectedOpenIds = new Set(picked.map((p) => p.open.anchor.id));
+  const selectedEndIds = new Set(picked.map((p) => p.end.anchor.id));
+  const avoidedPublishedCount =
+    [...publishedHookIds].filter((id) => !selectedOpenIds.has(id)).length +
+    [...publishedEndIds].filter((id) => !selectedEndIds.has(id)).length;
+
   const pairs: SolvedClipPair[] = picked.map((p) => ({
     startAnchor: p.open.anchor,
     endAnchor: p.end.anchor,
@@ -486,5 +620,6 @@ export function solveOptimalClipPairs(options: {
     peakSecondCoverage: computePeakCoverage(pairs),
     relaxedOpenUniqueness,
     maxSameOpeningUsed,
+    avoidedPublishedCount: Math.min(avoidPublishedFingerprints.length, avoidedPublishedCount),
   };
 }

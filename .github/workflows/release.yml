@@ -1,0 +1,58 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & Unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Setup bundled FFmpeg
+        run: npm run setup:ffmpeg
+
+      - name: Build & Package Windows NSIS Installer
+        run: |
+          npm run build
+          npx electron-builder --win nsis --publish never '--config.directories.output=out-release'
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path out-release -Filter "MUXI-Setup-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "MUXI-Setup-*.exe not found in out-release" }
+          $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($exe.Name)" | Out-File -FilePath out-release/SHA256SUMS.txt -Encoding ascii -NoNewline
+          Write-Host "SHA256=$($hash) FILE=$($exe.Name)"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            out-release/MUXI-Setup-*.exe
+            out-release/SHA256SUMS.txt

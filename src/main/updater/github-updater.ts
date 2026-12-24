@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -6,6 +7,7 @@ import type {
   UpdateDownloadResultDto,
   UpdateInstallerAssetDto,
 } from "../../shared/duanju-ipc";
+import { systemFetch } from "../net/system-fetch";
 import { resolveDataDir } from "../storage/app-store";
 import { logDiagnostic } from "../storage/diagnostic-log";
 
@@ -113,7 +115,41 @@ export function selectInstallerAsset(
     name: preferred.name,
     downloadUrl: preferred.browser_download_url,
     sizeBytes: Number(preferred.size ?? 0) || 0,
+    expectedSha256: null,
   };
+}
+
+/**
+ * 从 SHA256SUMS.txt 附件或 Release 正文中提取目标安装包的 64 位 SHA-256 期望摘要。
+ */
+export function extractExpectedSha256(
+  releaseBody: string | undefined,
+  assetName: string,
+  checksumText?: string,
+): string | null {
+  const escapedName = assetName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (checksumText) {
+    // Format: "<64hex>  MUXI-Setup-1.3.0.exe" or "<64hex> *MUXI-Setup-1.3.0.exe"
+    const namedRe = new RegExp(`\\b([0-9a-fA-F]{64})\\s+\\*?[^\\r\\n]*${escapedName}\\b`, "i");
+    const mNamed = checksumText.match(namedRe);
+    if (mNamed?.[1]) return mNamed[1].toLowerCase();
+    // Single-hash file (e.g. MUXI-Setup-1.3.0.exe.sha256)
+    const lines = checksumText.trim().split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length === 1) {
+      const mSingle = lines[0].match(/\b([0-9a-fA-F]{64})\b/);
+      if (mSingle?.[1]) return mSingle[1].toLowerCase();
+    }
+  }
+  if (releaseBody) {
+    const bodyNamed = releaseBody.match(
+      new RegExp(`${escapedName}[^\\r\\n]*?([0-9a-fA-F]{64})|([0-9a-fA-F]{64})[^\\r\\n]*?${escapedName}`, "i"),
+    );
+    const hit = bodyNamed?.[1] || bodyNamed?.[2];
+    if (hit) return hit.toLowerCase();
+    const generic = releaseBody.match(/sha-?256\s*[:=]\s*`?([0-9a-fA-F]{64})`?/i);
+    if (generic?.[1]) return generic[1].toLowerCase();
+  }
+  return null;
 }
 
 /**
@@ -121,7 +157,7 @@ export function selectInstallerAsset(
  */
 export async function checkForGitHubUpdates(
   currentVersion: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = systemFetch,
 ): Promise<UpdateCheckResultDto> {
   const checkedAt = new Date().toISOString();
   const cleanCurrent = (currentVersion || "1.2.0").replace(/^v/i, "");
@@ -172,6 +208,36 @@ export async function checkForGitHubUpdates(
     const hasUpdate = compareSemver(latestVersion, cleanCurrent) > 0;
     const updateTier = classifyUpdateTier(cleanCurrent, latestVersion);
     const installerAsset = selectInstallerAsset(release?.assets);
+    if (installerAsset) {
+      let checksumText: string | undefined;
+      const checksumAsset = (release?.assets ?? []).find(
+        (a) =>
+          typeof a?.name === "string" &&
+          typeof a?.browser_download_url === "string" &&
+          isAllowedGitHubDownloadUrl(a.browser_download_url) &&
+          (a.name.toLowerCase() === "sha256sums.txt" ||
+            a.name.toLowerCase() === `${installerAsset.name.toLowerCase()}.sha256` ||
+            a.name.toLowerCase() === "checksums.txt"),
+      );
+      if (checksumAsset?.browser_download_url) {
+        try {
+          const sumResp = await fetchImpl(checksumAsset.browser_download_url, {
+            headers: { "User-Agent": `MUXI-Desktop/${cleanCurrent}` },
+            signal: controller.signal,
+          });
+          if (sumResp.ok) {
+            checksumText = await sumResp.text();
+          }
+        } catch {
+          // Best-effort checksum lookup; fallback to release body
+        }
+      }
+      installerAsset.expectedSha256 = extractExpectedSha256(
+        release?.body,
+        installerAsset.name,
+        checksumText,
+      );
+    }
     const releasePageUrl =
       release?.html_url && isAllowedGitHubReleasePageUrl(release.html_url)
         ? release.html_url
@@ -222,6 +288,8 @@ export async function checkForGitHubUpdates(
 export async function downloadAndLaunchGitHubUpdate(options: {
   downloadUrl: string;
   fileName: string;
+  expectedSha256?: string | null;
+  fetchImpl?: typeof fetch;
   onProgress?: (evt: UpdateDownloadProgressDto) => void;
   launchFile: (filePath: string) => Promise<string>;
 }): Promise<UpdateDownloadResultDto> {
@@ -249,8 +317,9 @@ export async function downloadAndLaunchGitHubUpdate(options: {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15 * 60 * 1000);
+  const fetchFn = options.fetchImpl ?? systemFetch;
   try {
-    const resp = await fetch(options.downloadUrl, {
+    const resp = await fetchFn(options.downloadUrl, {
       redirect: "follow",
       signal: controller.signal,
       headers: { "User-Agent": "MUXI-Desktop-Updater" },
@@ -261,6 +330,7 @@ export async function downloadAndLaunchGitHubUpdate(options: {
     const totalBytes = Number(resp.headers.get("content-length") || 0);
     const reader = resp.body.getReader();
     const out = fs.createWriteStream(partPath);
+    const hasher = crypto.createHash("sha256");
     let downloadedBytes = 0;
     let lastEmitMs = 0;
 
@@ -269,8 +339,10 @@ export async function downloadAndLaunchGitHubUpdate(options: {
         const { done, value } = await reader.read();
         if (done) break;
         if (value) {
-          downloadedBytes += value.byteLength;
-          out.write(Buffer.from(value));
+          const buf = Buffer.from(value);
+          downloadedBytes += buf.byteLength;
+          hasher.update(buf);
+          out.write(buf);
           const now = Date.now();
           if (now - lastEmitMs > 200) {
             lastEmitMs = now;
@@ -300,6 +372,21 @@ export async function downloadAndLaunchGitHubUpdate(options: {
       throw err;
     }
 
+    const actualSha256 = hasher.digest("hex").toLowerCase();
+    const expectedClean = options.expectedSha256?.trim().toLowerCase() || "";
+    if (expectedClean && /^[0-9a-f]{64}$/.test(expectedClean) && actualSha256 !== expectedClean) {
+      try {
+        if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+      } catch {
+        // ignore
+      }
+      logDiagnostic("error", "github-updater", "安装包 SHA-256 校验不匹配，已拦截启动", {
+        expected: expectedClean.slice(0, 16),
+        actual: actualSha256.slice(0, 16),
+      });
+      throw new Error("安装包 SHA-256 校验失败（文件可能损坏或被篡改），已中止安装");
+    }
+
     if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
     fs.renameSync(partPath, destPath);
 
@@ -307,7 +394,9 @@ export async function downloadAndLaunchGitHubUpdate(options: {
       percent: 100,
       downloadedBytes,
       totalBytes: totalBytes || downloadedBytes,
-      message: "下载完成，正在启动安装向导…",
+      message: expectedClean
+        ? "SHA-256 校验通过，正在启动安装向导…"
+        : "下载完成，正在启动安装向导…",
     });
 
     const openErr = await options.launchFile(destPath);
@@ -315,9 +404,10 @@ export async function downloadAndLaunchGitHubUpdate(options: {
       ok: !openErr,
       filePath: destPath,
       launched: !openErr,
+      sha256: actualSha256,
       message: openErr
         ? `安装包已下载至 ${destPath}，但未能自动启动：${openErr}`
-        : `已启动 ${safeName} 安装向导，请按提示完成覆盖升级`,
+        : `已启动 ${safeName} 安装向导${expectedClean ? "（SHA-256 校验通过）" : ""}，请按提示完成覆盖升级`,
     };
   } finally {
     clearTimeout(timer);

@@ -80,6 +80,32 @@ export function computeGainDbForSource(loudnessLufs: number | null): number {
 }
 
 /**
+ * 跨源响度拉齐（Cross-Source Loudness Match）：
+ * 以单条混剪主正片（body）的实测 EBU R128 响度为锚点（安全钳位在目标响度附近），
+ * 自动拉齐前贴（hook）、主正片与顺延接力源（body_splice）之间的音量落差，消除“前贴震耳、正片声小”，
+ * 同时严格遵守 -2.0 dB ~ +4.0 dB 衰减/增益安全护栏（不动片尾）。
+ */
+export function rebalanceClipSegmentGains(
+  segments: MashupSegmentDto[],
+  lufsBySourceId: Map<string, number | null>,
+): MashupSegmentDto[] {
+  const primaryBody = segments.find((s) => s.role === "body");
+  const primaryLufs = primaryBody ? lufsBySourceId.get(primaryBody.sourceId) ?? null : null;
+  const refLufs =
+    primaryLufs !== null && Number.isFinite(primaryLufs)
+      ? Math.max(MASHUP_POLICY.TARGET_LUFS - 2.5, Math.min(MASHUP_POLICY.TARGET_LUFS + 1.5, primaryLufs))
+      : MASHUP_POLICY.TARGET_LUFS;
+
+  return segments.map((seg) => {
+    if (seg.role === "outro") return seg;
+    const srcLufs = lufsBySourceId.get(seg.sourceId) ?? null;
+    if (srcLufs === null || !Number.isFinite(srcLufs)) return seg;
+    const matchedGain = clampMashupGainDb(refLufs - srcLufs);
+    return { ...seg, gainDb: matchedGain };
+  });
+}
+
+/**
  * 单一真相函数：精确计算混剪成片在微变速 (atempo) 与片尾拼接后的真实输出播放秒数。
  */
 export function computeWallClockDurationSec(

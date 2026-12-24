@@ -20,22 +20,26 @@ import type {
   MashupSplicePolicy,
   MashupValidationSummaryDto,
   OutroItemDto,
+  PublishedFingerprintRecordDto,
 } from "../../shared/duanju-ipc";
 import type { EpisodeAudioIndex } from "./audio-envelope";
 import { aiChatCompletionWithFallback, extractFirstJsonObject } from "./ai-gateway";
 import { resolveAiRouteCandidates } from "./ai-provider-registry";
+import { buildHookGenePromptGuidance } from "./analytics-flywheel";
 import {
   buildDedupRecipe,
   computeGainDbForSource,
   computeWallClockDurationSec,
   MASHUP_POLICY,
   pickBestOutroForOrientation,
+  rebalanceClipSegmentGains,
 } from "./mashup-policy";
 import {
   auditMashupClipsOnRawPcm,
   findRealEndTextForSegment,
   linesRepeatEachOther,
   sanitizeClipJoinSeams,
+  snapClipSeamsToAvoidFlashFrames,
   textOverlapRatio,
 } from "./mashup-seam-gate";
 import type { SubtitleLine } from "./subtitle-extractor";
@@ -47,8 +51,12 @@ export {
   computeWallClockDurationSec,
   MASHUP_POLICY,
   pickBestOutroForOrientation,
+  rebalanceClipSegmentGains,
 } from "./mashup-policy";
-export { sanitizeClipJoinSeams } from "./mashup-seam-gate";
+export {
+  sanitizeClipJoinSeams,
+  snapClipSeamsToAvoidFlashFrames,
+} from "./mashup-seam-gate";
 
 /**
  * 多源爆款混剪真 AI 导演引擎 + 严格时长约束求解器 v0.7（MashupPlanner）：
@@ -353,8 +361,10 @@ async function runScreenwriterAgent(options: {
     const blocks = options.sources
       .map((s) => formatSourceTranscriptForAi(s, options.subtitlesBySourceId.get(s.id) ?? [], linesBudget))
       .join("\n\n");
+    const geneHint = buildHookGenePromptGuidance(5);
     return [
       `你是字节/抖音顶级短剧与漫剧投流「首席编剧 + 总导演」。当前剧目《${options.dramaTitle}》，共 ${options.sources.length} 条去重后的同剧多源素材，目标生成 ${options.clipCount} 条高质量混剪成片（硬性时长要求：绝不能短于 ${options.minDurationSec} 秒，目标 ${options.minDurationSec}–${options.maxDurationSec} 秒，允许末尾自然悬念小幅顺延不超过 +20 秒）。`,
+      ...(geneHint ? [geneHint] : []),
       ...(compactMode ? [`【紧凑输出模式】：严禁长篇思维链与解释废话，请精简文字，直接输出合法 JSON 对象！`] : []),
       ``,
       `请完整精读以下全部原片的双轨台词时间轴，完成 5 项专业导演拆解：`,
@@ -694,6 +704,7 @@ export interface PlanMashupResult {
   validation: MashupValidationSummaryDto;
   orientationGroups: Array<{ orientation: "portrait" | "landscape"; count: number }>;
   audioGateRounds: number;
+  avoidedPublishedCount?: number;
 }
 
 export async function planMashupClips(options: {
@@ -718,6 +729,8 @@ export async function planMashupClips(options: {
   splicePolicy?: MashupSplicePolicy;
   useAiRanking: boolean;
   enableTransitionWhoosh: boolean;
+  avoidPublishedFingerprints?: PublishedFingerprintRecordDto[];
+  lockedClips?: MashupClipDto[];
   onProgress?: (percent: number, message: string, detail?: string) => void;
   signal?: AbortSignal;
 }): Promise<PlanMashupResult> {
@@ -725,6 +738,19 @@ export async function planMashupClips(options: {
   if (activeSources.length === 0) {
     throw new Error("去重后没有可用视频源");
   }
+
+  const lockedClips: MashupClipDto[] = (options.lockedClips ?? []).map((c) => ({
+    ...c,
+    locked: true,
+  }));
+  const remainingClipCount = Math.max(0, options.clipCount - lockedClips.length);
+  const avoidFps = options.avoidPublishedFingerprints ?? [];
+  const lufsBySourceId = new Map<string, number | null>(
+    activeSources.map((s) => [s.id, s.loudnessLufs ?? null]),
+  );
+  const sceneCutsBySourceId = new Map<string, number[]>(
+    activeSources.map((s) => [s.id, s.sceneCutTimes ?? []]),
+  );
 
   const audioBySourceId = new Map<string, EpisodeAudioIndex>();
   activeSources.forEach((s, idx) => {
@@ -969,6 +995,35 @@ export async function planMashupClips(options: {
   const usedComboKeys = new Set<string>();
   const usedEndings: Array<{ sourceId: string; endSec: number; quote: string }> = [];
 
+  // Pre-seed locked clips so newly generated clips NEVER collide with locked endings
+  for (const lk of lockedClips) {
+    const lastBody = [...lk.segments].reverse().find((s) => s.role !== "outro");
+    if (lastBody) {
+      usedEndings.push({
+        sourceId: lastBody.sourceId,
+        endSec: lastBody.trimEndSec,
+        quote: lk.endText || "",
+      });
+    }
+  }
+
+  const matchPublishedMashupSig = (sourceId: string, quote: string, sig: string): boolean => {
+    const s = (sig || "").trim();
+    if (!s) return false;
+    const colon = s.indexOf(":");
+    const sigSrc = colon >= 0 ? s.slice(0, colon).trim() : "";
+    const sigQuote = colon >= 0 ? s.slice(colon + 1).trim() : s;
+    if (sigSrc && sigSrc === sourceId) {
+      if (!sigQuote || sigQuote.length < 4) return true;
+      if (quote && textOverlapRatio(quote, sigQuote) >= 0.45) return true;
+    }
+    return Boolean(sigQuote.length >= 6 && quote.length >= 6 && textOverlapRatio(quote, sigQuote) >= 0.65);
+  };
+  const isHookPublished = (sourceId: string, quote: string): boolean =>
+    avoidFps.some((fp) => matchPublishedMashupSig(sourceId, quote, fp.hookSig));
+  const isEndingPublished = (sourceId: string, quote: string): boolean =>
+    avoidFps.some((fp) => matchPublishedMashupSig(sourceId, quote, fp.endSig));
+
   const isEndingAlreadyUsed = (sourceId: string, endSec: number, quote: string): boolean => {
     return usedEndings.some(
       (u) =>
@@ -978,11 +1033,12 @@ export async function planMashupClips(options: {
   };
 
   for (const grp of groups) {
+    if (remainingClipCount <= 0) break;
     const shareRatio = grp.list.length / activeSources.length;
     const grpTargetCount =
       groups.length === 1
-        ? options.clipCount
-        : Math.max(1, Math.round(options.clipCount * shareRatio));
+        ? remainingClipCount
+        : Math.max(1, Math.round(remainingClipCount * shareRatio));
 
     const canvas = targetCanvasFor(grp.orientation, options.orientationMode);
 
@@ -1417,6 +1473,8 @@ export async function planMashupClips(options: {
         const hookReusePen = (hookUseCount.get(hook.id) ?? 0) * 2.4;
         const arcKey = `${body.id}@${Math.round(arcStartSec / 30)}`;
         const bodyReusePen = (bodyArcUseCount.get(arcKey) ?? 0) * 2.0;
+        const pubHookPen = isHookPublished(hook.source.id, hook.text) ? 4.0 : 0;
+        const pubEndPen = isEndingPublished(c.ending.sourceId, c.ending.quote) ? 5.0 : 0;
 
         const score =
           hook.score * 1.1 +
@@ -1430,7 +1488,9 @@ export async function planMashupClips(options: {
           overrunPen -
           spoilerPen -
           hookReusePen -
-          bodyReusePen;
+          bodyReusePen -
+          pubHookPen -
+          pubEndPen;
 
         const endKey = `${c.ending.sourceId}@${Math.round(c.ending.endSec / 3)}`;
         const chainKey = `${hook.id}|${c.bodyIds.join("+")}@${Math.round(arcStartSec)}|${endKey}`;
@@ -1589,7 +1649,7 @@ export async function planMashupClips(options: {
       bodyArcUseCount.set(arcKey, (bodyArcUseCount.get(arcKey) ?? 0) + 1);
 
       const hookDur = Math.round((chosen.hook.trimEnd - chosen.hook.trimStart) * 100) / 100;
-      const segments: MashupSegmentDto[] = [
+      const rawSegments: MashupSegmentDto[] = [
         {
           role: "hook",
           sourceId: chosen.hook.source.id,
@@ -1606,7 +1666,7 @@ export async function planMashupClips(options: {
         ...chosen.bodySegs,
       ];
       if (outro) {
-        segments.push({
+        rawSegments.push({
           role: "outro",
           sourceId: outro.id,
           filePath: outro.filePath,
@@ -1620,6 +1680,7 @@ export async function planMashupClips(options: {
           gainDb: 0,
         });
       }
+      const segments = rebalanceClipSegmentGains(rawSegments, lufsBySourceId);
 
       const totalDurationSec = computeWallClockDurationSec(segments, recipe.speedRatio);
       const durationCompliant =
@@ -1778,10 +1839,16 @@ export async function planMashupClips(options: {
     }
   }
 
-  // ===== Stage C.5: Deterministic Zero-Repeat Join Seam Guard (prevents speaking a sentence twice across splices!) =====
+  // ===== Stage C.5: Deterministic Zero-Repeat Join Seam Guard + Scene-Cut Anti-Flash-Frame Snap =====
   sanitizeClipJoinSeams({
     clips: rawClips,
     subtitlesBySourceId: options.subtitlesBySourceId,
+    audioBySourceId,
+    diffs,
+  });
+  snapClipSeamsToAvoidFlashFrames({
+    clips: rawClips,
+    sceneCutsBySourceId,
     audioBySourceId,
     diffs,
   });
@@ -1798,14 +1865,35 @@ export async function planMashupClips(options: {
   });
   diffs.push(...audited.diffs);
 
-  const validation = validateMashupPlan(audited.clips, options.sources, {
+  const finalClips: MashupClipDto[] =
+    lockedClips.length > 0
+      ? [...lockedClips, ...audited.clips].map((c, idx) => ({ ...c, no: idx + 1 }))
+      : audited.clips;
+
+  let avoidedPublishedCount = 0;
+  if (avoidFps.length > 0) {
+    for (const fp of avoidFps) {
+      const hitAny = finalClips.some(
+        (c) =>
+          matchPublishedMashupSig(c.hookSourceId, c.hookText, fp.hookSig) &&
+          matchPublishedMashupSig(
+            c.bodySourceIds[c.bodySourceIds.length - 1] ?? "",
+            c.endText,
+            fp.endSig,
+          ),
+      );
+      if (!hitAny) avoidedPublishedCount++;
+    }
+  }
+
+  const validation = validateMashupPlan(finalClips, options.sources, {
     minDurationSec: hardMinSec,
     maxDurationSec: rawMaxSec,
     softMaxOverrunSec,
   });
 
   const orientCounts = new Map<"portrait" | "landscape", number>();
-  for (const c of audited.clips) {
+  for (const c of finalClips) {
     orientCounts.set(c.orientation, (orientCounts.get(c.orientation) ?? 0) + 1);
   }
   const orientationGroups = [...orientCounts.entries()].map(([orientation, count]) => ({
@@ -1823,18 +1911,18 @@ export async function planMashupClips(options: {
         topCliffhangers: allReportEndings.slice(0, 16),
         strategySummary:
           screenwriter.strategySummary ||
-          `AI 编剧与导演已通读 ${activeSources.length} 条源素材，规划 ${audited.clips.length} 条唯一悬念混剪成片。`,
+          `AI 编剧与导演已通读 ${activeSources.length} 条源素材，规划 ${finalClips.length} 条唯一悬念混剪成片。`,
       }
     : null;
 
   return {
-    clips: audited.clips,
+    clips: finalClips,
     detectedDramaTitle: screenwriter?.detectedDramaTitle?.trim() || null,
     plannerUsed,
     aiModelUsed,
     aiSummary:
       directorReport?.strategySummary ||
-      `共盘点 ${options.sources.length} 条原片（内容去重 ${validation.duplicateSourcesSkipped} 条、矫正黑边 ${validation.blackBarSourcesFixed} 条、剥离同行片尾 ${validation.ctaStrippedCount} 条），产出 ${audited.clips.length} 条混剪（唯一结尾 ${validation.uniqueEndings ?? audited.clips.length}/${audited.clips.length}、内容导演均分 ${validation.avgDirectorQualityScore ?? 0}、原创度均分 ${validation.avgOriginalityScore}）。`,
+      `共盘点 ${options.sources.length} 条原片（内容去重 ${validation.duplicateSourcesSkipped} 条、矫正黑边 ${validation.blackBarSourcesFixed} 条、剥离同行片尾 ${validation.ctaStrippedCount} 条），产出 ${finalClips.length} 条混剪（唯一结尾 ${validation.uniqueEndings ?? finalClips.length}/${finalClips.length}、内容导演均分 ${validation.avgDirectorQualityScore ?? 0}、原创度均分 ${validation.avgOriginalityScore}）。`,
     aiDegradedReason,
     directorReport,
     diffs,
@@ -1842,5 +1930,6 @@ export async function planMashupClips(options: {
     validation,
     orientationGroups,
     audioGateRounds: audited.rounds,
+    avoidedPublishedCount,
   };
 }

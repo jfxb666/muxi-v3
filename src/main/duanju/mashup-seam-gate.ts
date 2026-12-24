@@ -382,3 +382,91 @@ export async function auditMashupClipsOnRawPcm(options: {
 
   return { clips: nextClips, diffs, rounds: roundsExecuted };
 }
+
+/**
+ * 切点防残影闪帧吸附（Scene-Cut Anti-Flash-Frame Snap）：
+ * 零额外 FFmpeg 开销，直接复用 analyzer 已测出的镜头硬切时间点（sceneCutTimes）：
+ * - 若片段尾部 trimEndSec 恰好落在镜头切换后 0.03s~0.22s（会闪出 1~6 帧下个镜头残影），
+ *   且回撤到 sceneCut - 0.04s 不会切断活跃人声，则自动前移止点彻底消除尾闪帧；
+ * - 若片段起点 trimStartSec 恰好落在镜头切换前 0.03s~0.22s（开头闪出 1~6 帧上个镜头残影），
+ *   且前推到 sceneCut + 0.03s 不会吃掉活跃人声起字，则自动后移起点彻底消除头闪帧。
+ */
+export function snapClipSeamsToAvoidFlashFrames(options: {
+  clips: MashupClipDto[];
+  sceneCutsBySourceId: Map<string, number[]>;
+  audioBySourceId: Map<string, EpisodeAudioIndex>;
+  diffs: CutMutationDiffDto[];
+}): number {
+  const { clips, sceneCutsBySourceId, audioBySourceId, diffs } = options;
+  let snappedCount = 0;
+
+  const isInsideSpeech = (audio: EpisodeAudioIndex | undefined, t: number): boolean => {
+    if (!audio || audio.runs.length === 0) return false;
+    return audio.runs.some((r) => t > r.absStartSec + 0.05 && t < r.absEndSec - 0.05);
+  };
+
+  for (const clip of clips) {
+    let mutated = false;
+    for (const seg of clip.segments) {
+      if (seg.role === "outro") continue;
+      const cuts = sceneCutsBySourceId.get(seg.sourceId);
+      if (!cuts || cuts.length === 0) continue;
+      const audio = audioBySourceId.get(seg.sourceId);
+
+      // 1) Avoid residual tail flash frames (cut happened 0.03s..0.22s BEFORE trimEndSec)
+      const tailFlashCut = [...cuts]
+        .reverse()
+        .find((c) => seg.trimEndSec - c >= 0.03 && seg.trimEndSec - c <= 0.22);
+      if (tailFlashCut !== undefined) {
+        const candidateEnd = Math.round((tailFlashCut - 0.04) * 100) / 100;
+        if (candidateEnd - seg.trimStartSec >= 1.5 && !isInsideSpeech(audio, candidateEnd)) {
+          const oldEnd = seg.trimEndSec;
+          seg.trimEndSec = candidateEnd;
+          seg.durationSec = Math.round((seg.trimEndSec - seg.trimStartSec) * 100) / 100;
+          mutated = true;
+          snappedCount++;
+          diffs.push({
+            round: "seam_dedup",
+            clipNo: clip.no,
+            field: "endAbsSec",
+            beforeValue: `${seg.sourceId}@${oldEnd.toFixed(2)}s`,
+            afterValue: `${seg.sourceId}@${candidateEnd.toFixed(2)}s`,
+            reason: `尾部距镜头硬切仅 +${(oldEnd - tailFlashCut).toFixed(2)}s，已前移至切换前避开残影闪帧`,
+          });
+        }
+      }
+
+      // 2) Avoid residual head flash frames (cut happens 0.03s..0.22s AFTER trimStartSec)
+      const headFlashCut = cuts.find(
+        (c) => c - seg.trimStartSec >= 0.03 && c - seg.trimStartSec <= 0.22,
+      );
+      if (headFlashCut !== undefined) {
+        const candidateStart = Math.round((headFlashCut + 0.03) * 100) / 100;
+        if (seg.trimEndSec - candidateStart >= 1.5 && !isInsideSpeech(audio, candidateStart)) {
+          const oldStart = seg.trimStartSec;
+          seg.trimStartSec = candidateStart;
+          seg.durationSec = Math.round((seg.trimEndSec - seg.trimStartSec) * 100) / 100;
+          mutated = true;
+          snappedCount++;
+          diffs.push({
+            round: "seam_dedup",
+            clipNo: clip.no,
+            field: "startAbsSec",
+            beforeValue: `${seg.sourceId}@${oldStart.toFixed(2)}s`,
+            afterValue: `${seg.sourceId}@${candidateStart.toFixed(2)}s`,
+            reason: `起点距镜头硬切仅 -${(headFlashCut - oldStart).toFixed(2)}s，已后移至新镜起点避开残影闪帧`,
+          });
+        }
+      }
+    }
+
+    if (mutated) {
+      clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
+      if (clip.segments[0]?.role === "hook") {
+        clip.hookDurationSec = clip.segments[0].durationSec;
+      }
+    }
+  }
+
+  return snappedCount;
+}

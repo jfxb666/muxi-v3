@@ -48,7 +48,7 @@ interface Step3DeliverProps {
   onLaunchJianying: () => Promise<void>;
   onBackToStep2: () => void;
   onPickDraftsRoot: () => Promise<void>;
-  onExportJianying: () => Promise<void>;
+  onExportJianying: (includeSubtitleTrack?: boolean) => Promise<void>;
   onExportAllMp4: () => Promise<void>;
   onOpenPath: (targetPath: string) => Promise<void>;
   onToast?: (message: string, tone?: ToastTone) => void;
@@ -81,6 +81,7 @@ export function Step3Deliver({
   onToast,
 }: Step3DeliverProps) {
   const [copiedPath, setCopiedPath] = useState(false);
+  const [includeSubtitleTrack, setIncludeSubtitleTrack] = useState(false);
   const hasOutro = session.rows.some((r) => Boolean(r.outroId));
   const jianyingRunning = Boolean(env?.jianyingRunning);
   const canLaunchJianying = Boolean(env?.jianyingExePath);
@@ -310,12 +311,28 @@ export function Step3Deliver({
                   ariaLabel="同步生成交付审计包"
                 />
               </div>
+
+              <div className="ios-grouped-divider" />
+
+              <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold">写入剪映可编辑台词字幕轨（SubtitleTrack）</div>
+                  <div className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+                    将识别到的对白按时间码写入独立文字轨，进剪映可直接改字/换花字样式
+                  </div>
+                </div>
+                <AppleSwitch
+                  checked={includeSubtitleTrack}
+                  onChange={setIncludeSubtitleTrack}
+                  ariaLabel="写入剪映可编辑台词字幕轨"
+                />
+              </div>
             </div>
 
             <button
               type="button"
               disabled={Boolean(busyLabel)}
-              onClick={() => void onExportJianying()}
+              onClick={() => void onExportJianying(includeSubtitleTrack)}
               className="ios-btn-primary ios-press w-full py-3 text-[14px] font-semibold flex items-center justify-center gap-2"
             >
               <Download size={16} />

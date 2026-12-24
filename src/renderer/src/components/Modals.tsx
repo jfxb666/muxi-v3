@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   ChevronRight,
   Cpu,
   FileDown,
@@ -10,6 +11,7 @@ import {
   Keyboard,
   RefreshCw,
   Sliders,
+  Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -19,6 +21,7 @@ import type {
   AppSettingsDto,
   AppStartPage,
   EnvironmentStatusDto,
+  HookPerformanceGeneDto,
   RecentSessionSummaryDto,
   StorageHealthDto,
 } from "../../../shared/duanju-ipc";
@@ -33,10 +36,11 @@ function fmtBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-type SettingsTabId = "ai" | "paths" | "prefs";
+export type SettingsTabId = "ai" | "paths" | "prefs" | "analytics";
 
 interface SettingsSheetProps {
   open: boolean;
+  initialTab?: SettingsTabId;
   onClose: () => void;
   env: EnvironmentStatusDto | null;
   settings: AppSettingsDto | null;
@@ -66,6 +70,8 @@ interface SettingsSheetProps {
   setCfgDefaultStartPage: (v: AppStartPage) => void;
   cfgMashupNamingTemplate: string;
   setCfgMashupNamingTemplate: (v: string) => void;
+  cfgHttpProxyUrl?: string;
+  setCfgHttpProxyUrl?: (v: string) => void;
   aiTestStatus: string | null;
   onPickDraftsRoot: () => Promise<void>;
   onPickOutrosDir: () => Promise<void>;
@@ -77,6 +83,7 @@ interface SettingsSheetProps {
 
 export function SettingsSheet({
   open,
+  initialTab,
   onClose,
   env,
   providerRegistry,
@@ -105,6 +112,8 @@ export function SettingsSheet({
   setCfgDefaultStartPage,
   cfgMashupNamingTemplate,
   setCfgMashupNamingTemplate,
+  cfgHttpProxyUrl,
+  setCfgHttpProxyUrl,
   aiTestStatus,
   onPickDraftsRoot,
   onPickOutrosDir,
@@ -113,12 +122,82 @@ export function SettingsSheet({
   onExportDiagnostics,
   onSaveSettings,
 }: SettingsSheetProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>("ai");
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab ?? "ai");
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
   const [storageHealth, setStorageHealth] = useState<StorageHealthDto | null>(null);
   const [loadingStorage, setLoadingStorage] = useState(false);
   const [clearingScope, setClearingScope] = useState<string | null>(null);
   const [backupPassphrase, setBackupPassphrase] = useState("");
   const [backupBusy, setBackupBusy] = useState<"export" | "import" | null>(null);
+  const [hookGenes, setHookGenes] = useState<HookPerformanceGeneDto[]>([]);
+  const [genesBusy, setGenesBusy] = useState(false);
+
+  const refreshHookGenes = async () => {
+    try {
+      const list = await window.muxi.listHookGenes(50);
+      setHookGenes(list);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (open && activeTab === "analytics") {
+      void refreshHookGenes();
+    }
+  }, [open, activeTab]);
+
+  const handleImportAnalyticsCsvFile = async () => {
+    setGenesBusy(true);
+    try {
+      const res = await window.muxi.importAnalyticsCsv({ filePath: "__PICK__" });
+      setHookGenes(res.topGenes);
+      onToast?.(
+        `已导入 ${res.importedCount} 条投流复盘数据（关联钩子 ${res.matchedHooksCount} 条），现已自动反哺 AI 导演！`,
+        "success",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes("已取消")) onToast?.(msg, "warn");
+    } finally {
+      setGenesBusy(false);
+    }
+  };
+
+  const handleImportDemoAnalytics = async () => {
+    setGenesBusy(true);
+    try {
+      const sampleCsv = [
+        "剧名,视频名称,开头台词,钩子类型,3秒留存率,完播率,点击率,播放量",
+        "豪门真千金,01_真千金硬刚假千金,你一个乡下来的保姆女儿也配进我陆家大门？,身份羞辱,58.6%,26.4%,6.8%,32万",
+        "豪门真千金,02_遗产遗嘱反转,老爷子把十六亿全留给了病床边的哑巴孙女！,利益炸弹,62.1%,29.2%,7.4%,48万",
+        "豪门真千金,03_平淡寒暄开场,大家好今天是个好日子欢迎各位来参加宴会,铺垫寒暄,18.2%,6.5%,1.4%,1.2万",
+      ].join("\n");
+      const res = await window.muxi.importAnalyticsCsv({ csvText: sampleCsv });
+      setHookGenes(res.topGenes);
+      onToast?.(`已导入 ${res.importedCount} 条示例投流基因，AI 导演将优先选高留存句式`, "success");
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+    } finally {
+      setGenesBusy(false);
+    }
+  };
+
+  const handleClearHookGenes = async () => {
+    setGenesBusy(true);
+    try {
+      const res = await window.muxi.clearHookGenes();
+      setHookGenes([]);
+      onToast?.(`已清空投流基因库（${res.cleared} 条）`, "info");
+    } finally {
+      setGenesBusy(false);
+    }
+  };
 
   const handleExportEncryptedBackup = async () => {
     if (backupPassphrase.trim().length < 4) {
@@ -207,7 +286,8 @@ export function SettingsSheet({
   const tabs: Array<{ id: SettingsTabId; label: string; desc: string; icon: typeof Cpu }> = [
     { id: "ai", label: "AI 模型中心", desc: "多中转站 · Magpie 导入", icon: Cpu },
     { id: "paths", label: "片尾与目录", desc: "竖/横屏片尾 · 草稿路径", icon: Film },
-    { id: "prefs", label: "并发与系统", desc: "硬编 · 缓存 · 快捷键", icon: Sliders },
+    { id: "prefs", label: "并发与系统", desc: "硬编 · 代理 · 换机备份", icon: Sliders },
+    { id: "analytics", label: "投流数据飞轮", desc: "CSV 复盘 · 爆款基因库", icon: BarChart3 },
   ];
 
   return (
@@ -651,11 +731,28 @@ export function SettingsSheet({
                 </div>
               </div>
 
+              {/* v1.3 Optional Custom Network Proxy (defaults to inheriting Windows System Proxy) */}
+              {setCfgHttpProxyUrl && (
+                <div className="ios-subcard p-4 space-y-2 text-[12px]">
+                  <div className="font-bold text-[13px]">网络代理（AI 接口 & GitHub 更新）</div>
+                  <p className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+                    留空时默认自动继承 Windows 系统代理（如 Clash / v2ray 系统代理）；仅在需要强制指定独立代理时填写（例：http://127.0.0.1:7890）。
+                  </p>
+                  <input
+                    type="text"
+                    value={cfgHttpProxyUrl ?? ""}
+                    onChange={(e) => setCfgHttpProxyUrl(e.target.value)}
+                    placeholder="留空 = 自动继承系统代理（或填 http://127.0.0.1:7890）"
+                    className="ios-input w-full px-3 py-1.5 text-[12px] font-mono select-text"
+                  />
+                </div>
+              )}
+
               {/* v1.2 About & GitHub Version Update Center */}
               {onOpenUpdateCenter && (
                 <div className="ios-subcard px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
                   <div>
-                    <span className="font-bold">MUXI 短剧快剪 v{env?.appVersion || "1.2.0"}</span>
+                    <span className="font-bold">MUXI 短剧快剪 v{env?.appVersion || "2.0.0"}</span>
                     <span className="ml-2 text-[11px]" style={{ color: "var(--ios-label-3)" }}>
                       支持通过 GitHub Releases 检查更新与查看历代大版本更新说明
                     </span>
@@ -679,11 +776,112 @@ export function SettingsSheet({
                   <Keyboard size={12} />
                   <span>全局快捷键</span>
                 </span>
+                <span><kbd className="font-mono font-semibold">Ctrl+K</kbd> 命令面板</span>
                 <span><kbd className="font-mono font-semibold">Ctrl+,</kbd> 偏好设置</span>
                 <span><kbd className="font-mono font-semibold">Ctrl+L</kbd> 运行日志</span>
                 <span><kbd className="font-mono font-semibold">Ctrl+H</kbd> 历史记录</span>
+                <span><kbd className="font-mono font-semibold">↑/↓ + L</kbd> 审片切条/锁定</span>
                 <span><kbd className="font-mono font-semibold">Esc</kbd> 关闭浮层</span>
               </div>
+            </div>
+          )}
+
+          {activeTab === "analytics" && (
+            <div className="space-y-4">
+              <div className="ios-subcard p-4 space-y-3 text-[12px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="font-bold text-[13.5px] flex items-center gap-1.5">
+                      <Sparkles size={14} style={{ color: "var(--ios-ai-text)" }} />
+                      <span>爆款钩子基因库 & 投流复盘反哺</span>
+                    </div>
+                    <p className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+                      导入抖音 / 快手 / 巨量千川导出的投流 CSV/TSV 报表，自动提炼高 3 秒留存与高完播率钩子基因，并自动注入短剧与混剪 AI 导演提示词，越剪越懂你的账号受众！
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={genesBusy}
+                    onClick={() => void handleImportAnalyticsCsvFile()}
+                    className="ios-btn-primary ios-press px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Upload size={12} />
+                    <span>导入投流 CSV / TSV 报表</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={genesBusy}
+                    onClick={() => void handleImportDemoAnalytics()}
+                    className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-40"
+                  >
+                    填入示例复盘数据
+                  </button>
+                  {hookGenes.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={genesBusy}
+                      onClick={() => void handleClearHookGenes()}
+                      className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] ml-auto disabled:opacity-40"
+                    >
+                      清空基因库 ({hookGenes.length})
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {hookGenes.length === 0 ? (
+                <div className="ios-subcard p-8 text-center space-y-1.5 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
+                  <div className="font-semibold" style={{ color: "var(--ios-label-2)" }}>
+                    暂无投流基因样本（未导入时不占用任何 AI Token）
+                  </div>
+                  <p>支持任意含「视频名称/标题、3秒留存率、完播率、点击率、开头台词」列的 UTF-8 CSV/TSV 文件。</p>
+                </div>
+              ) : (
+                <div className="ios-subcard p-3 space-y-2 max-h-[300px] overflow-y-auto">
+                  <div className="text-[11px] font-semibold px-1" style={{ color: "var(--ios-green-text)" }}>
+                    ✓ 已激活 {hookGenes.filter((g) => g.score >= 58).length} 条高留存爆款基因 + {hookGenes.filter((g) => g.score < 42).length} 条避坑样本，下次排片自动反哺 AI 导演
+                  </div>
+                  {hookGenes.slice(0, 15).map((g) => (
+                    <div
+                      key={g.id}
+                      className="rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+                      style={{ background: "var(--ios-inset)" }}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="font-semibold truncate" title={g.hookText}>
+                          「{g.hookText}」
+                        </div>
+                        <div className="text-[10.5px]" style={{ color: "var(--ios-label-3)" }}>
+                          {g.dramaTitle} · {g.hookCategory}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10.5px]">
+                        <span className="px-2 py-0.5 rounded-full" style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}>
+                          3s留存 {g.threeSecRetentionPct}%
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full" style={{ background: "var(--ios-card)", color: "var(--ios-label-2)" }}>
+                          完播 {g.completionRatePct}%
+                        </span>
+                        <span
+                          className="px-2 py-0.5 rounded-full font-bold"
+                          style={
+                            g.score >= 58
+                              ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                              : g.score < 42
+                              ? { background: "var(--ios-red-tint)", color: "var(--ios-red-text)" }
+                              : { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
+                          }
+                        >
+                          {g.score}分
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

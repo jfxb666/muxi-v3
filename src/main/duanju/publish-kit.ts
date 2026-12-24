@@ -7,8 +7,8 @@ import type {
   MashupPlanSessionDto,
   PublishKitClipItemDto,
 } from "../../shared/duanju-ipc";
-import { runFfmpeg } from "../media/ffmpeg";
 import { loadMashupSession, loadPlanSession, resolveDataDir } from "../storage/app-store";
+import { renderCoverPosterJpg } from "./cover-poster";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
 function cleanQuote(raw: string, maxLen = 20): string {
@@ -80,30 +80,6 @@ export function buildViralTitlesAndHashtags(params: {
     viralTitles: [suspenseTitle, conflictTitle, emotionTitle],
     hashtags,
   };
-}
-
-async function extractCoverJpgBestEffort(
-  videoPath: string,
-  atSec: number,
-  outPath: string,
-): Promise<boolean> {
-  if (!videoPath || !fs.existsSync(videoPath)) return false;
-  try {
-    fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    await runFfmpeg([
-      "-y",
-      "-v", "error",
-      "-ss", Math.max(0, atSec).toFixed(3),
-      "-i", videoPath,
-      "-frames:v", "1",
-      "-vf", "scale=720:-2",
-      "-q:v", "3",
-      outPath,
-    ]);
-    return fs.existsSync(outPath) && fs.statSync(outPath).size > 500;
-  } catch {
-    return false;
-  }
 }
 
 interface NormalizedClipForKit {
@@ -233,11 +209,14 @@ export async function exportPublishKit(
       coversDir,
       `${String(clip.clipNo).padStart(2, "0")}_${sanitizeName(clip.title)}.jpg`,
     );
-    const extracted = await extractCoverJpgBestEffort(
-      clip.coverVideoPath,
-      clip.coverAtSec,
-      coverFile,
-    );
+    const extracted = await renderCoverPosterJpg({
+      videoPath: clip.coverVideoPath,
+      atSec: clip.coverAtSec,
+      outPath: coverFile,
+      style: input.coverStyle ?? "raw",
+      dramaTitle: normalized.dramaTitle,
+      headline: cleanQuote(clip.openText, 20) || clip.title,
+    });
     const coverPath = extracted ? coverFile : null;
     if (coverPath) coverCount++;
 

@@ -121,6 +121,7 @@ export function useMuxiWorkflow(options?: {
   const [cfgFileNamingTemplate, setCfgFileNamingTemplate] = useState("{MMDD}-{drama}-{no}-{title}");
   const [cfgDefaultStartPage, setCfgDefaultStartPage] = useState<AppStartPage>("home");
   const [cfgMashupNamingTemplate, setCfgMashupNamingTemplate] = useState("{drama}-{MMDD}-原创-达-{no}");
+  const [cfgHttpProxyUrl, setCfgHttpProxyUrl] = useState("");
   const [aiTestStatus, setAiTestStatus] = useState<string | null>(null);
   const [fetchedModels, setFetchedModels] = useState<AiModelInfoDto[]>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -184,6 +185,7 @@ export function useMuxiWorkflow(options?: {
       setCfgExportAuditByDefault(cfgRes.exportAuditBundleByDefault ?? true);
       setIncludeAuditBundle(cfgRes.exportAuditBundleByDefault ?? true);
       setCfgFileNamingTemplate(cfgRes.fileNamingTemplate || "{MMDD}-{drama}-{no}-{title}");
+      setCfgHttpProxyUrl(cfgRes.httpProxyUrl ?? "");
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -524,7 +526,7 @@ export function useMuxiWorkflow(options?: {
     }
   };
 
-  const handleRerunSeriesAi = async () => {
+  const handleRerunSeriesAi = async (lockedRowNos?: number[]) => {
     if (!session || rerunningSeriesAi) return;
     setRerunningSeriesAi(true);
     setErrorBanner(null);
@@ -532,6 +534,7 @@ export function useMuxiWorkflow(options?: {
       const updated = await window.muxi.rerunSeriesAi({
         sessionId: session.sessionId,
         analysisMode: "auto",
+        ...(lockedRowNos && lockedRowNos.length > 0 ? { lockedRowNos } : {}),
       });
       setSession(updated);
       setDraftNameInput(updated.draftName);
@@ -552,6 +555,21 @@ export function useMuxiWorkflow(options?: {
         sessionId: session.sessionId,
         clipNo,
         startAnchorId,
+      });
+      setSession(updated);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExactTrim = async (clipNo: number, target: "open" | "end", nextAbsSec: number) => {
+    if (!session) return;
+    setErrorBanner(null);
+    try {
+      const updated = await window.muxi.updateClipRow({
+        sessionId: session.sessionId,
+        clipNo,
+        ...(target === "open" ? { startAbsSec: nextAbsSec } : { endAbsSec: nextAbsSec }),
       });
       setSession(updated);
     } catch (err) {
@@ -684,7 +702,7 @@ export function useMuxiWorkflow(options?: {
     }
   };
 
-  const handleExportJianying = async () => {
+  const handleExportJianying = async (includeSubtitleTrack = false) => {
     if (!session) return;
     setBusyLabel("正在写出剪映明文多时间线草稿并执行 10 项轨道自检…");
     setErrorBanner(null);
@@ -700,6 +718,7 @@ export function useMuxiWorkflow(options?: {
         draftName: draftNameInput.trim() || session.draftName,
         draftsRoot: draftsRootInput.trim() || undefined,
         includeAuditBundle,
+        includeSubtitleTrack,
       });
       setDraftResult(res);
     } catch (err) {
@@ -770,6 +789,7 @@ export function useMuxiWorkflow(options?: {
         fileNamingTemplate: cfgFileNamingTemplate,
         defaultStartPage: cfgDefaultStartPage,
         mashupNamingTemplate: cfgMashupNamingTemplate,
+        httpProxyUrl: cfgHttpProxyUrl,
         aiVendor: cfgVendor,
         aiBaseUrl: cfgBaseUrl,
         aiModel: cfgModel,
@@ -906,6 +926,7 @@ export function useMuxiWorkflow(options?: {
     setCfgFileNamingTemplate(cfgLatest.fileNamingTemplate || "{MMDD}-{drama}-{no}-{title}");
     setCfgDefaultStartPage(cfgLatest.defaultStartPage ?? "home");
     setCfgMashupNamingTemplate(cfgLatest.mashupNamingTemplate || "{drama}-{MMDD}-原创-达-{no}");
+    setCfgHttpProxyUrl(cfgLatest.httpProxyUrl ?? "");
   };
 
   const handleQuickSwitchModel = async (ref: string) => {
@@ -1040,6 +1061,8 @@ export function useMuxiWorkflow(options?: {
     setCfgExportAuditByDefault,
     cfgFileNamingTemplate,
     setCfgFileNamingTemplate,
+    cfgHttpProxyUrl,
+    setCfgHttpProxyUrl,
     aiTestStatus,
     fetchedModels,
     fetchingModels,
@@ -1061,6 +1084,7 @@ export function useMuxiWorkflow(options?: {
     rerunningSeriesAi,
     handleRerunSeriesAi,
     handleSwitchOpenAnchor,
+    handleExactTrim,
     handleCancelJob: (jobId: string) => void window.muxi.cancelJob?.(jobId),
     handleDismissJob: (jobId: string) => void window.muxi.dismissJob?.(jobId),
     handleNudge,

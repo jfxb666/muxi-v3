@@ -4,6 +4,8 @@
  * 统一提供超时保护、429/5xx 指数退避重试、友好中文错误翻译与零全局污染的测试注入接缝。
  */
 
+import { systemFetch } from "../net/system-fetch";
+
 export type AiFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 let defaultFetchOverride: AiFetchLike | null = null;
@@ -56,7 +58,7 @@ export interface AiGatewayRequestOptions {
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 
 function resolveFetch(explicit?: AiFetchLike): AiFetchLike {
-  return explicit ?? defaultFetchOverride ?? globalThis.fetch;
+  return explicit ?? defaultFetchOverride ?? systemFetch;
 }
 
 function buildFriendlyHttpError(status: number, bodySnippet: string): string {
@@ -196,15 +198,16 @@ export async function aiChatCompletionText(options: {
       // ignore invalid extraBodyJson
     }
   }
-  const buildBody = (withResponseFormat: boolean): Record<string, unknown> => {
+  const buildBody = (withResponseFormat: boolean, maxTokensOverride?: number): Record<string, unknown> => {
     const payload: Record<string, unknown> = {
       ...extraBody,
       model: options.model.trim(),
       temperature: options.temperature ?? 0.3,
       messages: options.messages,
     };
-    if (options.maxTokens !== undefined) {
-      payload.max_tokens = options.maxTokens;
+    const resolvedMax = maxTokensOverride ?? options.maxTokens;
+    if (resolvedMax !== undefined) {
+      payload.max_tokens = resolvedMax;
     }
     if (withResponseFormat && options.responseFormatJson && payload.response_format === undefined) {
       payload.response_format = { type: "json_object" };
@@ -212,38 +215,7 @@ export async function aiChatCompletionText(options: {
     return payload;
   };
 
-  const doPost = (withResponseFormat: boolean) =>
-    aiFetchWithRetry(
-      endpoint,
-      {
-        method: "POST",
-        headers: {
-          ...(options.customHeaders ?? {}),
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${options.apiKey.trim()}`,
-        },
-        body: JSON.stringify(buildBody(withResponseFormat)),
-      },
-      {
-        timeoutMs: options.timeoutMs ?? 90_000,
-        maxRetries: options.maxRetries ?? 2,
-        signal: options.signal,
-        fetchImpl: options.fetchImpl,
-      },
-    );
-
-  let resp = await doPost(Boolean(options.responseFormatJson));
-  // Some OpenAI-compatible relays reject response_format with HTTP 400; retry cleanly without it!
-  if (!resp.ok && resp.status === 400 && options.responseFormatJson) {
-    resp = await doPost(false);
-  }
-
-  if (!resp.ok) {
-    const errBody = await resp.text().catch(() => "");
-    throw new Error(buildFriendlyHttpError(resp.status, errBody));
-  }
-
-  const data = (await resp.json()) as {
+  type ChatResponseShape = {
     usage?: {
       prompt_tokens?: number;
       completion_tokens?: number;
@@ -257,25 +229,119 @@ export async function aiChatCompletionText(options: {
       };
     }>;
   };
-  if (data.usage) {
-    const pTok = Number(data.usage.prompt_tokens ?? 0) || 0;
-    const cTok = Number(data.usage.completion_tokens ?? 0) || 0;
-    const tTok = Number(data.usage.total_tokens ?? pTok + cTok) || 0;
-    sessionTokenStats.calls += 1;
-    sessionTokenStats.promptTokens += pTok;
-    sessionTokenStats.completionTokens += cTok;
-    sessionTokenStats.totalTokens += tTok;
+
+  const executeOnce = async (maxTokensOverride?: number): Promise<ChatResponseShape> => {
+    const doPost = (withResponseFormat: boolean) =>
+      aiFetchWithRetry(
+        endpoint,
+        {
+          method: "POST",
+          headers: {
+            ...(options.customHeaders ?? {}),
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${options.apiKey.trim()}`,
+          },
+          body: JSON.stringify(buildBody(withResponseFormat, maxTokensOverride)),
+        },
+        {
+          timeoutMs: options.timeoutMs ?? 90_000,
+          maxRetries: options.maxRetries ?? 2,
+          signal: options.signal,
+          fetchImpl: options.fetchImpl,
+        },
+      );
+
+    let resp = await doPost(Boolean(options.responseFormatJson));
+    // Some OpenAI-compatible relays reject response_format with HTTP 400; retry cleanly without it!
+    if (!resp.ok && resp.status === 400 && options.responseFormatJson) {
+      resp = await doPost(false);
+    }
+
+    if (!resp.ok) {
+      const errBody = await resp.text().catch(() => "");
+      throw new Error(buildFriendlyHttpError(resp.status, errBody));
+    }
+
+    const parsed = (await resp.json()) as ChatResponseShape;
+    if (parsed.usage) {
+      const pTok = Number(parsed.usage.prompt_tokens ?? 0) || 0;
+      const cTok = Number(parsed.usage.completion_tokens ?? 0) || 0;
+      const tTok = Number(parsed.usage.total_tokens ?? pTok + cTok) || 0;
+      sessionTokenStats.calls += 1;
+      sessionTokenStats.promptTokens += pTok;
+      sessionTokenStats.completionTokens += cTok;
+      sessionTokenStats.totalTokens += tTok;
+    }
+    return parsed;
+  };
+
+  const extractContentText = (data: ChatResponseShape): string => {
+    const rawContent = data.choices?.[0]?.message?.content;
+    if (typeof rawContent === "string" && rawContent.trim().length > 0) return rawContent;
+    if (Array.isArray(rawContent)) {
+      const joined = rawContent.map((part) => part?.text ?? "").join("\n");
+      if (joined.trim().length > 0) return joined;
+    }
+    return "";
+  };
+
+  const tryParseJsonQuick = (text: string): boolean => {
+    try {
+      extractFirstJsonObject<Record<string, unknown>>(text);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const computeEscalatedMaxTokens = (): number => {
+    const base = options.maxTokens ?? 4096;
+    return Math.min(16384, Math.max(base * 2, 12000));
+  };
+
+  let data = await executeOnce();
+  let contentText = extractContentText(data);
+  let finishReason = data.choices?.[0]?.finish_reason ?? "";
+  let reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
+
+  // Case 1: Empty content + reasoning_content present (thinking model filled max_tokens)
+  if (!contentText && reasoningText) {
+    if (options.responseFormatJson && tryParseJsonQuick(reasoningText)) {
+      return reasoningText;
+    }
+    const escalated = computeEscalatedMaxTokens();
+    if (options.maxTokens === undefined || escalated > options.maxTokens) {
+      data = await executeOnce(escalated);
+      contentText = extractContentText(data);
+      finishReason = data.choices?.[0]?.finish_reason ?? "";
+      reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
+    }
+  } else if (
+    contentText &&
+    options.responseFormatJson &&
+    finishReason === "length" &&
+    !tryParseJsonQuick(contentText)
+  ) {
+    // Case 2: Non-empty JSON was truncated mid-stream at finish_reason=length -> retry once with escalated max_tokens
+    const escalated = computeEscalatedMaxTokens();
+    if (options.maxTokens === undefined || escalated > options.maxTokens) {
+      data = await executeOnce(escalated);
+      const retryText = extractContentText(data);
+      if (retryText) {
+        contentText = retryText;
+      }
+      finishReason = data.choices?.[0]?.finish_reason ?? "";
+      reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
+    }
   }
-  const msg = data.choices?.[0]?.message;
-  const rawContent = msg?.content;
-  if (typeof rawContent === "string" && rawContent.trim().length > 0) return rawContent;
-  if (Array.isArray(rawContent)) {
-    const joined = rawContent.map((part) => part?.text ?? "").join("\n");
-    if (joined.trim().length > 0) return joined;
-  }
-  if (msg?.reasoning_content && msg.reasoning_content.trim().length > 0) {
+
+  if (contentText) return contentText;
+  if (reasoningText) {
+    if (options.responseFormatJson && tryParseJsonQuick(reasoningText)) {
+      return reasoningText;
+    }
     throw new Error(
-      `模型思考内容占满输出上限（finish_reason=${data.choices?.[0]?.finish_reason ?? "length"}），未产出正文 JSON，请提高 maxTokens 或切换非截断模型`,
+      `模型思考内容占满输出上限（finish_reason=${finishReason || "length"}），已自动提升 maxTokens 重试仍未产出正文 JSON，请切换非思考截断模型`,
     );
   }
   return "";
@@ -393,6 +459,112 @@ export async function aiProbeEndpoint(options: {
   return { ok: resp.ok, status: resp.status, bodyText, latencyMs };
 }
 
+/**
+ * 残缺 JSON 结构化自愈器（针对 finish_reason=length 导致的尾部截断）：
+ * 补齐未闭合字符串、剔除悬空键/逗号/半截 token，并按栈逆序补齐所有未闭合的 ] 与 }，
+ * 仅在严格通过 JSON.parse 且结果为合法对象时返回修复串。
+ */
+export function repairTruncatedJson(raw: string): string | null {
+  const firstBrace = raw.indexOf("{");
+  if (firstBrace < 0) return null;
+  const source = raw.slice(firstBrace).trim();
+  if (source.length < 2) return null;
+
+  const tryClose = (fragment: string): string | null => {
+    let cleaned = fragment.trimEnd();
+    if (!cleaned.startsWith("{")) return null;
+
+    // Walk string/escape/stack state
+    let inStr = false;
+    let escaped = false;
+    const stack: Array<"{" | "["> = [];
+    for (let i = 0; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (inStr) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+      } else if (ch === "{" || ch === "[") {
+        stack.push(ch);
+      } else if (ch === "}" && stack[stack.length - 1] === "{") {
+        stack.pop();
+      } else if (ch === "]" && stack[stack.length - 1] === "[") {
+        stack.pop();
+      }
+    }
+
+    if (inStr) {
+      if (escaped) cleaned = cleaned.slice(0, -1);
+      cleaned += '"';
+    }
+
+    // Strip incomplete trailing literals (tru/fal/nul), dangling decimals (8./-), colons, or commas
+    cleaned = cleaned.replace(/:\s*(?:t(?:r(?:u)?)?|f(?:a(?:l(?:s)?)?)?|n(?:u(?:l)?)?|-|\d+\.|\d+[eE][+-]?)$/, ": null");
+    cleaned = cleaned.replace(/([\[,])\s*(?:t(?:r(?:u)?)?|f(?:a(?:l(?:s)?)?)?|n(?:u(?:l)?)?|-|\d+\.|\d+[eE][+-]?)$/, "$1");
+    cleaned = cleaned.replace(/,\s*$/, "");
+    cleaned = cleaned.replace(/,\s*"[^"]*"\s*:\s*$/, "");
+    cleaned = cleaned.replace(/{\s*"[^"]*"\s*:\s*$/, "{");
+    cleaned = cleaned.replace(/,\s*"[^"]*"\s*$/, "");
+    cleaned = cleaned.replace(/:\s*$/, ": null");
+    cleaned = cleaned.replace(/,\s*$/, "");
+
+    // Re-scan stack after cleanup so closers match exactly
+    const finalStack: Array<"{" | "["> = [];
+    let sInStr = false;
+    let sEsc = false;
+    for (let i = 0; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (sInStr) {
+        if (sEsc) sEsc = false;
+        else if (ch === "\\") sEsc = true;
+        else if (ch === '"') sInStr = false;
+        continue;
+      }
+      if (ch === '"') sInStr = true;
+      else if (ch === "{" || ch === "[") finalStack.push(ch);
+      else if (ch === "}" && finalStack[finalStack.length - 1] === "{") finalStack.pop();
+      else if (ch === "]" && finalStack[finalStack.length - 1] === "[") finalStack.pop();
+    }
+
+    let suffix = "";
+    for (let i = finalStack.length - 1; i >= 0; i--) {
+      suffix += finalStack[i] === "{" ? "}" : "]";
+    }
+    const candidate = cleaned + suffix;
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return candidate;
+      }
+    } catch {
+      // fall through
+    }
+    return null;
+  };
+
+  // Attempt 1: direct repair at EOF
+  const direct = tryClose(source);
+  if (direct) return direct;
+
+  // Attempt 2: roll back to the last few clean structural boundaries (comma / object / array end)
+  let cutPos = source.length;
+  for (let step = 0; step < 12 && cutPos > 2; step++) {
+    const lastComma = source.lastIndexOf(",", cutPos - 1);
+    const lastObj = source.lastIndexOf("}", cutPos - 1);
+    const lastArr = source.lastIndexOf("]", cutPos - 1);
+    const nextPos = Math.max(lastComma, lastObj + 1, lastArr + 1);
+    if (nextPos <= 1 || nextPos >= cutPos) break;
+    const candidate = tryClose(source.slice(0, nextPos));
+    if (candidate) return candidate;
+    cutPos = Math.min(nextPos, cutPos - 1);
+  }
+  return null;
+}
+
 export function extractFirstJsonObject<T>(text: string): T {
   // Strip <think>...</think> or <reasoning>...</reasoning> blocks emitted by reasoning models,
   // including truncated unclosed trailing <think>/<reasoning> blocks!
@@ -456,8 +628,18 @@ export function extractFirstJsonObject<T>(text: string): T {
   }
 
   const match = stripped.match(/\{[\s\S]*\}/);
-  if (!match) {
-    throw new Error("AI 返回内容不包含可解析的 JSON 对象");
+  if (match) {
+    try {
+      return JSON.parse(match[0]) as T;
+    } catch {
+      // fall through to truncated-JSON self-healing
+    }
   }
-  return JSON.parse(match[0]) as T;
+
+  const repaired = repairTruncatedJson(stripped);
+  if (repaired) {
+    return JSON.parse(repaired) as T;
+  }
+
+  throw new Error("AI 返回内容不包含可解析的 JSON 对象");
 }

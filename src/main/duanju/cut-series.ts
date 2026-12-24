@@ -51,6 +51,7 @@ import { runFfmpegBuffer } from "../media/ffmpeg";
 import {
   getAppSettings,
   getRawApiKey,
+  listPublishedFingerprints,
   loadPlanSession,
   recordPublishedFingerprints,
   resolveDataDir,
@@ -302,6 +303,7 @@ export interface GeneratePlanRuntimeOptions {
   signal?: AbortSignal;
   aiPool?: AsyncSemaphore;
   mediaPool?: AsyncSemaphore;
+  lockedRows?: CutRowDto[];
 }
 
 export async function generateCutPlanSession(
@@ -585,7 +587,19 @@ export async function generateCutPlanSession(
   });
   ledger.patchCoverageAudit({ totalAnchors: anchors.length });
 
-  const plannerConfig = { clipCount, minDurationSec, maxDurationSec, pacingStrategy };
+  const lockedRows: CutRowDto[] = (runtime?.lockedRows ?? []).map((r) => ({ ...r, locked: true }));
+  const lookupTitle = input.customDramaTitle?.trim() || inspection.dramaTitle;
+  const avoidPublishedFingerprints = listPublishedFingerprints(lookupTitle).filter(
+    (fp) => fp.workflowKind === "series",
+  );
+  const plannerConfig = {
+    clipCount,
+    minDurationSec,
+    maxDurationSec,
+    pacingStrategy,
+    avoidPublishedFingerprints,
+    lockedRows,
+  };
   let plannerUsed: "local_rules" | "cloud_ai" = "local_rules";
   let analysisModeUsed: "vision_direct" | "text_ai" | "local_offline" = "local_offline";
   let aiModelUsed: string | null = null;
@@ -597,7 +611,10 @@ export async function generateCutPlanSession(
   let fallbackRowNumbers: number[] = [];
   let rows: CutRowDto[];
 
-  if (effectiveMode === "vision_direct" && aiConfigured) {
+  if (lockedRows.length >= clipCount) {
+    rows = [];
+    aiSummary = `全部 ${clipCount} 条均已锁定保留，未重新生成`;
+  } else if (effectiveMode === "vision_direct" && aiConfigured) {
     ledger.startStage("ai_pass1_chunks");
     emitProgress({
       stage: "plan",
@@ -849,6 +866,29 @@ export async function generateCutPlanSession(
   rows = await runMedia(() => populateRowThumbnails(rows, inspection.episodes, signal));
   ledger.endStage("thumbs", "done", `已抽取 ${rows.length * 2} 张首尾封面缩略图`);
 
+  if (lockedRows.length > 0) {
+    rows = [...lockedRows, ...rows]
+      .sort((a, b) => a.startAbsSec - b.startAbsSec || a.endAbsSec - b.endAbsSec)
+      .map((r, idx) => ({ ...r, no: idx + 1 }));
+  }
+
+  let avoidedPublishedCount = 0;
+  if (avoidPublishedFingerprints.length > 0) {
+    const finalHookSigs = new Set(
+      rows.map((r) => `ep${r.startEpisodeNum}@${Math.round(r.startLocalSec)}`),
+    );
+    const finalEndSigs = new Set(
+      rows.map((r) => `ep${r.endEpisodeNum}@${Math.round(r.endLocalSec)}`),
+    );
+    for (const fp of avoidPublishedFingerprints) {
+      const hPrefix = fp.hookSig.split(":")[0] || "";
+      const ePrefix = fp.endSig.split(":")[0] || "";
+      if ((hPrefix && !finalHookSigs.has(hPrefix)) || (ePrefix && !finalEndSigs.has(ePrefix))) {
+        avoidedPublishedCount++;
+      }
+    }
+  }
+
   const customTitle = input.customDramaTitle?.trim();
   const effectiveDramaTitle =
     customTitle && customTitle.length >= 1
@@ -900,6 +940,7 @@ export async function generateCutPlanSession(
     overlay,
     anchors,
     rows,
+    avoidedPublishedCount,
     validation,
   };
 
@@ -932,13 +973,22 @@ export async function generateCutPlanSession(
  * 复用原会话素材路径、片尾/模板开关与本地 v2 字幕/音频缓存，直接用当前选中的云端 AI 模型重新排片！
  */
 export async function rerunSeriesAiReview(
-  input: { sessionId: string; analysisMode?: "auto" | "vision_direct" | "text_ai" },
+  input: {
+    sessionId: string;
+    analysisMode?: "auto" | "vision_direct" | "text_ai";
+    lockedRowNos?: number[];
+  },
   onProgress?: (event: ProgressEventDto) => void,
 ): Promise<CutPlanSessionDto> {
   const existing = loadPlanSession(input.sessionId);
   if (!existing) {
     throw new Error("找不到要重新审核的短剧切片会话");
   }
+  const lockedSet = new Set(input.lockedRowNos ?? []);
+  const lockedRows =
+    lockedSet.size > 0
+      ? existing.rows.filter((r) => lockedSet.has(r.no)).map((r) => ({ ...r, locked: true }))
+      : [];
   return generateCutPlanSession(
     {
       episodesDir: existing.episodesDir,
@@ -957,6 +1007,7 @@ export async function rerunSeriesAiReview(
       useAiEnhancement: true,
     },
     onProgress,
+    lockedRows.length > 0 ? { lockedRows } : undefined,
   );
 }
 
@@ -1025,6 +1076,7 @@ export function nudgeSessionClipSentence(input: NudgeClipInputDto): CutPlanSessi
   });
   updatedRow.openThumbDataUrl = row.openThumbDataUrl ?? null;
   updatedRow.endThumbDataUrl = row.endThumbDataUrl ?? null;
+  updatedRow.locked = row.locked;
 
   const nextRows = [...session.rows];
   nextRows[rowIdx] = updatedRow;
@@ -1104,6 +1156,7 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
       });
       rebuilt.openThumbDataUrl = prev.openThumbDataUrl ?? null;
       rebuilt.endThumbDataUrl = prev.endThumbDataUrl ?? null;
+      rebuilt.locked = prev.locked;
       const nextRows = [...session.rows];
       nextRows[rowIdx] = rebuilt;
       const enriched = verifyAndEnrichRationales({
@@ -1754,6 +1807,8 @@ export async function exportSessionToJianyingDraft(
     episodes: session.inspection.episodes,
     outros: session.inspection.outros,
     hardenedOverlaySourcePath: hardenedPath,
+    includeSubtitleTrack: Boolean(input.includeSubtitleTrack),
+    anchors: session.anchors,
   });
 
   try {

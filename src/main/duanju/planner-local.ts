@@ -5,6 +5,7 @@ import type {
   PacingStrategy,
   SentenceAnchorDto,
 } from "../../shared/duanju-ipc";
+import { matchesPublishedSignature } from "./dp-pair-solver";
 import {
   buildRowFromAnchors,
   type PlannerConfig,
@@ -79,15 +80,41 @@ export function planWithLocalRules(options: {
     ? Math.max(minBody + 6, totalDurationSec * 0.78 - avgOutro)
     : Math.max(minBody + 20, config.maxDurationSec - avgOutro);
 
+  const lockedRows = config.lockedRows ?? [];
+  const avoidFps = config.avoidPublishedFingerprints ?? [];
+  const publishedOpenIds = new Set<string>();
+  const publishedEndIds = new Set<string>();
+  if (avoidFps.length > 0) {
+    for (const a of anchors) {
+      if (avoidFps.some((fp) => matchesPublishedSignature(a, fp.hookSig, episodes, "open"))) {
+        publishedOpenIds.add(a.id);
+      }
+      if (avoidFps.some((fp) => matchesPublishedSignature(a, fp.endSig, episodes, "end"))) {
+        publishedEndIds.add(a.id);
+      }
+    }
+  }
+
   const maxPlayableStart = Math.max(0, totalDurationSec - minBody - 0.5);
   const playableSpan = Math.max(0, totalDurationSec - (minBody + maxBody) * 0.5);
-  const wantCount = Math.min(config.clipCount, Math.max(1, anchors.length - 1));
+  const wantCount = Math.max(0, Math.min(config.clipCount - lockedRows.length, Math.max(0, anchors.length - 1)));
+  if (wantCount === 0) return [];
   const staggeredTargets = buildStaggeredTargets(wantCount, minBody, maxBody);
 
   const usedEndTexts = new Set<string>();
   const usedEndIds = new Set<string>();
   const openTextCounts = new Map<string, number>();
   const coverage = new Map<number, number>();
+  for (const lk of lockedRows) {
+    if (lk.endAnchorId) usedEndIds.add(lk.endAnchorId);
+    if (lk.endText) usedEndTexts.add(lk.endText);
+    if (lk.openText) openTextCounts.set(lk.openText, (openTextCounts.get(lk.openText) ?? 0) + 1);
+    const s0 = Math.floor(lk.startAbsSec);
+    const s1 = Math.ceil(lk.endAbsSec);
+    for (let s = s0; s < s1; s++) {
+      coverage.set(s, (coverage.get(s) ?? 0) + 1);
+    }
+  }
   const pickedPairs: Array<{ startAnchor: SentenceAnchorDto; endAnchor: SentenceAnchorDto }> = [];
 
   for (let slot = 0; slot < wantCount; slot++) {
@@ -113,12 +140,15 @@ export function planWithLocalRules(options: {
         const reusePenaltyB = (openTextCounts.get(b.text) ?? 0) * reuseWeight;
         const covPenaltyA = (coverage.get(Math.floor(a.absStartSec)) ?? 0) * 11;
         const covPenaltyB = (coverage.get(Math.floor(b.absStartSec)) ?? 0) * 11;
+        const pubPenA = publishedOpenIds.has(a.id) ? 45 : 0;
+        const pubPenB = publishedOpenIds.has(b.id) ? 45 : 0;
         return (
           b.hookScore -
           distPenaltyB -
           reusePenaltyB -
           covPenaltyB -
-          (a.hookScore - distPenaltyA - reusePenaltyA - covPenaltyA)
+          pubPenB -
+          (a.hookScore - distPenaltyA - reusePenaltyA - covPenaltyA - pubPenA)
         );
       })
       .slice(0, 14);
@@ -155,6 +185,8 @@ export function planWithLocalRules(options: {
         const covPenalty = midCov >= 3 ? (midCov - 2) * 20 : midCov * 4;
         const reusePenalty =
           (openTextCounts.get(openAnc.text) ?? 0) * (strategy === "front_70_30" ? 14 : 22);
+        const pubPen =
+          (publishedOpenIds.has(openAnc.id) ? 45 : 0) + (publishedEndIds.has(endAnc.id) ? 55 : 0);
 
         const totalScore =
           openAnc.hookScore +
@@ -162,7 +194,8 @@ export function planWithLocalRules(options: {
           cleanStopBonus -
           targetDiffPenalty -
           covPenalty -
-          reusePenalty;
+          reusePenalty -
+          pubPen;
 
         if (!bestPair || totalScore > bestPair.score) {
           bestPair = { startAnchor: openAnc, endAnchor: endAnc, score: totalScore };

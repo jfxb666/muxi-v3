@@ -7,13 +7,16 @@ import type {
   DraftVerifySummaryDto,
   EpisodeItemDto,
   ExportJianyingDraftResultDto,
+  HookTitleStyle,
   MashupClipDto,
   OutroItemDto,
+  SentenceAnchorDto,
 } from "../../shared/duanju-ipc";
 import { isJianyingRunning, resolveFfmpegPath } from "../media/bundled-paths";
 import { decodeImageRgba, probeMedia } from "../media/ffmpeg";
 import { clampMashupZoomRatio, gainDbToLinearVolumeWithOffset } from "./mashup-policy";
 import { measureOuterEdgeMaxAlpha } from "./overlay-hardener";
+import type { SubtitleLine } from "./subtitle-extractor";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
 /**
@@ -27,6 +30,10 @@ import { expandContinuousRangeToClips } from "./timeline-probe";
  * 4) 叠加轨 Overlay（render_index=1）放去黑边后的模板 PNG，仅覆盖 `0 -> 片尾起点（正片总长）`，片尾不压模板；
  * 5) 根 `draft_content.json` 与主时间线 `Timelines/<mainId>/draft_content.json` 字节级 SHA-256 完全一致。
  */
+
+function secToUs(sec: number): number {
+  return Math.max(0, Math.round(sec * 1_000_000));
+}
 
 function buildTimeMarkItems(
   marks: Array<{ startUs: number; title: string; colorIndex?: number }>,
@@ -204,6 +211,133 @@ function buildVisualSegmentJson(params: {
   };
 }
 
+function resolveHookTitleStyleSpec(style?: HookTitleStyle): {
+  hex: string;
+  rgb: [number, number, number];
+  bgHex: string;
+  bgAlpha: number;
+  borderHex: string;
+  borderRgb: [number, number, number];
+} {
+  if (style === "alert_red") {
+    return {
+      hex: "#FFFFFF",
+      rgb: [1, 1, 1],
+      bgHex: "#DC2626",
+      bgAlpha: 0.85,
+      borderHex: "#991B1B",
+      borderRgb: [0.6, 0.11, 0.11],
+    };
+  }
+  if (style === "news_white") {
+    return {
+      hex: "#111827",
+      rgb: [0.07, 0.09, 0.15],
+      bgHex: "#FFFFFF",
+      bgAlpha: 0.92,
+      borderHex: "#FFFFFF",
+      borderRgb: [1, 1, 1],
+    };
+  }
+  if (style === "cinema_gold") {
+    return {
+      hex: "#FDE68A",
+      rgb: [0.99, 0.9, 0.54],
+      bgHex: "#111827",
+      bgAlpha: 0.65,
+      borderHex: "#1F2937",
+      borderRgb: [0.12, 0.16, 0.22],
+    };
+  }
+  return {
+    hex: "#FFE042",
+    rgb: [1.0, 0.88, 0.26],
+    bgHex: "#000000",
+    bgAlpha: 0.45,
+    borderHex: "#000000",
+    borderRgb: [0, 0, 0],
+  };
+}
+
+function buildEditableSubtitleTrack(
+  cues: Array<{ startUs: number; endUs: number; text: string }>,
+  maxDurUs: number,
+  textsOut: Array<Record<string, unknown>>,
+): Record<string, unknown> | null {
+  if (cues.length === 0 || maxDurUs <= 200_000) return null;
+  const sorted = [...cues]
+    .filter((c) => c.text.trim().length > 0 && c.endUs > c.startUs + 120_000 && c.startUs < maxDurUs)
+    .sort((a, b) => a.startUs - b.startUs);
+  if (sorted.length === 0) return null;
+
+  const segments: Array<Record<string, unknown>> = [];
+  let lastEndUs = 0;
+  for (const cue of sorted) {
+    const startUs = Math.max(lastEndUs, Math.max(0, Math.round(cue.startUs)));
+    const endUs = Math.min(maxDurUs, Math.round(cue.endUs));
+    const durUs = endUs - startUs;
+    if (durUs < 150_000) continue;
+    const cleanText = cue.text.replace(/[\r\n]+/g, " ").trim().slice(0, 42);
+    if (!cleanText || /^第\d+集\s*\d/.test(cleanText)) continue;
+
+    const textId = hexId();
+    textsOut.push({
+      add_type: 2,
+      alignment: 1,
+      background_alpha: 0.0,
+      background_color: "",
+      bold_width: 0.01,
+      border_alpha: 1.0,
+      border_color: "#000000",
+      border_width: 0.06,
+      check_flag: 7,
+      content: JSON.stringify({
+        styles: [
+          {
+            fill: { alpha: 1.0, content: { render_type: "solid", solid: { alpha: 1.0, color: [1, 1, 1] } } },
+            range: [0, cleanText.length],
+            size: 7.5,
+            strokes: [{ content: { solid: { alpha: 1.0, color: [0, 0, 0] } }, width: 0.06 }],
+          },
+        ],
+        text: cleanText,
+      }),
+      font_size: 7.5,
+      id: textId,
+      text_color: "#FFFFFF",
+      type: "subtitle",
+    });
+    segments.push({
+      clip: {
+        alpha: 1.0,
+        flip: { horizontal: false, vertical: false },
+        rotation: 0.0,
+        scale: { x: 1.0, y: 1.0 },
+        transform: { x: 0.0, y: -0.68 },
+      },
+      extra_material_refs: [],
+      id: hexId(),
+      material_id: textId,
+      render_index: 15000,
+      source_timerange: null,
+      target_timerange: { duration: durUs, start: startUs },
+      visible: true,
+    });
+    lastEndUs = endUs;
+  }
+
+  if (segments.length === 0) return null;
+  return {
+    attribute: 0,
+    flag: 0,
+    id: hexId(),
+    is_default_name: false,
+    name: "SubtitleTrack",
+    segments,
+    type: "text",
+  };
+}
+
 function buildSingleTimelineContent(options: {
   timelineId: string;
   canvasWidth: number;
@@ -213,6 +347,7 @@ function buildSingleTimelineContent(options: {
   episodes: EpisodeItemDto[];
   outroById: Map<string, OutroItemDto>;
   hardenedOverlayPath: string | null;
+  subtitleCues?: Array<{ startUs: number; endUs: number; text: string }>;
 }): Record<string, unknown> {
   const {
     timelineId,
@@ -223,12 +358,14 @@ function buildSingleTimelineContent(options: {
     episodes,
     outroById,
     hardenedOverlayPath,
+    subtitleCues,
   } = options;
 
   const epByNum = new Map(episodes.map((e) => [e.episodeNum, e]));
   const slices = expandContinuousRangeToClips(episodes, row.startAbsSec, row.endAbsSec);
 
   const videos: Array<Record<string, unknown>> = [];
+  const texts: Array<Record<string, unknown>> = [];
   const speeds: Array<Record<string, unknown>> = [];
   const mainSegments: Array<Record<string, unknown>> = [];
   const materialIdByPath = new Map<string, string>();
@@ -354,6 +491,11 @@ function buildSingleTimelineContent(options: {
     });
   }
 
+  if (subtitleCues && subtitleCues.length > 0 && bodyDurationUs > 0) {
+    const subTrack = buildEditableSubtitleTrack(subtitleCues, bodyDurationUs, texts);
+    if (subTrack) tracks.push(subTrack);
+  }
+
   const nowSec = Math.floor(Date.now() / 1000);
   const seriesMarks: Array<{ startUs: number; title: string; colorIndex?: number }> = [
     { startUs: 0, title: `高光开头 · ${row.title.slice(0, 12)}`, colorIndex: 0 },
@@ -465,7 +607,7 @@ function buildSingleTimelineContent(options: {
       stickers: [],
       tail_leaders: [],
       text_templates: [],
-      texts: [],
+      texts,
       time_marks: timeMarksMaterial,
       transitions: [],
       video_effects: [],
@@ -780,6 +922,8 @@ export async function writeMultiTimelineJianyingDraft(options: {
   episodes: EpisodeItemDto[];
   outros: OutroItemDto[];
   hardenedOverlaySourcePath: string | null;
+  includeSubtitleTrack?: boolean;
+  anchors?: SentenceAnchorDto[];
 }): Promise<ExportJianyingDraftResultDto> {
   const draftsRoot = path.resolve(options.draftsRoot);
   const safeName = options.draftName.replace(/[<>:"/\\|?*]/g, "_").trim() || "MUXI_短剧成片";
@@ -824,6 +968,17 @@ export async function writeMultiTimelineJianyingDraft(options: {
     const tDir = path.join(timelinesRoot, tid);
     fs.mkdirSync(tDir, { recursive: true });
 
+    const subtitleCues =
+      options.includeSubtitleTrack && options.anchors?.length
+        ? options.anchors
+            .filter((a) => a.absEndSec > row.startAbsSec && a.absStartSec < row.endAbsSec)
+            .map((a) => ({
+              startUs: secToUs(Math.max(0, a.absStartSec - row.startAbsSec)),
+              endUs: secToUs(Math.max(0, Math.min(row.endAbsSec, a.absEndSec) - row.startAbsSec)),
+              text: a.text,
+            }))
+        : undefined;
+
     const content = buildSingleTimelineContent({
       timelineId: tid,
       canvasWidth: options.canvasWidth,
@@ -833,6 +988,7 @@ export async function writeMultiTimelineJianyingDraft(options: {
       episodes: options.episodes,
       outroById,
       hardenedOverlayPath: draftOverlayPath,
+      subtitleCues,
     });
 
     const durUs = Number(content.duration ?? 0);
@@ -962,6 +1118,8 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
   draftsRoot: string;
   draftName: string;
   clips: MashupClipDto[];
+  includeSubtitleTrack?: boolean;
+  subtitlesBySourceId?: Map<string, SubtitleLine[]>;
 }): Promise<ExportJianyingDraftResultDto> {
   if (options.clips.length === 0) {
     throw new Error("混剪列表为空，无法生成剪映草稿");
@@ -993,8 +1151,7 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
     const tid = upperGuid();
     const mm = Math.floor(clip.totalDurationSec / 60);
     const ss = String(Math.round(clip.totalDurationSec % 60)).padStart(2, "0");
-    const shortLabel = clip.title.replace(/[<>:"/\\|?*\s]+/g, "").slice(0, 12);
-    const tName = `${String(clip.no).padStart(2, "0")}_${shortLabel}_${mm}m${ss}s`;
+    const tName = `${String(clip.no).padStart(2, "0")}_${mm}m${ss}s`;
     timelineIds.push(tid);
     timelineNames.push(tName);
 
@@ -1170,17 +1327,86 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
       }
     }
 
-    // Optional v1.2 Golden 3s Hook Title Text Track (editable in JianYing!)
+    // Optional v2.0 3s Suspense Hook Voiceover Audio Track (editable in JianYing!)
+    if (clip.voiceoverFilePath && fs.existsSync(clip.voiceoverFilePath) && cursorUs > 200_000) {
+      const voId = hexId();
+      const voPathNorm = path.resolve(clip.voiceoverFilePath).replace(/\\/g, "/");
+      let voDurUs = Math.min(cursorUs, 4_000_000);
+      try {
+        const voProbe = await probeMedia(clip.voiceoverFilePath);
+        if (voProbe.durationSec > 0.2) {
+          voDurUs = Math.min(cursorUs, secToUs(voProbe.durationSec));
+        }
+      } catch {
+        // fallback to 4s cap
+      }
+      audios.push({
+        app_id: 0,
+        category_id: "",
+        category_name: "local",
+        check_flag: 1,
+        duration: voDurUs,
+        id: voId,
+        local_material_id: voId,
+        music_id: voId,
+        name: path.basename(clip.voiceoverFilePath),
+        path: voPathNorm,
+        source_platform: 0,
+        type: "extract_music",
+      });
+      const voSpeedId = hexId();
+      speeds.push(buildSpeedJson(voSpeedId, 1.0));
+      const voLinVol = gainDbToLinearVolumeWithOffset(0, clip.voiceoverVolumeDb ?? 0);
+      extraTracks.push({
+        attribute: 0,
+        flag: 0,
+        id: hexId(),
+        is_default_name: false,
+        name: "VoiceoverTrack",
+        segments: [
+          {
+            cartoon: false,
+            clip: null,
+            enable_adjust: false,
+            extra_material_refs: [voSpeedId],
+            group_id: "",
+            id: hexId(),
+            intensifies_audio: false,
+            is_placeholder: false,
+            is_tone_modify: false,
+            keyframe_refs: [],
+            last_nonzero_volume: voLinVol,
+            material_id: voId,
+            render_index: 0,
+            reverse: false,
+            source_timerange: { duration: voDurUs, start: 0 },
+            speed: 1.0,
+            target_timerange: { duration: voDurUs, start: 0 },
+            template_id: "",
+            template_scene: "default",
+            track_attribute: 0,
+            track_render_index: 0,
+            uniform_scale: null,
+            visible: true,
+            volume: voLinVol,
+          },
+        ],
+        type: "audio",
+      });
+    }
+
+    // Optional v1.2/v2.0 Golden 3s Hook Title Text Track (4 presets, editable in JianYing!)
     if (clip.dedupRecipe.enableHookTitleBanner && cursorUs > 500_000) {
       const textId = hexId();
       const bannerText = (clip.dedupRecipe.hookTitleText?.trim() || clip.title || "").slice(0, 22);
       const bannerDurUs = Math.min(cursorUs, 3_200_000);
       if (bannerText) {
+        const spec = resolveHookTitleStyleSpec(clip.dedupRecipe.hookTitleStyle);
         texts.push({
           add_type: 0,
           alignment: 1,
-          background_alpha: 0.45,
-          background_color: "#000000",
+          background_alpha: spec.bgAlpha,
+          background_color: spec.bgHex,
           background_height: 0.14,
           background_horizontal_offset: 0,
           background_round_radius: 0.2,
@@ -1189,16 +1415,16 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
           background_width: 0.14,
           bold_width: 0.015,
           border_alpha: 1.0,
-          border_color: "#000000",
+          border_color: spec.borderHex,
           border_width: 0.08,
           check_flag: 7,
           content: JSON.stringify({
             styles: [
               {
-                fill: { alpha: 1.0, content: { render_type: "solid", solid: { alpha: 1.0, color: [1.0, 0.88, 0.26] } } },
+                fill: { alpha: 1.0, content: { render_type: "solid", solid: { alpha: 1.0, color: spec.rgb } } },
                 range: [0, bannerText.length],
                 size: 11.0,
-                strokes: [{ content: { solid: { alpha: 1.0, color: [0, 0, 0] } }, width: 0.08 }],
+                strokes: [{ content: { solid: { alpha: 1.0, color: spec.borderRgb } }, width: 0.08 }],
                 bold: true,
               },
             ],
@@ -1206,7 +1432,7 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
           }),
           font_size: 11.0,
           id: textId,
-          text_color: "#FFE042",
+          text_color: spec.hex,
           type: "text",
         });
         extraTracks.push({
@@ -1236,6 +1462,40 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
           type: "text",
         });
       }
+    }
+
+    // Optional v2.0 Editable Dialogue Subtitle Track for Mashup timelines
+    if (options.includeSubtitleTrack && cursorUs > 500_000) {
+      const mashupCues: Array<{ startUs: number; endUs: number; text: string }> = [];
+      let segOutCursorUs = 0;
+      for (const seg of clip.segments) {
+        const isOutro = seg.role === "outro";
+        const spd = isOutro ? 1.0 : Math.max(0.5, Math.min(2.0, clip.dedupRecipe.speedRatio || 1.0));
+        const segOutUs = secToUs(seg.durationSec / spd);
+        if (!isOutro && options.subtitlesBySourceId) {
+          const srcLines = options.subtitlesBySourceId.get(seg.sourceId) ?? [];
+          for (const line of srcLines) {
+            if (line.absEndSec <= seg.trimStartSec || line.absStartSec >= seg.trimEndSec) continue;
+            const relStart = Math.max(0, line.absStartSec - seg.trimStartSec) / spd;
+            const relEnd = Math.min(seg.durationSec, line.absEndSec - seg.trimStartSec) / spd;
+            mashupCues.push({
+              startUs: segOutCursorUs + secToUs(relStart),
+              endUs: segOutCursorUs + secToUs(relEnd),
+              text: line.text,
+            });
+          }
+        }
+        segOutCursorUs += segOutUs;
+      }
+      if (mashupCues.length === 0 && clip.hookText?.trim()) {
+        mashupCues.push({
+          startUs: 100_000,
+          endUs: Math.min(cursorUs, 3_200_000),
+          text: clip.hookText.trim().slice(0, 40),
+        });
+      }
+      const subTrack = buildEditableSubtitleTrack(mashupCues, cursorUs, texts);
+      if (subTrack) extraTracks.push(subTrack);
     }
 
     const nowSec = Math.floor(Date.now() / 1000);

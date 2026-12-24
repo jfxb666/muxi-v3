@@ -16,6 +16,7 @@ import {
   runFfmpegBuffer,
 } from "../media/ffmpeg";
 import { getAppSettings } from "../storage/app-store";
+import { escapeFfmpegFilterPath, resolveSystemChineseFontPath } from "./cover-poster";
 import { auditExportedMp4, summarizeExportQc } from "./export-qc";
 import { clampMashupZoomRatio, computeEffectiveGainDb } from "./mashup-policy";
 
@@ -47,27 +48,6 @@ export function formatMashupOutputFileName(
     .replace(/\{no2\}/g, String(clip.no).padStart(2, "0"))
     .replace(/\{title\}/g, clip.title);
   return `${sanitizeName(raw)}.mp4`;
-}
-
-function resolveSystemChineseFontPath(): string | null {
-  const candidates = [
-    "C:/Windows/Fonts/msyhbd.ttc",
-    "C:/Windows/Fonts/msyh.ttc",
-    "C:/Windows/Fonts/simhei.ttf",
-    "C:/Windows/Fonts/simsun.ttc",
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
-}
-
-function escapeFfmpegFilterPath(rawPath: string): string {
-  return path
-    .resolve(rawPath)
-    .replace(/\\/g, "/")
-    .replace(/:/g, "\\:")
-    .replace(/'/g, "\\'");
 }
 
 function buildVideoChainForSegment(
@@ -108,8 +88,17 @@ function buildVideoChainForSegment(
       const fontSize = Math.max(24, Math.round(W * 0.056));
       const fEsc = escapeFfmpegFilterPath(fontPath);
       const tEsc = escapeFfmpegFilterPath(options.bannerTextFilePath);
+      const style = clip.dedupRecipe.hookTitleStyle ?? "viral_yellow";
+      const styleParams =
+        style === "alert_red"
+          ? "fontcolor=#FFFFFF:borderw=4:bordercolor=0xB91C1C@0.96:box=1:boxcolor=0xDC2626@0.78:boxborderw=12"
+          : style === "news_white"
+          ? "fontcolor=#111827:borderw=0:box=1:boxcolor=0xFFFFFF@0.92:boxborderw=14"
+          : style === "cinema_gold"
+          ? "fontcolor=#FDE68A:borderw=4:bordercolor=0x1F2937@0.95:box=1:boxcolor=0x000000@0.56:boxborderw=12"
+          : "fontcolor=#FFE042:borderw=4:bordercolor=black@0.92:box=1:boxcolor=black@0.42:boxborderw=10";
       postExtra.push(
-        `drawtext=fontfile='${fEsc}':textfile='${tEsc}':fontsize=${fontSize}:fontcolor=#FFE042:borderw=4:bordercolor=black@0.92:box=1:boxcolor=black@0.42:boxborderw=10:x=(w-text_w)/2:y=h*0.10:enable='between(t,0.08,3.2)'`,
+        `drawtext=fontfile='${fEsc}':textfile='${tEsc}':fontsize=${fontSize}:${styleParams}:x=(w-text_w)/2:y=h*0.10:enable='between(t,0.08,3.2)'`,
       );
     }
   }
@@ -264,6 +253,7 @@ export async function renderSingleMashupClip(options: {
     }
 
     const n = clip.segments.length;
+    let nextInputIdx = n;
     filterParts.push(`${concatInputs.join("")}concat=n=${n}:v=1:a=1[vout][a_cat]`);
 
     let voiceLabel = "a_cat";
@@ -277,9 +267,23 @@ export async function renderSingleMashupClip(options: {
       voiceLabel = "a_whoosh";
     }
 
+    // Optional v2.0 3s Suspense Hook Voiceover (auto-ducks original audio beneath narration!)
+    const hasVo = Boolean(clip.voiceoverFilePath && fs.existsSync(clip.voiceoverFilePath));
+    if (hasVo && clip.voiceoverFilePath) {
+      const voInputIdx = nextInputIdx++;
+      inputArgs.push("-i", clip.voiceoverFilePath);
+      const voGainDb = Math.max(-12, Math.min(6, clip.voiceoverVolumeDb ?? 0));
+      filterParts.push(
+        `[${voInputIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${voGainDb.toFixed(1)}dB,asplit=2[vo_main][vo_sc]`,
+        `[${voiceLabel}][vo_sc]sidechaincompress=threshold=0.025:ratio=4:attack=20:release=250[v_duck_vo]`,
+        `[v_duck_vo][vo_main]amix=inputs=2:duration=first:normalize=0[a_with_vo]`,
+      );
+      voiceLabel = "a_with_vo";
+    }
+
     const hasBgm = Boolean(clip.bgmFilePath && fs.existsSync(clip.bgmFilePath));
     if (hasBgm && clip.bgmFilePath) {
-      const bgmInputIdx = n;
+      const bgmInputIdx = nextInputIdx++;
       inputArgs.push("-stream_loop", "-1", "-i", clip.bgmFilePath);
       const bgmGainDb = Math.max(-28, Math.min(-6, clip.bgmVolumeDb ?? -16));
       const totalOutSec = Math.max(2, clip.totalDurationSec);

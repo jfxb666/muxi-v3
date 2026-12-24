@@ -6,7 +6,8 @@ import { cancelActiveDuanjuTask } from "./duanju/cut-series";
 import { sharedJobManager } from "./duanju/job-manager";
 import { registerIpcHandlers } from "./ipc/register-ipc";
 import { isTrustedRendererUrl } from "./ipc/trusted-sender";
-import { closeAppStore, getAppStoreDb } from "./storage/app-store";
+import { applyCustomProxyToElectronSession } from "./net/system-fetch";
+import { closeAppStore, getAppSettings, getAppStoreDb } from "./storage/app-store";
 import { logDiagnostic } from "./storage/diagnostic-log";
 
 process.on("uncaughtException", (err) => {
@@ -141,6 +142,7 @@ if (!hasSingleInstanceLock) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     getAppStoreDb();
+    void applyCustomProxyToElectronSession(getAppSettings().httpProxyUrl);
     registerIpcHandlers();
     createMainWindow();
 

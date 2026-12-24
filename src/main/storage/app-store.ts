@@ -14,6 +14,7 @@ import {
   type BackgroundJobDto,
   type ClearCacheResultDto,
   type CutPlanSessionDto,
+  type HookPerformanceGeneDto,
   type MashupDepthMode,
   type MashupOrientationMode,
   type MashupPlanSessionDto,
@@ -95,6 +96,19 @@ export function getAppStoreDb(): DatabaseSync {
       hook_sig TEXT NOT NULL,
       end_sig TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS hook_performance_genes (
+      id TEXT PRIMARY KEY,
+      drama_title TEXT NOT NULL,
+      clip_title TEXT NOT NULL,
+      hook_text TEXT NOT NULL,
+      hook_category TEXT NOT NULL,
+      three_sec_retention_pct REAL NOT NULL,
+      completion_rate_pct REAL NOT NULL,
+      ctr_pct REAL NOT NULL,
+      views_or_spend REAL NOT NULL,
+      score REAL NOT NULL,
+      imported_at TEXT NOT NULL
     );
   `);
   // Safe additive migration for pre-v0.6 SQLite databases missing workflow_kind
@@ -332,6 +346,7 @@ export function getAppSettings(): AppSettingsDto {
     mashupDefaultDepth,
     mashupDefaultOrientation,
     mashupNamingTemplate,
+    httpProxyUrl: getKv("http_proxy_url") ?? "",
     aiVendor: activeProfile.vendor,
     aiBaseUrl: activeProfile.baseUrl,
     aiModel: activeProfile.model,
@@ -415,6 +430,9 @@ export function saveAppSettings(input: SaveSettingsInputDto): AppSettingsDto {
   }
   if (input.mashupNamingTemplate !== undefined) {
     setKv("mashup_naming_template", input.mashupNamingTemplate.trim() || "{drama}-{MMDD}-原创-达-{no}");
+  }
+  if (input.httpProxyUrl !== undefined) {
+    setKv("http_proxy_url", input.httpProxyUrl.trim());
   }
 
   const targetVendor: AiVendorId = input.aiVendor ?? prevActiveVendor;
@@ -859,4 +877,91 @@ export function listPublishedFingerprints(
     endSig: r.end_sig,
     createdAt: r.created_at,
   }));
+}
+
+export function clearPublishedFingerprints(
+  dramaTitle: string,
+  workflowKind?: AppWorkflowKind,
+): number {
+  const db = getAppStoreDb();
+  const dramaKey = normalizeDramaKey(dramaTitle);
+  const res = workflowKind
+    ? db
+        .prepare("DELETE FROM published_fingerprints WHERE drama_key = ? AND workflow_kind = ?")
+        .run(dramaKey, workflowKind)
+    : db.prepare("DELETE FROM published_fingerprints WHERE drama_key = ?").run(dramaKey);
+  return Number(res.changes ?? 0);
+}
+
+export function upsertHookPerformanceGenes(genes: HookPerformanceGeneDto[]): number {
+  if (genes.length === 0) return 0;
+  const db = getAppStoreDb();
+  const stmt = db.prepare(
+    `INSERT OR REPLACE INTO hook_performance_genes (
+      id, drama_title, clip_title, hook_text, hook_category,
+      three_sec_retention_pct, completion_rate_pct, ctr_pct, views_or_spend, score, imported_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  let n = 0;
+  for (const g of genes) {
+    stmt.run(
+      g.id,
+      g.dramaTitle,
+      g.clipTitle,
+      g.hookText,
+      g.hookCategory,
+      g.threeSecRetentionPct,
+      g.completionRatePct,
+      g.ctrPct,
+      g.viewsOrSpend,
+      g.score,
+      g.importedAt,
+    );
+    n++;
+  }
+  return n;
+}
+
+export function listHookPerformanceGenes(limit = 100): HookPerformanceGeneDto[] {
+  const db = getAppStoreDb();
+  const rows = db
+    .prepare(
+      `SELECT id, drama_title, clip_title, hook_text, hook_category,
+              three_sec_retention_pct, completion_rate_pct, ctr_pct, views_or_spend, score, imported_at
+       FROM hook_performance_genes
+       ORDER BY score DESC, imported_at DESC
+       LIMIT ?`,
+    )
+    .all(limit) as Array<{
+    id: string;
+    drama_title: string;
+    clip_title: string;
+    hook_text: string;
+    hook_category: string;
+    three_sec_retention_pct: number;
+    completion_rate_pct: number;
+    ctr_pct: number;
+    views_or_spend: number;
+    score: number;
+    imported_at: string;
+  }>;
+  return rows.map((r) => ({
+    id: r.id,
+    dramaTitle: r.drama_title,
+    clipTitle: r.clip_title,
+    hookText: r.hook_text,
+    hookCategory: r.hook_category,
+    threeSecRetentionPct: Number(r.three_sec_retention_pct) || 0,
+    completionRatePct: Number(r.completion_rate_pct) || 0,
+    ctrPct: Number(r.ctr_pct) || 0,
+    viewsOrSpend: Number(r.views_or_spend) || 0,
+    score: Number(r.score) || 0,
+    importedAt: r.imported_at,
+  }));
+}
+
+export function clearHookPerformanceGenes(): number {
+  const db = getAppStoreDb();
+  const res = db.prepare("DELETE FROM hook_performance_genes").run();
+  return Number(res.changes ?? 0);
 }

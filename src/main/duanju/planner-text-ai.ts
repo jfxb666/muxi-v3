@@ -11,6 +11,7 @@ import type {
 } from "../../shared/duanju-ipc";
 import { aiChatCompletionText, extractFirstJsonObject } from "./ai-gateway";
 import { loadCachedTextAiBatch, saveCachedTextAiBatch } from "./analysis-cache";
+import { buildHookGenePromptGuidance } from "./analytics-flywheel";
 import {
   type ScoredEndCandidate,
   type ScoredOpenCandidate,
@@ -209,8 +210,10 @@ export async function planWithCloudAi(options: {
         `AI 分层通读 ${finishedChunks + 1}/${episodeChunks.length}（${rangeLabel}，${chunkAnchors.length} 句锚点，0 截断）…`,
       );
       const chunkText = chunkAnchors.map(formatAnchorLine).join("\n");
+      const geneHint = buildHookGenePromptGuidance(5);
       const pass1Prompt = [
         `你是爆款短剧投流编剧与剪辑总监（精通中文、英语、西班牙语等多语短剧）。`,
+        ...(geneHint ? [geneHint] : []),
         `请深度阅读《${dramaTitle}》的 ${rangeLabel} 全部台词时间轴（共 ${chunkAnchors.length} 句，请勿忽略本段末尾高潮）：`,
         `1. 若台词/称谓中可推断出真实剧名（如《乌鸦归来》/El Regreso Del Cuervo），填入 detectedTitle，否则留空；`,
         `2. 用 1-2 句中文概括本段（${rangeLabel}）的剧情冲突推进，列出关键人物冲突与高潮节点；`,
@@ -482,9 +485,27 @@ export async function planWithCloudAi(options: {
     if (validPairs.length >= config.clipCount) break;
   }
 
+  const lockedRows = config.lockedRows ?? [];
+  const targetRemaining = Math.max(0, config.clipCount - lockedRows.length);
+  for (const lk of lockedRows) {
+    if (lk.endText) usedEndTexts.add(lk.endText);
+    if (lk.openText) openCounts.set(lk.openText, (openCounts.get(lk.openText) ?? 0) + 1);
+  }
+  const lockedAnchors = lockedRows.map((lk) => ({
+    startAbsSec: lk.startAbsSec,
+    endAbsSec: lk.endAbsSec,
+    startAnchorId: lk.startAnchorId,
+    endAnchorId: lk.endAnchorId,
+    openText: lk.openText,
+    endText: lk.endText,
+  }));
+
   // If AI left slots short, fill deterministically via DP solver (preferring AI candidate pool over raw local rules!)
   const fallbackRowNumbers: number[] = [];
-  if (validPairs.length < config.clipCount) {
+  if (validPairs.length > targetRemaining) {
+    validPairs.length = targetRemaining;
+  }
+  if (validPairs.length < targetRemaining) {
     const dpRes = solveOptimalClipPairs({
       scoredOpens:
         scoredOpens.length > 0
@@ -506,10 +527,12 @@ export async function planWithCloudAi(options: {
       maxBody,
       pacingStrategy: config.pacingStrategy,
       maxSecondCoverage: config.maxSecondCoverage ?? 5,
+      avoidPublishedFingerprints: config.avoidPublishedFingerprints,
+      lockedAnchors,
     });
 
     for (const dpPair of dpRes.pairs) {
-      if (validPairs.length >= config.clipCount) break;
+      if (validPairs.length >= targetRemaining) break;
       if (usedEndTexts.has(dpPair.endAnchor.text)) continue;
       if ((openCounts.get(dpPair.startAnchor.text) ?? 0) >= 2) continue;
       usedEndTexts.add(dpPair.endAnchor.text);

@@ -4,7 +4,9 @@ import {
   type BackgroundJobDto,
   batchExportCompletedJobsSchema,
   clearAppCachesSchema,
+  clearPublishedFingerprintsSchema,
   clipRowActionSchema,
+  clipWaveformSchema,
   downloadUpdateSchema,
   encryptedBackupSchema,
   type EnvInstallProgressDto,
@@ -16,6 +18,7 @@ import {
   fetchProviderModelsSchema,
   generateMashupPlanSchema,
   generatePlanInputSchema,
+  importAnalyticsCsvSchema,
   importLocalMagpieSchema,
   importProvidersPayloadSchema,
   installEnvComponentsSchema,
@@ -38,6 +41,7 @@ import {
   saveAssetBankEntrySchema,
   saveSettingsSchema,
   setWindowThemeSchema,
+  synthesizeHookVoiceoverSchema,
   testProviderModelSchema,
   updateClipRowSchema,
   type UpdateDownloadProgressDto,
@@ -103,18 +107,25 @@ import {
 } from "../duanju/mashup-series";
 import { inspectDramaInputs } from "../duanju/timeline-probe";
 import { exportPublishKit } from "../duanju/publish-kit";
+import { importAnalyticsPerformance } from "../duanju/analytics-flywheel";
+import { generateAndAttachMashupVoiceover } from "../duanju/tts-hook-synthesizer";
+import { extractClipWaveformWindow } from "../duanju/waveform-extractor";
 import {
   auditRuntimeEnvironment,
   installRuntimeEnvironment,
   OFFICIAL_JIANYING_URL,
 } from "../media/env-bootstrap";
 import { detectHardwareH264Encoder } from "../media/ffmpeg";
+import { applyCustomProxyToElectronSession } from "../net/system-fetch";
 import {
   clearAppCaches,
+  clearHookPerformanceGenes,
+  clearPublishedFingerprints,
   deleteJobHistory,
   getAppSettings,
   getStorageHealth,
   listAssetBankEntries,
+  listHookPerformanceGenes,
   listJobHistory,
   listPublishedFingerprints,
   listRecentPlanSessions,
@@ -397,6 +408,49 @@ export function registerIpcHandlers(): void {
     return { count: title ? listPublishedFingerprints(title).length : 0 };
   });
 
+  handleTrusted(IPC_CHANNELS.clearPublishedFingerprints, (_event, rawArg) => {
+    const parsed = clearPublishedFingerprintsSchema.parse(rawArg);
+    return { cleared: clearPublishedFingerprints(parsed.dramaTitle, parsed.workflowKind) };
+  });
+
+  handleTrusted(IPC_CHANNELS.getClipWaveform, async (_event, rawArg) => {
+    const parsed = clipWaveformSchema.parse(rawArg);
+    return extractClipWaveformWindow(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.importAnalyticsCsv, async (event, rawArg) => {
+    const parsed = importAnalyticsCsvSchema.parse(rawArg ?? {});
+    let filePath = parsed.filePath;
+    if (filePath === "__PICK__") {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const opts: Electron.OpenDialogOptions = {
+        title: "选择抖音/快手/千川投流复盘报表 (.csv / .tsv)",
+        properties: ["openFile"],
+        filters: [{ name: "数据报表", extensions: ["csv", "tsv", "txt"] }],
+      };
+      const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+      if (res.canceled || res.filePaths.length === 0) {
+        throw new Error("已取消导入报表");
+      }
+      filePath = res.filePaths[0];
+    }
+    return importAnalyticsPerformance({ csvText: parsed.csvText, filePath });
+  });
+
+  handleTrusted(IPC_CHANNELS.listHookGenes, (_event, rawArg) => {
+    const lim = typeof rawArg === "number" && Number.isFinite(rawArg) ? Math.max(1, Math.min(200, Math.round(rawArg))) : 50;
+    return listHookPerformanceGenes(lim);
+  });
+
+  handleTrusted(IPC_CHANNELS.clearHookGenes, () => {
+    return { cleared: clearHookPerformanceGenes() };
+  });
+
+  handleTrusted(IPC_CHANNELS.synthesizeHookVoiceover, async (_event, rawArg) => {
+    const parsed = synthesizeHookVoiceoverSchema.parse(rawArg);
+    return generateAndAttachMashupVoiceover(parsed);
+  });
+
   handleTrusted(IPC_CHANNELS.checkForUpdates, async () => {
     return checkForGitHubUpdates(app.getVersion());
   });
@@ -406,6 +460,7 @@ export function registerIpcHandlers(): void {
     return downloadAndLaunchGitHubUpdate({
       downloadUrl: parsed.downloadUrl,
       fileName: parsed.fileName,
+      expectedSha256: parsed.expectedSha256 ?? null,
       onProgress: broadcastUpdateDownloadProgress,
       launchFile: (filePath) => shell.openPath(filePath),
     });
@@ -440,6 +495,9 @@ export function registerIpcHandlers(): void {
     const parsed = saveSettingsSchema.parse(rawArg);
     const saved = saveAppSettings(parsed);
     sharedJobManager.setLimits(saved.maxConcurrentAiJobs, saved.maxConcurrentMediaJobs);
+    if (parsed.httpProxyUrl !== undefined) {
+      void applyCustomProxyToElectronSession(saved.httpProxyUrl);
+    }
     return saved;
   });
 

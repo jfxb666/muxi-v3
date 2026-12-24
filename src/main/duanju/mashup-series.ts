@@ -31,6 +31,7 @@ import { probeMedia, runFfmpegBuffer } from "../media/ffmpeg";
 import {
   getAppSettings,
   listAssetBankEntries,
+  listPublishedFingerprints,
   loadMashupSession,
   loadPlanSession,
   recordPublishedFingerprints,
@@ -45,6 +46,7 @@ import {
 } from "./cut-series";
 import { writeMashupMultiTimelineJianyingDraft } from "./jianying-direct-writer";
 import { type AsyncSemaphore, sharedJobManager } from "./job-manager";
+import { computeDramaFingerprint, loadCachedSubtitles } from "./analysis-cache";
 import { analyzeMashupSourcesDeep } from "./mashup-analyzer";
 import {
   buildDedupRecipe,
@@ -54,7 +56,7 @@ import {
   planMashupClips,
   validateMashupPlan,
 } from "./mashup-planner";
-import { clampUserVolumeOffsetDb } from "./mashup-policy";
+import { clampUserVolumeOffsetDb, rebalanceClipSegmentGains } from "./mashup-policy";
 import {
   exportMashupMp4Clips,
   renderMashupTransitionPreviewMp4,
@@ -338,6 +340,9 @@ export async function generateMashupPlanSession(
     : [];
 
   const effectiveDramaTitle = input.customDramaTitle?.trim() || analysis.inspection.dramaTitle;
+  const avoidPublishedFingerprints = listPublishedFingerprints(effectiveDramaTitle).filter(
+    (fp) => fp.workflowKind === "mashup",
+  );
 
   const tPlan = Date.now();
   emit({ stage: "plan", percent: 74, message: "AI 首席编剧与导演正在精读全源剧情、严控时长并终审…" });
@@ -364,6 +369,7 @@ export async function generateMashupPlanSession(
       splicePolicy,
       useAiRanking: input.useAiRanking !== false,
       enableTransitionWhoosh: input.enableTransitionWhoosh ?? depthMode !== "hook_swap",
+      avoidPublishedFingerprints,
       onProgress: (pct, message, detail) => {
         emit({ stage: "plan", percent: pct, message, detail });
       },
@@ -430,6 +436,7 @@ export async function generateMashupPlanSession(
     outros: analysis.inspection.outros,
     clips: clipsWithThumbs,
     orientationGroups: planned.orientationGroups,
+    avoidedPublishedCount: planned.avoidedPublishedCount,
     validation: planned.validation,
   };
 
@@ -498,8 +505,24 @@ export async function rerunMashupAiReview(
     summary: `复用原片缓存 ${analysis.sources.length} 源（音频缓存=${analysis.cacheHits.audio ? "命中" : "重建"}，字幕缓存=${analysis.cacheHits.subtitles ? "命中" : "重建"}）`,
   });
 
+  const lockedSet = new Set(input.lockedClipNos ?? []);
+  const lockedClips =
+    lockedSet.size > 0
+      ? existing.clips.filter((c) => lockedSet.has(c.no)).map((c) => ({ ...c, locked: true }))
+      : [];
+  const avoidPublishedFingerprints = listPublishedFingerprints(existing.dramaTitle).filter(
+    (fp) => fp.workflowKind === "mashup",
+  );
+
   const tPlan = Date.now();
-  emit({ stage: "plan", percent: 50, message: "正在使用当前 AI 模型重新执行首席编剧、严控时长求解与 Critic 终审…" });
+  emit({
+    stage: "plan",
+    percent: 50,
+    message:
+      lockedClips.length > 0
+        ? `已锁定保留 ${lockedClips.length} 条，正在为其余 ${Math.max(0, existing.targetClipCount - lockedClips.length)} 条重新执行 AI 导演编排…`
+        : "正在使用当前 AI 模型重新执行首席编剧、严控时长求解与 Critic 终审…",
+  });
   const planned = await planMashupClips({
     dramaTitle: existing.dramaTitle,
     sources: analysis.sources,
@@ -521,6 +544,8 @@ export async function rerunMashupAiReview(
     splicePolicy,
     useAiRanking: aiQualityMode !== "fast_rules",
     enableTransitionWhoosh: existing.clips[0]?.dedupRecipe.addTransitionWhoosh ?? existing.depthMode !== "hook_swap",
+    avoidPublishedFingerprints,
+    lockedClips,
     onProgress: (pct, message, detail) => {
       emit({ stage: "plan", percent: Math.max(50, Math.min(92, pct)), message, detail });
     },
@@ -530,17 +555,21 @@ export async function rerunMashupAiReview(
     stage: "dp_pair",
     status: planned.aiDegradedReason ? "fallback" : "done",
     elapsedMs: Date.now() - tPlan,
-    summary: `重新 AI 审核产出 ${planned.clips.length} 条（规划器 ${planned.plannerUsed}，导演均分 ${planned.validation.avgDirectorQualityScore ?? 0}，原创度 ${planned.validation.avgOriginalityScore}）`,
+    summary: `重新 AI 审核产出 ${planned.clips.length} 条（锁定保留 ${lockedClips.length} 条，规划器 ${planned.plannerUsed}，导演均分 ${planned.validation.avgDirectorQualityScore ?? 0}，原创度 ${planned.validation.avgOriginalityScore}）`,
   });
 
   const tThumbs = Date.now();
-  emit({ stage: "plan", percent: 94, message: `正在刷新 ${planned.clips.length} 条成片节点缩略图…` });
-  const clipsWithThumbs = await populateMashupClipThumbnails(planned.clips, signal);
+  const needThumbClips = planned.clips.filter((c) => !c.locked || !c.openThumbDataUrl);
+  emit({ stage: "plan", percent: 94, message: `正在刷新 ${needThumbClips.length} 条成片节点缩略图…` });
+  const refreshedThumbs =
+    needThumbClips.length > 0 ? await populateMashupClipThumbnails(needThumbClips, signal) : [];
+  const thumbByNo = new Map(refreshedThumbs.map((c) => [c.no, c]));
+  const clipsWithThumbs = planned.clips.map((c) => thumbByNo.get(c.no) ?? c);
   stages.push({
     stage: "thumbs",
     status: "done",
     elapsedMs: Date.now() - tThumbs,
-    summary: `已刷新 ${clipsWithThumbs.length * 3} 张节点缩略图`,
+    summary: `已刷新 ${refreshedThumbs.length * 3} 张节点缩略图`,
   });
 
   const updated: MashupPlanSessionDto = {
@@ -562,6 +591,7 @@ export async function rerunMashupAiReview(
     outros: analysis.inspection.outros,
     clips: clipsWithThumbs,
     orientationGroups: planned.orientationGroups,
+    avoidedPublishedCount: planned.avoidedPublishedCount,
     validation: planned.validation,
   };
 
@@ -647,8 +677,12 @@ export async function updateMashupClip(input: {
   enableFlashTransition?: boolean;
   enableHookTitleBanner?: boolean;
   hookTitleText?: string;
+  hookTitleStyle?: "viral_yellow" | "alert_red" | "news_white" | "cinema_gold";
   bgmFilePath?: string | null;
   bgmVolumeDb?: number;
+  voiceoverFilePath?: string | null;
+  voiceoverText?: string;
+  voiceoverVolumeDb?: number;
   deleteClip?: boolean;
 }): Promise<MashupPlanSessionDto> {
   const session = loadMashupSession(input.sessionId);
@@ -777,6 +811,7 @@ export async function updateMashupClip(input: {
       enableFlashTransition: prevRecipe.enableFlashTransition,
       enableHookTitleBanner: prevRecipe.enableHookTitleBanner,
       hookTitleText: prevRecipe.hookTitleText,
+      hookTitleStyle: prevRecipe.hookTitleStyle,
     };
   }
   if (input.userVolumeGainDb !== undefined) {
@@ -849,11 +884,34 @@ export async function updateMashupClip(input: {
   if (input.hookTitleText !== undefined) {
     clip.dedupRecipe.hookTitleText = input.hookTitleText.trim() || undefined;
   }
+  if (input.hookTitleStyle !== undefined) {
+    clip.dedupRecipe.hookTitleStyle = input.hookTitleStyle;
+  }
   if (input.bgmFilePath !== undefined) {
     clip.bgmFilePath = input.bgmFilePath;
   }
   if (input.bgmVolumeDb !== undefined) {
     clip.bgmVolumeDb = Math.max(-30, Math.min(-4, input.bgmVolumeDb));
+  }
+  if (input.voiceoverFilePath !== undefined) {
+    clip.voiceoverFilePath = input.voiceoverFilePath;
+    if (input.voiceoverFilePath === null) {
+      clip.voiceoverText = undefined;
+    }
+  }
+  if (input.voiceoverText !== undefined) {
+    clip.voiceoverText = input.voiceoverText.trim() || undefined;
+  }
+  if (input.voiceoverVolumeDb !== undefined) {
+    clip.voiceoverVolumeDb = Math.max(-12, Math.min(6, input.voiceoverVolumeDb));
+  }
+
+  // Re-apply cross-source loudness balance whenever user swaps hook/body source!
+  if (input.hookSourceId || input.bodySourceId || input.mineHookFromBody) {
+    const lufsMap = new Map<string, number | null>(
+      session.sources.map((s) => [s.id, s.loudnessLufs ?? null]),
+    );
+    clip.segments = rebalanceClipSegmentGains(clip.segments, lufsMap);
   }
 
   // Refresh opening thumbnail whenever hook source or flashback climax hook changed
@@ -1261,10 +1319,50 @@ export async function exportMashupSessionToJianyingDraft(
   const draftName = input.draftName?.trim() || session.draftName;
 
   onProgress?.({ stage: "draft", percent: 20, message: `正在写入剪映多时间线混剪草稿「${draftName}」…` });
+  let subtitlesBySourceId: Map<string, import("./subtitle-extractor").SubtitleLine[]> | undefined;
+  if (input.includeSubtitleTrack) {
+    const activeSources = session.sources.filter((s) => !s.isDuplicateOfId);
+    let absCursor = 0;
+    const pseudoEps: EpisodeItemDto[] = activeSources.map((s, idx) => {
+      const ep: EpisodeItemDto = {
+        episodeNum: idx + 1,
+        fileName: s.fileName,
+        filePath: s.filePath,
+        durationSec: s.durationSec,
+        absStartSec: absCursor,
+        width: s.width,
+        height: s.height,
+        fps: s.fps,
+        hasAudio: s.hasAudio,
+      };
+      absCursor += s.durationSec;
+      return ep;
+    });
+    const fpBase = computeDramaFingerprint(pseudoEps);
+    const cached =
+      loadCachedSubtitles(`mashup_dual_${fpBase}`) ?? loadCachedSubtitles(`mashup_${fpBase}`);
+    if (cached && cached.lines.length > 0) {
+      subtitlesBySourceId = new Map();
+      for (let i = 0; i < activeSources.length; i++) {
+        const src = activeSources[i];
+        const ep = pseudoEps[i];
+        const lines = cached.lines
+          .filter((l) => l.episodeNum === i + 1)
+          .map((l) => ({
+            ...l,
+            absStartSec: Math.max(0, l.absStartSec - ep.absStartSec),
+            absEndSec: Math.max(0, l.absEndSec - ep.absStartSec),
+          }));
+        subtitlesBySourceId.set(src.id, lines);
+      }
+    }
+  }
   const result = await writeMashupMultiTimelineJianyingDraft({
     draftsRoot,
     draftName,
     clips: session.clips,
+    includeSubtitleTrack: Boolean(input.includeSubtitleTrack),
+    subtitlesBySourceId,
   });
 
   try {

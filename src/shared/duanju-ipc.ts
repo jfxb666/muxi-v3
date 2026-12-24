@@ -281,6 +281,9 @@ export interface MashupSegmentDto {
   gainDb: number;
 }
 
+export type CoverPosterStyle = "raw" | "viral_yellow" | "alert_red" | "cinema_gold";
+export type HookTitleStyle = "viral_yellow" | "alert_red" | "news_white" | "cinema_gold";
+
 export interface MashupDedupRecipeDto {
   speedRatio: number;
   zoomRatio: number;
@@ -295,6 +298,7 @@ export interface MashupDedupRecipeDto {
   enableFlashTransition?: boolean;
   enableHookTitleBanner?: boolean;
   hookTitleText?: string;
+  hookTitleStyle?: HookTitleStyle;
 }
 
 export interface MashupOriginalityScoreDto {
@@ -330,6 +334,9 @@ export interface MashupClipDto {
   userVolumeGainDb?: number;
   bgmFilePath?: string | null;
   bgmVolumeDb?: number;
+  voiceoverFilePath?: string | null;
+  voiceoverText?: string;
+  voiceoverVolumeDb?: number;
   hookText: string;
   endText: string;
   openThumbDataUrl?: string | null;
@@ -338,6 +345,7 @@ export interface MashupClipDto {
   aiScore?: number;
   whyThisCombo?: string;
   rejectedComboNotes?: Array<{ label: string; whyWeaker: string }>;
+  locked?: boolean;
 }
 
 export interface MashupValidationSummaryDto {
@@ -391,6 +399,7 @@ export interface MashupPlanSessionDto {
   outros: OutroItemDto[];
   clips: MashupClipDto[];
   orientationGroups: Array<{ orientation: "portrait" | "landscape"; count: number }>;
+  avoidedPublishedCount?: number;
   runLedgerSummary?: RunLedgerSummaryDto;
   validation: MashupValidationSummaryDto;
 }
@@ -453,6 +462,7 @@ export interface RerunMashupAiInputDto {
   minDurationSec?: number;
   maxDurationSec?: number;
   softMaxOverrunSec?: number;
+  lockedClipNos?: number[];
 }
 
 export interface AssetBankEntryDto {
@@ -629,6 +639,7 @@ export interface ExportPublishKitInputDto {
   sessionId: string;
   workflowKind: AppWorkflowKind;
   outputDir?: string;
+  coverStyle?: CoverPosterStyle;
 }
 
 export interface ExportPublishKitResultDto {
@@ -664,10 +675,72 @@ export interface PublishedFingerprintRecordDto {
   createdAt: string;
 }
 
+export interface ClipWaveformInputDto {
+  sessionId: string;
+  workflowKind: AppWorkflowKind;
+  clipNo: number;
+  target: "open" | "end" | "hook_end";
+}
+
+export interface ClipWaveformResultDto {
+  windowStartSec: number;
+  windowEndSec: number;
+  currentCutSec: number;
+  sampleStepSec: number;
+  speechThresholdNorm: number;
+  peaks: number[];
+  minAllowedSec: number;
+  maxAllowedSec: number;
+}
+
+export interface HookPerformanceGeneDto {
+  id: string;
+  dramaTitle: string;
+  clipTitle: string;
+  hookText: string;
+  hookCategory: string;
+  threeSecRetentionPct: number;
+  completionRatePct: number;
+  ctrPct: number;
+  viewsOrSpend: number;
+  score: number;
+  importedAt: string;
+}
+
+export interface ImportAnalyticsCsvInputDto {
+  csvText?: string;
+  filePath?: string;
+}
+
+export interface ImportAnalyticsCsvResultDto {
+  importedCount: number;
+  matchedHooksCount: number;
+  totalGenes: number;
+  topGenes: HookPerformanceGeneDto[];
+}
+
+export interface SynthesizeHookVoiceoverInputDto {
+  sessionId: string;
+  clipNo: number;
+  text: string;
+  rate?: number;
+  voiceHint?: string;
+}
+
+export interface SynthesizeHookVoiceoverResultDto {
+  filePath: string;
+  durationSec: number;
+  engine: "windows_sapi" | "cloud_tts";
+  text: string;
+  audioDataUrl: string;
+  session: MashupPlanSessionDto;
+}
+
 export interface UpdateInstallerAssetDto {
   name: string;
   downloadUrl: string;
   sizeBytes: number;
+  expectedSha256?: string | null;
 }
 
 export interface UpdateCheckResultDto {
@@ -697,6 +770,7 @@ export interface UpdateDownloadResultDto {
   filePath: string;
   launched: boolean;
   message: string;
+  sha256?: string;
 }
 
 export interface EpisodeItemDto {
@@ -941,6 +1015,7 @@ export interface CutRowDto {
   rationale?: ClipRationaleDto;
   openThumbDataUrl?: string | null;
   endThumbDataUrl?: string | null;
+  locked?: boolean;
 }
 
 export interface PlanValidationSummaryDto {
@@ -983,6 +1058,7 @@ export interface CutPlanSessionDto {
   overlay: OverlayPreviewDto | null;
   anchors: SentenceAnchorDto[];
   rows: CutRowDto[];
+  avoidedPublishedCount?: number;
   validation: PlanValidationSummaryDto;
 }
 
@@ -1117,6 +1193,7 @@ export interface ExportJianyingDraftInputDto {
   draftsRoot?: string;
   includeAuditBundle?: boolean;
   auditOutputDir?: string;
+  includeSubtitleTrack?: boolean;
 }
 
 export interface ExportJianyingDraftResultDto {
@@ -1197,6 +1274,7 @@ export interface AppSettingsDto {
   mashupDefaultDepth?: MashupDepthMode;
   mashupDefaultOrientation?: MashupOrientationMode;
   mashupNamingTemplate?: string;
+  httpProxyUrl?: string;
   aiVendor: AiVendorId;
   aiBaseUrl: string;
   aiModel: string;
@@ -1230,6 +1308,7 @@ export interface SaveSettingsInputDto {
   mashupDefaultDepth?: MashupDepthMode;
   mashupDefaultOrientation?: MashupOrientationMode;
   mashupNamingTemplate?: string;
+  httpProxyUrl?: string;
   aiVendor?: AiVendorId;
   aiBaseUrl?: string;
   aiModel?: string;
@@ -1278,6 +1357,7 @@ export const generatePlanInputSchema = z.object({
 export const rerunSeriesAiSchema = z.object({
   sessionId: z.string().min(1),
   analysisMode: z.enum(["auto", "vision_direct", "text_ai"]).optional(),
+  lockedRowNos: z.array(z.number().int().min(1)).max(40).optional(),
 });
 
 export const previewClipAudioSchema = z.object({
@@ -1330,6 +1410,7 @@ export const exportDraftInputSchema = z.object({
   draftsRoot: z.string().optional(),
   includeAuditBundle: z.boolean().optional(),
   auditOutputDir: z.string().optional(),
+  includeSubtitleTrack: z.boolean().optional(),
 });
 
 export const exportMp4InputSchema = z.object({
@@ -1374,6 +1455,7 @@ export const saveSettingsSchema = z.object({
   mashupDefaultDepth: z.enum(["hook_swap", "deep_remix", "long_mine"]).optional(),
   mashupDefaultOrientation: z.enum(["auto_group", "force_portrait", "force_landscape"]).optional(),
   mashupNamingTemplate: z.string().max(120).optional(),
+  httpProxyUrl: z.string().max(260).optional(),
   aiVendor: z.enum(["deepseek", "doubao", "qwen", "kimi", "gemini", "custom"]).optional(),
   aiBaseUrl: z.string().optional(),
   aiModel: z.string().optional(),
@@ -1510,6 +1592,7 @@ export const rerunMashupAiSchema = z.object({
   minDurationSec: z.number().min(15).max(1800).optional(),
   maxDurationSec: z.number().min(20).max(3600).optional(),
   softMaxOverrunSec: z.number().min(0).max(120).optional(),
+  lockedClipNos: z.array(z.number().int().min(1)).max(40).optional(),
 });
 
 export const updateMashupSourceBoundarySchema = z.object({
@@ -1530,14 +1613,18 @@ export const updateMashupClipSchema = z.object({
   outroId: z.string().nullable().optional(),
   depthMode: z.enum(["hook_swap", "deep_remix", "long_mine"]).optional(),
   userVolumeGainDb: z.number().min(-6).max(6).optional(),
-  hookTrimDeltaSec: z.number().min(-2).max(2).optional(),
+  hookTrimDeltaSec: z.number().min(-5).max(5).optional(),
   mineHookFromBody: z.boolean().optional(),
   enableSmartFrameDrop: z.boolean().optional(),
   enableFlashTransition: z.boolean().optional(),
   enableHookTitleBanner: z.boolean().optional(),
   hookTitleText: z.string().max(40).optional(),
+  hookTitleStyle: z.enum(["viral_yellow", "alert_red", "news_white", "cinema_gold"]).optional(),
   bgmFilePath: z.string().nullable().optional(),
   bgmVolumeDb: z.number().min(-30).max(-4).optional(),
+  voiceoverFilePath: z.string().nullable().optional(),
+  voiceoverText: z.string().max(120).optional(),
+  voiceoverVolumeDb: z.number().min(-12).max(6).optional(),
   deleteClip: z.boolean().optional(),
 });
 
@@ -1592,6 +1679,7 @@ export interface DuanjuBridge {
   rerunSeriesAi(input: {
     sessionId: string;
     analysisMode?: "auto" | "vision_direct" | "text_ai";
+    lockedRowNos?: number[];
   }): Promise<CutPlanSessionDto>;
   nudgeClipSentence(input: NudgeClipInputDto): Promise<CutPlanSessionDto>;
   updateClipRow(input: UpdateClipRowInputDto): Promise<CutPlanSessionDto>;
@@ -1690,8 +1778,12 @@ export interface DuanjuBridge {
     enableFlashTransition?: boolean;
     enableHookTitleBanner?: boolean;
     hookTitleText?: string;
+    hookTitleStyle?: HookTitleStyle;
     bgmFilePath?: string | null;
     bgmVolumeDb?: number;
+    voiceoverFilePath?: string | null;
+    voiceoverText?: string;
+    voiceoverVolumeDb?: number;
     deleteClip?: boolean;
   }): Promise<MashupPlanSessionDto>;
   previewMashupAudio(input: {
@@ -1750,14 +1842,27 @@ export interface DuanjuBridge {
     filePath: string;
   }): Promise<ImportEncryptedBackupResultDto>;
   getFingerprintStats(dramaTitle: string): Promise<{ count: number }>;
+  clearPublishedFingerprints(
+    dramaTitle: string,
+    workflowKind?: AppWorkflowKind,
+  ): Promise<{ cleared: number }>;
   // v1.2 GitHub Releases Auto-Update Center
   checkForUpdates(): Promise<UpdateCheckResultDto>;
   downloadAndInstallUpdate(input: {
     downloadUrl: string;
     fileName: string;
+    expectedSha256?: string | null;
   }): Promise<UpdateDownloadResultDto>;
   openReleasePage(url?: string): Promise<{ ok: boolean }>;
   onUpdateDownloadProgress(callback: (event: UpdateDownloadProgressDto) => void): () => void;
+  // v2.0 Visual Waveform, Analytics Flywheel & TTS Hook Voiceover
+  getClipWaveform(input: ClipWaveformInputDto): Promise<ClipWaveformResultDto>;
+  importAnalyticsCsv(input: ImportAnalyticsCsvInputDto): Promise<ImportAnalyticsCsvResultDto>;
+  listHookGenes(limit?: number): Promise<HookPerformanceGeneDto[]>;
+  clearHookGenes(): Promise<{ cleared: number }>;
+  synthesizeHookVoiceover(
+    input: SynthesizeHookVoiceoverInputDto,
+  ): Promise<SynthesizeHookVoiceoverResultDto>;
 }
 
 export const encryptedBackupSchema = z.object({
@@ -1768,6 +1873,12 @@ export const encryptedBackupSchema = z.object({
 export const downloadUpdateSchema = z.object({
   downloadUrl: z.string().url(),
   fileName: z.string().min(1).max(160),
+  expectedSha256: z.string().regex(/^[0-9a-fA-F]{64}$/).nullable().optional(),
+});
+
+export const clearPublishedFingerprintsSchema = z.object({
+  dramaTitle: z.string().min(1),
+  workflowKind: z.enum(["series", "mashup"]).optional(),
 });
 
 export const clearAppCachesSchema = z.enum(["previews", "analysis", "all"]);
@@ -1788,4 +1899,25 @@ export const exportPublishKitSchema = z.object({
   sessionId: z.string().min(1),
   workflowKind: z.enum(["series", "mashup"]),
   outputDir: z.string().optional(),
+  coverStyle: z.enum(["raw", "viral_yellow", "alert_red", "cinema_gold"]).optional(),
+});
+
+export const clipWaveformSchema = z.object({
+  sessionId: z.string().min(1),
+  workflowKind: z.enum(["series", "mashup"]),
+  clipNo: z.number().int().min(1),
+  target: z.enum(["open", "end", "hook_end"]),
+});
+
+export const importAnalyticsCsvSchema = z.object({
+  csvText: z.string().max(2_000_000).optional(),
+  filePath: z.string().max(500).optional(),
+});
+
+export const synthesizeHookVoiceoverSchema = z.object({
+  sessionId: z.string().min(1),
+  clipNo: z.number().int().min(1),
+  text: z.string().min(2).max(80),
+  rate: z.number().min(0.8).max(1.5).optional(),
+  voiceHint: z.string().max(80).optional(),
 });

@@ -102,6 +102,7 @@ export function UpdateCenterModal({
       const res = await window.muxi.downloadAndInstallUpdate({
         downloadUrl: checkResult.installerAsset.downloadUrl,
         fileName: checkResult.installerAsset.name,
+        expectedSha256: checkResult.installerAsset.expectedSha256 ?? null,
       });
       onToast?.(res.message, res.ok ? "success" : "warn");
     } catch (err) {

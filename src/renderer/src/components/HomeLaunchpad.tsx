@@ -1,6 +1,8 @@
 import {
   ArrowRight,
+  BarChart3,
   Clock,
+  Command,
   Cpu,
   Film,
   Layers,
@@ -20,10 +22,13 @@ interface HomeLaunchpadProps {
   env: EnvironmentStatusDto | null;
   recentSessions: RecentSessionSummaryDto[];
   jobs: BackgroundJobDto[];
+  hookGeneCount?: number;
   onEnterSeries: () => void;
   onEnterMashup: () => void;
   onOpenRecent: (item: RecentSessionSummaryDto) => void;
   onOpenSettings: () => void;
+  onOpenAnalytics?: () => void;
+  onOpenCommandPalette?: () => void;
   onOpenEnvSetup: () => void;
   onOpenUpdateCenter?: () => void;
   hasUpdateAvailable?: boolean;
@@ -33,10 +38,13 @@ export function HomeLaunchpad({
   env,
   recentSessions,
   jobs,
+  hookGeneCount = 0,
   onEnterSeries,
   onEnterMashup,
   onOpenRecent,
   onOpenSettings,
+  onOpenAnalytics,
+  onOpenCommandPalette,
   onOpenEnvSetup,
   onOpenUpdateCenter,
   hasUpdateAvailable,
@@ -57,7 +65,7 @@ export function HomeLaunchpad({
               title="点击检查 GitHub 新版本并查看完整版本更新日志"
             >
               <Sparkles size={11} />
-              <span>MUXI v{env?.appVersion || "1.2.0"} · 双工作流短剧与混剪工作台</span>
+              <span>MUXI v{env?.appVersion || "2.0.0"} · MCN 商业旗舰短剧与混剪工作台</span>
               {hasUpdateAvailable && (
                 <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9.5px] font-bold bg-[var(--ios-purple)] text-white">
                   有更新
@@ -104,6 +112,29 @@ export function HomeLaunchpad({
               )}
             </div>
             <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              {onOpenCommandPalette && (
+                <button
+                  type="button"
+                  onClick={onOpenCommandPalette}
+                  className="ios-btn-glass ios-press px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5"
+                  title="打开全局快速命令面板 (Ctrl+K)"
+                >
+                  <Command size={12} />
+                  <span>快速跳转</span>
+                  <kbd className="font-mono text-[10px] opacity-75">Ctrl+K</kbd>
+                </button>
+              )}
+              {onOpenAnalytics && (
+                <button
+                  type="button"
+                  onClick={onOpenAnalytics}
+                  className="ios-btn-tinted ios-press px-3 py-1.5 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5"
+                  title="导入抖音/快手投流复盘 CSV，自动提炼爆款钩子基因反哺 AI 导演"
+                >
+                  <BarChart3 size={12} />
+                  <span>{hookGeneCount > 0 ? `投流基因库 (${hookGeneCount})` : "投流数据飞轮"}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenEnvSetup}
@@ -167,9 +198,9 @@ export function HomeLaunchpad({
             </div>
 
             <ul className="space-y-1 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
-              <li>• 支持总目录多剧通宵批量入队 · 开头/结尾 100% 唯一</li>
-              <li>• Step 2 5 秒真实音画试看 + ↑/↓ 快捷键极速审片</li>
-              <li>• 自动封面 + 剪映切点标记 + 爆款标题运营表 .csv</li>
+              <li>• 二刷防撞库 + 单卡锁定局部重排 + 总目录多剧通宵入队</li>
+              <li>• Step 2 5 秒真实音画试看 + 0.02s 可视 PCM 音频波形精修</li>
+              <li>• 爆款海报压字封面 + 剪映可编辑台词字幕轨 + 运营表 .csv</li>
             </ul>
           </div>
 
@@ -217,9 +248,9 @@ export function HomeLaunchpad({
             </div>
 
             <ul className="space-y-1 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
-              <li>• 跨源定位前贴分界点 + 严守 1–3% 微缩放与 -2dB 内响度</li>
-              <li>• 5 秒跨切点音画试看 + 一键重跑 AI 导演审核免重扫</li>
-              <li>• 成片自动 QC 质检门禁 + 爆款封面标题运营表 .csv</li>
+              <li>• 深度过原创三板斧 + 跨源响度拉齐 + 切点防残影闪帧</li>
+              <li>• 零 Key 3 秒悬念配音前贴 + 自动闪避 BGM + 4 套花字预设</li>
+              <li>• 爆款海报压字封面 + 投流基因库飞轮 + 剪映可编辑字幕轨</li>
             </ul>
           </div>
 

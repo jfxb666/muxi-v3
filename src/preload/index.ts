@@ -34,6 +34,14 @@ const bridge: DuanjuBridge = {
   importEncryptedBackup: (input) => ipcRenderer.invoke(IPC_CHANNELS.importEncryptedBackup, input),
   getFingerprintStats: (dramaTitle) =>
     ipcRenderer.invoke(IPC_CHANNELS.getFingerprintStats, dramaTitle),
+  clearPublishedFingerprints: (dramaTitle, workflowKind) =>
+    ipcRenderer.invoke(IPC_CHANNELS.clearPublishedFingerprints, { dramaTitle, workflowKind }),
+  getClipWaveform: (input) => ipcRenderer.invoke(IPC_CHANNELS.getClipWaveform, input),
+  importAnalyticsCsv: (input) => ipcRenderer.invoke(IPC_CHANNELS.importAnalyticsCsv, input),
+  listHookGenes: (limit) => ipcRenderer.invoke(IPC_CHANNELS.listHookGenes, limit),
+  clearHookGenes: () => ipcRenderer.invoke(IPC_CHANNELS.clearHookGenes),
+  synthesizeHookVoiceover: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.synthesizeHookVoiceover, input),
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates),
   downloadAndInstallUpdate: (input) => ipcRenderer.invoke(IPC_CHANNELS.downloadUpdate, input),
   openReleasePage: (url) => ipcRenderer.invoke(IPC_CHANNELS.openReleasePage, url),

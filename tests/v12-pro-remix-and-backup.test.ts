@@ -248,7 +248,8 @@ describe("v1.2 Pro Remix, Auto-Ducking BGM, Fingerprints & AES-256-GCM Machine B
     ]);
     expect(asset?.name).toBe("MUXI-Setup-2.0.0.exe");
     expect(MUXI_RELEASE_HISTORY.length).toBeGreaterThanOrEqual(5);
-    expect(MUXI_RELEASE_HISTORY[0].version).toBe("1.2.0");
+    expect(MUXI_RELEASE_HISTORY[0].version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(MUXI_RELEASE_HISTORY.some((e) => e.version === "1.2.0")).toBe(true);
     expect(MUXI_RELEASE_HISTORY[0].tier).toBe("major");
   });
 

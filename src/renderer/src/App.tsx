@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Command,
   Copy,
   FileText,
   History,
@@ -12,7 +13,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   BatchExportCompletedResultDto,
   RecentSessionSummaryDto,
@@ -21,13 +22,14 @@ import type {
 import muxiAppIcon from "./assets/muxi-app-icon.png";
 import { AppleProgressHud, AppleSegmentedControl } from "./components/AppleUi";
 import { MuxiSplashScreen } from "./components/CinematicLoader";
+import { CommandPaletteModal, type CommandPaletteAction } from "./components/CommandPaletteModal";
 import { EnvSetupModal } from "./components/EnvSetupModal";
 import { HomeLaunchpad } from "./components/HomeLaunchpad";
 import { JobDock } from "./components/JobDock";
 import { MashupStep1Inputs } from "./components/MashupStep1Inputs";
 import { MashupStep2Review } from "./components/MashupStep2Review";
 import { MashupStep3Deliver } from "./components/MashupStep3Deliver";
-import { HistorySheet, SettingsSheet } from "./components/Modals";
+import { HistorySheet, SettingsSheet, type SettingsTabId } from "./components/Modals";
 import { QuickModelSwitcher } from "./components/QuickModelSwitcher";
 import { RunLogDrawer } from "./components/RunLogDrawer";
 import { Step1Inputs } from "./components/Step1Inputs";
@@ -83,7 +85,31 @@ export function App() {
   const [envModalOpen, setEnvModalOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResultDto | null>(null);
+  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId | undefined>(undefined);
+  const [hookGeneCount, setHookGeneCount] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const openSettingsAtTab = useCallback(
+    (tab?: SettingsTabId) => {
+      setSettingsInitialTab(tab);
+      wf.setSettingsOpen(true);
+    },
+    [wf],
+  );
+
+  const refreshHookGeneCount = useCallback(async () => {
+    try {
+      const genes = await window.muxi.listHookGenes?.(100);
+      if (Array.isArray(genes)) setHookGeneCount(genes.length);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshHookGeneCount();
+  }, [refreshHookGeneCount, wf.settingsOpen]);
 
   const pushToast = useCallback((message: string, tone: ToastTone = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -125,6 +151,10 @@ export function App() {
 
       if (e.key === "Escape") {
         if (e.defaultPrevented) return;
+        if (cmdPaletteOpen) {
+          setCmdPaletteOpen(false);
+          return;
+        }
         if (mashup.videoPreview) {
           mashup.closeVideoPreview();
           return;
@@ -147,9 +177,16 @@ export function App() {
         }
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdPaletteOpen((v) => !v);
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key === ",") {
         e.preventDefault();
-        wf.setSettingsOpen(!wf.settingsOpen);
+        if (wf.settingsOpen) wf.setSettingsOpen(false);
+        else openSettingsAtTab("ai");
         return;
       }
 
@@ -170,14 +207,119 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     activeSessionId,
+    cmdPaletteOpen,
     envModalOpen,
     updateModalOpen,
     mashup.videoPreview,
     mashup.closeVideoPreview,
+    openSettingsAtTab,
     wf.runLogOpen,
     wf.settingsOpen,
     wf.historyOpen,
   ]);
+
+  const commandActions = useMemo<CommandPaletteAction[]>(
+    () => [
+      {
+        id: "go-home",
+        label: "返回首页驾驶舱",
+        subtitle: "双工作流入口与历史项目总览",
+        group: "工作流",
+        keywords: "home 首页 开始页 launchpad",
+        onSelect: () => wf.setActiveView("home"),
+      },
+      {
+        id: "go-series",
+        label: "进入「原片短剧切片」工作流",
+        subtitle: "高光开头 + 悬念结尾 + 04 静音闸门批量出片",
+        group: "工作流",
+        keywords: "series 短剧 切片 原片 排片",
+        onSelect: () => wf.setActiveView("series"),
+      },
+      {
+        id: "go-mashup",
+        label: "进入「多源爆款混剪」工作流",
+        subtitle: "深度过原创三板斧 + 跨源响度 + 自动闪避 BGM + 3秒配音",
+        group: "工作流",
+        keywords: "mashup 混剪 二创 过原创 配音",
+        onSelect: () => wf.setActiveView("mashup"),
+      },
+      {
+        id: "open-analytics",
+        label: "打开「投流数据飞轮 & 爆款钩子基因库」",
+        subtitle: `导入抖音/快手 CSV 复盘反哺 AI 导演（当前 ${hookGeneCount} 条基因）`,
+        group: "工具与设置",
+        keywords: "analytics csv 飞轮 基因 投流 复盘 抖音 快手",
+        onSelect: () => openSettingsAtTab("analytics"),
+      },
+      {
+        id: "open-settings",
+        label: "打开偏好设置 & AI 模型中心",
+        subtitle: "管理多中转站、竖横双片尾、代理与 AES-256-GCM 换机备份",
+        group: "工具与设置",
+        keywords: "settings 设置 ai 模型 备份 代理 proxy",
+        shortcut: "Ctrl+,",
+        onSelect: () => openSettingsAtTab("ai"),
+      },
+      {
+        id: "open-runlog",
+        label: "查看当前会话完整运行日志与 Diff",
+        subtitle: "审阅 AI 决策判词、04 音频修正记录与打包导出审计包",
+        group: "工具与设置",
+        keywords: "log 日志 diff 审计",
+        shortcut: "Ctrl+L",
+        disabled: !activeSessionId,
+        onSelect: () => void wf.handleOpenRunLog(activeSessionId),
+      },
+      {
+        id: "open-history",
+        label: "打开最近项目历史记录",
+        subtitle: `共 ${wf.recentSessions.length} 条历史切片与混剪记录`,
+        group: "工具与设置",
+        keywords: "history 历史 记录 项目",
+        shortcut: "Ctrl+H",
+        onSelect: () => wf.setHistoryOpen(true),
+      },
+      {
+        id: "open-env",
+        label: "运行环境体检与一键自动安装",
+        subtitle: "检查 FFmpeg / Whisper / WinOCR / GPU 硬编组件",
+        group: "工具与设置",
+        keywords: "env 环境 ffmpeg whisper ocr 安装",
+        onSelect: () => setEnvModalOpen(true),
+      },
+      {
+        id: "open-update",
+        label: "检查 GitHub 新版本与更新日志",
+        subtitle: `当前版本 v${wf.env?.appVersion || "2.0.0"}`,
+        group: "工具与设置",
+        keywords: "update 更新 版本 changelog github release",
+        onSelect: () => setUpdateModalOpen(true),
+      },
+      {
+        id: "theme-light",
+        label: "切换为「浅色液态玻璃」外观",
+        group: "外观主题",
+        keywords: "light 浅色 白色 主题 theme",
+        onSelect: () => wf.setTheme("light"),
+      },
+      {
+        id: "theme-dark",
+        label: "切换为「深色 OLED」外观",
+        group: "外观主题",
+        keywords: "dark 深色 暗黑 主题 theme",
+        onSelect: () => wf.setTheme("dark"),
+      },
+      {
+        id: "theme-anime",
+        label: "切换为「黄昏星海」二次元主题",
+        group: "外观主题",
+        keywords: "anime 星海 二次元 主题 theme",
+        onSelect: () => wf.setTheme("anime"),
+      },
+    ],
+    [activeSessionId, hookGeneCount, openSettingsAtTab, wf],
+  );
 
   const handleBatchExportCompleted = async (target: "jianying" | "mp4") => {
     const doneMap = new Map<string, { sessionId: string; workflowKind: "series" | "mashup" }>();
@@ -367,6 +509,16 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setCmdPaletteOpen(true)}
+            className="ios-btn-glass ios-press h-8 px-2.5 rounded-full text-[11.5px] font-medium flex items-center gap-1"
+            title="打开全局快速命令面板与最近项目搜索 (Ctrl+K)"
+          >
+            <Command size={12} />
+            <kbd className="font-mono text-[10.5px] opacity-80">Ctrl+K</kbd>
+          </button>
+
+          <button
+            type="button"
             onClick={() => void wf.handleOpenRunLog(activeSessionId)}
             disabled={!activeSessionId}
             className="ios-btn-glass ios-press h-8 px-2.5 rounded-full text-[12px] font-medium flex items-center gap-1 disabled:opacity-40"
@@ -540,10 +692,13 @@ export function App() {
               env={wf.env}
               recentSessions={wf.recentSessions}
               jobs={wf.jobs}
+              hookGeneCount={hookGeneCount}
               onEnterSeries={() => wf.setActiveView("series")}
               onEnterMashup={() => wf.setActiveView("mashup")}
               onOpenRecent={(item) => void handleOpenRecentItem(item)}
-              onOpenSettings={() => wf.setSettingsOpen(true)}
+              onOpenSettings={() => openSettingsAtTab("ai")}
+              onOpenAnalytics={() => openSettingsAtTab("analytics")}
+              onOpenCommandPalette={() => setCmdPaletteOpen(true)}
               onOpenEnvSetup={() => setEnvModalOpen(true)}
               onOpenUpdateCenter={() => setUpdateModalOpen(true)}
               hasUpdateAvailable={Boolean(updateCheckResult?.hasUpdate)}
@@ -612,6 +767,7 @@ export function App() {
               onSpawnVariant={wf.handleSpawnVariant}
               onSwapEnding={wf.handleSwapEnding}
               onSwitchOpenAnchor={wf.handleSwitchOpenAnchor}
+              onExactTrim={wf.handleExactTrim}
               onOpenRunLog={() => void wf.handleOpenRunLog(wf.session?.sessionId)}
               onDeleteClip={wf.handleDeleteClip}
               onExportSingleMp4={(no) => wf.handleExportMp4([no])}
@@ -644,7 +800,7 @@ export function App() {
                 const p = await window.muxi.pickDirectory("选择剪映 JianyingPro Drafts 目录", wf.draftsRootInput);
                 if (p) wf.setDraftsRootInput(p);
               }}
-              onExportJianying={wf.handleExportJianying}
+              onExportJianying={(includeSub) => wf.handleExportJianying(includeSub)}
               onExportAllMp4={() => wf.handleExportMp4()}
               onOpenPath={async (target) => {
                 await window.muxi.openPath(target);
@@ -734,9 +890,12 @@ export function App() {
               onRerunAi={mashup.handleRerunMashupAi}
               onUpdateSourceBoundary={mashup.handleUpdateSourceBoundary}
               onUpdateClip={mashup.handleUpdateClip}
+              onBatchUpdateClips={mashup.handleBatchUpdateMashupClips}
+              onSynthesizeVoiceover={mashup.handleSynthesizeVoiceover}
               onPreviewAudio={mashup.handlePreviewAudio}
               onPreviewVideo={mashup.handlePreviewVideo}
               onCloseVideoPreview={mashup.closeVideoPreview}
+              onToast={pushToast}
             />
           )}
 
@@ -762,7 +921,9 @@ export function App() {
               onRefreshJianying={() => wf.handleRefreshJianyingStatus(false)}
               onCloseJianying={wf.handleCloseJianying}
               onLaunchJianying={wf.handleLaunchJianying}
-              onExportJianying={() => mashup.handleExportJianying(wf.draftsRootInput, wf.includeAuditBundle)}
+              onExportJianying={(includeSub) =>
+                mashup.handleExportJianying(wf.draftsRootInput, wf.includeAuditBundle, includeSub)
+              }
               onExportMp4={(clipNos) => mashup.handleExportMp4(wf.includeAuditBundle, clipNos)}
               onOpenPath={async (target) => {
                 await window.muxi.openPath(target);
@@ -827,6 +988,7 @@ export function App() {
 
       <SettingsSheet
         open={wf.settingsOpen}
+        initialTab={settingsInitialTab}
         onClose={() => wf.setSettingsOpen(false)}
         env={wf.env}
         settings={wf.settings}
@@ -859,6 +1021,8 @@ export function App() {
         setCfgDefaultStartPage={wf.setCfgDefaultStartPage}
         cfgMashupNamingTemplate={wf.cfgMashupNamingTemplate}
         setCfgMashupNamingTemplate={wf.setCfgMashupNamingTemplate}
+        cfgHttpProxyUrl={wf.cfgHttpProxyUrl}
+        setCfgHttpProxyUrl={wf.setCfgHttpProxyUrl}
         aiTestStatus={wf.aiTestStatus}
         onPickDraftsRoot={async () => {
           const p = await window.muxi.pickDirectory("选择剪映草稿根目录", wf.cfgDraftsRoot);
@@ -906,10 +1070,18 @@ export function App() {
       <UpdateCenterModal
         open={updateModalOpen}
         onClose={() => setUpdateModalOpen(false)}
-        currentVersion={wf.env?.appVersion || "1.2.0"}
+        currentVersion={wf.env?.appVersion || "2.0.0"}
         initialCheckResult={updateCheckResult}
         onUpdateCheckResult={setUpdateCheckResult}
         onToast={pushToast}
+      />
+
+      <CommandPaletteModal
+        open={cmdPaletteOpen}
+        onClose={() => setCmdPaletteOpen(false)}
+        actions={commandActions}
+        recentSessions={wf.recentSessions}
+        onOpenRecent={(item) => void handleOpenRecentItem(item)}
       />
 
       <ToastHost toasts={toasts} />

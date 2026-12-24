@@ -37,7 +37,7 @@ interface MashupStep3DeliverProps {
   onRefreshJianying: () => Promise<void>;
   onCloseJianying: () => Promise<void>;
   onLaunchJianying: () => Promise<void>;
-  onExportJianying: () => Promise<void>;
+  onExportJianying: (includeSubtitleTrack?: boolean) => Promise<void>;
   onExportMp4: (clipNumbers?: number[]) => Promise<void>;
   onOpenPath: (p: string) => Promise<void>;
   onToast?: (message: string, tone?: ToastTone) => void;
@@ -52,6 +52,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
   const [selectedClipNos, setSelectedClipNos] = useState<number[]>(() =>
     props.session.clips.map((c) => c.no),
   );
+  const [includeSubtitleTrack, setIncludeSubtitleTrack] = useState(false);
 
   useEffect(() => {
     setSelectedClipNos(props.session.clips.map((c) => c.no));
@@ -143,6 +144,14 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
                 </button>
               </div>
             </label>
+            <label className="flex items-center gap-2 cursor-pointer text-[11.5px] font-medium pt-0.5">
+              <input
+                type="checkbox"
+                checked={includeSubtitleTrack}
+                onChange={(e) => setIncludeSubtitleTrack(e.target.checked)}
+              />
+              <span>同步写入剪映可编辑台词字幕轨（SubtitleTrack）</span>
+            </label>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -158,7 +167,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
             <button
               type="button"
               disabled={props.exporting}
-              onClick={() => void props.onExportJianying()}
+              onClick={() => void props.onExportJianying(includeSubtitleTrack)}
               className="ios-btn-primary ios-press flex-1 py-2 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
             >
               {props.exporting ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}

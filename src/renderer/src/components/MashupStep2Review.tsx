@@ -9,26 +9,35 @@ import {
   FileText,
   Film,
   Loader2,
+  Lock,
+  Mic,
   Music,
   RefreshCw,
   Scissors,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
   Type,
+  Unlock,
   Volume2,
+  Waves,
   X,
   Zap,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
+  HookTitleStyle,
   MashupAiQualityMode,
   MashupDepthMode,
   MashupPlanSessionDto,
   PreviewClipVideoResultDto,
+  SynthesizeHookVoiceoverResultDto,
 } from "../../../shared/duanju-ipc";
+import type { ToastTone } from "./ToastHost";
 import { VolumeGainSlider } from "./VolumeGainSlider";
+import { WaveformTrimBar } from "./WaveformTrimBar";
 
 interface MashupStep2ReviewProps {
   session: MashupPlanSessionDto;
@@ -39,7 +48,8 @@ interface MashupStep2ReviewProps {
   onBackToStep1: () => void;
   onNextToStep3: () => void;
   onOpenRunLog: () => void;
-  onRerunAi: (overrideMode?: MashupAiQualityMode) => Promise<void>;
+  onRerunAi: (overrideMode?: MashupAiQualityMode, lockedClipNos?: number[]) => Promise<void>;
+  onToast?: (message: string, tone?: ToastTone) => void;
   onUpdateSourceBoundary: (
     sourceId: string,
     patch: { hookEndSec?: number; ctaTrimStartSec?: number },
@@ -61,11 +71,29 @@ interface MashupStep2ReviewProps {
       enableFlashTransition?: boolean;
       enableHookTitleBanner?: boolean;
       hookTitleText?: string;
+      hookTitleStyle?: HookTitleStyle;
       bgmFilePath?: string | null;
       bgmVolumeDb?: number;
+      voiceoverFilePath?: string | null;
+      voiceoverText?: string;
+      voiceoverVolumeDb?: number;
       deleteClip?: boolean;
     },
   ) => Promise<void>;
+  onBatchUpdateClips?: (patch: {
+    userVolumeGainDb?: number;
+    enableSmartFrameDrop?: boolean;
+    enableFlashTransition?: boolean;
+    enableHookTitleBanner?: boolean;
+    hookTitleStyle?: HookTitleStyle;
+    bgmFilePath?: string | null;
+    bgmVolumeDb?: number;
+  }) => Promise<void>;
+  onSynthesizeVoiceover?: (
+    clipNo: number,
+    text: string,
+    rate?: number,
+  ) => Promise<SynthesizeHookVoiceoverResultDto | null>;
   onPreviewAudio: (clipNo: number, part: "hook_splice" | "mid_splice" | "end") => Promise<void>;
   onPreviewVideo: (clipNo: number, part: "hook_splice" | "mid_splice" | "end") => Promise<void>;
   onCloseVideoPreview: () => void;
@@ -96,9 +124,12 @@ export function MashupStep2Review({
   onRerunAi,
   onUpdateSourceBoundary,
   onUpdateClip,
+  onBatchUpdateClips,
+  onSynthesizeVoiceover,
   onPreviewAudio,
   onPreviewVideo,
   onCloseVideoPreview,
+  onToast,
 }: MashupStep2ReviewProps) {
   const [showSources, setShowSources] = useState(false);
   const [showDirectorReport, setShowDirectorReport] = useState(Boolean(session.directorReport));
@@ -106,6 +137,105 @@ export function MashupStep2Review({
   const [rerunMode, setRerunMode] = useState<MashupAiQualityMode>(
     session.aiQualityMode === "vision_director" ? "vision_director" : "director_deep",
   );
+  const [lockedClipNos, setLockedClipNos] = useState<number[]>(() =>
+    session.clips.filter((c) => c.locked).map((c) => c.no),
+  );
+  const [clearingFp, setClearingFp] = useState(false);
+  const [waveformTarget, setWaveformTarget] = useState<{ clipNo: number; target: "hook_end" | "end" } | null>(null);
+  const [voDraftByClip, setVoDraftByClip] = useState<Record<number, string>>({});
+  const [voRateByClip, setVoRateByClip] = useState<Record<number, number>>({});
+  const [voBusyClip, setVoBusyClip] = useState<number | null>(null);
+  const [voAudioPreviewByClip, setVoAudioPreviewByClip] = useState<Record<number, string>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterMode, setFilterMode] = useState<"all" | "locked" | "unlocked" | "attention">("all");
+  const [focusedClipNo, setFocusedClipNo] = useState<number | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  const visibleClips = session.clips.filter((clip) => {
+    if (filterMode === "locked" && !lockedClipNos.includes(clip.no)) return false;
+    if (filterMode === "unlocked" && lockedClipNos.includes(clip.no)) return false;
+    if (filterMode === "attention" && clip.durationCompliant !== false && clip.audioCheckOk) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      clip.title.toLowerCase().includes(q) ||
+      (clip.hookText || "").toLowerCase().includes(q) ||
+      (clip.endText || "").toLowerCase().includes(q) ||
+      String(clip.no) === q
+    );
+  });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        Boolean(target?.isContentEditable);
+      if (isEditing || videoPreview || visibleClips.length === 0) return;
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const curIdx = visibleClips.findIndex((c) => c.no === focusedClipNo);
+        const nextIdx =
+          e.key === "ArrowDown"
+            ? curIdx < 0
+              ? 0
+              : Math.min(visibleClips.length - 1, curIdx + 1)
+            : curIdx <= 0
+            ? 0
+            : curIdx - 1;
+        const nextNo = visibleClips[nextIdx].no;
+        setFocusedClipNo(nextNo);
+        document
+          .getElementById(`muxi-mashup-card-${nextNo}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (e.key.toLowerCase() === "l" && !e.ctrlKey && !e.metaKey && !e.altKey && focusedClipNo !== null) {
+        e.preventDefault();
+        toggleLockClip(focusedClipNo);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [videoPreview, visibleClips, focusedClipNo]);
+
+  const runBatchPatch = async (
+    label: string,
+    patch: Parameters<NonNullable<MashupStep2ReviewProps["onBatchUpdateClips"]>>[0],
+  ) => {
+    if (!onBatchUpdateClips || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      await onBatchUpdateClips(patch);
+      onToast?.(`${label}（已同步应用到全部 ${session.clips.length} 条）`, "success");
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    setLockedClipNos(session.clips.filter((c) => c.locked).map((c) => c.no));
+  }, [session.sessionId, session.clips]);
+
+  const toggleLockClip = (no: number) =>
+    setLockedClipNos((prev) => (prev.includes(no) ? prev.filter((x) => x !== no) : [...prev, no]));
+
+  const handleResetFingerprints = async () => {
+    setClearingFp(true);
+    try {
+      const res = await window.muxi.clearPublishedFingerprints(session.dramaTitle, "mashup");
+      onToast?.(`已清空《${session.dramaTitle}》混剪历史防撞库指纹（${res.cleared} 条）`, "success");
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+    } finally {
+      setClearingFp(false);
+    }
+  };
+
+  const unlockedCount = Math.max(0, session.clips.length - lockedClipNos.length);
 
   const activeSources = session.sources.filter((s) => !s.isDuplicateOfId);
   const toggleExpand = (no: number) =>
@@ -165,6 +295,23 @@ export function MashupStep2Review({
                 模型：{session.aiModelUsed}
               </span>
             )}
+            {(session.avoidedPublishedCount ?? 0) > 0 && (
+              <span
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
+              >
+                <ShieldCheck size={11} />
+                <span>二刷防撞库：已避让历史 {session.avoidedPublishedCount} 条</span>
+                <button
+                  type="button"
+                  disabled={clearingFp}
+                  onClick={() => void handleResetFingerprints()}
+                  className="underline ml-1 hover:opacity-80 disabled:opacity-40"
+                >
+                  {clearingFp ? "清空中…" : "重置"}
+                </button>
+              </span>
+            )}
           </div>
         </div>
 
@@ -179,13 +326,23 @@ export function MashupStep2Review({
           </button>
           <button
             type="button"
-            disabled={rerunningAi}
-            onClick={() => void onRerunAi(rerunMode)}
+            disabled={rerunningAi || (lockedClipNos.length > 0 && unlockedCount === 0)}
+            onClick={() => void onRerunAi(rerunMode, lockedClipNos)}
             className="ios-btn-tinted ios-press px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
-            title="复用本地音视频与双轨字幕缓存，直接用当前选中的云端 AI 模型重新审核排片（免重跑 8 分钟分析）"
+            title={
+              lockedClipNos.length > 0
+                ? `保留已锁定的 ${lockedClipNos.length} 条，仅用当前 AI 重排剩余 ${unlockedCount} 条`
+                : "复用本地音视频与双轨字幕缓存，直接用当前选中的云端 AI 模型重新审核排片（免重跑 8 分钟分析）"
+            }
           >
             {rerunningAi ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-            <span>{rerunningAi ? "AI 导演重审中…" : "重新 AI 审核"}</span>
+            <span>
+              {rerunningAi
+                ? "AI 导演重审中…"
+                : lockedClipNos.length > 0
+                ? `仅重排未锁定 (${unlockedCount} 条)`
+                : "重新 AI 审核"}
+            </span>
           </button>
           <button
             type="button"
@@ -238,12 +395,18 @@ export function MashupStep2Review({
             </select>
             <button
               type="button"
-              disabled={rerunningAi}
-              onClick={() => void onRerunAi(rerunMode)}
+              disabled={rerunningAi || (lockedClipNos.length > 0 && unlockedCount === 0)}
+              onClick={() => void onRerunAi(rerunMode, lockedClipNos)}
               className="ios-btn-primary ios-press px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
             >
               {rerunningAi ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-              <span>{rerunningAi ? "正在重新调用 AI…" : "一键重新 AI 导演审核"}</span>
+              <span>
+                {rerunningAi
+                  ? "正在重新调用 AI…"
+                  : lockedClipNos.length > 0
+                  ? `仅重审未锁定 (${unlockedCount} 条)`
+                  : "一键重新 AI 导演审核"}
+              </span>
             </button>
           </div>
         </div>
@@ -421,10 +584,163 @@ export function MashupStep2Review({
         )}
       </section>
 
+      {/* v2.0 Batch Pro Packaging & Review Filter Toolbar */}
+      <section className="ios-card p-3.5 space-y-2.5 text-[11.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onBatchUpdateClips && (
+              <>
+                <button
+                  type="button"
+                  disabled={batchBusy}
+                  onClick={() =>
+                    void runBatchPatch("已全批开启深度过原创三板斧", {
+                      enableSmartFrameDrop: true,
+                      enableFlashTransition: true,
+                      enableHookTitleBanner: true,
+                    })
+                  }
+                  className="ios-btn-tinted ios-press px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-40"
+                  title="一键为全部混剪条开启：每 17 帧智能抽帧 + 0.12s 闪白转场 + 前 3 秒钩子大字"
+                >
+                  {batchBusy ? <Loader2 size={11} className="animate-spin" /> : <Zap size={11} />}
+                  <span>全批开过原创三板斧</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={batchBusy}
+                  onClick={async () => {
+                    const p = await window.muxi.pickFile("为全部混剪条统一铺设自动闪避 BGM", [
+                      "mp3",
+                      "wav",
+                      "m4a",
+                      "aac",
+                    ]);
+                    if (p) await runBatchPatch("已为全部混剪条铺设自动闪避 BGM", { bgmFilePath: p });
+                  }}
+                  className="ios-btn-glass ios-press px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-40"
+                >
+                  <Music size={11} />
+                  <span>全批配统一 BGM</span>
+                </button>
+                {session.clips.some((c) => Boolean(c.bgmFilePath)) && (
+                  <button
+                    type="button"
+                    disabled={batchBusy}
+                    onClick={() => void runBatchPatch("已清除全部条 BGM", { bgmFilePath: null })}
+                    className="ios-btn-glass ios-press px-2 py-1 text-[11px] disabled:opacity-40"
+                  >
+                    清全部 BGM
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedClipNos(
+                  expandedClipNos.length >= session.clips.length
+                    ? []
+                    : session.clips.map((c) => c.no),
+                )
+              }
+              className="ios-btn-glass ios-press px-2.5 py-1 text-[11px] font-medium"
+            >
+              {expandedClipNos.length >= session.clips.length ? "全部收起" : "全部展开"}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setLockedClipNos(
+                  lockedClipNos.length >= session.clips.length
+                    ? []
+                    : session.clips.map((c) => c.no),
+                )
+              }
+              className="ios-btn-glass ios-press px-2.5 py-1 text-[11px] font-medium flex items-center gap-1"
+            >
+              {lockedClipNos.length >= session.clips.length ? <Unlock size={11} /> : <Lock size={11} />}
+              <span>
+                {lockedClipNos.length >= session.clips.length
+                  ? "全解锁"
+                  : `全锁 (${lockedClipNos.length}/${session.clips.length})`}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: "var(--ios-separator)" }}>
+          <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[220px]">
+            <div className="relative flex-1 max-w-[240px]">
+              <Search
+                size={12}
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
+                style={{ color: "var(--ios-label-3)" }}
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜标题 / 前贴 / 结尾句…"
+                className="ios-input w-full pl-7 pr-2.5 py-1 text-[11.5px] select-text"
+              />
+            </div>
+            {(
+              [
+                { id: "all", label: `全部 (${session.clips.length})` },
+                { id: "locked", label: `已锁 (${lockedClipNos.length})` },
+                { id: "unlocked", label: `未锁 (${unlockedCount})` },
+                {
+                  id: "attention",
+                  label: `需关注 (${session.clips.filter((c) => c.durationCompliant === false || !c.audioCheckOk).length})`,
+                },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilterMode(f.id)}
+                className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold"
+                style={
+                  filterMode === f.id
+                    ? { background: "var(--ios-blue)", color: "#fff" }
+                    : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                }
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {onBatchUpdateClips && (
+            <div className="w-full sm:w-auto sm:min-w-[240px]">
+              <VolumeGainSlider
+                valueDb={session.clips[0]?.userVolumeGainDb ?? 0}
+                label="全批人声音量"
+                ariaLabel="批量调节全部混剪条人声音量"
+                onCommit={(nextDb) =>
+                  void runBatchPatch(`全批人声音量已调至 ${nextDb > 0 ? `+${nextDb}` : nextDb} dB`, {
+                    userVolumeGainDb: nextDb,
+                  })
+                }
+              />
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Mashup Clip Cards */}
       <div className="space-y-3">
-        {session.clips.map((clip) => {
+        {visibleClips.length === 0 ? (
+          <div className="ios-card p-8 text-center text-[12.5px]" style={{ color: "var(--ios-label-3)" }}>
+            当前筛选条件下没有匹配的混剪成片，点击「全部」或清空搜索词即可查看全部条目。
+          </div>
+        ) : visibleClips.map((clip) => {
           const expanded = expandedClipNos.includes(clip.no);
+          const isFocused = focusedClipNo === clip.no;
           const origBadge = originLabel(clip.origin);
           const origBadgeStyle =
             origBadge.tone === "ai"
@@ -438,24 +754,50 @@ export function MashupStep2Review({
           const durOk = clip.durationCompliant !== false;
 
           return (
-            <article key={`${session.sessionId}-${clip.no}`} className="ios-card p-4 space-y-3">
+            <article
+              id={`muxi-mashup-card-${clip.no}`}
+              key={`${session.sessionId}-${clip.no}`}
+              onClick={() => setFocusedClipNo(clip.no)}
+              className="ios-card p-4 space-y-3 transition-shadow"
+              style={
+                isFocused
+                  ? { boxShadow: "0 0 0 2px var(--ios-blue-border), var(--ios-shadow-card-hover)" }
+                  : undefined
+              }
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  {/* 3-frame preview strip */}
+                  {/* 3-frame preview strip (with live Hook Title overlay preview when enabled!) */}
                   <div className="flex items-center gap-1 shrink-0">
                     {[
-                      { url: clip.openThumbDataUrl, alt: `第 ${clip.no} 条前贴画面` },
-                      { url: clip.spliceThumbDataUrl, alt: `第 ${clip.no} 条正片接点` },
-                      { url: clip.endThumbDataUrl, alt: `第 ${clip.no} 条收尾画面` },
+                      { url: clip.openThumbDataUrl, alt: `第 ${clip.no} 条前贴画面`, isOpen: true },
+                      { url: clip.spliceThumbDataUrl, alt: `第 ${clip.no} 条正片接点`, isOpen: false },
+                      { url: clip.endThumbDataUrl, alt: `第 ${clip.no} 条收尾画面`, isOpen: false },
                     ].map((th, i) =>
                       th.url ? (
-                        <img
-                          key={i}
-                          src={th.url}
-                          alt={th.alt}
-                          className="w-11 h-16 rounded-lg object-cover border"
-                          style={{ borderColor: "var(--ios-separator)" }}
-                        />
+                        <div key={i} className="relative w-11 h-16 rounded-lg overflow-hidden border" style={{ borderColor: "var(--ios-separator)" }}>
+                          <img
+                            src={th.url}
+                            alt={th.alt}
+                            className="w-full h-full object-cover"
+                          />
+                          {th.isOpen && clip.dedupRecipe.enableHookTitleBanner && (
+                            <span
+                              className="pointer-events-none absolute top-1 inset-x-0.5 px-0.5 py-[1px] rounded text-[6.5px] leading-tight font-black text-center truncate"
+                              style={
+                                clip.dedupRecipe.hookTitleStyle === "alert_red"
+                                  ? { background: "rgba(220,38,38,0.88)", color: "#fff" }
+                                  : clip.dedupRecipe.hookTitleStyle === "news_white"
+                                  ? { background: "rgba(255,255,255,0.94)", color: "#111827" }
+                                  : clip.dedupRecipe.hookTitleStyle === "cinema_gold"
+                                  ? { background: "rgba(17,24,39,0.8)", color: "#FDE68A" }
+                                  : { background: "rgba(0,0,0,0.65)", color: "#FFE042" }
+                              }
+                            >
+                              {(clip.dedupRecipe.hookTitleText || clip.title).slice(0, 8)}
+                            </span>
+                          )}
+                        </div>
                       ) : null,
                     )}
                   </div>
@@ -553,6 +895,24 @@ export function MashupStep2Review({
 
                 {/* Quick actions */}
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleLockClip(clip.no)}
+                    className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1"
+                    style={
+                      lockedClipNos.includes(clip.no)
+                        ? { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
+                        : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                    }
+                    title={
+                      lockedClipNos.includes(clip.no)
+                        ? "已锁定：点击「仅重排未锁定」时原样保留此条"
+                        : "锁定满意混剪条目，重审时仅重排其余条目"
+                    }
+                  >
+                    {lockedClipNos.includes(clip.no) ? <Lock size={11} /> : <Unlock size={11} />}
+                    <span>{lockedClipNos.includes(clip.no) ? "已锁定" : "锁定"}</span>
+                  </button>
                   <button
                     type="button"
                     disabled={loadingVideoPreview}
@@ -816,8 +1176,217 @@ export function MashupStep2Review({
                           清除 BGM
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWaveformTarget((prev) =>
+                            prev?.clipNo === clip.no && prev.target === "hook_end"
+                              ? null
+                              : { clipNo: clip.no, target: "hook_end" },
+                          )
+                        }
+                        className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1"
+                        style={
+                          waveformTarget?.clipNo === clip.no && waveformTarget.target === "hook_end"
+                            ? { background: "var(--ios-blue)", color: "#fff" }
+                            : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                        }
+                        title="用真实音频波形 0.02s 级精修前贴结尾"
+                      >
+                        <Waves size={10} />
+                        <span>前贴尾波形</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWaveformTarget((prev) =>
+                            prev?.clipNo === clip.no && prev.target === "end"
+                              ? null
+                              : { clipNo: clip.no, target: "end" },
+                          )
+                        }
+                        className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1"
+                        style={
+                          waveformTarget?.clipNo === clip.no && waveformTarget.target === "end"
+                            ? { background: "var(--ios-green)", color: "#fff" }
+                            : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                        }
+                        title="用真实音频波形 0.02s 级精修悬念结尾落点"
+                      >
+                        <Waves size={10} />
+                        <span>悬念尾波形</span>
+                      </button>
                     </div>
+
+                    {/* v2.0 4-Preset Hook Title Style + Custom Text */}
+                    {clip.dedupRecipe.enableHookTitleBanner && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t" style={{ borderColor: "var(--ios-separator)" }}>
+                        <span className="font-semibold" style={{ color: "var(--ios-label-2)" }}>
+                          钩子花字预设：
+                        </span>
+                        {(
+                          [
+                            { id: "viral_yellow", label: "黄黑爆款" },
+                            { id: "alert_red", label: "红白警报" },
+                            { id: "news_white", label: "新闻白底" },
+                            { id: "cinema_gold", label: "电影金字" },
+                          ] as const
+                        ).map((st) => {
+                          const active = (clip.dedupRecipe.hookTitleStyle ?? "viral_yellow") === st.id;
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => void onUpdateClip(clip.no, { hookTitleStyle: st.id })}
+                              className="ios-press px-2 py-0.5 rounded-md text-[10.5px] font-semibold"
+                              style={
+                                active
+                                  ? { background: "var(--ios-orange)", color: "#fff" }
+                                  : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                              }
+                            >
+                              {st.label}
+                            </button>
+                          );
+                        })}
+                        <input
+                          key={`ht-${clip.no}-${clip.dedupRecipe.hookTitleText ?? ""}`}
+                          type="text"
+                          defaultValue={clip.dedupRecipe.hookTitleText ?? clip.title}
+                          onBlur={(e) => {
+                            const v = e.target.value.trim();
+                            if (v && v !== (clip.dedupRecipe.hookTitleText ?? clip.title)) {
+                              void onUpdateClip(clip.no, { hookTitleText: v });
+                            }
+                          }}
+                          placeholder="输入前 3 秒大字文案（最多 22 字）"
+                          className="ios-input flex-1 min-w-[160px] px-2 py-0.5 text-[11px] select-text"
+                        />
+                      </div>
+                    )}
+
+                    {/* v2.0 3-Second AI Suspense Hook Voiceover Synthesizer */}
+                    {onSynthesizeVoiceover && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t" style={{ borderColor: "var(--ios-separator)" }}>
+                        <span className="font-semibold flex items-center gap-1" style={{ color: "var(--ios-label-2)" }}>
+                          <Mic size={11} style={{ color: "var(--ios-ai-text)" }} />
+                          <span>3秒悬念配音前贴：</span>
+                        </span>
+                        <input
+                          type="text"
+                          value={
+                            voDraftByClip[clip.no] ??
+                            clip.voiceoverText ??
+                            (clip.hookText?.slice(0, 28) || clip.title)
+                          }
+                          onChange={(e) =>
+                            setVoDraftByClip((prev) => ({ ...prev, [clip.no]: e.target.value }))
+                          }
+                          placeholder="输入 3 秒悬念解说台词（适合无台词高潮片段）"
+                          className="ios-input flex-1 min-w-[180px] px-2 py-0.5 text-[11px] select-text"
+                        />
+                        <select
+                          value={voRateByClip[clip.no] ?? 1.15}
+                          onChange={(e) =>
+                            setVoRateByClip((prev) => ({ ...prev, [clip.no]: Number(e.target.value) }))
+                          }
+                          className="ios-input px-1.5 py-0.5 text-[10.5px]"
+                        >
+                          <option value={1.0}>1.0x 正常</option>
+                          <option value={1.15}>1.15x 爽剧快节奏</option>
+                          <option value={1.25}>1.25x 极速解说</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={voBusyClip === clip.no}
+                          onClick={async () => {
+                            const line = (
+                              voDraftByClip[clip.no] ??
+                              clip.voiceoverText ??
+                              clip.hookText?.slice(0, 28) ??
+                              clip.title
+                            ).trim();
+                            if (line.length < 2) {
+                              onToast?.("请先输入至少 2 个字的悬念解说文案", "warn");
+                              return;
+                            }
+                            setVoBusyClip(clip.no);
+                            try {
+                              const res = await onSynthesizeVoiceover(
+                                clip.no,
+                                line,
+                                voRateByClip[clip.no] ?? 1.15,
+                              );
+                              if (res) {
+                                setVoAudioPreviewByClip((prev) => ({
+                                  ...prev,
+                                  [clip.no]: res.audioDataUrl,
+                                }));
+                                onToast?.(
+                                  `已合成 ${res.durationSec.toFixed(1)}s 悬念配音前贴（MP4 自动压低原声 + 剪映独立配音轨）`,
+                                  "success",
+                                );
+                              }
+                            } catch (err) {
+                              onToast?.(err instanceof Error ? err.message : String(err), "warn");
+                            } finally {
+                              setVoBusyClip(null);
+                            }
+                          }}
+                          className="ios-btn-tinted ios-press px-2.5 py-0.5 text-[10.5px] font-semibold flex items-center gap-1 disabled:opacity-40"
+                        >
+                          {voBusyClip === clip.no ? <Loader2 size={10} className="animate-spin" /> : <Mic size={10} />}
+                          <span>{voBusyClip === clip.no ? "合成中…" : clip.voiceoverFilePath ? "重新合成" : "生成配音"}</span>
+                        </button>
+                        {clip.voiceoverFilePath && (
+                          <button
+                            type="button"
+                            onClick={() => void onUpdateClip(clip.no, { voiceoverFilePath: null })}
+                            className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
+                          >
+                            清除配音
+                          </button>
+                        )}
+                        {voAudioPreviewByClip[clip.no] && (
+                          <audio
+                            controls
+                            src={voAudioPreviewByClip[clip.no]}
+                            className="h-6 max-w-[180px]"
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
+
+                  {/* v2.0 Interactive PCM Waveform Trim Bar */}
+                  {waveformTarget?.clipNo === clip.no && (
+                    <WaveformTrimBar
+                      sessionId={session.sessionId}
+                      workflowKind="mashup"
+                      clipNo={clip.no}
+                      target={waveformTarget.target}
+                      label={waveformTarget.target === "hook_end" ? `第 ${clip.no} 条 · 前贴结尾` : `第 ${clip.no} 条 · 悬念结尾`}
+                      onApplySec={async (nextSec) => {
+                        if (waveformTarget.target === "hook_end") {
+                          const hSeg = clip.segments[0];
+                          if (hSeg) {
+                            await onUpdateClip(clip.no, {
+                              hookTrimDeltaSec: Math.round((nextSec - hSeg.trimEndSec) * 100) / 100,
+                            });
+                          }
+                        } else {
+                          const lastBody = [...clip.segments].reverse().find((s) => s.role !== "outro");
+                          await onUpdateClip(clip.no, {
+                            customEndSourceId: lastBody?.sourceId,
+                            customEndSec: nextSec,
+                          });
+                        }
+                      }}
+                      onClose={() => setWaveformTarget(null)}
+                    />
+                  )}
 
                   {/* 1-Click Candidate Cliffhanger Ending Switcher */}
                   {clip.candidateEndings && clip.candidateEndings.length > 1 && (

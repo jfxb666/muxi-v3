@@ -2,6 +2,7 @@ import { CheckCircle2, Copy, Download, Loader2, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   AppWorkflowKind,
+  CoverPosterStyle,
   ExportPublishKitResultDto,
 } from "../../../shared/duanju-ipc";
 import type { ToastTone } from "./ToastHost";
@@ -23,6 +24,7 @@ export function PublishKitCard({
   onToast,
 }: PublishKitCardProps) {
   const [exporting, setExporting] = useState(false);
+  const [coverStyle, setCoverStyle] = useState<CoverPosterStyle>("viral_yellow");
   const [result, setResult] = useState<ExportPublishKitResultDto | null>(null);
 
   useEffect(() => {
@@ -35,6 +37,7 @@ export function PublishKitCard({
       const res = await window.muxi.exportPublishKit({
         sessionId,
         workflowKind,
+        coverStyle,
       });
       setResult(res);
       onToast?.(
@@ -69,15 +72,29 @@ export function PublishKitCard({
             {description}
           </p>
         </div>
-        <button
-          type="button"
-          disabled={exporting}
-          onClick={() => void handleExport()}
-          className="ios-btn-tinted ios-press px-4 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40 shrink-0"
-        >
-          {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-          <span>{exporting ? "正在生成封面与运营表…" : "一键导出发布运营套件"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            value={coverStyle}
+            onChange={(e) => setCoverStyle(e.target.value as CoverPosterStyle)}
+            disabled={exporting}
+            className="ios-input px-2.5 py-2 text-[12px] font-medium"
+            title="选择爆款封面自动压字海报模板"
+          >
+            <option value="viral_yellow">封面：爆款黄黑大字</option>
+            <option value="alert_red">封面：高能红白警报</option>
+            <option value="cinema_gold">封面：电影金字质感</option>
+            <option value="raw">封面：纯净原帧截图</option>
+          </select>
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void handleExport()}
+            className="ios-btn-tinted ios-press px-4 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+          >
+            {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            <span>{exporting ? "正在生成海报与运营表…" : "一键导出发布运营套件"}</span>
+          </button>
+        </div>
       </div>
 
       {result && (

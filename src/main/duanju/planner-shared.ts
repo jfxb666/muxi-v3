@@ -8,6 +8,7 @@ import type {
   OutroItemDto,
   PacingStrategy,
   PlanValidationSummaryDto,
+  PublishedFingerprintRecordDto,
   RejectedCandidateEvidenceDto,
   SentenceAnchorDto,
 } from "../../shared/duanju-ipc";
@@ -21,6 +22,8 @@ export interface PlannerConfig {
   pacingStrategy?: PacingStrategy;
   maxSameOpening?: number;
   maxSecondCoverage?: number;
+  avoidPublishedFingerprints?: PublishedFingerprintRecordDto[];
+  lockedRows?: CutRowDto[];
 }
 
 export interface AiPlanResult {

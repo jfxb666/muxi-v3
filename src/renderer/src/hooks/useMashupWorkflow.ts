@@ -241,7 +241,10 @@ export function useMashupWorkflow(callbacks: {
     setBatchMessage(`已将 ${chosen.length} 部剧目全部加入后台并发队列！点击右下角「后台任务坞」实时查看进度与审片。`);
   };
 
-  const handleRerunMashupAi = async (overrideMode?: MashupAiQualityMode) => {
+  const handleRerunMashupAi = async (
+    overrideMode?: MashupAiQualityMode,
+    lockedClipNos?: number[],
+  ) => {
     if (!session || rerunningAi) return;
     setRerunningAi(true);
     callbacks.onError(null);
@@ -249,6 +252,7 @@ export function useMashupWorkflow(callbacks: {
       const updated = await window.muxi.rerunMashupAi({
         sessionId: session.sessionId,
         aiQualityMode: overrideMode ?? (session.aiQualityMode === "fast_rules" ? "director_deep" : session.aiQualityMode ?? "director_deep"),
+        ...(lockedClipNos && lockedClipNos.length > 0 ? { lockedClipNos } : {}),
       });
       setSession(updated);
       await callbacks.onRefreshRecents();
@@ -300,8 +304,12 @@ export function useMashupWorkflow(callbacks: {
       enableFlashTransition?: boolean;
       enableHookTitleBanner?: boolean;
       hookTitleText?: string;
+      hookTitleStyle?: "viral_yellow" | "alert_red" | "news_white" | "cinema_gold";
       bgmFilePath?: string | null;
       bgmVolumeDb?: number;
+      voiceoverFilePath?: string | null;
+      voiceoverText?: string;
+      voiceoverVolumeDb?: number;
       deleteClip?: boolean;
     },
   ) => {
@@ -312,6 +320,40 @@ export function useMashupWorkflow(callbacks: {
       ...patch,
     });
     setSession(updated);
+  };
+
+  const handleBatchUpdateMashupClips = async (patch: {
+    userVolumeGainDb?: number;
+    enableSmartFrameDrop?: boolean;
+    enableFlashTransition?: boolean;
+    enableHookTitleBanner?: boolean;
+    hookTitleStyle?: "viral_yellow" | "alert_red" | "news_white" | "cinema_gold";
+    bgmFilePath?: string | null;
+    bgmVolumeDb?: number;
+  }) => {
+    if (!session || session.clips.length === 0) return;
+    let latest = session;
+    for (const c of session.clips) {
+      latest = await window.muxi.updateMashupClip({
+        sessionId: session.sessionId,
+        clipNo: c.no,
+        ...patch,
+      });
+    }
+    setSession(latest);
+  };
+
+  const handleSynthesizeVoiceover = async (clipNo: number, text: string, rate = 1.15) => {
+    if (!session) return null;
+    callbacks.onError(null);
+    const res = await window.muxi.synthesizeHookVoiceover({
+      sessionId: session.sessionId,
+      clipNo,
+      text,
+      rate,
+    });
+    setSession(res.session);
+    return res;
   };
 
   const handlePreviewAudio = async (
@@ -364,7 +406,11 @@ export function useMashupWorkflow(callbacks: {
     }
   };
 
-  const handleExportJianying = async (draftsRoot: string, includeAuditBundle: boolean) => {
+  const handleExportJianying = async (
+    draftsRoot: string,
+    includeAuditBundle: boolean,
+    includeSubtitleTrack = false,
+  ) => {
     if (!session) return;
     setExporting(true);
     callbacks.onError(null);
@@ -374,6 +420,7 @@ export function useMashupWorkflow(callbacks: {
         draftName: draftNameInput.trim() || session.draftName,
         draftsRoot,
         includeAuditBundle,
+        includeSubtitleTrack,
       });
       setDraftResult(res);
       await callbacks.onRefreshRecents();
@@ -507,6 +554,8 @@ export function useMashupWorkflow(callbacks: {
     loadExistingSession,
     handleUpdateSourceBoundary,
     handleUpdateClip,
+    handleBatchUpdateMashupClips,
+    handleSynthesizeVoiceover,
     handlePreviewAudio,
     handlePreviewVideo,
     handleExportJianying,
