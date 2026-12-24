@@ -1,11 +1,25 @@
-import { app, BrowserWindow, Menu } from "electron";
+import { app, BrowserWindow, dialog, Menu } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { IPC_CHANNELS } from "../shared/ipc-channels";
 import { cancelActiveDuanjuTask } from "./duanju/cut-series";
+import { sharedJobManager } from "./duanju/job-manager";
 import { registerIpcHandlers } from "./ipc/register-ipc";
 import { isTrustedRendererUrl } from "./ipc/trusted-sender";
 import { closeAppStore, getAppStoreDb } from "./storage/app-store";
+import { logDiagnostic } from "./storage/diagnostic-log";
+
+process.on("uncaughtException", (err) => {
+  logDiagnostic("error", "main-crash", `uncaughtException: ${err.message}`, {
+    stack: err.stack?.slice(0, 1500),
+  });
+});
+
+process.on("unhandledRejection", (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  const stack = reason instanceof Error ? reason.stack?.slice(0, 1500) : undefined;
+  logDiagnostic("error", "main-crash", `unhandledRejection: ${msg}`, stack ? { stack } : undefined);
+});
 
 app.commandLine.appendSwitch("disable-crashpad-reporter");
 app.disableHardwareAcceleration();
@@ -58,8 +72,47 @@ if (!hasSingleInstanceLock) {
     window.on("unmaximize", sendWindowState);
 
     mainWindow = window;
+    window.on("close", (event) => {
+      if (sharedJobManager.hasRunningJobs()) {
+        const runningCount = sharedJobManager.runningCount();
+        const choice = dialog.showMessageBoxSync(window, {
+          type: "warning",
+          buttons: ["继续后台运行", "中止并退出"],
+          defaultId: 0,
+          cancelId: 0,
+          title: "后台仍有短剧任务运行中",
+          message: `当前有 ${runningCount} 个短剧任务正在后台处理。`,
+          detail: "如果立即退出，未完成的任务将被中止（已完成的分析缓存会保留）。确定要退出吗？",
+        });
+        if (choice === 0) {
+          event.preventDefault();
+          return;
+        }
+        sharedJobManager.cancelAllJobs();
+      }
+    });
     window.on("closed", () => {
       mainWindow = null;
+    });
+    window.webContents.on("render-process-gone", (_event, details) => {
+      logDiagnostic("error", "renderer-crash", `render-process-gone: ${details.reason}`, {
+        exitCode: details.exitCode,
+      });
+      if (details.reason === "clean-exit" || window.isDestroyed()) return;
+      const choice = dialog.showMessageBoxSync(window, {
+        type: "error",
+        buttons: ["重新加载界面", "退出应用"],
+        defaultId: 0,
+        cancelId: 1,
+        title: "界面进程异常中断",
+        message: "MUXI 渲染界面发生意外中断（您的历史记录与分析缓存均已安全保存）。",
+        detail: `中断原因：${details.reason}（退出码 ${details.exitCode}）。建议立即重新加载界面。`,
+      });
+      if (choice === 0 && !window.isDestroyed()) {
+        window.reload();
+      } else {
+        app.quit();
+      }
     });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
@@ -100,6 +153,7 @@ if (!hasSingleInstanceLock) {
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") {
+      sharedJobManager.cancelAllJobs();
       cancelActiveDuanjuTask();
       closeAppStore();
       app.quit();
@@ -107,6 +161,7 @@ if (!hasSingleInstanceLock) {
   });
 
   app.on("before-quit", () => {
+    sharedJobManager.cancelAllJobs();
     cancelActiveDuanjuTask();
     closeAppStore();
   });

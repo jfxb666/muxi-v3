@@ -7,7 +7,14 @@ import type {
   ExportMp4ResultDto,
   OutroItemDto,
 } from "../../shared/duanju-ipc";
-import { probeMedia, runFfmpeg } from "../media/ffmpeg";
+import {
+  buildH264VideoEncodeArgs,
+  detectHardwareH264Encoder,
+  probeMedia,
+  runFfmpeg,
+} from "../media/ffmpeg";
+import { getAppSettings } from "../storage/app-store";
+import { auditExportedMp4, summarizeExportQc } from "./export-qc";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
 function escapeConcatFile(filePath: string): string {
@@ -19,6 +26,22 @@ function escapeConcatFile(filePath: string): string {
  * - 正片跨集区间自动拼接 + 叠加去黑边后的模板 PNG；
  * - 片尾独立拼接在末尾，片尾绝不叠加模板 PNG。
  */
+function formatOutputFileName(options: {
+  template?: string;
+  dramaTitle: string;
+  no: number;
+  title: string;
+}): string {
+  const dateTag = new Date().toISOString().slice(5, 10).replace("-", "");
+  const tpl = options.template?.trim() || "{drama}_{no}_{title}";
+  const rendered = tpl
+    .replace(/\{MMDD\}/g, dateTag)
+    .replace(/\{drama\}/g, options.dramaTitle)
+    .replace(/\{no\}/g, String(options.no).padStart(2, "0"))
+    .replace(/\{title\}/g, options.title);
+  return rendered.replace(/[<>:"/\\|?*]/g, "_").replace(/\s+/g, " ").trim().slice(0, 88) || `clip_${options.no}`;
+}
+
 export async function exportDirectMp4Clips(options: {
   outputDir: string;
   dramaTitle: string;
@@ -29,6 +52,7 @@ export async function exportDirectMp4Clips(options: {
   episodes: EpisodeItemDto[];
   outros: OutroItemDto[];
   hardenedOverlayPath: string | null;
+  fileNamingTemplate?: string;
   onProgress?: (percent: number, detail: string) => void;
   signal?: AbortSignal;
 }): Promise<ExportMp4ResultDto> {
@@ -42,6 +66,7 @@ export async function exportDirectMp4Clips(options: {
     episodes,
     outros,
     hardenedOverlayPath,
+    fileNamingTemplate,
     onProgress,
     signal,
   } = options;
@@ -54,6 +79,21 @@ export async function exportDirectMp4Clips(options: {
     hardenedOverlayPath && fs.existsSync(hardenedOverlayPath) ? hardenedOverlayPath : null;
 
   const exportedFiles: ExportMp4ResultDto["exportedFiles"] = [];
+  const settings = getAppSettings();
+  const hw = await detectHardwareH264Encoder(settings.enableHardwareAccel !== false);
+
+  const runEncodeWithFallback = async (prefixArgs: string[], suffixArgs: string[]) => {
+    try {
+      await runFfmpeg([...prefixArgs, ...buildH264VideoEncodeArgs(hw.encoder, "series"), ...suffixArgs], signal);
+    } catch (err) {
+      if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
+      if (hw.encoder !== "libx264") {
+        await runFfmpeg([...prefixArgs, ...buildH264VideoEncodeArgs("libx264", "series"), ...suffixArgs], signal);
+      } else {
+        throw err;
+      }
+    }
+  };
 
   for (let idx = 0; idx < rows.length; idx++) {
     if (signal?.aborted) throw new Error("TASK_CANCELLED");
@@ -101,13 +141,11 @@ export async function exportDirectMp4Clips(options: {
           args.push("-map", "0:a:0?");
         }
 
-        args.push(
-          "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+        await runEncodeWithFallback(args, [
           "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
           "-video_track_timescale", "90000",
           partPath,
-        );
-        await runFfmpeg(args, signal);
+        ]);
         partFiles.push(partPath);
       }
 
@@ -125,19 +163,22 @@ export async function exportDirectMp4Clips(options: {
           `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
           "-map", "0:v:0",
           "-map", outroInfo.hasAudio ? "0:a:0?" : "1:a:0",
-          "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+        );
+        await runEncodeWithFallback(args, [
           "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
           "-video_track_timescale", "90000",
           "-shortest",
           outroPart,
-        );
-        await runFfmpeg(args, signal);
+        ]);
         partFiles.push(outroPart);
       }
 
-      const safeTitle = `${dramaTitle}_${String(row.no).padStart(2, "0")}_${row.title}`
-        .replace(/[<>:"/\\|?*]/g, "_")
-        .slice(0, 72);
+      const safeTitle = formatOutputFileName({
+        template: fileNamingTemplate,
+        dramaTitle,
+        no: row.no,
+        title: row.title,
+      });
       const finalMp4 = path.join(resolvedOut, `${safeTitle}.mp4`);
 
       if (partFiles.length === 1) {
@@ -161,16 +202,28 @@ export async function exportDirectMp4Clips(options: {
       }
 
       const finalProbe = await probeMedia(finalMp4);
+      const expectedDurationSec =
+        Math.max(0, row.endAbsSec - row.startAbsSec) + (outro ? outro.durationSec : 0);
+      const qc = await auditExportedMp4({
+        filePath: finalMp4,
+        expectedDurationSec,
+        signal,
+      });
       exportedFiles.push({
         clipNo: row.no,
         filePath: finalMp4,
         durationSec: finalProbe.durationSec,
+        qc,
       });
     } finally {
       try { fs.rmSync(tempWork, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   }
 
-  onProgress?.(100, `已导出 ${exportedFiles.length} 条 MP4 成片`);
-  return { outputDir: resolvedOut, exportedFiles };
+  const qcSummary = summarizeExportQc(exportedFiles);
+  onProgress?.(
+    100,
+    `已导出 ${exportedFiles.length} 条 MP4 成片（质检通过 ${qcSummary.passed}/${qcSummary.total}）`,
+  );
+  return { outputDir: resolvedOut, exportedFiles, qcSummary };
 }

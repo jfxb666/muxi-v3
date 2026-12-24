@@ -120,8 +120,160 @@ export function runFfmpegBuffer(args: string[], signal?: AbortSignal): Promise<B
   });
 }
 
+export type HardwareH264Encoder = "h264_nvenc" | "h264_qsv" | "h264_amf" | "libx264";
+
+export interface DetectedH264EncoderInfo {
+  encoder: HardwareH264Encoder;
+  label: string;
+}
+
+let cachedHardwareEncoder: DetectedH264EncoderInfo | null = null;
+
+function probeSingleH264Encoder(encoder: HardwareH264Encoder, timeoutMs = 4000): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const proc = spawn(
+      resolveFfmpegPath(),
+      [
+        "-v", "error",
+        "-f", "lavfi",
+        "-i", "color=c=black:s=256x256:d=0.05",
+        "-frames:v", "1",
+        "-c:v", encoder,
+        "-pix_fmt", "yuv420p",
+        "-f", "null",
+        "-",
+      ],
+      { windowsHide: true },
+    );
+    const timer = setTimeout(() => {
+      try { proc.kill("SIGKILL"); } catch { /* ignore */ }
+      finish(false);
+    }, timeoutMs);
+    proc.on("error", () => finish(false));
+    proc.on("close", (code) => finish(code === 0));
+  });
+}
+
+/**
+ * 探测本机真正可用的 GPU H.264 硬编器（实测 1 帧编码到 null，避免只有驱动名无硬件的假阳性），进程内缓存一次。
+ */
+export async function detectHardwareH264Encoder(
+  useHardwareAccel = true,
+): Promise<DetectedH264EncoderInfo> {
+  if (!useHardwareAccel) {
+    return { encoder: "libx264", label: "CPU 软编 (libx264)" };
+  }
+  if (cachedHardwareEncoder) {
+    return cachedHardwareEncoder;
+  }
+  const candidates: Array<{ encoder: HardwareH264Encoder; label: string }> = [
+    { encoder: "h264_nvenc", label: "NVIDIA NVENC 硬件加速" },
+    { encoder: "h264_qsv", label: "Intel QSV 硬件加速" },
+    { encoder: "h264_amf", label: "AMD AMF 硬件加速" },
+  ];
+  for (const cand of candidates) {
+    if (await probeSingleH264Encoder(cand.encoder, 4000)) {
+      cachedHardwareEncoder = cand;
+      return cand;
+    }
+  }
+  cachedHardwareEncoder = { encoder: "libx264", label: "CPU 软编 (libx264)" };
+  return cachedHardwareEncoder;
+}
+
+export function buildH264VideoEncodeArgs(
+  encoder: HardwareH264Encoder,
+  mode: "mashup" | "series" = "mashup",
+): string[] {
+  if (encoder === "h264_nvenc") {
+    return [
+      "-c:v", "h264_nvenc",
+      "-preset", "p4",
+      "-cq", "23",
+      "-b:v", "3500k",
+      "-maxrate", "4500k",
+      "-bufsize", "7000k",
+      "-pix_fmt", "yuv420p",
+    ];
+  }
+  if (encoder === "h264_qsv") {
+    return [
+      "-c:v", "h264_qsv",
+      "-preset", "veryfast",
+      "-b:v", "3500k",
+      "-maxrate", "4500k",
+      "-pix_fmt", "yuv420p",
+    ];
+  }
+  if (encoder === "h264_amf") {
+    return [
+      "-c:v", "h264_amf",
+      "-quality", "speed",
+      "-b:v", "3500k",
+      "-maxrate", "4500k",
+      "-pix_fmt", "yuv420p",
+    ];
+  }
+  if (mode === "series") {
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"];
+  }
+  return [
+    "-c:v", "libx264",
+    "-preset", "veryfast",
+    "-b:v", "3500k",
+    "-maxrate", "4500k",
+    "-bufsize", "7000k",
+    "-pix_fmt", "yuv420p",
+  ];
+}
+
 export async function runFfmpeg(args: string[], signal?: AbortSignal): Promise<void> {
   await runFfmpegBuffer(args, signal);
+}
+
+/**
+ * 执行 FFmpeg 并将完整 stderr 输出返回（供 cropdetect / ebur128 / scdet 分析器解析）。
+ */
+export function runFfmpegStderr(args: string[], signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("TASK_CANCELLED"));
+      return;
+    }
+    const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
+    let stderr = "";
+    const onAbort = () => {
+      try { proc.kill("SIGKILL"); } catch { /* ignore */ }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    proc.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+      if (stderr.length > 64_000) stderr = stderr.slice(-48_000);
+    });
+    proc.on("error", (err) => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(new Error(`无法启动 FFmpeg: ${err.message}`));
+    });
+    proc.on("close", (code) => {
+      signal?.removeEventListener("abort", onAbort);
+      if (signal?.aborted) {
+        reject(new Error("TASK_CANCELLED"));
+        return;
+      }
+      if (code !== 0) {
+        reject(new Error(`FFmpeg 分析失败 (code ${code}): ${stderr.slice(-400)}`));
+        return;
+      }
+      resolve(stderr);
+    });
+  });
 }
 
 /**

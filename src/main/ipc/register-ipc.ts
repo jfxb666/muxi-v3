@@ -1,54 +1,123 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
 import fs from "node:fs";
 import {
+  type BackgroundJobDto,
+  batchExportCompletedJobsSchema,
+  clearAppCachesSchema,
   clipRowActionSchema,
+  type EnvInstallProgressDto,
+  exportDeliveryBundleSchema,
   exportDraftInputSchema,
   exportMp4InputSchema,
+  exportPublishKitSchema,
   fetchAiModelsSchema,
+  fetchProviderModelsSchema,
+  generateMashupPlanSchema,
   generatePlanInputSchema,
+  importLocalMagpieSchema,
+  importProvidersPayloadSchema,
+  installEnvComponentsSchema,
   IPC_CHANNELS,
   inspectInputsSchema,
+  inspectMashupSourcesSchema,
+  jobIdSchema,
   nudgeClipInputSchema,
   pickDirectorySchema,
   pickFileSchema,
   previewClipAudioSchema,
   previewClipFrameSchema,
+  previewMashupAudioSchema,
   previewOverlaySchema,
+  previewSeriesVideoSchema,
   type ProgressEventDto,
+  rerunMashupAiSchema,
+  rerunSeriesAiSchema,
+  saveAiRoutingSchema,
+  saveAssetBankEntrySchema,
   saveSettingsSchema,
   setWindowThemeSchema,
+  testProviderModelSchema,
   updateClipRowSchema,
+  updateMashupClipSchema,
+  updateMashupSourceBoundarySchema,
+  upsertAiProviderSchema,
   windowControlSchema,
 } from "../../shared/duanju-ipc";
+import {
+  deleteAiProvider,
+  detectLocalMagpieConfig,
+  exportProvidersRedactedJson,
+  fetchModelsForProvider,
+  getAiProviderRegistry,
+  importFromLocalMagpie,
+  importProvidersFromPayload,
+  saveAiRouting,
+  testProviderModelConnection,
+  upsertAiProvider,
+} from "../duanju/ai-provider-registry";
 import {
   cancelActiveDuanjuTask,
   closeJianyingApp,
   createDemoDrama,
   deleteSessionClipRow,
   exportAppDiagnostics,
+  exportSessionAuditBundle,
   exportSessionToJianyingDraft,
   exportSessionToMp4,
   fetchAiModelList,
   generateCutPlanSession,
   getEnvironmentStatus,
+  getSessionRunLedger,
   launchJianyingApp,
   nudgeSessionClipSentence,
   previewSessionClipAudio,
   previewSessionClipFrame,
+  previewSessionClipVideo,
   previewTemplateOverlay,
   refreshJianyingAppStatus,
   refreshSessionClipThumbnails,
+  rerunSeriesAiReview,
+  scanSeriesBatchRoot,
   spawnSessionClipVariant,
   swapSessionClipEnding,
   testAiProviderConnection,
   updateSessionClipRow,
 } from "../duanju/cut-series";
-import { inspectDramaInputs } from "../duanju/timeline-probe";
+import { sharedJobManager } from "../duanju/job-manager";
+import { inspectMashupSourcesQuick, scanMashupBatchRoot } from "../duanju/mashup-analyzer";
 import {
+  batchExportCompletedSessions,
+  exportMashupSessionToJianyingDraft,
+  exportMashupSessionToMp4,
+  generateMashupPlanSession,
+  previewMashupClipAudio,
+  previewMashupClipVideo,
+  removeAssetBankEntry,
+  rerunMashupAiReview,
+  saveNewAssetBankEntry,
+  updateMashupClip,
+  updateMashupSourceBoundary,
+} from "../duanju/mashup-series";
+import { inspectDramaInputs } from "../duanju/timeline-probe";
+import { exportPublishKit } from "../duanju/publish-kit";
+import {
+  auditRuntimeEnvironment,
+  installRuntimeEnvironment,
+  OFFICIAL_JIANYING_URL,
+} from "../media/env-bootstrap";
+import { detectHardwareH264Encoder } from "../media/ffmpeg";
+import {
+  clearAppCaches,
+  deleteJobHistory,
   getAppSettings,
+  getStorageHealth,
+  listAssetBankEntries,
+  listJobHistory,
   listRecentPlanSessions,
+  loadMashupSession,
   loadPlanSession,
   saveAppSettings,
+  upsertJobHistory,
 } from "../storage/app-store";
 import { assertTrustedIpcSender } from "./trusted-sender";
 
@@ -56,6 +125,22 @@ function broadcastProgress(event: ProgressEventDto): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send(IPC_CHANNELS.progressEvent, event);
+    }
+  }
+}
+
+function broadcastJobs(jobs: BackgroundJobDto[]): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.jobUpdateEvent, jobs);
+    }
+  }
+}
+
+function broadcastEnvInstallProgress(event: EnvInstallProgressDto): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.envInstallProgressEvent, event);
     }
   }
 }
@@ -72,8 +157,57 @@ function handleTrusted<T>(
 }
 
 export function registerIpcHandlers(): void {
-  handleTrusted(IPC_CHANNELS.getEnvironment, () => {
-    return getEnvironmentStatus(app.getVersion());
+  sharedJobManager.setCallbacks({
+    onJobListChanged: broadcastJobs,
+    onProgress: broadcastProgress,
+    onJobTerminal: upsertJobHistory,
+    onJobDismissed: deleteJobHistory,
+  });
+  const bootSettings = getAppSettings();
+  sharedJobManager.setLimits(bootSettings.maxConcurrentAiJobs, bootSettings.maxConcurrentMediaJobs);
+  try {
+    sharedJobManager.hydrateFromStore(listJobHistory(30));
+  } catch {
+    // ignore job history hydration errors on first boot
+  }
+
+  handleTrusted(IPC_CHANNELS.getEnvironment, async () => {
+    const base = getEnvironmentStatus(app.getVersion());
+    const settings = getAppSettings();
+    const hw = base.ffmpegAvailable
+      ? await detectHardwareH264Encoder(settings.enableHardwareAccel !== false)
+      : { encoder: "libx264", label: "CPU 软编 (libx264)" };
+    return {
+      ...base,
+      hardwareEncoder: hw.encoder,
+      hardwareEncoderLabel: hw.label,
+    };
+  });
+
+  handleTrusted(IPC_CHANNELS.auditRuntimeEnv, async () => {
+    return auditRuntimeEnvironment();
+  });
+
+  handleTrusted(IPC_CHANNELS.installRuntimeEnv, async (_event, rawArg) => {
+    const parsed = installEnvComponentsSchema.parse(rawArg);
+    return installRuntimeEnvironment({
+      components: parsed?.components,
+      onProgress: broadcastEnvInstallProgress,
+    });
+  });
+
+  handleTrusted(IPC_CHANNELS.openJianyingDownload, async () => {
+    await shell.openExternal(OFFICIAL_JIANYING_URL);
+    return { ok: true };
+  });
+
+  handleTrusted(IPC_CHANNELS.getStorageHealth, () => {
+    return getStorageHealth();
+  });
+
+  handleTrusted(IPC_CHANNELS.clearAppCaches, (_event, rawArg) => {
+    const scope = clearAppCachesSchema.parse(rawArg);
+    return clearAppCaches(scope);
   });
 
   handleTrusted(IPC_CHANNELS.pickDirectory, async (event, rawArg) => {
@@ -135,6 +269,11 @@ export function registerIpcHandlers(): void {
     return generateCutPlanSession(parsed, broadcastProgress);
   });
 
+  handleTrusted(IPC_CHANNELS.rerunSeriesAi, async (_event, rawArg) => {
+    const parsed = rerunSeriesAiSchema.parse(rawArg);
+    return rerunSeriesAiReview(parsed, broadcastProgress);
+  });
+
   handleTrusted(IPC_CHANNELS.nudgeClipSentence, async (_event, rawArg) => {
     const parsed = nudgeClipInputSchema.parse(rawArg);
     nudgeSessionClipSentence(parsed);
@@ -144,7 +283,12 @@ export function registerIpcHandlers(): void {
   handleTrusted(IPC_CHANNELS.updateClipRow, async (_event, rawArg) => {
     const parsed = updateClipRowSchema.parse(rawArg);
     updateSessionClipRow(parsed);
-    if (parsed.startAbsSec !== undefined || parsed.endAbsSec !== undefined) {
+    if (
+      parsed.startAbsSec !== undefined ||
+      parsed.endAbsSec !== undefined ||
+      parsed.startAnchorId !== undefined ||
+      parsed.endAnchorId !== undefined
+    ) {
       return refreshSessionClipThumbnails(parsed.sessionId, parsed.clipNo);
     }
     return loadPlanSession(parsed.sessionId)!;
@@ -175,6 +319,21 @@ export function registerIpcHandlers(): void {
     return previewSessionClipFrame(parsed);
   });
 
+  handleTrusted(IPC_CHANNELS.previewClipVideo, async (_event, rawArg) => {
+    const parsed = previewSeriesVideoSchema.parse(rawArg);
+    return previewSessionClipVideo(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.scanSeriesBatchRoot, (_event, rawArg) => {
+    const rootDir = String(rawArg ?? "").trim();
+    return rootDir ? scanSeriesBatchRoot(rootDir) : [];
+  });
+
+  handleTrusted(IPC_CHANNELS.exportPublishKit, async (_event, rawArg) => {
+    const parsed = exportPublishKitSchema.parse(rawArg);
+    return exportPublishKit(parsed);
+  });
+
   handleTrusted(IPC_CHANNELS.exportJianyingDraft, async (_event, rawArg) => {
     const parsed = exportDraftInputSchema.parse(rawArg);
     return exportSessionToJianyingDraft(parsed, broadcastProgress);
@@ -195,7 +354,9 @@ export function registerIpcHandlers(): void {
 
   handleTrusted(IPC_CHANNELS.saveSettings, (_event, rawArg) => {
     const parsed = saveSettingsSchema.parse(rawArg);
-    return saveAppSettings(parsed);
+    const saved = saveAppSettings(parsed);
+    sharedJobManager.setLimits(saved.maxConcurrentAiJobs, saved.maxConcurrentMediaJobs);
+    return saved;
   });
 
   handleTrusted(IPC_CHANNELS.testAiConnection, async () => {
@@ -231,6 +392,187 @@ export function registerIpcHandlers(): void {
   handleTrusted(IPC_CHANNELS.loadSession, (_event, rawArg) => {
     const sessionId = String(rawArg ?? "").trim();
     return sessionId ? loadPlanSession(sessionId) : null;
+  });
+
+  handleTrusted(IPC_CHANNELS.getRunLedger, (_event, rawArg) => {
+    const sessionId = String(rawArg ?? "").trim();
+    return sessionId ? getSessionRunLedger(sessionId) : null;
+  });
+
+  handleTrusted(IPC_CHANNELS.exportDeliveryBundle, async (_event, rawArg) => {
+    const parsed = exportDeliveryBundleSchema.parse(rawArg);
+    return exportSessionAuditBundle(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.enqueuePlanJob, (_event, rawArg) => {
+    const parsed = generatePlanInputSchema.parse(rawArg);
+    return sharedJobManager.enqueuePlanJob(parsed, ({ jobId, input, signal, aiPool, mediaPool, onProgress }) =>
+      generateCutPlanSession(input, onProgress, { jobId, signal, aiPool, mediaPool }),
+    );
+  });
+
+  handleTrusted(IPC_CHANNELS.enqueueExportMp4Job, (_event, rawArg) => {
+    const parsed = exportMp4InputSchema.parse(rawArg);
+    const ses = loadPlanSession(parsed.sessionId);
+    const dramaTitle = ses?.dramaTitle || "成片导出";
+    return sharedJobManager.enqueueExportMp4Job(
+      parsed,
+      dramaTitle,
+      parsed.outputDir,
+      ({ jobId, input, signal, mediaPool, onProgress }) =>
+        exportSessionToMp4(input, onProgress, { jobId, signal, mediaPool }),
+    );
+  });
+
+  handleTrusted(IPC_CHANNELS.listJobs, () => {
+    return sharedJobManager.listJobs();
+  });
+
+  handleTrusted(IPC_CHANNELS.cancelJob, (_event, rawArg) => {
+    const { jobId } = jobIdSchema.parse(rawArg);
+    return { cancelled: sharedJobManager.cancelJob(jobId) };
+  });
+
+  handleTrusted(IPC_CHANNELS.dismissJob, (_event, rawArg) => {
+    const { jobId } = jobIdSchema.parse(rawArg);
+    return { dismissed: sharedJobManager.dismissJob(jobId) };
+  });
+
+  // v0.6 Magpie-style AI Provider Registry handlers
+  handleTrusted(IPC_CHANNELS.getAiProviderRegistry, () => getAiProviderRegistry());
+
+  handleTrusted(IPC_CHANNELS.saveAiProvider, (_event, rawArg) => {
+    const parsed = upsertAiProviderSchema.parse(rawArg);
+    return upsertAiProvider(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.deleteAiProvider, (_event, rawArg) => {
+    const providerId = String(rawArg ?? "").trim();
+    return deleteAiProvider(providerId);
+  });
+
+  handleTrusted(IPC_CHANNELS.saveAiRouting, (_event, rawArg) => {
+    const parsed = saveAiRoutingSchema.parse(rawArg);
+    return saveAiRouting(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.testAiProviderModel, async (_event, rawArg) => {
+    const parsed = testProviderModelSchema.parse(rawArg);
+    return testProviderModelConnection(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.fetchProviderModels, async (_event, rawArg) => {
+    const parsed = fetchProviderModelsSchema.parse(rawArg ?? {});
+    return fetchModelsForProvider(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.detectLocalMagpie, () => detectLocalMagpieConfig());
+
+  handleTrusted(IPC_CHANNELS.importLocalMagpie, (_event, rawArg) => {
+    const parsed = importLocalMagpieSchema.parse(rawArg);
+    return importFromLocalMagpie(parsed.providerIds, parsed.configPath);
+  });
+
+  handleTrusted(IPC_CHANNELS.importProvidersPayload, (_event, rawArg) => {
+    const parsed = importProvidersPayloadSchema.parse(rawArg);
+    return importProvidersFromPayload(parsed.payload);
+  });
+
+  handleTrusted(IPC_CHANNELS.exportProvidersJson, () => exportProvidersRedactedJson());
+
+  // v0.6 Multi-Source Mashup Remixer handlers
+  handleTrusted(IPC_CHANNELS.inspectMashupSources, async (_event, rawArg) => {
+    const parsed = inspectMashupSourcesSchema.parse(rawArg);
+    return inspectMashupSourcesQuick(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.scanMashupBatchRoot, (_event, rawArg) => {
+    const rootDir = String(rawArg ?? "").trim();
+    return rootDir ? scanMashupBatchRoot(rootDir) : [];
+  });
+
+  handleTrusted(IPC_CHANNELS.generateMashupPlan, async (_event, rawArg) => {
+    const parsed = generateMashupPlanSchema.parse(rawArg);
+    return generateMashupPlanSession(parsed, broadcastProgress);
+  });
+
+  handleTrusted(IPC_CHANNELS.enqueueMashupPlanJob, (_event, rawArg) => {
+    const parsed = generateMashupPlanSchema.parse(rawArg);
+    return sharedJobManager.enqueueMashupPlanJob(
+      parsed,
+      ({ jobId, input, signal, aiPool, mediaPool, onProgress }) =>
+        generateMashupPlanSession(input, onProgress, { jobId, signal, aiPool, mediaPool }),
+    );
+  });
+
+  handleTrusted(IPC_CHANNELS.rerunMashupAi, async (_event, rawArg) => {
+    const parsed = rerunMashupAiSchema.parse(rawArg);
+    return rerunMashupAiReview(parsed, broadcastProgress);
+  });
+
+  handleTrusted(IPC_CHANNELS.updateMashupSourceBoundary, (_event, rawArg) => {
+    const parsed = updateMashupSourceBoundarySchema.parse(rawArg);
+    return updateMashupSourceBoundary(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.updateMashupClip, (_event, rawArg) => {
+    const parsed = updateMashupClipSchema.parse(rawArg);
+    return updateMashupClip(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.previewMashupAudio, async (_event, rawArg) => {
+    const parsed = previewMashupAudioSchema.parse(rawArg);
+    return previewMashupClipAudio(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.previewMashupVideo, async (_event, rawArg) => {
+    const parsed = previewMashupAudioSchema.parse(rawArg);
+    return previewMashupClipVideo(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.batchExportCompletedJobs, async (_event, rawArg) => {
+    const parsed = batchExportCompletedJobsSchema.parse(rawArg);
+    return batchExportCompletedSessions(parsed, broadcastProgress);
+  });
+
+  handleTrusted(IPC_CHANNELS.exportMashupJianyingDraft, async (_event, rawArg) => {
+    const parsed = exportDraftInputSchema.parse(rawArg);
+    return exportMashupSessionToJianyingDraft(parsed, broadcastProgress);
+  });
+
+  handleTrusted(IPC_CHANNELS.exportMashupMp4, async (_event, rawArg) => {
+    const parsed = exportMp4InputSchema.parse(rawArg);
+    return exportMashupSessionToMp4(parsed, broadcastProgress);
+  });
+
+  handleTrusted(IPC_CHANNELS.enqueueMashupMp4Job, (_event, rawArg) => {
+    const parsed = exportMp4InputSchema.parse(rawArg);
+    const ses = loadMashupSession(parsed.sessionId);
+    const dramaTitle = ses?.dramaTitle || "混剪导出";
+    return sharedJobManager.enqueueMashupMp4Job(
+      parsed,
+      dramaTitle,
+      parsed.outputDir,
+      ({ jobId, input, signal, mediaPool, onProgress }) =>
+        exportMashupSessionToMp4(input, onProgress, { jobId, signal, mediaPool }),
+    );
+  });
+
+  handleTrusted(IPC_CHANNELS.loadMashupSession, (_event, rawArg) => {
+    const sessionId = String(rawArg ?? "").trim();
+    return sessionId ? loadMashupSession(sessionId) : null;
+  });
+
+  handleTrusted(IPC_CHANNELS.listAssetBank, () => listAssetBankEntries());
+
+  handleTrusted(IPC_CHANNELS.saveAssetBankEntry, async (_event, rawArg) => {
+    const parsed = saveAssetBankEntrySchema.parse(rawArg);
+    return saveNewAssetBankEntry(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.deleteAssetBankEntry, (_event, rawArg) => {
+    const id = String(rawArg ?? "").trim();
+    return removeAssetBankEntry(id);
   });
 
   handleTrusted(IPC_CHANNELS.setWindowTheme, (event, rawArg) => {

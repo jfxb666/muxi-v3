@@ -1,6 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { IPC_CHANNELS } from "../shared/ipc-channels";
-import type { DuanjuBridge, ProgressEventDto } from "../shared/duanju-ipc";
+import type {
+  BackgroundJobDto,
+  DuanjuBridge,
+  EnvInstallProgressDto,
+  ProgressEventDto,
+} from "../shared/duanju-ipc";
 
 const bridge: DuanjuBridge = {
   getEnvironment: () => ipcRenderer.invoke(IPC_CHANNELS.getEnvironment),
@@ -13,6 +18,7 @@ const bridge: DuanjuBridge = {
   inspectInputs: (input) => ipcRenderer.invoke(IPC_CHANNELS.inspectInputs, input),
   previewOverlay: (input) => ipcRenderer.invoke(IPC_CHANNELS.previewOverlay, input),
   generatePlan: (input) => ipcRenderer.invoke(IPC_CHANNELS.generatePlan, input),
+  rerunSeriesAi: (input) => ipcRenderer.invoke(IPC_CHANNELS.rerunSeriesAi, input),
   nudgeClipSentence: (input) => ipcRenderer.invoke(IPC_CHANNELS.nudgeClipSentence, input),
   updateClipRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.updateClipRow, input),
   spawnClipVariant: (input) => ipcRenderer.invoke(IPC_CHANNELS.spawnClipVariant, input),
@@ -20,6 +26,9 @@ const bridge: DuanjuBridge = {
   deleteClipRow: (input) => ipcRenderer.invoke(IPC_CHANNELS.deleteClipRow, input),
   previewClipAudio: (input) => ipcRenderer.invoke(IPC_CHANNELS.previewClipAudio, input),
   previewClipFrame: (input) => ipcRenderer.invoke(IPC_CHANNELS.previewClipFrame, input),
+  previewClipVideo: (input) => ipcRenderer.invoke(IPC_CHANNELS.previewClipVideo, input),
+  scanSeriesBatchRoot: (rootDir) => ipcRenderer.invoke(IPC_CHANNELS.scanSeriesBatchRoot, rootDir),
+  exportPublishKit: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportPublishKit, input),
   exportJianyingDraft: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportJianyingDraft, input),
   exportMp4Clips: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportMp4Clips, input),
   cancelActiveTask: () => ipcRenderer.invoke(IPC_CHANNELS.cancelActiveTask),
@@ -33,6 +42,24 @@ const bridge: DuanjuBridge = {
   launchJianying: () => ipcRenderer.invoke(IPC_CHANNELS.launchJianying),
   listRecentSessions: () => ipcRenderer.invoke(IPC_CHANNELS.listRecentSessions),
   loadSession: (sessionId) => ipcRenderer.invoke(IPC_CHANNELS.loadSession, sessionId),
+  getRunLedger: (sessionId) => ipcRenderer.invoke(IPC_CHANNELS.getRunLedger, sessionId),
+  exportDeliveryBundle: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportDeliveryBundle, input),
+  enqueuePlanJob: (input) => ipcRenderer.invoke(IPC_CHANNELS.enqueuePlanJob, input),
+  enqueueExportMp4Job: (input) => ipcRenderer.invoke(IPC_CHANNELS.enqueueExportMp4Job, input),
+  listJobs: () => ipcRenderer.invoke(IPC_CHANNELS.listJobs),
+  cancelJob: (jobId) => ipcRenderer.invoke(IPC_CHANNELS.cancelJob, { jobId }),
+  dismissJob: (jobId) => ipcRenderer.invoke(IPC_CHANNELS.dismissJob, { jobId }),
+  batchExportCompletedJobs: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.batchExportCompletedJobs, input),
+  onJobUpdate: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: BackgroundJobDto[]) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.jobUpdateEvent, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.jobUpdateEvent, listener);
+    };
+  },
   setWindowTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.setWindowTheme, theme),
   windowControl: (action) => ipcRenderer.invoke(IPC_CHANNELS.windowControl, action),
   onWindowState: (callback) => {
@@ -58,6 +85,49 @@ const bridge: DuanjuBridge = {
     ipcRenderer.on(IPC_CHANNELS.progressEvent, listener);
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.progressEvent, listener);
+    };
+  },
+  getAiProviderRegistry: () => ipcRenderer.invoke(IPC_CHANNELS.getAiProviderRegistry),
+  saveAiProvider: (input) => ipcRenderer.invoke(IPC_CHANNELS.saveAiProvider, input),
+  deleteAiProvider: (providerId) => ipcRenderer.invoke(IPC_CHANNELS.deleteAiProvider, providerId),
+  saveAiRouting: (routing) => ipcRenderer.invoke(IPC_CHANNELS.saveAiRouting, routing),
+  testAiProviderModel: (input) => ipcRenderer.invoke(IPC_CHANNELS.testAiProviderModel, input),
+  fetchProviderModels: (input) => ipcRenderer.invoke(IPC_CHANNELS.fetchProviderModels, input),
+  detectLocalMagpie: () => ipcRenderer.invoke(IPC_CHANNELS.detectLocalMagpie),
+  importLocalMagpie: (input) => ipcRenderer.invoke(IPC_CHANNELS.importLocalMagpie, input),
+  importProvidersPayload: (payload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.importProvidersPayload, { payload }),
+  exportProvidersJson: () => ipcRenderer.invoke(IPC_CHANNELS.exportProvidersJson),
+  inspectMashupSources: (input) => ipcRenderer.invoke(IPC_CHANNELS.inspectMashupSources, input),
+  scanMashupBatchRoot: (rootDir) => ipcRenderer.invoke(IPC_CHANNELS.scanMashupBatchRoot, rootDir),
+  generateMashupPlan: (input) => ipcRenderer.invoke(IPC_CHANNELS.generateMashupPlan, input),
+  enqueueMashupPlanJob: (input) => ipcRenderer.invoke(IPC_CHANNELS.enqueueMashupPlanJob, input),
+  rerunMashupAi: (input) => ipcRenderer.invoke(IPC_CHANNELS.rerunMashupAi, input),
+  updateMashupSourceBoundary: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.updateMashupSourceBoundary, input),
+  updateMashupClip: (input) => ipcRenderer.invoke(IPC_CHANNELS.updateMashupClip, input),
+  previewMashupAudio: (input) => ipcRenderer.invoke(IPC_CHANNELS.previewMashupAudio, input),
+  previewMashupVideo: (input) => ipcRenderer.invoke(IPC_CHANNELS.previewMashupVideo, input),
+  exportMashupJianyingDraft: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.exportMashupJianyingDraft, input),
+  exportMashupMp4: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportMashupMp4, input),
+  enqueueMashupMp4Job: (input) => ipcRenderer.invoke(IPC_CHANNELS.enqueueMashupMp4Job, input),
+  loadMashupSession: (sessionId) => ipcRenderer.invoke(IPC_CHANNELS.loadMashupSession, sessionId),
+  listAssetBank: () => ipcRenderer.invoke(IPC_CHANNELS.listAssetBank),
+  saveAssetBankEntry: (input) => ipcRenderer.invoke(IPC_CHANNELS.saveAssetBankEntry, input),
+  deleteAssetBankEntry: (id) => ipcRenderer.invoke(IPC_CHANNELS.deleteAssetBankEntry, id),
+  getStorageHealth: () => ipcRenderer.invoke(IPC_CHANNELS.getStorageHealth),
+  clearAppCaches: (scope) => ipcRenderer.invoke(IPC_CHANNELS.clearAppCaches, scope),
+  auditRuntimeEnvironment: () => ipcRenderer.invoke(IPC_CHANNELS.auditRuntimeEnv),
+  installRuntimeEnvironment: (input) => ipcRenderer.invoke(IPC_CHANNELS.installRuntimeEnv, input),
+  openOfficialJianyingDownload: () => ipcRenderer.invoke(IPC_CHANNELS.openJianyingDownload),
+  onEnvInstallProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: EnvInstallProgressDto) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.envInstallProgressEvent, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.envInstallProgressEvent, listener);
     };
   },
 };

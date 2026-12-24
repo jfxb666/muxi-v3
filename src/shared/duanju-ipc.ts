@@ -49,6 +49,419 @@ export const AI_VENDOR_PRESETS = [
 
 export type AiVendorId = (typeof AI_VENDOR_PRESETS)[number]["id"];
 
+export type AppStartPage = "home" | "last";
+
+export type AppWorkflowKind = "series" | "mashup";
+
+export type MashupDepthMode = "hook_swap" | "deep_remix" | "long_mine";
+
+export type MashupOrientationMode = "auto_group" | "force_portrait" | "force_landscape";
+
+export type AiProviderApiFormat = "openai_chat" | "openai_responses";
+
+export interface AiProviderKeyEntryDto {
+  id: string;
+  label: string;
+  hasKey: boolean;
+  keyMasked: string;
+  enabled: boolean;
+}
+
+export interface AiCustomModelEntryDto {
+  id: string;
+  alias?: string;
+  enabled: boolean;
+  supportsVision: boolean | "auto";
+  supportsReasoning: boolean | "auto";
+  reasoningEffort?: "low" | "medium" | "high" | null;
+  visionVerified?: boolean | null;
+}
+
+export interface AiProviderConfigDto {
+  id: string;
+  name: string;
+  kind: "preset" | "custom";
+  apiFormat: AiProviderApiFormat;
+  baseUrl: string;
+  keys: AiProviderKeyEntryDto[];
+  activeKeyId: string | null;
+  models: AiCustomModelEntryDto[];
+  pickedFrom?: string[];
+  customHeaders?: Record<string, string>;
+  extraBodyJson?: string;
+  enabled: boolean;
+}
+
+export interface AiModelRoutingDto {
+  primaryText: string | null; // "providerId::modelId"
+  primaryVision: string | null; // "providerId::modelId"
+  fallbackChain: string[]; // ["providerId::modelId", ...]
+}
+
+export interface AiProviderRegistryDto {
+  providers: AiProviderConfigDto[];
+  routing: AiModelRoutingDto;
+  localMagpieDetected: boolean;
+  localMagpiePath: string | null;
+}
+
+export interface UpsertAiProviderInputDto {
+  id?: string;
+  name: string;
+  kind?: "preset" | "custom";
+  apiFormat?: AiProviderApiFormat;
+  baseUrl: string;
+  activeKeyId?: string | null;
+  keys?: Array<{
+    id?: string;
+    label: string;
+    apiKey?: string; // empty = keep existing; "__CLEAR__" = clear
+    enabled?: boolean;
+  }>;
+  models?: AiCustomModelEntryDto[];
+  pickedFrom?: string[];
+  customHeaders?: Record<string, string>;
+  extraBodyJson?: string;
+  enabled?: boolean;
+}
+
+export interface MagpieImportPreviewItemDto {
+  id: string;
+  name: string;
+  baseUrl: string;
+  hasKey: boolean;
+  keyMasked: string;
+  models: string[];
+  visionModels: string[];
+  alreadyExists: boolean;
+}
+
+export interface MagpieDetectResultDto {
+  found: boolean;
+  configPath: string | null;
+  providers: MagpieImportPreviewItemDto[];
+  message: string;
+}
+
+export interface ImportProvidersPayloadResultDto {
+  ok: boolean;
+  importedProviders: number;
+  importedModels: number;
+  warnings: string[];
+  registry: AiProviderRegistryDto;
+}
+
+export interface MashupSourceCropDto {
+  w: number;
+  h: number;
+  x: number;
+  y: number;
+  blackBarRatio: number;
+}
+
+export interface MashupSourceItemDto {
+  id: string;
+  fileName: string;
+  filePath: string;
+  fileSizeBytes: number;
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  bitrateKbps: number;
+  hasAudio: boolean;
+  loudnessLufs: number | null;
+  truePeakDb: number | null;
+  isDuplicateOfId: string | null;
+  activeCrop: MashupSourceCropDto | null;
+  effectiveOrientation: "portrait" | "landscape";
+  qualityScore: number;
+  qualityTier: "high" | "medium" | "low";
+  watermarkRiskNote?: string;
+  hookEndSec: number;
+  hookConfidence: number;
+  hasDistinctHook: boolean;
+  hookText: string;
+  hookCategory?: string;
+  hookReason?: string;
+  ctaTrimStartSec: number;
+  ctaDetected: boolean;
+  ctaText: string;
+  bodyStartSec: number;
+  bodyEndSec: number;
+  usableBodySec: number;
+  isLongCompilation: boolean;
+  relativeSpeedRatio?: number;
+  sceneCutTimes?: number[];
+  storyEntryGroup?: string;
+  whisperLineCount?: number;
+  ocrLineCount?: number;
+  thumbDataUrl?: string | null;
+}
+
+export type MashupDurationMode = "strict_range" | "target_exact" | "staggered_ladder";
+export type MashupAiQualityMode = "director_deep" | "vision_director" | "fast_rules";
+export type MashupSplicePolicy = "smart_compatible" | "relay_extend_only" | "no_mid_splice";
+export type MashupClipOrigin =
+  | "ai_director"
+  | "ai_vision_director"
+  | "critic_repaired"
+  | "local_fallback"
+  | "user_edited";
+
+export interface MashupMidSplicePointDto {
+  sourceIdA: string;
+  timeA: number;
+  sourceIdB: string;
+  timeB: number;
+  matchedText: string;
+  postSilenceSec: number;
+  speedRatioDelta?: number;
+  nearSceneCut?: boolean;
+  compatible?: boolean;
+  incompatReason?: string;
+}
+
+export interface MashupDirectorQualityScoreDto {
+  totalScore: number;
+  level: "high" | "medium" | "low";
+  hookIntegrity: number;
+  narrativeCoherence: number;
+  cliffhangerTension: number;
+  avSmoothness: number;
+  durationCompliance: number;
+  notes: string[];
+}
+
+export interface MashupCandidateEndingDto {
+  sourceId: string;
+  endSec: number;
+  text: string;
+  score: number;
+  reason: string;
+  resultingTotalSec: number;
+}
+
+export interface MashupDirectorReportDto {
+  logline: string;
+  mainPlot: string;
+  characterConflicts: string[];
+  storyEntryGroups: Array<{ label: string; sourceIds: string[]; description: string }>;
+  topHooks: Array<{
+    sourceId: string;
+    trimStartSec: number;
+    trimEndSec: number;
+    category: string;
+    score: number;
+    quote: string;
+    reason: string;
+    isFlashForward?: boolean;
+  }>;
+  topCliffhangers: Array<{
+    sourceId: string;
+    endSec: number;
+    score: number;
+    quote: string;
+    reason: string;
+  }>;
+  strategySummary: string;
+}
+
+export interface MashupSegmentDto {
+  role: "hook" | "body" | "body_splice" | "outro";
+  sourceId: string;
+  filePath: string;
+  fileName: string;
+  trimStartSec: number;
+  trimEndSec: number;
+  durationSec: number;
+  crop?: MashupSourceCropDto | null;
+  sourceWidth: number;
+  sourceHeight: number;
+  gainDb: number;
+}
+
+export interface MashupDedupRecipeDto {
+  speedRatio: number;
+  zoomRatio: number;
+  eqBrightness: number;
+  eqContrast: number;
+  eqSaturation: number;
+  filmGrainStrength: number;
+  addTransitionWhoosh: boolean;
+  horizontalFlip: false;
+  seed: number;
+}
+
+export interface MashupOriginalityScoreDto {
+  totalScore: number;
+  level: "high" | "medium" | "low";
+  breakdown: Array<{ label: string; score: number; maxScore: number; detail: string }>;
+  warnings: string[];
+}
+
+export interface MashupClipDto {
+  no: number;
+  title: string;
+  orientation: "portrait" | "landscape";
+  targetWidth: number;
+  targetHeight: number;
+  segments: MashupSegmentDto[];
+  hookSourceId: string;
+  bodySourceIds: string[];
+  outroId: string | null;
+  outroFileName: string | null;
+  totalDurationSec: number;
+  hookDurationSec: number;
+  midSpliceCount: number;
+  dedupRecipe: MashupDedupRecipeDto;
+  originality: MashupOriginalityScoreDto;
+  directorQuality?: MashupDirectorQualityScoreDto;
+  origin?: MashupClipOrigin;
+  durationCompliant?: boolean;
+  candidateEndings?: MashupCandidateEndingDto[];
+  criticNote?: string;
+  audioCheckOk: boolean;
+  audioNote: string;
+  hookText: string;
+  endText: string;
+  openThumbDataUrl?: string | null;
+  spliceThumbDataUrl?: string | null;
+  endThumbDataUrl?: string | null;
+  aiScore?: number;
+  whyThisCombo?: string;
+  rejectedComboNotes?: Array<{ label: string; whyWeaker: string }>;
+}
+
+export interface MashupValidationSummaryDto {
+  passed: boolean;
+  clipCount: number;
+  uniqueCombos: number;
+  uniqueEndings?: number;
+  durationViolations?: number;
+  duplicateSourcesSkipped: number;
+  blackBarSourcesFixed: number;
+  ctaStrippedCount: number;
+  avgOriginalityScore: number;
+  avgDirectorQualityScore?: number;
+  audioPassCount: number;
+  violations: string[];
+  warnings: string[];
+}
+
+export type MashupOutroSelectionMode = "auto" | "force_portrait" | "force_landscape";
+
+export interface MashupPlanSessionDto {
+  sessionId: string;
+  workflowKind: "mashup";
+  createdAt: string;
+  dramaTitle: string;
+  sourcesDir: string;
+  outrosDir: string | null;
+  portraitOutrosDir?: string | null;
+  landscapeOutrosDir?: string | null;
+  enableOutro?: boolean;
+  outroSelectionMode?: MashupOutroSelectionMode;
+  draftName: string;
+  depthMode: MashupDepthMode;
+  orientationMode: MashupOrientationMode;
+  durationMode?: MashupDurationMode;
+  targetDurationSec?: number;
+  durationToleranceSec?: number;
+  softMaxOverrunSec?: number;
+  aiQualityMode?: MashupAiQualityMode;
+  splicePolicy?: MashupSplicePolicy;
+  targetClipCount: number;
+  minDurationSec: number;
+  maxDurationSec: number;
+  plannerUsed: "local_rules" | "cloud_ai";
+  aiModelUsed?: string | null;
+  aiSummary?: string | null;
+  aiDegradedReason?: string | null;
+  directorReport?: MashupDirectorReportDto | null;
+  sources: MashupSourceItemDto[];
+  splicePoints: MashupMidSplicePointDto[];
+  outros: OutroItemDto[];
+  clips: MashupClipDto[];
+  orientationGroups: Array<{ orientation: "portrait" | "landscape"; count: number }>;
+  runLedgerSummary?: RunLedgerSummaryDto;
+  validation: MashupValidationSummaryDto;
+}
+
+export interface MashupSourceInspectionDto {
+  sourcesDir: string;
+  dramaTitle: string;
+  totalFiles: number;
+  duplicateCount: number;
+  portraitCount: number;
+  landscapeCount: number;
+  blackBarCount: number;
+  totalDurationSec: number;
+  maxSingleSourceSec?: number;
+  estimatedMaxDurationSec?: number;
+  sources: MashupSourceItemDto[];
+  outrosDir: string | null;
+  outros: OutroItemDto[];
+}
+
+export interface MashupBatchFolderItemDto {
+  folderPath: string;
+  folderName: string;
+  guessedDramaTitle: string;
+  videoCount: number;
+  totalSizeMb: number;
+}
+
+export interface GenerateMashupPlanInputDto {
+  sourcesDir: string;
+  outrosDir?: string | null;
+  portraitOutrosDir?: string | null;
+  landscapeOutrosDir?: string | null;
+  enableOutro?: boolean;
+  outroSelectionMode?: MashupOutroSelectionMode;
+  customDramaTitle?: string;
+  draftName?: string;
+  jobId?: string;
+  clipCount?: number;
+  minDurationSec?: number;
+  maxDurationSec?: number;
+  softMaxOverrunSec?: number;
+  durationMode?: MashupDurationMode;
+  targetDurationSec?: number;
+  durationToleranceSec?: number;
+  depthMode?: MashupDepthMode;
+  orientationMode?: MashupOrientationMode;
+  aiQualityMode?: MashupAiQualityMode;
+  splicePolicy?: MashupSplicePolicy;
+  useAiRanking?: boolean;
+  skipWhisper?: boolean;
+  enableTransitionWhoosh?: boolean;
+  extraHookAssetIds?: string[];
+}
+
+export interface RerunMashupAiInputDto {
+  sessionId: string;
+  aiQualityMode?: MashupAiQualityMode;
+  splicePolicy?: MashupSplicePolicy;
+  minDurationSec?: number;
+  maxDurationSec?: number;
+  softMaxOverrunSec?: number;
+}
+
+export interface AssetBankEntryDto {
+  id: string;
+  kind: "outro" | "hook";
+  label: string;
+  filePath: string;
+  orientation: "portrait" | "landscape";
+  durationSec: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  dramaTitle?: string;
+  tags: string[];
+  createdAt: string;
+}
+
 export type AiCapabilityKind = "video_native" | "vision_frames" | "text_reasoning" | "text_chat";
 
 export type AppThemeMode = "light" | "dark" | "anime";
@@ -127,6 +540,97 @@ export interface EnvironmentStatusDto {
   aiModel: string;
   aiCapability: AiCapabilityKind;
   aiVisionVerified: boolean | null;
+  activeProviderId?: string;
+  activeProviderName?: string;
+  totalConfiguredProviders?: number;
+  totalEnabledModels?: number;
+  localMagpieDetected?: boolean;
+  hardwareEncoder?: string;
+  hardwareEncoderLabel?: string;
+}
+
+export interface StorageHealthDto {
+  dataDir: string;
+  dbSizeBytes: number;
+  previewsSizeBytes: number;
+  cacheSizeBytes: number;
+  logsSizeBytes: number;
+  totalSizeBytes: number;
+  sessionCount: number;
+  jobHistoryCount: number;
+}
+
+export interface ClearCacheResultDto {
+  scope: "previews" | "analysis" | "all";
+  freedBytes: number;
+  removedFiles: number;
+  health: StorageHealthDto;
+}
+
+export type EnvComponentId = "ffmpeg" | "whisper" | "win_ocr" | "gpu_encoder" | "jianying";
+
+export interface EnvComponentStatusDto {
+  id: EnvComponentId;
+  name: string;
+  status: "ready" | "missing" | "manual_required" | "optional_info";
+  autoInstallable: boolean;
+  detail: string;
+  path?: string;
+  actionUrl?: string;
+}
+
+export interface EnvAuditReportDto {
+  checkedAt: string;
+  platform: string;
+  runtimeDir: string;
+  allAutoReady: boolean;
+  missingAutoCount: number;
+  components: EnvComponentStatusDto[];
+}
+
+export interface EnvInstallProgressDto {
+  componentId: EnvComponentId | "all";
+  stage: "checking" | "downloading" | "extracting" | "verifying" | "done" | "error";
+  percent: number;
+  message: string;
+}
+
+export interface EnvInstallResultDto {
+  ok: boolean;
+  installed: EnvComponentId[];
+  failed: Array<{ id: EnvComponentId; error: string }>;
+  report: EnvAuditReportDto;
+}
+
+export interface SeriesBatchFolderItemDto {
+  folderPath: string;
+  dramaTitle: string;
+  episodeCount: number;
+  detectedTemplatePng: string | null;
+}
+
+export interface PublishKitClipItemDto {
+  clipNo: number;
+  title: string;
+  durationSec: number;
+  viralTitles: [string, string, string];
+  hashtags: string[];
+  coverPath: string | null;
+}
+
+export interface ExportPublishKitInputDto {
+  sessionId: string;
+  workflowKind: AppWorkflowKind;
+  outputDir?: string;
+}
+
+export interface ExportPublishKitResultDto {
+  outputDir: string;
+  csvPath: string;
+  markdownPath: string;
+  coversDir: string;
+  coverCount: number;
+  items: PublishKitClipItemDto[];
 }
 
 export interface EpisodeItemDto {
@@ -187,6 +691,156 @@ export interface SentenceAnchorDto {
   cliffhangerScore: number;
 }
 
+export type CutRowOrigin =
+  | "ai_selected"
+  | "audio_gate_repaired"
+  | "local_fallback"
+  | "user_edited";
+
+export interface RejectedCandidateEvidenceDto {
+  anchorId: string;
+  episodeNum: number;
+  localSec: number;
+  absSec: number;
+  quote: string;
+  zhTranslation?: string;
+  score: number;
+  whyWeaker: string;
+  verified?: boolean;
+}
+
+export interface ClipRationaleDto {
+  hookCategory: string;
+  openZhTranslation?: string;
+  endZhTranslation?: string;
+  whyOpenWorks: string;
+  whyBetterThanAlternatives: string;
+  rejectedOpenCandidates: RejectedCandidateEvidenceDto[];
+  whyEndCliffhanger: string;
+  crossClipEcho?: string;
+}
+
+export interface DirectorPoolEntryDto {
+  anchorId: string;
+  episodeNum: number;
+  localSec: number;
+  absSec: number;
+  quote: string;
+  zhTranslation?: string;
+  score: number;
+  hookCategory?: string;
+  reason: string;
+}
+
+export interface DramaDirectorReportDto {
+  detectedTitle?: string | null;
+  logline: string;
+  mainPlot: string;
+  characterConflicts: string[];
+  climaxMap: string[];
+  pacingRationale: string;
+  topOpenPool: DirectorPoolEntryDto[];
+  topEndPool: DirectorPoolEntryDto[];
+}
+
+export interface CutMutationDiffDto {
+  ts?: string;
+  round: string;
+  clipNo: number;
+  field: "startAbsSec" | "endAbsSec" | "endAnchor" | "startAnchor" | "fallback" | "title" | "delete" | "spawn";
+  beforeValue: string;
+  afterValue: string;
+  reason: string;
+}
+
+export type RunLedgerStageKey =
+  | "probe"
+  | "overlay"
+  | "ocr"
+  | "whisper"
+  | "audio"
+  | "ai_pass1_chunks"
+  | "ai_pass2_rank"
+  | "dp_pair"
+  | "audio_gate_04"
+  | "thumbs"
+  | "export";
+
+export interface RunStageRecordDto {
+  stage: RunLedgerStageKey;
+  status: "done" | "skipped_cache" | "fallback" | "failed";
+  elapsedMs: number;
+  summary: string;
+  metrics?: Record<string, string | number | boolean>;
+}
+
+export interface RunLedgerCoverageAuditDto {
+  totalEpisodes: number;
+  aiReadEpisodes: number;
+  totalAnchors: number;
+  cjkNoiseFilteredCount: number;
+  fallbackRowNumbers: number[];
+  audioGateRounds: number;
+  audioGateViolationsLeft: number;
+  subtitleLanguage?: string;
+  subtitleEngine?: string;
+}
+
+export interface RunLedgerDto {
+  sessionId: string;
+  jobId: string;
+  dramaTitle: string;
+  startedAt: string;
+  finishedAt: string | null;
+  totalElapsedMs: number;
+  stages: RunStageRecordDto[];
+  coverageAudit: RunLedgerCoverageAuditDto;
+  diffs: CutMutationDiffDto[];
+  warnings: string[];
+  markdownReport: string;
+}
+
+export interface RunLedgerSummaryDto {
+  totalElapsedMs: number;
+  aiReadEpisodes: number;
+  totalEpisodes: number;
+  diffCount: number;
+  fallbackRows: number[];
+  audioGateRounds: number;
+  audioGateViolationsLeft: number;
+}
+
+export interface BackgroundJobDto {
+  jobId: string;
+  kind: "generate_plan" | "export_draft" | "export_mp4" | "mashup_plan" | "mashup_mp4";
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  dramaTitle: string;
+  episodesDir: string;
+  stage: ProgressEventDto["stage"];
+  percent: number;
+  message: string;
+  detail?: string;
+  sessionId?: string;
+  error?: string;
+  createdAt: string;
+  elapsedMs: number;
+  queuePosition?: number;
+}
+
+export interface ExportDeliveryBundleInputDto {
+  sessionId: string;
+  targetDir: string;
+  includeContactSheets?: boolean;
+}
+
+export interface ExportDeliveryBundleResultDto {
+  bundleDir: string;
+  files: string[];
+  contactSheets: string[];
+  zipPath: string;
+  darkFrameWarnings: string[];
+}
+
 export interface CutRowDto {
   no: number;
   title: string;
@@ -203,17 +857,21 @@ export interface CutRowDto {
   endLocalSec: number;
   openText: string;
   endText: string;
+  openZh?: string;
+  endZh?: string;
   startAnchorId: string | null;
   endAnchorId: string | null;
   postSpeechGapSec: number;
   startLeadSec: number;
   audioCheckOk: boolean;
   audioNote: string;
+  origin?: CutRowOrigin;
   openScore?: number;
   endScore?: number;
   openReason?: string;
   endReason?: string;
   storyArc?: string;
+  rationale?: ClipRationaleDto;
   openThumbDataUrl?: string | null;
   endThumbDataUrl?: string | null;
 }
@@ -251,6 +909,8 @@ export interface CutPlanSessionDto {
   cacheHits?: CacheHitSummaryDto;
   aiModelUsed?: string | null;
   aiSummary?: string | null;
+  directorReport?: DramaDirectorReportDto | null;
+  runLedgerSummary?: RunLedgerSummaryDto;
   subtitleSource: "win_ocr" | "whisper" | "audio_only" | "vision_direct";
   inspection: InputInspectionDto;
   overlay: OverlayPreviewDto | null;
@@ -266,6 +926,8 @@ export interface GeneratePlanInputDto {
   enableTemplate?: boolean;
   enableOutro?: boolean;
   draftName?: string;
+  customDramaTitle?: string;
+  jobId?: string;
   clipCount?: number;
   minDurationSec?: number;
   maxDurationSec?: number;
@@ -287,6 +949,38 @@ export interface PreviewClipAudioResultDto {
   audioDataUrl: string;
   durationSec: number;
   label: string;
+}
+
+export interface PreviewClipVideoResultDto {
+  videoDataUrl: string;
+  durationSec: number;
+  label: string;
+  width: number;
+  height: number;
+}
+
+export interface BatchExportCompletedInputDto {
+  items: Array<{ sessionId: string; workflowKind: "series" | "mashup" }>;
+  target: "jianying" | "mp4";
+  outputDir?: string;
+  draftsRoot?: string;
+  includeAuditBundle?: boolean;
+}
+
+export interface BatchExportCompletedResultDto {
+  totalCount: number;
+  successCount: number;
+  failedCount: number;
+  summaryReportPath: string;
+  outputRoot: string;
+  results: Array<{
+    sessionId: string;
+    dramaTitle: string;
+    ok: boolean;
+    targetPath?: string;
+    clipCount?: number;
+    error?: string;
+  }>;
 }
 
 export interface PreviewClipFrameInputDto {
@@ -328,6 +1022,8 @@ export interface UpdateClipRowInputDto {
   title?: string;
   startAbsSec?: number;
   endAbsSec?: number;
+  startAnchorId?: string;
+  endAnchorId?: string;
   openText?: string;
   endText?: string;
   outroId?: string | null;
@@ -351,6 +1047,8 @@ export interface ExportJianyingDraftInputDto {
   sessionId: string;
   draftName?: string;
   draftsRoot?: string;
+  includeAuditBundle?: boolean;
+  auditOutputDir?: string;
 }
 
 export interface ExportJianyingDraftResultDto {
@@ -362,12 +1060,32 @@ export interface ExportJianyingDraftResultDto {
   totalMinutes: number;
   jianyingRunning: boolean;
   verify: DraftVerifySummaryDto;
+  auditBundleDir?: string | null;
+  auditFiles?: string[];
 }
 
 export interface ExportMp4InputDto {
   sessionId: string;
   outputDir: string;
   clipNumbers?: number[];
+  includeAuditBundle?: boolean;
+  fileNamingTemplate?: string;
+  jobId?: string;
+}
+
+export interface ExportedFileQcDto {
+  status: "pass" | "warn" | "fail";
+  actualDurationSec: number;
+  expectedDurationSec: number;
+  durationDeltaSec: number;
+  fileSizeBytes: number;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  blackFrameCount: number;
+  blackDurationSec: number;
+  longSilenceCount: number;
+  issues: string[];
+  checkedAt: string;
 }
 
 export interface ExportMp4ResultDto {
@@ -376,12 +1094,23 @@ export interface ExportMp4ResultDto {
     clipNo: number;
     filePath: string;
     durationSec: number;
+    qc?: ExportedFileQcDto;
   }>;
+  qcSummary?: {
+    total: number;
+    passed: number;
+    warned: number;
+    failed: number;
+  };
+  auditBundleDir?: string | null;
+  auditFiles?: string[];
 }
 
 export interface AppSettingsDto {
   draftsRoot: string;
   defaultOutrosDir: string;
+  portraitOutrosDir?: string;
+  landscapeOutrosDir?: string;
   defaultClipCount: number;
   defaultMinDurationSec: number;
   defaultMaxDurationSec: number;
@@ -391,6 +1120,15 @@ export interface AppSettingsDto {
   defaultThinkingDepth: ThinkingDepth;
   defaultVisionQuality: VisionQualityMode;
   defaultPacingStrategy: PacingStrategy;
+  maxConcurrentAiJobs: number;
+  maxConcurrentMediaJobs: number;
+  enableHardwareAccel?: boolean;
+  exportAuditBundleByDefault: boolean;
+  fileNamingTemplate: string;
+  defaultStartPage?: AppStartPage;
+  mashupDefaultDepth?: MashupDepthMode;
+  mashupDefaultOrientation?: MashupOrientationMode;
+  mashupNamingTemplate?: string;
   aiVendor: AiVendorId;
   aiBaseUrl: string;
   aiModel: string;
@@ -404,6 +1142,8 @@ export interface AppSettingsDto {
 export interface SaveSettingsInputDto {
   draftsRoot?: string;
   defaultOutrosDir?: string;
+  portraitOutrosDir?: string;
+  landscapeOutrosDir?: string;
   defaultClipCount?: number;
   defaultMinDurationSec?: number;
   defaultMaxDurationSec?: number;
@@ -413,6 +1153,15 @@ export interface SaveSettingsInputDto {
   defaultThinkingDepth?: ThinkingDepth;
   defaultVisionQuality?: VisionQualityMode;
   defaultPacingStrategy?: PacingStrategy;
+  maxConcurrentAiJobs?: number;
+  maxConcurrentMediaJobs?: number;
+  enableHardwareAccel?: boolean;
+  exportAuditBundleByDefault?: boolean;
+  fileNamingTemplate?: string;
+  defaultStartPage?: AppStartPage;
+  mashupDefaultDepth?: MashupDepthMode;
+  mashupDefaultOrientation?: MashupOrientationMode;
+  mashupNamingTemplate?: string;
   aiVendor?: AiVendorId;
   aiBaseUrl?: string;
   aiModel?: string;
@@ -422,6 +1171,7 @@ export interface SaveSettingsInputDto {
 
 export interface RecentSessionSummaryDto {
   sessionId: string;
+  workflowKind?: AppWorkflowKind;
   dramaTitle: string;
   episodesDir: string;
   clipCount: number;
@@ -430,6 +1180,7 @@ export interface RecentSessionSummaryDto {
 }
 
 export interface ProgressEventDto {
+  jobId?: string;
   stage: "probe" | "ocr" | "audio" | "overlay" | "plan" | "draft" | "mp4";
   percent: number;
   message: string;
@@ -443,6 +1194,8 @@ export const generatePlanInputSchema = z.object({
   enableTemplate: z.boolean().optional(),
   enableOutro: z.boolean().optional(),
   draftName: z.string().optional(),
+  customDramaTitle: z.string().optional(),
+  jobId: z.string().optional(),
   clipCount: z.number().int().min(1).max(40).optional(),
   minDurationSec: z.number().min(15).max(1800).optional(),
   maxDurationSec: z.number().min(20).max(3600).optional(),
@@ -452,6 +1205,11 @@ export const generatePlanInputSchema = z.object({
   visionQuality: z.enum(["fast", "director"]).optional(),
   pacingStrategy: z.enum(["balanced", "front_60_40", "front_70_30"]).optional(),
   skipOcr: z.boolean().optional(),
+});
+
+export const rerunSeriesAiSchema = z.object({
+  sessionId: z.string().min(1),
+  analysisMode: z.enum(["auto", "vision_direct", "text_ai"]).optional(),
 });
 
 export const previewClipAudioSchema = z.object({
@@ -490,6 +1248,8 @@ export const updateClipRowSchema = z.object({
   title: z.string().optional(),
   startAbsSec: z.number().min(0).optional(),
   endAbsSec: z.number().min(0.5).optional(),
+  startAnchorId: z.string().optional(),
+  endAnchorId: z.string().optional(),
   openText: z.string().optional(),
   endText: z.string().optional(),
   outroId: z.string().nullable().optional(),
@@ -499,17 +1259,34 @@ export const exportDraftInputSchema = z.object({
   sessionId: z.string().min(1),
   draftName: z.string().optional(),
   draftsRoot: z.string().optional(),
+  includeAuditBundle: z.boolean().optional(),
+  auditOutputDir: z.string().optional(),
 });
 
 export const exportMp4InputSchema = z.object({
   sessionId: z.string().min(1),
   outputDir: z.string().min(1),
   clipNumbers: z.array(z.number().int().min(1)).optional(),
+  includeAuditBundle: z.boolean().optional(),
+  fileNamingTemplate: z.string().optional(),
+  jobId: z.string().optional(),
+});
+
+export const exportDeliveryBundleSchema = z.object({
+  sessionId: z.string().min(1),
+  targetDir: z.string().min(1),
+  includeContactSheets: z.boolean().optional(),
+});
+
+export const jobIdSchema = z.object({
+  jobId: z.string().min(1),
 });
 
 export const saveSettingsSchema = z.object({
   draftsRoot: z.string().optional(),
   defaultOutrosDir: z.string().optional(),
+  portraitOutrosDir: z.string().optional(),
+  landscapeOutrosDir: z.string().optional(),
   defaultClipCount: z.number().int().min(1).max(40).optional(),
   defaultMinDurationSec: z.number().min(15).max(1800).optional(),
   defaultMaxDurationSec: z.number().min(20).max(3600).optional(),
@@ -519,6 +1296,15 @@ export const saveSettingsSchema = z.object({
   defaultThinkingDepth: z.enum(["fast", "deep"]).optional(),
   defaultVisionQuality: z.enum(["fast", "director"]).optional(),
   defaultPacingStrategy: z.enum(["balanced", "front_60_40", "front_70_30"]).optional(),
+  maxConcurrentAiJobs: z.number().int().min(1).max(4).optional(),
+  maxConcurrentMediaJobs: z.number().int().min(1).max(4).optional(),
+  enableHardwareAccel: z.boolean().optional(),
+  exportAuditBundleByDefault: z.boolean().optional(),
+  fileNamingTemplate: z.string().max(120).optional(),
+  defaultStartPage: z.enum(["home", "last"]).optional(),
+  mashupDefaultDepth: z.enum(["hook_swap", "deep_remix", "long_mine"]).optional(),
+  mashupDefaultOrientation: z.enum(["auto_group", "force_portrait", "force_landscape"]).optional(),
+  mashupNamingTemplate: z.string().max(120).optional(),
   aiVendor: z.enum(["deepseek", "doubao", "qwen", "kimi", "gemini", "custom"]).optional(),
   aiBaseUrl: z.string().optional(),
   aiModel: z.string().optional(),
@@ -550,6 +1336,168 @@ export const pickFileSchema = z
 
 export const setWindowThemeSchema = z.enum(["light", "dark", "anime"]);
 
+export const upsertAiProviderSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().min(1).max(80),
+  kind: z.enum(["preset", "custom"]).optional(),
+  apiFormat: z.enum(["openai_chat", "openai_responses"]).optional(),
+  baseUrl: z.string().max(400),
+  activeKeyId: z.string().nullable().optional(),
+  keys: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        label: z.string().min(1).max(60),
+        apiKey: z.string().optional(),
+        enabled: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  models: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(200),
+        alias: z.string().max(80).optional(),
+        enabled: z.boolean(),
+        supportsVision: z.union([z.boolean(), z.literal("auto")]),
+        supportsReasoning: z.union([z.boolean(), z.literal("auto")]),
+        reasoningEffort: z.enum(["low", "medium", "high"]).nullable().optional(),
+        visionVerified: z.boolean().nullable().optional(),
+      }),
+    )
+    .optional(),
+  pickedFrom: z.array(z.string()).optional(),
+  customHeaders: z.record(z.string(), z.string()).optional(),
+  extraBodyJson: z.string().max(4000).optional(),
+  enabled: z.boolean().optional(),
+});
+
+export const saveAiRoutingSchema = z.object({
+  primaryText: z.string().nullable(),
+  primaryVision: z.string().nullable(),
+  fallbackChain: z.array(z.string()).max(12),
+});
+
+export const testProviderModelSchema = z.object({
+  providerId: z.string().min(1),
+  modelId: z.string().min(1),
+});
+
+export const fetchProviderModelsSchema = z.object({
+  providerId: z.string().optional(),
+  baseUrl: z.string().optional(),
+  apiKey: z.string().optional(),
+  customHeaders: z.record(z.string(), z.string()).optional(),
+});
+
+export const importLocalMagpieSchema = z.object({
+  providerIds: z.array(z.string().min(1)).min(1),
+  configPath: z.string().optional(),
+});
+
+export const importProvidersPayloadSchema = z.object({
+  payload: z.string().min(1).max(200_000),
+});
+
+export const inspectMashupSourcesSchema = z.object({
+  sourcesDir: z.string().min(1),
+  outrosDir: z.string().nullable().optional(),
+  portraitOutrosDir: z.string().nullable().optional(),
+  landscapeOutrosDir: z.string().nullable().optional(),
+  enableOutro: z.boolean().optional(),
+});
+
+export const generateMashupPlanSchema = z.object({
+  sourcesDir: z.string().min(1),
+  outrosDir: z.string().nullable().optional(),
+  portraitOutrosDir: z.string().nullable().optional(),
+  landscapeOutrosDir: z.string().nullable().optional(),
+  enableOutro: z.boolean().optional(),
+  outroSelectionMode: z.enum(["auto", "force_portrait", "force_landscape"]).optional(),
+  customDramaTitle: z.string().optional(),
+  draftName: z.string().optional(),
+  jobId: z.string().optional(),
+  clipCount: z.number().int().min(1).max(40).optional(),
+  minDurationSec: z.number().min(15).max(1800).optional(),
+  maxDurationSec: z.number().min(20).max(3600).optional(),
+  softMaxOverrunSec: z.number().min(0).max(120).optional(),
+  durationMode: z.enum(["strict_range", "target_exact", "staggered_ladder"]).optional(),
+  targetDurationSec: z.number().min(30).max(3600).optional(),
+  durationToleranceSec: z.number().min(5).max(180).optional(),
+  depthMode: z.enum(["hook_swap", "deep_remix", "long_mine"]).optional(),
+  orientationMode: z.enum(["auto_group", "force_portrait", "force_landscape"]).optional(),
+  aiQualityMode: z.enum(["director_deep", "vision_director", "fast_rules"]).optional(),
+  splicePolicy: z.enum(["smart_compatible", "relay_extend_only", "no_mid_splice"]).optional(),
+  useAiRanking: z.boolean().optional(),
+  skipWhisper: z.boolean().optional(),
+  enableTransitionWhoosh: z.boolean().optional(),
+  extraHookAssetIds: z.array(z.string()).optional(),
+});
+
+export const rerunMashupAiSchema = z.object({
+  sessionId: z.string().min(1),
+  aiQualityMode: z.enum(["director_deep", "vision_director", "fast_rules"]).optional(),
+  splicePolicy: z.enum(["smart_compatible", "relay_extend_only", "no_mid_splice"]).optional(),
+  minDurationSec: z.number().min(15).max(1800).optional(),
+  maxDurationSec: z.number().min(20).max(3600).optional(),
+  softMaxOverrunSec: z.number().min(0).max(120).optional(),
+});
+
+export const updateMashupSourceBoundarySchema = z.object({
+  sessionId: z.string().min(1),
+  sourceId: z.string().min(1),
+  hookEndSec: z.number().min(0).optional(),
+  ctaTrimStartSec: z.number().min(1).optional(),
+});
+
+export const updateMashupClipSchema = z.object({
+  sessionId: z.string().min(1),
+  clipNo: z.number().int().min(1),
+  title: z.string().optional(),
+  hookSourceId: z.string().optional(),
+  bodySourceId: z.string().optional(),
+  customEndSourceId: z.string().optional(),
+  customEndSec: z.number().min(5).optional(),
+  outroId: z.string().nullable().optional(),
+  depthMode: z.enum(["hook_swap", "deep_remix", "long_mine"]).optional(),
+  deleteClip: z.boolean().optional(),
+});
+
+export const previewMashupAudioSchema = z.object({
+  sessionId: z.string().min(1),
+  clipNo: z.number().int().min(1),
+  part: z.enum(["hook_splice", "mid_splice", "end"]),
+});
+
+export const batchExportCompletedJobsSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        sessionId: z.string().min(1),
+        workflowKind: z.enum(["series", "mashup"]),
+      }),
+    )
+    .min(1)
+    .max(50),
+  target: z.enum(["jianying", "mp4"]),
+  outputDir: z.string().optional(),
+  draftsRoot: z.string().optional(),
+  includeAuditBundle: z.boolean().optional(),
+});
+
+export const saveAssetBankEntrySchema = z.object({
+  id: z.string().optional(),
+  kind: z.enum(["outro", "hook"]),
+  label: z.string().min(1).max(80),
+  filePath: z.string().min(1),
+  orientation: z.enum(["portrait", "landscape"]).optional(),
+  durationSec: z.number().min(0.2).optional(),
+  trimStartSec: z.number().min(0).optional(),
+  trimEndSec: z.number().min(0).optional(),
+  dramaTitle: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+});
+
 export interface DuanjuBridge {
   getEnvironment(): Promise<EnvironmentStatusDto>;
   pickDirectory(title?: string, defaultPath?: string): Promise<string | null>;
@@ -563,6 +1511,10 @@ export interface DuanjuBridge {
   inspectInputs(input: { episodesDir: string; outrosDir?: string | null }): Promise<InputInspectionDto>;
   previewOverlay(input: { templatePngPath: string; sampleVideoPath?: string | null }): Promise<OverlayPreviewDto>;
   generatePlan(input: GeneratePlanInputDto): Promise<CutPlanSessionDto>;
+  rerunSeriesAi(input: {
+    sessionId: string;
+    analysisMode?: "auto" | "vision_direct" | "text_ai";
+  }): Promise<CutPlanSessionDto>;
   nudgeClipSentence(input: NudgeClipInputDto): Promise<CutPlanSessionDto>;
   updateClipRow(input: UpdateClipRowInputDto): Promise<CutPlanSessionDto>;
   spawnClipVariant(input: ClipRowActionInputDto): Promise<CutPlanSessionDto>;
@@ -589,9 +1541,136 @@ export interface DuanjuBridge {
   launchJianying(): Promise<{ ok: boolean; message: string }>;
   listRecentSessions(): Promise<RecentSessionSummaryDto[]>;
   loadSession(sessionId: string): Promise<CutPlanSessionDto | null>;
+  getRunLedger(sessionId: string): Promise<RunLedgerDto | null>;
+  exportDeliveryBundle(input: ExportDeliveryBundleInputDto): Promise<ExportDeliveryBundleResultDto>;
+  enqueuePlanJob(input: GeneratePlanInputDto): Promise<{ jobId: string; job: BackgroundJobDto }>;
+  enqueueExportMp4Job(input: ExportMp4InputDto): Promise<{ jobId: string; job: BackgroundJobDto }>;
+  listJobs(): Promise<BackgroundJobDto[]>;
+  cancelJob(jobId: string): Promise<{ cancelled: boolean }>;
+  dismissJob(jobId: string): Promise<{ dismissed: boolean }>;
+  batchExportCompletedJobs(input: BatchExportCompletedInputDto): Promise<BatchExportCompletedResultDto>;
+  onJobUpdate(callback: (jobs: BackgroundJobDto[]) => void): () => void;
   setWindowTheme(theme: AppThemeMode): Promise<void>;
   windowControl(action: "minimize" | "toggleMaximize" | "close"): Promise<{ maximized: boolean }>;
   onWindowState(callback: (state: { maximized: boolean }) => void): () => void;
   getPathForFile(file: File): string;
   onProgress(callback: (event: ProgressEventDto) => void): () => void;
+  // v0.6 Magpie-style AI Provider Registry
+  getAiProviderRegistry(): Promise<AiProviderRegistryDto>;
+  saveAiProvider(input: UpsertAiProviderInputDto): Promise<AiProviderRegistryDto>;
+  deleteAiProvider(providerId: string): Promise<AiProviderRegistryDto>;
+  saveAiRouting(routing: AiModelRoutingDto): Promise<AiProviderRegistryDto>;
+  testAiProviderModel(input: { providerId: string; modelId: string }): Promise<{
+    ok: boolean;
+    latencyMs: number;
+    message: string;
+    visionSupported?: boolean | null;
+    capability?: AiCapabilityKind;
+  }>;
+  fetchProviderModels(input: {
+    providerId?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    customHeaders?: Record<string, string>;
+  }): Promise<FetchAiModelsResultDto>;
+  detectLocalMagpie(): Promise<MagpieDetectResultDto>;
+  importLocalMagpie(input: { providerIds: string[]; configPath?: string }): Promise<ImportProvidersPayloadResultDto>;
+  importProvidersPayload(payload: string): Promise<ImportProvidersPayloadResultDto>;
+  exportProvidersJson(): Promise<{ json: string; providerCount: number; modelCount: number }>;
+  // v0.6 Multi-Source Mashup Remixer
+  inspectMashupSources(input: {
+    sourcesDir: string;
+    outrosDir?: string | null;
+    portraitOutrosDir?: string | null;
+    landscapeOutrosDir?: string | null;
+    enableOutro?: boolean;
+  }): Promise<MashupSourceInspectionDto>;
+  scanMashupBatchRoot(rootDir: string): Promise<MashupBatchFolderItemDto[]>;
+  generateMashupPlan(input: GenerateMashupPlanInputDto): Promise<MashupPlanSessionDto>;
+  enqueueMashupPlanJob(input: GenerateMashupPlanInputDto): Promise<{ jobId: string; job: BackgroundJobDto }>;
+  rerunMashupAi(input: RerunMashupAiInputDto): Promise<MashupPlanSessionDto>;
+  updateMashupSourceBoundary(input: {
+    sessionId: string;
+    sourceId: string;
+    hookEndSec?: number;
+    ctaTrimStartSec?: number;
+  }): Promise<MashupPlanSessionDto>;
+  updateMashupClip(input: {
+    sessionId: string;
+    clipNo: number;
+    title?: string;
+    hookSourceId?: string;
+    bodySourceId?: string;
+    customEndSourceId?: string;
+    customEndSec?: number;
+    outroId?: string | null;
+    depthMode?: MashupDepthMode;
+    deleteClip?: boolean;
+  }): Promise<MashupPlanSessionDto>;
+  previewMashupAudio(input: {
+    sessionId: string;
+    clipNo: number;
+    part: "hook_splice" | "mid_splice" | "end";
+  }): Promise<PreviewClipAudioResultDto>;
+  previewMashupVideo(input: {
+    sessionId: string;
+    clipNo: number;
+    part: "hook_splice" | "mid_splice" | "end";
+  }): Promise<PreviewClipVideoResultDto>;
+  exportMashupJianyingDraft(input: ExportJianyingDraftInputDto): Promise<ExportJianyingDraftResultDto>;
+  exportMashupMp4(input: ExportMp4InputDto): Promise<ExportMp4ResultDto>;
+  enqueueMashupMp4Job(input: ExportMp4InputDto): Promise<{ jobId: string; job: BackgroundJobDto }>;
+  loadMashupSession(sessionId: string): Promise<MashupPlanSessionDto | null>;
+  listAssetBank(): Promise<AssetBankEntryDto[]>;
+  saveAssetBankEntry(input: {
+    id?: string;
+    kind: "outro" | "hook";
+    label: string;
+    filePath: string;
+    orientation?: "portrait" | "landscape";
+    durationSec?: number;
+    trimStartSec?: number;
+    trimEndSec?: number;
+    dramaTitle?: string;
+    tags?: string[];
+  }): Promise<AssetBankEntryDto[]>;
+  deleteAssetBankEntry(id: string): Promise<AssetBankEntryDto[]>;
+  // v1.0 Storage & Cache Health Center
+  getStorageHealth(): Promise<StorageHealthDto>;
+  clearAppCaches(scope: "previews" | "analysis" | "all"): Promise<ClearCacheResultDto>;
+  // v1.0 Auto Environment Audit & One-Click Bootstrap
+  auditRuntimeEnvironment(): Promise<EnvAuditReportDto>;
+  installRuntimeEnvironment(input?: {
+    components?: Array<"ffmpeg" | "whisper" | "win_ocr">;
+  }): Promise<EnvInstallResultDto>;
+  openOfficialJianyingDownload(): Promise<{ ok: boolean }>;
+  onEnvInstallProgress(callback: (event: EnvInstallProgressDto) => void): () => void;
+  // v1.1 Series Batch Queue, 5s Video Preview & Viral Publish Kit
+  scanSeriesBatchRoot(rootDir: string): Promise<SeriesBatchFolderItemDto[]>;
+  previewClipVideo(input: {
+    sessionId: string;
+    clipNo: number;
+    part: "open" | "end";
+  }): Promise<PreviewClipVideoResultDto>;
+  exportPublishKit(input: ExportPublishKitInputDto): Promise<ExportPublishKitResultDto>;
 }
+
+export const clearAppCachesSchema = z.enum(["previews", "analysis", "all"]);
+
+export const installEnvComponentsSchema = z
+  .object({
+    components: z.array(z.enum(["ffmpeg", "whisper", "win_ocr"])).optional(),
+  })
+  .optional();
+
+export const previewSeriesVideoSchema = z.object({
+  sessionId: z.string().min(1),
+  clipNo: z.number().int().min(1),
+  part: z.enum(["open", "end"]),
+});
+
+export const exportPublishKitSchema = z.object({
+  sessionId: z.string().min(1),
+  workflowKind: z.enum(["series", "mashup"]),
+  outputDir: z.string().optional(),
+});

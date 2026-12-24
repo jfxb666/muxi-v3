@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   AiModelInfoDto,
+  AiProviderRegistryDto,
   AiVendorId,
   AnalysisMode,
   AppSettingsDto,
+  AppStartPage,
   AppThemeMode,
+  BackgroundJobDto,
   CutPlanSessionDto,
   EnvironmentStatusDto,
   ExportJianyingDraftResultDto,
@@ -14,18 +17,26 @@ import type {
   PacingStrategy,
   ProgressEventDto,
   RecentSessionSummaryDto,
+  RunLedgerDto,
   ThinkingDepth,
   VisionQualityMode,
 } from "../../../shared/duanju-ipc";
 
 export type StepId = 1 | 2 | 3;
+export type AppViewMode = "home" | "series" | "mashup";
 
 /**
  * 渲染层唯一工作流状态机 Hook：
  * 集中收敛三步流程状态、剪映进程联动、设置管理与 IPC 编排，让 App.tsx 回归纯声明式布局外壳。
  */
-export function useMuxiWorkflow() {
+export function useMuxiWorkflow(options?: {
+  onMashupJobCompleted?: (sessionId: string) => void;
+}) {
+  const [activeView, setActiveView] = useState<AppViewMode>("home");
   const [step, setStep] = useState<StepId>(1);
+  const [providerRegistry, setProviderRegistry] = useState<AiProviderRegistryDto | null>(null);
+  const onMashupCompletedRef = useRef(options?.onMashupJobCompleted);
+  onMashupCompletedRef.current = options?.onMashupJobCompleted;
   const [isMaximized, setIsMaximized] = useState(false);
   const [theme, setTheme] = useState<AppThemeMode>(() => {
     try {
@@ -43,6 +54,7 @@ export function useMuxiWorkflow() {
 
   // Step 1 Inputs（模板与片尾默认关闭，绝不私自塞入）
   const [episodesDir, setEpisodesDir] = useState("");
+  const [customDramaTitle, setCustomDramaTitle] = useState("");
   const [templatePngPath, setTemplatePngPath] = useState("");
   const [enableTemplate, setEnableTemplate] = useState(false);
   const [outrosDir, setOutrosDir] = useState("");
@@ -61,11 +73,23 @@ export function useMuxiWorkflow() {
   const [overlayPreview, setOverlayPreview] = useState<OverlayPreviewDto | null>(null);
   const [previewingOverlay, setPreviewingOverlay] = useState(false);
 
-  // Active session & progress
+  // Active session & background concurrent jobs
   const [session, setSession] = useState<CutPlanSessionDto | null>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressEventDto | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<BackgroundJobDto[]>([]);
+  const [foregroundJobId, setForegroundJobId] = useState<string | null>(null);
+  const foregroundJobIdRef = useRef<string | null>(null);
+  foregroundJobIdRef.current = foregroundJobId;
+
+  // RunLog drawer state
+  const [runLogOpen, setRunLogOpen] = useState(false);
+  const [runLedger, setRunLedger] = useState<RunLedgerDto | null>(null);
+  const [loadingRunLedger, setLoadingRunLedger] = useState(false);
+  const [exportingBundle, setExportingBundle] = useState(false);
+  const [bundleExportMessage, setBundleExportMessage] = useState<string | null>(null);
+  const [includeAuditBundle, setIncludeAuditBundle] = useState(true);
 
   // Step 3 Delivery & JianYing process states
   const [draftNameInput, setDraftNameInput] = useState("");
@@ -87,6 +111,16 @@ export function useMuxiWorkflow() {
   const [cfgApiKey, setCfgApiKey] = useState("");
   const [cfgDraftsRoot, setCfgDraftsRoot] = useState("");
   const [cfgOutrosDir, setCfgOutrosDir] = useState("");
+  const [cfgPortraitOutrosDir, setCfgPortraitOutrosDir] = useState("");
+  const [cfgLandscapeOutrosDir, setCfgLandscapeOutrosDir] = useState("");
+  const [cfgMaxAiJobs, setCfgMaxAiJobs] = useState(3);
+  const [cfgMaxMediaJobs, setCfgMaxMediaJobs] = useState(2);
+  const [cfgEnableHardwareAccel, setCfgEnableHardwareAccel] = useState(true);
+  const [cfgExportAuditByDefault, setCfgExportAuditByDefault] = useState(true);
+  const [rerunningSeriesAi, setRerunningSeriesAi] = useState(false);
+  const [cfgFileNamingTemplate, setCfgFileNamingTemplate] = useState("{MMDD}-{drama}-{no}-{title}");
+  const [cfgDefaultStartPage, setCfgDefaultStartPage] = useState<AppStartPage>("home");
+  const [cfgMashupNamingTemplate, setCfgMashupNamingTemplate] = useState("{drama}-{MMDD}-原创-达-{no}");
   const [aiTestStatus, setAiTestStatus] = useState<string | null>(null);
   const [fetchedModels, setFetchedModels] = useState<AiModelInfoDto[]>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -104,14 +138,28 @@ export function useMuxiWorkflow() {
 
   const refreshBootState = async () => {
     try {
-      const [envRes, cfgRes, recents] = await Promise.all([
+      const [envRes, cfgRes, recents, existingJobs, regRes] = await Promise.all([
         window.muxi.getEnvironment(),
         window.muxi.getSettings(),
         window.muxi.listRecentSessions(),
+        window.muxi.listJobs?.() ?? Promise.resolve([]),
+        window.muxi.getAiProviderRegistry?.() ?? Promise.resolve(null),
       ]);
       setEnv(envRes);
       setSettings(cfgRes);
       setRecentSessions(recents);
+      setJobs(existingJobs);
+      if (regRes) setProviderRegistry(regRes);
+      setCfgDefaultStartPage(cfgRes.defaultStartPage ?? "home");
+      setCfgMashupNamingTemplate(cfgRes.mashupNamingTemplate || "{drama}-{MMDD}-原创-达-{no}");
+      if (cfgRes.defaultStartPage === "last") {
+        try {
+          const last = localStorage.getItem("muxi:last-view");
+          if (last === "series" || last === "mashup") setActiveView(last);
+        } catch {
+          // ignore
+        }
+      }
       setDraftsRootInput((prev) => prev || cfgRes.draftsRoot);
       setOutrosDir((prev) => prev || cfgRes.defaultOutrosDir);
       setEnableTemplate(cfgRes.enableTemplateByDefault);
@@ -128,6 +176,14 @@ export function useMuxiWorkflow() {
       setCfgModel(cfgRes.aiModel);
       setCfgDraftsRoot(cfgRes.draftsRoot);
       setCfgOutrosDir(cfgRes.defaultOutrosDir);
+      setCfgPortraitOutrosDir(cfgRes.portraitOutrosDir ?? "");
+      setCfgLandscapeOutrosDir(cfgRes.landscapeOutrosDir ?? "");
+      setCfgMaxAiJobs(cfgRes.maxConcurrentAiJobs ?? 3);
+      setCfgMaxMediaJobs(cfgRes.maxConcurrentMediaJobs ?? 2);
+      setCfgEnableHardwareAccel(cfgRes.enableHardwareAccel ?? true);
+      setCfgExportAuditByDefault(cfgRes.exportAuditBundleByDefault ?? true);
+      setIncludeAuditBundle(cfgRes.exportAuditBundleByDefault ?? true);
+      setCfgFileNamingTemplate(cfgRes.fileNamingTemplate || "{MMDD}-{drama}-{no}-{title}");
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -136,13 +192,63 @@ export function useMuxiWorkflow() {
   useEffect(() => {
     void refreshBootState();
     const unsubProgress = window.muxi.onProgress((evt) => {
-      setProgress(evt);
+      if (!evt.jobId || evt.jobId === foregroundJobIdRef.current) {
+        setProgress(evt);
+      }
+    });
+    const unsubJobs = window.muxi.onJobUpdate?.((nextJobs) => {
+      setJobs(nextJobs);
+      const fgId = foregroundJobIdRef.current;
+      if (!fgId) return;
+      const fg = nextJobs.find((j) => j.jobId === fgId);
+      if (!fg) return;
+      if (fg.status === "completed" && fg.sessionId) {
+        foregroundJobIdRef.current = null;
+        setForegroundJobId(null);
+        setBusyLabel(null);
+        setProgress(null);
+        void (async () => {
+          if (fg.kind === "mashup_plan") {
+            onMashupCompletedRef.current?.(fg.sessionId!);
+          } else {
+            const loaded = await window.muxi.loadSession(fg.sessionId!);
+            if (loaded) {
+              setSession(loaded);
+              setDraftNameInput(loaded.draftName);
+              setActiveView("series");
+              setStep(2);
+            }
+          }
+          const recents = await window.muxi.listRecentSessions();
+          setRecentSessions(recents);
+        })();
+      } else if (fg.status === "failed") {
+        foregroundJobIdRef.current = null;
+        setForegroundJobId(null);
+        setBusyLabel(null);
+        setProgress(null);
+        setErrorBanner(fg.error || fg.message);
+      } else if (fg.status === "cancelled") {
+        foregroundJobIdRef.current = null;
+        setForegroundJobId(null);
+        setBusyLabel(null);
+        setProgress(null);
+      } else if (fg.status === "running") {
+        setProgress({
+          jobId: fg.jobId,
+          stage: fg.stage,
+          percent: fg.percent,
+          message: fg.message,
+          detail: fg.detail,
+        });
+      }
     });
     const unsubWin = window.muxi.onWindowState?.((st) => {
       setIsMaximized(Boolean(st.maximized));
     });
     return () => {
       unsubProgress();
+      unsubJobs?.();
       unsubWin?.();
     };
   }, []);
@@ -308,15 +414,14 @@ export function useMuxiWorkflow() {
       defaultPacingStrategy: pacingStrategy,
     });
 
-    setBusyLabel("正在按所选模式分析短剧并对齐句尾静音…");
-    setProgress({ stage: "probe", percent: 3, message: "准备分析短剧素材…" });
     setErrorBanner(null);
     setDraftResult(null);
     setMp4Result(null);
     setJianyingNotice(null);
     try {
-      const res = await window.muxi.generatePlan({
+      const payload = {
         episodesDir: episodesDir.trim(),
+        customDramaTitle: customDramaTitle.trim() || undefined,
         templatePngPath: enableTemplate && templatePngPath.trim() ? templatePngPath.trim() : null,
         outrosDir: enableOutro && outrosDir.trim() ? outrosDir.trim() : null,
         enableTemplate,
@@ -328,20 +433,129 @@ export function useMuxiWorkflow() {
         thinkingDepth,
         visionQuality,
         pacingStrategy,
-      });
+      };
+      if (typeof window.muxi.enqueuePlanJob === "function") {
+        const { jobId } = await window.muxi.enqueuePlanJob(payload);
+        foregroundJobIdRef.current = jobId;
+        setForegroundJobId(jobId);
+        setBusyLabel("正在后台分析短剧、分层通读并对齐 04 音频闸门…");
+        setProgress({ jobId, stage: "probe", percent: 4, message: "已启动后台任务…" });
+        return;
+      }
+      setBusyLabel("正在按所选模式分析短剧并对齐句尾静音…");
+      setProgress({ stage: "probe", percent: 3, message: "准备分析短剧素材…" });
+      const res = await window.muxi.generatePlan(payload);
       setSession(res);
       setDraftNameInput(res.draftName);
       setStep(2);
       const recents = await window.muxi.listRecentSessions();
       setRecentSessions(recents);
+      setBusyLabel(null);
+      setProgress(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.includes("TASK_CANCELLED")) {
         setErrorBanner(msg);
       }
-    } finally {
       setBusyLabel(null);
       setProgress(null);
+    }
+  };
+
+  const handleMinimizeForegroundJob = () => {
+    foregroundJobIdRef.current = null;
+    setForegroundJobId(null);
+    setBusyLabel(null);
+    setProgress(null);
+    // Clear Step 1 drama folder so user can immediately drop the next short drama concurrently!
+    setEpisodesDir("");
+    setCustomDramaTitle("");
+    setInspection(null);
+    setStep(1);
+  };
+
+  const handleCancelForegroundJob = async () => {
+    const fgId = foregroundJobIdRef.current;
+    if (fgId && window.muxi.cancelJob) {
+      await window.muxi.cancelJob(fgId);
+    } else {
+      await window.muxi.cancelActiveTask();
+    }
+  };
+
+  const handleOpenRunLog = async (targetSessionId?: string) => {
+    const sid = targetSessionId || session?.sessionId;
+    setRunLogOpen(true);
+    setBundleExportMessage(null);
+    if (!sid) {
+      setRunLedger(null);
+      return;
+    }
+    setLoadingRunLedger(true);
+    try {
+      const data = await window.muxi.getRunLedger(sid);
+      setRunLedger(data);
+    } catch {
+      setRunLedger(null);
+    } finally {
+      setLoadingRunLedger(false);
+    }
+  };
+
+  const handleExportAuditBundle = async () => {
+    const sid = runLedger?.sessionId || session?.sessionId;
+    if (!sid) return;
+    const outDir = await window.muxi.pickDirectory("选择交付审计包导出文件夹");
+    if (!outDir) return;
+    setExportingBundle(true);
+    setBundleExportMessage(null);
+    try {
+      const res = await window.muxi.exportDeliveryBundle({
+        sessionId: sid,
+        targetDir: outDir,
+        includeContactSheets: true,
+      });
+      setBundleExportMessage(`已导出 ${res.files.length} 个审计文件（含 QC 联系表与 ZIP）：${res.bundleDir}`);
+      await window.muxi.openPath(res.bundleDir);
+    } catch (err) {
+      setBundleExportMessage(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExportingBundle(false);
+    }
+  };
+
+  const handleRerunSeriesAi = async () => {
+    if (!session || rerunningSeriesAi) return;
+    setRerunningSeriesAi(true);
+    setErrorBanner(null);
+    try {
+      const updated = await window.muxi.rerunSeriesAi({
+        sessionId: session.sessionId,
+        analysisMode: "auto",
+      });
+      setSession(updated);
+      setDraftNameInput(updated.draftName);
+      const recents = await window.muxi.listRecentSessions();
+      setRecentSessions(recents);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRerunningSeriesAi(false);
+    }
+  };
+
+  const handleSwitchOpenAnchor = async (clipNo: number, startAnchorId: string) => {
+    if (!session) return;
+    setErrorBanner(null);
+    try {
+      const updated = await window.muxi.updateClipRow({
+        sessionId: session.sessionId,
+        clipNo,
+        startAnchorId,
+      });
+      setSession(updated);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -454,6 +668,7 @@ export function useMuxiWorkflow() {
         sessionId: session.sessionId,
         draftName: draftNameInput.trim() || session.draftName,
         draftsRoot: draftsRootInput.trim() || undefined,
+        includeAuditBundle,
       });
       setDraftResult(res);
     } catch (err) {
@@ -479,6 +694,8 @@ export function useMuxiWorkflow() {
         sessionId: session.sessionId,
         outputDir: outDir,
         clipNumbers,
+        includeAuditBundle: !clipNumbers?.length && includeAuditBundle,
+        fileNamingTemplate: cfgFileNamingTemplate,
       });
       setMp4Result(res);
       if (clipNumbers?.length !== 1) {
@@ -513,12 +730,22 @@ export function useMuxiWorkflow() {
       const saved = await window.muxi.saveSettings({
         draftsRoot: cfgDraftsRoot,
         defaultOutrosDir: cfgOutrosDir,
+        portraitOutrosDir: cfgPortraitOutrosDir,
+        landscapeOutrosDir: cfgLandscapeOutrosDir,
+        maxConcurrentAiJobs: cfgMaxAiJobs,
+        maxConcurrentMediaJobs: cfgMaxMediaJobs,
+        enableHardwareAccel: cfgEnableHardwareAccel,
+        exportAuditBundleByDefault: cfgExportAuditByDefault,
+        fileNamingTemplate: cfgFileNamingTemplate,
+        defaultStartPage: cfgDefaultStartPage,
+        mashupNamingTemplate: cfgMashupNamingTemplate,
         aiVendor: cfgVendor,
         aiBaseUrl: cfgBaseUrl,
         aiModel: cfgModel,
         apiKey: cfgApiKey,
       });
       setSettings(saved);
+      setIncludeAuditBundle(saved.exportAuditBundleByDefault);
       setDraftsRootInput(saved.draftsRoot);
       if (!outrosDir && saved.defaultOutrosDir) {
         setOutrosDir(saved.defaultOutrosDir);
@@ -618,7 +845,66 @@ export function useMuxiWorkflow() {
     }
   };
 
+  const navigateToView = (next: AppViewMode) => {
+    setActiveView(next);
+    if (next === "series" || next === "mashup") {
+      try {
+        localStorage.setItem("muxi:last-view", next);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleRegistryUpdated = async (nextReg: AiProviderRegistryDto) => {
+    setProviderRegistry(nextReg);
+    const [envLatest, cfgLatest] = await Promise.all([
+      window.muxi.getEnvironment(),
+      window.muxi.getSettings(),
+    ]);
+    setEnv(envLatest);
+    setSettings(cfgLatest);
+  };
+
+  const handleQuickSwitchModel = async (ref: string) => {
+    if (!providerRegistry) return;
+    const updated = await window.muxi.saveAiRouting({
+      ...providerRegistry.routing,
+      primaryText: ref,
+    });
+    await handleRegistryUpdated(updated);
+  };
+
+  const startForegroundBackgroundJob = (jobId: string, label: string) => {
+    foregroundJobIdRef.current = jobId;
+    setForegroundJobId(jobId);
+    setBusyLabel(label);
+    setProgress({ jobId, stage: "probe", percent: 4, message: label });
+  };
+
+  const refreshRecents = async () => {
+    const recents = await window.muxi.listRecentSessions();
+    setRecentSessions(recents);
+  };
+
+  const refreshEnvironment = async () => {
+    const envLatest = await window.muxi.getEnvironment();
+    setEnv(envLatest);
+  };
+
   return {
+    activeView,
+    setActiveView: navigateToView,
+    providerRegistry,
+    handleRegistryUpdated,
+    handleQuickSwitchModel,
+    startForegroundBackgroundJob,
+    refreshRecents,
+    refreshEnvironment,
+    cfgDefaultStartPage,
+    setCfgDefaultStartPage,
+    cfgMashupNamingTemplate,
+    setCfgMashupNamingTemplate,
     step,
     setStep,
     isMaximized,
@@ -630,6 +916,8 @@ export function useMuxiWorkflow() {
     recentSessions,
     episodesDir,
     setEpisodesDir,
+    customDramaTitle,
+    setCustomDramaTitle,
     templatePngPath,
     setTemplatePngPath,
     enableTemplate,
@@ -659,6 +947,16 @@ export function useMuxiWorkflow() {
     session,
     busyLabel,
     progress,
+    jobs,
+    foregroundJobId,
+    runLogOpen,
+    setRunLogOpen,
+    runLedger,
+    loadingRunLedger,
+    exportingBundle,
+    bundleExportMessage,
+    includeAuditBundle,
+    setIncludeAuditBundle,
     errorBanner,
     setErrorBanner,
     draftNameInput,
@@ -686,6 +984,20 @@ export function useMuxiWorkflow() {
     setCfgDraftsRoot,
     cfgOutrosDir,
     setCfgOutrosDir,
+    cfgPortraitOutrosDir,
+    setCfgPortraitOutrosDir,
+    cfgLandscapeOutrosDir,
+    setCfgLandscapeOutrosDir,
+    cfgMaxAiJobs,
+    setCfgMaxAiJobs,
+    cfgMaxMediaJobs,
+    setCfgMaxMediaJobs,
+    cfgEnableHardwareAccel,
+    setCfgEnableHardwareAccel,
+    cfgExportAuditByDefault,
+    setCfgExportAuditByDefault,
+    cfgFileNamingTemplate,
+    setCfgFileNamingTemplate,
     aiTestStatus,
     fetchedModels,
     fetchingModels,
@@ -700,6 +1012,15 @@ export function useMuxiWorkflow() {
     handlePickOutrosDir,
     handleCreateDemo,
     handleGeneratePlan,
+    handleMinimizeForegroundJob,
+    handleCancelForegroundJob,
+    handleOpenRunLog,
+    handleExportAuditBundle,
+    rerunningSeriesAi,
+    handleRerunSeriesAi,
+    handleSwitchOpenAnchor,
+    handleCancelJob: (jobId: string) => void window.muxi.cancelJob?.(jobId),
+    handleDismissJob: (jobId: string) => void window.muxi.dismissJob?.(jobId),
     handleNudge,
     handleTitleBlur,
     handleSpawnVariant,

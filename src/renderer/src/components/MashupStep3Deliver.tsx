@@ -1,0 +1,397 @@
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Film,
+  FolderOpen,
+  Layers,
+  Loader2,
+  Play,
+  RefreshCw,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import type {
+  EnvironmentStatusDto,
+  ExportJianyingDraftResultDto,
+  ExportMp4ResultDto,
+  MashupPlanSessionDto,
+} from "../../../shared/duanju-ipc";
+import { ExportQcSummaryBadge, ExportQcSummaryList } from "./ExportQcSummaryList";
+import { PublishKitCard } from "./PublishKitCard";
+import type { ToastTone } from "./ToastHost";
+
+interface MashupStep3DeliverProps {
+  session: MashupPlanSessionDto;
+  env: EnvironmentStatusDto | null;
+  draftNameInput: string;
+  setDraftNameInput: (v: string) => void;
+  draftsRootInput: string;
+  setDraftsRootInput: (v: string) => void;
+  includeAuditBundle: boolean;
+  setIncludeAuditBundle: (b: boolean) => void;
+  draftResult: ExportJianyingDraftResultDto | null;
+  mp4Result: ExportMp4ResultDto | null;
+  mp4QueuedNotice: { outputDir: string; count: number } | null;
+  exporting: boolean;
+  onBackToStep2: () => void;
+  onPickDraftsRoot: () => Promise<void>;
+  onRefreshJianying: () => Promise<void>;
+  onCloseJianying: () => Promise<void>;
+  onLaunchJianying: () => Promise<void>;
+  onExportJianying: () => Promise<void>;
+  onExportMp4: (clipNumbers?: number[]) => Promise<void>;
+  onOpenPath: (p: string) => Promise<void>;
+  onToast?: (message: string, tone?: ToastTone) => void;
+}
+
+function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
+  const [selectedClipNos, setSelectedClipNos] = useState<number[]>(() =>
+    props.session.clips.map((c) => c.no),
+  );
+
+  useEffect(() => {
+    setSelectedClipNos(props.session.clips.map((c) => c.no));
+  }, [props.session.sessionId, props.session.clips.length]);
+
+  const toggleClip = (no: number) =>
+    setSelectedClipNos((prev) =>
+      prev.includes(no) ? prev.filter((x) => x !== no) : [...prev, no].sort((a, b) => a - b),
+    );
+  return (
+    <div className="space-y-5 ios-page-enter" data-testid="mashup-step3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[20px] font-bold tracking-tight">
+            交付混剪成片 · 《{props.session.dramaTitle}》（{props.session.clips.length} 条）
+          </h1>
+          <p className="text-[12.5px]" style={{ color: "var(--ios-label-2)" }}>
+            既可一键写入剪映专业版多时间线草稿二次精修，也可直接 FFmpeg 批量渲染含去黑边、安全微缩放与 -13 LUFS 响度统一的 MP4。
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={props.onBackToStep2}
+          className="ios-btn-glass ios-press px-3 py-1.5 text-[12px] font-medium flex items-center gap-1"
+        >
+          <ArrowLeft size={13} />
+          <span>返回微调</span>
+        </button>
+      </div>
+
+      <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3 text-[12px]">
+        <label className="flex items-center gap-2 cursor-pointer font-semibold">
+          <input
+            type="checkbox"
+            checked={props.includeAuditBundle}
+            onChange={(e) => props.setIncludeAuditBundle(e.target.checked)}
+          />
+          <span>同步导出交付审计包（完整混剪运行日志.md + plan.tsv + 原始记录.zip）</span>
+        </label>
+        <span style={{ color: "var(--ios-label-3)" }}>
+          平均原创度 {props.session.validation.avgOriginalityScore} 分 · 全部去重组合 100% 唯一
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* Card 1: JianYing Draft */}
+        <section className="ios-card p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-[15px]">
+              <Layers size={18} style={{ color: "var(--ios-blue-text)" }} />
+              <span>出口 1 · 剪映多时间线草稿</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void props.onRefreshJianying()}
+              className="ios-btn-glass px-2.5 py-1 text-[11px] flex items-center gap-1"
+            >
+              <RefreshCw size={11} />
+              <span>{props.env?.jianyingRunning ? "剪映运行中" : "剪映未运行"}</span>
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            <label className="space-y-1 block">
+              <span className="text-[11.5px] font-semibold" style={{ color: "var(--ios-label-2)" }}>草稿名称</span>
+              <input
+                type="text"
+                value={props.draftNameInput}
+                onChange={(e) => props.setDraftNameInput(e.target.value)}
+                className="ios-input w-full px-3 py-1.5 text-[12.5px] select-text"
+              />
+            </label>
+            <label className="space-y-1 block">
+              <span className="text-[11.5px] font-semibold" style={{ color: "var(--ios-label-2)" }}>剪映草稿目录</span>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={props.draftsRootInput}
+                  onChange={(e) => props.setDraftsRootInput(e.target.value)}
+                  className="ios-input flex-1 px-3 py-1.5 text-[11.5px] font-mono select-text"
+                />
+                <button
+                  type="button"
+                  onClick={() => void props.onPickDraftsRoot()}
+                  className="ios-btn-tinted px-3 py-1.5 text-[12px] font-semibold flex items-center gap-1"
+                >
+                  <FolderOpen size={12} />
+                  <span>浏览</span>
+                </button>
+              </div>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {props.env?.jianyingRunning && (
+              <button
+                type="button"
+                onClick={() => void props.onCloseJianying()}
+                className="ios-btn-glass px-3 py-2 text-[12px] font-semibold"
+              >
+                一键关闭剪映
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={props.exporting}
+              onClick={() => void props.onExportJianying()}
+              className="ios-btn-primary ios-press flex-1 py-2 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
+            >
+              {props.exporting ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+              <span>立即写入剪映混剪草稿</span>
+            </button>
+          </div>
+
+          {props.draftResult && (
+            <div
+              className="ios-subcard p-3 space-y-2 text-[12px]"
+              style={{ border: "1px solid var(--ios-green)" }}
+            >
+              <div className="font-semibold flex items-center gap-1.5" style={{ color: "var(--ios-green-text)" }}>
+                <CheckCircle2 size={14} />
+                <span>混剪草稿生成成功！{props.draftResult.timelineCount} 条时间线</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void props.onOpenPath(props.draftResult!.draftPath)}
+                  className="ios-btn-glass px-2.5 py-1 text-[11.5px]"
+                >
+                  打开草稿文件夹
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void props.onLaunchJianying()}
+                  className="ios-btn-tinted px-2.5 py-1 text-[11.5px] font-semibold"
+                >
+                  启动剪映查看
+                </button>
+                {props.draftResult.auditBundleDir && (
+                  <button
+                    type="button"
+                    onClick={() => void props.onOpenPath(props.draftResult!.auditBundleDir!)}
+                    className="ios-btn-glass px-2.5 py-1 text-[11.5px]"
+                  >
+                    打开审计包
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Card 2: Direct FFmpeg MP4 Render (GPU Hardware Accel + Background Queue + Selective Clips) */}
+        <section className="ios-card p-5 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-[15px]">
+              <Film size={18} style={{ color: "var(--ios-ai-text)" }} />
+              <span>出口 2 · GPU 加速后台导出 MP4</span>
+            </div>
+            <span
+              className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
+              style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
+            >
+              支持缩小到后台 · 可勾选单条
+            </span>
+          </div>
+          <p className="text-[11.5px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
+            自动启用显卡硬编（NVENC / QSV / AMF，失败无感回退 CPU），渲染期间可随时缩小去剪下一部剧，不再阻塞界面。
+          </p>
+
+          {/* Clip selection controls */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold" style={{ color: "var(--ios-label-2)" }}>
+                勾选要渲染的成片（已选 {selectedClipNos.length}/{props.session.clips.length} 条）
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedClipNos(props.session.clips.map((c) => c.no))}
+                  className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
+                >
+                  全选
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedClipNos(
+                      props.session.clips
+                        .filter((c) => (c.directorQuality?.totalScore ?? c.originality.totalScore) >= 85)
+                        .map((c) => c.no),
+                    )
+                  }
+                  className="ios-btn-tinted px-2 py-0.5 text-[10.5px] font-semibold"
+                >
+                  仅选高分(≥85)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedClipNos([])}
+                  className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
+                >
+                  清空
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-48 overflow-y-auto ios-scroll space-y-1 pr-1">
+              {props.session.clips.map((clip) => {
+                const checked = selectedClipNos.includes(clip.no);
+                return (
+                  <div
+                    key={`${props.session.sessionId}-sel-${clip.no}`}
+                    className="ios-subcard px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11.5px]"
+                  >
+                    <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleClip(clip.no)}
+                      />
+                      <span className="font-mono font-bold shrink-0">#{String(clip.no).padStart(2, "0")}</span>
+                      <span className="truncate font-medium">{clip.title}</span>
+                      <span className="font-mono text-[10.5px] shrink-0" style={{ color: "var(--ios-label-3)" }}>
+                        {fmtSec(clip.totalDurationSec)}
+                      </span>
+                      {clip.directorQuality && (
+                        <span className="text-[10.5px] shrink-0" style={{ color: "var(--ios-ai-text)" }}>
+                          导演{clip.directorQuality.totalScore}
+                        </span>
+                      )}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void props.onExportMp4([clip.no])}
+                      className="ios-btn-glass px-2 py-0.5 text-[10.5px] font-medium shrink-0"
+                      title={`单独试导第 ${clip.no} 条 MP4`}
+                    >
+                      试导此条
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={selectedClipNos.length === 0}
+            onClick={() => void props.onExportMp4(selectedClipNos)}
+            className="ios-btn-primary ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
+          >
+            <Film size={14} />
+            <span>
+              选择目录并后台渲染已选 {selectedClipNos.length} 条 MP4
+            </span>
+          </button>
+
+          {props.mp4QueuedNotice && (
+            <div
+              className="ios-subcard p-3 space-y-2 text-[12px]"
+              style={{ border: "1px solid var(--ios-blue)" }}
+            >
+              <div className="font-semibold flex items-center gap-1.5" style={{ color: "var(--ios-blue-text)" }}>
+                <CheckCircle2 size={14} />
+                <span>已将 {props.mp4QueuedNotice.count} 条 MP4 加入后台 GPU 渲染队列（可在右下角任务坞查看进度）</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void props.onOpenPath(props.mp4QueuedNotice!.outputDir)}
+                className="ios-btn-glass px-2.5 py-1 text-[11.5px]"
+              >
+                打开输出目录
+              </button>
+            </div>
+          )}
+
+          {props.mp4Result && (
+            <div
+              className="ios-subcard p-3 space-y-2.5 text-[12px]"
+              style={{
+                border:
+                  props.mp4Result.qcSummary && props.mp4Result.qcSummary.failed > 0
+                    ? "1px solid var(--ios-red)"
+                    : props.mp4Result.qcSummary && props.mp4Result.qcSummary.warned > 0
+                    ? "1px solid var(--ios-orange)"
+                    : "1px solid var(--ios-green)",
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold flex items-center gap-1.5" style={{ color: "var(--ios-green-text)" }}>
+                  <CheckCircle2 size={14} />
+                  <span>已渲染 {props.mp4Result.exportedFiles.length} 条混剪成片 MP4</span>
+                </div>
+                <ExportQcSummaryBadge
+                  qcSummary={props.mp4Result.qcSummary}
+                  label="成片质检"
+                  passBg="var(--ios-green-tint)"
+                />
+              </div>
+
+              <ExportQcSummaryList
+                files={props.mp4Result.exportedFiles}
+                keyPrefix="mashup-mp4"
+                itemBg="var(--ios-inset)"
+                maxHeightClass="max-h-40"
+              />
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void props.onOpenPath(props.mp4Result!.outputDir)}
+                  className="ios-btn-glass px-2.5 py-1 text-[11.5px]"
+                >
+                  打开成片目录
+                </button>
+                {props.mp4Result.auditBundleDir && (
+                  <button
+                    type="button"
+                    onClick={() => void props.onOpenPath(props.mp4Result!.auditBundleDir!)}
+                    className="ios-btn-glass px-2.5 py-1 text-[11.5px]"
+                  >
+                    打开交付审计包
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* v1.1 混剪爆款标题 / 话题标签 / 高清封面运营套件 */}
+      <PublishKitCard
+        sessionId={props.session.sessionId}
+        workflowKind="mashup"
+        clipCount={props.session.clips.length}
+        description={`基于全部 ${props.session.clips.length} 条混剪前贴金句与悬念断章，一键抽取 720p 封面并导出 发布运营表.csv，直接对接运营排期。`}
+        onOpenPath={props.onOpenPath}
+        onToast={props.onToast}
+      />
+    </div>
+  );
+}

@@ -8,12 +8,30 @@ import path from "node:path";
  * 严禁使用 process.cwd() 假设工作目录在仓库根。
  */
 
+export function resolveUserRuntimeDir(): string {
+  if (process.env.MUXI_USER_DATA_DIR?.trim()) {
+    return path.join(path.resolve(process.env.MUXI_USER_DATA_DIR.trim()), "runtime");
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require("electron") as { app?: { getPath?: (name: string) => string } };
+    if (electron?.app && typeof electron.app.getPath === "function") {
+      return path.join(electron.app.getPath("userData"), "runtime");
+    }
+  } catch {
+    // Running inside Vitest / pure Node
+  }
+  return path.join(os.tmpdir(), "muxi-simple-dev-data", "runtime");
+}
+
 function candidateResourceRoots(): string[] {
   const roots: string[] = [];
   const procWithRes = process as NodeJS.Process & { resourcesPath?: string };
   if (typeof procWithRes.resourcesPath === "string" && procWithRes.resourcesPath.length > 0) {
     roots.push(procWithRes.resourcesPath);
   }
+  // Auto-bootstrapped per-user runtime binaries (downloaded automatically on fresh PCs)
+  roots.push(resolveUserRuntimeDir());
   // __dirname in compiled dist/main/media or source src/main/media -> ../../../resources
   roots.push(path.resolve(__dirname, "../../../resources"));
   roots.push(path.resolve(__dirname, "../../resources"));

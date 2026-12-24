@@ -13,6 +13,7 @@ import {
   type CutRowDto,
   type EnvironmentStatusDto,
   type EpisodeItemDto,
+  type ExportDeliveryBundleResultDto,
   type ExportDiagnosticsResultDto,
   type ExportJianyingDraftInputDto,
   type ExportJianyingDraftResultDto,
@@ -29,7 +30,10 @@ import {
   type PreviewClipAudioResultDto,
   type PreviewClipFrameInputDto,
   type PreviewClipFrameResultDto,
+  type PreviewClipVideoResultDto,
   type ProgressEventDto,
+  type RunLedgerDto,
+  type SeriesBatchFolderItemDto,
   type UpdateClipRowInputDto,
   type VisionQualityMode,
 } from "../../shared/duanju-ipc";
@@ -43,10 +47,12 @@ import {
   resolveWhisperPaths,
   resolveWinOcrScriptPath,
 } from "../media/bundled-paths";
+import { runFfmpegBuffer } from "../media/ffmpeg";
 import {
   getAppSettings,
   getRawApiKey,
   loadPlanSession,
+  resolveDataDir,
   saveAppSettings,
   savePlanSession,
 } from "../storage/app-store";
@@ -58,6 +64,11 @@ import {
   probeModelVisionSupport,
 } from "./ai-models";
 import {
+  getActiveAiRuntimeSummary,
+  getAiProviderRegistry,
+  resolveAiRouteCandidates,
+} from "./ai-provider-registry";
+import {
   computeDramaFingerprint,
   loadCachedAudioIndex,
   loadCachedSubtitles,
@@ -65,18 +76,23 @@ import {
   saveCachedSubtitles,
 } from "./analysis-cache";
 import { buildDramaAudioIndex, buildSentenceAnchors } from "./audio-envelope";
+import { verifyAndRepairCutPlanAudioGate } from "./audio-gate-verifier";
 import {
   buildRowFromAnchors,
   planWithCloudAi,
   planWithLocalRules,
   planWithVisionVideoAi,
   validateCutPlan,
+  verifyAndEnrichRationales,
 } from "./cut-planner";
+import { exportSessionDeliveryBundle } from "./delivery-bundle";
 import { writeMultiTimelineJianyingDraft } from "./jianying-direct-writer";
+import { type AsyncSemaphore, sharedJobManager } from "./job-manager";
 import { exportDirectMp4Clips } from "./mp4-exporter";
 import { hardenTemplateOverlay } from "./overlay-hardener";
+import { appendUserMutationDiff, loadRunLedger, RunLedgerBuilder } from "./run-ledger";
 import { extractDramaSubtitles } from "./subtitle-extractor";
-import { createSampleDramaBundle, inspectDramaInputs, locateAtAbsSec } from "./timeline-probe";
+import { createSampleDramaBundle, expandContinuousRangeToClips, inspectDramaInputs, locateAtAbsSec } from "./timeline-probe";
 import {
   extractAudioSnippetDataUrl,
   extractFrameThumbDataUrl,
@@ -99,19 +115,33 @@ function beginCancelableTask(): AbortSignal {
 }
 
 export function cancelActiveDuanjuTask(): boolean {
-  if (activeAbortController) {
-    activeAbortController.abort();
-    activeAbortController = null;
-    return true;
-  }
-  return false;
+  return sharedJobManager.cancelLatestRunning();
 }
 
-export function getEnvironmentStatus(appVersion = "0.4.0"): EnvironmentStatusDto {
+export function getSessionRunLedger(sessionId: string): RunLedgerDto | null {
+  return loadRunLedger(sessionId);
+}
+
+export async function exportSessionAuditBundle(input: {
+  sessionId: string;
+  targetDir: string;
+  includeContactSheets?: boolean;
+}): Promise<ExportDeliveryBundleResultDto> {
+  const session = loadPlanSession(input.sessionId);
+  if (!session) throw new Error("找不到排片会话，请先生成排片");
+  return exportSessionDeliveryBundle({
+    session,
+    targetDir: input.targetDir,
+    includeContactSheets: input.includeContactSheets ?? true,
+  });
+}
+
+export function getEnvironmentStatus(appVersion = "1.1.0"): EnvironmentStatusDto {
   const ffmpegPath = resolveFfmpegPath();
   const ffprobePath = resolveFfprobePath();
   const settings = getAppSettings();
-  const vendor = AI_VENDOR_PRESETS.find((p) => p.id === settings.aiVendor);
+  const rtAi = getActiveAiRuntimeSummary();
+  const reg = getAiProviderRegistry();
 
   return {
     appVersion,
@@ -124,11 +154,16 @@ export function getEnvironmentStatus(appVersion = "0.4.0"): EnvironmentStatusDto
     detectedDraftsRoot: settings.draftsRoot,
     jianyingRunning: isJianyingRunning(),
     jianyingExePath: detectJianyingExecutablePath(),
-    aiConfigured: settings.hasApiKey && settings.aiBaseUrl.length > 0 && settings.aiModel.length > 0,
-    aiVendorLabel: vendor?.label ?? "自定义接口",
-    aiModel: settings.aiModel,
-    aiCapability: settings.aiModelCapability,
-    aiVisionVerified: settings.aiVisionVerified,
+    aiConfigured: rtAi.configured,
+    aiVendorLabel: rtAi.providerName,
+    aiModel: rtAi.model,
+    aiCapability: rtAi.capability,
+    aiVisionVerified: rtAi.visionVerified,
+    activeProviderId: rtAi.providerId,
+    activeProviderName: rtAi.providerName,
+    totalConfiguredProviders: rtAi.totalConfiguredProviders,
+    totalEnabledModels: rtAi.totalEnabledModels,
+    localMagpieDetected: reg.localMagpieDetected,
   };
 }
 
@@ -260,12 +295,30 @@ function resolveEffectiveAnalysisMode(options: {
   return "local_offline";
 }
 
+export interface GeneratePlanRuntimeOptions {
+  jobId?: string;
+  signal?: AbortSignal;
+  aiPool?: AsyncSemaphore;
+  mediaPool?: AsyncSemaphore;
+}
+
 export async function generateCutPlanSession(
   input: GeneratePlanInputDto,
   onProgress?: (event: ProgressEventDto) => void,
+  runtime?: GeneratePlanRuntimeOptions,
 ): Promise<CutPlanSessionDto> {
-  const signal = beginCancelableTask();
+  const signal = runtime?.signal ?? beginCancelableTask();
+  const ownedController = !runtime?.signal;
+  const runMedia = <T>(fn: () => Promise<T>) =>
+    runtime?.mediaPool ? runtime.mediaPool.run(fn, signal) : fn();
+  const runAi = <T>(fn: () => Promise<T>) =>
+    runtime?.aiPool ? runtime.aiPool.run(fn, signal) : fn();
+  const emitProgress = (evt: ProgressEventDto) =>
+    onProgress?.(runtime?.jobId ? { ...evt, jobId: runtime.jobId } : evt);
+
+  const ledger = new RunLedgerBuilder(runtime?.jobId ?? input.jobId);
   const settings = getAppSettings();
+  sharedJobManager.setLimits(settings.maxConcurrentAiJobs, settings.maxConcurrentMediaJobs);
 
   const clipCount = input.clipCount ?? settings.defaultClipCount ?? 15;
   const minDurationSec = input.minDurationSec ?? settings.defaultMinDurationSec ?? 180;
@@ -292,35 +345,68 @@ export async function generateCutPlanSession(
     enableOutro && input.outrosDir && input.outrosDir.trim().length > 0
       ? input.outrosDir.trim()
       : null;
+  const effectivePortraitOutros =
+    enableOutro && settings.portraitOutrosDir?.trim() ? settings.portraitOutrosDir.trim() : null;
+  const effectiveLandscapeOutros =
+    enableOutro && settings.landscapeOutrosDir?.trim() ? settings.landscapeOutrosDir.trim() : null;
 
-  const apiKey = getRawApiKey();
+  const rtAi = getActiveAiRuntimeSummary();
+  const visionCand = resolveAiRouteCandidates("vision")[0];
+  const textCand = resolveAiRouteCandidates("text")[0];
+  const legacyApiKey = getRawApiKey();
+  const activeBaseUrl = rtAi.configured ? rtAi.baseUrl : settings.aiBaseUrl;
+  const activeApiKey = rtAi.configured ? rtAi.apiKey : legacyApiKey;
+  const activeModel = rtAi.configured ? rtAi.model : settings.aiModel;
   const aiConfigured =
-    apiKey.length > 0 && settings.aiBaseUrl.length > 0 && settings.aiModel.length > 0;
+    activeApiKey.length > 0 && activeBaseUrl.length > 0 && activeModel.length > 0;
   const effectiveMode = resolveEffectiveAnalysisMode({
     requestedMode: input.analysisMode,
     legacyUseAi: input.useAiEnhancement,
     aiConfigured,
-    aiCapability: settings.aiModelCapability,
-    aiVisionVerified: settings.aiVisionVerified,
+    aiCapability: rtAi.configured ? rtAi.capability : settings.aiModelCapability,
+    aiVisionVerified: rtAi.configured ? rtAi.visionVerified : settings.aiVisionVerified,
   });
+  const activeVisionBaseUrl = visionCand?.baseUrl || activeBaseUrl;
+  const activeVisionKey = visionCand?.apiKey || activeApiKey;
+  const activeVisionModel = visionCand?.model || activeModel;
+  const activeTextBaseUrl = textCand?.baseUrl || activeBaseUrl;
+  const activeTextKey = textCand?.apiKey || activeApiKey;
+  const activeTextModel = textCand?.model || activeModel;
   const thinkingDepth = input.thinkingDepth ?? settings.defaultThinkingDepth ?? "deep";
   const visionQuality: VisionQualityMode =
     input.visionQuality ?? settings.defaultVisionQuality ?? "director";
   const pacingStrategy: PacingStrategy =
     input.pacingStrategy ?? settings.defaultPacingStrategy ?? "balanced";
 
-  onProgress?.({
+  emitProgress({
     stage: "probe",
     percent: 5,
     message: effectiveOutrosDir ? "正在盘点分集时长、分辨率与片尾…" : "正在盘点分集时长与分辨率…",
   });
 
-  const inspection = await inspectDramaInputs({
-    episodesDir: input.episodesDir,
-    outrosDir: effectiveOutrosDir,
-    signal,
-  });
+  ledger.startStage("probe");
+  const inspection = await runMedia(() =>
+    inspectDramaInputs({
+      episodesDir: input.episodesDir,
+      outrosDir: effectiveOutrosDir,
+      portraitOutrosDir: effectivePortraitOutros,
+      landscapeOutrosDir: effectiveLandscapeOutros,
+      signal,
+    }),
+  );
   const dramaFingerprint = computeDramaFingerprint(inspection.episodes);
+  ledger.endStage(
+    "probe",
+    "done",
+    `识别 ${inspection.episodes.length} 集（总长 ${(inspection.totalDurationSec / 60).toFixed(1)} 分），主流画幅 ${inspection.dominantWidth}×${inspection.dominantHeight}@${inspection.dominantFps}fps`,
+    {
+      episodes: inspection.episodes.length,
+      totalDurationSec: inspection.totalDurationSec,
+      missingEpisodes: inspection.missingEpisodes.length,
+    },
+  );
+  ledger.patchCoverageAudit({ totalEpisodes: inspection.episodes.length });
+
   logDiagnostic("info", "plan.start", `开始排片：${inspection.dramaTitle}`, {
     episodes: inspection.episodes.length,
     clipCount,
@@ -328,32 +414,44 @@ export async function generateCutPlanSession(
     visionQuality,
     pacingStrategy,
     dramaFingerprint,
+    jobId: ledger.jobId,
   });
 
   let overlay: OverlayPreviewDto | null = null;
   if (effectiveTemplatePath) {
-    onProgress?.({
+    ledger.startStage("overlay");
+    emitProgress({
       stage: "overlay",
       percent: 14,
       message: "正在检测模板灰边并做边缘 10px 透明加固…",
     });
-    overlay = await hardenTemplateOverlay({
-      templatePngPath: effectiveTemplatePath,
-      canvasWidth: inspection.dominantWidth,
-      canvasHeight: inspection.dominantHeight,
-      sampleVideoPath: inspection.episodes[0]?.filePath ?? null,
-      signal,
+    overlay = await runMedia(() =>
+      hardenTemplateOverlay({
+        templatePngPath: effectiveTemplatePath,
+        canvasWidth: inspection.dominantWidth,
+        canvasHeight: inspection.dominantHeight,
+        sampleVideoPath: inspection.episodes[0]?.filePath ?? null,
+        signal,
+      }),
+    );
+    ledger.endStage("overlay", "done", `模板加固完成（外圈 10px α=${overlay.outer10pxMaxAlpha}）`, {
+      wasOpaqueBlackBg: overlay.wasOpaqueBlackBg,
     });
   }
 
-  // Vision-direct mode skips slow local OCR completely; non-vision modes reuse fingerprint OCR cache!
   let subtitleLines: Awaited<ReturnType<typeof extractDramaSubtitles>>["lines"] = [];
   let subtitleSource: CutPlanSessionDto["subtitleSource"] = "audio_only";
   let subtitlesCacheHit = false;
+  let subtitleLanguage: string | undefined;
+  let subtitleEngineUsed = "none";
+  let cjkNoiseFilteredCount = 0;
 
   if (effectiveMode === "vision_direct") {
     subtitleSource = "vision_direct";
-    onProgress?.({
+    subtitleEngineUsed = "vision_direct_skip_ocr";
+    ledger.startStage("ocr");
+    ledger.endStage("ocr", "skipped_cache", "视觉直看模式已跳过本地 OCR");
+    emitProgress({
       stage: "audio",
       percent: 24,
       message: "视觉直看模式已跳过本地 OCR，正在读取/扫描 20ms RMS 人声静音锚点…",
@@ -363,72 +461,119 @@ export async function generateCutPlanSession(
     if (cachedSubs) {
       subtitleLines = cachedSubs.lines;
       subtitleSource = cachedSubs.source;
+      subtitleLanguage = cachedSubs.detectedLanguage;
+      subtitleEngineUsed = cachedSubs.engineUsed || cachedSubs.source;
+      cjkNoiseFilteredCount = cachedSubs.cjkNoiseFilteredCount ?? 0;
       subtitlesCacheHit = true;
-      onProgress?.({
+      ledger.startStage(cachedSubs.source === "whisper" ? "whisper" : "ocr");
+      ledger.endStage(
+        cachedSubs.source === "whisper" ? "whisper" : "ocr",
+        "skipped_cache",
+        `命中本地 v2 字幕缓存（${subtitleLines.length} 句）`,
+        { lines: subtitleLines.length, source: subtitleSource },
+      );
+      emitProgress({
         stage: "ocr",
         percent: 56,
         message: `⚡ 命中本地字幕缓存（${subtitleLines.length} 句），跳过重复 OCR`,
       });
     } else {
-      onProgress?.({
+      ledger.startStage("ocr");
+      emitProgress({
         stage: "ocr",
         percent: 22,
-        message: "正在离线提取画面烧录字幕…",
+        message: "正在探测语种并提取台词时间轴…",
       });
 
-      const subRes = await extractDramaSubtitles({
-        episodes: inspection.episodes,
-        skipOcr: Boolean(input.skipOcr),
-        signal,
-        onProgress: (pct, detail) => {
-          onProgress?.({
-            stage: "ocr",
-            percent: 22 + Math.round(pct * 0.34),
-            message: "正在离线识别画面台词时间轴…",
-            detail,
-          });
-        },
-      });
+      const subRes = await runMedia(() =>
+        extractDramaSubtitles({
+          episodes: inspection.episodes,
+          skipOcr: Boolean(input.skipOcr),
+          signal,
+          onProgress: (pct, detail) => {
+            emitProgress({
+              stage: "ocr",
+              percent: 22 + Math.round(pct * 0.34),
+              message: "正在提取全剧台词时间轴…",
+              detail,
+            });
+          },
+        }),
+      );
       subtitleLines = subRes.lines;
       subtitleSource = subRes.source;
+      subtitleLanguage = subRes.detectedLanguage;
+      subtitleEngineUsed = subRes.engineUsed;
+      cjkNoiseFilteredCount = subRes.cjkNoiseFilteredCount;
+      ledger.endStage(
+        subRes.source === "whisper" ? "whisper" : "ocr",
+        "done",
+        `${subRes.routeReason}；共产出 ${subRes.lines.length} 句（清洗假汉字噪点 ${subRes.cjkNoiseFilteredCount} 处）`,
+        {
+          lines: subRes.lines.length,
+          engine: subRes.engineUsed,
+          language: subRes.detectedLanguage || "unknown",
+          noiseFiltered: subRes.cjkNoiseFilteredCount,
+        },
+      );
       if (!input.skipOcr && subtitleLines.length > 0) {
-        saveCachedSubtitles(dramaFingerprint, subRes.source, subtitleLines);
+        saveCachedSubtitles(dramaFingerprint, subRes.source, subtitleLines, {
+          detectedLanguage: subRes.detectedLanguage,
+          engineUsed: subRes.engineUsed,
+          cjkNoiseFilteredCount: subRes.cjkNoiseFilteredCount,
+        });
       }
     }
 
-    onProgress?.({
+    emitProgress({
       stage: "audio",
       percent: 58,
       message: "正在读取/扫描全剧 20ms RMS 人声包络与句尾静音…",
     });
   }
+  ledger.patchCoverageAudit({
+    cjkNoiseFilteredCount,
+    subtitleLanguage,
+    subtitleEngine: subtitleEngineUsed,
+  });
 
   const audioBasePct = effectiveMode === "vision_direct" ? 24 : 58;
   const audioSpanPct = effectiveMode === "vision_direct" ? 26 : 22;
 
   let audioCacheHit = false;
+  ledger.startStage("audio");
   let audioIndex = loadCachedAudioIndex(dramaFingerprint);
   if (audioIndex && audioIndex.length === inspection.episodes.length) {
     audioCacheHit = true;
-    onProgress?.({
+    ledger.endStage("audio", "skipped_cache", `命中本地人声包络缓存（${audioIndex.length} 集）`);
+    emitProgress({
       stage: "audio",
       percent: audioBasePct + audioSpanPct,
       message: `⚡ 命中本地人声包络缓存（${audioIndex.length} 集），秒级跳过音频扫描`,
     });
   } else {
-    audioIndex = await buildDramaAudioIndex({
-      episodes: inspection.episodes,
-      signal,
-      onProgress: (pct, detail) => {
-        onProgress?.({
-          stage: "audio",
-          percent: audioBasePct + Math.round((pct / 100) * audioSpanPct),
-          message: "正在计算人声能量包络与句间停顿…",
-          detail,
-        });
-      },
-    });
+    audioIndex = await runMedia(() =>
+      buildDramaAudioIndex({
+        episodes: inspection.episodes,
+        signal,
+        onProgress: (pct, detail) => {
+          emitProgress({
+            stage: "audio",
+            percent: audioBasePct + Math.round((pct / 100) * audioSpanPct),
+            message: "正在计算人声能量包络与句间停顿…",
+            detail,
+          });
+        },
+      }),
+    );
     saveCachedAudioIndex(dramaFingerprint, audioIndex);
+    const totalRuns = audioIndex.reduce((acc, a) => acc + a.runs.length, 0);
+    ledger.endStage(
+      "audio",
+      "done",
+      `已完成 ${audioIndex.length} 集 20ms RMS 包络扫描，识别 ${totalRuns} 个人声片段`,
+      { totalRuns },
+    );
   }
 
   const anchors = buildSentenceAnchors({
@@ -436,6 +581,7 @@ export async function generateCutPlanSession(
     audioIndex,
     subtitles: subtitleLines,
   });
+  ledger.patchCoverageAudit({ totalAnchors: anchors.length });
 
   const plannerConfig = { clipCount, minDurationSec, maxDurationSec, pacingStrategy };
   let plannerUsed: "local_rules" | "cloud_ai" = "local_rules";
@@ -443,11 +589,15 @@ export async function generateCutPlanSession(
   let aiModelUsed: string | null = null;
   let aiSummary: string | null = null;
   let detectedDramaTitle: string | null = null;
+  let directorReport: CutPlanSessionDto["directorReport"] = null;
   let reusedDirectorBatches = 0;
+  let aiReadEpisodes = inspection.episodes.length;
+  let fallbackRowNumbers: number[] = [];
   let rows: CutRowDto[];
 
   if (effectiveMode === "vision_direct" && aiConfigured) {
-    onProgress?.({
+    ledger.startStage("ai_pass1_chunks");
+    emitProgress({
       stage: "plan",
       percent: 54,
       message:
@@ -456,42 +606,58 @@ export async function generateCutPlanSession(
           : `正在抽取全剧分镜并交由 ${settings.aiModel} 省流快速看片…`,
     });
     try {
-      const visionRes = await planWithVisionVideoAi({
-        baseUrl: settings.aiBaseUrl,
-        apiKey,
-        model: settings.aiModel,
-        dramaTitle: inspection.dramaTitle,
-        dramaFingerprint,
-        episodes: inspection.episodes,
-        outros: inspection.outros,
-        anchors,
-        totalDurationSec: inspection.totalDurationSec,
-        config: plannerConfig,
-        visionQuality,
-        signal,
-        onProgress: (pct, detail) => {
-          onProgress?.({
-            stage: "plan",
-            percent: 54 + Math.round((pct / 100) * 38),
-            message:
-              visionQuality === "director"
-                ? "导演高清视觉精看（免 OCR）…"
-                : "视觉大模型直看画面选点（免 OCR）…",
-            detail,
-          });
-        },
-      });
+      const visionRes = await runAi(() =>
+        planWithVisionVideoAi({
+          baseUrl: activeVisionBaseUrl,
+          apiKey: activeVisionKey,
+          model: activeVisionModel,
+          dramaTitle: inspection.dramaTitle,
+          dramaFingerprint,
+          episodes: inspection.episodes,
+          outros: inspection.outros,
+          anchors,
+          totalDurationSec: inspection.totalDurationSec,
+          config: plannerConfig,
+          visionQuality,
+          signal,
+          onProgress: (pct, detail) => {
+            emitProgress({
+              stage: "plan",
+              percent: 54 + Math.round((pct / 100) * 32),
+              message:
+                visionQuality === "director"
+                  ? "导演高清视觉精看（免 OCR）…"
+                  : "视觉大模型直看画面选点（免 OCR）…",
+              detail,
+            });
+          },
+        }),
+      );
       rows = visionRes.rows;
       aiSummary = visionRes.aiSummary;
       detectedDramaTitle = visionRes.detectedDramaTitle ?? null;
+      directorReport = visionRes.directorReport ?? null;
       reusedDirectorBatches = visionRes.reusedDirectorBatches ?? 0;
+      aiReadEpisodes = visionRes.aiReadEpisodes ?? inspection.episodes.length;
+      fallbackRowNumbers = visionRes.fallbackRowNumbers ?? [];
+      if (visionRes.diffs) ledger.addDiffs(visionRes.diffs);
+      for (const w of visionRes.warnings ?? []) ledger.addWarning(w);
       plannerUsed = "cloud_ai";
       analysisModeUsed = "vision_direct";
-      aiModelUsed = settings.aiModel;
+      aiModelUsed = activeVisionModel;
+      ledger.endStage(
+        "ai_pass1_chunks",
+        fallbackRowNumbers.length > 0 ? "fallback" : "done",
+        `视觉直看完成：实读 ${aiReadEpisodes}/${inspection.episodes.length} 集，复用 ${reusedDirectorBatches} 批缓存，兜底 ${fallbackRowNumbers.length} 条`,
+        { model: settings.aiModel, visionQuality, reusedBatches: reusedDirectorBatches },
+      );
     } catch (err) {
       if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      ledger.endStage("ai_pass1_chunks", "fallback", `视觉直看失败，已显式降级为本地排片：${errMsg}`);
+      ledger.addWarning(`视觉直看失败已降级本地规则：${errMsg}`);
       logDiagnostic("warn", "plan.vision_fallback", "视觉直看调用失败，已兜底本地排片", {
-        error: err instanceof Error ? err.message : String(err),
+        error: errMsg,
       });
       rows = planWithLocalRules({
         episodes: inspection.episodes,
@@ -499,65 +665,95 @@ export async function generateCutPlanSession(
         anchors,
         totalDurationSec: inspection.totalDurationSec,
         config: plannerConfig,
-      });
+      }).map((r) => ({ ...r, origin: "local_fallback" }));
+      fallbackRowNumbers = rows.map((r) => r.no);
       plannerUsed = "local_rules";
       analysisModeUsed = "local_offline";
       subtitleSource = "audio_only";
-      aiSummary = `视觉直看请求失败（${err instanceof Error ? err.message : String(err)}），已自动兜底为本地人声排片`;
+      aiSummary = `视觉直看请求失败（${errMsg}），已自动兜底为本地人声排片`;
     }
   } else if (effectiveMode === "text_ai" && aiConfigured) {
-    onProgress?.({
+    ledger.startStage("ai_pass1_chunks");
+    emitProgress({
       stage: "plan",
       percent: 82,
       message:
         thinkingDepth === "deep"
-          ? `正在启动 ${settings.aiModel} 两阶段导演深度思考与质量评估…`
+          ? `正在启动 ${settings.aiModel} 全剧分层通读与导演深度判词…`
           : `正在通过 ${settings.aiModel} 快速剧情选点…`,
     });
     try {
-      const aiRes = await planWithCloudAi({
-        baseUrl: settings.aiBaseUrl,
-        apiKey,
-        model: settings.aiModel,
-        dramaTitle: inspection.dramaTitle,
-        episodes: inspection.episodes,
-        outros: inspection.outros,
-        anchors,
-        totalDurationSec: inspection.totalDurationSec,
-        config: plannerConfig,
-        thinkingDepth,
-        signal,
-        onProgress: (detail) => {
-          onProgress?.({
-            stage: "plan",
-            percent: 88,
-            message: "AI 剧情深度思考与打分…",
-            detail,
-          });
-        },
-      });
+      const aiRes = await runAi(() =>
+        planWithCloudAi({
+          baseUrl: activeTextBaseUrl,
+          apiKey: activeTextKey,
+          model: activeTextModel,
+          dramaTitle: inspection.dramaTitle,
+          dramaFingerprint,
+          episodes: inspection.episodes,
+          outros: inspection.outros,
+          anchors,
+          subtitles: subtitleLines,
+          subtitleSource,
+          totalDurationSec: inspection.totalDurationSec,
+          config: plannerConfig,
+          thinkingDepth,
+          signal,
+          onProgress: (detail) => {
+            emitProgress({
+              stage: "plan",
+              percent: 84,
+              message: "AI 全剧分层通读与对比判词…",
+              detail,
+            });
+          },
+        }),
+      );
       rows = aiRes.rows;
       aiSummary = aiRes.aiSummary;
+      detectedDramaTitle = aiRes.detectedDramaTitle ?? null;
+      directorReport = aiRes.directorReport ?? null;
+      reusedDirectorBatches = aiRes.reusedDirectorBatches ?? 0;
+      aiReadEpisodes = aiRes.aiReadEpisodes ?? inspection.episodes.length;
+      fallbackRowNumbers = aiRes.fallbackRowNumbers ?? [];
+      if (aiRes.diffs) ledger.addDiffs(aiRes.diffs);
+      for (const w of aiRes.warnings ?? []) ledger.addWarning(w);
       plannerUsed = "cloud_ai";
       analysisModeUsed = "text_ai";
-      aiModelUsed = settings.aiModel;
+      aiModelUsed = activeTextModel;
+      ledger.endStage(
+        "ai_pass1_chunks",
+        fallbackRowNumbers.length > 0 ? "fallback" : "done",
+        `文本 AI 分层通读与精排完成：实读 ${aiReadEpisodes}/${inspection.episodes.length} 集，复用 ${reusedDirectorBatches} 批缓存，兜底 ${fallbackRowNumbers.length} 条`,
+        {
+          model: settings.aiModel,
+          thinkingDepth,
+          aiReadEpisodes,
+          fallbackCount: fallbackRowNumbers.length,
+        },
+      );
     } catch (err) {
       if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      ledger.endStage("ai_pass1_chunks", "fallback", `云端 AI 失败，已显式降级为本地排片：${errMsg}`);
+      ledger.addWarning(`云端文本 AI 失败已降级本地规则：${errMsg}`);
       rows = planWithLocalRules({
         episodes: inspection.episodes,
         outros: inspection.outros,
         anchors,
         totalDurationSec: inspection.totalDurationSec,
         config: plannerConfig,
-      });
+      }).map((r) => ({ ...r, origin: "local_fallback" }));
+      fallbackRowNumbers = rows.map((r) => r.no);
       plannerUsed = "local_rules";
       analysisModeUsed = "local_offline";
-      aiSummary = `云端 AI 调用失败（${err instanceof Error ? err.message : String(err)}），已自动兜底为离线本地排片`;
+      aiSummary = `云端 AI 调用失败（${errMsg}），已自动兜底为离线本地排片`;
     }
   } else {
-    onProgress?.({
+    ledger.startStage("dp_pair");
+    emitProgress({
       stage: "plan",
-      percent: 86,
+      percent: 84,
       message: `正在按“高光开头 + 句尾静音戛然而止”离线求解 ${clipCount} 条排片…`,
     });
     rows = planWithLocalRules({
@@ -566,22 +762,98 @@ export async function generateCutPlanSession(
       anchors,
       totalDurationSec: inspection.totalDurationSec,
       config: plannerConfig,
-    });
+    }).map((r) => ({ ...r, origin: "local_fallback" }));
+    fallbackRowNumbers = rows.map((r) => r.no);
+    aiReadEpisodes = 0;
     plannerUsed = "local_rules";
     analysisModeUsed = "local_offline";
+    ledger.endStage("dp_pair", "done", `离线本地规则已求解 ${rows.length} 条排片方案`, {
+      clipCount: rows.length,
+    });
   }
 
-  onProgress?.({
+  const avgOutro =
+    inspection.outros.length > 0
+      ? inspection.outros.reduce((acc, o) => acc + o.durationSec, 0) / inspection.outros.length
+      : 0;
+  const footageShort = inspection.totalDurationSec + avgOutro < minDurationSec;
+  const gateMinBody = footageShort
+    ? Math.max(8, Math.round(inspection.totalDurationSec * 0.25 - avgOutro))
+    : Math.max(12, Math.round(minDurationSec - avgOutro));
+  const gateMaxBody = footageShort
+    ? Math.max(gateMinBody + 6, Math.round(inspection.totalDurationSec * 0.85 - avgOutro))
+    : Math.max(gateMinBody + 15, Math.round(maxDurationSec - avgOutro));
+  const gateMinTotal = footageShort
+    ? Math.max(8, Math.floor(inspection.totalDurationSec * 0.25))
+    : minDurationSec;
+  const gateMaxTotal = footageShort
+    ? Math.ceil(inspection.totalDurationSec + avgOutro + 5)
+    : maxDurationSec;
+
+  ledger.startStage("audio_gate_04");
+  emitProgress({
+    stage: "plan",
+    percent: 90,
+    message: "正在执行独立 04 原片 PCM 音频与静音闸门复核（最多 3 轮自修）…",
+  });
+  const gateRes = await runMedia(() =>
+    verifyAndRepairCutPlanAudioGate({
+      rows,
+      episodes: inspection.episodes,
+      audioIndex,
+      anchors,
+      subtitles: subtitleLines,
+      subtitleSource,
+      minBody: gateMinBody,
+      maxBody: gateMaxBody,
+      minTotalSec: gateMinTotal,
+      maxTotalSec: gateMaxTotal,
+      maxRounds: 3,
+      signal,
+    }),
+  );
+  rows = gateRes.rows;
+  const enrichedAfterGate = verifyAndEnrichRationales({
+    rows,
+    anchors,
+    episodes: inspection.episodes,
+  });
+  rows = enrichedAfterGate.rows;
+  ledger.addDiffs(gateRes.diffs);
+  ledger.endStage(
+    "audio_gate_04",
+    gateRes.remainingViolations === 0 ? "done" : "fallback",
+    `04 闸门共跑 ${gateRes.roundsRun} 轮：初检违规 ${gateRes.initialViolations} 项 → 终检残余 ${gateRes.remainingViolations} 项（自动修正 ${gateRes.diffs.length} 处）`,
+    {
+      rounds: gateRes.roundsRun,
+      initialViolations: gateRes.initialViolations,
+      remainingViolations: gateRes.remainingViolations,
+      repairs: gateRes.diffs.length,
+    },
+  );
+  ledger.patchCoverageAudit({
+    aiReadEpisodes,
+    fallbackRowNumbers,
+    audioGateRounds: gateRes.roundsRun,
+    audioGateViolationsLeft: gateRes.remainingViolations,
+  });
+
+  ledger.startStage("thumbs");
+  emitProgress({
     stage: "plan",
     percent: 94,
     message: `正在抽取 ${rows.length} 条成片的开头/结尾画面缩略图…`,
   });
-  rows = await populateRowThumbnails(rows, inspection.episodes, signal);
+  rows = await runMedia(() => populateRowThumbnails(rows, inspection.episodes, signal));
+  ledger.endStage("thumbs", "done", `已抽取 ${rows.length * 2} 张首尾封面缩略图`);
 
+  const customTitle = input.customDramaTitle?.trim();
   const effectiveDramaTitle =
-    detectedDramaTitle &&
-    detectedDramaTitle.trim().length >= 2 &&
-    isGenericDateFolderTitle(inspection.dramaTitle)
+    customTitle && customTitle.length >= 1
+      ? customTitle
+      : detectedDramaTitle &&
+        detectedDramaTitle.trim().length >= 2 &&
+        isGenericDateFolderTitle(inspection.dramaTitle)
       ? detectedDramaTitle.trim()
       : inspection.dramaTitle;
 
@@ -620,6 +892,7 @@ export async function generateCutPlanSession(
     },
     aiModelUsed,
     aiSummary,
+    directorReport,
     subtitleSource,
     inspection,
     overlay,
@@ -628,21 +901,61 @@ export async function generateCutPlanSession(
     validation,
   };
 
+  const { summary: ledgerSummary } = ledger.finalize(session);
+  session.runLedgerSummary = ledgerSummary;
   savePlanSession(session);
   logDiagnostic("info", "plan.done", `排片完成：${effectiveDramaTitle} (${rows.length} 条)`, {
+    sessionId: session.sessionId,
     analysisModeUsed,
     audioCacheHit,
     subtitlesCacheHit,
     reusedDirectorBatches,
+    aiReadEpisodes,
+    audioGateRounds: gateRes.roundsRun,
+    audioGateViolationsLeft: gateRes.remainingViolations,
+    fallbackCount: fallbackRowNumbers.length,
     passed: validation.passed,
   });
-  onProgress?.({
+  emitProgress({
     stage: "plan",
     percent: 100,
-    message: `已完成 ${rows.length} 条成片排片与质量评分校验`,
+    message: `已完成 ${rows.length} 条成片排片、04 音频复核与运行日志落盘`,
   });
-  activeAbortController = null;
+  if (ownedController) activeAbortController = null;
   return session;
+}
+
+/**
+ * 短剧切片免重扫一键重新 AI 审核：
+ * 复用原会话素材路径、片尾/模板开关与本地 v2 字幕/音频缓存，直接用当前选中的云端 AI 模型重新排片！
+ */
+export async function rerunSeriesAiReview(
+  input: { sessionId: string; analysisMode?: "auto" | "vision_direct" | "text_ai" },
+  onProgress?: (event: ProgressEventDto) => void,
+): Promise<CutPlanSessionDto> {
+  const existing = loadPlanSession(input.sessionId);
+  if (!existing) {
+    throw new Error("找不到要重新审核的短剧切片会话");
+  }
+  return generateCutPlanSession(
+    {
+      episodesDir: existing.episodesDir,
+      templatePngPath: existing.templatePngPath,
+      outrosDir: existing.outrosDir,
+      enableTemplate: Boolean(existing.templatePngPath),
+      enableOutro: Boolean(existing.outrosDir || existing.inspection.outros.length > 0),
+      customDramaTitle: existing.dramaTitle,
+      draftName: existing.draftName,
+      clipCount: existing.clipCountTarget,
+      minDurationSec: existing.minDurationSec,
+      maxDurationSec: existing.maxDurationSec,
+      analysisMode: input.analysisMode ?? "auto",
+      visionQuality: existing.visionQualityUsed ?? "director",
+      pacingStrategy: existing.pacingStrategyUsed ?? "balanced",
+      useAiEnhancement: true,
+    },
+    onProgress,
+  );
 }
 
 /**
@@ -701,6 +1014,7 @@ export function nudgeSessionClipSentence(input: NudgeClipInputDto): CutPlanSessi
   const updatedRow = buildRowFromAnchors({
     no: row.no,
     title: row.title,
+    origin: "user_edited",
     startAnchor: startAnc,
     endAnchor: endAnc,
     allAnchors: anchors,
@@ -729,6 +1043,20 @@ export function nudgeSessionClipSentence(input: NudgeClipInputDto): CutPlanSessi
     validation,
   };
   savePlanSession(updatedSession);
+  appendUserMutationDiff(updatedSession, {
+    round: "user_nudge",
+    clipNo: row.no,
+    field: input.target === "start" ? "startAnchor" : "endAnchor",
+    beforeValue:
+      input.target === "start"
+        ? `${row.startAbsSec.toFixed(2)}s (「${row.openText.slice(0, 24)}」)`
+        : `${row.endAbsSec.toFixed(2)}s (「${row.endText.slice(0, 24)}」)`,
+    afterValue:
+      input.target === "start"
+        ? `${updatedRow.startAbsSec.toFixed(2)}s (「${updatedRow.openText.slice(0, 24)}」)`
+        : `${updatedRow.endAbsSec.toFixed(2)}s (「${updatedRow.endText.slice(0, 24)}」)`,
+    reason: `用户点击${input.target === "start" ? "开头" : "结尾"}${input.direction === -1 ? "前一句" : "后一句"}微调`,
+  });
   return updatedSession;
 }
 
@@ -739,6 +1067,74 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
   const rowIdx = session.rows.findIndex((r) => r.no === input.clipNo);
   if (rowIdx === -1) throw new Error(`找不到第 ${input.clipNo} 条成片`);
   const prev = session.rows[rowIdx];
+
+  if (input.startAnchorId || input.endAnchorId) {
+    const startAnc =
+      (input.startAnchorId
+        ? session.anchors.find((a) => a.id === input.startAnchorId)
+        : undefined) ??
+      (prev.startAnchorId
+        ? session.anchors.find((a) => a.id === prev.startAnchorId)
+        : undefined) ??
+      session.anchors[0];
+    const endAnc =
+      (input.endAnchorId
+        ? session.anchors.find((a) => a.id === input.endAnchorId)
+        : undefined) ??
+      (prev.endAnchorId
+        ? session.anchors.find((a) => a.id === prev.endAnchorId)
+        : undefined) ??
+      session.anchors[session.anchors.length - 1];
+    if (startAnc && endAnc && endAnc.absEndSec > startAnc.absStartSec + 3) {
+      const outroId = input.outroId !== undefined ? input.outroId : prev.outroId;
+      const outro = outroId
+        ? session.inspection.outros.find((o) => o.id === outroId) ?? null
+        : null;
+      const rebuilt = buildRowFromAnchors({
+        no: prev.no,
+        title: input.title ?? prev.title,
+        origin: "user_edited",
+        startAnchor: startAnc,
+        endAnchor: endAnc,
+        allAnchors: session.anchors,
+        episodes: session.inspection.episodes,
+        outro,
+      });
+      rebuilt.openThumbDataUrl = prev.openThumbDataUrl ?? null;
+      rebuilt.endThumbDataUrl = prev.endThumbDataUrl ?? null;
+      const nextRows = [...session.rows];
+      nextRows[rowIdx] = rebuilt;
+      const enriched = verifyAndEnrichRationales({
+        rows: nextRows,
+        anchors: session.anchors,
+        episodes: session.inspection.episodes,
+      });
+      const validation = validateCutPlan(
+        enriched.rows,
+        {
+          clipCount: session.clipCountTarget,
+          minDurationSec: session.minDurationSec,
+          maxDurationSec: session.maxDurationSec,
+        },
+        session.inspection.totalDurationSec,
+      );
+      const updatedSession: CutPlanSessionDto = {
+        ...session,
+        rows: enriched.rows,
+        validation,
+      };
+      savePlanSession(updatedSession);
+      appendUserMutationDiff(updatedSession, {
+        round: "user_edit",
+        clipNo: prev.no,
+        field: input.startAnchorId ? "startAnchor" : "endAnchor",
+        beforeValue: `${prev.startAbsSec.toFixed(2)}s (「${prev.openText.slice(0, 24)}」)`,
+        afterValue: `${rebuilt.startAbsSec.toFixed(2)}s (「${rebuilt.openText.slice(0, 24)}」)`,
+        reason: "用户从落选对比池一键切换锚点",
+      });
+      return updatedSession;
+    }
+  }
 
   const startAbsSec = input.startAbsSec !== undefined ? input.startAbsSec : prev.startAbsSec;
   const endAbsSec =
@@ -901,6 +1297,7 @@ export async function spawnSessionClipVariant(
   const variantRow = buildRowFromAnchors({
     no: session.rows.length + 1,
     title: `${sourceRow.title.slice(0, 12)}·变体`,
+    origin: "user_edited",
     openTextOverride: sourceRow.openText,
     openScore: sourceRow.openScore,
     openReason: sourceRow.openReason ? `${sourceRow.openReason}（同开头变体）` : "同款爆款开头复用变体",
@@ -942,6 +1339,14 @@ export async function spawnSessionClipVariant(
     validation,
   };
   savePlanSession(updatedSession);
+  appendUserMutationDiff(updatedSession, {
+    round: "user_spawn_variant",
+    clipNo: variantRow.no,
+    field: "spawn",
+    beforeValue: `复用 #${sourceRow.no} 开头`,
+    afterValue: `${variantRow.startAbsSec.toFixed(2)}–${variantRow.endAbsSec.toFixed(2)}s`,
+    reason: "用户点击衍生同开头不同悬念结尾变体",
+  });
   return updatedSession;
 }
 
@@ -1075,6 +1480,7 @@ export async function swapSessionClipEnding(
   const updatedRow = buildRowFromAnchors({
     no: row.no,
     title: row.title,
+    origin: "user_edited",
     openTextOverride: row.openText,
     openScore: row.openScore,
     openReason: row.openReason,
@@ -1108,6 +1514,14 @@ export async function swapSessionClipEnding(
     validation,
   };
   savePlanSession(updatedSession);
+  appendUserMutationDiff(updatedSession, {
+    round: "user_swap_ending",
+    clipNo: row.no,
+    field: "endAnchor",
+    beforeValue: `${row.endAbsSec.toFixed(2)}s (「${row.endText.slice(0, 24)}」)`,
+    afterValue: `${updatedRow.endAbsSec.toFixed(2)}s (「${updatedRow.endText.slice(0, 24)}」)`,
+    reason: "用户点击「换个结尾」切换为更高分安全静音结尾",
+  });
   return updatedSession;
 }
 
@@ -1142,11 +1556,146 @@ export async function previewSessionClipFrame(
 }
 
 /**
+ * 扫描多部原片短剧的总目录，自动识别包含 >=2 集视频文件的短剧子目录与目录内候选模板 PNG。
+ */
+export function scanSeriesBatchRoot(rootDir: string): SeriesBatchFolderItemDto[] {
+  const resolved = path.resolve(rootDir);
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    return [];
+  }
+
+  const videoRe = /\.(mp4|mov|mkv)$/i;
+  const out: SeriesBatchFolderItemDto[] = [];
+  const entries = fs.readdirSync(resolved, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const subPath = path.join(resolved, entry.name);
+    try {
+      const files = fs.readdirSync(subPath, { withFileTypes: true }).filter((f) => f.isFile());
+      const videoCount = files.filter((f) => videoRe.test(f.name)).length;
+      if (videoCount < 2) continue;
+      const png = files.find((f) => /\.png$/i.test(f.name));
+      out.push({
+        folderPath: subPath,
+        dramaTitle: entry.name,
+        episodeCount: videoCount,
+        detectedTemplatePng: png ? path.join(subPath, png.name) : null,
+      });
+    } catch {
+      // skip unreadable subfolders
+    }
+  }
+  return out.sort((a, b) => a.dramaTitle.localeCompare(b.dramaTitle, "zh-CN", { numeric: true }));
+}
+
+/**
+ * 为原片短剧切片 Step 2 提供 5 秒真实音画试看（开头前 5s 或结尾后 5s），480p fragmented MP4 秒级返回。
+ */
+export async function previewSessionClipVideo(input: {
+  sessionId: string;
+  clipNo: number;
+  part: "open" | "end";
+}): Promise<PreviewClipVideoResultDto> {
+  const session = loadPlanSession(input.sessionId);
+  if (!session) throw new Error("找不到排片会话");
+  const row = session.rows.find((r) => r.no === input.clipNo);
+  if (!row) throw new Error(`找不到第 ${input.clipNo} 条成片`);
+
+  const winStart =
+    input.part === "open"
+      ? row.startAbsSec
+      : Math.max(row.startAbsSec, row.endAbsSec - 5.0);
+  const winEnd =
+    input.part === "open"
+      ? Math.min(row.endAbsSec, row.startAbsSec + 5.0)
+      : row.endAbsSec;
+
+  const slices = expandContinuousRangeToClips(session.inspection.episodes, winStart, winEnd);
+  if (slices.length === 0) {
+    throw new Error("无法定位该条片段的预览区间");
+  }
+
+  const epByNum = new Map(session.inspection.episodes.map((e) => [e.episodeNum, e]));
+  const isPortrait = session.inspection.dominantHeight >= session.inspection.dominantWidth;
+  const previewW = isPortrait ? 360 : 640;
+  const previewH = isPortrait ? 640 : 360;
+
+  const inputArgs: string[] = [];
+  const filterParts: string[] = [];
+  const concatInputs: string[] = [];
+  let inIdx = 0;
+
+  for (let i = 0; i < slices.length; i++) {
+    const sl = slices[i];
+    const ep = epByNum.get(sl.episodeNum);
+    const hasAudio = ep ? ep.hasAudio : true;
+    const vidIdx = inIdx++;
+    inputArgs.push(
+      "-ss", Math.max(0, sl.sourceStartSec).toFixed(3),
+      "-t", Math.max(0.2, sl.durationSec).toFixed(3),
+      "-i", sl.filePath,
+    );
+    let audIdx = vidIdx;
+    if (!hasAudio) {
+      audIdx = inIdx++;
+      inputArgs.push(
+        "-f", "lavfi",
+        "-t", Math.max(0.2, sl.durationSec).toFixed(3),
+        "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+      );
+    }
+
+    filterParts.push(
+      `[${vidIdx}:v]scale=${previewW}:${previewH}:force_original_aspect_ratio=decrease,pad=${previewW}:${previewH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,setpts=PTS-STARTPTS[v${i}]`,
+    );
+    filterParts.push(
+      `[${audIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a${i}]`,
+    );
+    concatInputs.push(`[v${i}][a${i}]`);
+  }
+
+  if (slices.length > 1) {
+    filterParts.push(`${concatInputs.join("")}concat=n=${slices.length}:v=1:a=1[vout][aout]`);
+  } else {
+    filterParts.push(`[v0]copy[vout]`, `[a0]acopy[aout]`);
+  }
+
+  const mp4Buf = await runFfmpegBuffer([
+    "-v", "error",
+    ...inputArgs,
+    "-filter_complex", filterParts.join(";"),
+    "-map", "[vout]",
+    "-map", "[aout]",
+    "-c:v", "libx264",
+    "-preset", "ultrafast",
+    "-crf", "28",
+    "-pix_fmt", "yuv420p",
+    "-c:a", "aac",
+    "-b:a", "96k",
+    "-movflags", "frag_keyframe+empty_moov",
+    "-f", "mp4",
+    "pipe:1",
+  ]);
+
+  const totalDur = slices.reduce((acc, s) => acc + s.durationSec, 0);
+  return {
+    videoDataUrl: `data:video/mp4;base64,${mp4Buf.toString("base64")}`,
+    durationSec: Math.round(totalDur * 100) / 100,
+    label:
+      input.part === "open"
+        ? `第 ${row.no} 条 · 高光开头 5 秒音画试看`
+        : `第 ${row.no} 条 · 悬念收尾 5 秒音画试看`,
+    width: previewW,
+    height: previewH,
+  };
+}
+
+/**
  * 一键导出脱敏故障诊断包（自动剥离 API Key），便于真实用户反馈问题 10 秒定位。
  */
 export function exportAppDiagnostics(
   targetDir?: string,
-  appVersion = "0.4.0",
+  appVersion = "1.1.0",
 ): ExportDiagnosticsResultDto {
   const env = getEnvironmentStatus(appVersion);
   const settings = getAppSettings();
@@ -1194,19 +1743,50 @@ export async function exportSessionToJianyingDraft(
     hardenedOverlaySourcePath: hardenedPath,
   });
 
+  // Never pollute JianYing draftsRoot with a sibling audit folder (keeps JianYing list & E2E clean!)
+  let auditBundleDir: string | null = null;
+  let auditFiles: string[] = [];
+  const wantAudit =
+    input.includeAuditBundle !== undefined
+      ? input.includeAuditBundle
+      : settings.exportAuditBundleByDefault;
+  if (wantAudit) {
+    try {
+      const safeName = draftName.replace(/[<>:"/\\|?*]/g, "_").trim() || session.sessionId;
+      const targetAuditDir =
+        input.auditOutputDir?.trim() || path.join(resolveDataDir(), "deliverables", safeName);
+      const bundleRes = await exportSessionDeliveryBundle({
+        session,
+        targetDir: targetAuditDir,
+        includeContactSheets: true,
+      });
+      auditBundleDir = bundleRes.bundleDir;
+      auditFiles = bundleRes.files;
+    } catch (err) {
+      logDiagnostic("warn", "export.audit_bundle_failed", "剪映草稿已写出，但审计交付包生成失败", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   onProgress?.({
     stage: "draft",
     percent: 100,
     message: `剪映草稿已写入并完成 ${res.timelineCount} 条轨道自检`,
   });
-  return res;
+  return { ...res, auditBundleDir, auditFiles };
 }
 
 export async function exportSessionToMp4(
   input: ExportMp4InputDto,
   onProgress?: (event: ProgressEventDto) => void,
+  runtime?: { signal?: AbortSignal; mediaPool?: AsyncSemaphore; jobId?: string },
 ): Promise<ExportMp4ResultDto> {
-  const signal = beginCancelableTask();
+  const signal = runtime?.signal ?? beginCancelableTask();
+  const ownedController = !runtime?.signal;
+  const runMedia = <T>(fn: () => Promise<T>) =>
+    runtime?.mediaPool ? runtime.mediaPool.run(fn, signal) : fn();
+  const settings = getAppSettings();
   const session = loadPlanSession(input.sessionId);
   if (!session) throw new Error("找不到排片会话，请先生成排片");
 
@@ -1230,27 +1810,55 @@ export async function exportSessionToMp4(
   }
 
   try {
-    return await exportDirectMp4Clips({
-      outputDir: input.outputDir,
-      dramaTitle: session.dramaTitle,
-      canvasWidth: session.inspection.dominantWidth,
-      canvasHeight: session.inspection.dominantHeight,
-      fps: session.inspection.dominantFps,
-      rows: selectedRows,
-      episodes: session.inspection.episodes,
-      outros: session.inspection.outros,
-      hardenedOverlayPath: hardenedPath,
-      signal,
-      onProgress: (percent, detail) => {
-        onProgress?.({
-          stage: "mp4",
-          percent,
-          message: detail,
+    const res = await runMedia(() =>
+      exportDirectMp4Clips({
+        outputDir: input.outputDir,
+        dramaTitle: session.dramaTitle,
+        canvasWidth: session.inspection.dominantWidth,
+        canvasHeight: session.inspection.dominantHeight,
+        fps: session.inspection.dominantFps,
+        rows: selectedRows,
+        episodes: session.inspection.episodes,
+        outros: session.inspection.outros,
+        hardenedOverlayPath: hardenedPath,
+        fileNamingTemplate: input.fileNamingTemplate || settings.fileNamingTemplate,
+        signal,
+        onProgress: (percent, detail) => {
+          onProgress?.({
+            ...(runtime?.jobId ? { jobId: runtime.jobId } : {}),
+            stage: "mp4",
+            percent,
+            message: detail,
+          });
+        },
+      }),
+    );
+
+    let auditBundleDir: string | null = null;
+    let auditFiles: string[] = [];
+    const wantAudit =
+      input.includeAuditBundle !== undefined
+        ? input.includeAuditBundle
+        : settings.exportAuditBundleByDefault && !input.clipNumbers?.length;
+    if (wantAudit) {
+      try {
+        const safeName = session.draftName.replace(/[<>:"/\\|?*]/g, "_").trim() || session.sessionId;
+        const targetAuditDir = path.join(path.resolve(input.outputDir), `${safeName}-交付审计包`);
+        const bundleRes = await exportSessionDeliveryBundle({
+          session,
+          targetDir: targetAuditDir,
+          includeContactSheets: true,
+          signal,
         });
-      },
-    });
+        auditBundleDir = bundleRes.bundleDir;
+        auditFiles = bundleRes.files;
+      } catch {
+        // Non-fatal
+      }
+    }
+    return { ...res, auditBundleDir, auditFiles };
   } finally {
-    activeAbortController = null;
+    if (ownedController) activeAbortController = null;
   }
 }
 

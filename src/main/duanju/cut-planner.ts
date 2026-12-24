@@ -11,9 +11,11 @@ export {
   pacingPromptHint,
   totalFootageUnderMin,
   validateCutPlan,
+  verifyAndEnrichRationales,
   type AiPlanResult,
   type PlannerConfig,
 } from "./planner-shared";
+export { solveOptimalClipPairs } from "./dp-pair-solver";
 export { computeIdealStartForSlot, planWithLocalRules } from "./planner-local";
 export { planWithCloudAi } from "./planner-text-ai";
 export { planWithVisionVideoAi } from "./planner-vision-ai";

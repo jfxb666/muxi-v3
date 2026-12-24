@@ -151,38 +151,67 @@ export async function aiChatCompletionText(options: {
   messages: Array<{ role: "system" | "user"; content: unknown }>;
   temperature?: number;
   maxTokens?: number;
+  responseFormatJson?: boolean;
+  customHeaders?: Record<string, string>;
+  extraBodyJson?: string;
   timeoutMs?: number;
   maxRetries?: number;
   signal?: AbortSignal;
   fetchImpl?: AiFetchLike;
 }): Promise<string> {
   const endpoint = `${options.baseUrl.trim().replace(/\/+$/, "")}/chat/completions`;
-  const bodyPayload: Record<string, unknown> = {
-    model: options.model.trim(),
-    temperature: options.temperature ?? 0.3,
-    messages: options.messages,
-  };
-  if (options.maxTokens !== undefined) {
-    bodyPayload.max_tokens = options.maxTokens;
+  let extraBody: Record<string, unknown> = {};
+  if (options.extraBodyJson?.trim()) {
+    try {
+      const parsed = JSON.parse(options.extraBodyJson.trim());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        extraBody = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // ignore invalid extraBodyJson
+    }
   }
+  const buildBody = (withResponseFormat: boolean): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {
+      ...extraBody,
+      model: options.model.trim(),
+      temperature: options.temperature ?? 0.3,
+      messages: options.messages,
+    };
+    if (options.maxTokens !== undefined) {
+      payload.max_tokens = options.maxTokens;
+    }
+    if (withResponseFormat && options.responseFormatJson && payload.response_format === undefined) {
+      payload.response_format = { type: "json_object" };
+    }
+    return payload;
+  };
 
-  const resp = await aiFetchWithRetry(
-    endpoint,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${options.apiKey.trim()}`,
+  const doPost = (withResponseFormat: boolean) =>
+    aiFetchWithRetry(
+      endpoint,
+      {
+        method: "POST",
+        headers: {
+          ...(options.customHeaders ?? {}),
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${options.apiKey.trim()}`,
+        },
+        body: JSON.stringify(buildBody(withResponseFormat)),
       },
-      body: JSON.stringify(bodyPayload),
-    },
-    {
-      timeoutMs: options.timeoutMs ?? 90_000,
-      maxRetries: options.maxRetries ?? 2,
-      signal: options.signal,
-      fetchImpl: options.fetchImpl,
-    },
-  );
+      {
+        timeoutMs: options.timeoutMs ?? 90_000,
+        maxRetries: options.maxRetries ?? 2,
+        signal: options.signal,
+        fetchImpl: options.fetchImpl,
+      },
+    );
+
+  let resp = await doPost(Boolean(options.responseFormatJson));
+  // Some OpenAI-compatible relays reject response_format with HTTP 400; retry cleanly without it!
+  if (!resp.ok && resp.status === 400 && options.responseFormatJson) {
+    resp = await doPost(false);
+  }
 
   if (!resp.ok) {
     const errBody = await resp.text().catch(() => "");
@@ -190,14 +219,109 @@ export async function aiChatCompletionText(options: {
   }
 
   const data = (await resp.json()) as {
-    choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+    choices?: Array<{
+      finish_reason?: string;
+      message?: {
+        content?: string | Array<{ text?: string }> | null;
+        reasoning_content?: string | null;
+      };
+    }>;
   };
-  const rawContent = data.choices?.[0]?.message?.content;
-  if (typeof rawContent === "string") return rawContent;
+  const msg = data.choices?.[0]?.message;
+  const rawContent = msg?.content;
+  if (typeof rawContent === "string" && rawContent.trim().length > 0) return rawContent;
   if (Array.isArray(rawContent)) {
-    return rawContent.map((part) => part?.text ?? "").join("\n");
+    const joined = rawContent.map((part) => part?.text ?? "").join("\n");
+    if (joined.trim().length > 0) return joined;
+  }
+  if (msg?.reasoning_content && msg.reasoning_content.trim().length > 0) {
+    throw new Error(
+      `模型思考内容占满输出上限（finish_reason=${data.choices?.[0]?.finish_reason ?? "length"}），未产出正文 JSON，请提高 maxTokens 或切换非截断模型`,
+    );
   }
   return "";
+}
+
+export interface AiRouteCandidate {
+  providerId: string;
+  providerName: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  customHeaders?: Record<string, string>;
+  extraBodyJson?: string;
+  supportsVision: boolean;
+}
+
+export interface AiFallbackResult {
+  text: string;
+  usedProviderId: string;
+  usedProviderName: string;
+  usedModel: string;
+  failoverLogs: string[];
+}
+
+/**
+ * 带自动故障转移的多提供商调用（对标 Magpie 通道冗余）：
+ * 主通道遇 429/402/5xx/超时时自动切换 fallbackChain 中的下一个可用提供商与模型，
+ * 并返回完整切换记录写入 RunLedger。
+ */
+export async function aiChatCompletionWithFallback(options: {
+  candidates: AiRouteCandidate[];
+  messages: Array<{ role: "system" | "user"; content: unknown }>;
+  temperature?: number;
+  maxTokens?: number;
+  responseFormatJson?: boolean;
+  timeoutMs?: number;
+  maxRetriesPerCandidate?: number;
+  signal?: AbortSignal;
+  fetchImpl?: AiFetchLike;
+}): Promise<AiFallbackResult> {
+  const { candidates } = options;
+  if (candidates.length === 0) {
+    throw new Error("未配置可用的 AI 提供商与模型");
+  }
+  const failoverLogs: string[] = [];
+  let lastError: unknown = null;
+
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const c = candidates[idx];
+    try {
+      const text = await aiChatCompletionText({
+        baseUrl: c.baseUrl,
+        apiKey: c.apiKey,
+        model: c.model,
+        messages: options.messages,
+        temperature: options.temperature,
+        maxTokens: options.maxTokens,
+        responseFormatJson: options.responseFormatJson,
+        customHeaders: c.customHeaders,
+        extraBodyJson: c.extraBodyJson,
+        timeoutMs: options.timeoutMs,
+        maxRetries: options.maxRetriesPerCandidate ?? (idx === 0 ? 1 : 0),
+        signal: options.signal,
+        fetchImpl: options.fetchImpl,
+      });
+      return {
+        text,
+        usedProviderId: c.providerId,
+        usedProviderName: c.providerName,
+        usedModel: c.model,
+        failoverLogs,
+      };
+    } catch (err) {
+      if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const next = candidates[idx + 1];
+      if (next) {
+        failoverLogs.push(
+          `[${c.providerName}/${c.model}] 请求失败（${msg.slice(0, 90)}），已自动故障转移至 [${next.providerName}/${next.model}]`,
+        );
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("全部 AI 通道均请求失败");
 }
 
 export async function aiProbeEndpoint(options: {
@@ -231,8 +355,68 @@ export async function aiProbeEndpoint(options: {
 }
 
 export function extractFirstJsonObject<T>(text: string): T {
-  const cleaned = text.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
-  const match = cleaned.match(/\{[\s\S]*\}/);
+  // Strip <think>...</think> or <reasoning>...</reasoning> blocks emitted by reasoning models,
+  // including truncated unclosed trailing <think>/<reasoning> blocks!
+  const stripped = text
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "")
+    .replace(/<think>[\s\S]*$/i, "")
+    .replace(/<reasoning>[\s\S]*$/i, "")
+    .replace(/```json\s*/gi, "")
+    .replace(/```\s*/g, "")
+    .trim();
+
+  // Fast path: whole cleaned string is JSON
+  if (stripped.startsWith("{") && stripped.endsWith("}")) {
+    try {
+      return JSON.parse(stripped) as T;
+    } catch {
+      // fall through to balanced brace scanner
+    }
+  }
+
+  // Balanced JSON object scanner (respects JSON string escapes) — tries candidates from last to first
+  // so trailing final answer JSON wins over any prose snippets!
+  const candidates: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inStr = false;
+  let escaped = false;
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (inStr) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && start >= 0) {
+          candidates.push(stripped.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
+  }
+
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    try {
+      return JSON.parse(candidates[i]) as T;
+    } catch {
+      // try previous candidate
+    }
+  }
+
+  const match = stripped.match(/\{[\s\S]*\}/);
   if (!match) {
     throw new Error("AI 返回内容不包含可解析的 JSON 对象");
   }

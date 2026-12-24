@@ -4,6 +4,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileArchive,
+  FileText,
   Film,
   Layers,
   Play,
@@ -20,7 +22,10 @@ import type {
   ExportJianyingDraftResultDto,
   ExportMp4ResultDto,
 } from "../../../shared/duanju-ipc";
-import { JianyingTrackPreview } from "./AppleUi";
+import { AppleSwitch, JianyingTrackPreview } from "./AppleUi";
+import { ExportQcSummaryBadge, ExportQcSummaryList } from "./ExportQcSummaryList";
+import { PublishKitCard } from "./PublishKitCard";
+import type { ToastTone } from "./ToastHost";
 
 interface Step3DeliverProps {
   session: CutPlanSessionDto;
@@ -29,6 +34,9 @@ interface Step3DeliverProps {
   setDraftNameInput: (v: string) => void;
   draftsRootInput: string;
   setDraftsRootInput: (v: string) => void;
+  includeAuditBundle: boolean;
+  setIncludeAuditBundle: (v: boolean) => void;
+  onOpenRunLog?: () => void;
   draftResult: ExportJianyingDraftResultDto | null;
   mp4Result: ExportMp4ResultDto | null;
   busyLabel: string | null;
@@ -43,6 +51,7 @@ interface Step3DeliverProps {
   onExportJianying: () => Promise<void>;
   onExportAllMp4: () => Promise<void>;
   onOpenPath: (targetPath: string) => Promise<void>;
+  onToast?: (message: string, tone?: ToastTone) => void;
 }
 
 export function Step3Deliver({
@@ -52,6 +61,9 @@ export function Step3Deliver({
   setDraftNameInput,
   draftsRootInput,
   setDraftsRootInput,
+  includeAuditBundle,
+  setIncludeAuditBundle,
+  onOpenRunLog,
   draftResult,
   mp4Result,
   busyLabel,
@@ -66,6 +78,7 @@ export function Step3Deliver({
   onExportJianying,
   onExportAllMp4,
   onOpenPath,
+  onToast,
 }: Step3DeliverProps) {
   const [copiedPath, setCopiedPath] = useState(false);
   const hasOutro = session.rows.some((r) => Boolean(r.outroId));
@@ -282,6 +295,21 @@ export function Step3Deliver({
                   </button>
                 </div>
               </div>
+              <div className="ios-grouped-divider" />
+
+              <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold">同步生成交付审计包（日志.md / 排片表 / plan.tsv / QC 联系表）</div>
+                  <div className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+                    独立保存于软件 deliverables 目录，不污染剪映草稿列表
+                  </div>
+                </div>
+                <AppleSwitch
+                  checked={includeAuditBundle}
+                  onChange={setIncludeAuditBundle}
+                  ariaLabel="同步生成交付审计包"
+                />
+              </div>
             </div>
 
             <button
@@ -380,6 +408,39 @@ export function Step3Deliver({
                   </div>
                 </div>
 
+                {draftResult.auditBundleDir && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void onOpenPath(draftResult.auditBundleDir!)}
+                      className="ios-press px-3 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
+                      style={{
+                        background: "var(--ios-card-solid)",
+                        color: "var(--ios-blue-text)",
+                        boxShadow: "var(--ios-shadow-sm)",
+                      }}
+                    >
+                      <FileArchive size={11} />
+                      <span>打开交付审计包（含 QC 联系表与 ZIP）</span>
+                    </button>
+                    {onOpenRunLog && (
+                      <button
+                        type="button"
+                        onClick={onOpenRunLog}
+                        className="ios-press px-3 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
+                        style={{
+                          background: "var(--ios-card-solid)",
+                          color: "var(--ios-label-2)",
+                          boxShadow: "var(--ios-shadow-sm)",
+                        }}
+                      >
+                        <FileText size={11} />
+                        <span>查看运行日志</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-1">
                   {draftResult.verify.details.map((item, idx) => (
                     <span
@@ -473,15 +534,30 @@ export function Step3Deliver({
 
             {mp4Result && (
               <div
-                className="rounded-2xl p-3.5 text-[12px] space-y-2 ios-page-enter"
+                className="rounded-2xl p-3.5 text-[12px] space-y-2.5 ios-page-enter"
                 style={{
                   background: "var(--ios-green-tint)",
                   border: "1px solid var(--ios-green-border)",
                 }}
               >
-                <div className="font-semibold" style={{ color: "var(--ios-green-text)" }}>
-                  ✓ 已成功导出 {mp4Result.exportedFiles.length} 个 MP4 文件
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold" style={{ color: "var(--ios-green-text)" }}>
+                    ✓ 已成功导出 {mp4Result.exportedFiles.length} 个 MP4 文件
+                  </div>
+                  <ExportQcSummaryBadge
+                    qcSummary={mp4Result.qcSummary}
+                    label="自动质检"
+                    passBg="var(--ios-card-solid)"
+                  />
                 </div>
+
+                <ExportQcSummaryList
+                  files={mp4Result.exportedFiles}
+                  keyPrefix="series-mp4"
+                  itemBg="var(--ios-card-solid)"
+                  maxHeightClass="max-h-36"
+                />
+
                 <div
                   className="font-mono text-[11px] truncate select-text"
                   style={{ color: "var(--ios-label-2)" }}
@@ -517,6 +593,16 @@ export function Step3Deliver({
           </button>
         </section>
       </div>
+
+      {/* v1.1 爆款标题 / 话题标签 / 封面运营套件 */}
+      <PublishKitCard
+        sessionId={session.sessionId}
+        workflowKind="series"
+        clipCount={session.rows.length}
+        description={`为全部 ${session.rows.length} 条成片一键抽取 720p 高光封面图、生成 3 套平台爆款标题与话题标签，直接输出 Excel 可读的 发布运营表.csv。`}
+        onOpenPath={onOpenPath}
+        onToast={onToast}
+      />
     </div>
   );
 }

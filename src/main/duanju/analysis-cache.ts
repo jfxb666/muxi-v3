@@ -14,9 +14,34 @@ import type { SubtitleLine } from "./subtitle-extractor";
  */
 
 export interface CachedSubtitleBundle {
-  version: 1;
+  version: 2;
   source: "win_ocr" | "whisper" | "audio_only";
   lines: SubtitleLine[];
+  detectedLanguage?: string;
+  engineUsed?: string;
+  cjkNoiseFilteredCount?: number;
+}
+
+export interface CachedTextAiBatchResult {
+  version: 1;
+  episodeRangeLabel: string;
+  detectedTitle: string | null;
+  chunkSummary: string | null;
+  characters: string[];
+  climaxNotes: string[];
+  topOpens: Array<{
+    id: string;
+    score: number;
+    hookCategory?: string;
+    zhTranslation?: string;
+    whyWorks?: string;
+  }>;
+  topEnds: Array<{
+    id: string;
+    score: number;
+    zhTranslation?: string;
+    whyWorks?: string;
+  }>;
 }
 
 export interface CachedDirectorBatchResult {
@@ -86,7 +111,7 @@ export function loadCachedSubtitles(fingerprint: string): CachedSubtitleBundle |
     const file = path.join(getFingerprintDir(fingerprint), "subtitles.json");
     if (!fs.existsSync(file)) return null;
     const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as CachedSubtitleBundle;
-    if (parsed.version !== 1 || !Array.isArray(parsed.lines)) return null;
+    if (parsed.version !== 2 || !Array.isArray(parsed.lines)) return null;
     return parsed;
   } catch {
     return null;
@@ -97,10 +122,61 @@ export function saveCachedSubtitles(
   fingerprint: string,
   source: "win_ocr" | "whisper" | "audio_only",
   lines: SubtitleLine[],
+  meta?: { detectedLanguage?: string; engineUsed?: string; cjkNoiseFilteredCount?: number },
 ): void {
   try {
     const file = path.join(getFingerprintDir(fingerprint), "subtitles.json");
-    const payload: CachedSubtitleBundle = { version: 1, source, lines };
+    const payload: CachedSubtitleBundle = {
+      version: 2,
+      source,
+      lines,
+      ...(meta?.detectedLanguage ? { detectedLanguage: meta.detectedLanguage } : {}),
+      ...(meta?.engineUsed ? { engineUsed: meta.engineUsed } : {}),
+      ...(meta?.cjkNoiseFilteredCount !== undefined
+        ? { cjkNoiseFilteredCount: meta.cjkNoiseFilteredCount }
+        : {}),
+    };
+    fs.writeFileSync(file, JSON.stringify(payload), "utf8");
+  } catch {
+    // ignore
+  }
+}
+
+function textBatchCacheFilePath(fingerprint: string, model: string, batchKey: string): string {
+  const modelKey = crypto.createHash("sha1").update(model.trim().toLowerCase()).digest("hex").slice(0, 10);
+  const safeBatch = batchKey.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const dir = path.join(getFingerprintDir(fingerprint), "text-ai-batches");
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `${modelKey}-${safeBatch}.json`);
+}
+
+export function loadCachedTextAiBatch(
+  fingerprint: string,
+  model: string,
+  batchKey: string,
+): CachedTextAiBatchResult | null {
+  try {
+    const file = textBatchCacheFilePath(fingerprint, model, batchKey);
+    if (!fs.existsSync(file)) return null;
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as CachedTextAiBatchResult;
+    if (parsed.version !== 1 || !Array.isArray(parsed.topOpens) || !Array.isArray(parsed.topEnds)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedTextAiBatch(
+  fingerprint: string,
+  model: string,
+  batchKey: string,
+  result: Omit<CachedTextAiBatchResult, "version">,
+): void {
+  try {
+    const file = textBatchCacheFilePath(fingerprint, model, batchKey);
+    const payload: CachedTextAiBatchResult = { version: 1, ...result };
     fs.writeFileSync(file, JSON.stringify(payload), "utf8");
   } catch {
     // ignore

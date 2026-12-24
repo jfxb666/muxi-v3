@@ -17,6 +17,7 @@ import {
   pacingPromptHint,
   type PlannerConfig,
   totalFootageUnderMin,
+  verifyAndEnrichRationales,
 } from "./planner-shared";
 import {
   buildCutPointVerifyGrids,
@@ -32,6 +33,39 @@ import {
  *     Stage 2 汇总全剧高光钩子池 → 结合投流策略求解并吸附本地 20ms RMS 真静音
  *     Stage 3 切点二次抽帧复核网格 → 视觉实核最终 N 个入点/出点烧录原台词与画面冲击力！
  */
+function parseFlexSec(val: unknown): number {
+  if (typeof val === "number") return Number.isFinite(val) ? val : NaN;
+  if (typeof val !== "string") return NaN;
+  const s = val.trim().replace(/[s秒]+$/i, "").trim();
+  if (/^\d+(\.\d+)?$/.test(s)) return Number(s);
+  const parts = s.split(":").map((p) => Number(p));
+  if (parts.length === 2 && parts.every(Number.isFinite)) {
+    return parts[0] * 60 + parts[1];
+  }
+  if (parts.length === 3 && parts.every(Number.isFinite)) {
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  const m = s.match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : NaN;
+}
+
+function isMeaningfulSubtitleText(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 3) return false;
+  if (/^(无字幕|画面无字幕|无|暂无|\.{2,}|…+)$/.test(t)) return false;
+  return true;
+}
+
+function sampleAnchorsEvenly(list: SentenceAnchorDto[], limit: number): SentenceAnchorDto[] {
+  if (list.length <= limit) return list;
+  const out: SentenceAnchorDto[] = [];
+  const step = (list.length - 1) / Math.max(1, limit - 1);
+  for (let i = 0; i < limit; i++) {
+    out.push(list[Math.min(list.length - 1, Math.round(i * step))]);
+  }
+  return out;
+}
+
 export async function planWithVisionVideoAi(options: {
   baseUrl: string;
   apiKey: string;
@@ -75,9 +109,8 @@ export async function planWithVisionVideoAi(options: {
     ? Math.max(minBody + 6, Math.round(totalDurationSec * 0.78 - avgOutro))
     : Math.max(minBody + 15, Math.round(config.maxDurationSec - avgOutro));
 
-  const cleanSilenceAnchors = anchors
-    .filter((a) => a.postSilenceSec >= 0.35)
-    .slice(0, 140)
+  const cleanSilencePool = anchors.filter((a) => a.postSilenceSec >= 0.35);
+  const cleanSilenceAnchors = sampleAnchorsEvenly(cleanSilencePool, 140)
     .map((a) => `EP${a.episodeNum}@${a.absEndSec.toFixed(1)}s(sil=${a.postSilenceSec.toFixed(2)}s)`)
     .join(", ");
 
@@ -162,8 +195,10 @@ export async function planWithVisionVideoAi(options: {
           apiKey,
           model,
           temperature: 0.2,
+          maxTokens: 10000,
+          responseFormatJson: true,
           messages: [
-            { role: "system", content: "You are a multimodal short-drama analyst. Output strict JSON only." },
+            { role: "system", content: "You are a multimodal short-drama analyst. Output compact strict JSON only, no long reasoning." },
             {
               role: "user",
               content: [
@@ -195,16 +230,18 @@ export async function planWithVisionVideoAi(options: {
           batchSummaries.push(`[${rangeLabel}] ${thisSummary}`);
         }
         for (const o of bp.opens ?? []) {
-          if (Number.isFinite(Number(o.absSec))) {
+          const sec = parseFlexSec(o.absSec);
+          if (Number.isFinite(sec)) {
             thisHooks.push(
-              `OPEN@${Number(o.absSec).toFixed(1)}s(${o.score ?? 8.5}分): "${(o.quote ?? "").slice(0, 46)}" | ${o.reason ?? ""}`,
+              `OPEN@${sec.toFixed(1)}s(${o.score ?? 8.5}分): "${(o.quote ?? "").slice(0, 46)}" | ${o.reason ?? ""}`,
             );
           }
         }
         for (const e of bp.ends ?? []) {
-          if (Number.isFinite(Number(e.absSec))) {
+          const sec = parseFlexSec(e.absSec);
+          if (Number.isFinite(sec)) {
             thisHooks.push(
-              `END@${Number(e.absSec).toFixed(1)}s(${e.score ?? 8.5}分): "${(e.quote ?? "").slice(0, 46)}" | ${e.reason ?? ""}`,
+              `END@${sec.toFixed(1)}s(${e.score ?? 8.5}分): "${(e.quote ?? "").slice(0, 46)}" | ${e.reason ?? ""}`,
             );
           }
         }
@@ -244,8 +281,10 @@ export async function planWithVisionVideoAi(options: {
       apiKey,
       model,
       temperature: 0.25,
+      maxTokens: 12000,
+      responseFormatJson: true,
       messages: [
-        { role: "system", content: "You are a senior short-drama director. Output strict JSON only." },
+        { role: "system", content: "You are a senior short-drama director. Output compact strict JSON only, no long reasoning." },
         { role: "user", content: synthPrompt },
       ],
       signal,
@@ -280,35 +319,64 @@ export async function planWithVisionVideoAi(options: {
       `5. 只输出严格 JSON：{"detectedTitle":"真实剧名或空串","dramaSummary":"两句话中文总结","clips":[{"startAbsSec":12.5,"endAbsSec":230.4,"title":"8字内中文标题","openText":"画面烧录原台词","endText":"画面烧录原台词","openScore":9.1,"openReason":"12字内中文理由","endScore":9.4,"endReason":"12字内中文理由","storyArc":"14字内中文起承转合"}]}`,
     ].join("\n");
 
-    const rawResp = await aiChatCompletionText({
-      baseUrl,
-      apiKey,
-      model,
-      temperature: 0.25,
-      messages: [
-        { role: "system", content: "You are a multimodal short-drama director. Output strict JSON only." },
-        {
-          role: "user",
-          content: [
-            { type: "text", text: promptText },
-            ...storyboard.sheets.map((s) => ({
-              type: "image_url",
-              image_url: { url: s.dataUrl },
-            })),
-          ],
-        },
-      ],
-      signal,
-    });
+    const runFastVisionCall = async (extraDirective = "") => {
+      const rawResp = await aiChatCompletionText({
+        baseUrl,
+        apiKey,
+        model,
+        temperature: 0.25,
+        maxTokens: 12000,
+        responseFormatJson: true,
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a multimodal short-drama director. Output compact strict JSON only. Every clip MUST use plain numeric seconds for startAbsSec and endAbsSec, and clips array MUST contain the full requested count.",
+          },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: extraDirective ? `${promptText}\n\n${extraDirective}` : promptText },
+              ...storyboard.sheets.map((s) => ({
+                type: "image_url",
+                image_url: { url: s.dataUrl },
+              })),
+            ],
+          },
+        ],
+        signal,
+      });
+      return extractFirstJsonObject<{
+        detectedTitle?: string;
+        dramaSummary?: string;
+        clips?: typeof parsedClips;
+      }>(rawResp);
+    };
 
-    const parsed = extractFirstJsonObject<{
-      detectedTitle?: string;
-      dramaSummary?: string;
-      clips?: typeof parsedClips;
-    }>(rawResp);
+    const parsed = await runFastVisionCall();
     detectedDramaTitle = parsed.detectedTitle?.trim() || null;
     dramaSummary = parsed.dramaSummary?.trim() || null;
     parsedClips = parsed.clips ?? [];
+
+    // If fast mode returned far fewer clips than requested, retry once with strict full-count reminder!
+    if (parsedClips.length < Math.ceil(config.clipCount * 0.7)) {
+      try {
+        const retryParsed = await runFastVisionCall(
+          `【重要补全】：上一次只返回了 ${parsedClips.length} 条，本次 clips 数组必须严格输出满 ${config.clipCount} 条不同区间（从全剧前段到后段均匀覆盖，startAbsSec 和 endAbsSec 必须为纯数字秒数，且 endAbsSec - startAbsSec 严格在 ${minBody} 到 ${maxBody} 之间）。`,
+        );
+        if ((retryParsed.clips?.length ?? 0) > parsedClips.length) {
+          parsedClips = retryParsed.clips ?? parsedClips;
+          if (!detectedDramaTitle && retryParsed.detectedTitle?.trim()) {
+            detectedDramaTitle = retryParsed.detectedTitle.trim();
+          }
+          if (retryParsed.dramaSummary?.trim()) {
+            dramaSummary = retryParsed.dramaSummary.trim();
+          }
+        }
+      } catch {
+        // keep initial parsedClips
+      }
+    }
   }
 
   // ===== 本地 20ms RMS 人声静音强吸附 =====
@@ -365,21 +433,23 @@ export async function planWithVisionVideoAi(options: {
   }> = [];
 
   for (const item of parsedClips) {
-    const rawStart = Number(item.startAbsSec);
-    const rawEnd = Number(item.endAbsSec);
+    const rawStart = parseFlexSec(item.startAbsSec);
+    const rawEnd = parseFlexSec(item.endAbsSec);
     if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawEnd <= rawStart + 5) continue;
 
     const startAnchor = findNearestStartAnchor(rawStart);
     const endAnchor = findNearestCleanEndAnchor(rawEnd, startAnchor.absStartSec, usedEndIds);
     if (!endAnchor) continue;
 
-    const openTxt = item.openText?.trim() || startAnchor.text;
-    const endTxt = item.endText?.trim() || endAnchor.text;
-    if (usedEndTexts.has(endTxt)) continue;
+    const rawOpenTxt = item.openText?.trim() || "";
+    const rawEndTxt = item.endText?.trim() || "";
+    const openTxt = isMeaningfulSubtitleText(rawOpenTxt) ? rawOpenTxt : startAnchor.text;
+    const endTxt = isMeaningfulSubtitleText(rawEndTxt) ? rawEndTxt : endAnchor.text;
+    if (isMeaningfulSubtitleText(rawEndTxt) && usedEndTexts.has(endTxt)) continue;
     if ((openCounts.get(openTxt) ?? 0) >= (config.maxSameOpening ?? 2)) continue;
 
     usedEndIds.add(endAnchor.id);
-    usedEndTexts.add(endTxt);
+    if (isMeaningfulSubtitleText(rawEndTxt)) usedEndTexts.add(endTxt);
     openCounts.set(openTxt, (openCounts.get(openTxt) ?? 0) + 1);
     validPairs.push({
       startAnchor,
@@ -419,11 +489,15 @@ export async function planWithVisionVideoAi(options: {
   }
 
   validPairs.sort((a, b) => a.startAnchor.absStartSec - b.startAnchor.absStartSec);
+  const fallbackRowNumbers: number[] = [];
   const rows = validPairs.map((pair, idx) => {
     const outro = outros.length > 0 ? outros[idx % outros.length] : null;
+    const isFallback = !pair.openScore && !pair.openReason && !pair.storyArc;
+    if (isFallback) fallbackRowNumbers.push(idx + 1);
     return buildRowFromAnchors({
       no: idx + 1,
       title: pair.title,
+      origin: isFallback ? "local_fallback" : "ai_selected",
       openTextOverride: pair.openTextOverride,
       endTextOverride: pair.endTextOverride,
       openScore: pair.openScore,
@@ -459,8 +533,10 @@ export async function planWithVisionVideoAi(options: {
         apiKey,
         model,
         temperature: 0.15,
+        maxTokens: 10000,
+        responseFormatJson: true,
         messages: [
-          { role: "system", content: "You verify exact subtitles and visual hooks from contact sheets. Output strict JSON only." },
+          { role: "system", content: "You verify exact subtitles and visual hooks from contact sheets. Output compact strict JSON only." },
           {
             role: "user",
             content: [
@@ -513,10 +589,24 @@ export async function planWithVisionVideoAi(options: {
     }
   }
 
+  const enriched = verifyAndEnrichRationales({ rows, anchors, episodes });
+
   return {
-    rows,
+    rows: enriched.rows,
     detectedDramaTitle,
     reusedDirectorBatches,
+    aiReadEpisodes: episodes.length,
+    fallbackRowNumbers,
+    directorReport: {
+      detectedTitle: detectedDramaTitle,
+      logline: dramaSummary || `《${detectedDramaTitle || dramaTitle}》视觉直看排片总纲`,
+      mainPlot: dramaSummary || "",
+      characterConflicts: [],
+      climaxMap: [],
+      pacingRationale: `视觉直看（${visionQuality === "director" ? "导演高清分批精看 + 二次切点复核" : "省流快速"}）已通读 ${episodes.length}/${episodes.length} 集。`,
+      topOpenPool: [],
+      topEndPool: [],
+    },
     aiSummary:
       dramaSummary ||
       `已通过视觉模型 ${model}（${visionQuality === "director" ? "导演高清分批精看 + 二次切点复核" : "省流快速看片"}）完成选点`,

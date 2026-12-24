@@ -8,10 +8,19 @@ import {
   type AiVendorProfileDto,
   type AnalysisMode,
   type AppSettingsDto,
+  type AppStartPage,
+  type AppWorkflowKind,
+  type AssetBankEntryDto,
+  type BackgroundJobDto,
+  type ClearCacheResultDto,
   type CutPlanSessionDto,
+  type MashupDepthMode,
+  type MashupOrientationMode,
+  type MashupPlanSessionDto,
   type PacingStrategy,
   type RecentSessionSummaryDto,
   type SaveSettingsInputDto,
+  type StorageHealthDto,
   type ThinkingDepth,
   type VisionQualityMode,
 } from "../../shared/duanju-ipc";
@@ -53,12 +62,14 @@ export function getAppStoreDb(): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS kv_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS plan_sessions (
       session_id TEXT PRIMARY KEY,
+      workflow_kind TEXT NOT NULL DEFAULT 'series',
       drama_title TEXT NOT NULL,
       episodes_dir TEXT NOT NULL,
       clip_count INTEGER NOT NULL,
@@ -66,7 +77,26 @@ export function getAppStoreDb(): DatabaseSync {
       payload_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS job_history (
+      job_id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      drama_title TEXT NOT NULL,
+      episodes_dir TEXT NOT NULL,
+      session_id TEXT,
+      payload_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
+  // Safe additive migration for pre-v0.6 SQLite databases missing workflow_kind
+  try {
+    const cols = db.prepare("PRAGMA table_info(plan_sessions)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "workflow_kind")) {
+      db.exec("ALTER TABLE plan_sessions ADD COLUMN workflow_kind TEXT NOT NULL DEFAULT 'series'");
+    }
+  } catch {
+    // ignore if already migrated
+  }
   dbInstance = db;
   return db;
 }
@@ -137,6 +167,30 @@ function decryptSecret(stored: string | null): string {
 function maskApiKey(rawKey: string): string {
   if (rawKey.length > 8) return `${rawKey.slice(0, 4)}••••${rawKey.slice(-4)}`;
   return rawKey.length > 0 ? "••••••••" : "";
+}
+
+export function getStoreKv(key: string): string | null {
+  return getKv(key);
+}
+
+export function setStoreKv(key: string, value: string): void {
+  setKv(key, value);
+}
+
+export function deleteStoreKv(key: string): void {
+  deleteKv(key);
+}
+
+export function encryptStoreSecret(plain: string): string {
+  return encryptSecret(plain);
+}
+
+export function decryptStoreSecret(stored: string | null): string {
+  return decryptSecret(stored);
+}
+
+export function maskStoreSecret(rawKey: string): string {
+  return maskApiKey(rawKey);
 }
 
 function getActiveVendorId(): AiVendorId {
@@ -217,9 +271,32 @@ export function getAppSettings(): AppSettingsDto {
   const defaultPacingStrategy: PacingStrategy =
     pacingRaw === "front_60_40" || pacingRaw === "front_70_30" ? pacingRaw : "balanced";
 
+  const maxAiRaw = Number(getKv("max_concurrent_ai_jobs") || 3);
+  const maxConcurrentAiJobs = Math.max(1, Math.min(4, Number.isFinite(maxAiRaw) ? Math.round(maxAiRaw) : 3));
+  const maxMediaRaw = Number(getKv("max_concurrent_media_jobs") || 2);
+  const maxConcurrentMediaJobs = Math.max(1, Math.min(4, Number.isFinite(maxMediaRaw) ? Math.round(maxMediaRaw) : 2));
+  const exportAuditRaw = getKv("export_audit_bundle_default");
+  const exportAuditBundleByDefault = exportAuditRaw === null ? true : exportAuditRaw === "1";
+  const hwAccelRaw = getKv("enable_hardware_accel");
+  const enableHardwareAccel = hwAccelRaw === null ? true : hwAccelRaw === "1";
+  const fileNamingTemplate = getKv("file_naming_template") || "{MMDD}-{drama}-{no}-{title}";
+  const startPageRaw = getKv("default_start_page");
+  const defaultStartPage: AppStartPage = startPageRaw === "last" ? "last" : "home";
+  const mashupDepthRaw = getKv("mashup_default_depth");
+  const mashupDefaultDepth: MashupDepthMode =
+    mashupDepthRaw === "hook_swap" || mashupDepthRaw === "long_mine" ? mashupDepthRaw : "deep_remix";
+  const mashupOrientRaw = getKv("mashup_default_orientation");
+  const mashupDefaultOrientation: MashupOrientationMode =
+    mashupOrientRaw === "force_portrait" || mashupOrientRaw === "force_landscape"
+      ? mashupOrientRaw
+      : "auto_group";
+  const mashupNamingTemplate = getKv("mashup_naming_template") || "{drama}-{MMDD}-原创-达-{no}";
+
   return {
     draftsRoot: getKv("drafts_root") || detectJianyingDraftsRoot(),
     defaultOutrosDir: getKv("default_outros_dir") ?? detectDefaultOutrosDir(),
+    portraitOutrosDir: getKv("portrait_outros_dir") ?? "",
+    landscapeOutrosDir: getKv("landscape_outros_dir") ?? "",
     defaultClipCount: Number(getKv("default_clip_count") || 15),
     defaultMinDurationSec: Number(getKv("default_min_dur_sec") || 180),
     defaultMaxDurationSec: Number(getKv("default_max_dur_sec") || 300),
@@ -229,6 +306,15 @@ export function getAppSettings(): AppSettingsDto {
     defaultThinkingDepth,
     defaultVisionQuality,
     defaultPacingStrategy,
+    maxConcurrentAiJobs,
+    maxConcurrentMediaJobs,
+    enableHardwareAccel,
+    exportAuditBundleByDefault,
+    fileNamingTemplate,
+    defaultStartPage,
+    mashupDefaultDepth,
+    mashupDefaultOrientation,
+    mashupNamingTemplate,
     aiVendor: activeProfile.vendor,
     aiBaseUrl: activeProfile.baseUrl,
     aiModel: activeProfile.model,
@@ -263,6 +349,8 @@ export function saveAppSettings(input: SaveSettingsInputDto): AppSettingsDto {
 
   if (input.draftsRoot !== undefined) setKv("drafts_root", input.draftsRoot.trim());
   if (input.defaultOutrosDir !== undefined) setKv("default_outros_dir", input.defaultOutrosDir.trim());
+  if (input.portraitOutrosDir !== undefined) setKv("portrait_outros_dir", input.portraitOutrosDir.trim());
+  if (input.landscapeOutrosDir !== undefined) setKv("landscape_outros_dir", input.landscapeOutrosDir.trim());
   if (input.defaultClipCount !== undefined) setKv("default_clip_count", String(input.defaultClipCount));
   if (input.defaultMinDurationSec !== undefined) setKv("default_min_dur_sec", String(input.defaultMinDurationSec));
   if (input.defaultMaxDurationSec !== undefined) setKv("default_max_dur_sec", String(input.defaultMaxDurationSec));
@@ -283,6 +371,33 @@ export function saveAppSettings(input: SaveSettingsInputDto): AppSettingsDto {
   }
   if (input.defaultPacingStrategy !== undefined) {
     setKv("default_pacing_strategy", input.defaultPacingStrategy);
+  }
+  if (input.maxConcurrentAiJobs !== undefined) {
+    setKv("max_concurrent_ai_jobs", String(Math.max(1, Math.min(4, Math.round(input.maxConcurrentAiJobs)))));
+  }
+  if (input.maxConcurrentMediaJobs !== undefined) {
+    setKv("max_concurrent_media_jobs", String(Math.max(1, Math.min(4, Math.round(input.maxConcurrentMediaJobs)))));
+  }
+  if (input.enableHardwareAccel !== undefined) {
+    setKv("enable_hardware_accel", input.enableHardwareAccel ? "1" : "0");
+  }
+  if (input.exportAuditBundleByDefault !== undefined) {
+    setKv("export_audit_bundle_default", input.exportAuditBundleByDefault ? "1" : "0");
+  }
+  if (input.fileNamingTemplate !== undefined) {
+    setKv("file_naming_template", input.fileNamingTemplate.trim() || "{MMDD}-{drama}-{no}-{title}");
+  }
+  if (input.defaultStartPage !== undefined) {
+    setKv("default_start_page", input.defaultStartPage);
+  }
+  if (input.mashupDefaultDepth !== undefined) {
+    setKv("mashup_default_depth", input.mashupDefaultDepth);
+  }
+  if (input.mashupDefaultOrientation !== undefined) {
+    setKv("mashup_default_orientation", input.mashupDefaultOrientation);
+  }
+  if (input.mashupNamingTemplate !== undefined) {
+    setKv("mashup_naming_template", input.mashupNamingTemplate.trim() || "{drama}-{MMDD}-原创-达-{no}");
   }
 
   const targetVendor: AiVendorId = input.aiVendor ?? prevActiveVendor;
@@ -335,9 +450,10 @@ export function savePlanSession(session: CutPlanSessionDto): void {
   const db = getAppStoreDb();
   const now = new Date().toISOString();
   db.prepare(
-    `INSERT INTO plan_sessions (session_id, drama_title, episodes_dir, clip_count, planner_used, payload_json, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO plan_sessions (session_id, workflow_kind, drama_title, episodes_dir, clip_count, planner_used, payload_json, updated_at)
+     VALUES (?, 'series', ?, ?, ?, ?, ?, ?)
      ON CONFLICT(session_id) DO UPDATE SET
+       workflow_kind = 'series',
        drama_title = excluded.drama_title,
        episodes_dir = excluded.episodes_dir,
        clip_count = excluded.clip_count,
@@ -355,12 +471,37 @@ export function savePlanSession(session: CutPlanSessionDto): void {
   );
 }
 
+export function saveMashupSession(session: MashupPlanSessionDto): void {
+  const db = getAppStoreDb();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO plan_sessions (session_id, workflow_kind, drama_title, episodes_dir, clip_count, planner_used, payload_json, updated_at)
+     VALUES (?, 'mashup', ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(session_id) DO UPDATE SET
+       workflow_kind = 'mashup',
+       drama_title = excluded.drama_title,
+       episodes_dir = excluded.episodes_dir,
+       clip_count = excluded.clip_count,
+       planner_used = excluded.planner_used,
+       payload_json = excluded.payload_json,
+       updated_at = excluded.updated_at`,
+  ).run(
+    session.sessionId,
+    session.dramaTitle,
+    session.sourcesDir,
+    session.clips.length,
+    session.plannerUsed,
+    JSON.stringify(session),
+    now,
+  );
+}
+
 export function loadPlanSession(sessionId: string): CutPlanSessionDto | null {
   const db = getAppStoreDb();
   const row = db
-    .prepare("SELECT payload_json FROM plan_sessions WHERE session_id = ?")
-    .get(sessionId) as { payload_json: string } | undefined;
-  if (!row) return null;
+    .prepare("SELECT payload_json, workflow_kind FROM plan_sessions WHERE session_id = ?")
+    .get(sessionId) as { payload_json: string; workflow_kind?: string } | undefined;
+  if (!row || row.workflow_kind === "mashup") return null;
   try {
     return JSON.parse(row.payload_json) as CutPlanSessionDto;
   } catch {
@@ -368,17 +509,31 @@ export function loadPlanSession(sessionId: string): CutPlanSessionDto | null {
   }
 }
 
-export function listRecentPlanSessions(limit = 12): RecentSessionSummaryDto[] {
+export function loadMashupSession(sessionId: string): MashupPlanSessionDto | null {
+  const db = getAppStoreDb();
+  const row = db
+    .prepare("SELECT payload_json, workflow_kind FROM plan_sessions WHERE session_id = ?")
+    .get(sessionId) as { payload_json: string; workflow_kind?: string } | undefined;
+  if (!row || row.workflow_kind !== "mashup") return null;
+  try {
+    return JSON.parse(row.payload_json) as MashupPlanSessionDto;
+  } catch {
+    return null;
+  }
+}
+
+export function listRecentPlanSessions(limit = 16): RecentSessionSummaryDto[] {
   const db = getAppStoreDb();
   const rows = db
     .prepare(
-      `SELECT session_id, drama_title, episodes_dir, clip_count, planner_used, updated_at
+      `SELECT session_id, workflow_kind, drama_title, episodes_dir, clip_count, planner_used, updated_at
        FROM plan_sessions
        ORDER BY updated_at DESC
        LIMIT ?`,
     )
     .all(limit) as Array<{
     session_id: string;
+    workflow_kind?: string;
     drama_title: string;
     episodes_dir: string;
     clip_count: number;
@@ -388,10 +543,237 @@ export function listRecentPlanSessions(limit = 12): RecentSessionSummaryDto[] {
 
   return rows.map((r) => ({
     sessionId: r.session_id,
+    workflowKind: (r.workflow_kind === "mashup" ? "mashup" : "series") as AppWorkflowKind,
     dramaTitle: r.drama_title,
     episodesDir: r.episodes_dir,
     clipCount: r.clip_count,
     plannerUsed: r.planner_used,
     updatedAt: r.updated_at,
   }));
+}
+
+export function listAssetBankEntries(): AssetBankEntryDto[] {
+  const raw = getKv("asset_bank_v1");
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AssetBankEntryDto[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAssetBankEntries(entries: AssetBankEntryDto[]): AssetBankEntryDto[] {
+  setKv("asset_bank_v1", JSON.stringify(entries));
+  return entries;
+}
+
+// ---------------- v1.0 Job History Persistence & Storage Health ----------------
+
+export function upsertJobHistory(job: BackgroundJobDto): void {
+  const db = getAppStoreDb();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO job_history (job_id, kind, status, drama_title, episodes_dir, session_id, payload_json, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(job_id) DO UPDATE SET
+       kind = excluded.kind,
+       status = excluded.status,
+       drama_title = excluded.drama_title,
+       episodes_dir = excluded.episodes_dir,
+       session_id = excluded.session_id,
+       payload_json = excluded.payload_json,
+       updated_at = excluded.updated_at`,
+  ).run(
+    job.jobId,
+    job.kind,
+    job.status,
+    job.dramaTitle,
+    job.episodesDir,
+    job.sessionId ?? null,
+    JSON.stringify(job),
+    now,
+  );
+  // Keep latest 50 history rows to prevent unbounded growth
+  db.prepare(
+    `DELETE FROM job_history
+     WHERE job_id NOT IN (
+       SELECT job_id FROM job_history ORDER BY updated_at DESC LIMIT 50
+     )`,
+  ).run();
+}
+
+export function listJobHistory(limit = 30): BackgroundJobDto[] {
+  const db = getAppStoreDb();
+  const rows = db
+    .prepare(
+      `SELECT job_id, payload_json FROM job_history ORDER BY updated_at DESC LIMIT ?`,
+    )
+    .all(limit) as Array<{ job_id: string; payload_json: string }>;
+
+  const result: BackgroundJobDto[] = [];
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.payload_json) as BackgroundJobDto;
+      if (parsed.status === "running" || parsed.status === "queued") {
+        const normalized: BackgroundJobDto = {
+          ...parsed,
+          status: "cancelled",
+          message: "上次应用退出时未完成，已自动归档",
+          detail: undefined,
+          queuePosition: undefined,
+        };
+        upsertJobHistory(normalized);
+        result.push(normalized);
+      } else {
+        result.push(parsed);
+      }
+    } catch {
+      // ignore corrupted row
+    }
+  }
+  return result;
+}
+
+export function deleteJobHistory(jobId: string): void {
+  const db = getAppStoreDb();
+  db.prepare("DELETE FROM job_history WHERE job_id = ?").run(jobId);
+}
+
+function measurePathBytes(targetPath: string): number {
+  if (!fs.existsSync(targetPath)) return 0;
+  try {
+    const st = fs.statSync(targetPath);
+    if (st.isFile()) return st.size;
+    if (!st.isDirectory()) return 0;
+    let total = 0;
+    for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+      const full = path.join(targetPath, entry.name);
+      if (entry.isDirectory()) {
+        total += measurePathBytes(full);
+      } else if (entry.isFile()) {
+        try {
+          total += fs.statSync(full).size;
+        } catch {
+          // ignore locked/vanished files
+        }
+      }
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+function clearDirectoryContents(dirPath: string): { freedBytes: number; removedFiles: number } {
+  if (!fs.existsSync(dirPath)) return { freedBytes: 0, removedFiles: 0 };
+  let freedBytes = 0;
+  let removedFiles = 0;
+  const walkCount = (p: string) => {
+    try {
+      const st = fs.statSync(p);
+      if (st.isFile()) {
+        freedBytes += st.size;
+        removedFiles += 1;
+      } else if (st.isDirectory()) {
+        for (const e of fs.readdirSync(p)) {
+          walkCount(path.join(p, e));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+  try {
+    for (const entry of fs.readdirSync(dirPath)) {
+      const full = path.join(dirPath, entry);
+      walkCount(full);
+      try {
+        fs.rmSync(full, { recursive: true, force: true });
+      } catch {
+        // ignore locked files
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { freedBytes, removedFiles };
+}
+
+export function getStorageHealth(): StorageHealthDto {
+  const dataDir = resolveDataDir();
+  const db = getAppStoreDb();
+
+  const dbBase = path.join(dataDir, "data", "muxi-v4.db");
+  const dbSizeBytes =
+    measurePathBytes(dbBase) +
+    measurePathBytes(`${dbBase}-wal`) +
+    measurePathBytes(`${dbBase}-shm`);
+
+  const previewsSizeBytes =
+    measurePathBytes(path.join(dataDir, "previews")) +
+    measurePathBytes(path.join(dataDir, "overlays")) +
+    measurePathBytes(path.join(dataDir, "tmp"));
+
+  const cacheSizeBytes =
+    measurePathBytes(path.join(dataDir, "analysis-cache")) +
+    measurePathBytes(path.join(dataDir, "cache"));
+
+  const logsSizeBytes =
+    measurePathBytes(path.join(dataDir, "logs")) +
+    measurePathBytes(path.join(dataDir, "diagnostics"));
+
+  const sessionCount = Number(
+    (db.prepare("SELECT COUNT(*) AS cnt FROM plan_sessions").get() as { cnt?: number } | undefined)?.cnt ?? 0,
+  );
+  const jobHistoryCount = Number(
+    (db.prepare("SELECT COUNT(*) AS cnt FROM job_history").get() as { cnt?: number } | undefined)?.cnt ?? 0,
+  );
+
+  return {
+    dataDir,
+    dbSizeBytes,
+    previewsSizeBytes,
+    cacheSizeBytes,
+    logsSizeBytes,
+    totalSizeBytes: dbSizeBytes + previewsSizeBytes + cacheSizeBytes + logsSizeBytes,
+    sessionCount,
+    jobHistoryCount,
+  };
+}
+
+export function clearAppCaches(scope: "previews" | "analysis" | "all"): ClearCacheResultDto {
+  const dataDir = resolveDataDir();
+  const targets: string[] = [];
+  if (scope === "previews" || scope === "all") {
+    targets.push(
+      path.join(dataDir, "previews"),
+      path.join(dataDir, "overlays"),
+      path.join(dataDir, "tmp"),
+    );
+  }
+  if (scope === "analysis" || scope === "all") {
+    targets.push(
+      path.join(dataDir, "analysis-cache"),
+      path.join(dataDir, "cache"),
+    );
+  }
+
+  let freedBytes = 0;
+  let removedFiles = 0;
+  for (const dir of targets) {
+    // Safety belt: never allow touching data/ (SQLite DB) or anything outside dataDir
+    const rel = path.relative(dataDir, dir);
+    if (!rel || rel.startsWith("..") || rel.toLowerCase() === "data") continue;
+    const res = clearDirectoryContents(dir);
+    freedBytes += res.freedBytes;
+    removedFiles += res.removedFiles;
+  }
+
+  return {
+    scope,
+    freedBytes,
+    removedFiles,
+    health: getStorageHealth(),
+  };
 }

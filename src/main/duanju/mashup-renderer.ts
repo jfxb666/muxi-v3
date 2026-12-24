@@ -1,0 +1,452 @@
+import fs from "node:fs";
+import path from "node:path";
+import type {
+  ExportMp4ResultDto,
+  MashupClipDto,
+  MashupPlanSessionDto,
+  MashupSegmentDto,
+  PreviewClipVideoResultDto,
+  ProgressEventDto,
+} from "../../shared/duanju-ipc";
+import {
+  buildH264VideoEncodeArgs,
+  detectHardwareH264Encoder,
+  runFfmpeg,
+  runFfmpegBuffer,
+} from "../media/ffmpeg";
+import { getAppSettings } from "../storage/app-store";
+import { auditExportedMp4, summarizeExportQc } from "./export-qc";
+import { clampMashupGainDb, clampMashupZoomRatio } from "./mashup-policy";
+
+/**
+ * 多源爆款混剪 FFmpeg 渲染引擎（MashupRenderer）：
+ * - 对每个片段独立执行：精确 trim -> 自动裁切 activeCrop 黑边（根治双黑边 85% 黑屏）->
+ *   智能适配 1080×1920 或 1920×1080（跨画幅强制统一时采用高斯模糊底图，绝不粗暴拉伸）->
+ *   字幕安全区微缩放（Y=0.32 偏置保护底部中文字幕）-> 轻量色域/颗粒微扰 -> 保调微变速 (atempo) ->
+ *   分源响度归一化增益 + -1.0 dBTP 真峰值限幅 + 15ms 拼接微淡入淡出；
+ * - 严禁水平镜像翻转；
+ * - 片尾按原速 1.0x 拼接，输出 30fps H.264 (~3.8Mbps) + AAC 44.1kHz 成片。
+ */
+
+function sanitizeName(name: string): string {
+  return name.replace(/[<>:"/\\|?*]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 72) || "mashup";
+}
+
+export function formatMashupOutputFileName(
+  template: string,
+  dramaTitle: string,
+  clip: MashupClipDto,
+): string {
+  const now = new Date();
+  const mmdd = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+  const raw = (template || "{drama}-{MMDD}-原创-达-{no}")
+    .replace(/\{MMDD\}/g, mmdd)
+    .replace(/\{drama\}/g, dramaTitle)
+    .replace(/\{no\}/g, String(clip.no))
+    .replace(/\{no2\}/g, String(clip.no).padStart(2, "0"))
+    .replace(/\{title\}/g, clip.title);
+  return `${sanitizeName(raw)}.mp4`;
+}
+
+function buildVideoChainForSegment(
+  inputIdx: number,
+  seg: MashupSegmentDto,
+  clip: MashupClipDto,
+  outLabel: string,
+): string {
+  const W = clip.targetWidth;
+  const H = clip.targetHeight;
+  const isOutro = seg.role === "outro";
+  const speed = isOutro ? 1.0 : clip.dedupRecipe.speedRatio;
+  // Strictly clamp dedup zoom to 1%–3% max via single-source-of-truth MashupPolicy
+  const zoom = clampMashupZoomRatio(clip.dedupRecipe.zoomRatio, isOutro);
+
+  const filters: string[] = [
+    `trim=start=${seg.trimStartSec.toFixed(3)}:end=${seg.trimEndSec.toFixed(3)}`,
+    `setpts=(PTS-STARTPTS)/${speed.toFixed(4)}`,
+  ];
+
+  // Step 1: Strip detected black bars BEFORE orientation adaptation!
+  let effW = seg.sourceWidth || W;
+  let effH = seg.sourceHeight || H;
+  if (seg.crop && seg.crop.w >= 200 && seg.crop.h >= 200) {
+    filters.push(`crop=${seg.crop.w}:${seg.crop.h}:${seg.crop.x}:${seg.crop.y}`);
+    effW = seg.crop.w;
+    effH = seg.crop.h;
+  }
+
+  const segIsLandscape = effW >= effH;
+  const targetIsLandscape = W >= H;
+
+  // Step 2: Cross-orientation mismatch -> blurred background composite (never double-black-bar or distort!)
+  if (segIsLandscape !== targetIsLandscape) {
+    const pre = `pre_${inputIdx}`;
+    const bg = `bg_${inputIdx}`;
+    const fg = `fg_${inputIdx}`;
+    const merged = `mrg_${inputIdx}`;
+    const post: string[] = [];
+    if (!isOutro && (clip.dedupRecipe.eqBrightness !== 0 || clip.dedupRecipe.eqContrast !== 1 || clip.dedupRecipe.eqSaturation !== 1)) {
+      post.push(
+        `eq=brightness=${clip.dedupRecipe.eqBrightness.toFixed(3)}:contrast=${clip.dedupRecipe.eqContrast.toFixed(3)}:saturation=${clip.dedupRecipe.eqSaturation.toFixed(3)}`,
+      );
+    }
+    if (!isOutro && clip.dedupRecipe.filmGrainStrength > 0) {
+      post.push(`noise=alls=${clip.dedupRecipe.filmGrainStrength}:allf=t`);
+    }
+    post.push("fps=30", "format=yuv420p", "setsar=1");
+
+    return [
+      `[${inputIdx}:v]${filters.join(",")},split=2[${pre}_a][${pre}_b]`,
+      `[${pre}_a]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:5[${bg}]`,
+      `[${pre}_b]scale=${W}:${H}:force_original_aspect_ratio=decrease[${fg}]`,
+      `[${bg}][${fg}]overlay=(W-w)/2:(H-h)/2[${merged}]`,
+      `[${merged}]${post.join(",")}[${outLabel}]`,
+    ].join(";");
+  }
+
+  // Step 3: Same-orientation scale + subtitle-safe gentle zoom (bias Y=0.32 so bottom Chinese subtitles stay safe!)
+  const scaledW = Math.round((W * zoom) / 2) * 2;
+  const scaledH = Math.round((H * zoom) / 2) * 2;
+  filters.push(`scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase`);
+  const cropYExpr = zoom > 1.001 ? `min(ih-${H}\\,max(0\\,(ih-${H})*0.32))` : `(ih-${H})/2`;
+  filters.push(`crop=${W}:${H}:(iw-${W})/2:${cropYExpr}`);
+
+  if (
+    !isOutro &&
+    (clip.dedupRecipe.eqBrightness !== 0 ||
+      clip.dedupRecipe.eqContrast !== 1.0 ||
+      clip.dedupRecipe.eqSaturation !== 1.0)
+  ) {
+    filters.push(
+      `eq=brightness=${clip.dedupRecipe.eqBrightness.toFixed(3)}:contrast=${clip.dedupRecipe.eqContrast.toFixed(3)}:saturation=${clip.dedupRecipe.eqSaturation.toFixed(3)}`,
+    );
+  }
+  if (!isOutro && clip.dedupRecipe.filmGrainStrength > 0) {
+    filters.push(`noise=alls=${clip.dedupRecipe.filmGrainStrength}:allf=t`);
+  }
+  filters.push("fps=30", "format=yuv420p", "setsar=1");
+
+  return `[${inputIdx}:v]${filters.join(",")}[${outLabel}]`;
+}
+
+function buildAudioChainForSegment(
+  inputIdx: number,
+  seg: MashupSegmentDto,
+  clip: MashupClipDto,
+  outLabel: string,
+): string {
+  const isOutro = seg.role === "outro";
+  const speed = isOutro ? 1.0 : clip.dedupRecipe.speedRatio;
+  const segDurOut = Math.max(0.1, seg.durationSec / speed);
+  const fadeDur = Math.min(0.015, segDurOut * 0.2);
+
+  const filters: string[] = [
+    `atrim=start=${seg.trimStartSec.toFixed(3)}:end=${seg.trimEndSec.toFixed(3)}`,
+    "asetpts=PTS-STARTPTS",
+    "aresample=44100",
+    "aformat=sample_fmts=fltp:channel_layouts=stereo",
+  ];
+  if (Math.abs(speed - 1.0) >= 0.001) {
+    filters.push(`atempo=${speed.toFixed(4)}`);
+  }
+  const safeGain = clampMashupGainDb(seg.gainDb);
+  if (Math.abs(safeGain) >= 0.1) {
+    filters.push(`volume=${safeGain.toFixed(1)}dB`);
+  }
+  // True-peak limiter at -1.0 dBTP (0.891 linear) + micro-fade to eliminate splice clicks!
+  filters.push("alimiter=limit=0.89:attack=5:release=50");
+  filters.push(`afade=t=in:st=0:d=${fadeDur.toFixed(3)}`);
+  filters.push(`afade=t=out:st=${Math.max(0, segDurOut - fadeDur).toFixed(3)}:d=${fadeDur.toFixed(3)}`);
+
+  return `[${inputIdx}:a]${filters.join(",")}[${outLabel}]`;
+}
+
+export async function renderSingleMashupClip(options: {
+  clip: MashupClipDto;
+  outputFilePath: string;
+  signal?: AbortSignal;
+}): Promise<{ filePath: string; durationSec: number }> {
+  const { clip, outputFilePath, signal } = options;
+  if (clip.segments.length === 0) {
+    throw new Error(`第 ${clip.no} 条混剪片段为空`);
+  }
+
+  const inputArgs: string[] = [];
+  const filterParts: string[] = [];
+  const concatInputs: string[] = [];
+
+  for (let i = 0; i < clip.segments.length; i++) {
+    const seg = clip.segments[i];
+    if (!fs.existsSync(seg.filePath)) {
+      throw new Error(`找不到混剪源视频：${seg.filePath}`);
+    }
+    inputArgs.push("-i", seg.filePath);
+    const vLbl = `v${i}`;
+    const aLbl = `a${i}`;
+    filterParts.push(buildVideoChainForSegment(i, seg, clip, vLbl));
+    filterParts.push(buildAudioChainForSegment(i, seg, clip, aLbl));
+    concatInputs.push(`[${vLbl}][${aLbl}]`);
+  }
+
+  const n = clip.segments.length;
+  filterParts.push(`${concatInputs.join("")}concat=n=${n}:v=1:a=1[vout][a_cat]`);
+
+  // Final gentle EBU R128 loudness pass + true peak safety cap (-13 LUFS, -1.0 dBTP)
+  if (clip.dedupRecipe.addTransitionWhoosh && clip.segments.length >= 2 && clip.segments[0].role === "hook") {
+    const hookOutSec = clip.segments[0].durationSec / clip.dedupRecipe.speedRatio;
+    const delayMs = Math.max(0, Math.round((hookOutSec - 0.14) * 1000));
+    filterParts.push(
+      `aevalsrc=0.14*sin(2*PI*(110+260*t)*t)*exp(-7*t):s=44100:d=0.28,aformat=channel_layouts=stereo,adelay=${delayMs}|${delayMs}[sfx]`,
+    );
+    filterParts.push(`[a_cat][sfx]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:attack=5:release=50[aout]`);
+  } else {
+    filterParts.push(`[a_cat]alimiter=limit=0.89:attack=5:release=50[aout]`);
+  }
+
+  fs.mkdirSync(path.dirname(outputFilePath), { recursive: true });
+  const settings = getAppSettings();
+  const hw = await detectHardwareH264Encoder(settings.enableHardwareAccel !== false);
+
+  const buildRenderArgs = (enc: typeof hw.encoder) => [
+    "-y",
+    "-v",
+    "error",
+    ...inputArgs,
+    "-filter_complex",
+    filterParts.join(";"),
+    "-map",
+    "[vout]",
+    "-map",
+    "[aout]",
+    ...buildH264VideoEncodeArgs(enc, "mashup"),
+    "-r",
+    "30",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "128k",
+    "-ar",
+    "44100",
+    "-movflags",
+    "+faststart",
+    outputFilePath,
+  ];
+
+  try {
+    await runFfmpeg(buildRenderArgs(hw.encoder), signal);
+  } catch (err) {
+    if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
+    if (hw.encoder !== "libx264") {
+      // Seamless automatic fallback to CPU libx264 if hardware encoder rejects a specific stream!
+      await runFfmpeg(buildRenderArgs("libx264"), signal);
+    } else {
+      throw err;
+    }
+  }
+
+  return {
+    filePath: outputFilePath,
+    durationSec: clip.totalDurationSec,
+  };
+}
+
+/**
+ * 轻量 5 秒跨切点真实音画无缝试看（复用黑边裁切、1.00–1.03 微缩放、模糊背景与 -2..+4dB 增益），
+ * 采用输入端快速定位 (-ss before -i) + 480p fragmented MP4，1–2 秒内返回给 Step 2 浮层播放！
+ */
+export async function renderMashupTransitionPreviewMp4(options: {
+  clip: MashupClipDto;
+  part: "hook_splice" | "mid_splice" | "end";
+  signal?: AbortSignal;
+}): Promise<PreviewClipVideoResultDto> {
+  const { clip, part, signal } = options;
+  if (clip.segments.length === 0) {
+    throw new Error(`第 ${clip.no} 条混剪片段为空`);
+  }
+
+  const isLandscape = clip.targetWidth >= clip.targetHeight;
+  const previewW = isLandscape ? 640 : 360;
+  const previewH = isLandscape ? 360 : 640;
+
+  interface PreviewSlice {
+    seg: MashupSegmentDto;
+    seekStart: number;
+    dur: number;
+  }
+
+  const slices: PreviewSlice[] = [];
+  let label = "";
+
+  if (part === "hook_splice" && clip.segments.length >= 2) {
+    const hookSeg = clip.segments[0];
+    const bodySeg = clip.segments[1];
+    const aDur = Math.min(2.5, Math.max(0.8, hookSeg.durationSec));
+    const aStart = Math.max(hookSeg.trimStartSec, hookSeg.trimEndSec - aDur);
+    const bDur = Math.min(2.5, Math.max(0.8, bodySeg.durationSec));
+    slices.push({ seg: hookSeg, seekStart: aStart, dur: aDur });
+    slices.push({ seg: bodySeg, seekStart: bodySeg.trimStartSec, dur: bDur });
+    label = `第 ${clip.no} 条 · 音画跨切点试看（前贴尾 ${aDur.toFixed(1)}s → 正片头 ${bDur.toFixed(1)}s）`;
+  } else if (part === "mid_splice") {
+    const spliceIdx = clip.segments.findIndex((s) => s.role === "body_splice");
+    if (spliceIdx >= 1) {
+      const segA = clip.segments[spliceIdx - 1];
+      const segB = clip.segments[spliceIdx];
+      const aDur = Math.min(2.5, Math.max(0.8, segA.durationSec));
+      const aStart = Math.max(segA.trimStartSec, segA.trimEndSec - aDur);
+      const bDur = Math.min(2.5, Math.max(0.8, segB.durationSec));
+      slices.push({ seg: segA, seekStart: aStart, dur: aDur });
+      slices.push({ seg: segB, seekStart: segB.trimStartSec, dur: bDur });
+      label = `第 ${clip.no} 条 · 音画换源试看（主源尾 ${aDur.toFixed(1)}s → 接力源头 ${bDur.toFixed(1)}s）`;
+    }
+  }
+
+  if (slices.length === 0) {
+    const targetSeg = [...clip.segments].reverse().find((s) => s.role !== "outro") ?? clip.segments[0];
+    const dur = Math.min(4.5, Math.max(1.0, targetSeg.durationSec));
+    const start = Math.max(targetSeg.trimStartSec, targetSeg.trimEndSec - dur);
+    slices.push({ seg: targetSeg, seekStart: start, dur });
+    label = `第 ${clip.no} 条 · 悬念收尾音画试看（末 ${dur.toFixed(1)}s）`;
+  }
+
+  const previewClip: MashupClipDto = {
+    ...clip,
+    targetWidth: previewW,
+    targetHeight: previewH,
+    dedupRecipe: {
+      ...clip.dedupRecipe,
+      filmGrainStrength: 0, // skip heavy noise filter for fast preview
+    },
+  };
+
+  const inputArgs: string[] = [];
+  const filterParts: string[] = [];
+  const concatInputs: string[] = [];
+
+  for (let i = 0; i < slices.length; i++) {
+    const sl = slices[i];
+    if (!fs.existsSync(sl.seg.filePath)) {
+      throw new Error(`找不到混剪源视频：${sl.seg.filePath}`);
+    }
+    inputArgs.push(
+      "-ss", Math.max(0, sl.seekStart).toFixed(3),
+      "-t", (sl.dur + 0.25).toFixed(3),
+      "-i", sl.seg.filePath,
+    );
+    const localSeg: MashupSegmentDto = {
+      ...sl.seg,
+      trimStartSec: 0,
+      trimEndSec: sl.dur,
+      durationSec: sl.dur,
+    };
+    const vLbl = `pv${i}`;
+    const aLbl = `pa${i}`;
+    filterParts.push(buildVideoChainForSegment(i, localSeg, previewClip, vLbl));
+    filterParts.push(buildAudioChainForSegment(i, localSeg, previewClip, aLbl));
+    concatInputs.push(`[${vLbl}][${aLbl}]`);
+  }
+
+  const n = slices.length;
+  if (n > 1) {
+    filterParts.push(`${concatInputs.join("")}concat=n=${n}:v=1:a=1[vout][aout]`);
+  } else {
+    filterParts.push(`[pv0]copy[vout];[pa0]anull[aout]`);
+  }
+
+  const mp4Buf = await runFfmpegBuffer(
+    [
+      "-v", "error",
+      ...inputArgs,
+      "-filter_complex", filterParts.join(";"),
+      "-map", "[vout]",
+      "-map", "[aout]",
+      "-c:v", "libx264",
+      "-preset", "ultrafast",
+      "-crf", "28",
+      "-pix_fmt", "yuv420p",
+      "-r", "24",
+      "-c:a", "aac",
+      "-b:a", "96k",
+      "-ar", "44100",
+      "-movflags", "frag_keyframe+empty_moov",
+      "-f", "mp4",
+      "pipe:1",
+    ],
+    signal,
+  );
+
+  const totalDur = slices.reduce((acc, s) => acc + s.dur / previewClip.dedupRecipe.speedRatio, 0);
+  return {
+    videoDataUrl: `data:video/mp4;base64,${mp4Buf.toString("base64")}`,
+    durationSec: Math.round(totalDur * 100) / 100,
+    label,
+    width: previewW,
+    height: previewH,
+  };
+}
+
+export async function exportMashupMp4Clips(options: {
+  session: MashupPlanSessionDto;
+  outputDir: string;
+  clipNumbers?: number[];
+  fileNamingTemplate?: string;
+  signal?: AbortSignal;
+  onProgress?: (event: ProgressEventDto) => void;
+}): Promise<ExportMp4ResultDto> {
+  const { session, outputDir, signal, onProgress } = options;
+  const resolvedOut = path.resolve(outputDir);
+  fs.mkdirSync(resolvedOut, { recursive: true });
+
+  const settings = getAppSettings();
+  const template = options.fileNamingTemplate || settings.mashupNamingTemplate || "{drama}-{MMDD}-原创-达-{no}";
+  const targets = options.clipNumbers?.length
+    ? session.clips.filter((c) => options.clipNumbers!.includes(c.no))
+    : session.clips;
+
+  if (targets.length === 0) {
+    throw new Error("没有可导出的混剪成片");
+  }
+
+  const exportedFiles: ExportMp4ResultDto["exportedFiles"] = [];
+  for (let i = 0; i < targets.length; i++) {
+    if (signal?.aborted) throw new Error("TASK_CANCELLED");
+    const clip = targets[i];
+    const fileName = formatMashupOutputFileName(template, session.dramaTitle, clip);
+    const outPath = path.join(resolvedOut, fileName);
+    onProgress?.({
+      stage: "mp4",
+      percent: Math.round((i / targets.length) * 95),
+      message: `正在渲染混剪成片 ${i + 1}/${targets.length}：${fileName}`,
+      detail: `${clip.targetWidth}×${clip.targetHeight} · 原创度 ${clip.originality.totalScore} 分`,
+    });
+
+    const rendered = await renderSingleMashupClip({
+      clip,
+      outputFilePath: outPath,
+      signal,
+    });
+    const qc = await auditExportedMp4({
+      filePath: rendered.filePath,
+      expectedDurationSec: clip.totalDurationSec,
+      signal,
+    });
+    exportedFiles.push({
+      clipNo: clip.no,
+      filePath: rendered.filePath,
+      durationSec: qc.actualDurationSec > 0 ? qc.actualDurationSec : rendered.durationSec,
+      qc,
+    });
+  }
+
+  const qcSummary = summarizeExportQc(exportedFiles);
+  onProgress?.({
+    stage: "mp4",
+    percent: 100,
+    message: `已完成 ${exportedFiles.length} 条混剪成片渲染（质检通过 ${qcSummary.passed}/${qcSummary.total}）`,
+  });
+
+  return {
+    outputDir: resolvedOut,
+    exportedFiles,
+    qcSummary,
+  };
+}

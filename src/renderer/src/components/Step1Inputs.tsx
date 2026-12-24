@@ -21,10 +21,12 @@ import type {
   InputInspectionDto,
   OverlayPreviewDto,
   PacingStrategy,
+  SeriesBatchFolderItemDto,
   ThinkingDepth,
   VisionQualityMode,
 } from "../../../shared/duanju-ipc";
 import { AppleSegmentedControl, AppleSwitch, fmtMinSec } from "./AppleUi";
+import type { ToastTone } from "./ToastHost";
 
 export type DurationPresetKey = "120-240" | "180-300" | "240-360" | "custom";
 
@@ -32,6 +34,8 @@ interface Step1InputsProps {
   env: EnvironmentStatusDto | null;
   episodesDir: string;
   setEpisodesDir: (v: string) => void;
+  customDramaTitle: string;
+  setCustomDramaTitle: (v: string) => void;
   templatePngPath: string;
   setTemplatePngPath: (v: string) => void;
   enableTemplate: boolean;
@@ -68,6 +72,7 @@ interface Step1InputsProps {
   onCreateDemo: () => Promise<void>;
   onGeneratePlan: () => Promise<void>;
   onOpenSettings: () => void;
+  onToast?: (message: string, tone?: ToastTone) => void;
 }
 
 type DropSlot = "episodes" | "template" | "outros" | null;
@@ -90,6 +95,8 @@ export function Step1Inputs({
   env,
   episodesDir,
   setEpisodesDir,
+  customDramaTitle,
+  setCustomDramaTitle,
   templatePngPath,
   setTemplatePngPath,
   enableTemplate,
@@ -126,8 +133,66 @@ export function Step1Inputs({
   onCreateDemo,
   onGeneratePlan,
   onOpenSettings,
+  onToast,
 }: Step1InputsProps) {
   const [dragOver, setDragOver] = useState<DropSlot>(null);
+  const [batchFolders, setBatchFolders] = useState<SeriesBatchFolderItemDto[]>([]);
+  const [selectedBatchPaths, setSelectedBatchPaths] = useState<string[]>([]);
+  const [scanningBatch, setScanningBatch] = useState(false);
+  const [enqueuingBatch, setEnqueuingBatch] = useState(false);
+
+  const handleScanSeriesBatch = async () => {
+    const root = await window.muxi.pickDirectory("选择包含多部短剧子文件夹的总素材目录");
+    if (!root) return;
+    setScanningBatch(true);
+    try {
+      const items = await window.muxi.scanSeriesBatchRoot(root);
+      setBatchFolders(items);
+      setSelectedBatchPaths(items.map((x) => x.folderPath));
+      if (items.length === 0) {
+        onToast?.("该目录下未发现含 2 集以上视频的短剧子文件夹", "warn");
+      } else {
+        onToast?.(`扫描到 ${items.length} 部原片短剧，可勾选后一键批量入队`, "info");
+      }
+    } finally {
+      setScanningBatch(false);
+    }
+  };
+
+  const handleEnqueueSeriesBatch = async () => {
+    const targets = batchFolders.filter((f) => selectedBatchPaths.includes(f.folderPath));
+    if (targets.length === 0) return;
+    setEnqueuingBatch(true);
+    try {
+      let okCount = 0;
+      for (const item of targets) {
+        await window.muxi.enqueuePlanJob({
+          episodesDir: item.folderPath,
+          customDramaTitle: item.dramaTitle,
+          templatePngPath: enableTemplate ? item.detectedTemplatePng || templatePngPath || null : null,
+          outrosDir: enableOutro ? outrosDir || null : null,
+          enableTemplate: enableTemplate && Boolean(item.detectedTemplatePng || templatePngPath),
+          enableOutro,
+          clipCount,
+          minDurationSec: Math.round(minDurationMin * 60),
+          maxDurationSec: Math.round(maxDurationMin * 60),
+          useAiEnhancement: analysisMode !== "local_offline",
+          analysisMode,
+          thinkingDepth,
+          visionQuality,
+          pacingStrategy,
+        });
+        okCount++;
+      }
+      onToast?.(`已将 ${okCount} 部原片短剧压入后台并发队列（右下角任务坞查看进度）`, "success");
+      setBatchFolders([]);
+      setSelectedBatchPaths([]);
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+    } finally {
+      setEnqueuingBatch(false);
+    }
+  };
   const isCustomClipCount = clipCount !== 10 && clipCount !== 15 && clipCount !== 20;
   const durationKey = getDurationPresetKey(minDurationMin, maxDurationMin);
   const isCustomDuration = durationKey === "custom";
@@ -363,6 +428,15 @@ export function Step1Inputs({
                 )}
               </div>
             )}
+
+            <input
+              type="text"
+              value={customDramaTitle}
+              onChange={(e) => setCustomDramaTitle(e.target.value)}
+              placeholder="剧名（可选，留空由 AI 自动识别）"
+              aria-label="自定义剧名"
+              className="ios-input w-full px-3.5 py-2 text-[12px] select-text"
+            />
           </div>
 
           <button
@@ -672,6 +746,90 @@ export function Step1Inputs({
           </button>
         </section>
       </div>
+
+      {/* v1.1 原片短剧整目录多剧批量排队 */}
+      <section className="ios-card px-5 py-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[12.5px]">
+            <Layers size={14} style={{ color: "var(--ios-blue-text)" }} />
+            <span className="font-bold">批量多剧通宵入队</span>
+            <span className="text-[11.5px]" style={{ color: "var(--ios-label-3)" }}>
+              一次选择总素材目录（如 <code>D:\原素材\1205</code>），自动识别全部短剧子目录压入后台并发队列
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={scanningBatch || enqueuingBatch}
+            onClick={() => void handleScanSeriesBatch()}
+            className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+          >
+            {scanningBatch ? <Loader2 size={12} className="animate-spin" /> : <FolderOpen size={12} />}
+            <span>扫描多剧总目录</span>
+          </button>
+        </div>
+
+        {batchFolders.length > 0 && (
+          <div className="space-y-2.5 pt-1 border-t" style={{ borderColor: "var(--ios-separator)" }}>
+            <div className="max-h-40 overflow-y-auto ios-scroll grid grid-cols-1 md:grid-cols-2 gap-1.5 pr-1">
+              {batchFolders.map((item) => {
+                const checked = selectedBatchPaths.includes(item.folderPath);
+                return (
+                  <label
+                    key={item.folderPath}
+                    className="ios-subcard px-3 py-2 flex items-center justify-between gap-2 text-[11.5px] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedBatchPaths((prev) =>
+                            prev.includes(item.folderPath)
+                              ? prev.filter((p) => p !== item.folderPath)
+                              : [...prev, item.folderPath],
+                          )
+                        }
+                      />
+                      <span className="font-semibold truncate" title={item.dramaTitle}>
+                        《{item.dramaTitle}》
+                      </span>
+                    </span>
+                    <span className="text-[10.5px] shrink-0 tabular-nums" style={{ color: "var(--ios-label-3)" }}>
+                      {item.episodeCount} 集{item.detectedTemplatePng ? " · 含模板" : ""}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px]" style={{ color: "var(--ios-label-2)" }}>
+                已勾选 {selectedBatchPaths.length}/{batchFolders.length} 部短剧（沿用下方条数/时长/模式参数）
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBatchFolders([]);
+                    setSelectedBatchPaths([]);
+                  }}
+                  className="ios-btn-glass px-3 py-1.5 text-[11.5px]"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedBatchPaths.length === 0 || enqueuingBatch}
+                  onClick={() => void handleEnqueueSeriesBatch()}
+                  className="ios-btn-primary ios-press px-4 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                >
+                  {enqueuingBatch ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                  <span>一键批量入队 ({selectedBatchPaths.length} 部)</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* 两行均衡 iOS Grouped 参数 + 分析模式 + 行动栏 */}
       <section className="ios-grouped">

@@ -2,7 +2,9 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$InputJson,
   [Parameter(Mandatory = $true)]
-  [string]$OutputJson
+  [string]$OutputJson,
+  [Parameter(Mandatory = $false)]
+  [string]$LanguageMode = "auto"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,9 +31,14 @@ $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsR
 $null = [Windows.Media.Ocr.OcrResult, Windows.Foundation, ContentType = WindowsRuntime]
 $null = [Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]
 
+$availableLangObjects = @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages)
+$availableTags = @($availableLangObjects | ForEach-Object { $_.LanguageTag })
+
 $zhEngine = $null
-$enEngine = $null
-foreach ($tag in @("zh-Hans-CN", "zh-Hans", "zh-CN")) {
+$latinEngine = $null
+$latinLangTag = ""
+
+foreach ($tag in @("zh-Hans-CN", "zh-Hans", "zh-CN", "zh-Hant-TW", "zh-Hant-HK")) {
   try {
     $lang = New-Object Windows.Globalization.Language($tag)
     if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($lang)) {
@@ -40,18 +47,42 @@ foreach ($tag in @("zh-Hans-CN", "zh-Hans", "zh-CN")) {
     }
   } catch {}
 }
-foreach ($tag in @("en-US", "en-GB", "en")) {
+
+foreach ($tag in @("es-ES", "es-MX", "es-US", "es", "en-US", "en-GB", "en", "pt-BR", "pt-PT", "pt", "fr-FR", "fr", "de-DE", "de", "it-IT", "id-ID")) {
   try {
     $lang = New-Object Windows.Globalization.Language($tag)
     if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($lang)) {
-      $enEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
-      if ($null -ne $enEngine) { break }
+      $latinEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+      if ($null -ne $latinEngine) {
+        $latinLangTag = $latinEngine.RecognizerLanguage.LanguageTag
+        break
+      }
     }
   } catch {}
 }
-$engine = if ($null -ne $zhEngine) { $zhEngine } elseif ($null -ne $enEngine) { $enEngine } else { [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
+
+if ($LanguageMode -eq "latin" -and $null -ne $latinEngine) {
+  $engine = $latinEngine
+} elseif ($LanguageMode -eq "zh" -and $null -ne $zhEngine) {
+  $engine = $zhEngine
+} elseif ($null -ne $zhEngine) {
+  $engine = $zhEngine
+} elseif ($null -ne $latinEngine) {
+  $engine = $latinEngine
+} else {
+  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+}
+
 if ($null -eq $engine) {
-  [System.IO.File]::WriteAllText($OutputJson, '{"available":false,"items":[]}', (New-Object System.Text.UTF8Encoding($false)))
+  $emptyPayload = [ordered]@{
+    available          = $false
+    language           = ""
+    latinLanguage      = ""
+    hasLatinEngine     = $false
+    availableLanguages = $availableTags
+    items              = @()
+  }
+  [System.IO.File]::WriteAllText($OutputJson, ($emptyPayload | ConvertTo-Json -Depth 5 -Compress), (New-Object System.Text.UTF8Encoding($false)))
   exit 0
 }
 
@@ -81,15 +112,18 @@ foreach ($item in $items) {
     $bitmap = Await-WinRt ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
     $ocrRes = Await-WinRt ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
     $text = Normalize-OcrText ($ocrRes.Text)
-    # If zh engine returned Latin-heavy or empty text and en engine exists, retry with en engine for higher accuracy
-    if ($null -ne $enEngine -and $engine -ne $enEngine) {
-      $hasCjk = $text -match '[\u4e00-\u9fff]'
-      if (-not $hasCjk) {
-        $enRes = Await-WinRt ($enEngine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-        $enText = Normalize-OcrText ($enRes.Text)
-        if ($enText.Length -ge $text.Length) { $text = $enText }
+
+    # In auto mode, retry with Latin engine when output is empty OR Latin letters outnumber CJK noise
+    if ($LanguageMode -eq "auto" -and $null -ne $latinEngine -and $engine -ne $latinEngine) {
+      $cjkCount = [regex]::Matches($text, '[\u4e00-\u9fff]').Count
+      $latinCount = [regex]::Matches($text, '[A-Za-z\u00C0-\u024F]').Count
+      if ($cjkCount -eq 0 -or $latinCount -gt ($cjkCount * 2)) {
+        $latRes = Await-WinRt ($latinEngine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+        $latText = Normalize-OcrText ($latRes.Text)
+        if ($latText.Length -ge 2) { $text = $latText }
       }
     }
+
     if ($text.Length -gt 0) {
       $results.Add([ordered]@{
         ep   = [int]$item.ep
@@ -106,9 +140,12 @@ foreach ($item in $items) {
 }
 
 $payload = [ordered]@{
-  available = $true
-  language  = $engine.RecognizerLanguage.LanguageTag
-  items     = $results
+  available          = $true
+  language           = $engine.RecognizerLanguage.LanguageTag
+  latinLanguage      = $latinLangTag
+  hasLatinEngine     = ($null -ne $latinEngine)
+  availableLanguages = $availableTags
+  items              = $results
 }
 $jsonOut = $payload | ConvertTo-Json -Depth 5 -Compress
 [System.IO.File]::WriteAllText($OutputJson, $jsonOut, (New-Object System.Text.UTF8Encoding($false)))

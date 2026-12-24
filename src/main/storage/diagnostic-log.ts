@@ -28,7 +28,7 @@ const MAX_LOG_BYTES = 512 * 1024;
 export function redactSensitiveText(input: string): string {
   return input
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi, "$1[REDACTED]")
-    .replace(/\b(sk|rk|pk|AIza)[A-Za-z0-9_-]{8,}\b/g, "$1-[REDACTED]")
+    .replace(/\b((?:sk|rk|pk)[-_][A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b/g, "[REDACTED]")
     .replace(/("(?:apiKey|api_key|authorization|token|secret)"\s*:\s*")[^"]+(")/gi, "$1[REDACTED]$2");
 }
 

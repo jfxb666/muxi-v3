@@ -51,6 +51,8 @@ async function mapPool<T, R>(
 export async function inspectDramaInputs(input: {
   episodesDir: string;
   outrosDir?: string | null;
+  portraitOutrosDir?: string | null;
+  landscapeOutrosDir?: string | null;
   signal?: AbortSignal;
 }): Promise<InputInspectionDto> {
   const episodesDir = path.resolve(input.episodesDir);
@@ -147,49 +149,106 @@ export async function inspectDramaInputs(input: {
     resolutionWarnings.push(`第 ${silentEps.join(", ")} 集没有音轨。`);
   }
 
-  // Probe optional outros folder (also checks nested subfolder like D:\片尾\片尾 automatically!)
+  // Probe optional outros folder + optional portrait/landscape outro targets, then auto-match drama orientation!
   let resolvedOutrosDir: string | null = null;
-  const outros: OutroItemDto[] = [];
-  if (input.outrosDir && input.outrosDir.trim().length > 0) {
-    let candidateDir = path.resolve(input.outrosDir.trim());
-    if (fs.existsSync(candidateDir) && fs.statSync(candidateDir).isDirectory()) {
-      let outroFiles = fs.readdirSync(candidateDir).filter((f) => VIDEO_EXT_RE.test(f));
-      if (outroFiles.length === 0) {
-        // Common user trap: D:\片尾 contains D:\片尾\片尾\竖屏片尾 (1).mp4
-        const subDirs = fs
-          .readdirSync(candidateDir)
-          .map((d) => path.join(candidateDir, d))
-          .filter((p) => {
-            try { return fs.statSync(p).isDirectory(); } catch { return false; }
-          });
-        for (const sub of subDirs) {
-          const subFiles = fs.readdirSync(sub).filter((f) => VIDEO_EXT_RE.test(f));
-          if (subFiles.length > 0) {
-            candidateDir = sub;
-            outroFiles = subFiles;
-            break;
+  const rawOutros: OutroItemDto[] = [];
+  const seenOutroPaths = new Set<string>();
+  const outroEntries: Array<{ fileName: string; filePath: string }> = [];
+
+  const collectOutroPath = (rawTarget: string, trackResolvedDir: boolean) => {
+    const candidate = path.resolve(rawTarget.trim());
+    if (!fs.existsSync(candidate)) return;
+    const st = fs.statSync(candidate);
+    if (st.isFile()) {
+      if (VIDEO_EXT_RE.test(candidate)) {
+        const key = candidate.toLowerCase();
+        if (!seenOutroPaths.has(key)) {
+          seenOutroPaths.add(key);
+          outroEntries.push({ fileName: path.basename(candidate), filePath: candidate });
+        }
+      }
+      if (trackResolvedDir && !resolvedOutrosDir) resolvedOutrosDir = path.dirname(candidate);
+      return;
+    }
+    if (!st.isDirectory()) return;
+    const rootFiles = fs
+      .readdirSync(candidate)
+      .filter((f) => VIDEO_EXT_RE.test(f))
+      .sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+    for (const f of rootFiles) {
+      const fp = path.join(candidate, f);
+      const key = fp.toLowerCase();
+      if (!seenOutroPaths.has(key)) {
+        seenOutroPaths.add(key);
+        outroEntries.push({ fileName: f, filePath: fp });
+      }
+    }
+    const subDirs = fs
+      .readdirSync(candidate)
+      .map((d) => path.join(candidate, d))
+      .filter((p) => {
+        try { return fs.statSync(p).isDirectory(); } catch { return false; }
+      })
+      .sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+    const nonEmptySubDirs: string[] = [];
+    for (const sub of subDirs) {
+      const subFiles = fs
+        .readdirSync(sub)
+        .filter((f) => VIDEO_EXT_RE.test(f))
+        .sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+      if (subFiles.length > 0) {
+        nonEmptySubDirs.push(sub);
+        for (const f of subFiles) {
+          const fp = path.join(sub, f);
+          const key = fp.toLowerCase();
+          if (!seenOutroPaths.has(key)) {
+            seenOutroPaths.add(key);
+            outroEntries.push({ fileName: f, filePath: fp });
           }
         }
       }
-      if (outroFiles.length > 0) {
-        resolvedOutrosDir = candidateDir;
-        outroFiles.sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
-        const probedOutros = await mapPool(outroFiles, 4, async (fileName, idx) => {
-          const filePath = path.join(candidateDir, fileName);
-          const info = await probeMedia(filePath);
-          return {
-            id: `t${idx + 1}`,
-            fileName,
-            filePath,
-            durationSec: info.durationSec,
-            width: info.width,
-            height: info.height,
-          };
-        });
-        outros.push(...probedOutros.filter((o) => o.durationSec > 0));
-      }
     }
+    if (trackResolvedDir && (rootFiles.length > 0 || nonEmptySubDirs.length > 0)) {
+      resolvedOutrosDir =
+        rootFiles.length === 0 && nonEmptySubDirs.length === 1
+          ? nonEmptySubDirs[0]
+          : candidate;
+    }
+  };
+
+  if (input.outrosDir && input.outrosDir.trim().length > 0) {
+    collectOutroPath(input.outrosDir, true);
   }
+  if (input.portraitOutrosDir && input.portraitOutrosDir.trim().length > 0) {
+    collectOutroPath(input.portraitOutrosDir, !resolvedOutrosDir);
+  }
+  if (input.landscapeOutrosDir && input.landscapeOutrosDir.trim().length > 0) {
+    collectOutroPath(input.landscapeOutrosDir, !resolvedOutrosDir);
+  }
+
+  if (outroEntries.length > 0) {
+    const probedOutros = await mapPool(outroEntries, 4, async (entry, idx) => {
+      const info = await probeMedia(entry.filePath);
+      return {
+        id: `t${idx + 1}`,
+        fileName: entry.fileName,
+        filePath: entry.filePath,
+        durationSec: info.durationSec,
+        width: info.width,
+        height: info.height,
+      };
+    });
+    rawOutros.push(...probedOutros.filter((o) => o.durationSec > 0));
+  }
+
+  // Auto-match outro pool to drama's dominant orientation when both portrait & landscape outros exist!
+  const dramaIsLandscape = (dominant.w || 1080) >= (dominant.h || 1920);
+  const orientMatched = rawOutros.filter((o) =>
+    dramaIsLandscape ? o.width >= o.height : o.height >= o.width,
+  );
+  const outros: OutroItemDto[] = (orientMatched.length > 0 ? orientMatched : rawOutros).map(
+    (o, idx) => ({ ...o, id: `t${idx + 1}` }),
+  );
 
   const dramaTitle = path.basename(episodesDir);
   return {

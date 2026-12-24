@@ -95,6 +95,7 @@ function capabilityPriority(cap: AiCapabilityKind): number {
 export async function fetchAvailableAiModels(options: {
   baseUrl: string;
   apiKey: string;
+  customHeaders?: Record<string, string>;
   signal?: AbortSignal;
   fetchImpl?: AiFetchLike;
 }): Promise<FetchAiModelsResultDto> {
@@ -112,6 +113,7 @@ export async function fetchAvailableAiModels(options: {
       url: `${baseUrl}/models`,
       method: "GET",
       headers: {
+        ...(options.customHeaders ?? {}),
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json",
       },
@@ -190,6 +192,7 @@ export async function probeModelVisionSupport(options: {
   baseUrl: string;
   apiKey: string;
   model: string;
+  customHeaders?: Record<string, string>;
   signal?: AbortSignal;
   fetchImpl?: AiFetchLike;
 }): Promise<{ ok: boolean; visionSupported: boolean; latencyMs: number; detail: string }> {
@@ -200,6 +203,7 @@ export async function probeModelVisionSupport(options: {
       url: endpoint,
       method: "POST",
       headers: {
+        ...(options.customHeaders ?? {}),
         "Content-Type": "application/json",
         Authorization: `Bearer ${options.apiKey.trim()}`,
       },

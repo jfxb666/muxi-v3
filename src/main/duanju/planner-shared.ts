@@ -1,9 +1,14 @@
 import type {
+  ClipRationaleDto,
+  CutMutationDiffDto,
   CutRowDto,
+  CutRowOrigin,
+  DramaDirectorReportDto,
   EpisodeItemDto,
   OutroItemDto,
   PacingStrategy,
   PlanValidationSummaryDto,
+  RejectedCandidateEvidenceDto,
   SentenceAnchorDto,
 } from "../../shared/duanju-ipc";
 import { snapEndSec, snapStartSec } from "./audio-envelope";
@@ -23,6 +28,11 @@ export interface AiPlanResult {
   aiSummary: string | null;
   detectedDramaTitle?: string | null;
   reusedDirectorBatches?: number;
+  directorReport?: DramaDirectorReportDto | null;
+  aiReadEpisodes?: number;
+  fallbackRowNumbers?: number[];
+  diffs?: CutMutationDiffDto[];
+  warnings?: string[];
 }
 
 export function clampQualityScore(raw: unknown, fallback: number): number {
@@ -92,11 +102,15 @@ export function buildRowFromAnchors(options: {
   title?: string;
   openTextOverride?: string;
   endTextOverride?: string;
+  openZh?: string;
+  endZh?: string;
+  origin?: CutRowOrigin;
   openScore?: number;
   endScore?: number;
   openReason?: string;
   endReason?: string;
   storyArc?: string;
+  rationale?: ClipRationaleDto;
   startAnchor: SentenceAnchorDto;
   endAnchor: SentenceAnchorDto;
   allAnchors: SentenceAnchorDto[];
@@ -152,12 +166,15 @@ export function buildRowFromAnchors(options: {
     endLocalSec: endLoc.localSec,
     openText,
     endText,
+    ...(options.openZh?.trim() ? { openZh: options.openZh.trim() } : {}),
+    ...(options.endZh?.trim() ? { endZh: options.endZh.trim() } : {}),
     startAnchorId: startAnchor.id,
     endAnchorId: endAnchor.id,
     postSpeechGapSec: endSnap.postSpeechGapSec,
     startLeadSec,
     audioCheckOk: endSnap.ok,
     audioNote: endSnap.note,
+    origin: options.origin ?? "local_fallback",
     openScore:
       options.openScore !== undefined
         ? clampQualityScore(options.openScore, localOpenQ.score)
@@ -169,7 +186,178 @@ export function buildRowFromAnchors(options: {
     openReason: options.openReason?.trim() || localOpenQ.reason,
     endReason: options.endReason?.trim() || localEndQ.reason,
     storyArc: options.storyArc?.trim() || undefined,
+    ...(options.rationale ? { rationale: options.rationale } : {}),
   };
+}
+
+export function normalizeQuoteKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, "")
+    .trim();
+}
+
+export function isNearDuplicateQuote(a: string, b: string): boolean {
+  const ka = normalizeQuoteKey(a);
+  const kb = normalizeQuoteKey(b);
+  if (!ka || !kb) return ka === kb;
+  if (ka === kb) return true;
+  const [shorter, longer] = ka.length <= kb.length ? [ka, kb] : [kb, ka];
+  if (shorter.length >= 12 && longer.includes(shorter)) {
+    return true;
+  }
+  if (shorter.length >= 18) {
+    for (let i = 0; i <= shorter.length - 18; i += 4) {
+      if (longer.includes(shorter.slice(i, i + 18))) return true;
+    }
+    if (longer.includes(shorter.slice(-18))) return true;
+  }
+  return false;
+}
+
+/**
+ * 反幻觉判词校验与证据补全：
+ * - 校验每条 rationale.rejectedOpenCandidates 的 anchorId 是否真实存在于 anchors；
+ * - 若 AI 编造了不存在的 anchorId 或漏填对比，则丢弃假引文并自动从同区间 (±75s) 选取真实未入选锚点补齐客观证据；
+ * - 返回修正后的 rows 与被拦截伪造引用数量。
+ */
+export function verifyAndEnrichRationales(options: {
+  rows: CutRowDto[];
+  anchors: SentenceAnchorDto[];
+  episodes: EpisodeItemDto[];
+  poolOpenCandidates?: Array<{
+    anchorId: string;
+    score: number;
+    zhTranslation?: string;
+    reason?: string;
+  }>;
+}): { rows: CutRowDto[]; strippedHallucinations: number } {
+  const { anchors, episodes, poolOpenCandidates = [] } = options;
+  const anchorById = new Map(anchors.map((a) => [a.id, a]));
+  const epByNum = new Map(episodes.map((e) => [e.episodeNum, e]));
+  const selectedOpenIds = new Set(options.rows.map((r) => r.startAnchorId).filter(Boolean) as string[]);
+  const selectedOpenTexts = options.rows.map((r) => r.openText);
+  const poolById = new Map(poolOpenCandidates.map((p) => [p.anchorId, p]));
+  let strippedHallucinations = 0;
+
+  const localSecOf = (a: SentenceAnchorDto): number => {
+    const ep = epByNum.get(a.episodeNum);
+    return Math.round(Math.max(0, a.absStartSec - (ep?.absStartSec ?? 0)) * 10) / 10;
+  };
+
+  const rows = options.rows.map((row) => {
+    const next: CutRowDto = { ...row };
+    const existing = row.rationale;
+    const verifiedRejected: RejectedCandidateEvidenceDto[] = [];
+    const usedRejIds = new Set<string>(row.startAnchorId ? [row.startAnchorId] : []);
+    const usedQuotes: string[] = [row.openText];
+
+    for (const rej of existing?.rejectedOpenCandidates ?? []) {
+      const realAnc = anchorById.get(rej.anchorId);
+      if (!realAnc) {
+        strippedHallucinations++;
+        continue;
+      }
+      if (usedRejIds.has(realAnc.id)) continue;
+      if (usedQuotes.some((q) => isNearDuplicateQuote(q, realAnc.text))) continue;
+      usedRejIds.add(realAnc.id);
+      usedQuotes.push(realAnc.text);
+      verifiedRejected.push({
+        anchorId: realAnc.id,
+        episodeNum: realAnc.episodeNum,
+        localSec: localSecOf(realAnc),
+        absSec: Math.round(realAnc.absStartSec * 100) / 100,
+        quote: realAnc.text,
+        ...(rej.zhTranslation?.trim() ? { zhTranslation: rej.zhTranslation.trim() } : {}),
+        score: clampQualityScore(rej.score, Math.max(4.5, (row.openScore ?? 8.0) - 1.2)),
+        whyWeaker: rej.whyWeaker?.trim() || "同区间备选句，前 3 秒冲突强度与悬念缺口弱于选中句",
+        verified: true,
+      });
+    }
+
+    if (verifiedRejected.length < 2) {
+      const nearby = anchors
+        .filter(
+          (a) =>
+            !usedRejIds.has(a.id) &&
+            !selectedOpenIds.has(a.id) &&
+            a.text.trim().length >= 4 &&
+            !a.text.includes("台词段") &&
+            Math.abs(a.absStartSec - row.startAbsSec) >= 2.0 &&
+            Math.abs(a.absStartSec - row.startAbsSec) <= 85 &&
+            !usedQuotes.some((q) => isNearDuplicateQuote(q, a.text)) &&
+            !selectedOpenTexts.some((t) => isNearDuplicateQuote(t, a.text)),
+        )
+        .sort((a, b) => {
+          const inPoolA = poolById.has(a.id) ? 1 : 0;
+          const inPoolB = poolById.has(b.id) ? 1 : 0;
+          if (inPoolA !== inPoolB) return inPoolB - inPoolA;
+          return Math.abs(a.absStartSec - row.startAbsSec) - Math.abs(b.absStartSec - row.startAbsSec);
+        });
+
+      for (const a of nearby) {
+        if (verifiedRejected.length >= 2) break;
+        if (usedQuotes.some((q) => isNearDuplicateQuote(q, a.text))) continue;
+        usedRejIds.add(a.id);
+        usedQuotes.push(a.text);
+        const p = poolById.get(a.id);
+        const baseScore = p ? p.score : clampQualityScore(4.8 + a.hookScore / 26, 6.4);
+        const isShort = a.text.split(/\s+/).filter(Boolean).length <= 2 && a.text.length <= 16;
+        const gap = ((row.openScore ?? 8.0) - baseScore).toFixed(1);
+        verifiedRejected.push({
+          anchorId: a.id,
+          episodeNum: a.episodeNum,
+          localSec: localSecOf(a),
+          absSec: Math.round(a.absStartSec * 100) / 100,
+          quote: a.text,
+          ...(p?.zhTranslation ? { zhTranslation: p.zhTranslation } : {}),
+          score: baseScore,
+          whyWeaker: isShort
+            ? "句子过短缺少独立语境与冲突主体，前 3 秒容易让观众划走"
+            : Number(gap) > 0.2
+            ? `钩子得分比入选句低 ${gap} 分，情绪爆点与信息缺口相对平缓`
+            : "同区间备选句，因全局去重与时间错落约束让位于更强冲突开场",
+          verified: true,
+        });
+      }
+    }
+
+    const openReason = row.openReason || "前 3 秒冲突清晰、起句无截断";
+    const endReason = row.endReason || `句尾留白 +${row.postSpeechGapSec.toFixed(2)}s 戛然而止`;
+    const bestRej = verifiedRejected[0];
+    const autoCompare = bestRej
+      ? `对比同区间候选 EP${bestRej.episodeNum}@${bestRej.localSec.toFixed(1)}s（${bestRej.score.toFixed(1)} 分）：${bestRej.whyWeaker}；而本条入选句（${(row.openScore ?? 8.0).toFixed(1)} 分）前 3 秒冲突与信息密度更扎实。`
+      : "当前区间暂无更强的未入选冲突句，本条为最优起句。";
+    const syncedWhyEnd = existing?.whyEndCliffhanger?.trim()
+      ? existing.whyEndCliffhanger
+          .trim()
+          .replace(/（当前实测句尾留白 \+\d+\.\d+s/g, `（当前实测句尾留白 +${row.postSpeechGapSec.toFixed(2)}s`)
+      : `${endReason}（当前实测句尾留白 +${row.postSpeechGapSec.toFixed(2)}s，卡点自然无拖尾）`;
+
+    next.rationale = {
+      hookCategory: existing?.hookCategory?.trim() || (row.storyArc ? row.storyArc.slice(0, 10) : "冲突钩子"),
+      ...(existing?.openZhTranslation || row.openZh
+        ? { openZhTranslation: (existing?.openZhTranslation || row.openZh)?.trim() }
+        : {}),
+      ...(existing?.endZhTranslation || row.endZh
+        ? { endZhTranslation: (existing?.endZhTranslation || row.endZh)?.trim() }
+        : {}),
+      whyOpenWorks: existing?.whyOpenWorks?.trim() || openReason,
+      whyBetterThanAlternatives: existing?.whyBetterThanAlternatives?.trim() || autoCompare,
+      rejectedOpenCandidates: verifiedRejected,
+      whyEndCliffhanger: syncedWhyEnd,
+      ...(existing?.crossClipEcho?.trim() ? { crossClipEcho: existing.crossClipEcho.trim() } : {}),
+    };
+    if (!next.openZh && next.rationale.openZhTranslation) {
+      next.openZh = next.rationale.openZhTranslation;
+    }
+    if (!next.endZh && next.rationale.endZhTranslation) {
+      next.endZh = next.rationale.endZhTranslation;
+    }
+    return next;
+  });
+
+  return { rows, strippedHallucinations };
 }
 
 /**

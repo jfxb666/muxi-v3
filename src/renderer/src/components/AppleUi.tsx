@@ -1,6 +1,7 @@
-import { Check, Loader2, X } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { Check, X } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { CutRowDto, ProgressEventDto } from "../../../shared/duanju-ipc";
+import { CinemaWaveBars, MuxiPrismOrb } from "./CinematicLoader";
 
 export function fmtMinSec(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -231,107 +232,167 @@ export function AppleSheet({
 }
 
 const STAGE_STEPS: Array<{ key: ProgressEventDto["stage"]; label: string }> = [
-  { key: "probe", label: "盘点" },
-  { key: "ocr", label: "台词" },
-  { key: "audio", label: "静音" },
-  { key: "plan", label: "排片" },
+  { key: "probe", label: "素材体检" },
+  { key: "ocr", label: "双轨台词" },
+  { key: "audio", label: "静音/对齐" },
+  { key: "plan", label: "AI 导演" },
 ];
 
 /**
- * iOS / macOS 风格毛玻璃任务进度 HUD。
+ * 电影级光学棱镜毛玻璃任务进度 HUD（支持一键缩小到后台并发运行）。
  */
 export function AppleProgressHud({
   busyLabel,
   progress,
   onCancel,
+  onMinimize,
+  dramaTitle,
 }: {
   busyLabel: string | null;
   progress: ProgressEventDto | null;
   onCancel: () => void;
+  onMinimize?: () => void;
+  dramaTitle?: string;
 }) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!busyLabel) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [busyLabel]);
+
   if (!busyLabel) return null;
 
   const pct = progress ? Math.max(4, Math.min(100, Math.round(progress.percent))) : null;
   const activeStageIdx = progress
     ? STAGE_STEPS.findIndex((s) => s.key === progress.stage)
-    : -1;
+    : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 ios-sheet-backdrop">
-      <div className="w-full max-w-md ios-sheet-panel p-6 space-y-5">
-        <div className="flex items-start gap-3.5">
-          <div className="w-11 h-11 ios-squircle ios-icon-brand flex items-center justify-center shrink-0">
-            <Loader2 size={20} className="animate-spin" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-semibold tracking-tight leading-snug">{busyLabel}</div>
-            <p className="text-[12px] mt-1 truncate" style={{ color: "var(--ios-label-3)" }}>
-              {progress ? progress.detail || progress.message : "正在本地处理，原视频绝不上传云端…"}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 ios-sheet-backdrop"
+      onClick={() => onMinimize?.()}
+    >
+      <div
+        className="w-full max-w-lg ios-sheet-panel p-6 space-y-5 relative overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top subtle iridescent edge highlight */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 inset-x-0 h-[2px]"
+          style={{
+            background: "linear-gradient(90deg, transparent, var(--ios-blue), var(--ios-purple), var(--ios-cyan), transparent)",
+          }}
+        />
+
+        <div className="flex items-center gap-4">
+          <MuxiPrismOrb size={72} />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-2">
+              {dramaTitle && (
+                <span
+                  className="text-[11px] font-semibold px-2 py-0.5 rounded-full truncate max-w-[200px]"
+                  style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
+                >
+                  《{dramaTitle}》
+                </span>
+              )}
+              <span className="text-[11px] font-mono tabular-nums" style={{ color: "var(--ios-label-3)" }}>
+                已耗时 {Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, "0")}
+              </span>
+            </div>
+            <div className="text-[15.5px] font-bold tracking-tight leading-snug">{busyLabel}</div>
+            <p className="text-[12px] leading-relaxed line-clamp-2" style={{ color: "var(--ios-label-2)" }}>
+              {progress ? progress.detail || progress.message : "正在本地解码与深度分析，原视频绝不上传云端…"}
             </p>
           </div>
           {pct !== null && (
-            <span
-              className="text-[15px] font-semibold tabular-nums shrink-0"
-              style={{ color: "var(--ios-blue-text)" }}
-            >
-              {pct}%
-            </span>
+            <div className="text-right shrink-0">
+              <div
+                className="text-[22px] font-bold tabular-nums leading-none"
+                style={{ color: "var(--ios-blue-text)" }}
+              >
+                {pct}%
+              </div>
+              <div className="text-[10px] mt-1" style={{ color: "var(--ios-label-3)" }}>
+                质量优先
+              </div>
+            </div>
           )}
         </div>
 
         <div className="space-y-3">
           <div
-            className="w-full h-2 rounded-full overflow-hidden"
+            className="w-full h-2.5 rounded-full overflow-hidden p-[1px]"
             style={{ background: "var(--ios-inset)" }}
           >
             <div
-              className="h-full rounded-full ios-progress-bar transition-all duration-300"
+              className="h-full rounded-full ios-progress-bar transition-all duration-500"
               style={{ width: `${pct ?? 36}%` }}
             />
           </div>
 
-          {activeStageIdx >= 0 && (
-            <div className="grid grid-cols-4 gap-1.5">
-              {STAGE_STEPS.map((st, idx) => {
-                const done = idx < activeStageIdx;
-                const current = idx === activeStageIdx;
-                return (
-                  <div
-                    key={st.key}
-                    className="rounded-lg py-1 text-center text-[11px] font-medium transition-colors"
-                    style={{
-                      background: current
-                        ? "var(--ios-blue-tint)"
-                        : done
-                        ? "var(--ios-green-tint)"
-                        : "var(--ios-inset)",
-                      color: current
-                        ? "var(--ios-blue-text)"
-                        : done
-                        ? "var(--ios-green-text)"
-                        : "var(--ios-label-3)",
-                    }}
-                  >
-                    {done ? `✓ ${st.label}` : st.label}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <div className="grid grid-cols-4 gap-2">
+            {STAGE_STEPS.map((st, idx) => {
+              const done = idx < activeStageIdx;
+              const current = idx === activeStageIdx;
+              return (
+                <div
+                  key={st.key}
+                  className="rounded-xl py-1.5 px-2 text-center text-[11px] font-semibold transition-all"
+                  style={{
+                    background: current
+                      ? "var(--ios-ai-tint)"
+                      : done
+                      ? "var(--ios-green-tint)"
+                      : "var(--ios-inset)",
+                    color: current
+                      ? "var(--ios-ai-text)"
+                      : done
+                      ? "var(--ios-green-text)"
+                      : "var(--ios-label-3)",
+                    boxShadow: current ? "inset 0 0 0 1px var(--ios-ai-border)" : "none",
+                  }}
+                >
+                  {done ? `✓ ${st.label}` : current ? `● ${st.label}` : st.label}
+                </div>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-4 py-1.5 rounded-full text-[12px] font-medium ios-press"
-            style={{
-              background: "var(--ios-inset)",
-              color: "var(--ios-label-2)",
-            }}
-          >
-            取消任务
-          </button>
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <CinemaWaveBars count={12} />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-4 py-1.5 rounded-full text-[12px] font-medium ios-press"
+              style={{
+                background: "var(--ios-inset)",
+                color: "var(--ios-label-2)",
+              }}
+            >
+              取消任务
+            </button>
+            {onMinimize && (
+              <button
+                type="button"
+                onClick={onMinimize}
+                className="ios-btn-primary ios-press px-4 py-1.5 rounded-full text-[12px] font-semibold"
+              >
+                缩小到后台 · 新开短剧
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

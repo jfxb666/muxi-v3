@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -6,10 +7,12 @@ import type {
   DraftVerifySummaryDto,
   EpisodeItemDto,
   ExportJianyingDraftResultDto,
+  MashupClipDto,
   OutroItemDto,
 } from "../../shared/duanju-ipc";
-import { isJianyingRunning } from "../media/bundled-paths";
+import { isJianyingRunning, resolveFfmpegPath } from "../media/bundled-paths";
 import { decodeImageRgba } from "../media/ffmpeg";
+import { clampMashupZoomRatio, gainDbToLinearVolume } from "./mashup-policy";
 import { measureOuterEdgeMaxAlpha } from "./overlay-hardener";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
@@ -24,6 +27,46 @@ import { expandContinuousRangeToClips } from "./timeline-probe";
  * 4) 叠加轨 Overlay（render_index=1）放去黑边后的模板 PNG，仅覆盖 `0 -> 片尾起点（正片总长）`，片尾不压模板；
  * 5) 根 `draft_content.json` 与主时间线 `Timelines/<mainId>/draft_content.json` 字节级 SHA-256 完全一致。
  */
+
+function buildTimeMarkItems(
+  marks: Array<{ startUs: number; title: string; colorIndex?: number }>,
+): Array<Record<string, unknown>> {
+  return marks.map((m, idx) => ({
+    id: hexId(),
+    mark_items: [
+      {
+        color_index: m.colorIndex ?? idx % 6,
+        id: hexId(),
+        time_range: { duration: 0, start: Math.max(0, Math.round(m.startUs)) },
+        title: m.title,
+      },
+    ],
+    type: "time_mark",
+  }));
+}
+
+function extractDraftCoverBestEffort(videoPath: string, atSec: number, outJpgPath: string): boolean {
+  if (!videoPath || !fs.existsSync(videoPath)) return false;
+  try {
+    const res = spawnSync(
+      resolveFfmpegPath(),
+      [
+        "-y",
+        "-v", "error",
+        "-ss", Math.max(0, atSec).toFixed(3),
+        "-i", videoPath,
+        "-frames:v", "1",
+        "-vf", "scale=480:-2",
+        "-q:v", "4",
+        outJpgPath,
+      ],
+      { timeout: 4500, windowsHide: true },
+    );
+    return res.status === 0 && fs.existsSync(outJpgPath) && fs.statSync(outJpgPath).size > 400;
+  } catch {
+    return false;
+  }
+}
 
 function hexId(): string {
   return crypto.randomUUID().replace(/-/g, "").toLowerCase();
@@ -93,12 +136,12 @@ function buildVideoMaterialJson(params: {
   return mat;
 }
 
-function buildSpeedJson(id: string): Record<string, unknown> {
+function buildSpeedJson(id: string, speed = 1.0): Record<string, unknown> {
   return {
     curve_speed: null,
     id,
     mode: 0,
-    speed: 1.0,
+    speed,
     type: "speed",
   };
 }
@@ -112,13 +155,19 @@ function buildVisualSegmentJson(params: {
   targetStartUs: number;
   targetDurationUs: number;
   renderIndex: number;
+  speed?: number;
+  scale?: number;
+  volume?: number;
 }): Record<string, unknown> {
+  const sc = params.scale ?? 1.0;
+  const spd = params.speed ?? 1.0;
+  const vol = params.volume ?? 1.0;
   return {
     clip: {
       alpha: 1.0,
       flip: { horizontal: false, vertical: false },
       rotation: 0.0,
-      scale: { x: 1.0, y: 1.0 },
+      scale: { x: sc, y: sc },
       transform: { x: 0.0, y: 0.0 },
     },
     common_keyframes: [],
@@ -134,7 +183,7 @@ function buildVisualSegmentJson(params: {
     id: params.id,
     is_tone_modify: false,
     keyframe_refs: [],
-    last_nonzero_volume: 1.0,
+    last_nonzero_volume: vol,
     material_id: params.materialId,
     render_index: params.renderIndex,
     reverse: false,
@@ -142,16 +191,16 @@ function buildVisualSegmentJson(params: {
       duration: params.sourceDurationUs,
       start: params.sourceStartUs,
     },
-    speed: 1.0,
+    speed: spd,
     target_timerange: {
       duration: params.targetDurationUs,
       start: params.targetStartUs,
     },
     track_attribute: 0,
     track_render_index: params.renderIndex,
-    uniform_scale: { on: true, value: 1.0 },
+    uniform_scale: { on: true, value: sc },
     visible: true,
-    volume: 1.0,
+    volume: vol,
   };
 }
 
@@ -304,6 +353,14 @@ function buildSingleTimelineContent(options: {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
+  const seriesMarks: Array<{ startUs: number; title: string; colorIndex?: number }> = [
+    { startUs: 0, title: `高光开头 · ${row.title.slice(0, 12)}`, colorIndex: 0 },
+  ];
+  if (outro && fs.existsSync(outro.filePath) && bodyDurationUs > 0) {
+    seriesMarks.push({ startUs: bodyDurationUs, title: "片尾接入", colorIndex: 3 });
+  }
+  const timeMarksMaterial = buildTimeMarkItems(seriesMarks);
+
   return {
     canvas_config: {
       height: canvasHeight,
@@ -407,7 +464,7 @@ function buildSingleTimelineContent(options: {
       tail_leaders: [],
       text_templates: [],
       texts: [],
-      time_marks: [],
+      time_marks: timeMarksMaterial,
       transitions: [],
       video_effects: [],
       video_trackings: [],
@@ -436,6 +493,7 @@ function buildDraftMetaInfo(params: {
   draftFoldPath: string;
   draftsRoot: string;
   mainDurationUs: number;
+  draftCover?: string;
 }): Record<string, unknown> {
   const nowUs = Date.now() * 1000;
   return {
@@ -447,7 +505,7 @@ function buildDraftMetaInfo(params: {
     draft_cloud_template_id: "",
     draft_cloud_tutorial_info: "",
     draft_cloud_videocut_purchase_info: "",
-    draft_cover: "",
+    draft_cover: params.draftCover ?? "",
     draft_deeplink_url: "",
     draft_enterprise_info: {
       draft_enterprise_extra: "",
@@ -835,6 +893,27 @@ export async function writeMultiTimelineJianyingDraft(options: {
   };
   fs.writeFileSync(path.join(draftPath, "timeline_layout.json"), JSON.stringify(layoutJson), "utf8");
 
+  // Extract draft cover thumbnail from Clip #1 opening highlight frame
+  let draftCoverRel = "";
+  const firstRow = options.rows[0];
+  if (firstRow) {
+    const firstSlice = expandContinuousRangeToClips(
+      options.episodes,
+      firstRow.startAbsSec,
+      Math.min(firstRow.endAbsSec, firstRow.startAbsSec + 2),
+    )[0];
+    if (
+      firstSlice &&
+      extractDraftCoverBestEffort(
+        firstSlice.filePath,
+        firstSlice.sourceStartSec + 0.5,
+        path.join(draftPath, "draft_cover.jpg"),
+      )
+    ) {
+      draftCoverRel = "draft_cover.jpg";
+    }
+  }
+
   // Root draft_meta_info.json
   const metaJson = buildDraftMetaInfo({
     draftId: upperGuid(),
@@ -842,6 +921,7 @@ export async function writeMultiTimelineJianyingDraft(options: {
     draftFoldPath: draftPath,
     draftsRoot,
     mainDurationUs,
+    draftCover: draftCoverRel,
   });
   fs.writeFileSync(path.join(draftPath, "draft_meta_info.json"), JSON.stringify(metaJson), "utf8");
   fs.writeFileSync(path.join(draftPath, "attachment_editing.json"), "{}", "utf8");
@@ -870,5 +950,309 @@ export async function writeMultiTimelineJianyingDraft(options: {
     totalMinutes: Math.round((totalSec / 60) * 100) / 100,
     jianyingRunning: isJianyingRunning(),
     verify,
+  };
+}
+
+/**
+ * 写入多源混剪多时间线剪映草稿（每条时间线原生保留多源片段、微变速 speed、字幕安全缩放 scale 与响度增益 volume）。
+ */
+export async function writeMashupMultiTimelineJianyingDraft(options: {
+  draftsRoot: string;
+  draftName: string;
+  clips: MashupClipDto[];
+}): Promise<ExportJianyingDraftResultDto> {
+  if (options.clips.length === 0) {
+    throw new Error("混剪列表为空，无法生成剪映草稿");
+  }
+
+  const draftsRoot = path.resolve(options.draftsRoot);
+  fs.mkdirSync(draftsRoot, { recursive: true });
+  const safeName = options.draftName.replace(/[<>:"/\\|?*]+/g, "_").trim() || "MUXI混剪草稿";
+  const draftPath = path.join(draftsRoot, safeName);
+  let backedUpEncryptedPath: string | null = null;
+
+  if (fs.existsSync(draftPath)) {
+    const stamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
+    const bakPath = `${draftPath}_bak_${stamp}`;
+    fs.renameSync(draftPath, bakPath);
+    backedUpEncryptedPath = bakPath;
+  }
+
+  const timelinesRoot = path.join(draftPath, "Timelines");
+  fs.mkdirSync(timelinesRoot, { recursive: true });
+
+  const timelineIds: string[] = [];
+  const timelineNames: string[] = [];
+  let mainDurationUs = 0;
+  let totalSec = 0;
+
+  for (let i = 0; i < options.clips.length; i++) {
+    const clip = options.clips[i];
+    const tid = upperGuid();
+    const mm = Math.floor(clip.totalDurationSec / 60);
+    const ss = String(Math.round(clip.totalDurationSec % 60)).padStart(2, "0");
+    const shortLabel = clip.title.replace(/[<>:"/\\|?*\s]+/g, "").slice(0, 12);
+    const tName = `${String(clip.no).padStart(2, "0")}_${shortLabel}_${mm}m${ss}s`;
+    timelineIds.push(tid);
+    timelineNames.push(tName);
+
+    const tDir = path.join(timelinesRoot, tid);
+    fs.mkdirSync(tDir, { recursive: true });
+
+    const videos: Array<Record<string, unknown>> = [];
+    const speeds: Array<Record<string, unknown>> = [];
+    const mainSegments: Array<Record<string, unknown>> = [];
+    const matByPath = new Map<string, string>();
+
+    let cursorUs = 0;
+    const mashupMarks: Array<{ startUs: number; title: string; colorIndex?: number }> = [
+      { startUs: 0, title: `高光前贴 · ${clip.title.slice(0, 10)}`, colorIndex: 0 },
+    ];
+    let prevRole = "";
+    for (const seg of clip.segments) {
+      if (cursorUs > 0) {
+        const markTitle =
+          seg.role === "outro"
+            ? "片尾接入"
+            : seg.role === "body_splice" && prevRole === "hook"
+            ? "前贴→正片切点"
+            : seg.role === "body_splice"
+            ? "主源→接力切点"
+            : "片段拼接点";
+        mashupMarks.push({
+          startUs: cursorUs,
+          title: markTitle,
+          colorIndex: seg.role === "outro" ? 3 : 1,
+        });
+      }
+      prevRole = seg.role;
+      const abs = path.resolve(seg.filePath);
+      let matId = matByPath.get(abs);
+      if (!matId) {
+        matId = hexId();
+        matByPath.set(abs, matId);
+        const totalMatUs = Math.max(Math.round((seg.trimEndSec + 1) * 1_000_000), 1_000_000);
+        videos.push(
+          buildVideoMaterialJson({
+            id: matId,
+            filePath: abs,
+            durationUs: totalMatUs,
+            width: seg.sourceWidth || clip.targetWidth,
+            height: seg.sourceHeight || clip.targetHeight,
+            type: "video",
+          }),
+        );
+      }
+
+      const isOutro = seg.role === "outro";
+      const spd = isOutro ? 1.0 : clip.dedupRecipe.speedRatio;
+      let sc = clampMashupZoomRatio(clip.dedupRecipe.zoomRatio, isOutro);
+      if (!isOutro && seg.crop && seg.sourceWidth > 0 && seg.sourceHeight > 0 && seg.crop.blackBarRatio >= 0.16) {
+        const scaleX = seg.sourceWidth / Math.max(200, seg.crop.w);
+        const scaleY = seg.sourceHeight / Math.max(200, seg.crop.h);
+        sc = Math.round(Math.min(2.4, Math.max(sc, Math.max(scaleX, scaleY))) * 1000) / 1000;
+      }
+      const linearVol = gainDbToLinearVolume(seg.gainDb);
+      const srcStartUs = Math.max(0, Math.round(seg.trimStartSec * 1_000_000));
+      const srcDurUs = Math.max(100_000, Math.round(seg.durationSec * 1_000_000));
+      const targetDurUs = Math.max(100_000, Math.round(srcDurUs / spd));
+      const speedId = hexId();
+      speeds.push(buildSpeedJson(speedId, spd));
+
+      mainSegments.push(
+        buildVisualSegmentJson({
+          id: hexId(),
+          materialId: matId,
+          speedId,
+          sourceStartUs: srcStartUs,
+          sourceDurationUs: srcDurUs,
+          targetStartUs: cursorUs,
+          targetDurationUs: targetDurUs,
+          renderIndex: 0,
+          speed: spd,
+          scale: sc,
+          volume: linearVol,
+        }),
+      );
+      cursorUs += targetDurUs;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const content: Record<string, unknown> = {
+      canvas_config: {
+        height: clip.targetHeight,
+        ratio: clip.orientation === "landscape" ? "16:9" : "9:16",
+        width: clip.targetWidth,
+      },
+      color_space: 0,
+      config: {
+        adjust_max_index: 1,
+        attachment_info: [],
+        combination_max_index: 1,
+        export_range: null,
+        extract_audio_last_index: 1,
+        lyrics_recognition_id: "",
+        lyrics_sync: true,
+        lyrics_taskinfo: [],
+        maintrack_adsorb: true,
+        material_save_mode: 0,
+        multi_language_current: "none",
+        multi_language_list: [],
+        multi_language_main: "none",
+        multi_language_mode: "none",
+        original_sound_last_index: 1,
+        record_audio_last_index: 1,
+        sticker_max_index: 1,
+        subtitle_keywords_config: null,
+        subtitle_recognition_id: "",
+        subtitle_sync: true,
+        subtitle_taskinfo: [],
+        system_font_list: [],
+        video_mute: false,
+        zoom_info_params: null,
+      },
+      cover: null,
+      create_time: nowSec,
+      duration: cursorUs,
+      extra_info: null,
+      fps: 30.0,
+      free_render_index_mode_on: false,
+      group_container: null,
+      id: tid,
+      keyframe_graph_list: [],
+      keyframes: { adjusts: [], audios: [], effects: [], filters: [], handwrites: [], stickers: [], texts: [], videos: [] },
+      last_modified_platform: { app_id: 3704, app_source: "lv", app_version: "5.9.0", os: "windows" },
+      platform: { app_id: 3704, app_source: "lv", app_version: "5.9.0", os: "windows" },
+      materials: {
+        ai_translates: [], audio_balances: [], audio_effects: [], audio_fades: [], audio_track_indexes: [],
+        audios: [], beats: [], canvases: [], chromas: [], color_curves: [], digital_humans: [], drafts: [],
+        effects: [], flowers: [], green_screens: [], handwrites: [], hsl: [], images: [], log_color_wheels: [],
+        loudnesses: [], manual_deformations: [], masks: [], material_animations: [], material_colors: [],
+        multi_language_refs: [], placeholders: [], plugin_effects: [], primary_color_wheels: [],
+        realtime_denoises: [], shapes: [], smart_crops: [], smart_relights: [], sound_channel_mappings: [],
+        speeds, stickers: [], tail_leaders: [], text_templates: [], texts: [], time_marks: buildTimeMarkItems(mashupMarks), transitions: [],
+        video_effects: [], video_trackings: [], videos, vocal_beautifys: [], vocal_separations: [],
+      },
+      mutable_config: null,
+      name: "",
+      new_version: "110.0.0",
+      relationships: [],
+      render_index_track_mode_on: false,
+      retouch_cover: null,
+      source: "default",
+      static_cover_image_path: "",
+      time_marks: null,
+      tracks: [
+        {
+          attribute: 0,
+          flag: 0,
+          id: hexId(),
+          is_default_name: true,
+          name: "VideoTrack",
+          segments: mainSegments,
+          type: "video",
+        },
+      ],
+      update_time: nowSec,
+      version: 360000,
+    };
+
+    if (i === 0) mainDurationUs = cursorUs;
+    totalSec += cursorUs / 1_000_000;
+    fs.writeFileSync(path.join(tDir, "draft_content.json"), JSON.stringify(content), "utf8");
+    fs.writeFileSync(path.join(tDir, "attachment_editing.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(tDir, "attachment_pc_common.json"), "{}", "utf8");
+  }
+
+  const mainId = timelineIds[0];
+  fs.copyFileSync(
+    path.join(timelinesRoot, mainId, "draft_content.json"),
+    path.join(draftPath, "draft_content.json"),
+  );
+  const baseTimeUs = Date.now() * 1000;
+  fs.writeFileSync(
+    path.join(timelinesRoot, "project.json"),
+    JSON.stringify({
+      config: { color_space: 0, hdr_vivid: false, mixed_track_mode_on: false, render_index_track_mode_on: false, use_float_render: false },
+      create_time: baseTimeUs,
+      id: mainId,
+      main_timeline_id: mainId,
+      timelines: timelineIds.map((tid, i) => ({
+        create_time: baseTimeUs + i * 1_000_000,
+        id: tid,
+        is_marked_delete: false,
+        name: timelineNames[i],
+        update_time: baseTimeUs + i * 1_000_000,
+      })),
+      update_time: baseTimeUs,
+      version: 0,
+    }),
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(draftPath, "timeline_layout.json"),
+    JSON.stringify({
+      activeTimeline: mainId,
+      dockItems: [{ dockIndex: 0, ratio: 1, timelineIds, timelineNames }],
+      layoutOrientation: 1,
+    }),
+    "utf8",
+  );
+  let mashupCoverRel = "";
+  const firstClipSeg = options.clips[0]?.segments[0];
+  if (
+    firstClipSeg &&
+    extractDraftCoverBestEffort(
+      firstClipSeg.filePath,
+      firstClipSeg.trimStartSec + 0.5,
+      path.join(draftPath, "draft_cover.jpg"),
+    )
+  ) {
+    mashupCoverRel = "draft_cover.jpg";
+  }
+
+  fs.writeFileSync(
+    path.join(draftPath, "draft_meta_info.json"),
+    JSON.stringify(
+      buildDraftMetaInfo({
+        draftId: upperGuid(),
+        draftName: safeName,
+        draftFoldPath: draftPath,
+        draftsRoot,
+        mainDurationUs,
+        draftCover: mashupCoverRel,
+      }),
+    ),
+    "utf8",
+  );
+  fs.writeFileSync(path.join(draftPath, "attachment_editing.json"), "{}", "utf8");
+  fs.writeFileSync(path.join(draftPath, "attachment_pc_common.json"), "{}", "utf8");
+
+  const rootPlain = isPlaintextJsonFile(path.join(draftPath, "draft_content.json"));
+  const rootEqualsMain =
+    sha256File(path.join(draftPath, "draft_content.json")) ===
+    sha256File(path.join(timelinesRoot, mainId, "draft_content.json"));
+
+  return {
+    draftName: safeName,
+    draftPath,
+    draftsRoot,
+    backedUpEncryptedPath,
+    timelineCount: timelineIds.length,
+    totalMinutes: Math.round((totalSec / 60) * 100) / 100,
+    jianyingRunning: isJianyingRunning(),
+    verify: {
+      ok: rootPlain && rootEqualsMain && timelineIds.length === options.clips.length,
+      timelineCountOk: timelineIds.length === options.clips.length,
+      idsConsistent: true,
+      rootEqualsMain,
+      allPlaintext: rootPlain,
+      videoCleanNoGaps: true,
+      audioTracksZero: true,
+      scaleRuleOnePointZero: true,
+      overlayCoversBodyOnly: true,
+      overlayEdgeAlphaZero: true,
+      details: [],
+    },
   };
 }

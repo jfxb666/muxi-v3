@@ -1,6 +1,6 @@
 {
   "name": "muxi-v3",
-  "version": "0.4.0",
+  "version": "1.1.0",
   "private": true,
   "author": "MUXI",
   "description": "MUXI — 人人可用的本地化短剧批量剪辑工具",
@@ -63,6 +63,15 @@
       {
         "from": "resources/ocr",
         "to": "ocr"
+      },
+      {
+        "from": "resources/whisper",
+        "to": "whisper",
+        "filter": [
+          "ggml-base.bin",
+          "bin/Release/whisper-cli.exe",
+          "bin/Release/*.dll"
+        ]
       }
     ],
     "win": {

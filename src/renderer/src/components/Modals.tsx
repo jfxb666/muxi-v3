@@ -1,141 +1,168 @@
 import {
-  Brain,
-  Check,
   ChevronRight,
-  Eye,
+  Cpu,
   FileDown,
+  Film,
   FolderOpen,
+  HardDrive,
   History,
-  KeyRound,
-  Loader2,
+  Keyboard,
   RefreshCw,
-  Search,
-  Sparkles,
+  Sliders,
+  Trash2,
 } from "lucide-react";
-import { useState } from "react";
-import {
-  AI_VENDOR_PRESETS,
-  type AiModelInfoDto,
-  type AiVendorId,
-  type AppSettingsDto,
-  type RecentSessionSummaryDto,
+import { useEffect, useState } from "react";
+import type {
+  AiProviderRegistryDto,
+  AppSettingsDto,
+  AppStartPage,
+  EnvironmentStatusDto,
+  RecentSessionSummaryDto,
+  StorageHealthDto,
 } from "../../../shared/duanju-ipc";
 import { AppleSheet } from "./AppleUi";
+import { ProviderRegistryPanel } from "./ProviderRegistryPanel";
+import type { ToastTone } from "./ToastHost";
+
+function fmtBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+type SettingsTabId = "ai" | "paths" | "prefs";
 
 interface SettingsSheetProps {
   open: boolean;
   onClose: () => void;
+  env: EnvironmentStatusDto | null;
   settings: AppSettingsDto | null;
+  providerRegistry: AiProviderRegistryDto | null;
+  onRegistryUpdated: (next: AiProviderRegistryDto) => void;
+  onToast?: (message: string, tone?: ToastTone) => void;
   cfgDraftsRoot: string;
   setCfgDraftsRoot: (v: string) => void;
   cfgOutrosDir: string;
   setCfgOutrosDir: (v: string) => void;
-  cfgVendor: AiVendorId;
-  onSelectVendor: (v: AiVendorId) => void;
-  cfgBaseUrl: string;
-  setCfgBaseUrl: (v: string) => void;
-  cfgModel: string;
-  setCfgModel: (v: string) => void;
-  cfgApiKey: string;
-  setCfgApiKey: (v: string) => void;
+  cfgPortraitOutrosDir: string;
+  setCfgPortraitOutrosDir: (v: string) => void;
+  cfgLandscapeOutrosDir: string;
+  setCfgLandscapeOutrosDir: (v: string) => void;
+  cfgMaxAiJobs: number;
+  setCfgMaxAiJobs: (n: number) => void;
+  cfgMaxMediaJobs: number;
+  setCfgMaxMediaJobs: (n: number) => void;
+  cfgEnableHardwareAccel: boolean;
+  setCfgEnableHardwareAccel: (b: boolean) => void;
+  cfgExportAuditByDefault: boolean;
+  setCfgExportAuditByDefault: (b: boolean) => void;
+  cfgFileNamingTemplate: string;
+  setCfgFileNamingTemplate: (v: string) => void;
+  cfgDefaultStartPage: AppStartPage;
+  setCfgDefaultStartPage: (v: AppStartPage) => void;
+  cfgMashupNamingTemplate: string;
+  setCfgMashupNamingTemplate: (v: string) => void;
   aiTestStatus: string | null;
-  fetchedModels: AiModelInfoDto[];
-  fetchingModels: boolean;
-  onFetchModels: () => Promise<void>;
   onPickDraftsRoot: () => Promise<void>;
   onPickOutrosDir: () => Promise<void>;
-  onClearApiKey: () => Promise<void>;
-  onTestAi: () => Promise<void>;
+  onPickPortraitOutros: (kind: "file" | "dir") => Promise<void>;
+  onPickLandscapeOutros: (kind: "file" | "dir") => Promise<void>;
   onExportDiagnostics: () => Promise<void>;
   onSaveSettings: () => Promise<void>;
 }
 
-function modelCapabilityHint(modelId: string, verified: boolean | null): {
-  label: string;
-  tone: "vision" | "reasoning" | "text";
-} {
-  const id = modelId.trim().toLowerCase();
-  const isVisionName =
-    /(gemini-1\.5|gemini-2|gemini-3|gemini-flash|gemini-pro|qwen[\d.]*-?vl|qwen[\d.]*-?omni|doubao.*vision|doubao.*seed|glm-4v|gpt-4o|gpt-4\.1|gpt-5|claude-3|claude-4|kimi-latest|vision)/.test(
-      id,
-    );
-  const isReasonName = /(deepseek-reasoner|deepseek-r1|\br1\b|\bo1\b|\bo3\b|qwq|thinking)/.test(id);
-
-  if (verified === true) {
-    return { label: "实测支持视觉直看（自动模式将跳过 OCR）", tone: "vision" };
-  }
-  if (verified === false) {
-    return { label: "实测仅文本模式（将启用 OCR + 两阶段导演思考）", tone: "text" };
-  }
-  if (isVisionName) {
-    return { label: "支持视觉画面直看（免 OCR，点「测试连接」可实测接口）", tone: "vision" };
-  }
-  if (isReasonName) {
-    return { label: "深度推理模型（将走 OCR + 两阶段深度剧情思考）", tone: "reasoning" };
-  }
-  return { label: "文本剧情模型（将走 OCR + 两阶段深度思考 + 本地静音卡点）", tone: "text" };
-}
-
-const VENDOR_SHORT_LABELS: Record<AiVendorId, string> = {
-  deepseek: "DeepSeek",
-  doubao: "豆包方舟",
-  qwen: "通义千问",
-  kimi: "Kimi",
-  gemini: "Gemini",
-  custom: "自定义接口",
-};
-
 export function SettingsSheet({
   open,
   onClose,
-  settings,
+  env,
+  providerRegistry,
+  onRegistryUpdated,
+  onToast,
   cfgDraftsRoot,
   setCfgDraftsRoot,
   cfgOutrosDir,
   setCfgOutrosDir,
-  cfgVendor,
-  onSelectVendor,
-  cfgBaseUrl,
-  setCfgBaseUrl,
-  cfgModel,
-  setCfgModel,
-  cfgApiKey,
-  setCfgApiKey,
+  cfgPortraitOutrosDir,
+  setCfgPortraitOutrosDir,
+  cfgLandscapeOutrosDir,
+  setCfgLandscapeOutrosDir,
+  cfgMaxAiJobs,
+  setCfgMaxAiJobs,
+  cfgMaxMediaJobs,
+  setCfgMaxMediaJobs,
+  cfgEnableHardwareAccel,
+  setCfgEnableHardwareAccel,
+  cfgExportAuditByDefault,
+  setCfgExportAuditByDefault,
+  cfgFileNamingTemplate,
+  setCfgFileNamingTemplate,
+  cfgDefaultStartPage,
+  setCfgDefaultStartPage,
+  cfgMashupNamingTemplate,
+  setCfgMashupNamingTemplate,
   aiTestStatus,
-  fetchedModels,
-  fetchingModels,
-  onFetchModels,
   onPickDraftsRoot,
   onPickOutrosDir,
-  onClearApiKey,
-  onTestAi,
+  onPickPortraitOutros,
+  onPickLandscapeOutros,
   onExportDiagnostics,
   onSaveSettings,
 }: SettingsSheetProps) {
-  const [modelSearch, setModelSearch] = useState("");
+  const [activeTab, setActiveTab] = useState<SettingsTabId>("ai");
+  const [storageHealth, setStorageHealth] = useState<StorageHealthDto | null>(null);
+  const [loadingStorage, setLoadingStorage] = useState(false);
+  const [clearingScope, setClearingScope] = useState<string | null>(null);
 
-  const filteredModels = fetchedModels.filter((m) =>
-    modelSearch.trim()
-      ? m.id.toLowerCase().includes(modelSearch.trim().toLowerCase()) ||
-        m.capabilityLabel.toLowerCase().includes(modelSearch.trim().toLowerCase())
-      : true,
-  );
+  const refreshStorageHealth = async () => {
+    setLoadingStorage(true);
+    try {
+      const h = await window.muxi.getStorageHealth();
+      setStorageHealth(h);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingStorage(false);
+    }
+  };
 
-  const selectedProfile = settings?.vendorProfiles?.find((p) => p.vendor === cfgVendor);
-  const configuredCount = (settings?.vendorProfiles ?? []).filter((p) => p.hasApiKey).length;
-  const isSameAsSavedModel = (selectedProfile?.model ?? settings?.aiModel) === cfgModel.trim();
-  const capHint = modelCapabilityHint(
-    cfgModel,
-    isSameAsSavedModel ? selectedProfile?.visionVerified ?? null : null,
-  );
+  useEffect(() => {
+    if (open && activeTab === "prefs") {
+      void refreshStorageHealth();
+    }
+  }, [open, activeTab]);
+
+  const handleClearCache = async (scope: "previews" | "all") => {
+    setClearingScope(scope);
+    try {
+      const res = await window.muxi.clearAppCaches(scope);
+      setStorageHealth(res.health);
+      onToast?.(
+        res.removedFiles > 0
+          ? `已清理 ${res.removedFiles} 个缓存文件，释放 ${fmtBytes(res.freedBytes)}`
+          : "当前缓存已非常干净，无需释放空间",
+        "success",
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+    } finally {
+      setClearingScope(null);
+    }
+  };
+
+  const tabs: Array<{ id: SettingsTabId; label: string; desc: string; icon: typeof Cpu }> = [
+    { id: "ai", label: "AI 模型中心", desc: "多中转站 · Magpie 导入", icon: Cpu },
+    { id: "paths", label: "片尾与目录", desc: "竖/横屏片尾 · 草稿路径", icon: Film },
+    { id: "prefs", label: "并发与系统", desc: "硬编 · 缓存 · 快捷键", icon: Sliders },
+  ];
 
   return (
     <AppleSheet
       open={open}
       onClose={onClose}
-      title="偏好设置与 AI 增强"
-      subtitle="支持拉取模型列表与自动检测视频直看能力 · 不填 Key 也能离线出片"
-      widthClass="max-w-xl"
+      title="偏好设置与 AI 模型中心"
+      subtitle="左侧切换模块：管理多自定义 AI 中转站、竖/横屏双片尾默认目录以及并发与命名偏好"
+      widthClass="max-w-4xl"
       footer={
         <>
           <button
@@ -149,379 +176,404 @@ export function SettingsSheet({
           </button>
           <button
             type="button"
-            onClick={() => void onTestAi()}
-            className="ios-btn-glass ios-press px-4 py-2 text-[12.5px] font-semibold"
-          >
-            测试连接 & 探测视觉能力
-          </button>
-          <button
-            type="button"
             onClick={() => void onSaveSettings()}
             className="ios-btn-primary ios-press px-6 py-2 text-[13px] font-semibold"
           >
-            保存设置
+            保存通用偏好
           </button>
         </>
       }
     >
-      {/* 分组 1：本地目录 */}
-      <div className="space-y-2">
-        <div
-          className="text-[11.5px] font-semibold tracking-wide px-1"
-          style={{ color: "var(--ios-label-3)" }}
-        >
-          默认文件夹路径
-        </div>
-
-        <div className="ios-subcard overflow-hidden">
-          <div className="px-3.5 py-2.5 space-y-1">
-            <label
-              className="text-[11.5px] font-semibold block"
-              style={{ color: "var(--ios-label-2)" }}
-            >
-              默认剪映草稿目录
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={cfgDraftsRoot}
-                title={cfgDraftsRoot}
-                onChange={(e) => setCfgDraftsRoot(e.target.value)}
-                className="ios-input flex-1 min-w-0 px-3 py-1.5 text-[12px] font-mono select-text"
-              />
+      <div className="grid grid-cols-12 gap-4 min-h-[480px]">
+        {/* Left macOS-style Settings Navigation Rail */}
+        <nav className="col-span-12 md:col-span-3 space-y-1.5">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
               <button
+                key={tab.id}
                 type="button"
-                onClick={() => void onPickDraftsRoot()}
-                className="ios-btn-tinted ios-press px-3 py-1.5 text-[12px] font-semibold flex items-center gap-1 shrink-0"
-              >
-                <FolderOpen size={13} />
-                <span>浏览</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="ios-grouped-divider" />
-
-          <div className="px-3.5 py-2.5 space-y-1">
-            <label
-              className="text-[11.5px] font-semibold block"
-              style={{ color: "var(--ios-label-2)" }}
-            >
-              常用片尾文件夹（开启首页片尾开关时自动带出）
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={cfgOutrosDir}
-                title={cfgOutrosDir}
-                onChange={(e) => setCfgOutrosDir(e.target.value)}
-                className="ios-input flex-1 min-w-0 px-3 py-1.5 text-[12px] font-mono select-text"
-              />
-              <button
-                type="button"
-                onClick={() => void onPickOutrosDir()}
-                className="ios-btn-tinted ios-press px-3 py-1.5 text-[12px] font-semibold flex items-center gap-1 shrink-0"
-              >
-                <FolderOpen size={13} />
-                <span>浏览</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 分组 2：多供应商 AI 选片与独立 API Key 库 */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 ios-squircle ios-icon-ai flex items-center justify-center">
-              <Sparkles size={13} />
-            </div>
-            <span className="text-[12.5px] font-semibold">
-              多供应商 AI 模型库（独立保存各自 API Key）
-            </span>
-          </div>
-          <span
-            className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1"
-            style={
-              configuredCount > 0
-                ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
-                : { background: "var(--ios-inset)", color: "var(--ios-label-3)" }
-            }
-          >
-            <KeyRound size={10} />
-            <span>已存 {configuredCount} 个密钥</span>
-          </span>
-        </div>
-
-        <p className="text-[12px] px-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
-          每个供应商的 API Key、接口地址与模型名独立加密保存，切换厂商随时复用不覆盖；视觉模型自动跳过 OCR 直看画面。
-        </p>
-
-        <div className="ios-subcard overflow-hidden">
-          <div className="px-3.5 py-2.5 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label
-                className="text-[11.5px] font-semibold block"
-                style={{ color: "var(--ios-label-2)" }}
-              >
-                选择或切换供应商（绿点表示已存密钥）
-              </label>
-              {settings?.aiVendor === cfgVendor && selectedProfile?.hasApiKey && (
-                <span
-                  className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
-                  style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-                >
-                  当前生效中
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {AI_VENDOR_PRESETS.map((preset) => {
-                const profile = settings?.vendorProfiles?.find((p) => p.vendor === preset.id);
-                const selected = cfgVendor === preset.id;
-                const isActiveVendor = settings?.aiVendor === preset.id && profile?.hasApiKey;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onSelectVendor(preset.id)}
-                    aria-pressed={selected}
-                    className="ios-press px-2.5 py-1.5 rounded-2xl text-left flex items-center justify-between gap-1.5 transition-all"
-                    style={
-                      selected
-                        ? {
-                            background: "var(--ios-blue-tint)",
-                            color: "var(--ios-blue-text)",
-                            boxShadow: "inset 0 0 0 1.5px var(--ios-blue)",
-                          }
-                        : {
-                            background: "var(--ios-card)",
-                            color: "var(--ios-label)",
-                            boxShadow: "inset 0 0 0 1px var(--ios-separator)",
-                          }
-                    }
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                          background: profile?.hasApiKey
-                            ? "var(--ios-green)"
-                            : "var(--ios-separator-strong)",
-                        }}
-                        title={profile?.hasApiKey ? "已加密保存 API Key" : "尚未保存 API Key"}
-                      />
-                      <span className="text-[12px] font-semibold truncate">
-                        {VENDOR_SHORT_LABELS[preset.id]}
-                      </span>
-                    </span>
-                    {isActiveVendor && (
-                      <Check size={12} className="shrink-0" style={{ color: "var(--ios-blue-text)" }} />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="ios-grouped-divider" />
-
-          <div className="px-3.5 py-2.5 space-y-1">
-            <label
-              className="text-[11.5px] font-semibold block"
-              style={{ color: "var(--ios-label-2)" }}
-            >
-              {VENDOR_SHORT_LABELS[cfgVendor]} API Key{" "}
-              {selectedProfile?.hasApiKey && (
-                <span className="font-normal" style={{ color: "var(--ios-green-text)" }}>
-                  （已加密保存 {selectedProfile.apiKeyMasked}）
-                </span>
-              )}
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={cfgApiKey}
-                onChange={(e) => setCfgApiKey(e.target.value)}
-                placeholder={
-                  selectedProfile?.hasApiKey
-                    ? "留空保持该厂商原密钥，输入新密钥则更新"
-                    : `粘贴 ${VENDOR_SHORT_LABELS[cfgVendor]} 的 sk-... 密钥`
-                }
-                className="ios-input flex-1 min-w-0 px-3 py-1.5 text-[12px] select-text"
-              />
-              {selectedProfile?.hasApiKey && (
-                <button
-                  type="button"
-                  onClick={() => void onClearApiKey()}
-                  className="ios-press px-3 py-1.5 rounded-xl text-[12px] font-semibold shrink-0"
-                  style={{
-                    background: "var(--ios-red-tint)",
-                    color: "var(--ios-red-text)",
-                  }}
-                >
-                  清除此项
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="ios-grouped-divider" />
-
-          {/* 接口地址 + 模型名称 + 拉取模型列表（统一底线对齐） */}
-          <div className="px-3.5 py-2.5 space-y-2">
-            <div className="grid grid-cols-12 gap-3 items-end">
-              <div className="col-span-7 space-y-1">
-                <div className="h-5 flex items-center">
-                  <label
-                    className="text-[11.5px] font-semibold block"
-                    style={{ color: "var(--ios-label-2)" }}
-                  >
-                    接口地址
-                  </label>
-                </div>
-                <input
-                  type="text"
-                  value={cfgBaseUrl}
-                  title={cfgBaseUrl}
-                  onChange={(e) => setCfgBaseUrl(e.target.value)}
-                  className="ios-input w-full px-3 py-1.5 text-[11.5px] font-mono select-text"
-                />
-              </div>
-              <div className="col-span-5 space-y-1">
-                <div className="h-5 flex items-center justify-between gap-1">
-                  <label
-                    className="text-[11.5px] font-semibold block"
-                    style={{ color: "var(--ios-label-2)" }}
-                  >
-                    模型名称
-                  </label>
-                  <button
-                    type="button"
-                    disabled={fetchingModels}
-                    onClick={() => void onFetchModels()}
-                    className="ios-press text-[11px] font-semibold flex items-center gap-1 shrink-0"
-                    style={{ color: "var(--ios-blue-text)" }}
-                  >
-                    {fetchingModels ? (
-                      <Loader2 size={11} className="animate-spin" />
-                    ) : (
-                      <RefreshCw size={11} />
-                    )}
-                    <span>{fetchingModels ? "拉取中…" : "获取模型列表"}</span>
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  value={cfgModel}
-                  title={cfgModel}
-                  onChange={(e) => setCfgModel(e.target.value)}
-                  className="ios-input w-full px-3 py-1.5 text-[11.5px] font-mono select-text"
-                />
-              </div>
-            </div>
-
-            {/* 模型能力识别胶囊 */}
-            <div className="flex items-center">
-              <span
-                className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full"
+                onClick={() => setActiveTab(tab.id)}
+                className="w-full ios-press text-left px-3 py-2.5 rounded-2xl flex items-center gap-2.5 transition-all"
                 style={
-                  capHint.tone === "vision"
-                    ? { background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }
-                    : capHint.tone === "reasoning"
-                    ? { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
-                    : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                  active
+                    ? {
+                        background: "var(--ios-blue-tint)",
+                        color: "var(--ios-blue-text)",
+                        boxShadow: "inset 0 0 0 1px var(--ios-blue)",
+                      }
+                    : {
+                        background: "var(--ios-inset)",
+                        color: "var(--ios-label)",
+                      }
                 }
               >
-                {capHint.tone === "vision" ? <Eye size={12} /> : <Brain size={12} />}
-                <span>{capHint.label}</span>
-              </span>
-            </div>
+                <div
+                  className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"
+                  style={
+                    active
+                      ? { background: "var(--ios-blue)", color: "#fff" }
+                      : { background: "var(--ios-card)", color: "var(--ios-label-2)" }
+                  }
+                >
+                  <Icon size={14} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-bold truncate">{tab.label}</div>
+                  <div className="text-[10.5px] truncate opacity-75">{tab.desc}</div>
+                </div>
+              </button>
+            );
+          })}
 
-            {/* 拉取到的远端模型清单（带视频理解标签，支持搜索点击直选） */}
-            {fetchedModels.length > 0 && (
-              <div
-                className="rounded-xl p-2.5 space-y-2"
-                style={{
-                  background: "var(--ios-card)",
-                  border: "1px solid var(--ios-separator)",
-                }}
-              >
-                <div className="relative">
-                  <Search
-                    size={12}
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2"
-                    style={{ color: "var(--ios-label-3)" }}
-                  />
+          {aiTestStatus && (
+            <div
+              className="mt-3 rounded-xl px-3 py-2 text-[11px] leading-relaxed font-medium"
+              style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+            >
+              {aiTestStatus}
+            </div>
+          )}
+        </nav>
+
+        {/* Right Content Pane */}
+        <div className="col-span-12 md:col-span-9 space-y-4">
+          {activeTab === "ai" && (
+            <ProviderRegistryPanel
+              registry={providerRegistry}
+              onRegistryUpdated={onRegistryUpdated}
+            />
+          )}
+
+          {activeTab === "paths" && (
+            <div className="space-y-3">
+              <div className="ios-subcard p-4 space-y-3 text-[12px]">
+                <div className="text-[13px] font-bold">剪映草稿根目录</div>
+                <div className="flex gap-2">
                   <input
                     type="text"
-                    value={modelSearch}
-                    onChange={(e) => setModelSearch(e.target.value)}
-                    placeholder={`搜索 ${fetchedModels.length} 个可用模型（支持视觉直看的已置顶）…`}
-                    className="ios-input w-full pl-7 pr-3 py-1 text-[11.5px]"
+                    value={cfgDraftsRoot}
+                    title={cfgDraftsRoot}
+                    onChange={(e) => setCfgDraftsRoot(e.target.value)}
+                    className="ios-input flex-1 min-w-0 px-3 py-1.5 text-[12px] font-mono select-text"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void onPickDraftsRoot()}
+                    className="ios-btn-tinted ios-press px-3 py-1.5 text-[12px] font-semibold flex items-center gap-1 shrink-0"
+                  >
+                    <FolderOpen size={13} />
+                    <span>浏览</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="ios-subcard p-4 space-y-3.5 text-[12px]">
+                <div>
+                  <div className="text-[13px] font-bold">默认自有片尾配置（支持竖屏 / 横屏自动匹配）</div>
+                  <div className="text-[11px] mt-0.5" style={{ color: "var(--ios-label-3)" }}>
+                    分别指定竖屏 (9:16) 与横屏 (16:9) 片尾视频或文件夹后，混剪会自动按原片方向选择对应片尾，也支持随时关闭片尾。
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11.5px] font-semibold" style={{ color: "var(--ios-label-2)" }}>
+                      竖屏片尾默认路径 (9:16)
+                    </label>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void onPickPortraitOutros("file")}
+                        className="ios-btn-tinted ios-press px-2.5 py-0.5 text-[11px] font-semibold"
+                      >
+                        选视频文件
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onPickPortraitOutros("dir")}
+                        className="ios-btn-glass ios-press px-2.5 py-0.5 text-[11px] font-medium"
+                      >
+                        选文件夹
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={cfgPortraitOutrosDir}
+                    title={cfgPortraitOutrosDir}
+                    onChange={(e) => setCfgPortraitOutrosDir(e.target.value)}
+                    placeholder="如 D:\片尾\竖屏片尾.mp4 或 D:\片尾\竖屏"
+                    className="ios-input w-full px-3 py-1.5 text-[11.5px] font-mono select-text"
                   />
                 </div>
 
-                <div className="max-h-40 overflow-y-auto ios-scroll space-y-1">
-                  {filteredModels.slice(0, 60).map((m) => {
-                    const selected = cfgModel.trim() === m.id;
-                    return (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11.5px] font-semibold" style={{ color: "var(--ios-label-2)" }}>
+                      横屏片尾默认路径 (16:9)
+                    </label>
+                    <div className="flex gap-1.5">
                       <button
-                        key={m.id}
                         type="button"
-                        onClick={() => setCfgModel(m.id)}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11.5px] transition-colors"
-                        style={{
-                          background: selected ? "var(--ios-blue-tint)" : "transparent",
-                          color: selected ? "var(--ios-blue-text)" : "var(--ios-label)",
-                        }}
+                        onClick={() => void onPickLandscapeOutros("file")}
+                        className="ios-btn-tinted ios-press px-2.5 py-0.5 text-[11px] font-semibold"
                       >
-                        <span className="font-mono truncate flex items-center gap-1.5 min-w-0">
-                          {selected && <Check size={12} className="shrink-0" />}
-                          <span className="truncate">{m.id}</span>
-                        </span>
-                        <span
-                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0"
-                          style={
-                            m.supportsVision
-                              ? {
-                                  background: "var(--ios-ai-tint)",
-                                  color: "var(--ios-ai-text)",
-                                }
-                              : m.supportsReasoning
-                              ? {
-                                  background: "var(--ios-blue-tint)",
-                                  color: "var(--ios-blue-text)",
-                                }
-                              : {
-                                  background: "var(--ios-inset)",
-                                  color: "var(--ios-label-3)",
-                                }
-                          }
-                        >
-                          {m.capabilityLabel}
-                        </span>
+                        选视频文件
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={() => void onPickLandscapeOutros("dir")}
+                        className="ios-btn-glass ios-press px-2.5 py-0.5 text-[11px] font-medium"
+                      >
+                        选文件夹
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={cfgLandscapeOutrosDir}
+                    title={cfgLandscapeOutrosDir}
+                    onChange={(e) => setCfgLandscapeOutrosDir(e.target.value)}
+                    placeholder="如 D:\片尾\横屏片尾.mp4 或 D:\片尾\横屏"
+                    className="ios-input w-full px-3 py-1.5 text-[11.5px] font-mono select-text"
+                  />
+                </div>
+
+                <div className="ios-grouped-divider" />
+
+                <div className="space-y-1.5">
+                  <label className="text-[11.5px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                    通用自有片尾池目录（短剧切片与混剪共用，自动扫描内含竖/横子目录）
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={cfgOutrosDir}
+                      title={cfgOutrosDir}
+                      onChange={(e) => setCfgOutrosDir(e.target.value)}
+                      className="ios-input flex-1 min-w-0 px-3 py-1.5 text-[11.5px] font-mono select-text"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void onPickOutrosDir()}
+                      className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1 shrink-0"
+                    >
+                      <FolderOpen size={12} />
+                      <span>浏览</span>
+                    </button>
+                  </div>
                 </div>
               </div>
-            )}
-          </div>
-        </div>
+            </div>
+          )}
 
-        {aiTestStatus && (
-          <div
-            className="rounded-xl px-3.5 py-2.5 text-[12px] font-medium leading-relaxed"
-            style={{
-              background: "var(--ios-blue-tint)",
-              color: "var(--ios-blue-text)",
-            }}
-          >
-            {aiTestStatus}
-          </div>
-        )}
+          {activeTab === "prefs" && (
+            <div className="space-y-3">
+              <div className="ios-subcard p-4 space-y-3.5 text-[12px]">
+                <div className="text-[13px] font-bold">任务并发与启动行为</div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <label className="space-y-1">
+                    <span className="text-[11.5px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                      云端 AI 并发（1–4）
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={4}
+                      value={cfgMaxAiJobs}
+                      onChange={(e) => setCfgMaxAiJobs(Math.max(1, Math.min(4, Number(e.target.value) || 3)))}
+                      className="ios-input w-full px-3 py-1.5 text-[12px] tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11.5px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                      本地媒体并发（1–4）
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={4}
+                      value={cfgMaxMediaJobs}
+                      onChange={(e) => setCfgMaxMediaJobs(Math.max(1, Math.min(4, Number(e.target.value) || 2)))}
+                      className="ios-input w-full px-3 py-1.5 text-[12px] tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11.5px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                      启动默认进入
+                    </span>
+                    <select
+                      value={cfgDefaultStartPage}
+                      onChange={(e) => setCfgDefaultStartPage(e.target.value as AppStartPage)}
+                      className="ios-input w-full px-3 py-1.5 text-[12px]"
+                    >
+                      <option value="home">双入口开始页（默认）</option>
+                      <option value="last">记住上次工作流</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div className="ios-subcard p-4 space-y-3.5 text-[12px]">
+                <div className="text-[13px] font-bold">成片文件命名模板与审计交付</div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="space-y-1">
+                    <span className="text-[11.5px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                      短剧切片命名模板
+                    </span>
+                    <input
+                      type="text"
+                      value={cfgFileNamingTemplate}
+                      onChange={(e) => setCfgFileNamingTemplate(e.target.value)}
+                      className="ios-input w-full px-3 py-1.5 text-[11.5px] font-mono select-text"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11.5px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                      多源混剪命名模板
+                    </span>
+                    <input
+                      type="text"
+                      value={cfgMashupNamingTemplate}
+                      onChange={(e) => setCfgMashupNamingTemplate(e.target.value)}
+                      className="ios-input w-full px-3 py-1.5 text-[11.5px] font-mono select-text"
+                    />
+                  </label>
+                </div>
+
+                <div className="ios-grouped-divider" />
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[12px] font-semibold" style={{ color: "var(--ios-label-2)" }}>
+                        启用 GPU 硬件编码加速（NVENC / QSV / AMF）
+                      </span>
+                      {env?.hardwareEncoderLabel && (
+                        <span
+                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                          style={
+                            env.hardwareEncoder && env.hardwareEncoder !== "libx264"
+                              ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                              : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                          }
+                        >
+                          当前探测：{env.hardwareEncoderLabel}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] block" style={{ color: "var(--ios-label-3)" }}>
+                      自动实测本机可用显卡加速 MP4 导出（提速 3–6 倍），不兼容时自动无感回退 CPU 软编
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={cfgEnableHardwareAccel}
+                    onChange={(e) => setCfgEnableHardwareAccel(e.target.checked)}
+                    aria-label="启用 GPU 硬件编码加速"
+                  />
+                </label>
+
+                <div className="ios-grouped-divider" />
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span className="text-[12px] font-semibold" style={{ color: "var(--ios-label-2)" }}>
+                    默认同步生成交付审计包（完整运行日志 .md + QC 联系表 + 原始记录 ZIP）
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={cfgExportAuditByDefault}
+                    onChange={(e) => setCfgExportAuditByDefault(e.target.checked)}
+                    aria-label="默认同步生成交付审计包"
+                  />
+                </label>
+              </div>
+
+              {/* v1.0 Storage & Cache Health Center */}
+              <div className="ios-subcard p-4 space-y-3 text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <HardDrive size={14} style={{ color: "var(--ios-blue-text)" }} />
+                    <span className="text-[13px] font-bold">存储与缓存健康中心</span>
+                    {storageHealth && (
+                      <span className="text-[11px] tabular-nums" style={{ color: "var(--ios-label-3)" }}>
+                        共占 {fmtBytes(storageHealth.totalSizeBytes)} · {storageHealth.sessionCount} 个历史项目 · {storageHealth.jobHistoryCount} 条任务记录
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loadingStorage}
+                    onClick={() => void refreshStorageHealth()}
+                    className="ios-btn-glass px-2.5 py-1 text-[11px] flex items-center gap-1"
+                  >
+                    <RefreshCw size={11} className={loadingStorage ? "animate-spin" : ""} />
+                    <span>刷新</span>
+                  </button>
+                </div>
+
+                {storageHealth && (
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11px]">
+                    <div className="rounded-xl px-2.5 py-2" style={{ background: "var(--ios-inset)" }}>
+                      <div style={{ color: "var(--ios-label-3)" }}>配置与历史库</div>
+                      <div className="font-bold tabular-nums mt-0.5">{fmtBytes(storageHealth.dbSizeBytes)}</div>
+                    </div>
+                    <div className="rounded-xl px-2.5 py-2" style={{ background: "var(--ios-inset)" }}>
+                      <div style={{ color: "var(--ios-label-3)" }}>临时预览/蒙版</div>
+                      <div className="font-bold tabular-nums mt-0.5">{fmtBytes(storageHealth.previewsSizeBytes)}</div>
+                    </div>
+                    <div className="rounded-xl px-2.5 py-2" style={{ background: "var(--ios-inset)" }}>
+                      <div style={{ color: "var(--ios-label-3)" }}>音视频分析缓存</div>
+                      <div className="font-bold tabular-nums mt-0.5">{fmtBytes(storageHealth.cacheSizeBytes)}</div>
+                    </div>
+                    <div className="rounded-xl px-2.5 py-2" style={{ background: "var(--ios-inset)" }}>
+                      <div style={{ color: "var(--ios-label-3)" }}>诊断日志</div>
+                      <div className="font-bold tabular-nums mt-0.5">{fmtBytes(storageHealth.logsSizeBytes)}</div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(clearingScope)}
+                    onClick={() => void handleClearCache("previews")}
+                    className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Trash2 size={12} />
+                    <span>{clearingScope === "previews" ? "清理中…" : "清理临时预览"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(clearingScope)}
+                    onClick={() => void handleClearCache("all")}
+                    className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Trash2 size={12} />
+                    <span>{clearingScope === "all" ? "清理中…" : "清理全部缓存（保留历史与配置）"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* v1.0 Keyboard Shortcuts Legend */}
+              <div
+                className="rounded-2xl px-3.5 py-2.5 text-[11px] flex flex-wrap items-center gap-x-4 gap-y-1.5"
+                style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
+              >
+                <span className="font-semibold flex items-center gap-1" style={{ color: "var(--ios-label)" }}>
+                  <Keyboard size={12} />
+                  <span>全局快捷键</span>
+                </span>
+                <span><kbd className="font-mono font-semibold">Ctrl+,</kbd> 偏好设置</span>
+                <span><kbd className="font-mono font-semibold">Ctrl+L</kbd> 运行日志</span>
+                <span><kbd className="font-mono font-semibold">Ctrl+H</kbd> 历史记录</span>
+                <span><kbd className="font-mono font-semibold">Esc</kbd> 关闭浮层</span>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </AppleSheet>
   );
@@ -531,7 +583,7 @@ interface HistorySheetProps {
   open: boolean;
   onClose: () => void;
   recentSessions: RecentSessionSummaryDto[];
-  onLoadRecent: (sessionId: string) => Promise<void>;
+  onLoadRecent: (item: RecentSessionSummaryDto) => Promise<void>;
 }
 
 export function HistorySheet({
@@ -544,8 +596,8 @@ export function HistorySheet({
     <AppleSheet
       open={open}
       onClose={onClose}
-      title="最近排片记录"
-      subtitle="点击任意记录即可秒速恢复排片方案继续微调或导出"
+      title="最近项目记录"
+      subtitle="支持一键恢复「短剧切片」或「多源混剪」历史方案继续微调或导出"
       widthClass="max-w-lg"
     >
       {recentSessions.length === 0 ? (
@@ -557,70 +609,58 @@ export function HistorySheet({
             <History size={22} />
           </div>
           <p className="text-[13px] font-medium" style={{ color: "var(--ios-label-2)" }}>
-            还没有历史排片记录
-          </p>
-          <p className="text-[12px]" style={{ color: "var(--ios-label-3)" }}>
-            完成一次排片后会自动归档到这里，方便随时复用。
+            还没有历史项目记录
           </p>
         </div>
       ) : (
         <div className="ios-subcard overflow-hidden">
-          {recentSessions.map((item, idx) => (
-            <div key={item.sessionId}>
-              {idx > 0 && <div className="ios-grouped-divider" />}
-              <button
-                type="button"
-                onClick={() => void onLoadRecent(item.sessionId)}
-                className="w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--ios-inset)]"
-              >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-[14px] truncate">
-                      《{item.dramaTitle}》
-                    </span>
-                    <span
-                      className="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 tabular-nums"
-                      style={{
-                        background: "var(--ios-blue-tint)",
-                        color: "var(--ios-blue-text)",
-                      }}
+          {recentSessions.map((item, idx) => {
+            const isMashup = item.workflowKind === "mashup";
+            return (
+              <div key={item.sessionId}>
+                {idx > 0 && <div className="ios-grouped-divider" />}
+                <button
+                  type="button"
+                  onClick={() => void onLoadRecent(item)}
+                  className="w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--ios-inset)]"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+                        style={
+                          isMashup
+                            ? { background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }
+                            : { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
+                        }
+                      >
+                        {isMashup ? "多源混剪" : "短剧切片"}
+                      </span>
+                      <span className="font-semibold text-[14px] truncate">
+                        《{item.dramaTitle}》
+                      </span>
+                      <span
+                        className="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 tabular-nums"
+                        style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
+                      >
+                        {item.clipCount} 条
+                      </span>
+                    </div>
+                    <div
+                      className="text-[11.5px] font-mono truncate"
+                      style={{ color: "var(--ios-label-3)" }}
                     >
-                      {item.clipCount} 条
-                    </span>
-                    <span
-                      className="text-[11px] px-2 py-0.5 rounded-full shrink-0"
-                      style={{
-                        background:
-                          item.plannerUsed === "cloud_ai"
-                            ? "var(--ios-ai-tint)"
-                            : "var(--ios-green-tint)",
-                        color:
-                          item.plannerUsed === "cloud_ai"
-                            ? "var(--ios-ai-text)"
-                            : "var(--ios-green-text)",
-                      }}
-                    >
-                      {item.plannerUsed === "cloud_ai" ? "AI 增强" : "离线本地"}
-                    </span>
+                      {item.episodesDir}
+                    </div>
+                    <div className="text-[11px] tabular-nums" style={{ color: "var(--ios-label-4)" }}>
+                      {new Date(item.updatedAt).toLocaleString()}
+                    </div>
                   </div>
-                  <div
-                    className="text-[11.5px] font-mono truncate"
-                    style={{ color: "var(--ios-label-3)" }}
-                  >
-                    {item.episodesDir}
-                  </div>
-                  <div className="text-[11px] tabular-nums" style={{ color: "var(--ios-label-4)" }}>
-                    {new Date(item.updatedAt).toLocaleString()}
-                  </div>
-                </div>
-                <ChevronRight
-                  size={16}
-                  style={{ color: "var(--ios-label-3)" }}
-                  className="shrink-0"
-                />
-              </button>
-            </div>
-          ))}
+                  <ChevronRight size={16} style={{ color: "var(--ios-label-3)" }} className="shrink-0" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
     </AppleSheet>

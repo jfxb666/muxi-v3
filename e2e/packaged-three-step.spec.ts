@@ -43,6 +43,29 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
   try {
     const page = await app.firstWindow();
 
+    // v0.6 Step 0: Unified Dual-Entry Launchpad loads cleanly on boot
+    await expect(page.getByTestId("home-launchpad")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("launch-series-btn")).toBeVisible();
+    await expect(page.getByTestId("launch-mashup-btn")).toBeVisible();
+
+    // Verify Magpie-style Multi-Provider Settings modal opens & allows adding a custom provider
+    await page.getByRole("button", { name: "设置" }).click();
+    await expect(page.getByTestId("magpie-provider-panel")).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "添加自定义提供商" }).click();
+    await expect(page.getByText(/已新增自定义提供商槽位/)).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "关闭弹窗" }).click();
+
+    // Verify Entry 2 (Multi-Source Mashup Remixer) renders and navigates back to Home cleanly
+    await page.getByTestId("launch-mashup-btn").click();
+    await expect(page.getByTestId("mashup-step1")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/时长硬约束控制台/)).toBeVisible();
+    await expect(page.getByText(/满血 AI 导演（推荐）/)).toBeVisible();
+    await page.getByRole("button", { name: "首页" }).click();
+    await expect(page.getByTestId("home-launchpad")).toBeVisible({ timeout: 10_000 });
+
+    // Enter Entry 1 (Original Short Drama Slicer)
+    await page.getByTestId("launch-series-btn").click();
+
     // Step 1: Bundled media engine must show ready even on stripped PATH
     await expect(page.getByText("内置媒体引擎就绪")).toBeVisible({ timeout: 20_000 });
 
@@ -65,11 +88,35 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     // Run zero-Key 4-clip planning (with real Windows native OCR running against bare Windows PATH!)
     await page.getByRole("button", { name: /一键智能排片/ }).click();
 
+    // Verify minimizable HUD button exists ("缩小到后台 · 新开短剧"), click it, verify JobDock appears & Step 1 stays interactive!
+    const minimizeBtn = page.getByRole("button", { name: /缩小到后台/ });
+    await expect(minimizeBtn).toBeVisible({ timeout: 10_000 });
+    await minimizeBtn.click();
+    await expect(page.getByRole("button", { name: "打开后台任务坞" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("放入短剧素材，一键自动成片")).toBeVisible();
+
+    // Wait for background job to finish in JobDock, expand and open Step 2 review
+    await expect(page.getByText(/1 部短剧已完成/)).toBeVisible({ timeout: 75_000 });
+    await page.getByRole("button", { name: "打开后台任务坞" }).click();
+    await page.getByRole("button", { name: "去审片" }).first().click();
+
     // Step 2: Plan preview, pacing badge, open/end frame thumbnails, audio preview, spawn variant & delete
-    await expect(page.getByText(/《演示短剧_婚礼换新娘》· 4 条排片方案/)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(/《演示短剧_婚礼换新娘》· 4 条排片方案/)).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("黄金前段 7:3")).toBeVisible();
     await expect(page.locator('img[alt="第 1 条开头画面"]')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('img[alt="第 1 条结尾画面"]')).toBeVisible({ timeout: 10_000 });
+
+    // Open RunLogDrawer and verify stage timing + markdown report render
+    await page.getByRole("button", { name: "运行日志" }).first().click();
+    const logDialog = page.getByRole("dialog", { name: /完整运行日志/ });
+    await expect(logDialog).toBeVisible({ timeout: 10_000 });
+    await expect(logDialog.getByText("改动 Diff 记录")).toBeVisible();
+    await page.getByRole("button", { name: "关闭弹窗" }).click();
+    await expect(logDialog).toBeHidden();
+
+    // Expand contrastive opening rationale drawer on clip #1
+    await page.getByRole("button", { name: /为什么选这个开头/ }).first().click();
+    await expect(page.getByText(/为什么前 3 秒抓人：/).first()).toBeVisible({ timeout: 5_000 });
 
     // Trigger opening 4s audio preview (proves real FFmpeg WAV snippet IPC works on bare PATH)
     const listenOpenBtn = page.getByRole("button", { name: /听开头 4s/ }).first();

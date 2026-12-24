@@ -4,13 +4,17 @@ import {
   ArrowRight,
   Brain,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   CopyPlus,
   Eye,
+  FileText,
   Info,
   Loader2,
+  RefreshCw,
   Shuffle,
   Sparkles,
   Square,
@@ -27,8 +31,10 @@ import type {
   CutPlanSessionDto,
   CutRowDto,
   PreviewClipFrameResultDto,
+  PreviewClipVideoResultDto,
 } from "../../../shared/duanju-ipc";
 import { DramaCoverageTimeline, fmtMinSec, fmtTimecode } from "./AppleUi";
+import type { ToastTone } from "./ToastHost";
 
 interface Step2ReviewProps {
   session: CutPlanSessionDto;
@@ -38,8 +44,13 @@ interface Step2ReviewProps {
   onTitleBlur: (clipNo: number, newTitle: string) => Promise<void>;
   onSpawnVariant: (clipNo: number) => Promise<void>;
   onSwapEnding: (clipNo: number) => Promise<void>;
+  onSwitchOpenAnchor?: (clipNo: number, startAnchorId: string) => Promise<void>;
+  onOpenRunLog?: () => void;
+  rerunningAi?: boolean;
+  onRerunAi?: () => Promise<void>;
   onDeleteClip: (clipNo: number) => Promise<void>;
   onExportSingleMp4: (clipNo: number) => Promise<void>;
+  onToast?: (message: string, tone?: ToastTone) => void;
 }
 
 function scoreBadgeStyle(score: number): { bg: string; color: string } {
@@ -60,12 +71,21 @@ export function Step2Review({
   onTitleBlur,
   onSpawnVariant,
   onSwapEnding,
+  onSwitchOpenAnchor,
+  onOpenRunLog,
+  rerunningAi,
+  onRerunAi,
   onDeleteClip,
   onExportSingleMp4,
+  onToast,
 }: Step2ReviewProps) {
   const [highlightedNo, setHighlightedNo] = useState<number | null>(null);
+  const [expandedRationaleNo, setExpandedRationaleNo] = useState<number | null>(null);
+  const [reportExpanded, setReportExpanded] = useState(false);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [loadingAudioKey, setLoadingAudioKey] = useState<string | null>(null);
+  const [loadingVideoKey, setLoadingVideoKey] = useState<string | null>(null);
+  const [videoPreview, setVideoPreview] = useState<PreviewClipVideoResultDto | null>(null);
   const [mutatingClipNo, setMutatingClipNo] = useState<number | null>(null);
   const [swappingClipNo, setSwappingClipNo] = useState<number | null>(null);
   const [lightboxFrame, setLightboxFrame] = useState<
@@ -156,6 +176,73 @@ export function Step2Review({
     });
   };
 
+  const handleOpenVideoPreview = async (row: CutRowDto, part: "open" | "end") => {
+    stopAudioPlayback();
+    const key = `${row.no}-${part}`;
+    setLoadingVideoKey(key);
+    try {
+      const res = await window.muxi.previewClipVideo({
+        sessionId: session.sessionId,
+        clipNo: row.no,
+        part,
+      });
+      setVideoPreview(res);
+    } catch (err) {
+      onToast?.(
+        `生成 5 秒音画试看失败：${err instanceof Error ? err.message : String(err)}`,
+        "warn",
+      );
+    } finally {
+      setLoadingVideoKey(null);
+    }
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (videoPreview) {
+          e.preventDefault();
+          setVideoPreview(null);
+          return;
+        }
+        if (lightboxFrame) {
+          e.preventDefault();
+          setLightboxFrame(null);
+          return;
+        }
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        Boolean(target?.isContentEditable);
+      if (isEditing || videoPreview || lightboxFrame || session.rows.length === 0) return;
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const curIdx = session.rows.findIndex((r) => r.no === highlightedNo);
+        const nextIdx =
+          e.key === "ArrowDown"
+            ? curIdx < 0
+              ? 0
+              : Math.min(session.rows.length - 1, curIdx + 1)
+            : curIdx <= 0
+            ? 0
+            : curIdx - 1;
+        const nextNo = session.rows[nextIdx].no;
+        setHighlightedNo(nextNo);
+        document
+          .getElementById(`muxi-clip-card-${nextNo}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [videoPreview, lightboxFrame, highlightedNo, session.rows]);
+
   const openReuseCount = new Map<string, number>();
   for (const r of session.rows) {
     const key = r.startAnchorId || r.openText;
@@ -199,6 +286,13 @@ export function Step2Review({
               <h1 className="text-[19px] font-bold tracking-tight">
                 《{session.dramaTitle}》· {session.rows.length} 条排片方案
               </h1>
+              <span
+                className="hidden md:inline-flex items-center text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0"
+                style={{ background: "var(--ios-inset)", color: "var(--ios-label-3)" }}
+                title="键盘上下方向键快速切换审片卡片"
+              >
+                ↑/↓ 切条
+              </span>
               <span
                 className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1 shrink-0"
                 style={{
@@ -338,25 +432,126 @@ export function Step2Review({
           </div>
         </div>
 
-        {/* AI 剧情思考与看片总结条 */}
-        {session.aiSummary && (
+        {/* AI 全剧导演策划总纲（支持展开查看主线、人物冲突、高潮分布与覆盖率审计） */}
+        {(session.directorReport || session.aiSummary) && (
           <div
-            className="rounded-2xl px-4 py-3 text-[12px] flex items-start gap-2.5"
+            className="rounded-2xl px-4 py-3 text-[12px] space-y-2"
             style={{
               background: "var(--ios-ai-tint)",
               border: "1px solid var(--ios-ai-border)",
               color: "var(--ios-label)",
             }}
           >
-            <Sparkles size={15} className="shrink-0 mt-0.5" style={{ color: "var(--ios-ai-text)" }} />
-            <div className="space-y-0.5 min-w-0">
-              <div className="font-semibold text-[11.5px]" style={{ color: "var(--ios-ai-text)" }}>
-                AI 剧情洞察{session.aiModelUsed ? `（${session.aiModelUsed}）` : ""}
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <Sparkles size={15} className="shrink-0 mt-0.5" style={{ color: "var(--ios-ai-text)" }} />
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 font-semibold text-[11.5px]" style={{ color: "var(--ios-ai-text)" }}>
+                    <span>AI 导演策划总纲{session.aiModelUsed ? `（${session.aiModelUsed}）` : ""}</span>
+                    {session.runLedgerSummary && (
+                      <span
+                        className="text-[10.5px] px-2 py-0.5 rounded-full tabular-nums"
+                        style={{
+                          background:
+                            session.runLedgerSummary.aiReadEpisodes >= session.runLedgerSummary.totalEpisodes &&
+                            session.runLedgerSummary.totalEpisodes > 0
+                              ? "var(--ios-green-tint)"
+                              : "var(--ios-inset)",
+                          color:
+                            session.runLedgerSummary.aiReadEpisodes >= session.runLedgerSummary.totalEpisodes &&
+                            session.runLedgerSummary.totalEpisodes > 0
+                              ? "var(--ios-green-text)"
+                              : "var(--ios-label-2)",
+                        }}
+                      >
+                        实读 {session.runLedgerSummary.aiReadEpisodes}/{session.runLedgerSummary.totalEpisodes} 集
+                      </span>
+                    )}
+                    {session.runLedgerSummary && session.runLedgerSummary.audioGateRounds > 0 && (
+                      <span
+                        className="text-[10.5px] px-2 py-0.5 rounded-full tabular-nums"
+                        style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+                      >
+                        04 复核 {session.runLedgerSummary.audioGateRounds} 轮 · {session.runLedgerSummary.diffCount} 处记录
+                      </span>
+                    )}
+                  </div>
+                  <p className="leading-relaxed select-text" style={{ color: "var(--ios-label-2)" }}>
+                    {session.directorReport?.logline || session.aiSummary}
+                  </p>
+                </div>
               </div>
-              <p className="leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-                {session.aiSummary}
-              </p>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onRerunAi && (
+                  <button
+                    type="button"
+                    disabled={Boolean(rerunningAi)}
+                    onClick={() => void onRerunAi()}
+                    className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
+                    style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
+                    title="复用本地字幕与音频缓存，直接用当前选中的云端 AI 模型重新排片（免重跑 OCR）"
+                  >
+                    {rerunningAi ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                    <span>{rerunningAi ? "重审中…" : "重新 AI 审核"}</span>
+                  </button>
+                )}
+                {onOpenRunLog && (
+                  <button
+                    type="button"
+                    onClick={onOpenRunLog}
+                    className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1"
+                    style={{ background: "var(--ios-card)", color: "var(--ios-blue-text)" }}
+                  >
+                    <FileText size={11} />
+                    <span>运行日志</span>
+                  </button>
+                )}
+                {session.directorReport && (
+                  <button
+                    type="button"
+                    onClick={() => setReportExpanded((v) => !v)}
+                    className="ios-press px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1"
+                    style={{ background: "var(--ios-card)", color: "var(--ios-label-2)" }}
+                  >
+                    <span>{reportExpanded ? "收起总纲" : "展开剧情"}</span>
+                    {reportExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {reportExpanded && session.directorReport && (
+              <div
+                className="pt-2 space-y-1.5 text-[11.5px] leading-relaxed select-text"
+                style={{ borderTop: "1px solid var(--ios-ai-border)", color: "var(--ios-label-2)" }}
+              >
+                {session.directorReport.mainPlot && (
+                  <div>
+                    <strong style={{ color: "var(--ios-label)" }}>全剧脉络：</strong>
+                    {session.directorReport.mainPlot}
+                  </div>
+                )}
+                {session.directorReport.characterConflicts.length > 0 && (
+                  <div>
+                    <strong style={{ color: "var(--ios-label)" }}>人物冲突：</strong>
+                    {session.directorReport.characterConflicts.join("；")}
+                  </div>
+                )}
+                {session.directorReport.climaxMap.length > 0 && (
+                  <div>
+                    <strong style={{ color: "var(--ios-label)" }}>高潮爽点分布：</strong>
+                    {session.directorReport.climaxMap.join("；")}
+                  </div>
+                )}
+                {session.directorReport.pacingRationale && (
+                  <div>
+                    <strong style={{ color: "var(--ios-label)" }}>本批排布逻辑：</strong>
+                    {session.directorReport.pacingRationale}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -446,6 +641,7 @@ export function Step2Review({
                   </span>
 
                   <input
+                    key={`${session.sessionId}-${row.no}-${row.title}`}
                     type="text"
                     defaultValue={row.title}
                     title={row.title}
@@ -468,6 +664,29 @@ export function Step2Review({
                     EP{row.startEpisodeNum} {fmtTimecode(row.startLocalSec)} → EP
                     {row.endEpisodeNum} {fmtTimecode(row.endLocalSec)}
                   </span>
+
+                  {row.origin && (
+                    <span
+                      className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+                      style={
+                        row.origin === "local_fallback"
+                          ? { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
+                          : row.origin === "audio_gate_repaired"
+                          ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                          : row.origin === "user_edited"
+                          ? { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
+                          : { background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }
+                      }
+                    >
+                      {row.origin === "local_fallback"
+                        ? "本地兜底"
+                        : row.origin === "audio_gate_repaired"
+                        ? "04 精修"
+                        : row.origin === "user_edited"
+                        ? "已微调"
+                        : "AI 严选"}
+                    </span>
+                  )}
 
                   {row.storyArc && (
                     <span
@@ -694,6 +913,11 @@ export function Step2Review({
                       >
                         「{row.openText}」
                       </p>
+                      {row.openZh && (
+                        <p className="text-[11.5px] font-medium leading-snug select-text line-clamp-2" style={{ color: "var(--ios-blue-text)" }}>
+                          译：{row.openZh}
+                        </p>
+                      )}
                       <p
                         className="text-[11.5px] leading-relaxed line-clamp-2 opacity-85"
                         style={{ color: "var(--ios-label-2)" }}
@@ -738,6 +962,28 @@ export function Step2Review({
                           </button>
                         );
                       })()}
+
+                      <button
+                        type="button"
+                        disabled={loadingVideoKey === `${row.no}-open`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleOpenVideoPreview(row, "open");
+                        }}
+                        className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
+                        style={{
+                          background: "var(--ios-ai-tint)",
+                          color: "var(--ios-ai-text)",
+                        }}
+                        title="5 秒真实音画无缝试看本条高光开头"
+                      >
+                        {loadingVideoKey === `${row.no}-open` ? (
+                          <Loader2 size={10} className="animate-spin" />
+                        ) : (
+                          <Video size={10} />
+                        )}
+                        <span>看开头 5s</span>
+                      </button>
 
                       <button
                         type="button"
@@ -887,6 +1133,11 @@ export function Step2Review({
                       >
                         「{row.endText}」
                       </p>
+                      {row.endZh && (
+                        <p className="text-[11.5px] font-medium leading-snug select-text line-clamp-2" style={{ color: "var(--ios-green-text)" }}>
+                          译：{row.endZh}
+                        </p>
+                      )}
                       <p
                         className="text-[11.5px] leading-relaxed line-clamp-2 opacity-85"
                         style={{ color: "var(--ios-label-2)" }}
@@ -934,6 +1185,28 @@ export function Step2Review({
 
                       <button
                         type="button"
+                        disabled={loadingVideoKey === `${row.no}-end`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleOpenVideoPreview(row, "end");
+                        }}
+                        className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
+                        style={{
+                          background: "var(--ios-ai-tint)",
+                          color: "var(--ios-ai-text)",
+                        }}
+                        title="5 秒真实音画试看本条悬念收尾与静音落点"
+                      >
+                        {loadingVideoKey === `${row.no}-end` ? (
+                          <Loader2 size={10} className="animate-spin" />
+                        ) : (
+                          <Video size={10} />
+                        )}
+                        <span>看结尾 5s</span>
+                      </button>
+
+                      <button
+                        type="button"
                         disabled={swappingClipNo === row.no}
                         onClick={async (e) => {
                           e.stopPropagation();
@@ -978,6 +1251,111 @@ export function Step2Review({
                   </div>
                 </div>
               </div>
+
+              {/* 可展开：为什么选这个开头 & 同区间真实落选候选对比 */}
+              {row.rationale && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedRationaleNo((cur) => (cur === row.no ? null : row.no));
+                    }}
+                    className="w-full px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11.5px] font-medium transition-colors"
+                    style={{
+                      background: "var(--ios-inset)",
+                      color: "var(--ios-label-2)",
+                    }}
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Sparkles size={11} style={{ color: "var(--ios-ai-text)" }} />
+                      <span className="font-semibold" style={{ color: "var(--ios-ai-text)" }}>
+                        {row.rationale.hookCategory}
+                      </span>
+                      <span className="truncate opacity-85">
+                        为什么选这个开头 & 比别的好在哪（{row.rationale.rejectedOpenCandidates.length} 个落选对比）
+                      </span>
+                    </span>
+                    {expandedRationaleNo === row.no ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  </button>
+
+                  {expandedRationaleNo === row.no && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-2 ios-subcard p-3.5 space-y-2.5 text-[11.5px] leading-relaxed select-text"
+                    >
+                      <div>
+                        <strong style={{ color: "var(--ios-blue-text)" }}>为什么前 3 秒抓人：</strong>
+                        <span style={{ color: "var(--ios-label-2)" }}>{row.rationale.whyOpenWorks}</span>
+                      </div>
+                      {row.rationale.whyBetterThanAlternatives && (
+                        <div>
+                          <strong style={{ color: "var(--ios-label)" }}>对比结论：</strong>
+                          <span style={{ color: "var(--ios-label-2)" }}>{row.rationale.whyBetterThanAlternatives}</span>
+                        </div>
+                      )}
+                      {row.rationale.rejectedOpenCandidates.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="font-semibold text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+                            同区间真实落选候选（已通过引文真实性校验）：
+                          </div>
+                          {row.rationale.rejectedOpenCandidates.map((rej) => (
+                            <div
+                              key={rej.anchorId}
+                              className="rounded-xl px-3 py-2 flex items-start justify-between gap-2.5"
+                              style={{ background: "var(--ios-inset)" }}
+                            >
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono text-[10.5px] font-semibold" style={{ color: "var(--ios-label-3)" }}>
+                                    EP{rej.episodeNum} {fmtTimecode(rej.localSec)}
+                                  </span>
+                                  <span
+                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
+                                    style={{ background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }}
+                                  >
+                                    {rej.score.toFixed(1)} 分
+                                  </span>
+                                  <span className="font-medium truncate">「{rej.quote.slice(0, 72)}」</span>
+                                </div>
+                                {rej.zhTranslation && (
+                                  <div className="text-[11px]" style={{ color: "var(--ios-label-2)" }}>
+                                    译：{rej.zhTranslation}
+                                  </div>
+                                )}
+                                <div className="text-[11px]" style={{ color: "var(--ios-orange-text)" }}>
+                                  落选原因：{rej.whyWeaker}
+                                </div>
+                              </div>
+                              {onSwitchOpenAnchor && (
+                                <button
+                                  type="button"
+                                  onClick={() => void onSwitchOpenAnchor(row.no, rej.anchorId)}
+                                  className="ios-btn-glass ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold shrink-0"
+                                >
+                                  改用此开头
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {row.rationale.whyEndCliffhanger && (
+                        <div>
+                          <strong style={{ color: "var(--ios-green-text)" }}>结尾悬念依据：</strong>
+                          <span style={{ color: "var(--ios-label-2)" }}>{row.rationale.whyEndCliffhanger}</span>
+                        </div>
+                      )}
+                      {row.rationale.crossClipEcho && (
+                        <div>
+                          <strong style={{ color: "var(--ios-ai-text)" }}>跨条呼应：</strong>
+                          <span style={{ color: "var(--ios-label-2)" }}>{row.rationale.crossClipEcho}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </article>
           );
         })}
@@ -1075,6 +1453,44 @@ export function Step2Review({
                 </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* v1.1 原片短剧 5 秒真实音画试看浮层 */}
+      {videoPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4"
+          onClick={() => setVideoPreview(null)}
+        >
+          <div
+            className="ios-card max-w-md w-full p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[14px] font-bold truncate">{videoPreview.label}</div>
+                <div className="text-[11px] font-mono" style={{ color: "var(--ios-label-3)" }}>
+                  {videoPreview.width}×{videoPreview.height} · 片段 {videoPreview.durationSec.toFixed(1)}s（循环试看）
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVideoPreview(null)}
+                aria-label="关闭视频试看"
+                className="ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <video
+              src={videoPreview.videoDataUrl}
+              controls
+              autoPlay
+              loop
+              playsInline
+              className="w-full max-h-[65vh] rounded-2xl bg-black object-contain"
+            />
           </div>
         </div>
       )}
