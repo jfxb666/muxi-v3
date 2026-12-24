@@ -27,6 +27,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   CutPlanSessionDto,
   CutRowDto,
@@ -35,6 +36,7 @@ import type {
 } from "../../../shared/duanju-ipc";
 import { DramaCoverageTimeline, fmtMinSec, fmtTimecode } from "./AppleUi";
 import type { ToastTone } from "./ToastHost";
+import { VolumeGainSlider } from "./VolumeGainSlider";
 
 interface Step2ReviewProps {
   session: CutPlanSessionDto;
@@ -42,6 +44,8 @@ interface Step2ReviewProps {
   onNextToStep3: () => void;
   onNudge: (clipNo: number, target: "start" | "end", direction: -1 | 1) => Promise<void>;
   onTitleBlur: (clipNo: number, newTitle: string) => Promise<void>;
+  onAudioGainChange?: (clipNo: number, audioGainDb: number) => Promise<void>;
+  onBatchAudioGainChange?: (audioGainDb: number) => Promise<void>;
   onSpawnVariant: (clipNo: number) => Promise<void>;
   onSwapEnding: (clipNo: number) => Promise<void>;
   onSwitchOpenAnchor?: (clipNo: number, startAnchorId: string) => Promise<void>;
@@ -69,6 +73,8 @@ export function Step2Review({
   onNextToStep3,
   onNudge,
   onTitleBlur,
+  onAudioGainChange,
+  onBatchAudioGainChange,
   onSpawnVariant,
   onSwapEnding,
   onSwitchOpenAnchor,
@@ -690,7 +696,7 @@ export function Step2Review({
 
                   {row.storyArc && (
                     <span
-                      className="text-[11px] px-2 py-0.5 rounded-full truncate max-w-[180px]"
+                      className="text-[11px] px-2.5 py-0.5 rounded-full max-w-[360px] truncate"
                       style={{
                         background: "var(--ios-ai-tint)",
                         color: "var(--ios-ai-text)",
@@ -1267,15 +1273,17 @@ export function Step2Review({
                       color: "var(--ios-label-2)",
                     }}
                   >
-                    <span className="flex items-center gap-1.5 truncate">
-                      <Sparkles size={11} style={{ color: "var(--ios-ai-text)" }} />
-                      <span className="font-semibold" style={{ color: "var(--ios-ai-text)" }}>
-                        {row.rationale.hookCategory}
-                      </span>
-                      <span className="truncate opacity-85">
-                        为什么选这个开头 & 比别的好在哪（{row.rationale.rejectedOpenCandidates.length} 个落选对比）
-                      </span>
+                  <span className="flex items-center gap-1.5 min-w-0 flex-wrap text-left">
+                    <Sparkles size={11} style={{ color: "var(--ios-ai-text)" }} className="shrink-0" />
+                    <span className="font-semibold" style={{ color: "var(--ios-ai-text)" }}>
+                      {row.storyArc && row.storyArc.length > row.rationale.hookCategory.length
+                        ? row.storyArc
+                        : row.rationale.hookCategory}
                     </span>
+                    <span className="opacity-85">
+                      为什么选这个开头 & 比别的好在哪（{row.rationale.rejectedOpenCandidates.length} 个落选对比）
+                    </span>
+                  </span>
                     {expandedRationaleNo === row.no ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                   </button>
 
@@ -1356,6 +1364,35 @@ export function Step2Review({
                   )}
                 </div>
               )}
+              {/* 单条人声音量调节条（-6dB ~ +6dB，60fps 实时读数，支持同步到全剧） */}
+              {onAudioGainChange && (
+                <VolumeGainSlider
+                  compact
+                  label="人声音量"
+                  valueDb={row.audioGainDb ?? 0}
+                  ariaLabel={`第 ${row.no} 条人声音量调节`}
+                  onCommit={(nextDb) => void onAudioGainChange(row.no, nextDb)}
+                  extraActions={
+                    onBatchAudioGainChange ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const g = row.audioGainDb ?? 0;
+                          await onBatchAudioGainChange(g);
+                          onToast?.(
+                            `已将音量 ${g > 0 ? "+" : ""}${g.toFixed(1)} dB 同步到全部 ${session.rows.length} 条`,
+                            "success",
+                          );
+                        }}
+                        className="ios-btn-tinted px-2 py-0.5 text-[10.5px] font-semibold"
+                        title="把当前条的音量增益一键应用到本剧所有条"
+                      >
+                        应用到全部条
+                      </button>
+                    ) : undefined
+                  }
+                />
+              )}
             </article>
           );
         })}
@@ -1373,127 +1410,134 @@ export function Step2Review({
         </button>
       </div>
 
-      {/* Apple Liquid Glass 高清原帧放大审片弹窗 */}
-      {(lightboxFrame || loadingFrame) && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="高清原帧预览"
-          onClick={() => !loadingFrame && setLightboxFrame(null)}
-          className="fixed inset-0 z-50 ios-sheet-backdrop flex items-center justify-center p-6"
-        >
+      {/* Apple Liquid Glass 高清原帧放大审片弹窗（Portal 到 body 根部，不受 ios-page-enter 滚动偏移影响） */}
+      {(lightboxFrame || loadingFrame) &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="ios-sheet w-full max-w-md p-4 space-y-3"
+            role="dialog"
+            aria-modal="true"
+            aria-label="高清原帧预览"
+            onClick={() => !loadingFrame && setLightboxFrame(null)}
+            className="fixed inset-0 z-[90] ios-sheet-backdrop flex items-center justify-center p-6"
           >
-            {loadingFrame || !lightboxFrame ? (
-              <div className="py-16 flex flex-col items-center justify-center gap-2.5">
-                <Loader2 size={24} className="animate-spin" style={{ color: "var(--ios-blue)" }} />
-                <span className="text-[12.5px]" style={{ color: "var(--ios-label-2)" }}>
-                  正在抽取 540×960 高清原帧…
-                </span>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-bold truncate">{lightboxFrame.label}</div>
-                    <div
-                      className="text-[11.5px] font-mono tabular-nums"
-                      style={{ color: "var(--ios-label-3)" }}
-                    >
-                      EP{lightboxFrame.episodeNum} @ {fmtTimecode(lightboxFrame.localSec)}（abs{" "}
-                      {lightboxFrame.absSec.toFixed(1)}s）
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="ios-sheet w-full max-w-md p-4 space-y-3"
+            >
+              {loadingFrame || !lightboxFrame ? (
+                <div className="py-16 flex flex-col items-center justify-center gap-2.5">
+                  <Loader2 size={24} className="animate-spin" style={{ color: "var(--ios-blue)" }} />
+                  <span className="text-[12.5px]" style={{ color: "var(--ios-label-2)" }}>
+                    正在抽取 540×960 高清原帧…
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-bold truncate">{lightboxFrame.label}</div>
+                      <div
+                        className="text-[11.5px] font-mono tabular-nums"
+                        style={{ color: "var(--ios-label-3)" }}
+                      >
+                        EP{lightboxFrame.episodeNum} @ {fmtTimecode(lightboxFrame.localSec)}（abs{" "}
+                        {lightboxFrame.absSec.toFixed(1)}s）
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setLightboxFrame(null)}
+                      aria-label="关闭原帧预览"
+                      className="ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                    >
+                      <X size={14} />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setLightboxFrame(null)}
-                    aria-label="关闭原帧预览"
-                    className="ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+
+                  <div className="flex justify-center">
+                    <img
+                      src={lightboxFrame.imageDataUrl}
+                      alt={lightboxFrame.label}
+                      className="max-h-[60vh] rounded-2xl object-contain shadow-lg"
+                      style={{ border: "1px solid var(--ios-separator-strong)" }}
+                    />
+                  </div>
+
+                  <div
+                    className="rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    style={{ background: "var(--ios-subcard)" }}
                   >
-                    <X size={14} />
-                  </button>
-                </div>
-
-                <div className="flex justify-center">
-                  <img
-                    src={lightboxFrame.imageDataUrl}
-                    alt={lightboxFrame.label}
-                    className="max-h-[60vh] rounded-2xl object-contain shadow-lg"
-                    style={{ border: "1px solid var(--ios-separator-strong)" }}
-                  />
-                </div>
-
-                <div
-                  className="rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
-                  style={{ background: "var(--ios-subcard)" }}
-                >
-                  <p className="text-[12.5px] font-medium leading-snug select-text min-w-0">
-                    「{lightboxFrame.quote}」
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleAudio(lightboxFrame.row, lightboxFrame.part)}
-                    className="ios-press shrink-0 px-2.5 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
-                    style={{
-                      background:
-                        lightboxFrame.part === "open"
-                          ? "var(--ios-blue-tint)"
-                          : "var(--ios-green-tint)",
-                      color:
-                        lightboxFrame.part === "open"
-                          ? "var(--ios-blue-text)"
-                          : "var(--ios-green-text)",
-                    }}
-                  >
-                    <Volume2 size={11} />
-                    <span>{lightboxFrame.part === "open" ? "试听开头" : "试听结尾"}</span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* v1.1 原片短剧 5 秒真实音画试看浮层 */}
-      {videoPreview && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4"
-          onClick={() => setVideoPreview(null)}
-        >
-          <div
-            className="ios-card max-w-md w-full p-4 space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[14px] font-bold truncate">{videoPreview.label}</div>
-                <div className="text-[11px] font-mono" style={{ color: "var(--ios-label-3)" }}>
-                  {videoPreview.width}×{videoPreview.height} · 片段 {videoPreview.durationSec.toFixed(1)}s（循环试看）
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setVideoPreview(null)}
-                aria-label="关闭视频试看"
-                className="ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-              >
-                <X size={14} />
-              </button>
+                    <p className="text-[12.5px] font-medium leading-snug select-text min-w-0">
+                      「{lightboxFrame.quote}」
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleAudio(lightboxFrame.row, lightboxFrame.part)}
+                      className="ios-press shrink-0 px-2.5 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
+                      style={{
+                        background:
+                          lightboxFrame.part === "open"
+                            ? "var(--ios-blue-tint)"
+                            : "var(--ios-green-tint)",
+                        color:
+                          lightboxFrame.part === "open"
+                            ? "var(--ios-blue-text)"
+                            : "var(--ios-green-text)",
+                      }}
+                    >
+                      <Volume2 size={11} />
+                      <span>{lightboxFrame.part === "open" ? "试听开头" : "试听结尾"}</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
-            <video
-              src={videoPreview.videoDataUrl}
-              controls
-              autoPlay
-              loop
-              playsInline
-              className="w-full max-h-[65vh] rounded-2xl bg-black object-contain"
-            />
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
+
+      {/* v1.1 原片短剧 5 秒真实音画试看浮层（Portal 到 body 根部） */}
+      {videoPreview &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/62 backdrop-blur-md p-4"
+            onClick={() => setVideoPreview(null)}
+          >
+            <div
+              className="ios-sheet-panel max-w-md w-full p-4 space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[14px] font-bold truncate">{videoPreview.label}</div>
+                  <div className="text-[11px] font-mono" style={{ color: "var(--ios-label-3)" }}>
+                    {videoPreview.width}×{videoPreview.height} · 片段 {videoPreview.durationSec.toFixed(1)}s（循环试看）
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVideoPreview(null)}
+                  aria-label="关闭视频试看"
+                  className="ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="flex justify-center rounded-2xl overflow-hidden bg-black/90">
+                <video
+                  key={videoPreview.videoDataUrl}
+                  src={videoPreview.videoDataUrl}
+                  controls
+                  autoPlay
+                  loop
+                  playsInline
+                  className="max-h-[65vh] w-auto object-contain"
+                />
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

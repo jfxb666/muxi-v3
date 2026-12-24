@@ -291,6 +291,10 @@ export interface MashupDedupRecipeDto {
   addTransitionWhoosh: boolean;
   horizontalFlip: false;
   seed: number;
+  enableSmartFrameDrop?: boolean;
+  enableFlashTransition?: boolean;
+  enableHookTitleBanner?: boolean;
+  hookTitleText?: string;
 }
 
 export interface MashupOriginalityScoreDto {
@@ -323,6 +327,9 @@ export interface MashupClipDto {
   criticNote?: string;
   audioCheckOk: boolean;
   audioNote: string;
+  userVolumeGainDb?: number;
+  bgmFilePath?: string | null;
+  bgmVolumeDb?: number;
   hookText: string;
   endText: string;
   openThumbDataUrl?: string | null;
@@ -450,7 +457,7 @@ export interface RerunMashupAiInputDto {
 
 export interface AssetBankEntryDto {
   id: string;
-  kind: "outro" | "hook";
+  kind: "outro" | "hook" | "bgm";
   label: string;
   filePath: string;
   orientation: "portrait" | "landscape";
@@ -631,6 +638,65 @@ export interface ExportPublishKitResultDto {
   coversDir: string;
   coverCount: number;
   items: PublishKitClipItemDto[];
+}
+
+export interface ExportEncryptedBackupResultDto {
+  filePath: string;
+  providerCount: number;
+  assetCount: number;
+  kvCount: number;
+  sizeBytes: number;
+}
+
+export interface ImportEncryptedBackupResultDto {
+  providerCount: number;
+  assetCount: number;
+  kvCount: number;
+  settingsRestored: boolean;
+}
+
+export interface PublishedFingerprintRecordDto {
+  id: string;
+  dramaKey: string;
+  workflowKind: AppWorkflowKind;
+  hookSig: string;
+  endSig: string;
+  createdAt: string;
+}
+
+export interface UpdateInstallerAssetDto {
+  name: string;
+  downloadUrl: string;
+  sizeBytes: number;
+}
+
+export interface UpdateCheckResultDto {
+  status: "update_available" | "up_to_date" | "no_release_yet" | "error";
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  updateTier: "major" | "minor" | "patch";
+  releaseName: string;
+  publishedAt: string | null;
+  releaseNotes: string;
+  releasePageUrl: string;
+  installerAsset: UpdateInstallerAssetDto | null;
+  checkedAt: string;
+  errorMessage?: string;
+}
+
+export interface UpdateDownloadProgressDto {
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  message: string;
+}
+
+export interface UpdateDownloadResultDto {
+  ok: boolean;
+  filePath: string;
+  launched: boolean;
+  message: string;
 }
 
 export interface EpisodeItemDto {
@@ -865,6 +931,7 @@ export interface CutRowDto {
   startLeadSec: number;
   audioCheckOk: boolean;
   audioNote: string;
+  audioGainDb?: number;
   origin?: CutRowOrigin;
   openScore?: number;
   endScore?: number;
@@ -1027,6 +1094,7 @@ export interface UpdateClipRowInputDto {
   openText?: string;
   endText?: string;
   outroId?: string | null;
+  audioGainDb?: number;
 }
 
 export interface DraftVerifySummaryDto {
@@ -1253,6 +1321,7 @@ export const updateClipRowSchema = z.object({
   openText: z.string().optional(),
   endText: z.string().optional(),
   outroId: z.string().nullable().optional(),
+  audioGainDb: z.number().min(-6).max(6).optional(),
 });
 
 export const exportDraftInputSchema = z.object({
@@ -1460,6 +1529,15 @@ export const updateMashupClipSchema = z.object({
   customEndSec: z.number().min(5).optional(),
   outroId: z.string().nullable().optional(),
   depthMode: z.enum(["hook_swap", "deep_remix", "long_mine"]).optional(),
+  userVolumeGainDb: z.number().min(-6).max(6).optional(),
+  hookTrimDeltaSec: z.number().min(-2).max(2).optional(),
+  mineHookFromBody: z.boolean().optional(),
+  enableSmartFrameDrop: z.boolean().optional(),
+  enableFlashTransition: z.boolean().optional(),
+  enableHookTitleBanner: z.boolean().optional(),
+  hookTitleText: z.string().max(40).optional(),
+  bgmFilePath: z.string().nullable().optional(),
+  bgmVolumeDb: z.number().min(-30).max(-4).optional(),
   deleteClip: z.boolean().optional(),
 });
 
@@ -1487,7 +1565,7 @@ export const batchExportCompletedJobsSchema = z.object({
 
 export const saveAssetBankEntrySchema = z.object({
   id: z.string().optional(),
-  kind: z.enum(["outro", "hook"]),
+  kind: z.enum(["outro", "hook", "bgm"]),
   label: z.string().min(1).max(80),
   filePath: z.string().min(1),
   orientation: z.enum(["portrait", "landscape"]).optional(),
@@ -1605,6 +1683,15 @@ export interface DuanjuBridge {
     customEndSec?: number;
     outroId?: string | null;
     depthMode?: MashupDepthMode;
+    userVolumeGainDb?: number;
+    hookTrimDeltaSec?: number;
+    mineHookFromBody?: boolean;
+    enableSmartFrameDrop?: boolean;
+    enableFlashTransition?: boolean;
+    enableHookTitleBanner?: boolean;
+    hookTitleText?: string;
+    bgmFilePath?: string | null;
+    bgmVolumeDb?: number;
     deleteClip?: boolean;
   }): Promise<MashupPlanSessionDto>;
   previewMashupAudio(input: {
@@ -1624,7 +1711,7 @@ export interface DuanjuBridge {
   listAssetBank(): Promise<AssetBankEntryDto[]>;
   saveAssetBankEntry(input: {
     id?: string;
-    kind: "outro" | "hook";
+    kind: "outro" | "hook" | "bgm";
     label: string;
     filePath: string;
     orientation?: "portrait" | "landscape";
@@ -1653,7 +1740,35 @@ export interface DuanjuBridge {
     part: "open" | "end";
   }): Promise<PreviewClipVideoResultDto>;
   exportPublishKit(input: ExportPublishKitInputDto): Promise<ExportPublishKitResultDto>;
+  // v1.2 Encrypted Machine-Migration Backup & Dedup Fingerprint Stats
+  exportEncryptedBackup(input: {
+    passphrase: string;
+    filePath: string;
+  }): Promise<ExportEncryptedBackupResultDto>;
+  importEncryptedBackup(input: {
+    passphrase: string;
+    filePath: string;
+  }): Promise<ImportEncryptedBackupResultDto>;
+  getFingerprintStats(dramaTitle: string): Promise<{ count: number }>;
+  // v1.2 GitHub Releases Auto-Update Center
+  checkForUpdates(): Promise<UpdateCheckResultDto>;
+  downloadAndInstallUpdate(input: {
+    downloadUrl: string;
+    fileName: string;
+  }): Promise<UpdateDownloadResultDto>;
+  openReleasePage(url?: string): Promise<{ ok: boolean }>;
+  onUpdateDownloadProgress(callback: (event: UpdateDownloadProgressDto) => void): () => void;
 }
+
+export const encryptedBackupSchema = z.object({
+  passphrase: z.string().min(4, "迁移口令至少需要 4 位"),
+  filePath: z.string().min(1),
+});
+
+export const downloadUpdateSchema = z.object({
+  downloadUrl: z.string().url(),
+  fileName: z.string().min(1).max(160),
+});
 
 export const clearAppCachesSchema = z.enum(["previews", "analysis", "all"]);
 

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type {
   ExportMp4ResultDto,
@@ -16,7 +17,7 @@ import {
 } from "../media/ffmpeg";
 import { getAppSettings } from "../storage/app-store";
 import { auditExportedMp4, summarizeExportQc } from "./export-qc";
-import { clampMashupGainDb, clampMashupZoomRatio } from "./mashup-policy";
+import { clampMashupZoomRatio, computeEffectiveGainDb } from "./mashup-policy";
 
 /**
  * 多源爆款混剪 FFmpeg 渲染引擎（MashupRenderer）：
@@ -48,11 +49,33 @@ export function formatMashupOutputFileName(
   return `${sanitizeName(raw)}.mp4`;
 }
 
+function resolveSystemChineseFontPath(): string | null {
+  const candidates = [
+    "C:/Windows/Fonts/msyhbd.ttc",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/simhei.ttf",
+    "C:/Windows/Fonts/simsun.ttc",
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function escapeFfmpegFilterPath(rawPath: string): string {
+  return path
+    .resolve(rawPath)
+    .replace(/\\/g, "/")
+    .replace(/:/g, "\\:")
+    .replace(/'/g, "\\'");
+}
+
 function buildVideoChainForSegment(
   inputIdx: number,
   seg: MashupSegmentDto,
   clip: MashupClipDto,
   outLabel: string,
+  options?: { isFirstBodyAfterHook?: boolean; isFirstSegment?: boolean; bannerTextFilePath?: string | null },
 ): string {
   const W = clip.targetWidth;
   const H = clip.targetHeight;
@@ -60,6 +83,36 @@ function buildVideoChainForSegment(
   const speed = isOutro ? 1.0 : clip.dedupRecipe.speedRatio;
   // Strictly clamp dedup zoom to 1%–3% max via single-source-of-truth MashupPolicy
   const zoom = clampMashupZoomRatio(clip.dedupRecipe.zoomRatio, isOutro);
+  const segOutDur = Math.max(0.2, seg.durationSec / speed);
+
+  const postExtra: string[] = [];
+  if (!isOutro && clip.dedupRecipe.enableSmartFrameDrop) {
+    // Drop 1 out of every 17 frames while preserving original PTS timeline -> 0.000s A/V lip-sync drift!
+    postExtra.push("select='not(mod(n,17))'", "setpts=PTS-STARTPTS", "fps=30");
+  }
+  if (!isOutro && clip.dedupRecipe.enableFlashTransition) {
+    if (seg.role === "hook" && segOutDur > 0.3) {
+      postExtra.push(`fade=t=out:st=${Math.max(0, segOutDur - 0.06).toFixed(3)}:d=0.06:color=white`);
+    } else if (options?.isFirstBodyAfterHook) {
+      postExtra.push("fade=t=in:st=0:d=0.06:color=white");
+    }
+  }
+  if (
+    !isOutro &&
+    options?.isFirstSegment &&
+    clip.dedupRecipe.enableHookTitleBanner &&
+    options.bannerTextFilePath
+  ) {
+    const fontPath = resolveSystemChineseFontPath();
+    if (fontPath) {
+      const fontSize = Math.max(24, Math.round(W * 0.056));
+      const fEsc = escapeFfmpegFilterPath(fontPath);
+      const tEsc = escapeFfmpegFilterPath(options.bannerTextFilePath);
+      postExtra.push(
+        `drawtext=fontfile='${fEsc}':textfile='${tEsc}':fontsize=${fontSize}:fontcolor=#FFE042:borderw=4:bordercolor=black@0.92:box=1:boxcolor=black@0.42:boxborderw=10:x=(w-text_w)/2:y=h*0.10:enable='between(t,0.08,3.2)'`,
+      );
+    }
+  }
 
   const filters: string[] = [
     `trim=start=${seg.trimStartSec.toFixed(3)}:end=${seg.trimEndSec.toFixed(3)}`,
@@ -93,7 +146,7 @@ function buildVideoChainForSegment(
     if (!isOutro && clip.dedupRecipe.filmGrainStrength > 0) {
       post.push(`noise=alls=${clip.dedupRecipe.filmGrainStrength}:allf=t`);
     }
-    post.push("fps=30", "format=yuv420p", "setsar=1");
+    post.push("fps=30", "format=yuv420p", "setsar=1", ...postExtra);
 
     return [
       `[${inputIdx}:v]${filters.join(",")},split=2[${pre}_a][${pre}_b]`,
@@ -124,7 +177,7 @@ function buildVideoChainForSegment(
   if (!isOutro && clip.dedupRecipe.filmGrainStrength > 0) {
     filters.push(`noise=alls=${clip.dedupRecipe.filmGrainStrength}:allf=t`);
   }
-  filters.push("fps=30", "format=yuv420p", "setsar=1");
+  filters.push("fps=30", "format=yuv420p", "setsar=1", ...postExtra);
 
   return `[${inputIdx}:v]${filters.join(",")}[${outLabel}]`;
 }
@@ -149,7 +202,7 @@ function buildAudioChainForSegment(
   if (Math.abs(speed - 1.0) >= 0.001) {
     filters.push(`atempo=${speed.toFixed(4)}`);
   }
-  const safeGain = clampMashupGainDb(seg.gainDb);
+  const safeGain = computeEffectiveGainDb(seg.gainDb, isOutro ? 0 : clip.userVolumeGainDb ?? 0);
   if (Math.abs(safeGain) >= 0.1) {
     filters.push(`volume=${safeGain.toFixed(1)}dB`);
   }
@@ -175,79 +228,126 @@ export async function renderSingleMashupClip(options: {
   const filterParts: string[] = [];
   const concatInputs: string[] = [];
 
-  for (let i = 0; i < clip.segments.length; i++) {
-    const seg = clip.segments[i];
-    if (!fs.existsSync(seg.filePath)) {
-      throw new Error(`找不到混剪源视频：${seg.filePath}`);
+  let bannerTempDir: string | null = null;
+  let bannerTextFilePath: string | null = null;
+  if (clip.dedupRecipe.enableHookTitleBanner) {
+    const rawText = (clip.dedupRecipe.hookTitleText?.trim() || clip.title || "").slice(0, 22);
+    if (rawText) {
+      bannerTempDir = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-banner-"));
+      bannerTextFilePath = path.join(bannerTempDir, "hook_title.txt");
+      // Wrap at ~11 chars so portrait 9:16 top title stays cleanly inside frame
+      const wrapped =
+        rawText.length > 12 ? `${rawText.slice(0, 11)}\n${rawText.slice(11)}` : rawText;
+      fs.writeFileSync(bannerTextFilePath, wrapped, "utf8");
     }
-    inputArgs.push("-i", seg.filePath);
-    const vLbl = `v${i}`;
-    const aLbl = `a${i}`;
-    filterParts.push(buildVideoChainForSegment(i, seg, clip, vLbl));
-    filterParts.push(buildAudioChainForSegment(i, seg, clip, aLbl));
-    concatInputs.push(`[${vLbl}][${aLbl}]`);
   }
-
-  const n = clip.segments.length;
-  filterParts.push(`${concatInputs.join("")}concat=n=${n}:v=1:a=1[vout][a_cat]`);
-
-  // Final gentle EBU R128 loudness pass + true peak safety cap (-13 LUFS, -1.0 dBTP)
-  if (clip.dedupRecipe.addTransitionWhoosh && clip.segments.length >= 2 && clip.segments[0].role === "hook") {
-    const hookOutSec = clip.segments[0].durationSec / clip.dedupRecipe.speedRatio;
-    const delayMs = Math.max(0, Math.round((hookOutSec - 0.14) * 1000));
-    filterParts.push(
-      `aevalsrc=0.14*sin(2*PI*(110+260*t)*t)*exp(-7*t):s=44100:d=0.28,aformat=channel_layouts=stereo,adelay=${delayMs}|${delayMs}[sfx]`,
-    );
-    filterParts.push(`[a_cat][sfx]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:attack=5:release=50[aout]`);
-  } else {
-    filterParts.push(`[a_cat]alimiter=limit=0.89:attack=5:release=50[aout]`);
-  }
-
-  fs.mkdirSync(path.dirname(outputFilePath), { recursive: true });
-  const settings = getAppSettings();
-  const hw = await detectHardwareH264Encoder(settings.enableHardwareAccel !== false);
-
-  const buildRenderArgs = (enc: typeof hw.encoder) => [
-    "-y",
-    "-v",
-    "error",
-    ...inputArgs,
-    "-filter_complex",
-    filterParts.join(";"),
-    "-map",
-    "[vout]",
-    "-map",
-    "[aout]",
-    ...buildH264VideoEncodeArgs(enc, "mashup"),
-    "-r",
-    "30",
-    "-c:a",
-    "aac",
-    "-b:a",
-    "128k",
-    "-ar",
-    "44100",
-    "-movflags",
-    "+faststart",
-    outputFilePath,
-  ];
 
   try {
-    await runFfmpeg(buildRenderArgs(hw.encoder), signal);
-  } catch (err) {
-    if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
-    if (hw.encoder !== "libx264") {
-      // Seamless automatic fallback to CPU libx264 if hardware encoder rejects a specific stream!
-      await runFfmpeg(buildRenderArgs("libx264"), signal);
+    const hasHook = clip.segments[0]?.role === "hook";
+    for (let i = 0; i < clip.segments.length; i++) {
+      const seg = clip.segments[i];
+      if (!fs.existsSync(seg.filePath)) {
+        throw new Error(`找不到混剪源视频：${seg.filePath}`);
+      }
+      inputArgs.push("-i", seg.filePath);
+      const vLbl = `v${i}`;
+      const aLbl = `a${i}`;
+      filterParts.push(
+        buildVideoChainForSegment(i, seg, clip, vLbl, {
+          isFirstBodyAfterHook: hasHook && i === 1 && seg.role !== "outro",
+          isFirstSegment: i === 0,
+          bannerTextFilePath,
+        }),
+      );
+      filterParts.push(buildAudioChainForSegment(i, seg, clip, aLbl));
+      concatInputs.push(`[${vLbl}][${aLbl}]`);
+    }
+
+    const n = clip.segments.length;
+    filterParts.push(`${concatInputs.join("")}concat=n=${n}:v=1:a=1[vout][a_cat]`);
+
+    let voiceLabel = "a_cat";
+    if (clip.dedupRecipe.addTransitionWhoosh && clip.segments.length >= 2 && clip.segments[0].role === "hook") {
+      const hookOutSec = clip.segments[0].durationSec / clip.dedupRecipe.speedRatio;
+      const delayMs = Math.max(0, Math.round((hookOutSec - 0.14) * 1000));
+      filterParts.push(
+        `aevalsrc=0.14*sin(2*PI*(110+260*t)*t)*exp(-7*t):s=44100:d=0.28,aformat=channel_layouts=stereo,adelay=${delayMs}|${delayMs}[sfx]`,
+      );
+      filterParts.push(`[a_cat][sfx]amix=inputs=2:duration=first:normalize=0[a_whoosh]`);
+      voiceLabel = "a_whoosh";
+    }
+
+    const hasBgm = Boolean(clip.bgmFilePath && fs.existsSync(clip.bgmFilePath));
+    if (hasBgm && clip.bgmFilePath) {
+      const bgmInputIdx = n;
+      inputArgs.push("-stream_loop", "-1", "-i", clip.bgmFilePath);
+      const bgmGainDb = Math.max(-28, Math.min(-6, clip.bgmVolumeDb ?? -16));
+      const totalOutSec = Math.max(2, clip.totalDurationSec);
+      const fadeOutStart = Math.max(0, totalOutSec - 1.2);
+      filterParts.push(
+        `[${voiceLabel}]asplit=2[v_main][v_sc]`,
+        `[${bgmInputIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:${totalOutSec.toFixed(2)},asetpts=PTS-STARTPTS,volume=${bgmGainDb.toFixed(1)}dB,afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.2[bgm_raw]`,
+        `[bgm_raw][v_sc]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=350[bgm_duck]`,
+        `[v_main][bgm_duck]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:attack=5:release=50[aout]`,
+      );
     } else {
-      throw err;
+      filterParts.push(`[${voiceLabel}]alimiter=limit=0.89:attack=5:release=50[aout]`);
+    }
+
+    fs.mkdirSync(path.dirname(outputFilePath), { recursive: true });
+    const settings = getAppSettings();
+    const hw = await detectHardwareH264Encoder(settings.enableHardwareAccel !== false);
+
+    const buildRenderArgs = (enc: typeof hw.encoder) => [
+      "-y",
+      "-v",
+      "error",
+      ...inputArgs,
+      "-filter_complex",
+      filterParts.join(";"),
+      "-map",
+      "[vout]",
+      "-map",
+      "[aout]",
+      ...buildH264VideoEncodeArgs(enc, "mashup"),
+      "-r",
+      "30",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      "-ar",
+      "44100",
+      "-movflags",
+      "+faststart",
+      outputFilePath,
+    ];
+
+    try {
+      await runFfmpeg(buildRenderArgs(hw.encoder), signal);
+    } catch (err) {
+      if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
+      if (hw.encoder !== "libx264") {
+        // Seamless automatic fallback to CPU libx264 if hardware encoder rejects a specific stream!
+        await runFfmpeg(buildRenderArgs("libx264"), signal);
+      } else {
+        throw err;
+      }
+    }
+
+    return {
+      filePath: outputFilePath,
+      durationSec: clip.totalDurationSec,
+    };
+  } finally {
+    if (bannerTempDir) {
+      try {
+        fs.rmSync(bannerTempDir, { recursive: true, force: true });
+      } catch {
+        // ignore temp cleanup
+      }
     }
   }
-
-  return {
-    filePath: outputFilePath,
-    durationSec: clip.totalDurationSec,
-  };
 }
 
 /**
@@ -287,7 +387,9 @@ export async function renderMashupTransitionPreviewMp4(options: {
     slices.push({ seg: bodySeg, seekStart: bodySeg.trimStartSec, dur: bDur });
     label = `第 ${clip.no} 条 · 音画跨切点试看（前贴尾 ${aDur.toFixed(1)}s → 正片头 ${bDur.toFixed(1)}s）`;
   } else if (part === "mid_splice") {
-    const spliceIdx = clip.segments.findIndex((s) => s.role === "body_splice");
+    const secondBodyIdx = clip.segments.findIndex((s, idx) => idx >= 2 && s.role === "body_splice");
+    const spliceIdx =
+      secondBodyIdx >= 2 ? secondBodyIdx : clip.segments.findIndex((s) => s.role === "body_splice");
     if (spliceIdx >= 1) {
       const segA = clip.segments[spliceIdx - 1];
       const segB = clip.segments[spliceIdx];
@@ -340,7 +442,11 @@ export async function renderMashupTransitionPreviewMp4(options: {
     };
     const vLbl = `pv${i}`;
     const aLbl = `pa${i}`;
-    filterParts.push(buildVideoChainForSegment(i, localSeg, previewClip, vLbl));
+    filterParts.push(
+      buildVideoChainForSegment(i, localSeg, previewClip, vLbl, {
+        isFirstBodyAfterHook: part === "hook_splice" && i === 1,
+      }),
+    );
     filterParts.push(buildAudioChainForSegment(i, localSeg, previewClip, aLbl));
     concatInputs.push(`[${vLbl}][${aLbl}]`);
   }
@@ -360,6 +466,8 @@ export async function renderMashupTransitionPreviewMp4(options: {
       "-map", "[vout]",
       "-map", "[aout]",
       "-c:v", "libx264",
+      "-profile:v", "baseline",
+      "-level", "3.1",
       "-preset", "ultrafast",
       "-crf", "28",
       "-pix_fmt", "yuv420p",
@@ -367,7 +475,7 @@ export async function renderMashupTransitionPreviewMp4(options: {
       "-c:a", "aac",
       "-b:a", "96k",
       "-ar", "44100",
-      "-movflags", "frag_keyframe+empty_moov",
+      "-movflags", "frag_keyframe+empty_moov+default_base_moof",
       "-f", "mp4",
       "pipe:1",
     ],

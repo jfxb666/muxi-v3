@@ -25,6 +25,8 @@ interface HomeLaunchpadProps {
   onOpenRecent: (item: RecentSessionSummaryDto) => void;
   onOpenSettings: () => void;
   onOpenEnvSetup: () => void;
+  onOpenUpdateCenter?: () => void;
+  hasUpdateAvailable?: boolean;
 }
 
 export function HomeLaunchpad({
@@ -36,6 +38,8 @@ export function HomeLaunchpad({
   onOpenRecent,
   onOpenSettings,
   onOpenEnvSetup,
+  onOpenUpdateCenter,
+  hasUpdateAvailable,
 }: HomeLaunchpadProps) {
   const runningJobs = jobs.filter((j) => j.status === "running" || j.status === "queued");
 
@@ -45,12 +49,21 @@ export function HomeLaunchpad({
       <section className="ios-card p-6 relative overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
+            <button
+              type="button"
+              onClick={() => onOpenUpdateCenter?.()}
+              className="ios-press inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full cursor-pointer"
               style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
+              title="点击检查 GitHub 新版本并查看完整版本更新日志"
             >
               <Sparkles size={11} />
-              <span>MUXI v1.1 · 双工作流短剧与混剪工作台</span>
-            </div>
+              <span>MUXI v{env?.appVersion || "1.2.0"} · 双工作流短剧与混剪工作台</span>
+              {hasUpdateAvailable && (
+                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9.5px] font-bold bg-[var(--ios-purple)] text-white">
+                  有更新
+                </span>
+              )}
+            </button>
             <h1 className="text-[24px] font-bold tracking-tight leading-snug">
               选择今天的工作流，一键批量出片
             </h1>

@@ -334,8 +334,16 @@ export function verifyAndEnrichRationales(options: {
           .replace(/（当前实测句尾留白 \+\d+\.\d+s/g, `（当前实测句尾留白 +${row.postSpeechGapSec.toFixed(2)}s`)
       : `${endReason}（当前实测句尾留白 +${row.postSpeechGapSec.toFixed(2)}s，卡点自然无拖尾）`;
 
+    const formatHookCategory = (arc?: string): string => {
+      const cleaned = (arc ?? "").trim();
+      if (!cleaned) return "冲突钩子";
+      if (cleaned.length <= 28) return cleaned;
+      const clause = cleaned.split(/[，。；、]/).find((s) => s.trim().length >= 4);
+      return clause ? clause.trim() : cleaned.slice(0, 28);
+    };
+
     next.rationale = {
-      hookCategory: existing?.hookCategory?.trim() || (row.storyArc ? row.storyArc.slice(0, 10) : "冲突钩子"),
+      hookCategory: existing?.hookCategory?.trim() || formatHookCategory(row.storyArc),
       ...(existing?.openZhTranslation || row.openZh
         ? { openZhTranslation: (existing?.openZhTranslation || row.openZh)?.trim() }
         : {}),

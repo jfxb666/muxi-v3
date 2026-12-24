@@ -5,6 +5,8 @@ import {
   batchExportCompletedJobsSchema,
   clearAppCachesSchema,
   clipRowActionSchema,
+  downloadUpdateSchema,
+  encryptedBackupSchema,
   type EnvInstallProgressDto,
   exportDeliveryBundleSchema,
   exportDraftInputSchema,
@@ -38,6 +40,7 @@ import {
   setWindowThemeSchema,
   testProviderModelSchema,
   updateClipRowSchema,
+  type UpdateDownloadProgressDto,
   updateMashupClipSchema,
   updateMashupSourceBoundarySchema,
   upsertAiProviderSchema,
@@ -113,12 +116,20 @@ import {
   getStorageHealth,
   listAssetBankEntries,
   listJobHistory,
+  listPublishedFingerprints,
   listRecentPlanSessions,
   loadMashupSession,
   loadPlanSession,
   saveAppSettings,
   upsertJobHistory,
 } from "../storage/app-store";
+import { exportEncryptedBackup, importEncryptedBackup } from "../storage/config-backup";
+import {
+  checkForGitHubUpdates,
+  downloadAndLaunchGitHubUpdate,
+  GITHUB_RELEASES_URL,
+  isAllowedGitHubReleasePageUrl,
+} from "../updater/github-updater";
 import { assertTrustedIpcSender } from "./trusted-sender";
 
 function broadcastProgress(event: ProgressEventDto): void {
@@ -141,6 +152,14 @@ function broadcastEnvInstallProgress(event: EnvInstallProgressDto): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send(IPC_CHANNELS.envInstallProgressEvent, event);
+    }
+  }
+}
+
+function broadcastUpdateDownloadProgress(event: UpdateDownloadProgressDto): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.updateDownloadProgressEvent, event);
     }
   }
 }
@@ -332,6 +351,71 @@ export function registerIpcHandlers(): void {
   handleTrusted(IPC_CHANNELS.exportPublishKit, async (_event, rawArg) => {
     const parsed = exportPublishKitSchema.parse(rawArg);
     return exportPublishKit(parsed);
+  });
+
+  handleTrusted(IPC_CHANNELS.exportEncryptedBackup, async (event, rawArg) => {
+    const parsed = encryptedBackupSchema.parse(rawArg);
+    let targetPath = parsed.filePath;
+    if (targetPath === "__PICK__") {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const opts: Electron.SaveDialogOptions = {
+        title: "导出 MUXI 加密换机迁移包",
+        defaultPath: `MUXI-Backup-${stamp}.muxi-backup`,
+        filters: [{ name: "MUXI 加密迁移包", extensions: ["muxi-backup"] }],
+      };
+      const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+      if (res.canceled || !res.filePath) {
+        throw new Error("已取消导出迁移包");
+      }
+      targetPath = res.filePath;
+    }
+    return exportEncryptedBackup({ passphrase: parsed.passphrase, filePath: targetPath });
+  });
+
+  handleTrusted(IPC_CHANNELS.importEncryptedBackup, async (event, rawArg) => {
+    const parsed = encryptedBackupSchema.parse(rawArg);
+    let targetPath = parsed.filePath;
+    if (targetPath === "__PICK__") {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const opts: Electron.OpenDialogOptions = {
+        title: "选择 MUXI 加密换机迁移包 (.muxi-backup)",
+        properties: ["openFile"],
+        filters: [{ name: "MUXI 加密迁移包", extensions: ["muxi-backup"] }],
+      };
+      const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+      if (res.canceled || res.filePaths.length === 0) {
+        throw new Error("已取消导入迁移包");
+      }
+      targetPath = res.filePaths[0];
+    }
+    return importEncryptedBackup({ passphrase: parsed.passphrase, filePath: targetPath });
+  });
+
+  handleTrusted(IPC_CHANNELS.getFingerprintStats, (_event, rawArg) => {
+    const title = String(rawArg ?? "").trim();
+    return { count: title ? listPublishedFingerprints(title).length : 0 };
+  });
+
+  handleTrusted(IPC_CHANNELS.checkForUpdates, async () => {
+    return checkForGitHubUpdates(app.getVersion());
+  });
+
+  handleTrusted(IPC_CHANNELS.downloadUpdate, async (_event, rawArg) => {
+    const parsed = downloadUpdateSchema.parse(rawArg);
+    return downloadAndLaunchGitHubUpdate({
+      downloadUrl: parsed.downloadUrl,
+      fileName: parsed.fileName,
+      onProgress: broadcastUpdateDownloadProgress,
+      launchFile: (filePath) => shell.openPath(filePath),
+    });
+  });
+
+  handleTrusted(IPC_CHANNELS.openReleasePage, async (_event, rawArg) => {
+    const candidate = typeof rawArg === "string" && rawArg.trim() ? rawArg.trim() : GITHUB_RELEASES_URL;
+    const safeUrl = isAllowedGitHubReleasePageUrl(candidate) ? candidate : GITHUB_RELEASES_URL;
+    await shell.openExternal(safeUrl);
+    return { ok: true };
   });
 
   handleTrusted(IPC_CHANNELS.exportJianyingDraft, async (_event, rawArg) => {

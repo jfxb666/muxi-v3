@@ -20,6 +20,31 @@ export function setAiGatewayTestTransport(
   defaultRetryDelayOverrideMs = retryBaseDelayMs ?? null;
 }
 
+export interface AiSessionTokenStats {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+const sessionTokenStats: AiSessionTokenStats = {
+  calls: 0,
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+};
+
+export function getAiSessionTokenStats(): AiSessionTokenStats {
+  return { ...sessionTokenStats };
+}
+
+export function resetAiSessionTokenStats(): void {
+  sessionTokenStats.calls = 0;
+  sessionTokenStats.promptTokens = 0;
+  sessionTokenStats.completionTokens = 0;
+  sessionTokenStats.totalTokens = 0;
+}
+
 export interface AiGatewayRequestOptions {
   timeoutMs?: number;
   maxRetries?: number;
@@ -219,6 +244,11 @@ export async function aiChatCompletionText(options: {
   }
 
   const data = (await resp.json()) as {
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      total_tokens?: number;
+    };
     choices?: Array<{
       finish_reason?: string;
       message?: {
@@ -227,6 +257,15 @@ export async function aiChatCompletionText(options: {
       };
     }>;
   };
+  if (data.usage) {
+    const pTok = Number(data.usage.prompt_tokens ?? 0) || 0;
+    const cTok = Number(data.usage.completion_tokens ?? 0) || 0;
+    const tTok = Number(data.usage.total_tokens ?? pTok + cTok) || 0;
+    sessionTokenStats.calls += 1;
+    sessionTokenStats.promptTokens += pTok;
+    sessionTokenStats.completionTokens += cTok;
+    sessionTokenStats.totalTokens += tTok;
+  }
   const msg = data.choices?.[0]?.message;
   const rawContent = msg?.content;
   if (typeof rawContent === "string" && rawContent.trim().length > 0) return rawContent;

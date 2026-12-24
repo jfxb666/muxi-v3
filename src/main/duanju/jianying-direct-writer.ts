@@ -11,8 +11,8 @@ import type {
   OutroItemDto,
 } from "../../shared/duanju-ipc";
 import { isJianyingRunning, resolveFfmpegPath } from "../media/bundled-paths";
-import { decodeImageRgba } from "../media/ffmpeg";
-import { clampMashupZoomRatio, gainDbToLinearVolume } from "./mashup-policy";
+import { decodeImageRgba, probeMedia } from "../media/ffmpeg";
+import { clampMashupZoomRatio, gainDbToLinearVolumeWithOffset } from "./mashup-policy";
 import { measureOuterEdgeMaxAlpha } from "./overlay-hardener";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
@@ -264,6 +264,7 @@ function buildSingleTimelineContent(options: {
     const speedId = hexId();
     speeds.push(buildSpeedJson(speedId));
 
+    const rowVol = gainDbToLinearVolumeWithOffset(0, row.audioGainDb ?? 0);
     mainSegments.push(
       buildVisualSegmentJson({
         id: hexId(),
@@ -274,6 +275,7 @@ function buildSingleTimelineContent(options: {
         targetStartUs: cursorUs,
         targetDurationUs: durUs,
         renderIndex: 0,
+        volume: rowVol,
       }),
     );
     cursorUs += durUs;
@@ -1000,8 +1002,11 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
     fs.mkdirSync(tDir, { recursive: true });
 
     const videos: Array<Record<string, unknown>> = [];
+    const audios: Array<Record<string, unknown>> = [];
+    const texts: Array<Record<string, unknown>> = [];
     const speeds: Array<Record<string, unknown>> = [];
     const mainSegments: Array<Record<string, unknown>> = [];
+    const extraTracks: Array<Record<string, unknown>> = [];
     const matByPath = new Map<string, string>();
 
     let cursorUs = 0;
@@ -1052,7 +1057,10 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
         const scaleY = seg.sourceHeight / Math.max(200, seg.crop.h);
         sc = Math.round(Math.min(2.4, Math.max(sc, Math.max(scaleX, scaleY))) * 1000) / 1000;
       }
-      const linearVol = gainDbToLinearVolume(seg.gainDb);
+      const linearVol = gainDbToLinearVolumeWithOffset(
+        seg.gainDb,
+        isOutro ? 0 : clip.userVolumeGainDb ?? 0,
+      );
       const srcStartUs = Math.max(0, Math.round(seg.trimStartSec * 1_000_000));
       const srcDurUs = Math.max(100_000, Math.round(seg.durationSec * 1_000_000));
       const targetDurUs = Math.max(100_000, Math.round(srcDurUs / spd));
@@ -1075,6 +1083,159 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
         }),
       );
       cursorUs += targetDurUs;
+    }
+
+    // Optional v1.2 BGM audio track with exact duration probing & seamless loop-tiling (never exceeds material.duration!)
+    if (clip.bgmFilePath && fs.existsSync(clip.bgmFilePath) && cursorUs > 0) {
+      let bgmDurUs = cursorUs;
+      try {
+        const bgmProbe = await probeMedia(clip.bgmFilePath);
+        if (bgmProbe.durationSec >= 0.5) {
+          bgmDurUs = Math.round(bgmProbe.durationSec * 1_000_000);
+        }
+      } catch {
+        bgmDurUs = cursorUs;
+      }
+
+      const bgmId = hexId();
+      audios.push({
+        app_id: 0,
+        category_id: "",
+        category_name: "local",
+        check_flag: 1,
+        duration: bgmDurUs,
+        effect_id: "",
+        formula_id: "",
+        id: bgmId,
+        intensifies_path: "",
+        local_material_id: "",
+        music_id: "",
+        name: path.basename(clip.bgmFilePath),
+        path: path.resolve(clip.bgmFilePath).replace(/\\/g, "/"),
+        source_platform: 0,
+        type: "extract_music",
+        wave_points: [],
+      });
+
+      const bgmSegments: Array<Record<string, unknown>> = [];
+      let bgmCursor = 0;
+      while (bgmCursor < cursorUs) {
+        const chunkUs = Math.min(bgmDurUs, cursorUs - bgmCursor);
+        if (chunkUs < 50_000) break;
+        const bgmSpeedId = hexId();
+        speeds.push(buildSpeedJson(bgmSpeedId, 1.0));
+        bgmSegments.push({
+          cartoon: false,
+          clip: null,
+          enable_adjust: false,
+          enable_color_curves: true,
+          enable_color_wheels: true,
+          enable_lut: false,
+          enable_smart_color_adjust: false,
+          extra_material_refs: [bgmSpeedId],
+          group_id: "",
+          id: hexId(),
+          intensifies_audio: false,
+          is_placeholder: false,
+          is_tone_modify: false,
+          keyframe_refs: [],
+          last_nonzero_volume: 0.18,
+          material_id: bgmId,
+          render_index: 0,
+          reverse: false,
+          source_timerange: { duration: chunkUs, start: 0 },
+          speed: 1.0,
+          target_timerange: { duration: chunkUs, start: bgmCursor },
+          template_id: "",
+          template_scene: "default",
+          track_attribute: 0,
+          track_render_index: 0,
+          uniform_scale: null,
+          visible: true,
+          volume: 0.18,
+        });
+        bgmCursor += chunkUs;
+      }
+
+      if (bgmSegments.length > 0) {
+        extraTracks.push({
+          attribute: 0,
+          flag: 0,
+          id: hexId(),
+          is_default_name: false,
+          name: "BGMTrack",
+          segments: bgmSegments,
+          type: "audio",
+        });
+      }
+    }
+
+    // Optional v1.2 Golden 3s Hook Title Text Track (editable in JianYing!)
+    if (clip.dedupRecipe.enableHookTitleBanner && cursorUs > 500_000) {
+      const textId = hexId();
+      const bannerText = (clip.dedupRecipe.hookTitleText?.trim() || clip.title || "").slice(0, 22);
+      const bannerDurUs = Math.min(cursorUs, 3_200_000);
+      if (bannerText) {
+        texts.push({
+          add_type: 0,
+          alignment: 1,
+          background_alpha: 0.45,
+          background_color: "#000000",
+          background_height: 0.14,
+          background_horizontal_offset: 0,
+          background_round_radius: 0.2,
+          background_style: 1,
+          background_vertical_offset: 0,
+          background_width: 0.14,
+          bold_width: 0.015,
+          border_alpha: 1.0,
+          border_color: "#000000",
+          border_width: 0.08,
+          check_flag: 7,
+          content: JSON.stringify({
+            styles: [
+              {
+                fill: { alpha: 1.0, content: { render_type: "solid", solid: { alpha: 1.0, color: [1.0, 0.88, 0.26] } } },
+                range: [0, bannerText.length],
+                size: 11.0,
+                strokes: [{ content: { solid: { alpha: 1.0, color: [0, 0, 0] } }, width: 0.08 }],
+                bold: true,
+              },
+            ],
+            text: bannerText,
+          }),
+          font_size: 11.0,
+          id: textId,
+          text_color: "#FFE042",
+          type: "text",
+        });
+        extraTracks.push({
+          attribute: 0,
+          flag: 0,
+          id: hexId(),
+          is_default_name: false,
+          name: "HookTitleTrack",
+          segments: [
+            {
+              clip: {
+                alpha: 1.0,
+                flip: { horizontal: false, vertical: false },
+                rotation: 0.0,
+                scale: { x: 1.0, y: 1.0 },
+                transform: { x: 0.0, y: 0.65 },
+              },
+              extra_material_refs: [],
+              id: hexId(),
+              material_id: textId,
+              render_index: 14000,
+              source_timerange: null,
+              target_timerange: { duration: bannerDurUs, start: 80_000 },
+              visible: true,
+            },
+          ],
+          type: "text",
+        });
+      }
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
@@ -1125,12 +1286,12 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
       platform: { app_id: 3704, app_source: "lv", app_version: "5.9.0", os: "windows" },
       materials: {
         ai_translates: [], audio_balances: [], audio_effects: [], audio_fades: [], audio_track_indexes: [],
-        audios: [], beats: [], canvases: [], chromas: [], color_curves: [], digital_humans: [], drafts: [],
+        audios, beats: [], canvases: [], chromas: [], color_curves: [], digital_humans: [], drafts: [],
         effects: [], flowers: [], green_screens: [], handwrites: [], hsl: [], images: [], log_color_wheels: [],
         loudnesses: [], manual_deformations: [], masks: [], material_animations: [], material_colors: [],
         multi_language_refs: [], placeholders: [], plugin_effects: [], primary_color_wheels: [],
         realtime_denoises: [], shapes: [], smart_crops: [], smart_relights: [], sound_channel_mappings: [],
-        speeds, stickers: [], tail_leaders: [], text_templates: [], texts: [], time_marks: buildTimeMarkItems(mashupMarks), transitions: [],
+        speeds, stickers: [], tail_leaders: [], text_templates: [], texts, time_marks: buildTimeMarkItems(mashupMarks), transitions: [],
         video_effects: [], video_trackings: [], videos, vocal_beautifys: [], vocal_separations: [],
       },
       mutable_config: null,
@@ -1152,6 +1313,7 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
           segments: mainSegments,
           type: "video",
         },
+        ...extraTracks,
       ],
       update_time: nowSec,
       version: 360000,

@@ -52,6 +52,7 @@ import {
   getAppSettings,
   getRawApiKey,
   loadPlanSession,
+  recordPublishedFingerprints,
   resolveDataDir,
   saveAppSettings,
   savePlanSession,
@@ -93,6 +94,7 @@ import { hardenTemplateOverlay } from "./overlay-hardener";
 import { appendUserMutationDiff, loadRunLedger, RunLedgerBuilder } from "./run-ledger";
 import { extractDramaSubtitles } from "./subtitle-extractor";
 import { createSampleDramaBundle, expandContinuousRangeToClips, inspectDramaInputs, locateAtAbsSec } from "./timeline-probe";
+import { clampUserVolumeOffsetDb } from "./mashup-policy";
 import {
   extractAudioSnippetDataUrl,
   extractFrameThumbDataUrl,
@@ -1168,6 +1170,10 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
     endLocalSec: endLoc.localSec,
     openText: input.openText !== undefined ? input.openText : prev.openText,
     endText: input.endText !== undefined ? input.endText : prev.endText,
+    audioGainDb:
+      input.audioGainDb !== undefined
+        ? clampUserVolumeOffsetDb(input.audioGainDb)
+        : prev.audioGainDb,
   };
 
   const nextRows = [...session.rows];
@@ -1648,8 +1654,13 @@ export async function previewSessionClipVideo(input: {
     filterParts.push(
       `[${vidIdx}:v]scale=${previewW}:${previewH}:force_original_aspect_ratio=decrease,pad=${previewW}:${previewH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,setpts=PTS-STARTPTS[v${i}]`,
     );
+    const gainDb = clampUserVolumeOffsetDb(row.audioGainDb ?? 0);
+    const gainFilter =
+      Math.abs(gainDb) >= 0.1
+        ? `,volume=${gainDb.toFixed(1)}dB,alimiter=limit=0.89:attack=5:release=50`
+        : "";
     filterParts.push(
-      `[${audIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a${i}]`,
+      `[${audIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo${gainFilter},asetpts=PTS-STARTPTS[a${i}]`,
     );
     concatInputs.push(`[v${i}][a${i}]`);
   }
@@ -1667,12 +1678,14 @@ export async function previewSessionClipVideo(input: {
     "-map", "[vout]",
     "-map", "[aout]",
     "-c:v", "libx264",
+    "-profile:v", "baseline",
+    "-level", "3.1",
     "-preset", "ultrafast",
     "-crf", "28",
     "-pix_fmt", "yuv420p",
     "-c:a", "aac",
     "-b:a", "96k",
-    "-movflags", "frag_keyframe+empty_moov",
+    "-movflags", "frag_keyframe+empty_moov+default_base_moof",
     "-f", "mp4",
     "pipe:1",
   ]);
@@ -1742,6 +1755,19 @@ export async function exportSessionToJianyingDraft(
     outros: session.inspection.outros,
     hardenedOverlaySourcePath: hardenedPath,
   });
+
+  try {
+    recordPublishedFingerprints(
+      session.dramaTitle,
+      "series",
+      session.rows.map((r) => ({
+        hookSig: `ep${r.startEpisodeNum}@${Math.round(r.startLocalSec)}:${r.openText.slice(0, 20)}`,
+        endSig: `ep${r.endEpisodeNum}@${Math.round(r.endLocalSec)}:${r.endText.slice(0, 20)}`,
+      })),
+    );
+  } catch {
+    // non-fatal fingerprint record
+  }
 
   // Never pollute JianYing draftsRoot with a sibling audit folder (keeps JianYing list & E2E clean!)
   let auditBundleDir: string | null = null;

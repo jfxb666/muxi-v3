@@ -6,10 +6,12 @@ import {
   FolderOpen,
   HardDrive,
   History,
+  KeyRound,
   Keyboard,
   RefreshCw,
   Sliders,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
@@ -40,6 +42,7 @@ interface SettingsSheetProps {
   settings: AppSettingsDto | null;
   providerRegistry: AiProviderRegistryDto | null;
   onRegistryUpdated: (next: AiProviderRegistryDto) => void;
+  onOpenUpdateCenter?: () => void;
   onToast?: (message: string, tone?: ToastTone) => void;
   cfgDraftsRoot: string;
   setCfgDraftsRoot: (v: string) => void;
@@ -78,6 +81,7 @@ export function SettingsSheet({
   env,
   providerRegistry,
   onRegistryUpdated,
+  onOpenUpdateCenter,
   onToast,
   cfgDraftsRoot,
   setCfgDraftsRoot,
@@ -113,6 +117,56 @@ export function SettingsSheet({
   const [storageHealth, setStorageHealth] = useState<StorageHealthDto | null>(null);
   const [loadingStorage, setLoadingStorage] = useState(false);
   const [clearingScope, setClearingScope] = useState<string | null>(null);
+  const [backupPassphrase, setBackupPassphrase] = useState("");
+  const [backupBusy, setBackupBusy] = useState<"export" | "import" | null>(null);
+
+  const handleExportEncryptedBackup = async () => {
+    if (backupPassphrase.trim().length < 4) {
+      onToast?.("请先输入至少 4 位加密口令（换机导入时需要同一口令）", "warn");
+      return;
+    }
+    setBackupBusy("export");
+    try {
+      const res = await window.muxi.exportEncryptedBackup({
+        passphrase: backupPassphrase.trim(),
+        filePath: "__PICK__",
+      });
+      onToast?.(
+        `加密迁移包已导出（含 ${res.providerCount} 个 AI 站点与 ${res.kvCount} 项配置）`,
+        "success",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes("已取消")) onToast?.(msg, "warn");
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handleImportEncryptedBackup = async () => {
+    if (backupPassphrase.trim().length < 4) {
+      onToast?.("请先输入导出迁移包时设置的口令（至少 4 位）", "warn");
+      return;
+    }
+    setBackupBusy("import");
+    try {
+      const res = await window.muxi.importEncryptedBackup({
+        passphrase: backupPassphrase.trim(),
+        filePath: "__PICK__",
+      });
+      const freshReg = await window.muxi.getAiProviderRegistry();
+      onRegistryUpdated(freshReg);
+      onToast?.(
+        `换机迁移还原成功！已用本机加密恢复 ${res.providerCount} 个 AI 站点与 ${res.kvCount} 项配置`,
+        "success",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes("已取消")) onToast?.(msg, "warn");
+    } finally {
+      setBackupBusy(null);
+    }
+  };
 
   const refreshStorageHealth = async () => {
     setLoadingStorage(true);
@@ -556,6 +610,65 @@ export function SettingsSheet({
                   </button>
                 </div>
               </div>
+
+              {/* v1.2 AES-256-GCM Encrypted Machine-Migration Backup */}
+              <div className="ios-subcard p-4 space-y-3 text-[12px]">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 font-bold text-[13px]">
+                    <KeyRound size={14} style={{ color: "var(--ios-ai-text)" }} />
+                    <span>一键换机加密迁移包（AES-256-GCM · .muxi-backup）</span>
+                  </div>
+                  <p className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+                    将本机全部 AI 中转站/Key、片尾目录、命名模板与资产库用口令加密打包；换新电脑输入同一口令 10 秒无缝还原并自动重新绑定新机 DPAPI 加密。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="password"
+                    value={backupPassphrase}
+                    onChange={(e) => setBackupPassphrase(e.target.value)}
+                    placeholder="输入迁移加密口令（至少 4 位）"
+                    className="ios-input flex-1 min-w-[180px] px-3 py-1.5 text-[12px] select-text"
+                  />
+                  <button
+                    type="button"
+                    disabled={Boolean(backupBusy)}
+                    onClick={() => void handleExportEncryptedBackup()}
+                    className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <FileDown size={12} />
+                    <span>{backupBusy === "export" ? "加密导出中…" : "导出迁移包"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(backupBusy)}
+                    onClick={() => void handleImportEncryptedBackup()}
+                    className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Upload size={12} />
+                    <span>{backupBusy === "import" ? "解密还原中…" : "导入还原"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* v1.2 About & GitHub Version Update Center */}
+              {onOpenUpdateCenter && (
+                <div className="ios-subcard px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <div>
+                    <span className="font-bold">MUXI 短剧快剪 v{env?.appVersion || "1.2.0"}</span>
+                    <span className="ml-2 text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+                      支持通过 GitHub Releases 检查更新与查看历代大版本更新说明
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenUpdateCenter}
+                    className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold"
+                  >
+                    检查更新 / 更新日志
+                  </button>
+                </div>
+              )}
 
               {/* v1.0 Keyboard Shortcuts Legend */}
               <div

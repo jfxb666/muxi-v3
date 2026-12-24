@@ -9,20 +9,26 @@ import {
   FileText,
   Film,
   Loader2,
+  Music,
   RefreshCw,
+  Scissors,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Type,
   Volume2,
   X,
+  Zap,
 } from "lucide-react";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   MashupAiQualityMode,
   MashupDepthMode,
   MashupPlanSessionDto,
   PreviewClipVideoResultDto,
 } from "../../../shared/duanju-ipc";
+import { VolumeGainSlider } from "./VolumeGainSlider";
 
 interface MashupStep2ReviewProps {
   session: MashupPlanSessionDto;
@@ -48,6 +54,15 @@ interface MashupStep2ReviewProps {
       customEndSec?: number;
       outroId?: string | null;
       depthMode?: MashupDepthMode;
+      userVolumeGainDb?: number;
+      hookTrimDeltaSec?: number;
+      mineHookFromBody?: boolean;
+      enableSmartFrameDrop?: boolean;
+      enableFlashTransition?: boolean;
+      enableHookTitleBanner?: boolean;
+      hookTitleText?: string;
+      bgmFilePath?: string | null;
+      bgmVolumeDb?: number;
       deleteClip?: boolean;
     },
   ) => Promise<void>;
@@ -664,6 +679,146 @@ export function MashupStep2Review({
                     </label>
                   </div>
 
+                  {/* Per-clip user volume gain slider (-6 dB ~ +6 dB, live 60fps readout) */}
+                  <VolumeGainSlider
+                    valueDb={clip.userVolumeGainDb ?? 0}
+                    ariaLabel={`第 ${clip.no} 条人声音量调节`}
+                    onCommit={(nextDb) => void onUpdateClip(clip.no, { userVolumeGainDb: nextDb })}
+                  />
+
+                  {/* v1.2 Deep Originality, Hook Polish & Auto-Ducking BGM Bar */}
+                  <div className="ios-subcard px-3 py-2.5 space-y-2 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold flex items-center gap-1" style={{ color: "var(--ios-label-2)" }}>
+                        <Zap size={12} style={{ color: "var(--ios-ai-text)" }} />
+                        <span>深度过原创 & 前贴精修 & 情绪 BGM</span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void onUpdateClip(clip.no, { hookTrimDeltaSec: -0.5 })}
+                          className="ios-btn-glass ios-press px-2 py-0.5 text-[10.5px] font-medium"
+                          title="前贴结尾缩短 0.5 秒"
+                        >
+                          前贴 -0.5s
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onUpdateClip(clip.no, { hookTrimDeltaSec: 0.5 })}
+                          className="ios-btn-glass ios-press px-2 py-0.5 text-[10.5px] font-medium"
+                          title="前贴结尾延长 0.5 秒"
+                        >
+                          前贴 +0.5s
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onUpdateClip(clip.no, { mineHookFromBody: true })}
+                          className="ios-btn-tinted ios-press px-2.5 py-0.5 text-[10.5px] font-semibold flex items-center gap-1"
+                          title="放弃当前前贴，自动从正片中后段反挖 5.5s 最强高潮倒叙作前贴（自动开启闪白转场）"
+                        >
+                          <Scissors size={10} />
+                          <span>正片反挖高潮前贴</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateClip(clip.no, {
+                            enableSmartFrameDrop: !clip.dedupRecipe.enableSmartFrameDrop,
+                          })
+                        }
+                        className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold transition-all"
+                        style={
+                          clip.dedupRecipe.enableSmartFrameDrop
+                            ? { background: "var(--ios-blue)", color: "#fff" }
+                            : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                        }
+                        title="每 17 帧智能抽 1 帧并平滑重建时间轴，肉眼无感卡顿但大幅提升过原创率"
+                      >
+                        {clip.dedupRecipe.enableSmartFrameDrop ? "✓ 智能抽帧" : "+ 智能抽帧"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateClip(clip.no, {
+                            enableFlashTransition: !clip.dedupRecipe.enableFlashTransition,
+                          })
+                        }
+                        className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold transition-all"
+                        style={
+                          clip.dedupRecipe.enableFlashTransition
+                            ? { background: "var(--ios-ai-text)", color: "#fff" }
+                            : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                        }
+                        title="在前贴→正片切点加 0.12s 柔和闪白转场"
+                      >
+                        {clip.dedupRecipe.enableFlashTransition ? "✓ 闪白转场" : "+ 闪白转场"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateClip(clip.no, {
+                            enableHookTitleBanner: !clip.dedupRecipe.enableHookTitleBanner,
+                          })
+                        }
+                        className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1 transition-all"
+                        style={
+                          clip.dedupRecipe.enableHookTitleBanner
+                            ? { background: "var(--ios-orange)", color: "#fff" }
+                            : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                        }
+                        title="前 3 秒顶部安全区显示黄字黑描边爆点钩子标题（MP4 烧录 + 剪映可编辑文字轨）"
+                      >
+                        <Type size={10} />
+                        <span>
+                          {clip.dedupRecipe.enableHookTitleBanner ? "✓ 前3秒钩子大字" : "+ 前3秒钩子大字"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const p = await window.muxi.pickFile("选择情绪 BGM 音频（自动人声闪避）", [
+                            "mp3",
+                            "wav",
+                            "m4a",
+                            "aac",
+                          ]);
+                          if (p) void onUpdateClip(clip.no, { bgmFilePath: p });
+                        }}
+                        className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1 transition-all"
+                        style={
+                          clip.bgmFilePath
+                            ? { background: "var(--ios-green)", color: "#fff" }
+                            : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
+                        }
+                        title="铺设背景音乐并开启自动人声闪避（说话自动压低，停顿烘托悬念，MP4 与剪映同步）"
+                      >
+                        <Music size={10} />
+                        <span className="max-w-[140px] truncate">
+                          {clip.bgmFilePath
+                            ? `BGM: ${clip.bgmFilePath.split(/[/\\]/).pop()}`
+                            : "+ 情绪 BGM(自动闪避)"}
+                        </span>
+                      </button>
+
+                      {clip.bgmFilePath && (
+                        <button
+                          type="button"
+                          onClick={() => void onUpdateClip(clip.no, { bgmFilePath: null })}
+                          className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
+                        >
+                          清除 BGM
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   {/* 1-Click Candidate Cliffhanger Ending Switcher */}
                   {clip.candidateEndings && clip.candidateEndings.length > 1 && (
                     <div className="space-y-1.5">
@@ -752,55 +907,57 @@ export function MashupStep2Review({
           );
         })}
       </div>
-      {/* 5 秒跨切点真实音画无缝试看浮层 */}
-      {videoPreview && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(10, 12, 22, 0.58)", backdropFilter: "blur(10px)" }}
-          onClick={onCloseVideoPreview}
-        >
+      {/* 5 秒跨切点真实音画无缝试看浮层（Portal 到 body 根部，彻底避免 ios-page-enter transform 劫持 fixed 定位） */}
+      {videoPreview &&
+        createPortal(
           <div
-            className="ios-sheet-panel p-4 space-y-3 max-w-2xl w-full"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4"
+            style={{ background: "rgba(10, 12, 22, 0.62)", backdropFilter: "blur(10px)" }}
+            onClick={onCloseVideoPreview}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Film size={15} style={{ color: "var(--ios-blue-text)" }} className="shrink-0" />
-                <span className="text-[13px] font-bold truncate">{videoPreview.label}</span>
-                <span
-                  className="text-[10.5px] font-mono px-2 py-0.5 rounded-full shrink-0"
+            <div
+              className="ios-sheet-panel p-4 space-y-3 max-w-2xl w-full"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Film size={15} style={{ color: "var(--ios-blue-text)" }} className="shrink-0" />
+                  <span className="text-[13px] font-bold truncate">{videoPreview.label}</span>
+                  <span
+                    className="text-[10.5px] font-mono px-2 py-0.5 rounded-full shrink-0"
+                    style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
+                  >
+                    {videoPreview.durationSec.toFixed(1)}s · 实景滤镜
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseVideoPreview}
+                  className="w-7 h-7 rounded-full flex items-center justify-center ios-press"
                   style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
+                  aria-label="关闭视频试看"
                 >
-                  {videoPreview.durationSec.toFixed(1)}s · 实景滤镜
-                </span>
+                  <X size={14} />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onCloseVideoPreview}
-                className="w-7 h-7 rounded-full flex items-center justify-center ios-press"
-                style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
-                aria-label="关闭视频试看"
-              >
-                <X size={14} />
-              </button>
+              <div className="flex justify-center rounded-2xl overflow-hidden bg-black/90">
+                <video
+                  key={videoPreview.videoDataUrl}
+                  src={videoPreview.videoDataUrl}
+                  controls
+                  autoPlay
+                  loop
+                  playsInline
+                  className="max-h-[68vh] w-auto object-contain"
+                />
+              </div>
+              <div className="text-[11px] text-center" style={{ color: "var(--ios-label-3)" }}>
+                已真实应用去黑边裁切、1–3% 字幕安全微缩放与当前音量增益，循环播放方便核验切点流畅度。
+              </div>
             </div>
-            <div className="flex justify-center rounded-2xl overflow-hidden bg-black/90">
-              <video
-                key={videoPreview.videoDataUrl}
-                src={videoPreview.videoDataUrl}
-                controls
-                autoPlay
-                loop
-                playsInline
-                className="max-h-[68vh] w-auto object-contain"
-              />
-            </div>
-            <div className="text-[11px] text-center" style={{ color: "var(--ios-label-3)" }}>
-              已真实应用去黑边裁切、1–3% 字幕安全微缩放与 -2dB 内响度归一化，循环播放方便核验切点流畅度。
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

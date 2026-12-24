@@ -589,6 +589,37 @@ export function useMuxiWorkflow(options?: {
     }
   };
 
+  const handleAudioGainChange = async (clipNo: number, audioGainDb: number) => {
+    if (!session) return;
+    try {
+      const updated = await window.muxi.updateClipRow({
+        sessionId: session.sessionId,
+        clipNo,
+        audioGainDb,
+      });
+      setSession(updated);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleBatchAudioGainChange = async (audioGainDb: number) => {
+    if (!session) return;
+    try {
+      let latest = session;
+      for (const r of session.rows) {
+        latest = await window.muxi.updateClipRow({
+          sessionId: session.sessionId,
+          clipNo: r.no,
+          audioGainDb,
+        });
+      }
+      setSession(latest);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleSpawnVariant = async (clipNo: number) => {
     if (!session) return;
     setErrorBanner(null);
@@ -864,6 +895,17 @@ export function useMuxiWorkflow(options?: {
     ]);
     setEnv(envLatest);
     setSettings(cfgLatest);
+    setCfgDraftsRoot(cfgLatest.draftsRoot);
+    setCfgOutrosDir(cfgLatest.defaultOutrosDir);
+    setCfgPortraitOutrosDir(cfgLatest.portraitOutrosDir ?? "");
+    setCfgLandscapeOutrosDir(cfgLatest.landscapeOutrosDir ?? "");
+    setCfgMaxAiJobs(cfgLatest.maxConcurrentAiJobs ?? 3);
+    setCfgMaxMediaJobs(cfgLatest.maxConcurrentMediaJobs ?? 2);
+    setCfgEnableHardwareAccel(cfgLatest.enableHardwareAccel ?? true);
+    setCfgExportAuditByDefault(cfgLatest.exportAuditBundleByDefault ?? true);
+    setCfgFileNamingTemplate(cfgLatest.fileNamingTemplate || "{MMDD}-{drama}-{no}-{title}");
+    setCfgDefaultStartPage(cfgLatest.defaultStartPage ?? "home");
+    setCfgMashupNamingTemplate(cfgLatest.mashupNamingTemplate || "{drama}-{MMDD}-原创-达-{no}");
   };
 
   const handleQuickSwitchModel = async (ref: string) => {
@@ -1023,6 +1065,8 @@ export function useMuxiWorkflow(options?: {
     handleDismissJob: (jobId: string) => void window.muxi.dismissJob?.(jobId),
     handleNudge,
     handleTitleBlur,
+    handleAudioGainChange,
+    handleBatchAudioGainChange,
     handleSpawnVariant,
     handleSwapEnding,
     handleDeleteClip,

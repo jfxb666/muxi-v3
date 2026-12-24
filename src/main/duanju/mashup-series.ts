@@ -33,6 +33,7 @@ import {
   listAssetBankEntries,
   loadMashupSession,
   loadPlanSession,
+  recordPublishedFingerprints,
   resolveDataDir,
   saveAssetBankEntries,
   saveMashupSession,
@@ -53,6 +54,7 @@ import {
   planMashupClips,
   validateMashupPlan,
 } from "./mashup-planner";
+import { clampUserVolumeOffsetDb } from "./mashup-policy";
 import {
   exportMashupMp4Clips,
   renderMashupTransitionPreviewMp4,
@@ -628,7 +630,7 @@ export function updateMashupSourceBoundary(input: {
   return session;
 }
 
-export function updateMashupClip(input: {
+export async function updateMashupClip(input: {
   sessionId: string;
   clipNo: number;
   title?: string;
@@ -638,8 +640,17 @@ export function updateMashupClip(input: {
   customEndSec?: number;
   outroId?: string | null;
   depthMode?: MashupDepthMode;
+  userVolumeGainDb?: number;
+  hookTrimDeltaSec?: number;
+  mineHookFromBody?: boolean;
+  enableSmartFrameDrop?: boolean;
+  enableFlashTransition?: boolean;
+  enableHookTitleBanner?: boolean;
+  hookTitleText?: string;
+  bgmFilePath?: string | null;
+  bgmVolumeDb?: number;
   deleteClip?: boolean;
-}): MashupPlanSessionDto {
+}): Promise<MashupPlanSessionDto> {
   const session = loadMashupSession(input.sessionId);
   if (!session) throw new Error("找不到混剪会话");
 
@@ -759,7 +770,114 @@ export function updateMashupClip(input: {
     }
   }
   if (input.depthMode) {
-    clip.dedupRecipe = buildDedupRecipe(clip.no, input.depthMode, input.depthMode !== "hook_swap");
+    const prevRecipe = clip.dedupRecipe;
+    clip.dedupRecipe = {
+      ...buildDedupRecipe(clip.no, input.depthMode, input.depthMode !== "hook_swap"),
+      enableSmartFrameDrop: prevRecipe.enableSmartFrameDrop,
+      enableFlashTransition: prevRecipe.enableFlashTransition,
+      enableHookTitleBanner: prevRecipe.enableHookTitleBanner,
+      hookTitleText: prevRecipe.hookTitleText,
+    };
+  }
+  if (input.userVolumeGainDb !== undefined) {
+    clip.userVolumeGainDb = clampUserVolumeOffsetDb(input.userVolumeGainDb);
+  }
+  if (input.hookTrimDeltaSec !== undefined && clip.segments[0]?.role === "hook") {
+    const hSeg = clip.segments[0];
+    const srcObj = session.sources.find((s) => s.id === hSeg.sourceId);
+    const maxEnd = srcObj ? Math.max(hSeg.trimStartSec + 2.0, srcObj.durationSec - 1.0) : hSeg.trimEndSec + 2.0;
+    const nextEnd = Math.round(
+      Math.max(hSeg.trimStartSec + 2.0, Math.min(maxEnd, hSeg.trimEndSec + input.hookTrimDeltaSec)) * 100,
+    ) / 100;
+    hSeg.trimEndSec = nextEnd;
+    hSeg.durationSec = Math.round(Math.max(1.5, hSeg.trimEndSec - hSeg.trimStartSec) * 100) / 100;
+    clip.hookDurationSec = hSeg.durationSec;
+    clip.origin = "user_edited";
+  }
+  if (input.mineHookFromBody) {
+    // Mine a 5.5s high-climax flashback hook from 45%–78% of an alternative or primary body source
+    const activeSources = session.sources.filter((s) => !s.isDuplicateOfId && s.usableBodySec >= 35);
+    const candidateSource =
+      activeSources.find((s) => s.id !== clip.bodySourceIds[0] && s.durationSec >= 50) ??
+      activeSources.find((s) => s.id === clip.bodySourceIds[0]) ??
+      activeSources[0];
+    if (candidateSource) {
+      const spanStart = candidateSource.bodyStartSec + candidateSource.usableBodySec * 0.45;
+      const spanEnd = Math.min(
+        candidateSource.bodyEndSec - 6.0,
+        candidateSource.bodyStartSec + candidateSource.usableBodySec * 0.78,
+      );
+      const climaxStart = Math.round(
+        Math.max(candidateSource.bodyStartSec + 8, spanStart + ((clip.no * 13) % Math.max(4, Math.floor(Math.max(5, spanEnd - spanStart))))) * 100,
+      ) / 100;
+      const climaxDur = 5.5;
+      const climaxEnd = Math.round(Math.min(candidateSource.bodyEndSec - 0.5, climaxStart + climaxDur) * 100) / 100;
+      clip.hookSourceId = candidateSource.id;
+      clip.hookDurationSec = Math.round(Math.max(2.0, climaxEnd - climaxStart) * 100) / 100;
+      clip.hookText = `【正片高潮倒叙 ${Math.floor(climaxStart / 60)}:${String(Math.round(climaxStart % 60)).padStart(2, "0")}】${clip.title}`;
+      const minedSeg = {
+        role: "hook" as const,
+        sourceId: candidateSource.id,
+        filePath: candidateSource.filePath,
+        fileName: candidateSource.fileName,
+        trimStartSec: climaxStart,
+        trimEndSec: climaxEnd,
+        durationSec: clip.hookDurationSec,
+        crop: candidateSource.activeCrop,
+        sourceWidth: candidateSource.width,
+        sourceHeight: candidateSource.height,
+        gainDb: computeGainDbForSource(candidateSource.loudnessLufs),
+      };
+      if (clip.segments[0]?.role === "hook") {
+        clip.segments[0] = minedSeg;
+      } else {
+        clip.segments.unshift(minedSeg);
+      }
+      clip.dedupRecipe.enableFlashTransition = true;
+      clip.origin = "user_edited";
+    }
+  }
+  if (input.enableSmartFrameDrop !== undefined) {
+    clip.dedupRecipe.enableSmartFrameDrop = input.enableSmartFrameDrop;
+  }
+  if (input.enableFlashTransition !== undefined) {
+    clip.dedupRecipe.enableFlashTransition = input.enableFlashTransition;
+  }
+  if (input.enableHookTitleBanner !== undefined) {
+    clip.dedupRecipe.enableHookTitleBanner = input.enableHookTitleBanner;
+  }
+  if (input.hookTitleText !== undefined) {
+    clip.dedupRecipe.hookTitleText = input.hookTitleText.trim() || undefined;
+  }
+  if (input.bgmFilePath !== undefined) {
+    clip.bgmFilePath = input.bgmFilePath;
+  }
+  if (input.bgmVolumeDb !== undefined) {
+    clip.bgmVolumeDb = Math.max(-30, Math.min(-4, input.bgmVolumeDb));
+  }
+
+  // Refresh opening thumbnail whenever hook source or flashback climax hook changed
+  if ((input.hookSourceId || input.mineHookFromBody) && clip.segments[0]) {
+    const hSeg = clip.segments[0];
+    if (fs.existsSync(hSeg.filePath)) {
+      const thumbTs = hSeg.trimStartSec + Math.min(1.2, hSeg.durationSec * 0.35);
+      clip.openThumbDataUrl = await extractFrameThumbDataUrl(
+        [
+          {
+            episodeNum: 1,
+            fileName: hSeg.fileName,
+            filePath: hSeg.filePath,
+            durationSec: Math.max(hSeg.trimEndSec + 1, 5),
+            absStartSec: 0,
+            width: hSeg.sourceWidth || clip.targetWidth,
+            height: hSeg.sourceHeight || clip.targetHeight,
+            fps: 30,
+            hasAudio: true,
+          },
+        ],
+        thumbTs,
+      ).catch(() => clip.openThumbDataUrl ?? null);
+    }
   }
 
   const primaryBody = session.sources.find((s) => s.id === clip.bodySourceIds[0]);
@@ -1149,6 +1267,19 @@ export async function exportMashupSessionToJianyingDraft(
     clips: session.clips,
   });
 
+  try {
+    recordPublishedFingerprints(
+      session.dramaTitle,
+      "mashup",
+      session.clips.map((c) => ({
+        hookSig: `${c.hookSourceId}:${c.hookText.slice(0, 24)}`,
+        endSig: `${c.bodySourceIds[c.bodySourceIds.length - 1] ?? ""}:${c.endText.slice(0, 24)}`,
+      })),
+    );
+  } catch {
+    // non-fatal fingerprint record
+  }
+
   const shouldBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
   if (shouldBundle) {
     const auditDir =
@@ -1186,6 +1317,22 @@ export async function exportMashupSessionToMp4(
     }),
   );
 
+  try {
+    const exportedNos = new Set(res.exportedFiles.map((f) => f.clipNo));
+    recordPublishedFingerprints(
+      session.dramaTitle,
+      "mashup",
+      session.clips
+        .filter((c) => exportedNos.has(c.no))
+        .map((c) => ({
+          hookSig: `${c.hookSourceId}:${c.hookText.slice(0, 24)}`,
+          endSig: `${c.bodySourceIds[c.bodySourceIds.length - 1] ?? ""}:${c.endText.slice(0, 24)}`,
+        })),
+    );
+  } catch {
+    // non-fatal fingerprint record
+  }
+
   const shouldBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
   if (shouldBundle) {
     const bundleDir = path.join(res.outputDir, `${session.draftName}-交付审计包`);
@@ -1198,7 +1345,7 @@ export async function exportMashupSessionToMp4(
 
 export async function saveNewAssetBankEntry(input: {
   id?: string;
-  kind: "outro" | "hook";
+  kind: "outro" | "hook" | "bgm";
   label: string;
   filePath: string;
   orientation?: "portrait" | "landscape";

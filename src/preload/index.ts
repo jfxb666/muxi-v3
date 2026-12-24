@@ -5,6 +5,7 @@ import type {
   DuanjuBridge,
   EnvInstallProgressDto,
   ProgressEventDto,
+  UpdateDownloadProgressDto,
 } from "../shared/duanju-ipc";
 
 const bridge: DuanjuBridge = {
@@ -29,6 +30,22 @@ const bridge: DuanjuBridge = {
   previewClipVideo: (input) => ipcRenderer.invoke(IPC_CHANNELS.previewClipVideo, input),
   scanSeriesBatchRoot: (rootDir) => ipcRenderer.invoke(IPC_CHANNELS.scanSeriesBatchRoot, rootDir),
   exportPublishKit: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportPublishKit, input),
+  exportEncryptedBackup: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportEncryptedBackup, input),
+  importEncryptedBackup: (input) => ipcRenderer.invoke(IPC_CHANNELS.importEncryptedBackup, input),
+  getFingerprintStats: (dramaTitle) =>
+    ipcRenderer.invoke(IPC_CHANNELS.getFingerprintStats, dramaTitle),
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates),
+  downloadAndInstallUpdate: (input) => ipcRenderer.invoke(IPC_CHANNELS.downloadUpdate, input),
+  openReleasePage: (url) => ipcRenderer.invoke(IPC_CHANNELS.openReleasePage, url),
+  onUpdateDownloadProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: UpdateDownloadProgressDto) => {
+      callback(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.updateDownloadProgressEvent, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.updateDownloadProgressEvent, listener);
+    };
+  },
   exportJianyingDraft: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportJianyingDraft, input),
   exportMp4Clips: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportMp4Clips, input),
   cancelActiveTask: () => ipcRenderer.invoke(IPC_CHANNELS.cancelActiveTask),

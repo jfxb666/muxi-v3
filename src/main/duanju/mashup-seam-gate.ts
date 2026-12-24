@@ -86,7 +86,50 @@ export function sanitizeClipJoinSeams(options: {
 
       const prevSubs = subtitlesBySourceId.get(prev.sourceId) ?? [];
       const nextSubs = subtitlesBySourceId.get(next.sourceId) ?? [];
+      const audioPrev = audioBySourceId.get(prev.sourceId);
       const audioNext = audioBySourceId.get(next.sourceId);
+
+      // 0) Hook tail precision polish: avoid mid-word cuts OR >0.35s dead silence at the end of a hook!
+      if (prev.role === "hook" && audioPrev && audioPrev.runs.length > 0) {
+        const oldHookEnd = prev.trimEndSec;
+        let polishedHookEnd = oldHookEnd;
+        let hookReason = "";
+
+        const activeRun = audioPrev.runs.find(
+          (r) => r.absStartSec < oldHookEnd - 0.08 && oldHookEnd < r.absEndSec - 0.06,
+        );
+        if (activeRun) {
+          const finishTarget = activeRun.absEndSec + 0.14;
+          if (finishTarget - oldHookEnd <= 0.65) {
+            polishedHookEnd = Math.round(finishTarget * 100) / 100;
+            hookReason = "前贴尾落在活跃人声中段，已延至整句结束避开吃字";
+          }
+        } else {
+          const prevRuns = audioPrev.runs.filter((r) => r.absEndSec <= oldHookEnd + 0.05);
+          const lastRun = prevRuns[prevRuns.length - 1];
+          if (lastRun && oldHookEnd - lastRun.absEndSec > 0.35) {
+            const tightenTarget = Math.max(prev.trimStartSec + 1.8, lastRun.absEndSec + 0.18);
+            if (oldHookEnd - tightenTarget >= 0.15) {
+              polishedHookEnd = Math.round(tightenTarget * 100) / 100;
+              hookReason = `收紧前贴尾部 ${(oldHookEnd - lastRun.absEndSec).toFixed(2)}s 空白停顿，衔接正片更紧凑`;
+            }
+          }
+        }
+
+        if (Math.abs(polishedHookEnd - oldHookEnd) >= 0.05) {
+          prev.trimEndSec = polishedHookEnd;
+          prev.durationSec = Math.round(Math.max(1.2, prev.trimEndSec - prev.trimStartSec) * 100) / 100;
+          mutated = true;
+          diffs.push({
+            round: "seam_dedup",
+            clipNo: clip.no,
+            field: "endAbsSec",
+            beforeValue: `hook ${prev.sourceId}@${oldHookEnd.toFixed(2)}s`,
+            afterValue: `hook ${prev.sourceId}@${polishedHookEnd.toFixed(2)}s`,
+            reason: hookReason,
+          });
+        }
+      }
 
       const prevTailLines = prevSubs
         .filter((l) => l.absEndSec >= prev.trimEndSec - 4.5 && l.absStartSec <= prev.trimEndSec + 0.35)
@@ -231,6 +274,42 @@ export async function auditMashupClipsOnRawPcm(options: {
         const cutF = Math.min(frames - 1, Math.max(0, Math.round((lastSeg.trimEndSec - winStart) / 0.02)));
         const activeAtCut = dbs[cutF] > thresholdDb;
         if (!activeAtCut) {
+          // Even when cut point is silent, check for excessive dead blank silence (>0.45s) before outro!
+          let lastVoiceF = -1;
+          for (let f = cutF; f >= 0; f--) {
+            if (dbs[f] > thresholdDb) {
+              lastVoiceF = f;
+              break;
+            }
+          }
+          const trailingSilenceSec = lastVoiceF >= 0 ? (cutF - lastVoiceF) * 0.02 : 0;
+          if (lastVoiceF >= 0 && trailingSilenceSec > 0.45) {
+            const tighterEnd = Math.round((winStart + (lastVoiceF + 14) * 0.02) * 100) / 100;
+            const shrinkSec = lastSeg.trimEndSec - tighterEnd;
+            const shrinkOut = shrinkSec / clip.dedupRecipe.speedRatio;
+            if (
+              shrinkSec >= 0.15 &&
+              tighterEnd - lastSeg.trimStartSec >= 10 &&
+              clip.totalDurationSec - shrinkOut >= hardMinSec
+            ) {
+              const oldEnd = lastSeg.trimEndSec;
+              lastSeg.trimEndSec = tighterEnd;
+              lastSeg.durationSec = Math.round((lastSeg.trimEndSec - lastSeg.trimStartSec) * 100) / 100;
+              clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
+              clip.audioCheckOk = true;
+              clip.audioNote = `04 原片 PCM 收紧片尾前 ${trailingSilenceSec.toFixed(2)}s 空白至 +0.28s 戛然而止`;
+              diffs.push({
+                round: `audio_gate_r${round}`,
+                clipNo: clip.no,
+                field: "endAbsSec",
+                beforeValue: `${lastSeg.sourceId}@${oldEnd.toFixed(2)}s`,
+                afterValue: `${lastSeg.sourceId}@${tighterEnd.toFixed(2)}s`,
+                reason: `收紧片尾前 ${trailingSilenceSec.toFixed(2)}s 过长空白至 +0.28s，防止接片尾拖沓`,
+              });
+              anyRepairedThisRound = true;
+              continue;
+            }
+          }
           clip.audioCheckOk = true;
           clip.audioNote = `04 原片 PCM 实测收尾静音 (${dbs[cutF].toFixed(1)}dB ≤ ${thresholdDb.toFixed(1)}dB)`;
           continue;

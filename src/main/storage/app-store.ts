@@ -18,6 +18,7 @@ import {
   type MashupOrientationMode,
   type MashupPlanSessionDto,
   type PacingStrategy,
+  type PublishedFingerprintRecordDto,
   type RecentSessionSummaryDto,
   type SaveSettingsInputDto,
   type StorageHealthDto,
@@ -86,6 +87,14 @@ export function getAppStoreDb(): DatabaseSync {
       session_id TEXT,
       payload_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS published_fingerprints (
+      id TEXT PRIMARY KEY,
+      drama_key TEXT NOT NULL,
+      workflow_kind TEXT NOT NULL,
+      hook_sig TEXT NOT NULL,
+      end_sig TEXT NOT NULL,
+      created_at TEXT NOT NULL
     );
   `);
   // Safe additive migration for pre-v0.6 SQLite databases missing workflow_kind
@@ -179,6 +188,14 @@ export function setStoreKv(key: string, value: string): void {
 
 export function deleteStoreKv(key: string): void {
   deleteKv(key);
+}
+
+export function listAllStoreKvEntries(): Array<{ key: string; value: string }> {
+  const db = getAppStoreDb();
+  return db.prepare("SELECT key, value FROM kv_settings ORDER BY key ASC").all() as Array<{
+    key: string;
+    value: string;
+  }>;
 }
 
 export function encryptStoreSecret(plain: string): string {
@@ -776,4 +793,70 @@ export function clearAppCaches(scope: "previews" | "analysis" | "all"): ClearCac
     removedFiles,
     health: getStorageHealth(),
   };
+}
+
+// ---------------- v1.2 Cross-Batch Anti-Collision Fingerprints ----------------
+
+function normalizeDramaKey(dramaTitle: string): string {
+  return (dramaTitle || "default")
+    .toLowerCase()
+    .replace(/[\s\-_《》「」【】()（）·]+/g, "")
+    .slice(0, 48) || "default";
+}
+
+export function recordPublishedFingerprints(
+  dramaTitle: string,
+  workflowKind: AppWorkflowKind,
+  pairs: Array<{ hookSig: string; endSig: string }>,
+): number {
+  if (pairs.length === 0) return 0;
+  const db = getAppStoreDb();
+  const dramaKey = normalizeDramaKey(dramaTitle);
+  const now = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT OR REPLACE INTO published_fingerprints (id, drama_key, workflow_kind, hook_sig, end_sig, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  let inserted = 0;
+  for (const p of pairs) {
+    const h = (p.hookSig || "").trim().slice(0, 80);
+    const e = (p.endSig || "").trim().slice(0, 80);
+    if (!h && !e) continue;
+    const id = `${dramaKey}:${workflowKind}:${h}=>${e}`;
+    stmt.run(id, dramaKey, workflowKind, h, e, now);
+    inserted++;
+  }
+  return inserted;
+}
+
+export function listPublishedFingerprints(
+  dramaTitle: string,
+  limit = 200,
+): PublishedFingerprintRecordDto[] {
+  const db = getAppStoreDb();
+  const dramaKey = normalizeDramaKey(dramaTitle);
+  const rows = db
+    .prepare(
+      `SELECT id, drama_key, workflow_kind, hook_sig, end_sig, created_at
+       FROM published_fingerprints
+       WHERE drama_key = ?
+       ORDER BY created_at DESC
+       LIMIT ?`,
+    )
+    .all(dramaKey, limit) as Array<{
+    id: string;
+    drama_key: string;
+    workflow_kind: string;
+    hook_sig: string;
+    end_sig: string;
+    created_at: string;
+  }>;
+  return rows.map((r) => ({
+    id: r.id,
+    dramaKey: r.drama_key,
+    workflowKind: (r.workflow_kind === "mashup" ? "mashup" : "series") as AppWorkflowKind,
+    hookSig: r.hook_sig,
+    endSig: r.end_sig,
+    createdAt: r.created_at,
+  }));
 }

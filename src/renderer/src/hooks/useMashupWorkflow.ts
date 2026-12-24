@@ -293,6 +293,15 @@ export function useMashupWorkflow(callbacks: {
       customEndSec?: number;
       outroId?: string | null;
       depthMode?: MashupDepthMode;
+      userVolumeGainDb?: number;
+      hookTrimDeltaSec?: number;
+      mineHookFromBody?: boolean;
+      enableSmartFrameDrop?: boolean;
+      enableFlashTransition?: boolean;
+      enableHookTitleBanner?: boolean;
+      hookTitleText?: string;
+      bgmFilePath?: string | null;
+      bgmVolumeDb?: number;
       deleteClip?: boolean;
     },
   ) => {

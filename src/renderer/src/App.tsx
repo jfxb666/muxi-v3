@@ -16,6 +16,7 @@ import { useCallback, useEffect, useState } from "react";
 import type {
   BatchExportCompletedResultDto,
   RecentSessionSummaryDto,
+  UpdateCheckResultDto,
 } from "../../shared/duanju-ipc";
 import muxiAppIcon from "./assets/muxi-app-icon.png";
 import { AppleProgressHud, AppleSegmentedControl } from "./components/AppleUi";
@@ -33,6 +34,7 @@ import { Step1Inputs } from "./components/Step1Inputs";
 import { Step2Review } from "./components/Step2Review";
 import { Step3Deliver } from "./components/Step3Deliver";
 import { ToastHost, type ToastItem, type ToastTone } from "./components/ToastHost";
+import { UpdateCenterModal } from "./components/UpdateCenterModal";
 import { type MashupStepId, useMashupWorkflow } from "./hooks/useMashupWorkflow";
 import { type StepId, useMuxiWorkflow } from "./hooks/useMuxiWorkflow";
 
@@ -79,6 +81,8 @@ export function App() {
   const [batchExporting, setBatchExporting] = useState(false);
   const [batchExportResult, setBatchExportResult] = useState<BatchExportCompletedResultDto | null>(null);
   const [envModalOpen, setEnvModalOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResultDto | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const pushToast = useCallback((message: string, tone: ToastTone = "info") => {
@@ -88,6 +92,26 @@ export function App() {
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 2800);
   }, []);
+
+  // Silent non-blocking GitHub release check 4s after startup
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await window.muxi.checkForUpdates?.();
+          if (res) {
+            setUpdateCheckResult(res);
+            if (res.hasUpdate) {
+              pushToast(`发现 GitHub 新版本 v${res.latestVersion}，点击顶部版本号查看更新`, "info");
+            }
+          }
+        } catch {
+          // silently ignore offline/startup network errors
+        }
+      })();
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [pushToast]);
 
   // v1.0 Global keyboard shortcuts (Escape / Ctrl+, / Ctrl+L / Ctrl+H)
   useEffect(() => {
@@ -105,8 +129,8 @@ export function App() {
           mashup.closeVideoPreview();
           return;
         }
-        if (envModalOpen) {
-          // Handled inside EnvSetupModal's AppleSheet so mid-install close guard is never bypassed
+        if (envModalOpen || updateModalOpen) {
+          // Handled inside modal's own AppleSheet so mid-download/install close guards are respected
           return;
         }
         if (wf.runLogOpen) {
@@ -147,6 +171,7 @@ export function App() {
   }, [
     activeSessionId,
     envModalOpen,
+    updateModalOpen,
     mashup.videoPreview,
     mashup.closeVideoPreview,
     wf.runLogOpen,
@@ -246,23 +271,44 @@ export function App() {
           )}
 
           {wf.env && (
-            <button
-              type="button"
-              onClick={() => setEnvModalOpen(true)}
-              className="ios-press inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer"
-              title="点击打开运行环境体检与一键自动安装中心"
-              style={
-                wf.env.ffmpegAvailable
-                  ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
-                  : { background: "var(--ios-red-tint)", color: "var(--ios-red-text)" }
-              }
-            >
-              <span
-                className="w-1.5 h-1.5 rounded-full"
-                style={{ background: wf.env.ffmpegAvailable ? "var(--ios-green)" : "var(--ios-red)" }}
-              />
-              <span>{wf.env.ffmpegAvailable ? "内置媒体引擎就绪" : "环境缺失 · 点此自动安装"}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setEnvModalOpen(true)}
+                className="ios-press inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer"
+                title="点击打开运行环境体检与一键自动安装中心"
+                style={
+                  wf.env.ffmpegAvailable
+                    ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                    : { background: "var(--ios-red-tint)", color: "var(--ios-red-text)" }
+                }
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ background: wf.env.ffmpegAvailable ? "var(--ios-green)" : "var(--ios-red)" }}
+                />
+                <span>{wf.env.ffmpegAvailable ? "内置媒体引擎就绪" : "环境缺失 · 点此自动安装"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="ios-btn-glass ios-press inline-flex items-center gap-1 text-[10.5px] font-mono font-semibold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer"
+                title={
+                  updateCheckResult?.hasUpdate
+                    ? `发现新版本 v${updateCheckResult.latestVersion}，点击查看更新内容并升级`
+                    : `当前版本 v${wf.env.appVersion}，点击检查 GitHub 更新或查看更新日志`
+                }
+              >
+                <span>v{wf.env.appVersion}</span>
+                {updateCheckResult?.hasUpdate && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full animate-pulse"
+                    style={{ background: "var(--ios-purple)" }}
+                  />
+                )}
+              </button>
+            </>
           )}
         </div>
 
@@ -499,6 +545,8 @@ export function App() {
               onOpenRecent={(item) => void handleOpenRecentItem(item)}
               onOpenSettings={() => wf.setSettingsOpen(true)}
               onOpenEnvSetup={() => setEnvModalOpen(true)}
+              onOpenUpdateCenter={() => setUpdateModalOpen(true)}
+              hasUpdateAvailable={Boolean(updateCheckResult?.hasUpdate)}
             />
           )}
 
@@ -559,6 +607,8 @@ export function App() {
               onRerunAi={wf.handleRerunSeriesAi}
               onNudge={wf.handleNudge}
               onTitleBlur={wf.handleTitleBlur}
+              onAudioGainChange={wf.handleAudioGainChange}
+              onBatchAudioGainChange={wf.handleBatchAudioGainChange}
               onSpawnVariant={wf.handleSpawnVariant}
               onSwapEnding={wf.handleSwapEnding}
               onSwitchOpenAnchor={wf.handleSwitchOpenAnchor}
@@ -782,6 +832,10 @@ export function App() {
         settings={wf.settings}
         providerRegistry={wf.providerRegistry}
         onRegistryUpdated={(next) => void wf.handleRegistryUpdated(next)}
+        onOpenUpdateCenter={() => {
+          wf.setSettingsOpen(false);
+          setUpdateModalOpen(true);
+        }}
         onToast={pushToast}
         cfgDraftsRoot={wf.cfgDraftsRoot}
         setCfgDraftsRoot={wf.setCfgDraftsRoot}
@@ -846,6 +900,15 @@ export function App() {
         open={envModalOpen}
         onClose={() => setEnvModalOpen(false)}
         onEnvironmentUpdated={wf.refreshEnvironment}
+        onToast={pushToast}
+      />
+
+      <UpdateCenterModal
+        open={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        currentVersion={wf.env?.appVersion || "1.2.0"}
+        initialCheckResult={updateCheckResult}
+        onUpdateCheckResult={setUpdateCheckResult}
         onToast={pushToast}
       />
 

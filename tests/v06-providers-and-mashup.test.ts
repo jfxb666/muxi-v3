@@ -288,7 +288,7 @@ describe("MUXI v0.6: Magpie Multi-Provider Registry, Failover, Mashup Analyzer/P
     expect(recents.some((r) => r.sessionId === session.sessionId && r.workflowKind === "mashup")).toBe(true);
 
     // Verify updateMashupClip mutates title cleanly
-    const updated = updateMashupClip({ sessionId: session.sessionId, clipNo: 1, title: "手动改名混剪01" });
+    const updated = await updateMashupClip({ sessionId: session.sessionId, clipNo: 1, title: "手动改名混剪01" });
     expect(updated.clips[0].title).toBe("手动改名混剪01");
 
     // Export JianYing multi-timeline mashup draft

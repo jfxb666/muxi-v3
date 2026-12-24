@@ -372,6 +372,52 @@ export async function verifyAndRepairCutPlanAudioGate(options: {
 
       const endCheck = await inspectRowEndOnRawPcm(row, endEp, endFloor, subtitles, useSubGuard, signal);
       if (endCheck.ok) {
+        // Tighten excessive trailing blank silence (>0.55s) before outro so clips never leave dead air!
+        if (
+          endCheck.trailingSilenceSec > 0.55 &&
+          endCheck.lastVoiceAbsSec !== null &&
+          endCheck.lastVoiceAbsSec + 0.32 < row.endAbsSec - 0.15
+        ) {
+          const tightEnd = Math.round((endCheck.lastVoiceAbsSec + 0.32) * 100) / 100;
+          if (tightEnd - row.startAbsSec >= effMinBody) {
+            const oldEnd = row.endAbsSec;
+            const probeRow = { ...row, endAbsSec: tightEnd };
+            const recheck = await inspectRowEndOnRawPcm(probeRow, endEp, endFloor, subtitles, useSubGuard, signal);
+            if (recheck.ok) {
+              row.endAbsSec = tightEnd;
+              const loc = locateAtAbsSec(episodes, tightEnd);
+              row.endEpisodeNum = loc.episode.episodeNum;
+              row.endLocalSec = loc.localSec;
+              row.bodyDurationSec = Math.round((row.endAbsSec - row.startAbsSec) * 100) / 100;
+              row.totalDurationSec = Math.round((row.bodyDurationSec + row.outroDurationSec) * 100) / 100;
+              row.postSpeechGapSec = recheck.trailingSilenceSec;
+              row.audioCheckOk = true;
+              row.audioNote = `原片 PCM 收紧片尾前 ${endCheck.trailingSilenceSec.toFixed(2)}s 空白至 +${recheck.trailingSilenceSec.toFixed(2)}s`;
+              syncWhyEndGap(row, recheck.trailingSilenceSec);
+              diffs.push({
+                round: roundLabel,
+                clipNo: row.no,
+                field: "endAbsSec",
+                beforeValue: `${oldEnd.toFixed(2)}s`,
+                afterValue: `${tightEnd.toFixed(2)}s`,
+                reason: `收紧片尾前 ${endCheck.trailingSilenceSec.toFixed(2)}s 长时间空白至 +${recheck.trailingSilenceSec.toFixed(2)}s`,
+              });
+              auditItems.push({
+                clipNo: row.no,
+                ok: true,
+                endAtVoiceDb: recheck.endAtVoiceDb,
+                thresholdDb: recheck.thresholdDb,
+                trailingSilenceSec: recheck.trailingSilenceSec,
+                nextVoiceAfterSec: recheck.nextVoiceAfterSec,
+                lastVoiceAbsSec: recheck.lastVoiceAbsSec,
+                startInVoice: startIssue,
+                subFrameViolation: false,
+                reason: row.audioNote,
+              });
+              continue;
+            }
+          }
+        }
         row.audioCheckOk = true;
         row.postSpeechGapSec = endCheck.trailingSilenceSec;
         row.audioNote = endCheck.reason;

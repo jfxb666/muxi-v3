@@ -15,6 +15,7 @@ import {
 } from "../media/ffmpeg";
 import { getAppSettings } from "../storage/app-store";
 import { auditExportedMp4, summarizeExportQc } from "./export-qc";
+import { clampUserVolumeOffsetDb } from "./mashup-policy";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
 function escapeConcatFile(filePath: string): string {
@@ -139,6 +140,10 @@ export async function exportDirectMp4Clips(options: {
           args.push("-map", `${audioInIdx}:a:0`);
         } else {
           args.push("-map", "0:a:0?");
+          const rowGain = clampUserVolumeOffsetDb(row.audioGainDb ?? 0);
+          if (Math.abs(rowGain) >= 0.1) {
+            args.push("-af", `volume=${rowGain.toFixed(1)}dB,alimiter=limit=0.89:attack=5:release=50`);
+          }
         }
 
         await runEncodeWithFallback(args, [

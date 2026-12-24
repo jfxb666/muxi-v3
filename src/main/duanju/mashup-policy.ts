@@ -42,12 +42,35 @@ export function clampMashupGainDb(gainDb: number): number {
   );
 }
 
+/**
+ * 用户手动人声音量微调（-6.0 dB ~ +6.0 dB），独立于自动响度均衡的 -2..+4 dB 护栏。
+ */
+export function clampUserVolumeOffsetDb(offsetDb: number): number {
+  if (!Number.isFinite(offsetDb)) return 0;
+  return Math.round(Math.max(-6.0, Math.min(6.0, offsetDb)) * 10) / 10;
+}
+
+/**
+ * 合并自动响度均衡（-2..+4 dB）与用户手动音量微调（-6..+6 dB），最终安全钳位在 -8..+8 dB（配 -1dBTP 真峰值限幅器）。
+ */
+export function computeEffectiveGainDb(autoGainDb: number, userOffsetDb = 0): number {
+  const base = clampMashupGainDb(autoGainDb);
+  const offset = clampUserVolumeOffsetDb(userOffsetDb);
+  return Math.round(Math.max(-8.0, Math.min(8.0, base + offset)) * 10) / 10;
+}
+
 export function gainDbToLinearVolume(gainDb: number): number {
   const safeGain = clampMashupGainDb(gainDb);
   const raw = Math.pow(10, safeGain / 20);
   return (
     Math.round(Math.max(MASHUP_POLICY.MIN_LINEAR_VOLUME, Math.min(MASHUP_POLICY.MAX_LINEAR_VOLUME, raw)) * 100) / 100
   );
+}
+
+export function gainDbToLinearVolumeWithOffset(autoGainDb: number, userOffsetDb = 0): number {
+  const effective = computeEffectiveGainDb(autoGainDb, userOffsetDb);
+  const raw = Math.pow(10, effective / 20);
+  return Math.round(Math.max(0.4, Math.min(2.5, raw)) * 100) / 100;
 }
 
 export function computeGainDbForSource(loudnessLufs: number | null): number {
