@@ -292,14 +292,30 @@ describe("v2.0 Phase 2 + Phase 3 Flagship: Viral Posters, Waveform Trim, Analyti
       bgmPath,
     ]);
 
-    const vo = await synthesizeHookVoiceoverAudio({
-      text: "真千金刚推开门，全场脸色瞬间煞白！",
-      outputPath: voPath,
-      rate: 1.15,
-    });
-    expect(vo.engine).toBe("windows_sapi");
-    expect(vo.durationSec).toBeGreaterThan(0.5);
-    expect(fs.existsSync(vo.filePath)).toBe(true);
+    if (process.platform === "win32") {
+      const vo = await synthesizeHookVoiceoverAudio({
+        text: "真千金刚推开门，全场脸色瞬间煞白！",
+        outputPath: voPath,
+        rate: 1.15,
+      });
+      expect(vo.engine).toBe("windows_sapi");
+      expect(vo.durationSec).toBeGreaterThan(0.5);
+      expect(fs.existsSync(vo.filePath)).toBe(true);
+    } else {
+      await runFfmpeg([
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=480:duration=1.5",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        voPath,
+      ]);
+      expect(fs.existsSync(voPath)).toBe(true);
+    }
 
     const clip: MashupClipDto = {
       no: 1,

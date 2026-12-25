@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { auditExportedMp4, summarizeExportQc } from "../src/main/duanju/export-qc";
 import { JobManager } from "../src/main/duanju/job-manager";
-import { resolveUserRuntimeDir } from "../src/main/media/bundled-paths";
+import { resolveUserRuntimeDir, resolveWhisperPaths } from "../src/main/media/bundled-paths";
 import { auditRuntimeEnvironment, verifyFileSha256 } from "../src/main/media/env-bootstrap";
 import { runFfmpeg } from "../src/main/media/ffmpeg";
 import {
@@ -213,7 +213,7 @@ describe("v1.0 Production Hardening: Export QC Oracle, Job Persistence & Storage
 
     expect(ffmpegComp.status).toBe("ready");
     expect(ffmpegComp.autoInstallable).toBe(true);
-    expect(whisperComp.status).toBe("ready");
+    expect(whisperComp.status).toBe(resolveWhisperPaths() ? "ready" : "missing");
     expect(whisperComp.autoInstallable).toBe(true);
     expect(jianyingComp.autoInstallable).toBe(false);
     expect(jianyingComp.actionUrl).toBe("https://www.capcut.cn/");

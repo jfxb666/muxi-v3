@@ -1356,21 +1356,23 @@ export async function planMashupClips(options: {
           if (partner.bodyEndSec - partnerStart < 25) return false;
           // Quality guardrail: NEVER drop from high to low res!
           if (body.qualityTier === "high" && partner.qualityTier === "low") return false;
+          // Strictly require verified compatible splice (RANSAC + audio correlation + speed/quality gates);
+          // NEVER allow extendsStory to bypass an incompatible seam and jump plot!
+          if (!sp.compatible) return false;
           // For relay_extend_only, only splice into a source that extends further than body's remaining footage!
           const extendsStory = partner.bodyEndSec - partnerStart > body.bodyEndSec - cutPrimary + 18;
           if (splicePolicy === "relay_extend_only" && !extendsStory) return false;
-          // For smart_compatible: allow either strictly compatible mid-splice OR relay extension (with reasonable quality)
-          if (splicePolicy === "smart_compatible" && !sp.compatible && !extendsStory) return false;
           return true;
         });
 
-        // Sort splices: prefer compatible + nearSceneCut + longer extension partner + later clean handoff
+        // Sort splices: prefer highest audio correlation + nearSceneCut + longer extension partner + smaller speed delta
         usableSplices.sort((x, y) => {
           const scoreSp = (sp: MashupMidSplicePointDto) => {
             const pId = sp.sourceIdA === body.id ? sp.sourceIdB : sp.sourceIdA;
             const p = grp.list.find((s) => s.id === pId);
             return (
               (sp.compatible ? 20 : 0) +
+              (sp.audioCorr ?? 0.7) * 18 +
               (sp.nearSceneCut ? 8 : 0) +
               (p ? Math.min(15, p.usableBodySec / 35) : 0) -
               (sp.speedRatioDelta ?? 0) * 35

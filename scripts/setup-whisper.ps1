@@ -9,10 +9,17 @@ $cliPath = Join-Path $binRoot "whisper-cli.exe"
 
 $binUrl = "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip"
 $binSha256 = "6BA69E3482D7826214F90A6A9C84CA07782AEC1E1D0C6A7C30C994FD5D816CCB"
-$modelUrls = @(
-  "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-base.bin?download=true",
-  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
-)
+$modelUrls = if ($env:CI -eq "true") {
+  @(
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+    "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-base.bin?download=true"
+  )
+} else {
+  @(
+    "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-base.bin?download=true",
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
+  )
+}
 $modelSha256 = "60ED5BC3DD14EEA856493D334349B405782DDCAF0028D4B5DF4088345FBA2EFE"
 
 New-Item -ItemType Directory -Force -Path $whisperRoot | Out-Null

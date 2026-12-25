@@ -1165,6 +1165,12 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
     const mainSegments: Array<Record<string, unknown>> = [];
     const extraTracks: Array<Record<string, unknown>> = [];
     const matByPath = new Map<string, string>();
+    const maxEndByPath = new Map<string, number>();
+    for (const seg of clip.segments) {
+      const abs = path.resolve(seg.filePath);
+      const prevMax = maxEndByPath.get(abs) ?? 0;
+      if (seg.trimEndSec > prevMax) maxEndByPath.set(abs, seg.trimEndSec);
+    }
 
     let cursorUs = 0;
     const mashupMarks: Array<{ startUs: number; title: string; colorIndex?: number }> = [
@@ -1193,7 +1199,8 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
       if (!matId) {
         matId = hexId();
         matByPath.set(abs, matId);
-        const totalMatUs = Math.max(Math.round((seg.trimEndSec + 1) * 1_000_000), 1_000_000);
+        const maxTrimEnd = maxEndByPath.get(abs) ?? seg.trimEndSec;
+        const totalMatUs = Math.max(Math.round((maxTrimEnd + 1) * 1_000_000), 1_000_000);
         videos.push(
           buildVideoMaterialJson({
             id: matId,

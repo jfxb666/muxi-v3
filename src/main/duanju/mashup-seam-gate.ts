@@ -131,12 +131,23 @@ export function sanitizeClipJoinSeams(options: {
         }
       }
 
+      const isMidSplice = prev.role === "body" && next.role === "body_splice";
       const prevTailLines = prevSubs
-        .filter((l) => l.absEndSec >= prev.trimEndSec - 4.5 && l.absStartSec <= prev.trimEndSec + 0.35)
+        .filter(
+          (l) =>
+            l.absEndSec >= prev.trimEndSec - 4.5 &&
+            l.absStartSec <= prev.trimEndSec + 0.35 &&
+            (!isMidSplice || l.absEndSec - l.absStartSec <= 4.5),
+        )
         .slice(-2);
 
       const nextHeadLines = nextSubs
-        .filter((l) => l.absEndSec >= next.trimStartSec - 0.35 && l.absStartSec <= next.trimStartSec + 6.5)
+        .filter(
+          (l) =>
+            l.absEndSec >= next.trimStartSec - 0.35 &&
+            l.absStartSec <= next.trimStartSec + (isMidSplice ? 3.0 : 6.5) &&
+            (!isMidSplice || l.absEndSec - l.absStartSec <= 4.5),
+        )
         .slice(0, 3);
 
       let newStart = next.trimStartSec;
@@ -146,6 +157,9 @@ export function sanitizeClipJoinSeams(options: {
         let lastOverlapEnd = -1;
         let overlapSample = "";
         for (const nl of nextHeadLines) {
+          if (isMidSplice && nl.absStartSec > next.trimStartSec + 1.0 && lastOverlapEnd < 0) {
+            break;
+          }
           const hit = prevTailLines.some((pl) => linesRepeatEachOther(pl.text, nl.text));
           if (hit) {
             lastOverlapEnd = Math.max(lastOverlapEnd, nl.absEndSec);
@@ -159,11 +173,16 @@ export function sanitizeClipJoinSeams(options: {
           let snapped = candidateFloor;
           if (audioNext && audioNext.runs.length > 0) {
             const afterRun = audioNext.runs.find((r) => r.absStartSec >= candidateFloor - 0.04);
-            if (afterRun && afterRun.absStartSec - candidateFloor <= 4.5) {
+            if (afterRun && afterRun.absStartSec - candidateFloor <= (isMidSplice ? 1.5 : 4.5)) {
               snapped = Math.max(candidateFloor, afterRun.absStartSec - 0.04);
             }
           }
-          if (next.trimEndSec - snapped >= 10 && snapped > next.trimStartSec + 0.08) {
+          const maxAllowedAdvance = isMidSplice ? 2.5 : Infinity;
+          if (
+            next.trimEndSec - snapped >= 10 &&
+            snapped > next.trimStartSec + 0.08 &&
+            snapped - next.trimStartSec <= maxAllowedAdvance
+          ) {
             newStart = Math.round(snapped * 100) / 100;
             matchedReason = `跨切点重句消除（「${overlapSample}」避免讲两次）`;
           }
@@ -177,19 +196,33 @@ export function sanitizeClipJoinSeams(options: {
         if (midRunIdx >= 0) {
           const nextRun = audioNext.runs[midRunIdx + 1];
           const midRun = audioNext.runs[midRunIdx];
-          const advanceTarget = nextRun
-            ? Math.max(midRun.absEndSec + 0.04, nextRun.absStartSec - 0.04)
-            : midRun.absEndSec + 0.05;
-          if (next.trimEndSec - advanceTarget >= 10 && advanceTarget > newStart + 0.05) {
-            newStart = Math.round(advanceTarget * 100) / 100;
-            matchedReason = matchedReason
-              ? `${matchedReason} + 避开半字切入`
-              : "切入点落在活跃人声中段，已推进至下句静音起音";
+          if (isMidSplice && newStart - midRun.absStartSec <= 0.45 && !matchedReason) {
+            // Pull back slightly to the start of the sentence instead of dropping an entire sentence on an audio-locked splice!
+            const pullBack = Math.round(Math.max(0, midRun.absStartSec - 0.04) * 100) / 100;
+            if (pullBack < newStart - 0.05 && next.trimEndSec - pullBack >= 10) {
+              newStart = pullBack;
+              matchedReason = "换源切入点微回退至本句起音，避免吃字与跳句";
+            }
+          } else {
+            const advanceTarget = nextRun
+              ? Math.max(midRun.absEndSec + 0.04, nextRun.absStartSec - 0.04)
+              : midRun.absEndSec + 0.05;
+            const maxMidAdvance = isMidSplice ? 1.2 : Infinity;
+            if (
+              next.trimEndSec - advanceTarget >= 10 &&
+              advanceTarget > newStart + 0.05 &&
+              advanceTarget - newStart <= maxMidAdvance
+            ) {
+              newStart = Math.round(advanceTarget * 100) / 100;
+              matchedReason = matchedReason
+                ? `${matchedReason} + 避开半字切入`
+                : "切入点落在活跃人声中段，已推进至下句静音起音";
+            }
           }
         }
       }
 
-      if (newStart > next.trimStartSec + 0.05) {
+      if (Math.abs(newStart - next.trimStartSec) > 0.05) {
         const oldStart = next.trimStartSec;
         next.trimStartSec = newStart;
         next.durationSec = Math.round(Math.max(1, next.trimEndSec - next.trimStartSec) * 100) / 100;

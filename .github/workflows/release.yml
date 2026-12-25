@@ -26,20 +26,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Setup bundled FFmpeg
+        run: npm run setup:ffmpeg
+
       - name: Typecheck & Unit tests
         run: |
           npm run typecheck
           npm test
 
-      - name: Setup bundled FFmpeg
-        run: npm run setup:ffmpeg
+      - name: Setup bundled Whisper
+        run: npm run setup:whisper
 
       - name: Build & Package Windows NSIS Installer
         run: |
           npm run build
           npx electron-builder --win nsis --publish never '--config.directories.output=out-release'
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt & Release Notes
         shell: pwsh
         run: |
           $exe = Get-ChildItem -Path out-release -Filter "MUXI-Setup-*.exe" | Select-Object -First 1
@@ -48,11 +51,21 @@ jobs:
           "$hash  $($exe.Name)" | Out-File -FilePath out-release/SHA256SUMS.txt -Encoding ascii -NoNewline
           Write-Host "SHA256=$($hash) FILE=$($exe.Name)"
 
+          $tag = $env:GITHUB_REF_NAME
+          $changelog = [System.IO.File]::ReadAllText("CHANGELOG.md", [System.Text.Encoding]::UTF8)
+          $escapedTag = [regex]::Escape($tag)
+          $m = [regex]::Match($changelog, "(?s)(## $escapedTag\b.*?)(?=\r?\n## v|\z)")
+          $notesCore = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "MUXI $tag Release" }
+          $bt = [char]96
+          $body = "$notesCore`n`n### 安装包完整性校验 (SHA-256)`n- ${bt}$($exe.Name)${bt} — ${bt}sha256: $hash${bt}`n"
+          [System.IO.File]::WriteAllText("out-release/RELEASE_NOTES.md", $body, [System.Text.UTF8Encoding]::new($false))
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: "${{ github.ref_name }} · MUXI 短剧快剪"
+          body_path: out-release/RELEASE_NOTES.md
           files: |
             out-release/MUXI-Setup-*.exe
             out-release/SHA256SUMS.txt

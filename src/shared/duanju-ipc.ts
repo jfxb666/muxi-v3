@@ -217,6 +217,7 @@ export interface MashupMidSplicePointDto {
   matchedText: string;
   postSilenceSec: number;
   speedRatioDelta?: number;
+  audioCorr?: number;
   nearSceneCut?: boolean;
   compatible?: boolean;
   incompatReason?: string;

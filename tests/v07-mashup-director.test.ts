@@ -6,9 +6,11 @@ import type { MashupMidSplicePointDto, MashupSourceItemDto } from "../src/shared
 import { extractFirstJsonObject, setAiGatewayTestTransport } from "../src/main/duanju/ai-gateway";
 import { saveAiRouting, upsertAiProvider } from "../src/main/duanju/ai-provider-registry";
 import {
+  buildVerifiedSplicePoints,
   fuseWhisperAndOcrLines,
   guessDramaTitleFromFolder,
 } from "../src/main/duanju/mashup-analyzer";
+import { writeMashupMultiTimelineJianyingDraft } from "../src/main/duanju/jianying-direct-writer";
 import {
   clampMashupGainDb,
   clampMashupZoomRatio,
@@ -449,5 +451,372 @@ describe("v0.7 AI Director Mashup & Hard Duration Envelope", () => {
         "发现更多精彩视频 - 抖音搜索 (13).mp4",
       ]),
     ).toBe("疏影钦安行");
+  });
+
+  it("buildVerifiedSplicePoints rejects >4.8s merged Whisper lines and RANSAC outlier phrase matches", () => {
+    const srcA = makeFakeSource({ id: "src_a", durationSec: 200 });
+    const srcB = makeFakeSource({ id: "src_b", durationSec: 200 });
+
+    const mk = (ep: number, s: number, e: number, text: string): SubtitleLine => ({
+      episodeNum: ep,
+      localStartSec: s,
+      localEndSec: e,
+      absStartSec: s,
+      absEndSec: e,
+      text,
+    });
+
+    // True mapping: tB = tA - 5.0
+    const subs = new Map<string, SubtitleLine[]>([
+      [
+        "src_a",
+        [
+          mk(1, 22.0, 24.0, "晚九点准时收手机规矩真严"),
+          mk(1, 24.5, 26.5, "这二十条家规我必须亲自核验"),
+          // Repeated-phrase outlier trap at 42s in A matching 128s in B (+86s jump!)
+          mk(1, 40.5, 42.2, "电梯旁边那个柜子不能乱放"),
+          mk(1, 58.0, 60.0, "刘家答应给两套全款江景房"),
+          mk(1, 60.6, 62.4, "这亲事原本是挑给雪彤的呀"),
+          // Corrupted 17s merged Whisper line trap (68 -> 85s)
+          mk(1, 68.0, 85.0, "前三十八个全被挑哭了"),
+          mk(1, 98.0, 100.0, "在外面装三年正常人太累了"),
+          mk(1, 100.6, 102.5, "白天都不敢碰安抚毯子"),
+          mk(1, 138.0, 140.0, "要是刘家规矩这么严我才不去"),
+          mk(1, 140.6, 142.5, "大宅里会不会准我摆吸管杯"),
+        ],
+      ],
+      [
+        "src_b",
+        [
+          mk(2, 17.0, 19.0, "晚九点准时收手机规矩真严"),
+          mk(2, 19.5, 21.5, "这二十条家规我必须亲自核验"),
+          mk(2, 53.0, 55.0, "刘家答应给两套全款江景房"),
+          mk(2, 55.6, 57.4, "这亲事原本是挑给雪彤的呀"),
+          mk(2, 63.0, 64.5, "前三十八个全被挑哭了"),
+          mk(2, 93.0, 95.0, "在外面装三年正常人太累了"),
+          mk(2, 95.6, 97.5, "白天都不敢碰安抚毯子"),
+          // Outlier repeated phrase far away at 128s
+          mk(2, 126.5, 128.2, "电梯旁边那个柜子不能乱放"),
+          mk(2, 133.0, 135.0, "要是刘家规矩这么严我才不去"),
+          mk(2, 135.6, 137.5, "大宅里会不会准我摆吸管杯"),
+        ],
+      ],
+    ]);
+
+    const { splicePoints } = buildVerifiedSplicePoints({
+      activeSources: [srcA, srcB],
+      subtitlesBySourceId: subs,
+      audioBySourceId: new Map(),
+    });
+
+    expect(splicePoints.length).toBeGreaterThanOrEqual(3);
+    for (const sp of splicePoints) {
+      expect(sp.compatible).toBe(true);
+      expect(sp.matchedText).not.toContain("电梯旁边");
+      expect(sp.matchedText).not.toContain("三十八个");
+      expect(Math.abs(sp.timeB - sp.timeA - -5.0)).toBeLessThanOrEqual(1.0);
+    }
+  });
+
+  it("buildVerifiedSplicePoints aligns 0.92x audio to ±0.25s via 10Hz cross-correlation and rejects mismatched audio", () => {
+    const srcA = makeFakeSource({ id: "src_a", durationSec: 200 });
+    const srcB = makeFakeSource({ id: "src_b", durationSec: 220 });
+    const srcC = makeFakeSource({ id: "src_c", durationSec: 200 });
+
+    // Rich deterministic 10Hz speech-like RMS envelope for A
+    const lenA = 2000;
+    const vecA = new Float32Array(lenA);
+    for (let k = 0; k < lenA; k++) {
+      const t = k / 10;
+      const burst = Math.sin(t * 1.37) * Math.cos(t * 0.43) + 0.6 * Math.sin(t * 2.91 + 0.7) + 0.4 * Math.sin(t * 0.19);
+      vecA[k] = Math.max(0.002, 0.08 + 0.075 * Math.tanh(burst * 2.2));
+    }
+
+    // B plays at slope dA/dB = 0.92 with offset: tB = tA / 0.92 - 10  => tA = (tB + 10) * 0.92
+    const slope = 0.92;
+    const lenB = 2200;
+    const vecB = new Float32Array(lenB);
+    for (let k = 0; k < lenB; k++) {
+      const posA = (k + 100) * slope;
+      const lo = Math.floor(posA);
+      const frac = posA - lo;
+      vecB[k] = lo >= 0 && lo + 1 < lenA ? vecA[lo] * (1 - frac) + vecA[lo + 1] * frac : 0.005;
+    }
+
+    // C has completely unrelated audio envelope
+    const vecC = new Float32Array(lenA);
+    for (let k = 0; k < lenA; k++) {
+      const t = k / 10;
+      vecC[k] = Math.max(0.002, 0.08 + 0.07 * Math.sin(t * 3.73 + 2.1) * Math.cos(t * 1.13));
+    }
+
+    const mk = (ep: number, s: number, e: number, text: string): SubtitleLine => ({
+      episodeNum: ep,
+      localStartSec: s,
+      localEndSec: e,
+      absStartSec: s,
+      absEndSec: e,
+      text,
+    });
+    const mapB = (tA: number) => Math.round((tA / slope - 10) * 100) / 100;
+
+    // Intentionally drift the subtitle at tA=80s by +2.5s in B!
+    const subs = new Map<string, SubtitleLine[]>([
+      [
+        "src_a",
+        [
+          mk(1, 33.0, 35.0, "晚九点准时收手机规矩真严"),
+          mk(1, 78.0, 80.0, "小静你真的打算替姐姐去相亲吗"),
+          mk(1, 128.0, 130.0, "要是刘家规矩这么严我绝不答应"),
+        ],
+      ],
+      [
+        "src_b",
+        [
+          mk(2, mapB(33.0), mapB(35.0), "晚九点准时收手机规矩真严"),
+          // Drifted +2.5s late in B!
+          mk(2, mapB(78.0) + 2.5, mapB(80.0) + 2.5, "小静你真的打算替姐姐去相亲吗"),
+          mk(2, mapB(128.0), mapB(130.0), "要是刘家规矩这么严我绝不答应"),
+        ],
+      ],
+      [
+        "src_c",
+        [
+          mk(3, 33.0, 35.0, "晚九点准时收手机规矩真严"),
+          mk(3, 78.0, 80.0, "小静你真的打算替姐姐去相亲吗"),
+          mk(3, 128.0, 130.0, "要是刘家规矩这么严我绝不答应"),
+        ],
+      ],
+    ]);
+
+    const { splicePoints } = buildVerifiedSplicePoints({
+      activeSources: [srcA, srcB, srcC],
+      subtitlesBySourceId: subs,
+      audioBySourceId: new Map(),
+      energyVecsBySourceId: new Map([
+        ["src_a", vecA],
+        ["src_b", vecB],
+        ["src_c", vecC],
+      ]),
+    });
+
+    const abAt80 = splicePoints.find(
+      (sp) => sp.sourceIdA === "src_a" && sp.sourceIdB === "src_b" && Math.abs(sp.timeA - 80) <= 1.0,
+    );
+    expect(abAt80).toBeDefined();
+    expect(abAt80!.compatible).toBe(true);
+    expect(abAt80!.audioCorr).toBeGreaterThanOrEqual(0.85);
+    const expectedB = abAt80!.timeA / slope - 10;
+    expect(Math.abs(abAt80!.timeB - expectedB)).toBeLessThanOrEqual(0.25);
+
+    const acSplices = splicePoints.filter((sp) => sp.sourceIdA === "src_a" && sp.sourceIdB === "src_c");
+    expect(acSplices.length).toBeGreaterThan(0);
+    for (const sp of acSplices) {
+      expect(sp.compatible).toBe(false);
+      expect(sp.audioCorr ?? 0).toBeLessThan(0.62);
+      expect(sp.incompatReason).toContain("音轨波形不连续");
+    }
+  });
+
+  it("planMashupClips never uses compatible=false splices even when extendsStory is true, and sanitizeClipJoinSeams protects body_splice", async () => {
+    const srcShort = makeFakeSource({ id: "src_short", durationSec: 95, qualityScore: 100 });
+    const srcLong = makeFakeSource({ id: "src_long", durationSec: 280, qualityScore: 88 });
+    const badSplice: MashupMidSplicePointDto = {
+      sourceIdA: "src_short",
+      timeA: 72,
+      sourceIdB: "src_long",
+      timeB: 75,
+      matchedText: "音轨不连续测试",
+      postSilenceSec: 0.4,
+      speedRatioDelta: 0.02,
+      audioCorr: 0.31,
+      compatible: false,
+      incompatReason: "音轨波形不连续 (r=0.31<0.62)",
+    };
+
+    for (const splicePolicy of ["smart_compatible", "relay_extend_only"] as const) {
+      const res = await planMashupClips({
+        dramaTitle: "禁止不兼容换源测试",
+        sources: [srcShort, srcLong],
+        splicePoints: [badSplice],
+        outros: [],
+        audioIndex: [],
+        subtitlesBySourceId: new Map(),
+        clipCount: 2,
+        minDurationSec: 120,
+        maxDurationSec: 240,
+        softMaxOverrunSec: 20,
+        depthMode: "deep_remix",
+        orientationMode: "auto_group",
+        splicePolicy,
+        useAiRanking: false,
+        enableTransitionWhoosh: false,
+      });
+      for (const clip of res.clips) {
+        expect(clip.segments.some((s) => s.role === "body_splice")).toBe(false);
+      }
+    }
+
+    // sanitizeClipJoinSeams on body -> body_splice: ignore >4.5s merged line AND pull back slightly instead of dropping a full sentence
+    const spliceClip: import("../src/shared/duanju-ipc").MashupClipDto = {
+      no: 7,
+      title: "中段换源保护",
+      orientation: "landscape",
+      targetWidth: 1920,
+      targetHeight: 1080,
+      segments: [
+        {
+          role: "body",
+          sourceId: "src_5",
+          filePath: "/s5.mp4",
+          fileName: "s5.mp4",
+          trimStartSec: 4.88,
+          trimEndSec: 70.11,
+          durationSec: 65.23,
+          sourceWidth: 1920,
+          sourceHeight: 1080,
+          gainDb: 0,
+        },
+        {
+          role: "body_splice",
+          sourceId: "src_6",
+          filePath: "/s6.mp4",
+          fileName: "s6.mp4",
+          trimStartSec: 70.35,
+          trimEndSec: 192.4,
+          durationSec: 122.05,
+          sourceWidth: 1920,
+          sourceHeight: 1080,
+          gainDb: 0,
+        },
+      ],
+      hookSourceId: "src_5",
+      bodySourceIds: ["src_5", "src_6"],
+      outroId: null,
+      outroFileName: null,
+      totalDurationSec: 187.28,
+      hookDurationSec: 0,
+      midSpliceCount: 1,
+      dedupRecipe: buildDedupRecipe(7, "deep_remix", false),
+      originality: { totalScore: 95, level: "high", breakdown: [], warnings: [] },
+      audioCheckOk: true,
+      audioNote: "",
+      hookText: "",
+      endText: "",
+      aiScore: 8.8,
+    };
+    const spliceSubs = new Map<string, SubtitleLine[]>([
+      [
+        "src_5",
+        [{ episodeNum: 5, localStartSec: 69.2, localEndSec: 70.04, absStartSec: 69.2, absEndSec: 70.04, text: "小静你真想去" }],
+      ],
+      [
+        "src_6",
+        [
+          // Corrupted 8.5s line that should be ignored by body_splice dedup
+          { episodeNum: 6, localStartSec: 70.1, localEndSec: 78.6, absStartSec: 70.1, absEndSec: 78.6, text: "小静你真想去咱家资金周转困难" },
+        ],
+      ],
+    ]);
+    const spliceAudio = new Map<string, import("../src/main/duanju/audio-envelope").EpisodeAudioIndex>([
+      [
+        "src_6",
+        {
+          episodeNum: 6,
+          noiseFloorDb: -34,
+          runs: [
+            { episodeNum: 6, absStartSec: 70.1, absEndSec: 72.8, peakDb: -12 },
+            { episodeNum: 6, absStartSec: 73.2, absEndSec: 75.0, peakDb: -12 },
+          ],
+        },
+      ],
+    ]);
+    const diffs: import("../src/shared/duanju-ipc").CutMutationDiffDto[] = [];
+    sanitizeClipJoinSeams({ clips: [spliceClip], subtitlesBySourceId: spliceSubs, audioBySourceId: spliceAudio, diffs });
+    // Pulled back slightly to 70.06s instead of advancing past 78.6s or dropping the 70.1..72.8s sentence!
+    expect(spliceClip.segments[1].trimStartSec).toBeCloseTo(70.06, 2);
+  });
+
+  it("writeMashupMultiTimelineJianyingDraft sets video material duration >= max(trimEndSec) + 1 when reused in hook and body_splice", async () => {
+    const fakeMediaA = path.join(tmpDir, "src_5.mp4");
+    const fakeMediaB = path.join(tmpDir, "src_6.mp4");
+    fs.writeFileSync(fakeMediaA, "mock-a");
+    fs.writeFileSync(fakeMediaB, "mock-b");
+
+    const clip: import("../src/shared/duanju-ipc").MashupClipDto = {
+      no: 7,
+      title: "复用素材时长测试",
+      orientation: "landscape",
+      targetWidth: 1920,
+      targetHeight: 1080,
+      segments: [
+        {
+          role: "hook",
+          sourceId: "src_6",
+          filePath: fakeMediaB,
+          fileName: "src_6.mp4",
+          trimStartSec: 184.02,
+          trimEndSec: 190.5,
+          durationSec: 6.48,
+          sourceWidth: 1920,
+          sourceHeight: 1080,
+          gainDb: 0,
+        },
+        {
+          role: "body",
+          sourceId: "src_5",
+          filePath: fakeMediaA,
+          fileName: "src_5.mp4",
+          trimStartSec: 4.88,
+          trimEndSec: 70.11,
+          durationSec: 65.23,
+          sourceWidth: 1920,
+          sourceHeight: 1080,
+          gainDb: 0,
+        },
+        {
+          role: "body_splice",
+          sourceId: "src_6",
+          filePath: fakeMediaB,
+          fileName: "src_6.mp4",
+          trimStartSec: 69.7,
+          trimEndSec: 196.4,
+          durationSec: 126.7,
+          sourceWidth: 1920,
+          sourceHeight: 1080,
+          gainDb: 0,
+        },
+      ],
+      hookSourceId: "src_6",
+      bodySourceIds: ["src_5", "src_6"],
+      outroId: null,
+      outroFileName: null,
+      totalDurationSec: 198.41,
+      hookDurationSec: 6.48,
+      midSpliceCount: 1,
+      dedupRecipe: buildDedupRecipe(7, "deep_remix", false),
+      originality: { totalScore: 95, level: "high", breakdown: [], warnings: [] },
+      audioCheckOk: true,
+      audioNote: "",
+      hookText: "",
+      endText: "",
+      aiScore: 9.0,
+    };
+
+    const draftsRoot = path.join(tmpDir, "drafts");
+    const res = await writeMashupMultiTimelineJianyingDraft({
+      draftsRoot,
+      draftName: "test-mat-dur",
+      clips: [clip],
+    });
+    const projectJson = JSON.parse(
+      fs.readFileSync(path.join(res.draftPath, "Timelines", "project.json"), "utf8"),
+    ) as { timelines: Array<{ id: string }> };
+    const draftContent = JSON.parse(
+      fs.readFileSync(path.join(res.draftPath, "Timelines", projectJson.timelines[0].id, "draft_content.json"), "utf8"),
+    ) as { materials: { videos: Array<{ path: string; duration: number }> } };
+    const matB = draftContent.materials.videos.find((v) => v.path.endsWith("src_6.mp4"));
+    expect(matB).toBeDefined();
+    expect(matB!.duration).toBeGreaterThanOrEqual(Math.round((196.4 + 1) * 1_000_000));
   });
 });
