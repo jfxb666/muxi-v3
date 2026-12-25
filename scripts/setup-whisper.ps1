@@ -48,7 +48,14 @@ if (-not (Test-Path -LiteralPath $cliPath)) {
     throw "whisper.cpp 压缩包 SHA-256 校验失败: $zipPath"
   }
   Write-Host "Extracting whisper.cpp..."
-  Expand-Archive -LiteralPath $zipPath -DestinationPath (Join-Path $whisperRoot "bin") -Force
+  $binExtractDir = Join-Path $whisperRoot "bin"
+  if (Test-Path $binExtractDir) { Remove-Item -Recurse -Force $binExtractDir }
+  New-Item -ItemType Directory -Force -Path $binExtractDir | Out-Null
+  & tar.exe -xf $zipPath -C $binExtractDir
+  if ($LASTEXITCODE -ne 0) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $binExtractDir)
+  }
 }
 
 if (-not (Test-Sha256 -Path $modelPath -Expected $modelSha256)) {

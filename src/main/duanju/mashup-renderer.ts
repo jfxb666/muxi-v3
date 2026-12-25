@@ -267,14 +267,17 @@ export async function renderSingleMashupClip(options: {
       voiceLabel = "a_whoosh";
     }
 
+    const totalOutSec = Math.max(2, clip.totalDurationSec);
+
     // Optional v2.0 3s Suspense Hook Voiceover (auto-ducks original audio beneath narration!)
     const hasVo = Boolean(clip.voiceoverFilePath && fs.existsSync(clip.voiceoverFilePath));
     if (hasVo && clip.voiceoverFilePath) {
       const voInputIdx = nextInputIdx++;
       inputArgs.push("-i", clip.voiceoverFilePath);
       const voGainDb = Math.max(-12, Math.min(6, clip.voiceoverVolumeDb ?? 0));
+      // Pad voiceover with silence to match totalOutSec BEFORE asplit+sidechaincompress to avoid FFmpeg 8 EOF deadlock!
       filterParts.push(
-        `[${voInputIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${voGainDb.toFixed(1)}dB,asplit=2[vo_main][vo_sc]`,
+        `[${voInputIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${voGainDb.toFixed(1)}dB,apad=whole_dur=${totalOutSec.toFixed(2)},atrim=0:${totalOutSec.toFixed(2)},asetpts=PTS-STARTPTS,asplit=2[vo_main][vo_sc]`,
         `[${voiceLabel}][vo_sc]sidechaincompress=threshold=0.025:ratio=4:attack=20:release=250[v_duck_vo]`,
         `[v_duck_vo][vo_main]amix=inputs=2:duration=first:normalize=0[a_with_vo]`,
       );
@@ -286,7 +289,6 @@ export async function renderSingleMashupClip(options: {
       const bgmInputIdx = nextInputIdx++;
       inputArgs.push("-stream_loop", "-1", "-i", clip.bgmFilePath);
       const bgmGainDb = Math.max(-28, Math.min(-6, clip.bgmVolumeDb ?? -16));
-      const totalOutSec = Math.max(2, clip.totalDurationSec);
       const fadeOutStart = Math.max(0, totalOutSec - 1.2);
       filterParts.push(
         `[${voiceLabel}]asplit=2[v_main][v_sc]`,

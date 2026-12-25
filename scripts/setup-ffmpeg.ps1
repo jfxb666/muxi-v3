@@ -57,8 +57,13 @@ try {
   }
 
   if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+  New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
   Write-Host "Extracting FFmpeg..."
-  Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+  & tar.exe -xf $zipPath -C $extractDir
+  if ($LASTEXITCODE -ne 0) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)
+  }
 
   $foundFfmpeg = Get-ChildItem -Path $extractDir -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
   $foundFfprobe = Get-ChildItem -Path $extractDir -Filter "ffprobe.exe" -Recurse | Select-Object -First 1
