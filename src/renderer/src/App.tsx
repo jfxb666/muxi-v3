@@ -894,6 +894,7 @@ export function App() {
               onUpdateClip={mashup.handleUpdateClip}
               onRepairClipHealth={mashup.handleRepairClipHealth}
               onRepairAllHealth={mashup.handleRepairAllHealth}
+              onRepairAllClipsHealth={mashup.handleRepairAllHealth}
               onBatchUpdateClips={mashup.handleBatchUpdateMashupClips}
               onSynthesizeVoiceover={mashup.handleSynthesizeVoiceover}
               onPreviewAudio={mashup.handlePreviewAudio}
@@ -932,6 +933,8 @@ export function App() {
               onOpenPath={async (target) => {
                 await window.muxi.openPath(target);
               }}
+              onRepairAllClipsHealth={mashup.handleRepairAllHealth}
+              repairingAll={mashup.sessionMutationBusy}
               onToast={pushToast}
             />
           )}

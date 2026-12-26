@@ -303,12 +303,15 @@ export function buildEndingPoolBySource(options: {
 
   for (const src of activeSources) {
     const arr = endingsBySource.get(src.id)!;
-    const subs = (subtitlesBySourceId.get(src.id) ?? []).filter(
-      (l) =>
-        l.absEndSec >= src.bodyStartSec + 25 &&
-        l.absEndSec <= src.bodyEndSec &&
-        isReadableChineseOrLatinLine(l.text),
-    );
+    const subs = (subtitlesBySourceId.get(src.id) ?? [])
+      .filter(
+        (l) =>
+          l.absEndSec >= src.bodyStartSec + 25 &&
+          l.absEndSec <= src.bodyEndSec &&
+          isReadableChineseOrLatinLine(l.text),
+      )
+      .slice()
+      .sort((a, b) => a.absEndSec - b.absEndSec);
     const audioEp = audioBySourceId.get(src.id);
     for (const l of subs) {
       const endSec = snapEndingToLastSpeechRun(
@@ -317,7 +320,9 @@ export function buildEndingPoolBySource(options: {
         src.bodyEndSec,
         audioEp,
       );
-      if (arr.some((e) => Math.abs(e.endSec - endSec) < 7.0)) continue;
+      // 与共享结尾碰撞尺子保持安全余量（同源 <7.0s 即碰撞），按 >=7.2s 间隔充分收录候选尾点，
+      // 为后置全批防撞避让留足同源备选。
+      if (arr.some((e) => Math.abs(e.endSec - endSec) < 7.2)) continue;
       const hasStrongPunct = /[？?！!…]/.test(l.text);
       const hasDramaWord = /(离婚|遗产|背叛|出轨|真相|秘密|原来|居然|没想到|好戏|开始|律师|千万|亿|后悔|滚)/.test(
         l.text,
@@ -561,53 +566,103 @@ export function buildHookPoolForGroup(options: {
     });
   }
 
-  if (hookPool.length < Math.min(6, grpTargetCount)) {
+  // 同一开头最多复用 2 次：要凑满 grpTargetCount 条，至少需要 ceil(grpTargetCount / 2) 个不同前贴。
+  const minDistinctHooksForTarget = Math.ceil(grpTargetCount / 2);
+  const minHooksNeeded = Math.max(6, Math.ceil(grpTargetCount / 2) + 2);
+  const localFlashStartsBySource = new Map<string, number[]>();
+  const markLocalFlashStart = (sourceId: string, startSec: number) => {
+    const arr = localFlashStartsBySource.get(sourceId) ?? [];
+    arr.push(startSec);
+    localFlashStartsBySource.set(sourceId, arr);
+  };
+  const isTooCloseToUsedFlash = (sourceId: string, startSec: number, minGapSec: number): boolean =>
+    (localFlashStartsBySource.get(sourceId) ?? []).some((t) => Math.abs(t - startSec) < minGapSec);
+  // 已由 AI 编剧/片头前贴占用的同源区间不得被本地倒叙重复挖出。
+  for (const h of hookPool) {
+    if (h.isFlashForward) markLocalFlashStart(h.source.id, h.trimStart);
+  }
+
+  const mineLocalFlashForwardForSource = (
+    s: MashupSourceItemDto,
+    maxPerSrc: number,
+    minSalience: number,
+    requireStrongHit: boolean,
+  ): void => {
+    if (s.durationSec < 120 || maxPerSrc <= 0) return;
+    const allSubs = subtitlesBySourceId.get(s.id) ?? [];
+    const subs = allSubs
+      .filter((l) => {
+        const salience = scoreHookExcerptSalience(l.text);
+        return (
+          l.absStartSec >= Math.max(45, s.bodyStartSec + DEEP_EXCERPT_MIN_START_SEC) &&
+          l.absEndSec <= s.bodyEndSec - DEEP_EXCERPT_FINALE_GUARD_SEC &&
+          isReadableChineseOrLatinLine(l.text) &&
+          salience.score >= minSalience &&
+          (!requireStrongHit || salience.strongHits >= 1)
+        );
+      })
+      .slice()
+      .sort((x, y) => x.absStartSec - y.absStartSec);
+    let pickedForSrc = 0;
+    for (const d of subs) {
+      if (pickedForSrc >= maxPerSrc) break;
+      // 相邻倒叙间隔 >=22s，避免同一源多个前贴互相重叠/重复画面。
+      if (isTooCloseToUsedFlash(s.id, d.absStartSec, 22)) continue;
+      const validated = validateFlashForwardRange({
+        src: s,
+        rawStart: d.absStartSec,
+        rawEnd: d.absEndSec,
+        quote: d.text,
+        minStartSec: s.bodyStartSec + DEEP_EXCERPT_MIN_START_SEC,
+        minSalience,
+      });
+      if (!validated) continue;
+      if (isTooCloseToUsedFlash(s.id, validated.start, 22)) continue;
+      const salienceInfo = scoreHookExcerptSalience(validated.text);
+      if (salienceInfo.score < minSalience) continue;
+      if (requireStrongHit && salienceInfo.strongHits < 1) continue;
+      const salience = salienceInfo.score;
+      const sigText = salienceInfo.matchedSignals.slice(0, 3).join("、");
+      hookPool.push({
+        id: `ff_loc_${s.id}_${validated.start.toFixed(1)}`,
+        source: s,
+        trimStart: validated.start,
+        trimEnd: validated.end,
+        category: requireStrongHit ? "倒叙高能前贴（安全补池）" : "倒叙高能前贴",
+        origin: "local_flash_forward",
+        isTruePreRoll: false,
+        text: validated.text.slice(0, 96),
+        score: Math.max(7.0, Math.min(7.4, Math.round((7.0 + salience * 0.15) * 100) / 100)),
+        reason: `本地规则从 ${s.id} 中段 ${validated.start.toFixed(1)}–${validated.end.toFixed(1)}s 提取的完整倒叙对白（爆点 ${salience.toFixed(1)}${sigText ? `，命中：${sigText}` : ""}），非片头独立前贴`,
+        isFlashForward: true,
+      });
+      markLocalFlashStart(s.id, validated.start);
+      pickedForSrc++;
+    }
+  };
+
+  if (hookPool.length < minHooksNeeded) {
     for (const s of [...groupSources].sort((a, b) => b.durationSec - a.durationSec)) {
-      if (s.durationSec < 120) continue;
-      const allSubs = subtitlesBySourceId.get(s.id) ?? [];
-      const subs = allSubs
-        .filter(
-          (l) =>
-            l.absStartSec >= Math.max(45, s.bodyStartSec + DEEP_EXCERPT_MIN_START_SEC) &&
-            l.absEndSec <= s.bodyEndSec - DEEP_EXCERPT_FINALE_GUARD_SEC &&
-            isReadableChineseOrLatinLine(l.text) &&
-            scoreHookExcerptSalience(l.text).score >= LOCAL_FLASH_HOOK_MIN_SALIENCE,
-        )
-        .slice()
-        .sort((x, y) => x.absStartSec - y.absStartSec);
-      let pickedForSrc = 0;
-      let lastTs = -999;
-      for (const d of subs) {
-        if (pickedForSrc >= (s.isLongCompilation ? 2 : 1)) break;
-        if (d.absStartSec - lastTs < 35) continue;
-        const validated = validateFlashForwardRange({
-          src: s,
-          rawStart: d.absStartSec,
-          rawEnd: d.absEndSec,
-          quote: d.text,
-          minStartSec: s.bodyStartSec + DEEP_EXCERPT_MIN_START_SEC,
-          minSalience: LOCAL_FLASH_HOOK_MIN_SALIENCE,
-        });
-        if (!validated) continue;
-        const salienceInfo = scoreHookExcerptSalience(validated.text);
-        const salience = salienceInfo.score;
-        const sigText = salienceInfo.matchedSignals.slice(0, 3).join("、");
-        hookPool.push({
-          id: `ff_loc_${s.id}_${validated.start.toFixed(1)}`,
-          source: s,
-          trimStart: validated.start,
-          trimEnd: validated.end,
-          category: "倒叙高能前贴",
-          origin: "local_flash_forward",
-          isTruePreRoll: false,
-          text: validated.text.slice(0, 96),
-          score: Math.max(7.0, Math.min(7.4, Math.round((7.0 + salience * 0.15) * 100) / 100)),
-          reason: `本地规则从 ${s.id} 中段 ${validated.start.toFixed(1)}–${validated.end.toFixed(1)}s 提取的完整倒叙对白（爆点 ${salience.toFixed(1)}${sigText ? `，命中：${sigText}` : ""}），非片头独立前贴`,
-          isFlashForward: true,
-        });
-        lastTs = d.absStartSec;
-        pickedForSrc++;
-      }
+      if (hookPool.length >= minHooksNeeded) break;
+      // 每条源可挖倒叙前贴配额随目标条数与当前缺口动态放大，彻底打破旧版 6×2=12 的硬天花板。
+      const maxPerSrc = Math.max(
+        s.isLongCompilation ? 3 : 2,
+        Math.ceil((minHooksNeeded - hookPool.length) / Math.max(1, groupSources.length)) + 1,
+      );
+      mineLocalFlashForwardForSource(s, maxPerSrc, LOCAL_FLASH_HOOK_MIN_SALIENCE, false);
+    }
+  }
+
+  // 二档安全补池：第一轮强冲突（>=1.6）挖完后仍不足 ceil(grpTargetCount/2) 时，
+  // 放宽到「爆点 >=1.2 且至少命中 1 个真实冲突信号」——仍严守完整句、片尾 20s 保护与 >=22s 间隔，绝不收无冲突普通台词。
+  if (hookPool.length < minDistinctHooksForTarget) {
+    for (const s of [...groupSources].sort((a, b) => b.durationSec - a.durationSec)) {
+      if (hookPool.length >= minDistinctHooksForTarget) break;
+      const maxPerSrc = Math.max(
+        s.isLongCompilation ? 3 : 2,
+        Math.ceil((minDistinctHooksForTarget - hookPool.length) / Math.max(1, groupSources.length)) + 1,
+      );
+      mineLocalFlashForwardForSource(s, maxPerSrc, 1.2, true);
     }
   }
 
@@ -659,39 +714,52 @@ export function buildHookPoolForGroup(options: {
     });
   }
 
-  if (hookPool.length === 0) {
-    for (const s of [...groupSources].sort((a, b) => b.qualityScore - a.qualityScore).slice(0, 3)) {
-      const subs = subtitlesBySourceId.get(s.id) ?? [];
-      const fallbackMax = Math.min(10.0, Math.max(4.0, s.durationSec * 0.12));
-      const snapped = buildSnappedHookExcerpt(subs, 0, Math.min(8.0, fallbackMax), 2.2, fallbackMax);
-      const hStart = snapped ? snapped.start : 0;
-      const hEnd = snapped
-        ? snapped.end
-        : Math.round(
-            snapToSilence(
-              Math.min(8.0, Math.max(3.5, s.durationSec * 0.1)),
-              audioBySourceId.get(s.id),
-              "after_speech",
-            ) * 100,
-          ) / 100;
-      const text =
-        (snapped ? snapped.lines.map((l) => l.text.trim()).join(" ").slice(0, 96) : "") ||
-        s.hookText ||
-        `${s.fileName.slice(0, 18)} 原片开场片段`;
-      hookPool.push({
-        id: `open_${s.id}`,
-        source: s,
-        trimStart: hStart,
-        trimEnd: Math.max(hStart + 1.8, hEnd),
-        category: "原片开场兜底",
-        origin: "source_opening_fallback",
-        isTruePreRoll: false,
-        text,
-        score: 6.4,
-        reason: `当前素材组未检测到片头独立前贴或达标倒叙，兜底使用 ${s.id} 开头 ${hStart.toFixed(1)}–${Math.max(hStart + 1.8, hEnd).toFixed(1)}s（非独立爆款前贴）`,
-        isFlashForward: false,
-      });
-    }
+  // 真前贴 + 倒叙依然不足 ceil(grpTargetCount/2) 个不同前贴（同开头复用≤2 红线要求至少这么多个不同开头）时，
+  // 允许按低优先级把尚未进入前贴池的其他源的开场片段（诚实标注「原片开场兜底」）补入池中；
+  // 求解器优先选高分真前贴与倒叙，只有确实不够凑目标条数时才会落到这些兜底前贴上。
+  const targetDistinctHooks = Math.ceil(grpTargetCount / 2);
+  const sourcesWithHooks = new Set(hookPool.map((h) => h.source.id));
+  const fallbackSources = [...groupSources]
+    .filter((s) => !sourcesWithHooks.has(s.id))
+    .sort((a, b) => b.qualityScore - a.qualityScore);
+  const fallbackNeeded =
+    hookPool.length === 0
+      ? Math.max(3, targetDistinctHooks)
+      : Math.max(0, targetDistinctHooks - hookPool.length);
+  for (const s of fallbackSources.slice(0, fallbackNeeded)) {
+    const subs = subtitlesBySourceId.get(s.id) ?? [];
+    const fallbackMax = Math.min(10.0, Math.max(4.0, s.durationSec * 0.12));
+    const snapped = buildSnappedHookExcerpt(subs, 0, Math.min(8.0, fallbackMax), 2.2, fallbackMax);
+    const hStart = snapped ? snapped.start : 0;
+    const hEnd = snapped
+      ? snapped.end
+      : Math.round(
+          snapToSilence(
+            Math.min(8.0, Math.max(3.5, s.durationSec * 0.1)),
+            audioBySourceId.get(s.id),
+            "after_speech",
+          ) * 100,
+        ) / 100;
+    const text =
+      (snapped ? snapped.lines.map((l) => l.text.trim()).join(" ").slice(0, 96) : "") ||
+      s.hookText ||
+      `${s.fileName.slice(0, 18)} 原片开场片段`;
+    hookPool.push({
+      id: `open_${s.id}`,
+      source: s,
+      trimStart: hStart,
+      trimEnd: Math.max(hStart + 1.8, hEnd),
+      category: "原片开场兜底",
+      origin: "source_opening_fallback",
+      isTruePreRoll: false,
+      text,
+      score: 6.4,
+      reason:
+        hookPool.length === 0
+          ? `当前素材组未检测到片头独立前贴或达标倒叙，兜底使用 ${s.id} 开头 ${hStart.toFixed(1)}–${Math.max(hStart + 1.8, hEnd).toFixed(1)}s（非独立爆款前贴）`
+          : `真前贴与达标倒叙仅 ${hookPool.length} 个，不足目标 ${grpTargetCount} 条所需的 ${targetDistinctHooks} 个不同开头，低优先级补入 ${s.id} 原片开场 ${hStart.toFixed(1)}–${Math.max(hStart + 1.8, hEnd).toFixed(1)}s（非独立爆款前贴）`,
+      isFlashForward: false,
+    });
   }
 
   hookPool.sort((a, b) => b.score - a.score);

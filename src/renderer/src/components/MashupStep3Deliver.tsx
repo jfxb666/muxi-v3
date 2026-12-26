@@ -8,8 +8,9 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  Wrench,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   EnvironmentStatusDto,
   ExportJianyingDraftResultDto,
@@ -42,6 +43,8 @@ interface MashupStep3DeliverProps {
   onExportJianying: (includeSubtitleTrack?: boolean) => Promise<void>;
   onExportMp4: (clipNumbers?: number[]) => Promise<void>;
   onOpenPath: (p: string) => Promise<void>;
+  onRepairAllClipsHealth?: () => Promise<void>;
+  repairingAll?: boolean;
   onToast?: (message: string, tone?: ToastTone) => void;
 }
 
@@ -55,6 +58,10 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
     props.session.clips.map((c) => c.no),
   );
   const [includeSubtitleTrack, setIncludeSubtitleTrack] = useState(false);
+  const [repairingValidation, setRepairingValidation] = useState(false);
+  const [repairAttempted, setRepairAttempted] = useState(false);
+  const [repairError, setRepairError] = useState<string | null>(null);
+  const repairingValidationRef = useRef(false);
 
   useEffect(() => {
     setSelectedClipNos(props.session.clips.map((c) => c.no));
@@ -72,9 +79,64 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
     props.session.validation.violations.length === 0 &&
     uniqueEndingCount >= props.session.clips.length;
   const validationExportBlocked = !uniquenessPassed;
+  const repairingAllBusy = repairingValidation || Boolean(props.repairingAll);
+  const targetClipCount = props.session.targetClipCount ?? 0;
+  const countShortfall =
+    targetClipCount > 0 && props.session.clips.length < targetClipCount;
+  const countShortfallWarnings = props.session.validation.warnings ?? [];
+
+  useEffect(() => {
+    if (!validationExportBlocked) {
+      setRepairAttempted(false);
+      setRepairError(null);
+    }
+  }, [validationExportBlocked]);
+
+  let repairFeedbackMessage: string | null = repairError;
+  if (!repairFeedbackMessage && repairAttempted && validationExportBlocked) {
+    const reasons =
+      props.session.validation.violations.length > 0
+        ? props.session.validation.violations.join("；")
+        : uniqueEndingCount < props.session.clips.length
+          ? `唯一结尾仅 ${uniqueEndingCount}/${props.session.clips.length} 条`
+          : "旧会话未提供违规明细";
+    const lockedCount = props.session.clips.filter((c) => c.locked).length;
+    const lockedHint =
+      lockedCount > 0
+        ? `（已锁定 ${lockedCount} 条不会被自动移动，可返回 Step 2 解锁后重试）`
+        : "";
+    repairFeedbackMessage = `一键自动避让已执行，但仍残留未能化解的冲突：${reasons}${lockedHint}。请按上述原因解锁或返回 Step 2 手动调整后再复检。`;
+  }
+
+  const runRepairAllConflicts = async () => {
+    if (!props.onRepairAllClipsHealth) {
+      props.onToast?.("当前缺少一键自动避让接口，请返回 Step 2 手动修复红线违规", "warn");
+      return;
+    }
+    if (repairingValidationRef.current || props.repairingAll) {
+      props.onToast?.("自动避让冲突任务正在进行，请等待完成后再操作", "info");
+      return;
+    }
+    repairingValidationRef.current = true;
+    setRepairingValidation(true);
+    setRepairError(null);
+    setRepairAttempted(false);
+    try {
+      await props.onRepairAllClipsHealth();
+      setRepairAttempted(true);
+      props.onToast?.("一键自动避让冲突并复检已完成，请以最新硬规则校验结果为准", "success");
+    } catch (err) {
+      const message = `一键自动避让冲突失败：${err instanceof Error ? err.message : String(err)}`;
+      setRepairError(message);
+      props.onToast?.(message, "warn");
+    } finally {
+      repairingValidationRef.current = false;
+      setRepairingValidation(false);
+    }
+  };
   const guardValidationExport = async (action: () => Promise<void>) => {
     if (validationExportBlocked) {
-      props.onToast?.("请先回到 Step 2 解决红线违规，当前方案已禁止导出", "warn");
+      props.onToast?.("请先点击「一键自动避让冲突并复检」或回到 Step 2 解决红线违规，当前方案已禁止导出", "warn");
       return;
     }
     await action();
@@ -82,7 +144,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
   return (
     <div className="space-y-5 ios-page-enter" data-testid="mashup-step3">
       <div className="flex items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <h1 className="text-[20px] font-bold tracking-tight">
             交付混剪成片 · 《{props.session.dramaTitle}》（{props.session.clips.length} 条）
           </h1>
@@ -93,12 +155,41 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
         <button
           type="button"
           onClick={props.onBackToStep2}
-          className="ios-btn-glass ios-press px-3 py-1.5 text-[12px] font-medium flex items-center gap-1"
+          className="ios-btn-glass ios-press px-3 py-1.5 text-[12px] font-medium flex items-center gap-1 shrink-0"
         >
           <ArrowLeft size={13} />
           <span>返回微调</span>
         </button>
       </div>
+
+      {countShortfall && (
+        <div
+          role="status"
+          data-testid="mashup-step3-count-shortfall"
+          className="rounded-2xl px-4 py-3 flex items-start gap-2.5 text-[12px] leading-relaxed"
+          style={{
+            background: "var(--ios-orange-tint)",
+            border: "1px solid var(--ios-orange-border)",
+            color: "var(--ios-orange-text)",
+          }}
+        >
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+          <div className="min-w-0 space-y-1">
+            <div className="font-bold">
+              目标 {targetClipCount} 条，当前已产出 {props.session.clips.length} 条（少 {targetClipCount - props.session.clips.length} 条）
+            </div>
+            {countShortfallWarnings.length > 0 ? (
+              <div data-testid="mashup-step3-count-shortfall-warnings" className="space-y-0.5">
+                {countShortfallWarnings.map((warning, index) => (
+                  <div key={`${index}-${warning}`}>· {warning}</div>
+                ))}
+              </div>
+            ) : (
+              <div>受可用素材或硬规则限制，实产条数少于目标条数；可返回微调检查第 1 步素材或调整目标条数。</div>
+            )}
+          </div>
+        </div>
+      )}
 
       <ExportBlockedAlert
         blockedItems={blockedAllClips}
@@ -120,7 +211,55 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
             <AlertTriangle size={16} />
             <span>硬规则校验未通过，已禁止生成剪映草稿与导出 MP4</span>
           </div>
-          <p className="font-semibold">请先回到 Step 2 解决红线违规，再重新进入交付。</p>
+          <p className="font-semibold">
+            请先回到 Step 2 解决红线违规，或直接点击下方按钮一键自动避让冲突并复检；复检通过后红框会自动消失并解锁导出。
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="mashup-validation-repair-all-btn"
+              disabled={repairingAllBusy || !props.onRepairAllClipsHealth}
+              onClick={() => void runRepairAllConflicts()}
+              className="ios-press px-3 py-1.5 rounded-full text-[12px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+              style={{ background: "var(--ios-red)", color: "#FFFFFF" }}
+              title={
+                props.onRepairAllClipsHealth
+                  ? "自动避让重复结尾/组合冲突并立即复检硬规则，通过后红框自动消失并解锁导出"
+                  : "当前缺少一键自动避让接口"
+              }
+            >
+              {repairingAllBusy ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Wrench size={13} />
+              )}
+              <span>
+                {repairingAllBusy
+                  ? "正在自动避让冲突并复检…"
+                  : "一键自动避让冲突并复检"}
+              </span>
+            </button>
+            {props.onRepairAllClipsHealth && (
+              <span className="text-[11px] opacity-90">
+                仅自动移动未锁定条目的结尾/组合，已锁定条目保持不变
+              </span>
+            )}
+          </div>
+          {repairFeedbackMessage && (
+            <div
+              role="status"
+              data-testid="mashup-validation-repair-feedback"
+              data-feedback-tone="warn"
+              className="rounded-xl px-3 py-2 font-semibold"
+              style={{
+                background: "var(--ios-card)",
+                border: "1px solid var(--ios-red-border)",
+                color: "var(--ios-red-text)",
+              }}
+            >
+              {repairFeedbackMessage}
+            </div>
+          )}
           <div className="space-y-1.5">
             {props.session.validation.violations.map((violation, index) => (
               <div key={`${index}-${violation}`} className="flex items-start gap-2">

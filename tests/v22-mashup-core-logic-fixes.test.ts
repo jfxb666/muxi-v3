@@ -35,7 +35,7 @@ import {
 } from "../src/main/duanju/mashup-splice-aligner";
 import type { SubtitleLine } from "../src/main/duanju/subtitle-extractor";
 import { applyCriticReviewsToClips, formatSourceTranscriptForAi, snapBoundaryToSilenceGap } from "../src/main/duanju/mashup-director-agents";
-import { reconcileClipsAfterPostProcessing, planMashupClips, refreshMashupClipOriginality } from "../src/main/duanju/mashup-planner";
+import { reconcileClipsAfterPostProcessing, planMashupClips, refreshMashupClipOriginality, resolvePostGateEndingCollisions } from "../src/main/duanju/mashup-planner";
 import {
   loadSessionAnalysisCache,
   repairAllMashupClipsHealth,
@@ -2504,5 +2504,367 @@ describe("R3: backend final closure through production paths", () => {
     expect(updated.clips[0].openThumbDataUrl).toBe("refreshed-open-thumb");
     expect(updated.clips[0].candidateEndings?.[0].resultingTotalSec).toBeCloseTo(expected, 2);
     expect(loadMashupSession(session.sessionId)?.clips[0].candidateEndings?.[0].resultingTotalSec).toBeCloseTo(expected, 2);
+  });
+});
+
+// v2.2.1 两大实机事故根治回归：前贴池 6×2=12 天花板 + Oracle 拆换源收紧后全批重复结尾锁死 Step 3
+const SAFE_LINE_CHARS =
+  "山水风云花草树木天地日月星辰春夏秋冬东西南北江河湖海青白红绿石桥路灯窗门屋院书画琴棋茶酒歌舞";
+
+function safeLineText(seed: number, len = 16): string {
+  let x = (seed * 2654435761 + 1013904223) >>> 0;
+  let out = "";
+  for (let i = 0; i < len; i++) {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    out += SAFE_LINE_CHARS[(x >>> 9) % SAFE_LINE_CHARS.length];
+  }
+  return out;
+}
+
+function assertCleanSilenceCut(
+  sourceId: string,
+  cutSec: number,
+  audioBySourceId: Map<string, EpisodeAudioIndex>,
+): void {
+  const ep = audioBySourceId.get(sourceId);
+  expect(ep).toBeDefined();
+  const runs = ep!.runs;
+  // 不得切在活跃人声内
+  expect(runs.some((r) => r.absStartSec < cutSec - 0.05 && cutSec < r.absEndSec - 0.04)).toBe(false);
+  const lastRun = [...runs].reverse().find((r) => r.absEndSec <= cutSec + 0.05);
+  expect(lastRun).toBeDefined();
+  const trailing = cutSec - lastRun!.absEndSec;
+  expect(trailing).toBeGreaterThanOrEqual(0.15);
+  expect(trailing).toBeLessThanOrEqual(0.6);
+  // 不越过下一句开口，且句间真静音 >= 0.35s
+  const nextRun = runs.find((r) => r.absStartSec >= cutSec - 0.05);
+  if (nextRun) {
+    expect(nextRun.absStartSec - lastRun!.absEndSec).toBeGreaterThanOrEqual(0.35);
+    expect(cutSec).toBeLessThanOrEqual(nextRun.absStartSec - 0.04 + 0.001);
+  }
+}
+
+describe("v2.2.1 根治回归：前贴池按目标条数动态扩容 + 终检后置结尾防撞避让 + 既有撞尾会话一键化解", () => {
+  it("15 条目标：仅 4 条真前贴的 6 条 300s 源经倒叙动态配额/二档补池/开场兜底补齐后，真实产出 15 条唯一结尾可导出成片", async () => {
+    const conflictA = "你给我滚出去，这辈子别再回来！";
+    const conflictB = "你敢算计我，今天就让你后悔！";
+    const sources: MashupSourceItemDto[] = [];
+    const subtitlesBySourceId = new Map<string, SubtitleLine[]>();
+    const audioBySourceId = new Map<string, EpisodeAudioIndex>();
+    for (let si = 0; si < 6; si++) {
+      const id = `src_${si + 1}`;
+      const hooked = si < 4;
+      sources.push(
+        makeSource(id, 300, {
+          hasDistinctHook: hooked,
+          hookEndSec: hooked ? 7.2 : 0,
+          hookConfidence: hooked ? 0.9 : 0,
+          hookText: hooked ? (si === 2 ? conflictA : si === 3 ? conflictB : `片头钩子第${si + 1}段`) : "",
+          bodyStartSec: hooked ? 7.2 : 0,
+          bodyEndSec: 298,
+          qualityScore: 90 - si,
+        }),
+      );
+      const lines: SubtitleLine[] = [];
+      const runs: EpisodeAudioIndex["runs"] = [];
+      if (hooked) runs.push({ episodeNum: si + 1, absStartSec: 0.4, absEndSec: 7.0, peakDb: -10 });
+      for (let i = 0; i < 36; i++) {
+        const st = 8 + i * 8;
+        const en = st + 4;
+        let text = safeLineText((si + 1) * 1000 + i);
+        if (i === 20 && si === 2) text = conflictA;
+        if (i === 20 && si === 3) text = conflictB;
+        lines.push(mkLine(si + 1, st, en, text));
+        runs.push({ episodeNum: si + 1, absStartSec: st, absEndSec: en, peakDb: -10 });
+      }
+      subtitlesBySourceId.set(id, lines);
+      audioBySourceId.set(id, { episodeNum: si + 1, noiseFloorDb: -34, runs });
+    }
+
+    const result = await planMashupClips({
+      dramaTitle: "十五目标唯一结尾回归",
+      sources,
+      splicePoints: [],
+      outros: [],
+      audioIndex: [],
+      audioBySourceId,
+      subtitlesBySourceId,
+      clipCount: 15,
+      minDurationSec: 100,
+      maxDurationSec: 140,
+      depthMode: "hook_swap",
+      orientationMode: "force_portrait",
+      aiQualityMode: "fast_rules",
+      useAiRanking: false,
+      enableTransitionWhoosh: false,
+      checkVisualTail: false,
+    });
+
+    // 旧版 6×2=12 天花板必须被彻底打破：目标 15 条全部真实产出且通过全部验证
+    expect(result.clips).toHaveLength(15);
+    expect(result.validation.passed).toBe(true);
+    expect(result.validation.uniqueEndings).toBe(15);
+    expect(result.validation.violations).toEqual([]);
+    expect(result.warnings.some((w) => w.includes("少于目标"))).toBe(false);
+
+    // 前贴池动态扩容真实生效：真片头前贴 + 本地倒叙前贴 + 原片开场兜底三种来源都参与排片
+    const origins = result.clips.map((c) => c.hookOrigin);
+    expect(origins.filter((o) => o === "opening_pre_roll").length).toBeGreaterThan(0);
+    expect(origins.filter((o) => o === "local_flash_forward").length).toBeGreaterThan(0);
+    expect(origins.filter((o) => o === "source_opening_fallback").length).toBeGreaterThan(0);
+
+    // 同开头复用 ≤2 次红线
+    const hookKey = (c: MashupClipDto) =>
+      `${c.hookSourceId}@${Math.round(c.segments[0].trimStartSec * 10)}_${Math.round(c.segments[0].trimEndSec * 10)}`;
+    const hookCounts = new Map<string, number>();
+    for (const c of result.clips) hookCounts.set(hookKey(c), (hookCounts.get(hookKey(c)) ?? 0) + 1);
+    expect(Math.max(...hookCounts.values())).toBeLessThanOrEqual(2);
+
+    // 全部成片结尾都落在真实静音句尾
+    for (const c of result.clips) {
+      const lastBody = [...c.segments].reverse().find((s) => s.role !== "outro")!;
+      assertCleanSilenceCut(lastBody.sourceId, lastBody.trimEndSec, audioBySourceId);
+      expect(() => assertNoBlockedClipsForExport([c])).not.toThrow();
+    }
+  });
+
+  it("Oracle 拆换源回退 + 后置防撞：3 条 src_3@208.30s 同源撞尾与 2 条跨源末句重合经 resolvePostGateEndingCollisions 全部避让为合法静音尾", () => {
+    const quoteQ = "原来他才是真正的继承人";
+    const src3 = makeSource("src_3", 300, { bodyEndSec: 280 });
+    const src7 = makeSource("src_7", 260, { bodyEndSec: 250 });
+    const src9 = makeSource("src_9", 320, { bodyEndSec: 300 });
+    const hookSources = ["src_h1", "src_h2", "src_h3", "src_h4", "src_h5"].map((id) =>
+      makeSource(id, 200, { bodyEndSec: 198 }),
+    );
+    const sources = [src3, src7, src9, ...hookSources];
+
+    const subs3: SubtitleLine[] = [];
+    const runs3: EpisodeAudioIndex["runs"] = [];
+    for (let i = 0; i < 20; i++) {
+      const st = 96 + i * 9;
+      const en = 100.05 + i * 9;
+      subs3.push(mkLine(1, st, en, safeLineText(3000 + i)));
+      runs3.push({ episodeNum: 1, absStartSec: st, absEndSec: en, peakDb: -10 });
+    }
+    const subs7 = [mkLine(2, 12, 16, safeLineText(7001)), mkLine(2, 172.96, 175.96, quoteQ)];
+    const runs7: EpisodeAudioIndex["runs"] = [
+      { episodeNum: 2, absStartSec: 12, absEndSec: 16, peakDb: -10 },
+      { episodeNum: 2, absStartSec: 172.96, absEndSec: 175.96, peakDb: -10 },
+    ];
+    const subs9 = [
+      mkLine(3, 226, 230, safeLineText(9001)),
+      mkLine(3, 236, 240, safeLineText(9002)),
+      mkLine(3, 246, 250, safeLineText(9003)),
+      mkLine(3, 256, 260, safeLineText(9004)),
+      mkLine(3, 266, 270, safeLineText(9005)),
+      mkLine(3, 278.72, 282.72, quoteQ),
+      mkLine(3, 286, 290, safeLineText(9007)),
+    ];
+    const runs9: EpisodeAudioIndex["runs"] = subs9.map((l) => ({
+      episodeNum: 3,
+      absStartSec: l.absStartSec,
+      absEndSec: l.absEndSec,
+      peakDb: -10,
+    }));
+    const subtitlesBySourceId = new Map<string, SubtitleLine[]>([
+      ["src_3", subs3],
+      ["src_7", subs7],
+      ["src_9", subs9],
+    ]);
+    const audioBySourceId = new Map<string, EpisodeAudioIndex>([
+      ["src_3", { episodeNum: 1, noiseFloorDb: -34, runs: runs3 }],
+      ["src_7", { episodeNum: 2, noiseFloorDb: -34, runs: runs7 }],
+      ["src_9", { episodeNum: 3, noiseFloorDb: -34, runs: runs9 }],
+    ]);
+
+    const mk = (
+      no: number,
+      hookId: string,
+      bodyId: string,
+      start: number,
+      end: number,
+      endText: string,
+      extra: Partial<MashupClipDto> = {},
+    ) => {
+      const segments = [seg("hook", hookId, 0, 6), seg("body", bodyId, start, end)];
+      const recipe = buildDedupRecipe(no, "hook_swap", false);
+      return makeClip({
+        no,
+        hookSourceId: hookId,
+        bodySourceIds: [bodyId],
+        segments,
+        hookDurationSec: 6,
+        dedupRecipe: recipe,
+        totalDurationSec: computeWallClockDurationSec(segments, recipe.speedRatio),
+        audioCheckStatus: "pass",
+        endText,
+        ...extra,
+      });
+    };
+    const sharedSrc3Quote = safeLineText(3012);
+    const clips: MashupClipDto[] = [
+      mk(1, "src_h1", "src_3", 20, 208.3, sharedSrc3Quote),
+      mk(2, "src_h2", "src_3", 20, 208.3, sharedSrc3Quote, {
+        health: {
+          status: "pass",
+          score: 100,
+          repairedCount: 0,
+          blockedReasons: [],
+          warnings: [],
+          checkedAt: "",
+          checks: [
+            { gate: "duration_bounds", label: "时长红线", status: "pass", metric: "194.3s", message: "ok" },
+            { gate: "audio_cut_clean", label: "音频切点", status: "pass", metric: "ok", message: "ok" },
+          ],
+        },
+      }),
+      mk(3, "src_h3", "src_3", 20, 208.3, sharedSrc3Quote),
+      mk(4, "src_h4", "src_7", 10, 176.21, quoteQ),
+      mk(5, "src_h5", "src_9", 120, 282.97, quoteQ),
+    ];
+
+    // 前置事实核对：3 条同源撞尾 + 2 条跨源末句台词重合，旧版在此被锁死
+    expect(areMashupEndingsColliding(
+      { sourceId: "src_3", endSec: 208.3, quote: clips[0].endText },
+      { sourceId: "src_3", endSec: 208.3, quote: clips[1].endText },
+    )).toBe(true);
+    expect(areMashupEndingsColliding(
+      { sourceId: "src_7", endSec: 176.21, quote: quoteQ },
+      { sourceId: "src_9", endSec: 282.97, quote: quoteQ },
+    )).toBe(true);
+    const beforeValidation = validateMashupPlan(clips, sources, { minDurationSec: 120, maxDurationSec: 260, softMaxOverrunSec: 20 });
+    expect(beforeValidation.passed).toBe(false);
+    expect(beforeValidation.uniqueEndings).toBeLessThan(5);
+
+    const diffs: CutMutationDiffDto[] = [];
+    const repaired = resolvePostGateEndingCollisions({
+      clips,
+      sources,
+      subtitlesBySourceId,
+      audioBySourceId,
+      hardMinSec: 120,
+      softUpperSec: 260,
+      diffs,
+    });
+    expect(repaired).toBe(3);
+    const avoidDiffs = diffs.filter(
+      (d) => d.round === "oracle_repair" && d.field === "endAbsSec" && d.reason.includes("终检自动避让同批重复结尾"),
+    );
+    expect(avoidDiffs).toHaveLength(3);
+
+    // 被避让的条目：尾点必须变化且落在真实静音句尾
+    expect(clips[1].segments[1].trimEndSec).not.toBeCloseTo(208.3, 2);
+    expect(clips[2].segments[1].trimEndSec).not.toBeCloseTo(208.3, 2);
+    expect(clips[4].segments[1].trimEndSec).not.toBeCloseTo(282.97, 2);
+    for (const c of clips) {
+      const lastBody = [...c.segments].reverse().find((s) => s.role !== "outro")!;
+      assertCleanSilenceCut(lastBody.sourceId, lastBody.trimEndSec, audioBySourceId);
+      expect(c.endText).not.toBe("悬念自然收尾");
+      expect(c.totalDurationSec).toBeCloseTo(
+        computeWallClockDurationSec(c.segments, c.dedupRecipe.speedRatio),
+        2,
+      );
+    }
+    // 健康项同步刷新（clip2 携带 health）
+    const durationCheck = clips[1].health?.checks.find((c) => c.gate === "duration_bounds");
+    expect(durationCheck?.status).toBe("pass");
+    expect(durationCheck?.metric).toBe(`${clips[1].totalDurationSec.toFixed(1)}s`);
+    const audioCheck = clips[1].health?.checks.find((c) => c.gate === "audio_cut_clean");
+    expect(audioCheck?.message).toContain("避让");
+
+    // 避让后全批 5 条结尾各自唯一，通过校验并允许导出
+    const afterValidation = validateMashupPlan(clips, sources, { minDurationSec: 120, maxDurationSec: 260, softMaxOverrunSec: 20 });
+    expect(afterValidation.passed).toBe(true);
+    expect(afterValidation.uniqueEndings).toBe(5);
+    expect(afterValidation.violations).toEqual([]);
+    expect(() => assertNoBlockedClipsForExport(clips)).not.toThrow();
+  });
+
+  it("既有撞尾会话一键化解：持久化 validation.passed=false 的重复结尾会话，repairAllMashupClipsHealth 后重新加载即为唯一结尾且可导出", async () => {
+    const dir = round2TempDir();
+    const srcA = makeSource("src_a", 300, { bodyEndSec: 298 });
+    const hookSpare = ["src_h1", "src_h2", "src_h3"].map((id) =>
+      makeSource(id, 200, { bodyEndSec: 198 }),
+    );
+    const subs: SubtitleLine[] = [];
+    const runs: EpisodeAudioIndex["runs"] = [];
+    for (let i = 0; i < 18; i++) {
+      const en = 82 + i * 9;
+      const st = en - 4;
+      subs.push(mkLine(1, st, en, safeLineText(5000 + i)));
+      runs.push({ episodeNum: 1, absStartSec: st, absEndSec: en, peakDb: -10 });
+    }
+    const mk = (no: number, hookId: string, end: number, endText: string) => {
+      const segments = [seg("hook", hookId, 0, 6), seg("body", "src_a", 8, end)];
+      const recipe = buildDedupRecipe(no, "hook_swap", false);
+      return makeClip({
+        no,
+        hookSourceId: hookId,
+        bodySourceIds: ["src_a"],
+        segments,
+        hookDurationSec: 6,
+        dedupRecipe: recipe,
+        totalDurationSec: computeWallClockDurationSec(segments, recipe.speedRatio),
+        audioCheckStatus: "pass",
+        endText,
+      });
+    };
+    const clips = [
+      mk(1, "src_h1", 100.25, safeLineText(5002)),
+      mk(2, "src_h2", 100.25, safeLineText(5002)),
+      mk(3, "src_h3", 118.25, safeLineText(5004)),
+    ];
+    const session = round2Session(clips, [srcA, ...hookSpare], dir);
+    session.minDurationSec = 60;
+    session.maxDurationSec = 200;
+    session.analysisFingerprint = "mashup_dual_r3-collide";
+    session.analysisSourceEpisodeMap = { src_h1: 2, src_h2: 3, src_h3: 4, src_a: 1 };
+    session.validation = validateMashupPlan(clips, session.sources, {
+      minDurationSec: 60,
+      maxDurationSec: 200,
+      softMaxOverrunSec: 20,
+    });
+    // 初始：两条同源重复结尾，会话校验不通过
+    expect(session.validation.passed).toBe(false);
+    expect(session.validation.uniqueEndings).toBe(2);
+    saveMashupSession(session);
+    saveCachedSubtitles("mashup_dual_r3-collide", "whisper", subs);
+    saveCachedAudioIndex("mashup_r3-collide", [
+      { episodeNum: 1, noiseFloorDb: -34, runs },
+    ]);
+
+    const repairedSession = await repairAllMashupClipsHealth(session.sessionId);
+    expect(repairedSession.clips).toHaveLength(3);
+    expect(repairedSession.validation.passed).toBe(true);
+    expect(repairedSession.validation.uniqueEndings).toBe(3);
+
+    // 重新从磁盘加载确认已持久化
+    const reloaded = loadMashupSession(session.sessionId);
+    expect(reloaded).toBeDefined();
+    expect(reloaded!.validation.passed).toBe(true);
+    expect(reloaded!.validation.uniqueEndings).toBe(3);
+    const ends = reloaded!.clips.map((c) => {
+      const lastBody = [...c.segments].reverse().find((s) => s.role !== "outro")!;
+      return { sourceId: lastBody.sourceId, endSec: lastBody.trimEndSec };
+    });
+    // 重复的那条被移到新的合法静音尾点，且三条结尾两两不撞
+    expect(ends[1].endSec).not.toBeCloseTo(100.25, 2);
+    expect(ends[0].endSec).toBeCloseTo(100.25, 2);
+    expect(ends[2].endSec).toBeCloseTo(118.25, 2);
+    for (let i = 0; i < ends.length; i++) {
+      for (let j = i + 1; j < ends.length; j++) {
+        expect(areMashupEndingsColliding(
+          { sourceId: ends[i].sourceId, endSec: ends[i].endSec, quote: reloaded!.clips[i].endText },
+          { sourceId: ends[j].sourceId, endSec: ends[j].endSec, quote: reloaded!.clips[j].endText },
+        )).toBe(false);
+      }
+    }
+    const cacheAudio = new Map([["src_a", { episodeNum: 1, noiseFloorDb: -34, runs }]]);
+    for (const e of ends) assertCleanSilenceCut(e.sourceId, e.endSec, cacheAudio);
+    //  originality 按全批真实结尾重算（不再标记重复结尾）
+    for (const c of reloaded!.clips) {
+      expect(c.originality.warnings.join("；")).not.toContain("存在重复结尾");
+    }
+    expect(() => assertNoBlockedClipsForExport(reloaded!.clips)).not.toThrow();
   });
 });

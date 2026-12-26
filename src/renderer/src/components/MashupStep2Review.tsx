@@ -18,6 +18,7 @@ import {
   Unlock,
   Volume2,
   Waves,
+  Wrench,
   Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -97,6 +98,7 @@ interface MashupStep2ReviewProps {
   ) => Promise<void>;
   onRepairClipHealth?: (clipNo: number) => Promise<void>;
   onRepairAllHealth?: () => Promise<void>;
+  onRepairAllClipsHealth?: () => Promise<void>;
   onSynthesizeVoiceover?: (
     clipNo: number,
     text: string,
@@ -180,6 +182,7 @@ export function MashupStep2Review({
   onUpdateClip,
   onRepairClipHealth,
   onRepairAllHealth,
+  onRepairAllClipsHealth,
   onBatchUpdateClips,
   onSynthesizeVoiceover,
   onPreviewAudio,
@@ -206,6 +209,8 @@ export function MashupStep2Review({
   const [filterMode, setFilterMode] = useState<MashupReviewFilterMode>("all");
   const [repairingClipNo, setRepairingClipNo] = useState<number | null>(null);
   const [repairingAll, setRepairingAll] = useState(false);
+  const [validationRepairAttempted, setValidationRepairAttempted] = useState(false);
+  const [validationRepairError, setValidationRepairError] = useState<string | null>(null);
   const repairingClipRef = useRef<number | null>(null);
   const repairingAllRef = useRef(false);
   const [focusedClipNo, setFocusedClipNo] = useState<number | null>(null);
@@ -445,8 +450,10 @@ export function MashupStep2Review({
     }
   };
 
+  const repairAllHandler = onRepairAllClipsHealth ?? onRepairAllHealth;
+
   const runRepairAll = async () => {
-    if (!onRepairAllHealth) return;
+    if (!repairAllHandler) return;
     if (
       repairingAllRef.current ||
       repairingClipRef.current !== null ||
@@ -459,11 +466,16 @@ export function MashupStep2Review({
     }
     repairingAllRef.current = true;
     setRepairingAll(true);
+    setValidationRepairError(null);
+    setValidationRepairAttempted(false);
     try {
-      await onRepairAllHealth();
-      onToast?.("整批修复/复检已完成，请按最新体检结果处理剩余拦截或提醒", "success");
+      await repairAllHandler();
+      setValidationRepairAttempted(true);
+      onToast?.("整批修复/复检已完成，请以最新硬规则校验结果为准", "success");
     } catch (err) {
-      onToast?.(`整批修复/复检失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+      const message = `整批修复/复检失败：${err instanceof Error ? err.message : String(err)}`;
+      setValidationRepairError(message);
+      onToast?.(message, "warn");
     } finally {
       repairingAllRef.current = false;
       setRepairingAll(false);
@@ -488,6 +500,24 @@ export function MashupStep2Review({
       setFilterMode("all");
     }
   }, [filterMode, session.healthSummary?.blockedCount, session.healthSummary?.repairedWarnCount]);
+
+  useEffect(() => {
+    const uniqueEndingCount =
+      session.validation.uniqueEndings ?? session.clips.length;
+    if (
+      session.validation.passed &&
+      session.validation.violations.length === 0 &&
+      uniqueEndingCount >= session.clips.length
+    ) {
+      setValidationRepairAttempted(false);
+      setValidationRepairError(null);
+    }
+  }, [
+    session.validation.passed,
+    session.validation.violations.length,
+    session.validation.uniqueEndings,
+    session.clips.length,
+  ]);
 
   const toggleLockClip = (no: number) => {
     if (sessionMutationBusy || singleMutationRef.current || !session.clips.some((clip) => clip.no === no)) return;
@@ -540,12 +570,36 @@ export function MashupStep2Review({
     );
 
   const durViolations = session.validation.durationViolations ?? 0;
+  const targetClipCount = session.targetClipCount ?? 0;
+  const countShortfall = targetClipCount > 0 && session.clips.length < targetClipCount;
+  const countShortfallWarnings = session.validation.warnings ?? [];
+  const validationViolations = session.validation.violations ?? [];
+  const uniqueEndingCount = session.validation.uniqueEndings ?? session.clips.length;
+  const validationExportBlocked =
+    !session.validation.passed ||
+    validationViolations.length > 0 ||
+    uniqueEndingCount < session.clips.length;
+  let validationRepairFeedbackMessage: string | null = validationRepairError;
+  if (!validationRepairFeedbackMessage && validationRepairAttempted && validationExportBlocked) {
+    const reasons =
+      validationViolations.length > 0
+        ? validationViolations.join("；")
+        : uniqueEndingCount < session.clips.length
+          ? `唯一结尾仅 ${uniqueEndingCount}/${session.clips.length} 条`
+          : "旧会话未提供违规明细";
+    const lockedCount = session.clips.filter((clip) => clip.locked).length;
+    const lockedHint =
+      lockedCount > 0
+        ? `（已锁定 ${lockedCount} 条不会被自动移动，请先解锁后重试）`
+        : "";
+    validationRepairFeedbackMessage = `自动避让已执行，但仍有残留冲突未能化解：${reasons}${lockedHint}。请按上述原因解锁或手动调整后再复检。`;
+  }
 
   return (
     <div className="space-y-5 ios-page-enter" data-testid="mashup-step2">
       {/* Top summary bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
+        <div className="min-w-[320px] flex-1 space-y-1">
           <h1 className="text-[20px] font-bold tracking-tight">
             《{session.dramaTitle}》· {session.clips.length} 条 AI 导演混剪方案
           </h1>
@@ -562,12 +616,12 @@ export function MashupStep2Review({
             >
               原创度 {session.validation.avgOriginalityScore} 分
             </span>
-            <span
-              className="px-2.5 py-0.5 rounded-full font-semibold"
-              style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-            >
-              唯一结尾 {session.validation.uniqueEndings ?? session.clips.length}/{session.clips.length}
-            </span>
+              <span
+                className="px-2.5 py-0.5 rounded-full font-semibold"
+                style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+              >
+              唯一结尾 {uniqueEndingCount}/{session.clips.length}
+              </span>
             <span
               className="px-2.5 py-0.5 rounded-full font-semibold flex items-center gap-1"
               style={
@@ -626,7 +680,7 @@ export function MashupStep2Review({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap justify-end">
           <button
             type="button"
             disabled={sessionMutationBusy}
@@ -677,6 +731,138 @@ export function MashupStep2Review({
         </div>
       </div>
 
+      {countShortfall && (
+        <div
+          role="status"
+          data-testid="mashup-step2-count-shortfall"
+          className="rounded-2xl px-4 py-3 flex items-start justify-between gap-3 text-[12px] leading-relaxed"
+          style={{
+            background: "var(--ios-orange-tint)",
+            border: "1px solid var(--ios-orange-border)",
+            color: "var(--ios-orange-text)",
+          }}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+            <div className="min-w-0 space-y-1">
+              <div className="font-bold">
+                目标 {targetClipCount} 条，当前已产出 {session.clips.length} 条（少 {targetClipCount - session.clips.length} 条）
+              </div>
+              {countShortfallWarnings.length > 0 ? (
+                <div data-testid="mashup-step2-count-shortfall-warnings" className="space-y-0.5">
+                  {countShortfallWarnings.map((warning, index) => (
+                    <div key={`${index}-${warning}`}>· {warning}</div>
+                  ))}
+                </div>
+              ) : (
+                <div>受可用素材或硬规则限制，实产条数少于目标条数；可返回第 1 步补充素材或调整目标条数。</div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={sessionMutationBusy}
+            onClick={onBackToStep1}
+            className="ios-press px-3 py-1 rounded-full text-[11.5px] font-bold shrink-0 disabled:opacity-50"
+            style={{ background: "var(--ios-orange)", color: "#FFFFFF" }}
+          >
+            去调整素材 / 目标条数
+          </button>
+        </div>
+      )}
+
+      {validationExportBlocked && (
+        <div
+          role="alert"
+          data-testid="mashup-step2-validation-alert"
+          className="rounded-2xl p-4 space-y-2 text-[12px]"
+          style={{
+            background: "var(--ios-red-tint)",
+            border: "1px solid var(--ios-red-border)",
+            color: "var(--ios-red-text)",
+          }}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
+              <div className="font-bold flex items-center gap-1.5">
+                <AlertTriangle size={16} className="shrink-0" />
+                <span>
+                  {validationViolations.length > 0
+                    ? `硬规则红线告警：当前存在 ${validationViolations.length} 条违规，将禁止生成剪映草稿与导出 MP4`
+                    : uniqueEndingCount < session.clips.length
+                      ? `硬规则红线告警：唯一结尾仅 ${uniqueEndingCount}/${session.clips.length} 条，将禁止生成剪映草稿与导出 MP4`
+                      : "硬规则红线告警：当前方案未通过硬规则校验，将禁止生成剪映草稿与导出 MP4"}
+                </span>
+              </div>
+              <p className="text-[11.5px] opacity-90">
+                点击右侧按钮自动为未锁定条目避让重复结尾/组合冲突并立即复检；已锁定条目保持不变。
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="mashup-step2-validation-repair-all-btn"
+              disabled={repairingAll || sessionMutationBusy || !repairAllHandler}
+              onClick={() => void runRepairAll()}
+              className="ios-press px-3 py-1.5 rounded-full text-[12px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+              style={{ background: "var(--ios-red)", color: "#FFFFFF" }}
+              title={
+                repairAllHandler
+                  ? "自动避让重复结尾/组合冲突并立即复检硬规则"
+                  : "当前缺少一键自动避让接口"
+              }
+            >
+              {repairingAll ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Wrench size={13} />
+              )}
+              <span>
+                {repairingAll
+                  ? "正在自动避让冲突并复检…"
+                  : sessionMutationBusy
+                    ? "等待当前任务完成…"
+                    : "一键自动避让冲突并复检"}
+              </span>
+            </button>
+          </div>
+          <div data-testid="mashup-step2-validation-violations" className="space-y-1.5">
+            {validationViolations.map((violation, index) => (
+              <div key={`${index}-${violation}`} className="flex items-start gap-2">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                <span>{violation}</span>
+              </div>
+            ))}
+            {!session.validation.passed && validationViolations.length === 0 && (
+              <div className="flex items-start gap-2">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                <span>当前方案未通过硬规则校验，但旧会话未提供违规明细；请点击一键自动避让冲突并复检重新检测。</span>
+              </div>
+            )}
+            {uniqueEndingCount < session.clips.length && (
+              <div className="flex items-start gap-2">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                <span>唯一结尾仅 {uniqueEndingCount}/{session.clips.length} 条，必须消除重复结尾后才能导出。</span>
+              </div>
+            )}
+          </div>
+          {validationRepairFeedbackMessage && (
+            <div
+              role="status"
+              data-testid="mashup-step2-validation-repair-feedback"
+              data-feedback-tone="warn"
+              className="rounded-xl px-3 py-2 font-semibold"
+              style={{
+                background: "var(--ios-card)",
+                border: "1px solid var(--ios-red-border)",
+                color: "var(--ios-red-text)",
+              }}
+            >
+              {validationRepairFeedbackMessage}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Independent Clip Quality Oracle Batch Banner */}
       {displayHealthSummary && (
         <BatchHealthBanner
@@ -686,7 +872,7 @@ export function MashupStep2Review({
           onFilterRepaired={() => setFilterMode("repaired")}
           repairingAll={repairingAll}
           mutationBusy={sessionMutationBusy}
-          onRepairAll={onRepairAllHealth ? () => void runRepairAll() : undefined}
+          onRepairAll={repairAllHandler ? () => void runRepairAll() : undefined}
         />
       )}
 

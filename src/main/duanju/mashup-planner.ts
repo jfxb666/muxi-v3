@@ -24,7 +24,9 @@ import {
   buildBodyArcsForGroup,
   buildEndingPoolBySource,
   buildHookPoolForGroup,
+  snapEndingToLastSpeechRun,
   targetCanvasFor,
+  type EndingCandidate,
 } from "./mashup-candidate-pools";
 import {
   computeDirectorQualityScore,
@@ -325,6 +327,413 @@ export function refreshMashupClipOriginality(
       isAiDriven: plannerUsed === "cloud_ai",
     });
   }
+}
+
+const ENDING_PLACEHOLDER_QUOTES = new Set([
+  "悬念自然收尾",
+  "正片自然收尾",
+  "人工修改后结尾（无字幕索引可提取真实末句）",
+]);
+
+function resolveClipEndingIdentityForCollision(
+  clip: MashupClipDto,
+  subtitlesBySourceId: Map<string, SubtitleLine[]>,
+): { sourceId: string; endSec: number; quote: string } | null {
+  const lastBody = [...clip.segments].reverse().find((s) => s.role !== "outro");
+  if (!lastBody) return null;
+  const subs = subtitlesBySourceId.get(lastBody.sourceId) ?? [];
+  const real = findRealEndTextForSegment(lastBody, subtitlesBySourceId);
+  const quote =
+    !ENDING_PLACEHOLDER_QUOTES.has(real)
+      ? real
+      : subs.length === 0 && clip.endText && !ENDING_PLACEHOLDER_QUOTES.has(clip.endText)
+        ? clip.endText
+        : real;
+  return { sourceId: lastBody.sourceId, endSec: lastBody.trimEndSec, quote };
+}
+
+function evaluatePrecomputedEndingAudioForResolvedCut(
+  sourceId: string,
+  cutSec: number,
+  audioBySourceId: Map<string, EpisodeAudioIndex>,
+): { ok: boolean; status: "pass" | "failed" | "unverified"; note: string } | null {
+  const audioEp = audioBySourceId.get(sourceId);
+  if (!audioEp || audioEp.runs.length === 0) return null;
+  const activeRun = audioEp.runs.find(
+    (r) => r.absStartSec < cutSec - 0.05 && cutSec < r.absEndSec - 0.04,
+  );
+  if (activeRun) {
+    return {
+      ok: false,
+      status: "failed",
+      note: `预计算 20ms RMS 包络实测避让尾点 ${cutSec.toFixed(2)}s 仍位于活跃人声 ${activeRun.absStartSec.toFixed(2)}–${activeRun.absEndSec.toFixed(2)}s 内`,
+    };
+  }
+  const priorRuns = audioEp.runs.filter((r) => r.absEndSec <= cutSec + 0.05);
+  const lastRun = priorRuns[priorRuns.length - 1];
+  const nextRun = audioEp.runs.find((r) => r.absStartSec >= cutSec - 0.05 && r !== activeRun);
+  if (!lastRun) {
+    return {
+      ok: false,
+      status: "unverified",
+      note: "预计算包络在避让尾点前未检测到有效人声，无法验证句尾静音",
+    };
+  }
+  const trailingSilence = cutSec - lastRun.absEndSec;
+  if (trailingSilence > 0.60) {
+    return {
+      ok: false,
+      status: "failed",
+      note: `预计算包络实测避让尾点尾空白 ${trailingSilence.toFixed(2)}s 超过 0.60s`,
+    };
+  }
+  if (nextRun && nextRun.absStartSec - lastRun.absEndSec < 0.35) {
+    return {
+      ok: false,
+      status: "failed",
+      note: `预计算包络实测句间真静音仅 ${(nextRun.absStartSec - lastRun.absEndSec).toFixed(2)}s，未达到 0.35s`,
+    };
+  }
+  if (nextRun && cutSec > nextRun.absStartSec - 0.04) {
+    return {
+      ok: false,
+      status: "failed",
+      note: `预计算包络实测避让尾点 ${cutSec.toFixed(2)}s 越过下一句开口 ${nextRun.absStartSec.toFixed(2)}s`,
+    };
+  }
+  if (trailingSilence >= 0.15 && trailingSilence <= 0.60) {
+    const gapNote = nextRun
+      ? `句间真静音 ${(nextRun.absStartSec - lastRun.absEndSec).toFixed(2)}s（≥0.35s），`
+      : "后续无人声，";
+    return {
+      ok: true,
+      status: "pass",
+      note: `预计算 20ms RMS 包络实测${gapNote}避让尾点位于句尾干净静音区 +${trailingSilence.toFixed(2)}s（0.15–0.60s，未越过下一句）`,
+    };
+  }
+  return {
+    ok: false,
+    status: "failed",
+    note: `预计算包络实测避让尾点距句尾 ${trailingSilence.toFixed(2)}s，不在 0.15–0.60s 干净静音区`,
+  };
+}
+
+/**
+ * 后置全批结尾防撞自动避让器：
+ * Oracle 收紧片尾 / 拆掉坏换源改单源延伸后，多条成片可能落到同一个 src@bodyEnd 尾点，
+ * 或跨源末句台词高度重合（如 src_7@176.21s ↔ src_9@282.97s），导致 Step 3 唯一性红线禁止导出。
+ * 在终检后统一按共享碰撞尺子（areMashupEndingsColliding）检查每条未锁定成片：
+ * - locked 条目优先占位且永不移动；
+ * - 命中碰撞时优先从同源 candidateEndings / endingsBySource（必要时现场生成）中挑选
+ *   满足时长区间、经 snapEndingToLastSpeechRun 对齐真实静音且不与全批其他条碰撞的尾点；
+ * - 仍无解则按字幕句尾 / 音频静音 run / 静音网格扫描，挑选离原尾最近且合法的安全句尾；
+ * - 同步更新 lastBody.trimEndSec/durationSec、clip.totalDurationSec/endText、音频闸门状态与时长健康项，并写入 diff。
+ */
+export function resolvePostGateEndingCollisions(options: {
+  clips: MashupClipDto[];
+  sources: MashupSourceItemDto[];
+  subtitlesBySourceId: Map<string, SubtitleLine[]>;
+  audioBySourceId: Map<string, EpisodeAudioIndex>;
+  endingsBySource?: Map<string, EndingCandidate[]>;
+  hardMinSec: number;
+  softUpperSec: number;
+  diffs: CutMutationDiffDto[];
+}): number {
+  const {
+    clips,
+    sources,
+    subtitlesBySourceId,
+    audioBySourceId,
+    hardMinSec,
+    softUpperSec,
+    diffs,
+  } = options;
+  const srcById = new Map(sources.map((s) => [s.id, s]));
+  const generatedEndingsBySource = new Map<string, EndingCandidate[]>();
+  const getEndingPoolForSource = (src: MashupSourceItemDto): EndingCandidate[] => {
+    if (options.endingsBySource) {
+      const provided = options.endingsBySource.get(src.id);
+      if (provided && provided.length > 0) return provided;
+    }
+    const cached = generatedEndingsBySource.get(src.id);
+    if (cached) return cached;
+    const built = buildEndingPoolBySource({
+      activeSources: [src],
+      screenwriter: null,
+      subtitlesBySourceId,
+      audioBySourceId,
+    });
+    const list = built.endingsBySource.get(src.id) ?? [];
+    generatedEndingsBySource.set(src.id, list);
+    return list;
+  };
+
+  const acceptedEndings: Array<{ sourceId: string; endSec: number; quote: string }> = [];
+  // locked 条目优先占位，不可移动
+  for (const clip of clips) {
+    if (!clip.locked) continue;
+    const id = resolveClipEndingIdentityForCollision(clip, subtitlesBySourceId);
+    if (id) acceptedEndings.push(id);
+  }
+
+  let resolvedCount = 0;
+
+  for (const clip of clips) {
+    if (clip.locked) continue;
+    const lastBody = [...clip.segments].reverse().find((s) => s.role !== "outro");
+    if (!lastBody) continue;
+    const currentIdentity = resolveClipEndingIdentityForCollision(clip, subtitlesBySourceId);
+    if (!currentIdentity) continue;
+
+    const collidesWithAccepted = acceptedEndings.some((e) =>
+      areMashupEndingsColliding(currentIdentity, e),
+    );
+    if (!collidesWithAccepted) {
+      acceptedEndings.push(currentIdentity);
+      continue;
+    }
+
+    const src = srcById.get(lastBody.sourceId);
+    if (!src) {
+      acceptedEndings.push(currentIdentity);
+      continue;
+    }
+
+    const speed = clip.dedupRecipe.speedRatio;
+    const otherOut = clip.segments
+      .filter((s) => s !== lastBody)
+      .reduce(
+        (acc, s) => acc + (s.role === "outro" ? s.durationSec : s.durationSec / speed),
+        0,
+      );
+    const originalEnd = lastBody.trimEndSec;
+    const audioEp = audioBySourceId.get(lastBody.sourceId);
+
+    // 后续尚未冲突的条目占用的结尾也要避让，避免把当前条挪进后面条目的唯一尾点造成连锁碰撞。
+    const futureProtectedEndings: Array<{ sourceId: string; endSec: number; quote: string }> = [];
+    for (const other of clips) {
+      if (other === clip || other.locked) continue;
+      const oId = resolveClipEndingIdentityForCollision(other, subtitlesBySourceId);
+      if (!oId) continue;
+      const otherCollidesWithAccepted = acceptedEndings.some((e) =>
+        areMashupEndingsColliding(oId, e),
+      );
+      if (!otherCollidesWithAccepted) futureProtectedEndings.push(oId);
+    }
+    const collidesWithBatch = (identity: {
+      sourceId: string;
+      endSec: number;
+      quote: string;
+    }): boolean =>
+      acceptedEndings.some((e) => areMashupEndingsColliding(identity, e)) ||
+      futureProtectedEndings.some((e) => areMashupEndingsColliding(identity, e));
+
+    const minValidEnd = Math.max(
+      lastBody.trimStartSec + 15,
+      lastBody.trimStartSec + Math.max(0, (hardMinSec - 0.5 - otherOut) * speed),
+    );
+    const maxValidEnd = Math.min(
+      src.bodyEndSec,
+      lastBody.trimStartSec + Math.max(0, (softUpperSec + 0.5 - otherOut) * speed),
+    );
+
+    const tryCandidate = (
+      rawEnd: number,
+      hintQuote: string | undefined,
+    ): { endSec: number; quote: string } | null => {
+      if (!Number.isFinite(rawEnd)) return null;
+      if (!(rawEnd > lastBody.trimStartSec + 15) || rawEnd > src.bodyEndSec) return null;
+      const snapped = snapEndingToLastSpeechRun(
+        rawEnd,
+        lastBody.trimStartSec + 15,
+        src.bodyEndSec,
+        audioEp,
+      );
+      if (!(snapped > lastBody.trimStartSec + 15) || snapped > src.bodyEndSec) return null;
+      const newTotal = Math.round((otherOut + (snapped - lastBody.trimStartSec) / speed) * 100) / 100;
+      if (newTotal < hardMinSec - 0.5 || newTotal > softUpperSec + 0.5) return null;
+      // 对齐后的尾点必须落在真实静音区、不切人声、不越下一句
+      const audioVerdict = evaluatePrecomputedEndingAudioForResolvedCut(
+        lastBody.sourceId,
+        snapped,
+        audioBySourceId,
+      );
+      if (audioVerdict && !audioVerdict.ok) return null;
+      let quote = findRealEndTextForSegment({ ...lastBody, trimEndSec: snapped }, subtitlesBySourceId);
+      if (
+        ENDING_PLACEHOLDER_QUOTES.has(quote) &&
+        hintQuote &&
+        hintQuote.trim() &&
+        !ENDING_PLACEHOLDER_QUOTES.has(hintQuote.trim())
+      ) {
+        quote = hintQuote.trim().slice(0, 72);
+      }
+      const identity = { sourceId: lastBody.sourceId, endSec: snapped, quote };
+      if (collidesWithBatch(identity)) return null;
+      return { endSec: snapped, quote };
+    };
+
+    // 第一优先：clip.candidateEndings（同源）→ endingsBySource（同源，必要时现场生成）
+    const poolCandidates: Array<{ endSec: number; quote: string; score: number; tier: number }> = [];
+    for (const ce of clip.candidateEndings ?? []) {
+      if (ce.sourceId !== lastBody.sourceId) continue;
+      if (!Number.isFinite(ce.endSec)) continue;
+      poolCandidates.push({
+        endSec: ce.endSec,
+        quote: ce.text ?? "",
+        score: Number.isFinite(ce.score) ? ce.score : 7.5,
+        tier: 0,
+      });
+    }
+    for (const e of getEndingPoolForSource(src)) {
+      if (e.sourceId !== lastBody.sourceId) continue;
+      if (!Number.isFinite(e.endSec)) continue;
+      poolCandidates.push({
+        endSec: e.endSec,
+        quote: e.quote ?? "",
+        score: Number.isFinite(e.score) ? e.score : 7.0,
+        tier: 1,
+      });
+    }
+    poolCandidates.sort((a, b) => {
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      if (b.score !== a.score) return b.score - a.score;
+      return Math.abs(a.endSec - originalEnd) - Math.abs(b.endSec - originalEnd);
+    });
+
+    let chosen: { endSec: number; quote: string } | null = null;
+    for (const cand of poolCandidates) {
+      const res = tryCandidate(cand.endSec, cand.quote);
+      if (res) {
+        chosen = res;
+        break;
+      }
+    }
+
+    // 第二优先（极短素材同源备选仍无解）：在 [minValidEnd, bodyEndSec] 内按字幕句尾/音频静音 run/静音网格扫描，
+    // 挑选离原尾最近且不碰撞的合法句尾。
+    if (!chosen && maxValidEnd > minValidEnd) {
+      const scanCandidates: Array<{ endSec: number; quote: string; score: number; tier: number }> = [];
+      for (const l of subtitlesBySourceId.get(lastBody.sourceId) ?? []) {
+        if (l.absEndSec + 0.25 > lastBody.trimStartSec + 15 && l.absEndSec + 0.25 <= src.bodyEndSec) {
+          scanCandidates.push({ endSec: l.absEndSec + 0.25, quote: l.text, score: 6.8, tier: 2 });
+        }
+      }
+      if (audioEp) {
+        for (const r of audioEp.runs) {
+          if (r.absEndSec + 0.28 > lastBody.trimStartSec + 15 && r.absEndSec + 0.28 <= src.bodyEndSec) {
+            scanCandidates.push({ endSec: r.absEndSec + 0.28, quote: "", score: 6.8, tier: 2 });
+          }
+        }
+      }
+      for (let t = minValidEnd + 0.5; t <= maxValidEnd; t += 0.5) {
+        scanCandidates.push({ endSec: Math.round(t * 100) / 100, quote: "", score: 6.0, tier: 3 });
+      }
+      scanCandidates.sort((a, b) => {
+        const distDiff = Math.abs(a.endSec - originalEnd) - Math.abs(b.endSec - originalEnd);
+        if (Math.abs(distDiff) > 0.01) return distDiff;
+        if (a.tier !== b.tier) return a.tier - b.tier;
+        return b.score - a.score;
+      });
+      const seenSnapped = new Set<string>();
+      for (const cand of scanCandidates) {
+        const res = tryCandidate(cand.endSec, cand.quote);
+        if (!res) continue;
+        const key = res.endSec.toFixed(2);
+        if (seenSnapped.has(key)) continue;
+        seenSnapped.add(key);
+        chosen = res;
+        break;
+      }
+    }
+
+    if (chosen) {
+      const oldEnd = lastBody.trimEndSec;
+      lastBody.trimEndSec = chosen.endSec;
+      lastBody.durationSec = Math.round((chosen.endSec - lastBody.trimStartSec) * 100) / 100;
+      clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
+      const realAfter = findRealEndTextForSegment(lastBody, subtitlesBySourceId);
+      clip.endText = !ENDING_PLACEHOLDER_QUOTES.has(realAfter)
+        ? realAfter
+        : chosen.quote || realAfter;
+      clip.durationCompliant =
+        clip.totalDurationSec >= hardMinSec - 0.5 && clip.totalDurationSec <= softUpperSec + 0.5;
+
+      // 按预计算包络/静音更新音频闸门状态与时长健康项
+      const audioVerdict = evaluatePrecomputedEndingAudioForResolvedCut(
+        lastBody.sourceId,
+        lastBody.trimEndSec,
+        audioBySourceId,
+      );
+      if (audioVerdict) {
+        clip.audioCheckOk = audioVerdict.ok;
+        clip.audioCheckStatus = audioVerdict.status;
+        clip.audioNote = audioVerdict.note;
+      }
+      if (clip.health) {
+        const durationCheck: ClipHealthCheckItemDto = clip.durationCompliant
+          ? {
+              gate: "duration_bounds",
+              label: "时长红线",
+              status: "pass",
+              metric: `${clip.totalDurationSec.toFixed(1)}s`,
+              message: `时长 ${clip.totalDurationSec.toFixed(1)}s 落在 [${hardMinSec}s, ${softUpperSec}s] 区间内`,
+            }
+          : {
+              gate: "duration_bounds",
+              label: "时长红线",
+              status: "blocked",
+              metric: `${clip.totalDurationSec.toFixed(1)}s`,
+              message:
+                clip.totalDurationSec < hardMinSec - 0.5
+                  ? `成片时长 ${clip.totalDurationSec.toFixed(1)}s 低于设定下限 ${hardMinSec}s`
+                  : `成片时长 ${clip.totalDurationSec.toFixed(1)}s 超出上限+缓冲 ${softUpperSec}s`,
+            };
+        const nextChecks = clip.health.checks.map((c) => {
+          if (c.gate === "duration_bounds") return durationCheck;
+          if (c.gate === "audio_cut_clean" && audioVerdict) {
+            return audioVerdict.ok
+              ? {
+                  gate: "audio_cut_clean" as const,
+                  label: c.label,
+                  status: "pass" as const,
+                  metric: "静音区实测通过",
+                  message: audioVerdict.note,
+                }
+              : {
+                  gate: "audio_cut_clean" as const,
+                  label: c.label,
+                  status: "repaired_warn" as const,
+                  metric: audioVerdict.status === "failed" ? "需复核" : "未实测",
+                  message: audioVerdict.note,
+                };
+          }
+          return c;
+        });
+        if (!nextChecks.some((c) => c.gate === "duration_bounds")) nextChecks.push(durationCheck);
+        clip.health = buildHealthReport(nextChecks);
+      }
+
+      diffs.push({
+        round: "oracle_repair",
+        clipNo: clip.no,
+        field: "endAbsSec",
+        beforeValue: `${lastBody.sourceId}@${oldEnd.toFixed(2)}s`,
+        afterValue: `${lastBody.sourceId}@${lastBody.trimEndSec.toFixed(2)}s`,
+        reason: "终检自动避让同批重复结尾，确保全批唯一",
+      });
+      resolvedCount++;
+      acceptedEndings.push({
+        sourceId: lastBody.sourceId,
+        endSec: lastBody.trimEndSec,
+        quote: clip.endText,
+      });
+    } else {
+      acceptedEndings.push(currentIdentity);
+    }
+  }
+
+  return resolvedCount;
 }
 
 export function validateMashupPlan(
@@ -684,6 +1093,15 @@ export async function planMashupClips(options: {
 
   const maxLockedNo = lockedClips.reduce((max, c) => Math.max(max, c.no), 0);
   let clipNoCounter = maxLockedNo + 1;
+  // 缺条诊断：记录各组前贴池/实际排片，用于 finalClips < clipCount 时给出真实瓶颈原因
+  const stage2GroupStats: Array<{
+    orientation: "portrait" | "landscape";
+    target: number;
+    produced: number;
+    hookPoolSize: number;
+    distinctHookSources: number;
+    sourceCount: number;
+  }> = [];
   // M2: 逐组递减剩余额度，确保总产出永不超过 remainingClipCount
   let leftCount = remainingClipCount;
   for (const grp of groups) {
@@ -745,6 +1163,14 @@ export async function planMashupClips(options: {
       warnings,
     });
     rawClips.push(...solved.clips);
+    stage2GroupStats.push({
+      orientation: grp.orientation,
+      target: grpTargetCount,
+      produced: solved.clips.length,
+      hookPoolSize: hookPool.length,
+      distinctHookSources: new Set(hookPool.map((h) => h.source.id)).size,
+      sourceCount: grp.list.length,
+    });
     clipNoCounter = solved.nextClipNo;
     leftCount -= solved.clips.length;
   }
@@ -819,6 +1245,39 @@ export async function planMashupClips(options: {
     signal: options.signal,
   });
   const finalClips = [...oracleRes.clips].sort((a, b) => a.no - b.no);
+
+  // 后置全批结尾防撞自动避让：Oracle 拆换源回退主源 / 收紧片尾后，多条成片可能落到同一个 src@bodyEnd，
+  // 或跨源末句台词高度重合；必须在 reconcile 与最终 originality/validation 之前统一化解，避免 Step 3 唯一性禁导出。
+  const postGateEndingRepaired = resolvePostGateEndingCollisions({
+    clips: finalClips,
+    sources: activeSources,
+    subtitlesBySourceId: options.subtitlesBySourceId,
+    audioBySourceId,
+    endingsBySource,
+    hardMinSec,
+    softUpperSec,
+    diffs,
+  });
+  if (postGateEndingRepaired > 0) {
+    options.onProgress?.(
+      94,
+      `终检已自动避让 ${postGateEndingRepaired} 条同批重复结尾，保障全批结尾唯一可导出…`,
+    );
+  }
+
+  // 实际产出 < 目标条数：把真实瓶颈原因清晰写入 warnings（不静默少出片）
+  if (finalClips.length < options.clipCount) {
+    const shortage = options.clipCount - finalClips.length;
+    const detail = stage2GroupStats
+      .map(
+        (g) =>
+          `${g.orientation === "portrait" ? "竖屏组" : "横屏组"}目标 ${g.target} 条仅排出 ${g.produced} 条（活跃源 ${g.sourceCount} 条、可用前贴 ${g.hookPoolSize} 个来自 ${g.distinctHookSources} 条源，同开头复用 ≤2 次上限约 ${g.hookPoolSize * 2} 条，且需满足时长红线/唯一结尾/防撞）`,
+      )
+      .join("；");
+    warnings.push(
+      `实际产出 ${finalClips.length} 条，少于目标 ${options.clipCount} 条（少 ${shortage} 条）：${detail || "时长红线、唯一结尾与同开头复用 ≤2 次约束下已无更多合法组合"}。可增加源素材数量或时长，或下调目标条数/放宽时长区间后重试。`,
+    );
+  }
 
   // Post-processing reconciliation: sync metadata and final hard health facts after all repairs
   reconcileClipsAfterPostProcessing(

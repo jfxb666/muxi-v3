@@ -30,6 +30,7 @@ import {
   computeOriginalityScore,
   computeWallClockDurationSec,
   refreshMashupClipOriginality,
+  resolvePostGateEndingCollisions,
   validateMashupPlan,
 } from "./mashup-planner";
 import { clampUserVolumeOffsetDb, rebalanceClipSegmentGains } from "./mashup-policy";
@@ -1005,6 +1006,40 @@ export async function repairAllMashupClipsHealth(
     for (const clipNo of targetNos) {
       await repairUnlockedMashupClipInTransaction(session, clipNo);
     }
+
+    // 终检健康项修复后，Oracle/升级修复可能把多条成片收紧到同一个 src@bodyEnd 或跨源重合末句：
+    // 在单事务内用已加载的字幕/音频包络统一做一次全批结尾防撞避让（locked 条目跳过且优先占位）。
+    const durBounds = {
+      minDurationSec: session.minDurationSec,
+      maxDurationSec: session.maxDurationSec,
+      softMaxOverrunSec: session.softMaxOverrunSec ?? 20,
+    };
+    const hardMinSec = durBounds.minDurationSec;
+    const softUpperSec = durBounds.maxDurationSec + durBounds.softMaxOverrunSec;
+    const { subtitlesBySourceId, audioBySourceId } = loadSessionAnalysisCache(session);
+    resolvePostGateEndingCollisions({
+      clips: session.clips,
+      sources: session.sources,
+      subtitlesBySourceId,
+      audioBySourceId,
+      hardMinSec,
+      softUpperSec,
+      diffs: [],
+    });
+
+    // 统一刷新全批真实 originality（isEndingUnique）、healthSummary 与 validation，再保存返回；
+    // mounted 锁定条目必须字节级冻结：唯一性按全批（含锁定条）判定后，把锁定条的 originality 原样还原。
+    const lockedOriginality = new Map(
+      session.clips.filter((c) => c.locked).map((c) => [c.no, c.originality] as const),
+    );
+    refreshMashupClipOriginality(session.clips, session.sources, session.plannerUsed);
+    for (const clip of session.clips) {
+      if (!clip.locked) continue;
+      const snapshot = lockedOriginality.get(clip.no);
+      if (snapshot) clip.originality = snapshot;
+    }
+    session.healthSummary = summarizeBatchHealth(session.clips);
+    session.validation = validateMashupPlan(session.clips, session.sources, durBounds);
   });
   return session;
 }

@@ -15,8 +15,8 @@ import type {
 import { resolveFfmpegPath } from "../media/bundled-paths";
 import type { EpisodeAudioIndex } from "./audio-envelope";
 import { compute10HzEnergyVector, evaluateSpliceContinuity, verifyAndAlignSpliceAudio } from "./mashup-splice-aligner";
-import { scoreHookExcerptSalience } from "./mashup-candidate-pools";
-import { evaluateHookToBodyLink, isRejectedHookToBodyBridge } from "./mashup-chain-solver";
+import { scoreHookExcerptSalience, snapEndingToLastSpeechRun } from "./mashup-candidate-pools";
+import { areMashupEndingsColliding, evaluateHookToBodyLink, isRejectedHookToBodyBridge } from "./mashup-chain-solver";
 import { computeWallClockDurationSec, rebalanceClipSegmentGains } from "./mashup-policy";
 import { findRealEndTextForSegment, hookBodyLinesRepeat, isSameSourceAtomicHookBodySeam, linesRepeatEachOther, repairSameSourceAtomicSeam, textOverlapRatio } from "./mashup-seam-gate";
 import type { SubtitleLine } from "./subtitle-extractor";
@@ -612,34 +612,133 @@ export async function auditAndRepairMashupClips(options: {
                   acc + (s.role === "outro" ? s.durationSec : s.durationSec / clip.dedupRecipe.speedRatio),
                 0,
               );
-          const neededBodyRaw = Math.max(25, (hardMinSec - otherOut) * clip.dedupRecipe.speedRatio);
-          const maxBodyRaw = Math.max(neededBodyRaw, (softUpperSec - otherOut) * clip.dedupRecipe.speedRatio);
+          const speed = clip.dedupRecipe.speedRatio;
+          const neededBodyRaw = Math.max(25, (hardMinSec - otherOut) * speed);
+          const maxBodyRaw = Math.max(neededBodyRaw, (softUpperSec - otherOut) * speed);
           const availRaw = srcA.bodyEndSec - prev.trimStartSec;
           if (availRaw >= neededBodyRaw) {
             const targetEnd = Math.min(
               srcA.bodyEndSec,
               prev.trimStartSec + Math.min(availRaw, Math.max(neededBodyRaw + 12, Math.min(maxBodyRaw, prev.durationSec + next.durationSec))),
             );
+            const audioA = audioBySourceId.get(srcA.id);
             const cleanEnd = refineCutInAudioSilence(
               targetEnd,
-              audioBySourceId.get(srcA.id),
+              audioA,
               prev.trimStartSec + neededBodyRaw,
               srcA.bodyEndSec,
             );
+            // 后置全批防撞：拆换源回退到主源单源延伸时，不得把多条成片都推到同一个 srcA.bodyEndSec。
+            // 先汇总同批其他条已占用的结尾（共享碰撞尺子），优先选同源且不碰撞的最高分候选尾，
+            // 否则在 [trimStart+neededBodyRaw, bodyEndSec] 内按音频静音边界/字幕句尾回退寻找安全尾点。
+            const otherEndings: Array<{ sourceId: string; endSec: number; quote: string }> = [];
+            for (const other of clips) {
+              if (other === clip) continue;
+              const otherLast = [...other.segments].reverse().find((s) => s.role !== "outro");
+              if (!otherLast) continue;
+              const otherSubs = subtitlesBySourceId.get(otherLast.sourceId) ?? [];
+              const otherReal = findRealEndTextForSegment(otherLast, subtitlesBySourceId);
+              const otherQuote =
+                otherReal !== "悬念自然收尾"
+                  ? otherReal
+                  : otherSubs.length === 0 && other.endText
+                    ? other.endText
+                    : otherReal;
+              otherEndings.push({
+                sourceId: otherLast.sourceId,
+                endSec: otherLast.trimEndSec,
+                quote: otherQuote,
+              });
+            }
+            const collidesWithOtherClips = (sourceId: string, endSec: number, quote: string): boolean =>
+              otherEndings.some((e) => areMashupEndingsColliding({ sourceId, endSec, quote }, e));
+
+            const candStart = prev.trimStartSec;
+            const minEndForDur = candStart + Math.max(15, (hardMinSec - 0.5 - otherOut) * speed);
+            const maxEndAllowed = Math.min(
+              srcA.bodyEndSec,
+              candStart + Math.max(0, (softUpperSec + 0.5 - otherOut) * speed),
+            );
+            const quoteForEnd = (endSec: number, hintQuote?: string): string => {
+              const real = findRealEndTextForSegment(
+                {
+                  ...prev,
+                  trimEndSec: endSec,
+                  durationSec: Math.round((endSec - prev.trimStartSec) * 100) / 100,
+                },
+                subtitlesBySourceId,
+              );
+              if (real !== "悬念自然收尾") return real;
+              if (hintQuote && hintQuote.trim() && hintQuote.trim() !== "悬念自然收尾") {
+                return hintQuote.trim().slice(0, 72);
+              }
+              return real;
+            };
+            const endingCandidates: Array<{ endSec: number; quote: string; score: number; tier: number }> = [];
+            const addEndCandidate = (
+              rawEnd: number,
+              hintQuote: string | undefined,
+              score: number,
+              tier: number,
+            ): void => {
+              if (!Number.isFinite(rawEnd)) return;
+              if (!(rawEnd > candStart + 15) || rawEnd > srcA.bodyEndSec) return;
+              const snapped = snapEndingToLastSpeechRun(rawEnd, candStart + 15, srcA.bodyEndSec, audioA);
+              if (!(snapped > candStart + 15) || snapped > srcA.bodyEndSec) return;
+              const candTotal = otherOut + (snapped - candStart) / speed;
+              if (candTotal < hardMinSec - 0.5 || candTotal > softUpperSec + 0.5) return;
+              const quote = quoteForEnd(snapped, hintQuote);
+              if (collidesWithOtherClips(srcA.id, snapped, quote)) return;
+              if (endingCandidates.some((c) => Math.abs(c.endSec - snapped) < 0.05)) return;
+              endingCandidates.push({ endSec: snapped, quote, score, tier });
+            };
+
+            for (const ce of clip.candidateEndings ?? []) {
+              if (ce.sourceId !== srcA.id) continue;
+              addEndCandidate(ce.endSec, ce.text, Number.isFinite(ce.score) ? ce.score : 7.5, 0);
+            }
+            for (const l of subtitlesBySourceId.get(srcA.id) ?? []) {
+              addEndCandidate(l.absEndSec + 0.25, l.text, 7.0, 1);
+            }
+            if (audioA) {
+              for (const r of audioA.runs) addEndCandidate(r.absEndSec + 0.28, undefined, 7.2, 1);
+            }
+            for (let t = Math.min(maxEndAllowed, srcA.bodyEndSec); t >= minEndForDur; t -= 1.0) {
+              const refined = refineCutInAudioSilence(t, audioA, minEndForDur, srcA.bodyEndSec);
+              addEndCandidate(refined, undefined, 6.5, 2);
+            }
+            addEndCandidate(cleanEnd, undefined, 7.4, 0);
+
+            const preferNearest = endingCandidates.every((c) => c.tier >= 1);
+            endingCandidates.sort((a, b) => {
+              if (!preferNearest) {
+                if (a.tier !== b.tier) return a.tier - b.tier;
+                if (b.score !== a.score) return b.score - a.score;
+                return Math.abs(a.endSec - cleanEnd) - Math.abs(b.endSec - cleanEnd);
+              }
+              const distDiff = Math.abs(a.endSec - cleanEnd) - Math.abs(b.endSec - cleanEnd);
+              if (Math.abs(distDiff) > 0.01) return distDiff;
+              if (a.tier !== b.tier) return a.tier - b.tier;
+              return b.score - a.score;
+            });
+            const chosenEndCandidate = endingCandidates[0];
+            const chosenEnd = chosenEndCandidate ? chosenEndCandidate.endSec : cleanEnd;
+            const chosenQuote = chosenEndCandidate ? chosenEndCandidate.quote : quoteForEnd(cleanEnd);
             const oldDesc = `${prev.sourceId}+${next.sourceId}`;
-            prev.trimEndSec = cleanEnd;
-            prev.durationSec = Math.round((cleanEnd - prev.trimStartSec) * 100) / 100;
+            prev.trimEndSec = chosenEnd;
+            prev.durationSec = Math.round((chosenEnd - prev.trimStartSec) * 100) / 100;
             clip.segments.splice(spliceIdx + 1, 1);
             clip.bodySourceIds = [prev.sourceId];
             clip.midSpliceCount = 0;
             clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
-            clip.endText = findRealEndTextForSegment(prev, subtitlesBySourceId);
+            const refreshedEnd = findRealEndTextForSegment(prev, subtitlesBySourceId);
+            clip.endText = refreshedEnd !== "悬念自然收尾" ? refreshedEnd : chosenQuote;
             diffs.push({
               round: "oracle_repair",
               clipNo: clip.no,
               field: "midSplice",
               beforeValue: oldDesc,
-              afterValue: `${prev.sourceId}(0-${cleanEnd.toFixed(1)}s 单源连续)`,
+              afterValue: `${prev.sourceId}(0-${chosenEnd.toFixed(1)}s 单源连续)`,
               reason: currentContinuity.ok
                 ? `换源点音轨不连续（r=${repairPeakR.toFixed(2)}），已自动移除问题换源并改用主源连续延伸`
                 : `换源后剧情不连贯（${currentContinuity.reason}），已自动移除问题换源并改用主源连续延伸`,
