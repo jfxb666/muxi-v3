@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Film,
@@ -16,6 +17,7 @@ import type {
   MashupPlanSessionDto,
 } from "../../../shared/duanju-ipc";
 import { ExportQcSummaryBadge, ExportQcSummaryList } from "./ExportQcSummaryList";
+import { ExportBlockedAlert } from "./ClipHealthBadge";
 import { PublishKitCard } from "./PublishKitCard";
 import type { ToastTone } from "./ToastHost";
 
@@ -62,6 +64,21 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
     setSelectedClipNos((prev) =>
       prev.includes(no) ? prev.filter((x) => x !== no) : [...prev, no].sort((a, b) => a - b),
     );
+  const blockedAllClips = props.session.clips.filter((c) => c.health?.status === "blocked");
+  const blockedSelectedClips = blockedAllClips.filter((c) => selectedClipNos.includes(c.no));
+  const uniqueEndingCount = props.session.validation.uniqueEndings ?? props.session.clips.length;
+  const uniquenessPassed =
+    props.session.validation.passed &&
+    props.session.validation.violations.length === 0 &&
+    uniqueEndingCount >= props.session.clips.length;
+  const validationExportBlocked = !uniquenessPassed;
+  const guardValidationExport = async (action: () => Promise<void>) => {
+    if (validationExportBlocked) {
+      props.onToast?.("请先回到 Step 2 解决红线违规，当前方案已禁止导出", "warn");
+      return;
+    }
+    await action();
+  };
   return (
     <div className="space-y-5 ios-page-enter" data-testid="mashup-step3">
       <div className="flex items-center justify-between gap-3">
@@ -83,6 +100,44 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
         </button>
       </div>
 
+      <ExportBlockedAlert
+        blockedItems={blockedAllClips}
+        onBackToFix={props.onBackToStep2}
+      />
+
+      {validationExportBlocked && (
+        <div
+          role="alert"
+          data-testid="mashup-validation-export-blocked"
+          className="rounded-2xl p-4 space-y-2 text-[12px]"
+          style={{
+            background: "var(--ios-red-tint)",
+            border: "1px solid var(--ios-red-border)",
+            color: "var(--ios-red-text)",
+          }}
+        >
+          <div className="font-bold flex items-center gap-1.5">
+            <AlertTriangle size={16} />
+            <span>硬规则校验未通过，已禁止生成剪映草稿与导出 MP4</span>
+          </div>
+          <p className="font-semibold">请先回到 Step 2 解决红线违规，再重新进入交付。</p>
+          <div className="space-y-1.5">
+            {props.session.validation.violations.map((violation, index) => (
+              <div key={`${index}-${violation}`} className="flex items-start gap-2">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                <span>{violation}</span>
+              </div>
+            ))}
+            {!props.session.validation.passed && props.session.validation.violations.length === 0 && (
+              <p>当前方案未通过硬规则校验，但旧会话未提供违规明细；请返回 Step 2 重新复检。</p>
+            )}
+            {uniqueEndingCount < props.session.clips.length && (
+              <p>唯一结尾仅 {uniqueEndingCount}/{props.session.clips.length} 条，必须消除重复结尾后才能导出。</p>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3 text-[12px]">
         <label className="flex items-center gap-2 cursor-pointer font-semibold">
           <input
@@ -92,8 +147,11 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
           />
           <span>同步导出交付审计包（完整混剪运行日志.md + plan.tsv + 原始记录.zip）</span>
         </label>
-        <span style={{ color: "var(--ios-label-3)" }}>
-          平均原创度 {props.session.validation.avgOriginalityScore} 分 · 全部去重组合 100% 唯一
+        <span
+          className="font-semibold"
+          style={{ color: uniquenessPassed ? "var(--ios-green-text)" : "var(--ios-red-text)" }}
+        >
+          平均原创度 {props.session.validation.avgOriginalityScore} 分 · {uniquenessPassed ? "唯一性校验通过" : "唯一性/组合校验未通过"} · 唯一结尾 {uniqueEndingCount}/{props.session.clips.length}
         </span>
       </div>
 
@@ -166,8 +224,9 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
             )}
             <button
               type="button"
-              disabled={props.exporting}
-              onClick={() => void props.onExportJianying(includeSubtitleTrack)}
+              disabled={props.exporting || blockedAllClips.length > 0 || validationExportBlocked}
+              onClick={() => void guardValidationExport(() => props.onExportJianying(includeSubtitleTrack))}
+              title={validationExportBlocked ? "请先回到 Step 2 解决红线违规" : undefined}
               className="ios-btn-primary ios-press flex-1 py-2 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
             >
               {props.exporting ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
@@ -295,9 +354,10 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
                     </label>
                     <button
                       type="button"
-                      onClick={() => void props.onExportMp4([clip.no])}
+                      disabled={validationExportBlocked || clip.health?.status === "blocked"}
+                      onClick={() => void guardValidationExport(() => props.onExportMp4([clip.no]))}
+                      title={validationExportBlocked ? "请先回到 Step 2 解决红线违规" : `单独试导第 ${clip.no} 条 MP4`}
                       className="ios-btn-glass px-2 py-0.5 text-[10.5px] font-medium shrink-0"
-                      title={`单独试导第 ${clip.no} 条 MP4`}
                     >
                       试导此条
                     </button>
@@ -309,8 +369,9 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
 
           <button
             type="button"
-            disabled={selectedClipNos.length === 0}
-            onClick={() => void props.onExportMp4(selectedClipNos)}
+            disabled={selectedClipNos.length === 0 || blockedSelectedClips.length > 0 || validationExportBlocked}
+            onClick={() => void guardValidationExport(() => props.onExportMp4(selectedClipNos))}
+            title={validationExportBlocked ? "请先回到 Step 2 解决红线违规" : undefined}
             className="ios-btn-primary ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
           >
             <Film size={14} />

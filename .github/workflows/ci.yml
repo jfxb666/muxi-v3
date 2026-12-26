@@ -54,6 +54,8 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
+      - name: Golden Eval Regression Gate
+        run: npm run eval:golden
       - name: Build
         run: npm run build
       - name: Package Windows app for runtime smoke test

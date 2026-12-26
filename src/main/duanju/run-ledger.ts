@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type {
+  AiRunTelemetryDto,
   CutMutationDiffDto,
   CutPlanSessionDto,
   RunLedgerCoverageAuditDto,
@@ -11,6 +12,7 @@ import type {
 } from "../../shared/duanju-ipc";
 import { resolveDataDir } from "../storage/app-store";
 import { logDiagnostic, redactSensitiveText } from "../storage/diagnostic-log";
+import { renderAiTelemetryMarkdownLines } from "./ai-telemetry";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
 /**
@@ -124,6 +126,10 @@ export function renderRunLedgerMarkdown(
     `| 模板 / 片尾 | 模板：${session.overlay ? "已开启（外圈 10px α=0 零黑边）" : "未启用"} · 片尾：${session.rows.some((r) => Boolean(r.outroId)) ? "已开启轮换" : "未启用"} |`,
   );
   lines.push("");
+
+  if (ledger.aiTelemetry && ledger.aiTelemetry.calls > 0) {
+    lines.push(...renderAiTelemetryMarkdownLines(ledger.aiTelemetry));
+  }
 
   lines.push("## 二、分阶段执行记录（AI 与系统实际做了什么）");
   lines.push("");
@@ -276,6 +282,7 @@ export class RunLedgerBuilder {
   private readonly stages: RunStageRecordDto[] = [];
   private readonly diffs: CutMutationDiffDto[] = [];
   private readonly warnings: string[] = [];
+  private aiTelemetry: AiRunTelemetryDto | undefined;
   private coverageAudit: RunLedgerCoverageAuditDto = {
     totalEpisodes: 0,
     aiReadEpisodes: 0,
@@ -342,9 +349,14 @@ export class RunLedgerBuilder {
     this.coverageAudit = { ...this.coverageAudit, ...patch };
   }
 
+  setAiTelemetry(telemetry: AiRunTelemetryDto): void {
+    this.aiTelemetry = telemetry;
+  }
+
   finalize(session: CutPlanSessionDto): { ledger: RunLedgerDto; summary: RunLedgerSummaryDto } {
     const finishedAt = new Date().toISOString();
     const totalElapsedMs = Math.max(0, Date.now() - this.startMs);
+    const effectiveAiTelemetry = this.aiTelemetry ?? session.aiTelemetry;
     const baseLedger: Omit<RunLedgerDto, "markdownReport"> = {
       sessionId: session.sessionId,
       jobId: this.jobId,
@@ -356,6 +368,7 @@ export class RunLedgerBuilder {
       coverageAudit: redactRecord(this.coverageAudit),
       diffs: redactRecord(this.diffs),
       warnings: redactRecord(this.warnings),
+      ...(effectiveAiTelemetry ? { aiTelemetry: redactRecord(effectiveAiTelemetry) } : {}),
     };
     const markdownReport = renderRunLedgerMarkdown(baseLedger, session);
     const ledger: RunLedgerDto = { ...baseLedger, markdownReport };
@@ -370,6 +383,7 @@ export class RunLedgerBuilder {
         fallbackRows: [...ledger.coverageAudit.fallbackRowNumbers],
         audioGateRounds: ledger.coverageAudit.audioGateRounds,
         audioGateViolationsLeft: ledger.coverageAudit.audioGateViolationsLeft,
+        ...(effectiveAiTelemetry ? { aiTelemetry: redactRecord(effectiveAiTelemetry) } : {}),
       },
     };
   }

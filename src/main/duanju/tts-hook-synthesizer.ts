@@ -8,11 +8,8 @@ import type {
   SynthesizeHookVoiceoverResultDto,
 } from "../../shared/duanju-ipc";
 import { probeMedia, runFfmpeg } from "../media/ffmpeg";
-import {
-  loadMashupSession,
-  resolveDataDir,
-  saveMashupSession,
-} from "../storage/app-store";
+import { loadMashupSession, resolveDataDir } from "../storage/app-store";
+import { withMashupSessionTransaction } from "./mashup-clip-mutations";
 
 /**
  * 3 秒悬念解说配音前贴引擎（TtsHookSynthesizer）：
@@ -138,6 +135,7 @@ export async function synthesizeHookVoiceoverAudio(options: {
 
 export async function generateAndAttachMashupVoiceover(
   input: SynthesizeHookVoiceoverInputDto,
+  runtime: { synthesizeAudio?: typeof synthesizeHookVoiceoverAudio } = {},
 ): Promise<SynthesizeHookVoiceoverResultDto> {
   const session = loadMashupSession(input.sessionId);
   if (!session) throw new Error("找不到混剪会话");
@@ -153,28 +151,46 @@ export async function generateAndAttachMashupVoiceover(
     .slice(0, 12);
   const outPath = path.join(outDir, `vo_${clip.no}_${hash}.wav`);
 
-  const res = await synthesizeHookVoiceoverAudio({
-    text: input.text,
-    outputPath: outPath,
-    rate: input.rate,
-    voiceHint: input.voiceHint,
-  });
+  try {
+    const res = await (runtime.synthesizeAudio ?? synthesizeHookVoiceoverAudio)({
+      text: input.text,
+      outputPath: outPath,
+      rate: input.rate,
+      voiceHint: input.voiceHint,
+    });
 
-  clip.voiceoverFilePath = res.filePath;
-  clip.voiceoverText = input.text.trim();
-  clip.voiceoverVolumeDb = clip.voiceoverVolumeDb ?? 0;
-  clip.origin = "user_edited";
-  saveMashupSession(session);
+    clip.origin = "user_edited";
+    const { session: committed } = await withMashupSessionTransaction(
+      input.sessionId,
+      input.expectedRevision,
+      (current) => {
+        const target = current.clips.find((c) => c.no === input.clipNo);
+        if (!target) throw new Error(`找不到第 ${input.clipNo} 条混剪`);
+        target.voiceoverFilePath = res.filePath;
+        target.voiceoverText = input.text.trim();
+        target.voiceoverVolumeDb = target.voiceoverVolumeDb ?? 0;
+        target.origin = "user_edited";
+      },
+    );
 
-  const wavBuf = fs.readFileSync(res.filePath);
-  const audioDataUrl = `data:audio/wav;base64,${wavBuf.toString("base64")}`;
+    const wavBuf = fs.readFileSync(res.filePath);
+    const audioDataUrl = `data:audio/wav;base64,${wavBuf.toString("base64")}`;
 
-  return {
-    filePath: res.filePath,
-    durationSec: res.durationSec,
-    engine: res.engine,
-    text: clip.voiceoverText,
-    audioDataUrl,
-    session,
-  };
+    return {
+      filePath: res.filePath,
+      durationSec: res.durationSec,
+      engine: res.engine,
+      text: input.text.trim(),
+      audioDataUrl,
+      session: committed,
+    };
+  } catch (error) {
+    // A failed commit must not leave an orphan WAV behind (notably on revision conflicts).
+    try {
+      fs.rmSync(outPath, { force: true });
+    } catch {
+      // Preserve the original synthesis/transaction error if cleanup is unavailable.
+    }
+    throw error;
+  }
 }

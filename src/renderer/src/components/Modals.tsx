@@ -199,6 +199,32 @@ export function SettingsSheet({
     }
   };
 
+  const handleSeedHookGenes = async () => {
+    setGenesBusy(true);
+    try {
+      const res = await window.muxi.seedHookGenes();
+      setHookGenes(res.topGenes);
+      onToast?.(`已从本地历史高分/锁定成片提炼 ${res.importedCount} 条种子基因，已同步反哺 AI 与本地规则！`, "success");
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+    } finally {
+      setGenesBusy(false);
+    }
+  };
+
+  const handleExportAnalyticsTemplate = async () => {
+    setGenesBusy(true);
+    try {
+      const res = await window.muxi.exportAnalyticsTemplate("__PICK__");
+      onToast?.(`已导出含追踪码的回填模板（${res.rowCount} 条）：${res.filePath}`, "success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes("已取消")) onToast?.(msg, "warn");
+    } finally {
+      setGenesBusy(false);
+    }
+  };
+
   const handleExportEncryptedBackup = async () => {
     if (backupPassphrase.trim().length < 4) {
       onToast?.("请先输入至少 4 位加密口令（换机导入时需要同一口令）", "warn");
@@ -780,7 +806,7 @@ export function SettingsSheet({
                 <span><kbd className="font-mono font-semibold">Ctrl+,</kbd> 偏好设置</span>
                 <span><kbd className="font-mono font-semibold">Ctrl+L</kbd> 运行日志</span>
                 <span><kbd className="font-mono font-semibold">Ctrl+H</kbd> 历史记录</span>
-                <span><kbd className="font-mono font-semibold">↑/↓ + L</kbd> 审片切条/锁定</span>
+                <span><kbd className="font-mono font-semibold">↑/↓ + Space/L/R</kbd> 审片切条/试听/锁/修</span>
                 <span><kbd className="font-mono font-semibold">Esc</kbd> 关闭浮层</span>
               </div>
             </div>
@@ -814,10 +840,27 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={genesBusy}
-                    onClick={() => void handleImportDemoAnalytics()}
+                    onClick={() => void handleSeedHookGenes()}
                     className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-40"
                   >
-                    填入示例复盘数据
+                    从历史高分成片提炼种子
+                  </button>
+                  <button
+                    type="button"
+                    disabled={genesBusy}
+                    onClick={() => void handleExportAnalyticsTemplate()}
+                    className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <FileDown size={12} />
+                    <span>导出回填模板 CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={genesBusy}
+                    onClick={() => void handleImportDemoAnalytics()}
+                    className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] font-medium disabled:opacity-40"
+                  >
+                    示例数据
                   </button>
                   {hookGenes.length > 0 && (
                     <button

@@ -1,0 +1,162 @@
+{
+  "version": "1.0",
+  "description": "Portable deterministic golden eval cases representing the 4 real defect classes observed in MUXI mashups. Runs identically on Ubuntu CI, Windows CI, and local dev machines with zero external video files.",
+  "cases": [
+    {
+      "id": "portable_01_speed_drift_relay",
+      "name": "多源倍速接力（1.00x 与 1.04x 跨源换源连续性）",
+      "dramaTitle": "金标准样例01_多源倍速接力",
+      "minDurationSec": 120,
+      "maxDurationSec": 180,
+      "clipCount": 4,
+      "seed": 101,
+      "sources": [
+        {
+          "id": "src_1",
+          "durationSec": 165,
+          "hookEndSec": 8.0,
+          "speedScale": 1.0,
+          "loudnessLufs": -13.2,
+          "width": 1080,
+          "height": 1920,
+          "qualityTier": "high",
+          "qualityScore": 92,
+          "injectLongCollapsedLineAt": null,
+          "injectHeadRepeat": false,
+          "extraTailSilenceSec": 0.28
+        },
+        {
+          "id": "src_2",
+          "durationSec": 260,
+          "hookEndSec": 7.5,
+          "speedScale": 1.04,
+          "loudnessLufs": -12.8,
+          "width": 1080,
+          "height": 1920,
+          "qualityTier": "high",
+          "qualityScore": 90,
+          "injectLongCollapsedLineAt": null,
+          "injectHeadRepeat": false,
+          "extraTailSilenceSec": 0.30
+        }
+      ]
+    },
+    {
+      "id": "portable_02_whisper_collapsed_span",
+      "name": "Whisper 51s 合并超长句陷阱（必须滤除 >4.8s 假字幕跨度）",
+      "dramaTitle": "金标准样例02_超长字幕陷阱",
+      "minDurationSec": 120,
+      "maxDurationSec": 185,
+      "clipCount": 4,
+      "seed": 202,
+      "sources": [
+        {
+          "id": "src_1",
+          "durationSec": 180,
+          "hookEndSec": 7.0,
+          "speedScale": 1.0,
+          "loudnessLufs": -13.0,
+          "width": 1080,
+          "height": 1920,
+          "qualityTier": "high",
+          "qualityScore": 91,
+          "injectLongCollapsedLineAt": 62.0,
+          "injectHeadRepeat": false,
+          "extraTailSilenceSec": 0.25
+        },
+        {
+          "id": "src_2",
+          "durationSec": 240,
+          "hookEndSec": 8.2,
+          "speedScale": 1.0,
+          "loudnessLufs": -13.5,
+          "width": 1080,
+          "height": 1920,
+          "qualityTier": "high",
+          "qualityScore": 89,
+          "injectLongCollapsedLineAt": 62.0,
+          "injectHeadRepeat": false,
+          "extraTailSilenceSec": 0.25
+        }
+      ]
+    },
+    {
+      "id": "portable_03_cross_seam_repeat",
+      "name": "跨接缝重句防复读（前贴尾与正片起句重叠必须自动推进）",
+      "dramaTitle": "金标准样例03_跨接缝防重句",
+      "minDurationSec": 120,
+      "maxDurationSec": 180,
+      "clipCount": 3,
+      "seed": 303,
+      "sources": [
+        {
+          "id": "src_1",
+          "durationSec": 190,
+          "hookEndSec": 8.5,
+          "speedScale": 1.0,
+          "loudnessLufs": -13.1,
+          "width": 1080,
+          "height": 1920,
+          "qualityTier": "high",
+          "qualityScore": 90,
+          "injectLongCollapsedLineAt": null,
+          "injectHeadRepeat": true,
+          "extraTailSilenceSec": 0.30
+        },
+        {
+          "id": "src_2",
+          "durationSec": 215,
+          "hookEndSec": 7.2,
+          "speedScale": 1.0,
+          "loudnessLufs": -12.9,
+          "width": 1080,
+          "height": 1920,
+          "qualityTier": "high",
+          "qualityScore": 91,
+          "injectLongCollapsedLineAt": null,
+          "injectHeadRepeat": true,
+          "extraTailSilenceSec": 0.30
+        }
+      ]
+    },
+    {
+      "id": "portable_04_loudness_and_tail_silence",
+      "name": "跨源响度跳变（>3.5dB）+ 尾部过长空白收紧",
+      "dramaTitle": "金标准样例04_响度与尾空白",
+      "minDurationSec": 120,
+      "maxDurationSec": 180,
+      "clipCount": 3,
+      "seed": 404,
+      "sources": [
+        {
+          "id": "src_1",
+          "durationSec": 195,
+          "hookEndSec": 7.8,
+          "speedScale": 1.0,
+          "loudnessLufs": -16.8,
+          "width": 1080,
+          "height": 1920,
+          "qualityTier": "high",
+          "qualityScore": 90,
+          "injectLongCollapsedLineAt": null,
+          "injectHeadRepeat": false,
+          "extraTailSilenceSec": 1.35
+        },
+        {
+          "id": "src_2",
+          "durationSec": 225,
+          "hookEndSec": 8.0,
+          "speedScale": 1.0,
+          "loudnessLufs": -12.6,
+          "width": 1080,
+          "height": 1920,
+          "qualityTier": "high",
+          "qualityScore": 92,
+          "injectLongCollapsedLineAt": null,
+          "injectHeadRepeat": false,
+          "extraTailSilenceSec": 1.25
+        }
+      ]
+    }
+  ]
+}

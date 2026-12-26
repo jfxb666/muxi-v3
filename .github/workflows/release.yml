@@ -33,6 +33,7 @@ jobs:
         run: |
           npm run typecheck
           npm test
+          npm run eval:golden
 
       - name: Setup bundled Whisper
         run: npm run setup:whisper

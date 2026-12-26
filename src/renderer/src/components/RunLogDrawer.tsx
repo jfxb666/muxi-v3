@@ -157,6 +157,43 @@ export function RunLogDrawer({
             </div>
           </div>
 
+          {ledger.aiTelemetry && ledger.aiTelemetry.calls > 0 && (
+            <div
+              data-testid="run-log-ai-telemetry"
+              className="ios-subcard px-3.5 py-2.5 text-[11.5px] flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-bold" style={{ color: "var(--ios-ai-text)" }}>
+                  AI 调用实测统计：
+                </span>
+                <span>
+                  成功 <strong>{ledger.aiTelemetry.succeeded}/{ledger.aiTelemetry.calls}</strong>（
+                  <strong>{ledger.aiTelemetry.successRatePct.toFixed(1)}%</strong>）
+                </span>
+                <span>·</span>
+                <span>
+                  Token <strong>{ledger.aiTelemetry.totalTokens.toLocaleString()}</strong>
+                  <span className="opacity-75">
+                    {" "}
+                    (入 {ledger.aiTelemetry.promptTokens.toLocaleString()} / 出{" "}
+                    {ledger.aiTelemetry.completionTokens.toLocaleString()})
+                  </span>
+                </span>
+                {ledger.aiTelemetry.jsonRepairedCount > 0 && (
+                  <span>· JSON自愈 {ledger.aiTelemetry.jsonRepairedCount} 次</span>
+                )}
+                {ledger.aiTelemetry.finishLengthCount > 0 && (
+                  <span style={{ color: "var(--ios-orange-text)" }}>
+                    · 截断重试 {ledger.aiTelemetry.finishLengthCount} 次
+                  </span>
+                )}
+              </div>
+              <span className="font-mono text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+                均耗时 {(ledger.aiTelemetry.avgLatencyMs / 1000).toFixed(2)}s
+              </span>
+            </div>
+          )}
+
           {ledger.coverageAudit.fallbackRowNumbers.length > 0 && (
             <div
               className="rounded-xl px-3.5 py-2 text-[12px] flex items-center gap-2"

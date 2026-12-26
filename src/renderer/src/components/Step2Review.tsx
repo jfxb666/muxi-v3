@@ -1,25 +1,15 @@
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
-  Brain,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Clock,
   CopyPlus,
-  Eye,
-  FileText,
-  Info,
   Loader2,
   Lock,
-  RefreshCw,
   Search,
-  ShieldCheck,
   Shuffle,
-  Sparkles,
   Square,
   Star,
   Trash2,
@@ -27,19 +17,20 @@ import {
   Video,
   Volume2,
   Waves,
-  X,
-  Zap,
   ZoomIn,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import type {
   CutPlanSessionDto,
   CutRowDto,
   PreviewClipFrameResultDto,
   PreviewClipVideoResultDto,
 } from "../../../shared/duanju-ipc";
-import { DramaCoverageTimeline, fmtMinSec, fmtTimecode } from "./AppleUi";
+import { fmtMinSec, fmtTimecode } from "./AppleUi";
+import { ClipHealthBadge, ClipHealthChecklist } from "./ClipHealthBadge";
+import { SeriesClipRationale } from "./SeriesClipRationale";
+import { SeriesDirectorOverview } from "./SeriesDirectorOverview";
+import { SeriesPreviewModals } from "./SeriesPreviewModals";
 import type { ToastTone } from "./ToastHost";
 import { VolumeGainSlider } from "./VolumeGainSlider";
 import { WaveformTrimBar } from "./WaveformTrimBar";
@@ -60,6 +51,8 @@ interface Step2ReviewProps {
   rerunningAi?: boolean;
   onRerunAi?: (lockedRowNos?: number[]) => Promise<void>;
   onDeleteClip: (clipNo: number) => Promise<void>;
+  onRepairClipHealth?: (clipNo: number) => Promise<void>;
+  onRepairAllHealth?: () => Promise<void>;
   onExportSingleMp4: (clipNo: number) => Promise<void>;
   onToast?: (message: string, tone?: ToastTone) => void;
 }
@@ -90,9 +83,17 @@ export function Step2Review({
   rerunningAi,
   onRerunAi,
   onDeleteClip,
+  onRepairClipHealth,
+  onRepairAllHealth,
   onExportSingleMp4,
   onToast,
 }: Step2ReviewProps) {
+  const [repairingClipNo, setRepairingClipNo] = useState<number | null>(null);
+  const [repairingAll, setRepairingAll] = useState(false);
+  const repairingClipRef = useRef<number | null>(null);
+  const repairingAllRef = useRef(false);
+  const [batchAudioBusy, setBatchAudioBusy] = useState(false);
+  const batchAudioBusyRef = useRef(false);
   const [highlightedNo, setHighlightedNo] = useState<number | null>(null);
   const [expandedRationaleNo, setExpandedRationaleNo] = useState<number | null>(null);
   const [reportExpanded, setReportExpanded] = useState(false);
@@ -108,11 +109,21 @@ export function Step2Review({
   const [clearingFp, setClearingFp] = useState(false);
   const [waveformTarget, setWaveformTarget] = useState<{ clipNo: number; target: "open" | "end" } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterMode, setFilterMode] = useState<"all" | "locked" | "unlocked" | "ai" | "gate">("all");
+  const [filterMode, setFilterMode] = useState<
+    "all" | "locked" | "unlocked" | "ai" | "gate" | "blocked" | "repaired"
+  >("all");
 
   useEffect(() => {
     setLockedRowNos(session.rows.filter((r) => r.locked).map((r) => r.no));
   }, [session.sessionId, session.rows]);
+
+  useEffect(() => {
+    if (filterMode === "blocked" && (session.healthSummary?.blockedCount ?? 0) === 0) {
+      setFilterMode("all");
+    } else if (filterMode === "repaired" && (session.healthSummary?.repairedWarnCount ?? 0) === 0) {
+      setFilterMode("all");
+    }
+  }, [filterMode, session.healthSummary?.blockedCount, session.healthSummary?.repairedWarnCount]);
 
   const toggleLockRow = (clipNo: number) => {
     setLockedRowNos((prev) =>
@@ -240,6 +251,69 @@ export function Step2Review({
     }
   };
 
+  const runClipRepair = async (clipNo: number) => {
+    if (!onRepairClipHealth) return;
+    if (repairingAllRef.current || repairingClipRef.current !== null) {
+      onToast?.("已有修复/复检任务正在处理，请等待完成后再操作", "info");
+      return;
+    }
+    repairingClipRef.current = clipNo;
+    setRepairingClipNo(clipNo);
+    try {
+      await onRepairClipHealth(clipNo);
+      onToast?.(`第 ${clipNo} 条已完成体检与自动修复/复检`, "success");
+    } catch (err) {
+      onToast?.(
+        `第 ${clipNo} 条修复/复检失败：${err instanceof Error ? err.message : String(err)}`,
+        "warn",
+      );
+    } finally {
+      repairingClipRef.current = null;
+      setRepairingClipNo(null);
+    }
+  };
+
+  const runRepairAll = async () => {
+    if (!onRepairAllHealth) return;
+    if (repairingAllRef.current || repairingClipRef.current !== null) {
+      onToast?.("已有修复/复检任务正在处理，请等待完成后再操作", "info");
+      return;
+    }
+    repairingAllRef.current = true;
+    setRepairingAll(true);
+    try {
+      await onRepairAllHealth();
+      onToast?.("整批修复/复检已完成，请按最新体检结果处理剩余拦截或提醒", "success");
+    } catch (err) {
+      onToast?.(`整批修复/复检失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+    } finally {
+      repairingAllRef.current = false;
+      setRepairingAll(false);
+    }
+  };
+
+  const runBatchAudioGain = async (audioGainDb: number) => {
+    if (!onBatchAudioGainChange) return;
+    if (batchAudioBusyRef.current) {
+      onToast?.("批量音量同步尚未完成，请等待当前操作结束", "info");
+      return;
+    }
+    batchAudioBusyRef.current = true;
+    setBatchAudioBusy(true);
+    try {
+      await onBatchAudioGainChange(audioGainDb);
+      onToast?.(
+        `已将音量 ${audioGainDb > 0 ? "+" : ""}${audioGainDb.toFixed(1)} dB 同步到全部 ${session.rows.length} 条`,
+        "success",
+      );
+    } catch (err) {
+      onToast?.(`批量音量同步失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+    } finally {
+      batchAudioBusyRef.current = false;
+      setBatchAudioBusy(false);
+    }
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -280,14 +354,31 @@ export function Step2Review({
         document
           .getElementById(`muxi-clip-card-${nextNo}`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const targetRow = session.rows.find((r) => r.no === highlightedNo) ?? session.rows[0];
+        if (targetRow) {
+          setHighlightedNo(targetRow.no);
+          void handleToggleAudio(targetRow, "end");
+        }
       } else if (e.key.toLowerCase() === "l" && !e.ctrlKey && !e.metaKey && !e.altKey && highlightedNo !== null) {
         e.preventDefault();
         toggleLockRow(highlightedNo);
+      } else if (
+        e.key.toLowerCase() === "r" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        highlightedNo !== null &&
+        onRepairClipHealth
+      ) {
+        e.preventDefault();
+        void runClipRepair(highlightedNo);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [videoPreview, lightboxFrame, highlightedNo, session.rows]);
+  }, [videoPreview, lightboxFrame, highlightedNo, session.rows, onRepairClipHealth]);
 
   const openReuseCount = new Map<string, number>();
   for (const r of session.rows) {
@@ -325,353 +416,28 @@ export function Step2Review({
   return (
     <div className="space-y-4 ios-page-enter">
       {/* 顶部苹果风总览 + 一体化体检条 + AI 思路摘要 + 全剧时间轴 */}
-      <section className="ios-card p-5 space-y-4">
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <h1 className="text-[19px] font-bold tracking-tight">
-                《{session.dramaTitle}》· {session.rows.length} 条排片方案
-              </h1>
-              <span
-                className="hidden md:inline-flex items-center text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0"
-                style={{ background: "var(--ios-inset)", color: "var(--ios-label-3)" }}
-                title="键盘上下方向键快速切换审片卡片"
-              >
-                ↑/↓ 切条
-              </span>
-              <span
-                className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1 shrink-0"
-                style={{
-                  background: session.validation.passed
-                    ? "var(--ios-green-tint)"
-                    : "var(--ios-orange-tint)",
-                  color: session.validation.passed
-                    ? "var(--ios-green-text)"
-                    : "var(--ios-orange-text)",
-                }}
-              >
-                {session.validation.passed ? (
-                  <>
-                    <CheckCircle2 size={12} />
-                    <span>硬规则校验通过</span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle size={12} />
-                    <span>存在待微调项</span>
-                  </>
-                )}
-              </span>
-
-              {session.analysisModeUsed === "vision_direct" && (
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full ios-btn-ai flex items-center gap-1 shrink-0">
-                  <Eye size={11} />
-                  <span>
-                    {session.visionQualityUsed === "director" ? "导演高清精看" : "视觉直看免 OCR"}
-                  </span>
-                </span>
-              )}
-              {session.analysisModeUsed === "text_ai" && (
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full ios-btn-ai flex items-center gap-1 shrink-0">
-                  <Brain size={11} />
-                  <span>AI 深度思考选点</span>
-                </span>
-              )}
-              {session.pacingStrategyUsed && session.pacingStrategyUsed !== "balanced" && (
-                <span
-                  className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0"
-                  style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-                >
-                  {session.pacingStrategyUsed === "front_70_30" ? "黄金前段 7:3" : "前段加权 6:4"}
-                </span>
-              )}
-              {session.cacheHits &&
-                (session.cacheHits.audio ||
-                  session.cacheHits.subtitles ||
-                  session.cacheHits.directorBatches > 0) && (
-                  <span
-                    className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1 shrink-0"
-                    style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
-                    title="本次命中了本地素材指纹缓存，大幅跳过重复音频/字幕/分镜分析"
-                  >
-                    <Zap size={10} />
-                    <span>缓存加速</span>
-                  </span>
-                )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onBackToStep1}
-                className="ios-btn-glass ios-press px-3.5 py-2 text-[12.5px] font-medium flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <ArrowLeft size={14} />
-                <span>改素材/参数</span>
-              </button>
-              <button
-                type="button"
-                onClick={onNextToStep3}
-                className="ios-btn-primary ios-press px-4.5 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <span>下一步：导入剪映草稿</span>
-                <ArrowRight size={14} />
-              </button>
-            </div>
-          </div>
-
-          <p className="text-[12.5px]" style={{ color: "var(--ios-label-3)" }}>
-            每条已自动截取开头/结尾首帧画面与原声试听；点击「听开头 4s / 听结尾 5s」瞬间验收戛然而止，或一键衍生同开头不同结尾变体。
-          </p>
-        </div>
-
-        {/* 一体化 Apple Health 统计横条 */}
-        <div
-          className="grid grid-cols-2 md:grid-cols-4 rounded-2xl py-2.5"
-          style={{
-            background: "var(--ios-subcard)",
-            border: "1px solid var(--ios-separator)",
-          }}
-        >
-          <div className="px-4">
-            <div className="text-[11px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-              时长跨度
-            </div>
-            <div className="text-[13.5px] font-semibold tabular-nums mt-0.5">
-              {fmtMinSec(session.validation.minTotalSec)} – {fmtMinSec(session.validation.maxTotalSec)}
-            </div>
-          </div>
-
-          <div className="px-4" style={{ borderLeft: "1px solid var(--ios-separator)" }}>
-            <div className="text-[11px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-              结尾唯一 · 均分
-            </div>
-            <div
-              className="text-[13.5px] font-semibold tabular-nums mt-0.5"
-              style={{ color: "var(--ios-blue-text)" }}
-            >
-              {session.validation.uniqueEndings}/{session.rows.length} 唯一 · ★ {avgQuality}
-            </div>
-          </div>
-
-          <div className="px-4" style={{ borderLeft: "1px solid var(--ios-separator)" }}>
-            <div className="text-[11px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-              句尾静音卡点
-            </div>
-            <div
-              className="text-[13.5px] font-semibold tabular-nums mt-0.5"
-              style={{ color: "var(--ios-green-text)" }}
-            >
-              {session.validation.audioPassCount} / {session.rows.length} 戛然而止
-            </div>
-          </div>
-
-          <div className="px-4" style={{ borderLeft: "1px solid var(--ios-separator)" }}>
-            <div className="text-[11px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-              识别链路与附加项
-            </div>
-            <div className="text-[12.5px] font-semibold mt-0.5 truncate" title={sourceLabel}>
-              {sourceLabel}
-              {session.overlay ? " · 含模板" : ""}
-              {session.rows.some((r) => Boolean(r.outroId)) ? " · 含片尾" : ""}
-            </div>
-          </div>
-        </div>
-
-        {/* AI 全剧导演策划总纲（支持展开查看主线、人物冲突、高潮分布与覆盖率审计） */}
-        {(session.directorReport || session.aiSummary) && (
-          <div
-            className="rounded-2xl px-4 py-3 text-[12px] space-y-2"
-            style={{
-              background: "var(--ios-ai-tint)",
-              border: "1px solid var(--ios-ai-border)",
-              color: "var(--ios-label)",
-            }}
-          >
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                <Sparkles size={15} className="shrink-0 mt-0.5" style={{ color: "var(--ios-ai-text)" }} />
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 font-semibold text-[11.5px]" style={{ color: "var(--ios-ai-text)" }}>
-                    <span>AI 导演策划总纲{session.aiModelUsed ? `（${session.aiModelUsed}）` : ""}</span>
-                    {session.runLedgerSummary && (
-                      <span
-                        className="text-[10.5px] px-2 py-0.5 rounded-full tabular-nums"
-                        style={{
-                          background:
-                            session.runLedgerSummary.aiReadEpisodes >= session.runLedgerSummary.totalEpisodes &&
-                            session.runLedgerSummary.totalEpisodes > 0
-                              ? "var(--ios-green-tint)"
-                              : "var(--ios-inset)",
-                          color:
-                            session.runLedgerSummary.aiReadEpisodes >= session.runLedgerSummary.totalEpisodes &&
-                            session.runLedgerSummary.totalEpisodes > 0
-                              ? "var(--ios-green-text)"
-                              : "var(--ios-label-2)",
-                        }}
-                      >
-                        实读 {session.runLedgerSummary.aiReadEpisodes}/{session.runLedgerSummary.totalEpisodes} 集
-                      </span>
-                    )}
-                    {session.runLedgerSummary && session.runLedgerSummary.audioGateRounds > 0 && (
-                      <span
-                        className="text-[10.5px] px-2 py-0.5 rounded-full tabular-nums"
-                        style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-                      >
-                        04 复核 {session.runLedgerSummary.audioGateRounds} 轮 · {session.runLedgerSummary.diffCount} 处记录
-                      </span>
-                    )}
-                    {(session.avoidedPublishedCount ?? 0) > 0 && (
-                      <span
-                        className="inline-flex items-center gap-1 text-[10.5px] px-2 py-0.5 rounded-full font-medium"
-                        style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
-                      >
-                        <ShieldCheck size={10} />
-                        <span>二刷防撞库：已避让历史 {session.avoidedPublishedCount} 条</span>
-                        <button
-                          type="button"
-                          disabled={clearingFp}
-                          onClick={() => void handleResetFingerprints()}
-                          className="underline ml-1 hover:opacity-80 disabled:opacity-40"
-                        >
-                          {clearingFp ? "清空中…" : "重置"}
-                        </button>
-                      </span>
-                    )}
-                  </div>
-                  <p className="leading-relaxed select-text" style={{ color: "var(--ios-label-2)" }}>
-                    {session.directorReport?.logline || session.aiSummary}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {onRerunAi && (
-                  <button
-                    type="button"
-                    disabled={Boolean(rerunningAi) || lockedRowNos.length >= session.rows.length}
-                    onClick={() => void onRerunAi(lockedRowNos)}
-                    className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
-                    style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
-                    title={
-                      lockedRowNos.length > 0
-                        ? `保留已锁定的 ${lockedRowNos.length} 条，仅用当前 AI 重排剩余 ${Math.max(0, session.rows.length - lockedRowNos.length)} 条`
-                        : "复用本地字幕与音频缓存，直接用当前选中的云端 AI 模型重新排片（免重跑 OCR）"
-                    }
-                  >
-                    {rerunningAi ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                    <span>
-                      {rerunningAi
-                        ? "重审中…"
-                        : lockedRowNos.length > 0
-                        ? `仅重排未锁定 (${Math.max(0, session.rows.length - lockedRowNos.length)} 条)`
-                        : "重新 AI 审核"}
-                    </span>
-                  </button>
-                )}
-                {onOpenRunLog && (
-                  <button
-                    type="button"
-                    onClick={onOpenRunLog}
-                    className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1"
-                    style={{ background: "var(--ios-card)", color: "var(--ios-blue-text)" }}
-                  >
-                    <FileText size={11} />
-                    <span>运行日志</span>
-                  </button>
-                )}
-                {session.directorReport && (
-                  <button
-                    type="button"
-                    onClick={() => setReportExpanded((v) => !v)}
-                    className="ios-press px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1"
-                    style={{ background: "var(--ios-card)", color: "var(--ios-label-2)" }}
-                  >
-                    <span>{reportExpanded ? "收起总纲" : "展开剧情"}</span>
-                    {reportExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {reportExpanded && session.directorReport && (
-              <div
-                className="pt-2 space-y-1.5 text-[11.5px] leading-relaxed select-text"
-                style={{ borderTop: "1px solid var(--ios-ai-border)", color: "var(--ios-label-2)" }}
-              >
-                {session.directorReport.mainPlot && (
-                  <div>
-                    <strong style={{ color: "var(--ios-label)" }}>全剧脉络：</strong>
-                    {session.directorReport.mainPlot}
-                  </div>
-                )}
-                {session.directorReport.characterConflicts.length > 0 && (
-                  <div>
-                    <strong style={{ color: "var(--ios-label)" }}>人物冲突：</strong>
-                    {session.directorReport.characterConflicts.join("；")}
-                  </div>
-                )}
-                {session.directorReport.climaxMap.length > 0 && (
-                  <div>
-                    <strong style={{ color: "var(--ios-label)" }}>高潮爽点分布：</strong>
-                    {session.directorReport.climaxMap.join("；")}
-                  </div>
-                )}
-                {session.directorReport.pacingRationale && (
-                  <div>
-                    <strong style={{ color: "var(--ios-label)" }}>本批排布逻辑：</strong>
-                    {session.directorReport.pacingRationale}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* 整剧时间轴错落覆盖地图 */}
-        <DramaCoverageTimeline
-          totalDurationSec={safeTotal}
-          rows={session.rows}
-          highlightedNo={highlightedNo}
-          onSelectClip={handleSelectClip}
-        />
-
-        {session.validation.violations.length > 0 && (
-          <div
-            className="rounded-2xl px-3.5 py-2.5 text-[12px] space-y-1"
-            style={{
-              background: "var(--ios-red-tint)",
-              border: "1px solid var(--ios-red-border)",
-              color: "var(--ios-red-text)",
-            }}
-          >
-            {session.validation.violations.map((v, idx) => (
-              <div key={idx} className="flex items-start gap-2">
-                <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-                <span>{v}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {session.validation.warnings.length > 0 && (
-          <div
-            className="rounded-2xl px-3.5 py-2.5 text-[12px] space-y-1"
-            style={{
-              background: "var(--ios-orange-tint)",
-              border: "1px solid var(--ios-orange-border)",
-              color: "var(--ios-orange-text)",
-            }}
-          >
-            {session.validation.warnings.slice(0, 4).map((w, idx) => (
-              <div key={idx} className="flex items-start gap-2">
-                <Info size={14} className="shrink-0 mt-0.5" />
-                <span>{w}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      <SeriesDirectorOverview
+        session={session}
+        safeTotal={safeTotal}
+        sourceLabel={sourceLabel}
+        avgQuality={avgQuality}
+        highlightedNo={highlightedNo}
+        reportExpanded={reportExpanded}
+        onToggleReportExpanded={() => setReportExpanded((v) => !v)}
+        lockedRowNos={lockedRowNos}
+        clearingFp={clearingFp}
+        rerunningAi={rerunningAi}
+        repairingAll={repairingAll}
+        onBackToStep1={onBackToStep1}
+        onNextToStep3={onNextToStep3}
+        onRerunAi={onRerunAi}
+        onOpenRunLog={onOpenRunLog}
+        onResetFingerprints={handleResetFingerprints}
+        onSelectClip={handleSelectClip}
+        onFilterBlocked={() => setFilterMode("blocked")}
+        onFilterRepaired={() => setFilterMode("repaired")}
+        onRepairAll={onRepairAllHealth ? () => void runRepairAll() : undefined}
+      />
 
       {/* v2.0 极速审片筛选与一键全锁栏 */}
       <div className="ios-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
@@ -697,6 +463,12 @@ export function Step2Review({
               { id: "unlocked", label: `未锁 (${Math.max(0, session.rows.length - lockedRowNos.length)})` },
               { id: "ai", label: "AI 严选" },
               { id: "gate", label: "04 精修" },
+              ...(session.healthSummary && session.healthSummary.blockedCount > 0
+                ? [{ id: "blocked" as const, label: `拦截 (${session.healthSummary.blockedCount})` }]
+                : []),
+              ...(session.healthSummary && session.healthSummary.repairedWarnCount > 0
+                ? [{ id: "repaired" as const, label: `已修复 (${session.healthSummary.repairedWarnCount})` }]
+                : []),
             ] as const
           ).map((f) => (
             <button
@@ -717,7 +489,7 @@ export function Step2Review({
 
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-[10.5px] hidden sm:inline" style={{ color: "var(--ios-label-3)" }}>
-            快捷键：↑↓ 切条 · L 锁定
+            快捷键：↑↓ 切条 · Space 试听 · L 锁定 · R 修复
           </span>
           <button
             type="button"
@@ -746,6 +518,8 @@ export function Step2Review({
             if (filterMode === "unlocked" && lockedRowNos.includes(row.no)) return false;
             if (filterMode === "ai" && row.origin !== "ai_selected") return false;
             if (filterMode === "gate" && row.origin !== "audio_gate_repaired") return false;
+            if (filterMode === "blocked" && row.health?.status !== "blocked") return false;
+            if (filterMode === "repaired" && row.health?.status !== "repaired_warn") return false;
             const q = searchQuery.trim().toLowerCase();
             if (!q) return true;
             return (
@@ -851,7 +625,8 @@ export function Step2Review({
 
                   {row.storyArc && (
                     <span
-                      className="text-[11px] px-2.5 py-0.5 rounded-full max-w-[360px] truncate"
+                      data-oracle-no-truncate="true"
+                      className="text-[11px] px-2.5 py-0.5 rounded-full break-words whitespace-normal leading-snug"
                       style={{
                         background: "var(--ios-ai-tint)",
                         color: "var(--ios-ai-text)",
@@ -861,6 +636,16 @@ export function Step2Review({
                       {row.storyArc}
                     </span>
                   )}
+
+                  <ClipHealthBadge
+                    health={row.health}
+                    repairing={repairingClipNo === row.no}
+                      onRepair={
+                        onRepairClipHealth
+                          ? () => void runClipRepair(row.no)
+                          : undefined
+                      }
+                  />
                 </div>
 
                 <div className="flex items-center gap-1.5 text-[11.5px] shrink-0">
@@ -983,6 +768,8 @@ export function Step2Review({
                   }}
                 />
               </div>
+
+              <ClipHealthChecklist health={row.health} />
 
               {/* 开头封面 vs 结尾封面（Apple TV 风格 9:16 竖版大封面 + 三层呼吸排版） */}
               <div className="grid md:grid-cols-2 gap-3.5">
@@ -1496,111 +1283,12 @@ export function Step2Review({
               )}
 
               {/* 可展开：为什么选这个开头 & 同区间真实落选候选对比 */}
-              {row.rationale && (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setExpandedRationaleNo((cur) => (cur === row.no ? null : row.no));
-                    }}
-                    className="w-full px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11.5px] font-medium transition-colors"
-                    style={{
-                      background: "var(--ios-inset)",
-                      color: "var(--ios-label-2)",
-                    }}
-                  >
-                  <span className="flex items-center gap-1.5 min-w-0 flex-wrap text-left">
-                    <Sparkles size={11} style={{ color: "var(--ios-ai-text)" }} className="shrink-0" />
-                    <span className="font-semibold" style={{ color: "var(--ios-ai-text)" }}>
-                      {row.storyArc && row.storyArc.length > row.rationale.hookCategory.length
-                        ? row.storyArc
-                        : row.rationale.hookCategory}
-                    </span>
-                    <span className="opacity-85">
-                      为什么选这个开头 & 比别的好在哪（{row.rationale.rejectedOpenCandidates.length} 个落选对比）
-                    </span>
-                  </span>
-                    {expandedRationaleNo === row.no ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                  </button>
-
-                  {expandedRationaleNo === row.no && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="mt-2 ios-subcard p-3.5 space-y-2.5 text-[11.5px] leading-relaxed select-text"
-                    >
-                      <div>
-                        <strong style={{ color: "var(--ios-blue-text)" }}>为什么前 3 秒抓人：</strong>
-                        <span style={{ color: "var(--ios-label-2)" }}>{row.rationale.whyOpenWorks}</span>
-                      </div>
-                      {row.rationale.whyBetterThanAlternatives && (
-                        <div>
-                          <strong style={{ color: "var(--ios-label)" }}>对比结论：</strong>
-                          <span style={{ color: "var(--ios-label-2)" }}>{row.rationale.whyBetterThanAlternatives}</span>
-                        </div>
-                      )}
-                      {row.rationale.rejectedOpenCandidates.length > 0 && (
-                        <div className="space-y-1.5">
-                          <div className="font-semibold text-[11px]" style={{ color: "var(--ios-label-3)" }}>
-                            同区间真实落选候选（已通过引文真实性校验）：
-                          </div>
-                          {row.rationale.rejectedOpenCandidates.map((rej) => (
-                            <div
-                              key={rej.anchorId}
-                              className="rounded-xl px-3 py-2 flex items-start justify-between gap-2.5"
-                              style={{ background: "var(--ios-inset)" }}
-                            >
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono text-[10.5px] font-semibold" style={{ color: "var(--ios-label-3)" }}>
-                                    EP{rej.episodeNum} {fmtTimecode(rej.localSec)}
-                                  </span>
-                                  <span
-                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
-                                    style={{ background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }}
-                                  >
-                                    {rej.score.toFixed(1)} 分
-                                  </span>
-                                  <span className="font-medium truncate">「{rej.quote.slice(0, 72)}」</span>
-                                </div>
-                                {rej.zhTranslation && (
-                                  <div className="text-[11px]" style={{ color: "var(--ios-label-2)" }}>
-                                    译：{rej.zhTranslation}
-                                  </div>
-                                )}
-                                <div className="text-[11px]" style={{ color: "var(--ios-orange-text)" }}>
-                                  落选原因：{rej.whyWeaker}
-                                </div>
-                              </div>
-                              {onSwitchOpenAnchor && (
-                                <button
-                                  type="button"
-                                  onClick={() => void onSwitchOpenAnchor(row.no, rej.anchorId)}
-                                  className="ios-btn-glass ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold shrink-0"
-                                >
-                                  改用此开头
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {row.rationale.whyEndCliffhanger && (
-                        <div>
-                          <strong style={{ color: "var(--ios-green-text)" }}>结尾悬念依据：</strong>
-                          <span style={{ color: "var(--ios-label-2)" }}>{row.rationale.whyEndCliffhanger}</span>
-                        </div>
-                      )}
-                      {row.rationale.crossClipEcho && (
-                        <div>
-                          <strong style={{ color: "var(--ios-ai-text)" }}>跨条呼应：</strong>
-                          <span style={{ color: "var(--ios-label-2)" }}>{row.rationale.crossClipEcho}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+              <SeriesClipRationale
+                row={row}
+                expanded={expandedRationaleNo === row.no}
+                onToggle={() => setExpandedRationaleNo((cur) => (cur === row.no ? null : row.no))}
+                onSwitchOpenAnchor={onSwitchOpenAnchor}
+              />
               {/* 单条人声音量调节条（-6dB ~ +6dB，60fps 实时读数，支持同步到全剧） */}
               {onAudioGainChange && (
                 <VolumeGainSlider
@@ -1613,18 +1301,13 @@ export function Step2Review({
                     onBatchAudioGainChange ? (
                       <button
                         type="button"
-                        onClick={async () => {
-                          const g = row.audioGainDb ?? 0;
-                          await onBatchAudioGainChange(g);
-                          onToast?.(
-                            `已将音量 ${g > 0 ? "+" : ""}${g.toFixed(1)} dB 同步到全部 ${session.rows.length} 条`,
-                            "success",
-                          );
-                        }}
-                        className="ios-btn-tinted px-2 py-0.5 text-[10.5px] font-semibold"
+                        disabled={batchAudioBusy}
+                        onClick={() => void runBatchAudioGain(row.audioGainDb ?? 0)}
+                        className="ios-btn-tinted px-2 py-0.5 text-[10.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
                         title="把当前条的音量增益一键应用到本剧所有条"
                       >
-                        应用到全部条
+                        {batchAudioBusy && <Loader2 size={10} className="animate-spin" />}
+                        <span>{batchAudioBusy ? `正在同步 ${session.rows.length} 条…` : "应用到全部条"}</span>
                       </button>
                     ) : undefined
                   }
@@ -1648,134 +1331,14 @@ export function Step2Review({
         </button>
       </div>
 
-      {/* Apple Liquid Glass 高清原帧放大审片弹窗（Portal 到 body 根部，不受 ios-page-enter 滚动偏移影响） */}
-      {(lightboxFrame || loadingFrame) &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="高清原帧预览"
-            onClick={() => !loadingFrame && setLightboxFrame(null)}
-            className="fixed inset-0 z-[90] ios-sheet-backdrop flex items-center justify-center p-6"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="ios-sheet w-full max-w-md p-4 space-y-3"
-            >
-              {loadingFrame || !lightboxFrame ? (
-                <div className="py-16 flex flex-col items-center justify-center gap-2.5">
-                  <Loader2 size={24} className="animate-spin" style={{ color: "var(--ios-blue)" }} />
-                  <span className="text-[12.5px]" style={{ color: "var(--ios-label-2)" }}>
-                    正在抽取 540×960 高清原帧…
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-[14px] font-bold truncate">{lightboxFrame.label}</div>
-                      <div
-                        className="text-[11.5px] font-mono tabular-nums"
-                        style={{ color: "var(--ios-label-3)" }}
-                      >
-                        EP{lightboxFrame.episodeNum} @ {fmtTimecode(lightboxFrame.localSec)}（abs{" "}
-                        {lightboxFrame.absSec.toFixed(1)}s）
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setLightboxFrame(null)}
-                      aria-label="关闭原帧预览"
-                      className="ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-
-                  <div className="flex justify-center">
-                    <img
-                      src={lightboxFrame.imageDataUrl}
-                      alt={lightboxFrame.label}
-                      className="max-h-[60vh] rounded-2xl object-contain shadow-lg"
-                      style={{ border: "1px solid var(--ios-separator-strong)" }}
-                    />
-                  </div>
-
-                  <div
-                    className="rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
-                    style={{ background: "var(--ios-subcard)" }}
-                  >
-                    <p className="text-[12.5px] font-medium leading-snug select-text min-w-0">
-                      「{lightboxFrame.quote}」
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleAudio(lightboxFrame.row, lightboxFrame.part)}
-                      className="ios-press shrink-0 px-2.5 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
-                      style={{
-                        background:
-                          lightboxFrame.part === "open"
-                            ? "var(--ios-blue-tint)"
-                            : "var(--ios-green-tint)",
-                        color:
-                          lightboxFrame.part === "open"
-                            ? "var(--ios-blue-text)"
-                            : "var(--ios-green-text)",
-                      }}
-                    >
-                      <Volume2 size={11} />
-                      <span>{lightboxFrame.part === "open" ? "试听开头" : "试听结尾"}</span>
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>,
-          document.body,
-        )}
-
-      {/* v1.1 原片短剧 5 秒真实音画试看浮层（Portal 到 body 根部） */}
-      {videoPreview &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/62 backdrop-blur-md p-4"
-            onClick={() => setVideoPreview(null)}
-          >
-            <div
-              className="ios-sheet-panel max-w-md w-full p-4 space-y-3"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[14px] font-bold truncate">{videoPreview.label}</div>
-                  <div className="text-[11px] font-mono" style={{ color: "var(--ios-label-3)" }}>
-                    {videoPreview.width}×{videoPreview.height} · 片段 {videoPreview.durationSec.toFixed(1)}s（循环试看）
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setVideoPreview(null)}
-                  aria-label="关闭视频试看"
-                  className="ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <div className="flex justify-center rounded-2xl overflow-hidden bg-black/90">
-                <video
-                  key={videoPreview.videoDataUrl}
-                  src={videoPreview.videoDataUrl}
-                  controls
-                  autoPlay
-                  loop
-                  playsInline
-                  className="max-h-[65vh] w-auto object-contain"
-                />
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      <SeriesPreviewModals
+        lightboxFrame={lightboxFrame}
+        loadingFrame={loadingFrame}
+        onCloseLightbox={() => setLightboxFrame(null)}
+        onToggleAudio={handleToggleAudio}
+        videoPreview={videoPreview}
+        onCloseVideoPreview={() => setVideoPreview(null)}
+      />
     </div>
   );
 }

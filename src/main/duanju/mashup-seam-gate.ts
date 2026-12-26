@@ -35,21 +35,75 @@ export function textOverlapRatio(a: string, b: string): number {
   return shared / Math.max(1, Math.min(ga.size, gb.size));
 }
 
-function hasSharedSubstring4(a: string, b: string): boolean {
+function hasSharedSubstring(a: string, b: string, minLen: number): boolean {
   const na = normalizeTextSimple(a);
   const nb = normalizeTextSimple(b);
-  if (na.length < 4 || nb.length < 4) return false;
+  if (na.length < minLen || nb.length < minLen) return false;
   const shorter = na.length <= nb.length ? na : nb;
   const longer = na.length <= nb.length ? nb : na;
-  for (let i = 0; i <= shorter.length - 4; i++) {
-    if (longer.includes(shorter.slice(i, i + 4))) return true;
+  for (let i = 0; i <= shorter.length - minLen; i++) {
+    if (longer.includes(shorter.slice(i, i + minLen))) return true;
   }
   return false;
 }
 
 export function linesRepeatEachOther(a: string, b: string): boolean {
   if (textOverlapRatio(a, b) >= 0.35) return true;
-  return hasSharedSubstring4(a, b);
+  return hasSharedSubstring(a, b, 4);
+}
+
+/** Strict repeat check for hook→body (non-midSplice): higher threshold to avoid eating body opening line.
+ * 0.45 overlap or ≥6-char shared substring — 4-char proper nouns like "沈氏集团" must NOT be treated as repeat. */
+export function hookBodyLinesRepeat(a: string, b: string): boolean {
+  if (textOverlapRatio(a, b) >= 0.45) return true;
+  return hasSharedSubstring(a, b, 6);
+}
+
+export function isSameSourceAtomicHookBodySeam(
+  prev: MashupSegmentDto,
+  next: MashupSegmentDto,
+): boolean {
+  return prev.role === "hook" && next.role === "body" &&
+    prev.sourceId === next.sourceId &&
+    Math.abs(prev.trimEndSec - next.trimStartSec) <= 0.25;
+}
+
+/** Repair both sides of a same-source hook/body seam as one indivisible boundary. */
+export function repairSameSourceAtomicSeam(options: {
+  prev: MashupSegmentDto;
+  next: MashupSegmentDto;
+  audio?: EpisodeAudioIndex;
+}): { boundarySec: number; changed: boolean; inSpeech: boolean; reason: string } {
+  const { prev, next, audio } = options;
+  const sharedBoundary = prev.trimEndSec;
+  const activeRun = audio?.runs.find(
+    (r) => r.absStartSec < sharedBoundary - 0.05 && sharedBoundary < r.absEndSec - 0.04,
+  );
+  let boundarySec = sharedBoundary;
+  let reason = "同源原子边界处于静音，保持两端完全相等";
+  if (activeRun) {
+    const nextRun = audio?.runs.find((r) => r.absStartSec >= activeRun.absEndSec + 0.05);
+    boundarySec = Math.min(
+      activeRun.absEndSec + 0.14,
+      nextRun ? nextRun.absStartSec - 0.04 : Infinity,
+    );
+    reason = "同源原子边界落在活跃人声中，已同步移至本句后的静音点";
+  } else if (audio) {
+    const previousRuns = audio.runs.filter((r) => r.absEndSec <= sharedBoundary + 0.05);
+    const lastRun = previousRuns[previousRuns.length - 1];
+    if (lastRun && sharedBoundary - lastRun.absEndSec > 0.60) {
+      boundarySec = Math.max(prev.trimStartSec + 1.8, lastRun.absEndSec + 0.28);
+      reason = "同源原子边界尾部空白过长，已同步收紧";
+    }
+  }
+  boundarySec = Math.round(Math.min(next.trimEndSec - 0.4, boundarySec) * 100) / 100;
+  const changed = Math.abs(boundarySec - prev.trimEndSec) >= 0.05 ||
+    Math.abs(boundarySec - next.trimStartSec) >= 0.05;
+  prev.trimEndSec = boundarySec;
+  prev.durationSec = Math.round(Math.max(0.5, boundarySec - prev.trimStartSec) * 100) / 100;
+  next.trimStartSec = boundarySec;
+  next.durationSec = Math.round(Math.max(0.5, next.trimEndSec - boundarySec) * 100) / 100;
+  return { boundarySec, changed, inSpeech: Boolean(activeRun), reason };
 }
 
 export function findRealEndTextForSegment(
@@ -78,7 +132,49 @@ export function sanitizeClipJoinSeams(options: {
   const { clips, subtitlesBySourceId, audioBySourceId, diffs } = options;
 
   for (const clip of clips) {
+    if (clip.locked) continue;
     let mutated = false;
+    // 0) Hook head precision polish: never open a hook in the middle of a spoken word/sentence!
+    const firstSeg = clip.segments[0];
+    if (firstSeg && firstSeg.role === "hook") {
+      const audioHook = audioBySourceId.get(firstSeg.sourceId);
+      if (audioHook && audioHook.runs.length > 0) {
+        const oldHeadStart = firstSeg.trimStartSec;
+        let polishedHeadStart = oldHeadStart;
+        let headReason = "";
+        const headRun = audioHook.runs.find(
+          (r) => r.absStartSec < oldHeadStart - 0.1 && oldHeadStart < r.absEndSec - 0.1,
+        );
+        if (headRun) {
+          const pullBack = Math.round(Math.max(0, headRun.absStartSec - 0.04) * 100) / 100;
+          if (oldHeadStart - pullBack <= 1.5 && firstSeg.trimEndSec - pullBack >= 1.8) {
+            polishedHeadStart = pullBack;
+            headReason = "前贴开口落在活跃人声中段，已回退至本句起音避开半字切入";
+          } else {
+            const nextStart = Math.round((headRun.absEndSec + 0.05) * 100) / 100;
+            if (firstSeg.trimEndSec - nextStart >= 1.8) {
+              polishedHeadStart = nextStart;
+              headReason = "前贴开口落在句尾残音，已推进至下一句起音";
+            }
+          }
+        }
+        if (Math.abs(polishedHeadStart - oldHeadStart) >= 0.05) {
+          firstSeg.trimStartSec = polishedHeadStart;
+          firstSeg.durationSec = Math.round(
+            Math.max(1.2, firstSeg.trimEndSec - firstSeg.trimStartSec) * 100,
+          ) / 100;
+          mutated = true;
+          diffs.push({
+            round: "seam_dedup",
+            clipNo: clip.no,
+            field: "startAbsSec",
+            beforeValue: `hook ${firstSeg.sourceId}@${oldHeadStart.toFixed(2)}s`,
+            afterValue: `hook ${firstSeg.sourceId}@${polishedHeadStart.toFixed(2)}s`,
+            reason: headReason,
+          });
+        }
+      }
+    }
     for (let i = 0; i < clip.segments.length - 1; i++) {
       const prev = clip.segments[i];
       const next = clip.segments[i + 1];
@@ -90,44 +186,77 @@ export function sanitizeClipJoinSeams(options: {
       const audioNext = audioBySourceId.get(next.sourceId);
 
       // 0) Hook tail precision polish: avoid mid-word cuts OR >0.35s dead silence at the end of a hook!
-      if (prev.role === "hook" && audioPrev && audioPrev.runs.length > 0) {
+      // C5: 同源连续 hook→body（|prev.trimEndSec - next.trimStartSec| <= 0.25）作为原子共享边界处理：
+      // 同步延至本句人声结束静音处（不吃进下句），或同步回退至本句起音前；最终 prev.trimEndSec === next.trimStartSec。
+      if (prev.role === "hook") {
         const oldHookEnd = prev.trimEndSec;
-        let polishedHookEnd = oldHookEnd;
-        let hookReason = "";
+        const isAtomicSameSourceBoundary = isSameSourceAtomicHookBodySeam(prev, next);
 
-        const activeRun = audioPrev.runs.find(
-          (r) => r.absStartSec < oldHookEnd - 0.08 && oldHookEnd < r.absEndSec - 0.06,
-        );
-        if (activeRun) {
-          const finishTarget = activeRun.absEndSec + 0.14;
-          if (finishTarget - oldHookEnd <= 0.65) {
-            polishedHookEnd = Math.round(finishTarget * 100) / 100;
-            hookReason = "前贴尾落在活跃人声中段，已延至整句结束避开吃字";
+        if (isAtomicSameSourceBoundary) {
+          const oldBodyStart = next.trimStartSec;
+          const repair = repairSameSourceAtomicSeam({ prev, next, audio: audioPrev });
+          if (repair.changed) {
+            mutated = true;
+            diffs.push({
+              round: "seam_dedup",
+              clipNo: clip.no,
+              field: "endAbsSec",
+              beforeValue: `hook ${prev.sourceId}@${oldHookEnd.toFixed(2)}s / body @${oldBodyStart.toFixed(2)}s`,
+              afterValue: `同源原子边界 ${prev.sourceId}@${repair.boundarySec.toFixed(2)}s`,
+              reason: repair.reason,
+            });
           }
-        } else {
-          const prevRuns = audioPrev.runs.filter((r) => r.absEndSec <= oldHookEnd + 0.05);
-          const lastRun = prevRuns[prevRuns.length - 1];
-          if (lastRun && oldHookEnd - lastRun.absEndSec > 0.35) {
-            const tightenTarget = Math.max(prev.trimStartSec + 1.8, lastRun.absEndSec + 0.18);
-            if (oldHookEnd - tightenTarget >= 0.15) {
-              polishedHookEnd = Math.round(tightenTarget * 100) / 100;
-              hookReason = `收紧前贴尾部 ${(oldHookEnd - lastRun.absEndSec).toFixed(2)}s 空白停顿，衔接正片更紧凑`;
+          // Atomic pairs never enter the independent body-start repair, whether or not it moved.
+          continue;
+        }
+        if (audioPrev && audioPrev.runs.length > 0) {
+          let polishedHookEnd = oldHookEnd;
+          let hookReason = "";
+
+          const activeRun = audioPrev.runs.find(
+            (r) => r.absStartSec < oldHookEnd - 0.08 && oldHookEnd < r.absEndSec - 0.06,
+          );
+          if (activeRun) {
+            const finishTarget = activeRun.absEndSec + 0.14;
+            if (finishTarget - oldHookEnd <= 0.65) {
+              polishedHookEnd = Math.round(finishTarget * 100) / 100;
+              hookReason = "前贴尾落在活跃人声中段，已延至整句结束避开吃字";
+            }
+          } else {
+            const prevRuns = audioPrev.runs.filter((r) => r.absEndSec <= oldHookEnd + 0.05);
+            const lastRun = prevRuns[prevRuns.length - 1];
+            if (lastRun && oldHookEnd - lastRun.absEndSec > 0.35) {
+              const tightenTarget = Math.max(prev.trimStartSec + 1.8, lastRun.absEndSec + 0.18);
+              if (oldHookEnd - tightenTarget >= 0.15) {
+                polishedHookEnd = Math.round(tightenTarget * 100) / 100;
+                hookReason = `收紧前贴尾部 ${(oldHookEnd - lastRun.absEndSec).toFixed(2)}s 空白停顿，衔接正片更紧凑`;
+              }
             }
           }
-        }
 
-        if (Math.abs(polishedHookEnd - oldHookEnd) >= 0.05) {
-          prev.trimEndSec = polishedHookEnd;
-          prev.durationSec = Math.round(Math.max(1.2, prev.trimEndSec - prev.trimStartSec) * 100) / 100;
-          mutated = true;
-          diffs.push({
-            round: "seam_dedup",
-            clipNo: clip.no,
-            field: "endAbsSec",
-            beforeValue: `hook ${prev.sourceId}@${oldHookEnd.toFixed(2)}s`,
-            afterValue: `hook ${prev.sourceId}@${polishedHookEnd.toFixed(2)}s`,
-            reason: hookReason,
-          });
+          // Guard: never extend polishedHookEnd beyond next.trimStartSec (same-source)
+          if (prev.sourceId === next.sourceId && polishedHookEnd > next.trimStartSec) {
+            polishedHookEnd = next.trimStartSec;
+            if (polishedHookEnd < oldHookEnd - 0.05) {
+              polishedHookEnd = oldHookEnd; // don't shrink if we'd eat into hook content
+            } else {
+              hookReason = "前贴尾延展受限：不超过同源正片起点，避免吃进正片首句";
+            }
+          }
+
+          if (Math.abs(polishedHookEnd - oldHookEnd) >= 0.05) {
+            prev.trimEndSec = polishedHookEnd;
+            prev.durationSec = Math.round(Math.max(1.2, prev.trimEndSec - prev.trimStartSec) * 100) / 100;
+            mutated = true;
+            diffs.push({
+              round: "seam_dedup",
+              clipNo: clip.no,
+              field: "endAbsSec",
+              beforeValue: `hook ${prev.sourceId}@${oldHookEnd.toFixed(2)}s`,
+              afterValue: `hook ${prev.sourceId}@${polishedHookEnd.toFixed(2)}s`,
+              reason: hookReason,
+            });
+          }
         }
       }
 
@@ -146,7 +275,10 @@ export function sanitizeClipJoinSeams(options: {
           (l) =>
             l.absEndSec >= next.trimStartSec - 0.35 &&
             l.absStartSec <= next.trimStartSec + (isMidSplice ? 3.0 : 6.5) &&
-            (!isMidSplice || l.absEndSec - l.absStartSec <= 4.5),
+            (!isMidSplice ||
+              (l.absEndSec - l.absStartSec <= 4.5 &&
+                l.absStartSec >= next.trimStartSec - 0.15 &&
+                (l.absStartSec + l.absEndSec) / 2 >= next.trimStartSec + 0.25)),
         )
         .slice(0, 3);
 
@@ -154,13 +286,15 @@ export function sanitizeClipJoinSeams(options: {
       let matchedReason = "";
 
       if (prevTailLines.length > 0 && nextHeadLines.length > 0) {
+        const isHookToBody = prev.role === "hook" && next.role === "body";
+        const repeatCheck = isHookToBody && !isMidSplice ? hookBodyLinesRepeat : linesRepeatEachOther;
         let lastOverlapEnd = -1;
         let overlapSample = "";
         for (const nl of nextHeadLines) {
           if (isMidSplice && nl.absStartSec > next.trimStartSec + 1.0 && lastOverlapEnd < 0) {
             break;
           }
-          const hit = prevTailLines.some((pl) => linesRepeatEachOther(pl.text, nl.text));
+          const hit = prevTailLines.some((pl) => repeatCheck(pl.text, nl.text));
           if (hit) {
             lastOverlapEnd = Math.max(lastOverlapEnd, nl.absEndSec);
             overlapSample = nl.text.slice(0, 20);
@@ -177,7 +311,7 @@ export function sanitizeClipJoinSeams(options: {
               snapped = Math.max(candidateFloor, afterRun.absStartSec - 0.04);
             }
           }
-          const maxAllowedAdvance = isMidSplice ? 2.5 : Infinity;
+          const maxAllowedAdvance = isMidSplice ? 2.5 : 5.5;
           if (
             next.trimEndSec - snapped >= 10 &&
             snapped > next.trimStartSec + 0.08 &&
@@ -196,12 +330,25 @@ export function sanitizeClipJoinSeams(options: {
         if (midRunIdx >= 0) {
           const nextRun = audioNext.runs[midRunIdx + 1];
           const midRun = audioNext.runs[midRunIdx];
+          const isHookToBody = prev.role === "hook" && next.role === "body";
           if (isMidSplice && newStart - midRun.absStartSec <= 0.45 && !matchedReason) {
             // Pull back slightly to the start of the sentence instead of dropping an entire sentence on an audio-locked splice!
             const pullBack = Math.round(Math.max(0, midRun.absStartSec - 0.04) * 100) / 100;
             if (pullBack < newStart - 0.05 && next.trimEndSec - pullBack >= 10) {
               newStart = pullBack;
               matchedReason = "换源切入点微回退至本句起音，避免吃字与跳句";
+            }
+          } else if (
+            isHookToBody &&
+            prev.sourceId !== next.sourceId &&
+            newStart - midRun.absStartSec <= 0.75 &&
+            !matchedReason
+          ) {
+            // 跨源前贴 → 正片：入口落在首句人声中段（≤0.75s）时回退到本句起音，避免半字切入或整句被推丢
+            const pullBack = Math.round(Math.max(0, midRun.absStartSec - 0.04) * 100) / 100;
+            if (pullBack < newStart - 0.05 && next.trimEndSec - pullBack >= 10) {
+              newStart = pullBack;
+              matchedReason = "前贴接正片入口微回退至首句起音，避免半字切入与丢首句";
             }
           } else {
             const advanceTarget = nextRun
@@ -243,6 +390,61 @@ export function sanitizeClipJoinSeams(options: {
   }
 }
 
+type PcmCutVerdict = {
+  ok: boolean;
+  status: "pass" | "failed" | "unverified";
+  note: string;
+  lastVoiceF: number;
+  nextVoiceF: number;
+  trailingSilenceSec: number;
+  interLineGapSec: number;
+  clearanceToNextSec: number;
+};
+
+/** Apply the same tail/inter-line silence contract to decoded PCM as to the precomputed envelope. */
+function evaluateDecodedPcmCut(dbs: Float32Array, thresholdDb: number, cutF: number): PcmCutVerdict {
+  let lastVoiceF = -1;
+  for (let f = cutF; f >= 0; f--) {
+    if (dbs[f] > thresholdDb) {
+      lastVoiceF = f;
+      break;
+    }
+  }
+  let nextVoiceF = -1;
+  for (let f = cutF + 1; f < dbs.length; f++) {
+    if (dbs[f] > thresholdDb) {
+      nextVoiceF = f;
+      break;
+    }
+  }
+  const trailingSilenceSec = lastVoiceF >= 0 ? (cutF - lastVoiceF) * 0.02 : Infinity;
+  const interLineGapSec = nextVoiceF >= 0 ? (nextVoiceF - lastVoiceF) * 0.02 : Infinity;
+  const clearanceToNextSec = nextVoiceF >= 0 ? (nextVoiceF - cutF) * 0.02 : Infinity;
+  const base = { lastVoiceF, nextVoiceF, trailingSilenceSec, interLineGapSec, clearanceToNextSec };
+  if (lastVoiceF < 0) {
+    return { ...base, ok: false, status: "unverified", note: "04 原片 PCM 在切点前 2.2s 内未检测到人声，无法验证句尾静音" };
+  }
+  if (trailingSilenceSec > 0.60) {
+    return { ...base, ok: false, status: "unverified", note: "04 原片 PCM 实测尾空白超 0.60s，因时长红线未自动收紧" };
+  }
+  if (nextVoiceF >= 0 && interLineGapSec < 0.35) {
+    return { ...base, ok: false, status: "failed", note: `04 原片 PCM 实测句间真静音仅 ${interLineGapSec.toFixed(2)}s，未达到 0.35s` };
+  }
+  if (nextVoiceF >= 0 && clearanceToNextSec < 0.04) {
+    return { ...base, ok: false, status: "failed", note: `04 原片 PCM 实测切点距下一句开口仅 ${clearanceToNextSec.toFixed(2)}s，未达到 0.04s 安全余量` };
+  }
+  if (trailingSilenceSec < 0.15) {
+    return { ...base, ok: false, status: "failed", note: `04 原片 PCM 实测切点距句尾仅 ${trailingSilenceSec.toFixed(2)}s，不在 0.15–0.60s 干净静音区` };
+  }
+  const gapNote = nextVoiceF >= 0 ? `句间真静音 ${interLineGapSec.toFixed(2)}s（≥0.35s），` : "后续无人声，";
+  return {
+    ...base,
+    ok: true,
+    status: "pass",
+    note: `04 原片 PCM 实测${gapNote}切点位于句尾干净静音区 +${trailingSilenceSec.toFixed(2)}s（0.15–0.60s，未越过下一句）`,
+  };
+}
+
 /**
  * 独立 04 原片 PCM 多点三轮音频闸门：
  * 同时实测每条混剪的主体收尾点在原片 16kHz PCM 中是否落在活跃人声内；
@@ -266,16 +468,125 @@ export async function auditMashupClipsOnRawPcm(options: {
     roundsExecuted = round;
 
     for (const clip of nextClips) {
+      if (clip.locked) continue;
       if (signal?.aborted) throw new Error("TASK_CANCELLED");
       const bodySegs = clip.segments.filter((s) => s.role !== "outro");
       const lastSeg = bodySegs[bodySegs.length - 1];
-      if (!lastSeg || !fs.existsSync(lastSeg.filePath)) {
-        clip.audioCheckOk = true;
-        clip.audioNote = "预计算包络通过";
+      if (!lastSeg) {
+        clip.audioCheckOk = false;
+        clip.audioCheckStatus = "unverified";
+        clip.audioNote = "无有效正片片段，无法执行 PCM 复核";
+        continue;
+      }
+      if (!fs.existsSync(lastSeg.filePath)) {
+        // 文件未落盘（虚拟路径/portable golden）：仅当显式提供了预计算包络时才算"已验证"；否则标 unverified，绝不虚构通过。
+        const precomputed = audioBySourceId.get(lastSeg.sourceId);
+        if (precomputed && precomputed.runs.length > 0) {
+          const cut = lastSeg.trimEndSec;
+          const activeRun = precomputed.runs.find(
+            (r) => r.absStartSec < cut - 0.05 && cut < r.absEndSec - 0.04,
+          );
+          const priorRuns = precomputed.runs.filter((r) => r.absEndSec <= cut + 0.05);
+          const lastRun = priorRuns[priorRuns.length - 1];
+          const nextRun = precomputed.runs.find((r) => r.absStartSec >= cut - 0.05 && r !== activeRun);
+          const trailingSilence = lastRun ? cut - lastRun.absEndSec : Infinity;
+          if (activeRun) {
+            clip.audioCheckOk = false;
+            clip.audioCheckStatus = "failed";
+            clip.audioNote = `预计算 20ms RMS 包络实测尾点 ${cut.toFixed(2)}s 位于活跃人声 ${activeRun.absStartSec.toFixed(2)}–${activeRun.absEndSec.toFixed(2)}s 内`;
+          } else if (lastRun && trailingSilence > 0.60) {
+            const tightened = Math.round((lastRun.absEndSec + 0.28) * 100) / 100;
+            const shrinkOut = (cut - tightened) / clip.dedupRecipe.speedRatio;
+            if (tightened - lastSeg.trimStartSec >= 10 && clip.totalDurationSec - shrinkOut >= hardMinSec - 0.3) {
+              lastSeg.trimEndSec = tightened;
+              lastSeg.durationSec = Math.round((tightened - lastSeg.trimStartSec) * 100) / 100;
+              clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
+              clip.endText = findRealEndTextForSegment(lastSeg, subtitlesBySourceId);
+              clip.audioCheckOk = true;
+              clip.audioCheckStatus = "pass";
+              clip.audioNote = `预计算包络实测尾空白 ${trailingSilence.toFixed(2)}s，已收紧至 +0.28s`;
+              // Re-read the true next run and trailing gap after moving the cut.
+              const tightenedNextRun = precomputed.runs.find((r) => r.absStartSec >= tightened - 0.05);
+              if (tightenedNextRun && tightened > tightenedNextRun.absStartSec - 0.04) {
+                clip.audioCheckOk = false;
+                clip.audioCheckStatus = "failed";
+                clip.audioNote = `预计算包络收紧后切点越过下一句开口 ${tightenedNextRun.absStartSec.toFixed(2)}s`;
+              }
+              diffs.push({
+                round: `audio_gate_r${round}`, clipNo: clip.no, field: "endAbsSec",
+                beforeValue: `${lastSeg.sourceId}@${cut.toFixed(2)}s`,
+                afterValue: `${lastSeg.sourceId}@${tightened.toFixed(2)}s`,
+                reason: "文件未落盘时按预计算包络实测收紧超长尾空白",
+              });
+              anyRepairedThisRound = true;
+            } else {
+              clip.audioCheckOk = false;
+              clip.audioCheckStatus = "unverified";
+              clip.audioNote = `预计算包络实测尾空白 ${trailingSilence.toFixed(2)}s，因时长红线未自动收紧`;
+            }
+          } else if (priorRuns.length === 0) {
+            clip.audioCheckOk = false;
+            clip.audioCheckStatus = "unverified";
+            clip.audioNote = "预计算包络在切点前未检测到有效人声，无法验证句尾静音";
+          } else if (nextRun && nextRun.absStartSec - lastRun.absEndSec < 0.35) {
+            clip.audioCheckOk = false;
+            clip.audioCheckStatus = "failed";
+            clip.audioNote = `预计算包络实测句间真静音仅 ${(nextRun.absStartSec - lastRun.absEndSec).toFixed(2)}s，未达到 0.35s`;
+          } else if (nextRun && cut > nextRun.absStartSec - 0.04) {
+            clip.audioCheckOk = false;
+            clip.audioCheckStatus = "failed";
+            clip.audioNote = `预计算包络实测切点 ${cut.toFixed(2)}s 越过下一句开口 ${nextRun.absStartSec.toFixed(2)}s`;
+          } else if (trailingSilence >= 0.15 && trailingSilence <= 0.60) {
+            clip.audioCheckOk = true;
+            clip.audioCheckStatus = "pass";
+            const gapNote = nextRun
+              ? `句间真静音 ${(nextRun.absStartSec - lastRun.absEndSec).toFixed(2)}s（≥0.35s），`
+              : "后续无人声，";
+            clip.audioNote = `预计算 20ms RMS 包络实测${gapNote}切点位于句尾干净静音区 +${trailingSilence.toFixed(2)}s（0.15–0.60s，未越过下一句）`;
+          } else {
+            clip.audioCheckOk = false;
+            clip.audioCheckStatus = "failed";
+            clip.audioNote = `预计算包络实测切点距句尾 ${trailingSilence.toFixed(2)}s，不在 0.15–0.60s 干净静音区`;
+          }
+        } else {
+          clip.audioCheckOk = false;
+          clip.audioCheckStatus = "unverified";
+          clip.audioNote = "原片文件不存在且无预计算包络，无法执行 PCM 复核（未实测）";
+        }
         continue;
       }
 
       const audioEp = audioBySourceId.get(lastSeg.sourceId);
+      // Pre-tighten >1.8s dead air beyond the 2.2s local PCM lookback window using the full episode audio envelope
+      if (audioEp && audioEp.runs.length > 0) {
+        const prevRuns = audioEp.runs.filter((r) => r.absEndSec <= lastSeg.trimEndSec + 0.05);
+        const lastRun = prevRuns[prevRuns.length - 1];
+        if (lastRun && lastSeg.trimEndSec - lastRun.absEndSec > 1.8) {
+          const preTightEnd = Math.round((lastRun.absEndSec + 0.28) * 100) / 100;
+          const shrinkSec = lastSeg.trimEndSec - preTightEnd;
+          const shrinkOut = shrinkSec / clip.dedupRecipe.speedRatio;
+          if (
+            shrinkSec >= 0.2 &&
+            preTightEnd - lastSeg.trimStartSec >= 10 &&
+            clip.totalDurationSec - shrinkOut >= hardMinSec - 0.3
+          ) {
+            const oldEnd = lastSeg.trimEndSec;
+            lastSeg.trimEndSec = preTightEnd;
+            lastSeg.durationSec = Math.round((preTightEnd - lastSeg.trimStartSec) * 100) / 100;
+            clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
+            clip.endText = findRealEndTextForSegment(lastSeg, subtitlesBySourceId);
+            diffs.push({
+              round: `audio_gate_r${round}`,
+              clipNo: clip.no,
+              field: "endAbsSec",
+              beforeValue: `${lastSeg.sourceId}@${oldEnd.toFixed(2)}s`,
+              afterValue: `${lastSeg.sourceId}@${preTightEnd.toFixed(2)}s`,
+              reason: `04 闸门前置收紧 ${(oldEnd - lastRun.absEndSec).toFixed(2)}s 长尾空白至 +0.28s`,
+            });
+          }
+        }
+      }
+
       const thresholdDb = (audioEp?.noiseFloorDb ?? -34) + 10.0;
       const winStart = Math.max(0, lastSeg.trimEndSec - 2.2);
       const winDur = Math.max(0.6, Math.min(3.4, lastSeg.trimEndSec - winStart + 1.0));
@@ -289,8 +600,9 @@ export async function auditMashupClipsOnRawPcm(options: {
         const hop = 320;
         const frames = Math.floor(pcm.length / hop);
         if (frames < 5) {
-          clip.audioCheckOk = true;
-          clip.audioNote = "原片 PCM 复核通过";
+          clip.audioCheckOk = false;
+          clip.audioCheckStatus = "unverified";
+          clip.audioNote = "原片 PCM 解码样本不足（<5 帧），无法实测收尾静音（未实测）";
           continue;
         }
         const dbs = new Float32Array(frames);
@@ -307,17 +619,9 @@ export async function auditMashupClipsOnRawPcm(options: {
         const cutF = Math.min(frames - 1, Math.max(0, Math.round((lastSeg.trimEndSec - winStart) / 0.02)));
         const activeAtCut = dbs[cutF] > thresholdDb;
         if (!activeAtCut) {
-          // Even when cut point is silent, check for excessive dead blank silence (>0.45s) before outro!
-          let lastVoiceF = -1;
-          for (let f = cutF; f >= 0; f--) {
-            if (dbs[f] > thresholdDb) {
-              lastVoiceF = f;
-              break;
-            }
-          }
-          const trailingSilenceSec = lastVoiceF >= 0 ? (cutF - lastVoiceF) * 0.02 : 0;
-          if (lastVoiceF >= 0 && trailingSilenceSec > 0.45) {
-            const tighterEnd = Math.round((winStart + (lastVoiceF + 14) * 0.02) * 100) / 100;
+          const initialVerdict = evaluateDecodedPcmCut(dbs, thresholdDb, cutF);
+          if (initialVerdict.trailingSilenceSec > 0.45) {
+            const tighterEnd = Math.round((winStart + (initialVerdict.lastVoiceF + 14) * 0.02) * 100) / 100;
             const shrinkSec = lastSeg.trimEndSec - tighterEnd;
             const shrinkOut = shrinkSec / clip.dedupRecipe.speedRatio;
             if (
@@ -325,26 +629,33 @@ export async function auditMashupClipsOnRawPcm(options: {
               tighterEnd - lastSeg.trimStartSec >= 10 &&
               clip.totalDurationSec - shrinkOut >= hardMinSec
             ) {
-              const oldEnd = lastSeg.trimEndSec;
-              lastSeg.trimEndSec = tighterEnd;
-              lastSeg.durationSec = Math.round((lastSeg.trimEndSec - lastSeg.trimStartSec) * 100) / 100;
-              clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
-              clip.audioCheckOk = true;
-              clip.audioNote = `04 原片 PCM 收紧片尾前 ${trailingSilenceSec.toFixed(2)}s 空白至 +0.28s 戛然而止`;
-              diffs.push({
-                round: `audio_gate_r${round}`,
-                clipNo: clip.no,
-                field: "endAbsSec",
-                beforeValue: `${lastSeg.sourceId}@${oldEnd.toFixed(2)}s`,
-                afterValue: `${lastSeg.sourceId}@${tighterEnd.toFixed(2)}s`,
-                reason: `收紧片尾前 ${trailingSilenceSec.toFixed(2)}s 过长空白至 +0.28s，防止接片尾拖沓`,
-              });
-              anyRepairedThisRound = true;
-              continue;
+              const tightenedCutF = Math.min(frames - 1, Math.max(0, Math.round((tighterEnd - winStart) / 0.02)));
+              const tightenedVerdict = evaluateDecodedPcmCut(dbs, thresholdDb, tightenedCutF);
+              if (tightenedVerdict.ok) {
+                const oldEnd = lastSeg.trimEndSec;
+                lastSeg.trimEndSec = tighterEnd;
+                lastSeg.durationSec = Math.round((lastSeg.trimEndSec - lastSeg.trimStartSec) * 100) / 100;
+                clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
+                clip.endText = findRealEndTextForSegment(lastSeg, subtitlesBySourceId);
+                clip.audioCheckOk = true;
+                clip.audioCheckStatus = "pass";
+                clip.audioNote = `04 原片 PCM 收紧片尾前 ${initialVerdict.trailingSilenceSec.toFixed(2)}s 空白至 +0.28s；${tightenedVerdict.note}`;
+                diffs.push({
+                  round: `audio_gate_r${round}`,
+                  clipNo: clip.no,
+                  field: "endAbsSec",
+                  beforeValue: `${lastSeg.sourceId}@${oldEnd.toFixed(2)}s`,
+                  afterValue: `${lastSeg.sourceId}@${tighterEnd.toFixed(2)}s`,
+                  reason: `收紧片尾前 ${initialVerdict.trailingSilenceSec.toFixed(2)}s 过长空白至 +0.28s，防止接片尾拖沓`,
+                });
+                anyRepairedThisRound = true;
+                continue;
+              }
             }
           }
-          clip.audioCheckOk = true;
-          clip.audioNote = `04 原片 PCM 实测收尾静音 (${dbs[cutF].toFixed(1)}dB ≤ ${thresholdDb.toFixed(1)}dB)`;
+          clip.audioCheckOk = initialVerdict.ok;
+          clip.audioCheckStatus = initialVerdict.status;
+          clip.audioNote = initialVerdict.note;
           continue;
         }
 
@@ -373,30 +684,40 @@ export async function auditMashupClipsOnRawPcm(options: {
         }
 
         if (foundQuietF > 0) {
-          const oldEnd = lastSeg.trimEndSec;
-          const newEnd = Math.round((winStart + foundQuietF * 0.02) * 100) / 100;
-          lastSeg.trimEndSec = newEnd;
-          lastSeg.durationSec = Math.round(Math.max(0.5, newEnd - lastSeg.trimStartSec) * 100) / 100;
-          clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
-          clip.endText = findRealEndTextForSegment(lastSeg, subtitlesBySourceId);
-          clip.audioCheckOk = true;
-          clip.audioNote = `04 PCM 闸门(第${round}轮)微调收尾 ${newEnd >= oldEnd ? "+" : ""}${(newEnd - oldEnd).toFixed(2)}s 至真静音`;
-          diffs.push({
-            round: `gate_round_${round}`,
-            clipNo: clip.no,
-            field: "endAbsSec",
-            beforeValue: `${oldEnd.toFixed(2)}s`,
-            afterValue: `${newEnd.toFixed(2)}s`,
-            reason: `混剪尾部落在活跃人声 (${dbs[cutF].toFixed(1)}dB)，严守时长红线自动微调至静音点`,
-          });
-          anyRepairedThisRound = true;
+          const quietVerdict = evaluateDecodedPcmCut(dbs, thresholdDb, foundQuietF);
+          if (quietVerdict.ok) {
+            const oldEnd = lastSeg.trimEndSec;
+            const newEnd = Math.round((winStart + foundQuietF * 0.02) * 100) / 100;
+            lastSeg.trimEndSec = newEnd;
+            lastSeg.durationSec = Math.round(Math.max(0.5, newEnd - lastSeg.trimStartSec) * 100) / 100;
+            clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
+            clip.endText = findRealEndTextForSegment(lastSeg, subtitlesBySourceId);
+            clip.audioCheckOk = true;
+            clip.audioCheckStatus = "pass";
+            clip.audioNote = `04 PCM 闸门(第${round}轮)微调收尾 ${newEnd >= oldEnd ? "+" : ""}${(newEnd - oldEnd).toFixed(2)}s 至真静音；${quietVerdict.note}`;
+            diffs.push({
+              round: `gate_round_${round}`,
+              clipNo: clip.no,
+              field: "endAbsSec",
+              beforeValue: `${oldEnd.toFixed(2)}s`,
+              afterValue: `${newEnd.toFixed(2)}s`,
+              reason: `混剪尾部落在活跃人声 (${dbs[cutF].toFixed(1)}dB)，严守时长红线自动微调至静音点`,
+            });
+            anyRepairedThisRound = true;
+          } else {
+            clip.audioCheckOk = false;
+            clip.audioCheckStatus = quietVerdict.status;
+            clip.audioNote = `04 PCM 微调后仍未通过收尾边界复核：${quietVerdict.note}`;
+          }
         } else {
-          clip.audioCheckOk = true;
-          clip.audioNote = `原片尾部含连续配乐 (${dbs[cutF].toFixed(1)}dB)，渲染将自动叠加 15ms 尾淡出`;
+          clip.audioCheckOk = false;
+          clip.audioCheckStatus = "failed";
+          clip.audioNote = `原片尾部含连续配乐 (${dbs[cutF].toFixed(1)}dB) 且无法在时长红线内找到静音点，渲染将自动叠加 15ms 尾淡出`;
         }
-      } catch {
-        clip.audioCheckOk = true;
-        clip.audioNote = "音频边界已保护（15ms 淡出防爆音）";
+      } catch (err) {
+        clip.audioCheckOk = false;
+        clip.audioCheckStatus = "unverified";
+        clip.audioNote = `PCM 解码异常（${err instanceof Error ? err.message.slice(0, 60) : "未知错误"}），音频边界已保护（15ms 淡出防爆音），但未实测`;
       }
     }
 
@@ -439,9 +760,15 @@ export function snapClipSeamsToAvoidFlashFrames(options: {
   };
 
   for (const clip of clips) {
+    if (clip.locked) continue;
     let mutated = false;
     for (const seg of clip.segments) {
       if (seg.role === "outro") continue;
+      const segIdx = clip.segments.indexOf(seg);
+      const previous = clip.segments[segIdx - 1];
+      const next = clip.segments[segIdx + 1];
+      if (previous && isSameSourceAtomicHookBodySeam(previous, seg)) continue;
+      if (next && isSameSourceAtomicHookBodySeam(seg, next)) continue;
       const cuts = sceneCutsBySourceId.get(seg.sourceId);
       if (!cuts || cuts.length === 0) continue;
       const audio = audioBySourceId.get(seg.sourceId);

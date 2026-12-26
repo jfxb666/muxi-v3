@@ -38,6 +38,9 @@ const bridge: DuanjuBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.clearPublishedFingerprints, { dramaTitle, workflowKind }),
   getClipWaveform: (input) => ipcRenderer.invoke(IPC_CHANNELS.getClipWaveform, input),
   importAnalyticsCsv: (input) => ipcRenderer.invoke(IPC_CHANNELS.importAnalyticsCsv, input),
+  seedHookGenes: () => ipcRenderer.invoke(IPC_CHANNELS.seedHookGenes),
+  exportAnalyticsTemplate: (targetPath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.exportAnalyticsTemplate, targetPath),
   listHookGenes: (limit) => ipcRenderer.invoke(IPC_CHANNELS.listHookGenes, limit),
   clearHookGenes: () => ipcRenderer.invoke(IPC_CHANNELS.clearHookGenes),
   synthesizeHookVoiceover: (input) =>
@@ -138,6 +141,9 @@ const bridge: DuanjuBridge = {
   exportMashupMp4: (input) => ipcRenderer.invoke(IPC_CHANNELS.exportMashupMp4, input),
   enqueueMashupMp4Job: (input) => ipcRenderer.invoke(IPC_CHANNELS.enqueueMashupMp4Job, input),
   loadMashupSession: (sessionId) => ipcRenderer.invoke(IPC_CHANNELS.loadMashupSession, sessionId),
+  repairClipHealth: (input) => ipcRenderer.invoke(IPC_CHANNELS.repairClipHealth, input),
+  getAiTelemetry: (input) => ipcRenderer.invoke(IPC_CHANNELS.getAiTelemetry, input),
+  resetAiTelemetry: () => ipcRenderer.invoke(IPC_CHANNELS.resetAiTelemetry),
   listAssetBank: () => ipcRenderer.invoke(IPC_CHANNELS.listAssetBank),
   saveAssetBankEntry: (input) => ipcRenderer.invoke(IPC_CHANNELS.saveAssetBankEntry, input),
   deleteAssetBankEntry: (id) => ipcRenderer.invoke(IPC_CHANNELS.deleteAssetBankEntry, id),

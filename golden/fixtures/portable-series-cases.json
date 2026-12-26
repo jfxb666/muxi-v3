@@ -1,0 +1,45 @@
+{
+  "version": "1.0",
+  "description": "CI-portable deterministic short-drama Series (短剧切片) golden cases testing multi-episode DP unique opening/ending solver, pacing strategies, and Series Oracle tail-silence & duration gates.",
+  "cases": [
+    {
+      "id": "series_01_multi_ep_standard",
+      "name": "跨集标准 6 集切片（唯一开场/唯一悬念尾/时长达标）",
+      "dramaTitle": "便携金标准短剧01",
+      "episodeCount": 6,
+      "episodeDurationSec": 75,
+      "clipCount": 5,
+      "minDurationSec": 120,
+      "maxDurationSec": 210,
+      "pacingStrategy": "balanced",
+      "defaultPostSilenceSec": 0.45,
+      "injectLongTailSilenceEvery": 0
+    },
+    {
+      "id": "series_02_tail_dead_air_trap",
+      "name": "片尾长静音陷阱（1.85s 尾空白必须由体检官自动收紧至 +0.35s）",
+      "dramaTitle": "便携金标准短剧02",
+      "episodeCount": 5,
+      "episodeDurationSec": 85,
+      "clipCount": 4,
+      "minDurationSec": 120,
+      "maxDurationSec": 220,
+      "pacingStrategy": "balanced",
+      "defaultPostSilenceSec": 0.48,
+      "injectLongTailSilenceEvery": 4
+    },
+    {
+      "id": "series_03_tight_front_pacing",
+      "name": "前倾 70/30 投流节奏（8 集 480s 产出 6 条高密度不撞尾）",
+      "dramaTitle": "便携金标准短剧03",
+      "episodeCount": 8,
+      "episodeDurationSec": 60,
+      "clipCount": 6,
+      "minDurationSec": 120,
+      "maxDurationSec": 200,
+      "pacingStrategy": "front_70_30",
+      "defaultPostSilenceSec": 0.42,
+      "injectLongTailSilenceEvery": 0
+    }
+  ]
+}

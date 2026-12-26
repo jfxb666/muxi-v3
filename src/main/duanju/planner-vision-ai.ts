@@ -197,6 +197,7 @@ export async function planWithVisionVideoAi(options: {
           temperature: 0.2,
           maxTokens: 10000,
           responseFormatJson: true,
+          telemetry: { workflowKind: "series", taskKind: "vision_storyboard" },
           messages: [
             { role: "system", content: "You are a multimodal short-drama analyst. Output compact strict JSON only, no long reasoning." },
             {
@@ -283,6 +284,7 @@ export async function planWithVisionVideoAi(options: {
       temperature: 0.25,
       maxTokens: 12000,
       responseFormatJson: true,
+      telemetry: { workflowKind: "series", taskKind: "vision_storyboard" },
       messages: [
         { role: "system", content: "You are a senior short-drama director. Output compact strict JSON only, no long reasoning." },
         { role: "user", content: synthPrompt },
@@ -327,6 +329,7 @@ export async function planWithVisionVideoAi(options: {
         temperature: 0.25,
         maxTokens: 12000,
         responseFormatJson: true,
+        telemetry: { workflowKind: "series", taskKind: "vision_storyboard" },
         messages: [
           {
             role: "system",
@@ -535,6 +538,7 @@ export async function planWithVisionVideoAi(options: {
         temperature: 0.15,
         maxTokens: 10000,
         responseFormatJson: true,
+        telemetry: { workflowKind: "series", taskKind: "vision_verify" },
         messages: [
           { role: "system", content: "You verify exact subtitles and visual hooks from contact sheets. Output compact strict JSON only." },
           {

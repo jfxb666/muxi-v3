@@ -1,0 +1,23 @@
+{
+  "tolerance": 0.5,
+  "portableBaseline": {
+    "minScore": 99.9,
+    "maxBlocked": 0,
+    "updatedAt": "2026-12-25T03:22:30.689Z"
+  },
+  "realBaseline": {
+    "minScore": 99.7,
+    "maxBlocked": 0,
+    "updatedAt": "2026-12-25T07:25:00.000Z"
+  },
+  "portableSeriesBaseline": {
+    "minScore": 100,
+    "maxBlocked": 0,
+    "updatedAt": "2026-12-25T07:25:00.000Z"
+  },
+  "realSeriesBaseline": {
+    "minScore": 100,
+    "maxBlocked": 0,
+    "updatedAt": "2026-12-25T07:25:00.000Z"
+  }
+}

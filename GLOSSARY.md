@@ -13,3 +13,12 @@
 - **DiagnosticBundle（脱敏故障诊断包）**：零外部依赖轮转日志与一键导出 JSON 诊断报告，所有写入与导出强制剔除 `sk-*` / `Bearer` / `apiKey` 凭证，用于真实用户反馈问题快速定位。
 - **HardenedOverlay（去黑边加固模板）**：自动裁除四周深灰噪点带、完成黑底亮度抠图或透明边缘清洗，并强制最外圈 `10px` Alpha 归零（`outer10pxMaxAlpha === 0`）的 `1080×1920` 模板 PNG。
 - **MultiTimelineDraft（剪映明文多时间线草稿）**：原地引用本机原片（零拷贝）、将 N 条成片装配进同一个剪映工程 `Timelines/<UUID>/draft_content.json` 的明文草稿；主轨 `VideoTrack` 恒为 `scale = 1.0`、`Overlay` 模板轨严格只盖正片（`0 → 片尾起点`），遇剪映 11.x 加密同名旧稿自动重命名为 `_bak_*` 备份后新建。
+- **前贴（Hook）**：混剪成片最前端用于抓黄金前 3 秒的高冲突引子（来自同剧其他同行爆款前贴、长合集倒叙高光片段或资产库通用钩子），在静音处无重复地切入正片主线。
+- **换源点（SplicePoint）**：由 `MashupSpliceAligner` 对任意两条同剧同画幅源片做「长跨度字幕过滤 → 邻域多句确认 → 全局 RANSAC 线性离群剔除 → 10Hz 对数响度波形互相关精校」后产出的双向共享静音切点（`r ≥ 0.62`、倍速差 `≤ 14%`），确保跨源切换零跳剧情、零倒带、零复读。
+- **顺延接力（RelayExtension）**：高清短主源在中后段通过已验证兼容 `SplicePoint` 无缝接力到更长同剧源片（`body → body_splice`），以在不降画质的前提下满足时长下限（`≥120s`）或抵达全新的全批唯一悬念尾。
+- **悬念尾（CliffhangerEnding）**：每条成片最终的强反转/强冲突断崖落点，要求全批 100% 唯一、句尾真静音戛然而止且无过长空白或黑尾。
+- **成片体检官（ClipQualityOracle）**：独立于排片器的非 AI 原始信号裁判模块（`clip-quality-oracle.ts`），对每条成片逐一核验「换源连续性 / 跨接缝重句 / 片尾空白黑屏 / 跨段响度跳变 / 时长红线与完整性」；能自动修的自动修复并标黄提醒（`repaired_warn`），仅对物理不可修缺陷标红拦截导出（`blocked`）。
+- **金标准样片集（GoldenEvalSet）**：用于防回归的自动化评分基准（`golden/` + `npm run eval:golden` / `eval:golden:real`），含 CI 跨平台便携样例集与本地 4 部真实标杆剧（`D:\抖音素材下载\17..20`）及人工好/坏标注表；任何改代码导致客观总分低于基线或拦截数上升即返回非零退出码阻断发版。
+- **AI 遥测账本（AiTelemetry）**：落盘至 SQLite `ai_call_telemetry` 表的全链路云端模型调用观测模块（`ai-telemetry.ts`），基于 `AsyncLocalStorage` 实现多剧并发隔离，统计真实调用次数、成功率、`finish_reason=length` 截断次数、JSON 结构自愈次数、通道故障转移次数与精确 Prompt/Completion Token 消耗，并同步展示于运行日志、Step 2 与模型设置中心。
+- **发布追踪码（TrackingCode / `MX-xxxxxx`）**：由 `AnalyticsFlywheel` 按 `(剧名 + 前贴台词 + 条号)` SHA-1 生成的 6 位短码，自动写入发布运营表 CSV 与回填模板；运营发布抖音改标题后将千川报表导回 MUXI 时仍可 100% 精确反查原前贴基因并同时反哺 AI 导演与本地规则打分。
+- **双入口金标准评测（Dual-Workflow GoldenEval）**：覆盖多源混剪（Mashup）与原片短剧切片（Series）两大主工作流的自动化回归评测套件（`scripts/eval-golden.mjs`），支持 `--real` 本地真剧验收与 `--compare-ai` 云端模型性价比对比表。

@@ -4,7 +4,13 @@
  * 统一提供超时保护、429/5xx 指数退避重试、友好中文错误翻译与零全局污染的测试注入接缝。
  */
 
+import type { AiTelemetryTaskKind } from "../../shared/duanju-ipc";
 import { systemFetch } from "../net/system-fetch";
+import {
+  classifyAiErrorCategory,
+  markActiveRunJsonRepaired,
+  recordAiCallTelemetry,
+} from "./ai-telemetry";
 
 export type AiFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -171,6 +177,19 @@ export async function aiFetchWithRetry(
   throw lastError instanceof Error ? lastError : new Error("AI 接口请求失败");
 }
 
+export interface AiStructuredJsonSchema {
+  name: string;
+  schema: Record<string, unknown>;
+}
+
+export interface AiTelemetryContext {
+  sessionId?: string;
+  workflowKind?: "series" | "mashup" | "system";
+  taskKind: AiTelemetryTaskKind;
+  providerName?: string;
+  fallbackUsed?: boolean;
+}
+
 export async function aiChatCompletionText(options: {
   baseUrl: string;
   apiKey: string;
@@ -179,6 +198,8 @@ export async function aiChatCompletionText(options: {
   temperature?: number;
   maxTokens?: number;
   responseFormatJson?: boolean;
+  jsonSchema?: AiStructuredJsonSchema;
+  telemetry?: AiTelemetryContext;
   customHeaders?: Record<string, string>;
   extraBodyJson?: string;
   timeoutMs?: number;
@@ -186,6 +207,7 @@ export async function aiChatCompletionText(options: {
   signal?: AbortSignal;
   fetchImpl?: AiFetchLike;
 }): Promise<string> {
+  const callStartedMs = Date.now();
   const endpoint = `${options.baseUrl.trim().replace(/\/+$/, "")}/chat/completions`;
   let extraBody: Record<string, unknown> = {};
   if (options.extraBodyJson?.trim()) {
@@ -198,7 +220,8 @@ export async function aiChatCompletionText(options: {
       // ignore invalid extraBodyJson
     }
   }
-  const buildBody = (withResponseFormat: boolean, maxTokensOverride?: number): Record<string, unknown> => {
+  type ResponseFormatTier = "json_schema" | "json_object" | "none";
+  const buildBody = (tier: ResponseFormatTier, maxTokensOverride?: number): Record<string, unknown> => {
     const payload: Record<string, unknown> = {
       ...extraBody,
       model: options.model.trim(),
@@ -209,8 +232,19 @@ export async function aiChatCompletionText(options: {
     if (resolvedMax !== undefined) {
       payload.max_tokens = resolvedMax;
     }
-    if (withResponseFormat && options.responseFormatJson && payload.response_format === undefined) {
-      payload.response_format = { type: "json_object" };
+    if (payload.response_format === undefined) {
+      if (tier === "json_schema" && options.jsonSchema) {
+        payload.response_format = {
+          type: "json_schema",
+          json_schema: {
+            name: options.jsonSchema.name,
+            strict: false,
+            schema: options.jsonSchema.schema,
+          },
+        };
+      } else if (tier === "json_object") {
+        payload.response_format = { type: "json_object" };
+      }
     }
     return payload;
   };
@@ -230,8 +264,12 @@ export async function aiChatCompletionText(options: {
     }>;
   };
 
+  let callPromptTokens = 0;
+  let callCompletionTokens = 0;
+  let callTotalTokens = 0;
+
   const executeOnce = async (maxTokensOverride?: number): Promise<ChatResponseShape> => {
-    const doPost = (withResponseFormat: boolean) =>
+    const doPost = (tier: ResponseFormatTier) =>
       aiFetchWithRetry(
         endpoint,
         {
@@ -241,7 +279,7 @@ export async function aiChatCompletionText(options: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${options.apiKey.trim()}`,
           },
-          body: JSON.stringify(buildBody(withResponseFormat, maxTokensOverride)),
+          body: JSON.stringify(buildBody(tier, maxTokensOverride)),
         },
         {
           timeoutMs: options.timeoutMs ?? 90_000,
@@ -251,10 +289,19 @@ export async function aiChatCompletionText(options: {
         },
       );
 
-    let resp = await doPost(Boolean(options.responseFormatJson));
-    // Some OpenAI-compatible relays reject response_format with HTTP 400; retry cleanly without it!
-    if (!resp.ok && resp.status === 400 && options.responseFormatJson) {
-      resp = await doPost(false);
+    // 3-tier response_format fallback on HTTP 400: json_schema -> json_object -> plain
+    const initialTier: ResponseFormatTier = options.jsonSchema
+      ? "json_schema"
+      : options.responseFormatJson
+      ? "json_object"
+      : "none";
+
+    let resp = await doPost(initialTier);
+    if (!resp.ok && resp.status === 400 && initialTier === "json_schema") {
+      resp = await doPost("json_object");
+    }
+    if (!resp.ok && resp.status === 400 && (initialTier === "json_schema" || initialTier === "json_object")) {
+      resp = await doPost("none");
     }
 
     if (!resp.ok) {
@@ -267,6 +314,9 @@ export async function aiChatCompletionText(options: {
       const pTok = Number(parsed.usage.prompt_tokens ?? 0) || 0;
       const cTok = Number(parsed.usage.completion_tokens ?? 0) || 0;
       const tTok = Number(parsed.usage.total_tokens ?? pTok + cTok) || 0;
+      callPromptTokens += pTok;
+      callCompletionTokens += cTok;
+      callTotalTokens += tTok;
       sessionTokenStats.calls += 1;
       sessionTokenStats.promptTokens += pTok;
       sessionTokenStats.completionTokens += cTok;
@@ -287,7 +337,7 @@ export async function aiChatCompletionText(options: {
 
   const tryParseJsonQuick = (text: string): boolean => {
     try {
-      extractFirstJsonObject<Record<string, unknown>>(text);
+      extractFirstJsonObjectWithMeta<Record<string, unknown>>(text, { recordTelemetry: false });
       return true;
     } catch {
       return false;
@@ -299,52 +349,85 @@ export async function aiChatCompletionText(options: {
     return Math.min(16384, Math.max(base * 2, 12000));
   };
 
-  let data = await executeOnce();
-  let contentText = extractContentText(data);
-  let finishReason = data.choices?.[0]?.finish_reason ?? "";
-  let reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
+  const emitTelemetry = (ok: boolean, finishReason: string, errMessage?: string) => {
+    const tCtx = options.telemetry;
+    recordAiCallTelemetry({
+      sessionId: tCtx?.sessionId,
+      workflowKind: tCtx?.workflowKind ?? "system",
+      taskKind: tCtx?.taskKind ?? "other",
+      providerName: tCtx?.providerName || endpoint.replace(/^https?:\/\//, "").split("/")[0] || "openai-compat",
+      model: options.model.trim(),
+      ok,
+      finishReason,
+      errorCategory: ok ? "none" : classifyAiErrorCategory(errMessage, finishReason),
+      errorMessage: errMessage,
+      fallbackUsed: Boolean(tCtx?.fallbackUsed),
+      latencyMs: Date.now() - callStartedMs,
+      promptTokens: callPromptTokens,
+      completionTokens: callCompletionTokens,
+      totalTokens: callTotalTokens,
+    });
+  };
 
-  // Case 1: Empty content + reasoning_content present (thinking model filled max_tokens)
-  if (!contentText && reasoningText) {
-    if (options.responseFormatJson && tryParseJsonQuick(reasoningText)) {
-      return reasoningText;
-    }
-    const escalated = computeEscalatedMaxTokens();
-    if (options.maxTokens === undefined || escalated > options.maxTokens) {
-      data = await executeOnce(escalated);
-      contentText = extractContentText(data);
-      finishReason = data.choices?.[0]?.finish_reason ?? "";
-      reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
-    }
-  } else if (
-    contentText &&
-    options.responseFormatJson &&
-    finishReason === "length" &&
-    !tryParseJsonQuick(contentText)
-  ) {
-    // Case 2: Non-empty JSON was truncated mid-stream at finish_reason=length -> retry once with escalated max_tokens
-    const escalated = computeEscalatedMaxTokens();
-    if (options.maxTokens === undefined || escalated > options.maxTokens) {
-      data = await executeOnce(escalated);
-      const retryText = extractContentText(data);
-      if (retryText) {
-        contentText = retryText;
+  let finishReason = "";
+  try {
+    let data = await executeOnce();
+    let contentText = extractContentText(data);
+    finishReason = data.choices?.[0]?.finish_reason ?? "";
+    let reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
+
+    // Case 1: Empty content + reasoning_content present (thinking model filled max_tokens)
+    if (!contentText && reasoningText) {
+      if ((options.responseFormatJson || options.jsonSchema) && tryParseJsonQuick(reasoningText)) {
+        emitTelemetry(true, finishReason);
+        return reasoningText;
       }
-      finishReason = data.choices?.[0]?.finish_reason ?? "";
-      reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
+      const escalated = computeEscalatedMaxTokens();
+      if (options.maxTokens === undefined || escalated > options.maxTokens) {
+        data = await executeOnce(escalated);
+        contentText = extractContentText(data);
+        finishReason = data.choices?.[0]?.finish_reason ?? "";
+        reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
+      }
+    } else if (
+      contentText &&
+      (options.responseFormatJson || options.jsonSchema) &&
+      finishReason === "length" &&
+      !tryParseJsonQuick(contentText)
+    ) {
+      // Case 2: Non-empty JSON was truncated mid-stream at finish_reason=length -> retry once with escalated max_tokens
+      const escalated = computeEscalatedMaxTokens();
+      if (options.maxTokens === undefined || escalated > options.maxTokens) {
+        data = await executeOnce(escalated);
+        const retryText = extractContentText(data);
+        if (retryText) {
+          contentText = retryText;
+        }
+        finishReason = data.choices?.[0]?.finish_reason ?? "";
+        reasoningText = data.choices?.[0]?.message?.reasoning_content?.trim() ?? "";
+      }
     }
-  }
 
-  if (contentText) return contentText;
-  if (reasoningText) {
-    if (options.responseFormatJson && tryParseJsonQuick(reasoningText)) {
-      return reasoningText;
+    if (contentText) {
+      emitTelemetry(true, finishReason);
+      return contentText;
     }
-    throw new Error(
-      `模型思考内容占满输出上限（finish_reason=${finishReason || "length"}），已自动提升 maxTokens 重试仍未产出正文 JSON，请切换非思考截断模型`,
-    );
+    if (reasoningText) {
+      if ((options.responseFormatJson || options.jsonSchema) && tryParseJsonQuick(reasoningText)) {
+        emitTelemetry(true, finishReason);
+        return reasoningText;
+      }
+      throw new Error(
+        `模型思考内容占满输出上限（finish_reason=${finishReason || "length"}），已自动提升 maxTokens 重试仍未产出正文 JSON，请切换非思考截断模型`,
+      );
+    }
+    emitTelemetry(true, finishReason);
+    return "";
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    emitTelemetry(false, finishReason, errMsg);
+    throw err;
   }
-  return "";
 }
 
 export interface AiRouteCandidate {
@@ -377,6 +460,8 @@ export async function aiChatCompletionWithFallback(options: {
   temperature?: number;
   maxTokens?: number;
   responseFormatJson?: boolean;
+  jsonSchema?: AiStructuredJsonSchema;
+  telemetry?: Omit<AiTelemetryContext, "providerName" | "fallbackUsed">;
   timeoutMs?: number;
   maxRetriesPerCandidate?: number;
   signal?: AbortSignal;
@@ -400,6 +485,18 @@ export async function aiChatCompletionWithFallback(options: {
         temperature: options.temperature,
         maxTokens: options.maxTokens,
         responseFormatJson: options.responseFormatJson,
+        jsonSchema: options.jsonSchema,
+        telemetry: options.telemetry
+          ? {
+              ...options.telemetry,
+              providerName: c.providerName,
+              fallbackUsed: idx > 0,
+            }
+          : {
+              taskKind: "other",
+              providerName: c.providerName,
+              fallbackUsed: idx > 0,
+            },
         customHeaders: c.customHeaders,
         extraBodyJson: c.extraBodyJson,
         timeoutMs: options.timeoutMs,
@@ -565,7 +662,10 @@ export function repairTruncatedJson(raw: string): string | null {
   return null;
 }
 
-export function extractFirstJsonObject<T>(text: string): T {
+export function extractFirstJsonObjectWithMeta<T>(
+  text: string,
+  options?: { recordTelemetry?: boolean },
+): { data: T; repaired: boolean } {
   // Strip <think>...</think> or <reasoning>...</reasoning> blocks emitted by reasoning models,
   // including truncated unclosed trailing <think>/<reasoning> blocks!
   const stripped = text
@@ -580,7 +680,7 @@ export function extractFirstJsonObject<T>(text: string): T {
   // Fast path: whole cleaned string is JSON
   if (stripped.startsWith("{") && stripped.endsWith("}")) {
     try {
-      return JSON.parse(stripped) as T;
+      return { data: JSON.parse(stripped) as T, repaired: false };
     } catch {
       // fall through to balanced brace scanner
     }
@@ -621,7 +721,7 @@ export function extractFirstJsonObject<T>(text: string): T {
 
   for (let i = candidates.length - 1; i >= 0; i--) {
     try {
-      return JSON.parse(candidates[i]) as T;
+      return { data: JSON.parse(candidates[i]) as T, repaired: false };
     } catch {
       // try previous candidate
     }
@@ -630,7 +730,7 @@ export function extractFirstJsonObject<T>(text: string): T {
   const match = stripped.match(/\{[\s\S]*\}/);
   if (match) {
     try {
-      return JSON.parse(match[0]) as T;
+      return { data: JSON.parse(match[0]) as T, repaired: false };
     } catch {
       // fall through to truncated-JSON self-healing
     }
@@ -638,8 +738,15 @@ export function extractFirstJsonObject<T>(text: string): T {
 
   const repaired = repairTruncatedJson(stripped);
   if (repaired) {
-    return JSON.parse(repaired) as T;
+    if (options?.recordTelemetry !== false) {
+      markActiveRunJsonRepaired();
+    }
+    return { data: JSON.parse(repaired) as T, repaired: true };
   }
 
   throw new Error("AI 返回内容不包含可解析的 JSON 对象");
+}
+
+export function extractFirstJsonObject<T>(text: string): T {
+  return extractFirstJsonObjectWithMeta<T>(text).data;
 }

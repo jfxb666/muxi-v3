@@ -8,6 +8,8 @@ import type {
   PublishKitClipItemDto,
 } from "../../shared/duanju-ipc";
 import { loadMashupSession, loadPlanSession, resolveDataDir } from "../storage/app-store";
+import { computeClipTrackingCode } from "./analytics-flywheel";
+import { assertNoBlockedClipsForExport } from "./clip-quality-oracle";
 import { renderCoverPosterJpg } from "./cover-poster";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
@@ -149,11 +151,13 @@ export async function exportPublishKit(
       ? (() => {
           const ses = loadMashupSession(input.sessionId);
           if (!ses) throw new Error("找不到混剪方案会话");
+          assertNoBlockedClipsForExport(ses.clips);
           return normalizeMashupSession(ses);
         })()
       : (() => {
           const ses = loadPlanSession(input.sessionId);
           if (!ses) throw new Error("找不到短剧排片会话");
+          assertNoBlockedClipsForExport(ses.rows);
           return normalizeSeriesSession(ses);
         })();
 
@@ -169,6 +173,7 @@ export async function exportPublishKit(
   const csvLines: string[] = [
     [
       "编号",
+      "追踪码(回填勿删)",
       "剧名",
       "成片标题",
       "时长(秒)",
@@ -220,8 +225,15 @@ export async function exportPublishKit(
     const coverPath = extracted ? coverFile : null;
     if (coverPath) coverCount++;
 
+    const trackingCode = computeClipTrackingCode(
+      normalized.dramaTitle,
+      clip.openText || clip.title,
+      clip.clipNo,
+    );
+
     items.push({
       clipNo: clip.clipNo,
+      trackingCode,
       title: clip.title,
       durationSec: clip.durationSec,
       viralTitles,
@@ -232,6 +244,7 @@ export async function exportPublishKit(
     csvLines.push(
       [
         `#${String(clip.clipNo).padStart(2, "0")}`,
+        trackingCode,
         normalized.dramaTitle,
         clip.title,
         clip.durationSec,
@@ -249,7 +262,7 @@ export async function exportPublishKit(
     );
 
     mdLines.push(
-      `## #${String(clip.clipNo).padStart(2, "0")} ${clip.title}（${clip.durationSec}s · ${clip.scoreLabel}）`,
+      `## #${String(clip.clipNo).padStart(2, "0")} ${clip.title}（${clip.durationSec}s · ${clip.scoreLabel} · 追踪码 \`${trackingCode}\`）`,
       `- **悬念钩子标题**：${viralTitles[0]}`,
       `- **冲突爽点标题**：${viralTitles[1]}`,
       `- **情绪共鸣标题**：${viralTitles[2]}`,

@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+﻿import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +11,7 @@ import type {
   MashupSourceItemDto,
   OutroItemDto,
 } from "../../shared/duanju-ipc";
-import { decodeMono16kPcm, probeMedia, runFfmpegStderr } from "../media/ffmpeg";
+import { probeMedia, runFfmpegStderr } from "../media/ffmpeg";
 import {
   computeDramaFingerprint,
   loadCachedAudioIndex,
@@ -21,12 +21,35 @@ import {
 } from "./analysis-cache";
 import { buildDramaAudioIndex, type EpisodeAudioIndex } from "./audio-envelope";
 import {
+  bestSlidingPearson,
+  buildGrams,
+  buildVerifiedSplicePoints,
+  compute10HzEnergyVector,
+  countSharedGrams,
+  jaccardGrams,
+  normalizeAlignmentText,
+  verifyAndAlignSpliceAudio,
+} from "./mashup-splice-aligner";
+import {
+  CONJUNCTION_CONTINUATION_PREFIX_RE,
+  classifySourceOpeningHook,
+  scoreHookExcerptSalience,
+} from "./mashup-candidate-pools";
+
+export { classifySourceOpeningHook } from "./mashup-candidate-pools";
+import {
   extractDramaSubtitles,
   runParallelWhisperTranscription,
   type SubtitleLine,
 } from "./subtitle-extractor";
 import { inspectDramaInputs } from "./timeline-probe";
 import { extractFrameThumbDataUrl } from "./vision-storyboard";
+
+export {
+  buildVerifiedSplicePoints,
+  compute10HzEnergyVector,
+  verifyAndAlignSpliceAudio,
+} from "./mashup-splice-aligner";
 
 /**
  * 多源爆款混剪素材体检与跨源对齐引擎 v0.7（MashupAnalyzer）：
@@ -359,14 +382,6 @@ function scoreSourceQuality(item: {
   return { qualityScore, qualityTier, watermarkRiskNote };
 }
 
-function normalizeAlignmentText(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^\u4e00-\u9fffa-z0-9]/g, "")
-    .replace(/(内容由ai生成|画面为ai生成|热门漫剧|点击下方|观看全集)/g, "")
-    .trim();
-}
-
 function isOcrTextClean(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed.length < 2) return false;
@@ -375,29 +390,6 @@ function isOcrTextClean(text: string): boolean {
   // Reject punctuation-dominated garbage like "． ！" or "一了"
   const meaningful = (trimmed.match(/[\u4e00-\u9fffA-Za-z0-9]/g) ?? []).length;
   return meaningful >= 2 && meaningful / trimmed.length >= 0.55;
-}
-
-function buildGrams(norm: string, n = 3): Set<string> {
-  const out = new Set<string>();
-  if (norm.length < n) return out;
-  for (let i = 0; i <= norm.length - n; i++) {
-    out.add(norm.slice(i, i + n));
-  }
-  return out;
-}
-
-function countSharedGrams(a: Set<string>, b: Set<string>): number {
-  let c = 0;
-  for (const g of a) {
-    if (b.has(g)) c++;
-  }
-  return c;
-}
-
-function jaccardGrams(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0;
-  const shared = countSharedGrams(a, b);
-  return shared / Math.max(1, a.size + b.size - shared);
 }
 
 /**
@@ -487,76 +479,6 @@ function snapToNearestSilenceBoundary(
     }
   }
   return Math.round(bestT * 100) / 100;
-}
-
-async function compute10HzEnergyVector(
-  filePath: string,
-  maxSec: number,
-  signal?: AbortSignal,
-): Promise<Float32Array> {
-  try {
-    const pcm = await decodeMono16kPcm(filePath, { startSec: 0, durationSec: maxSec, signal });
-    const hop = 1600; // 100ms = 10Hz
-    const n = Math.floor(pcm.length / hop);
-    const out = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      let sum = 0;
-      const base = i * hop;
-      for (let k = 0; k < hop; k++) {
-        const v = pcm[base + k] / 32768;
-        sum += v * v;
-      }
-      out[i] = Math.sqrt(sum / hop);
-    }
-    return out;
-  } catch {
-    return new Float32Array(0);
-  }
-}
-
-function pearsonWindow(
-  a: Float32Array,
-  offA: number,
-  b: Float32Array,
-  offB: number,
-  len: number,
-): number {
-  if (offA + len > a.length || offB + len > b.length || len < 15) return 0;
-  let sumA = 0;
-  let sumB = 0;
-  for (let i = 0; i < len; i++) {
-    sumA += a[offA + i];
-    sumB += b[offB + i];
-  }
-  const meanA = sumA / len;
-  const meanB = sumB / len;
-  let num = 0;
-  let denA = 0;
-  let denB = 0;
-  for (let i = 0; i < len; i++) {
-    const da = a[offA + i] - meanA;
-    const db = b[offB + i] - meanB;
-    num += da * db;
-    denA += da * da;
-    denB += db * db;
-  }
-  const den = Math.sqrt(denA * denB);
-  return den > 1e-9 ? num / den : 0;
-}
-
-function bestSlidingPearson(a: Float32Array, b: Float32Array, maxLagSteps = 20): number {
-  const minLen = Math.min(a.length, b.length, 800);
-  const winLen = Math.min(minLen - maxLagSteps, 360);
-  if (winLen < 50) return 0;
-  let best = 0;
-  for (let lag = -maxLagSteps; lag <= maxLagSteps; lag += 2) {
-    const offA = lag >= 0 ? lag : 0;
-    const offB = lag >= 0 ? 0 : -lag;
-    if (offA + winLen > a.length || offB + winLen > b.length) continue;
-    const r = pearsonWindow(a, offA, b, offB, winLen);
-    if (r > best) best = r;
-  }
-  return best;
 }
 
 /**
@@ -837,7 +759,14 @@ export interface FullMashupAnalysisResult {
   sources: MashupSourceItemDto[];
   splicePoints: MashupMidSplicePointDto[];
   audioIndex: EpisodeAudioIndex[];
+  /** C7: 按 sourceId 精确对齐的音频包络（与最终 activeSources 严格一致，绝无下标错配） */
+  audioBySourceId: Map<string, EpisodeAudioIndex>;
+  /** C7/I12: 原始分析缓存指纹（与二阶段去重前 pseudoEps 对应），持久化到 session 供单条修复使用 */
+  analysisFingerprint: string;
+  /** C7/I12: sourceId → 原始 pseudoEps episodeNum 稳定映射 */
+  analysisSourceEpisodeMap: Record<string, number>;
   subtitlesBySourceId: Map<string, SubtitleLine[]>;
+  energyVecsBySourceId?: Map<string, Float32Array>;
   cacheHits: { audio: boolean; subtitles: boolean };
 }
 
@@ -1161,12 +1090,14 @@ export async function analyzeMashupSourcesDeep(options: {
       const segs = segsBySrc.get(src.id) ?? [];
       let matchedStart: number | null = null;
       let matchConfidence = 0;
+      let dualSourceConfirmed = false;
 
       // Require sustained sequence match: line i matches other[k] AND another line in [i+1..i+4] matches other[k+1..k+5]
       // This completely eliminates false cuts on a single shared keyword like "16亿遗产" inside a viral pre-roll!
       for (let i = 0; i < segs.length; i++) {
         const seg = segs[i];
         let confirmedOthers = 0;
+        let dualSourceCount = 0;
         for (const other of activeSources) {
           if (other.id === src.id) continue;
           const otherSegs = segsBySrc.get(other.id) ?? [];
@@ -1187,27 +1118,81 @@ export async function analyzeMashupSourcesDeep(options: {
             }
             if (followHit) {
               confirmedOthers++;
+              if (otherSegs[k].start >= 2.0) dualSourceCount++;
               break;
             }
           }
         }
         if (confirmedOthers >= 1) {
           matchedStart = seg.start;
-          matchConfidence = Math.min(1, 0.65 + confirmedOthers * 0.12);
+          dualSourceConfirmed = dualSourceCount >= 1;
+          // Dual-source confirmation auto-boosts confidence to >= 0.85
+          matchConfidence = dualSourceConfirmed
+            ? Math.max(0.85, Math.min(1, 0.74 + confirmedOthers * 0.12))
+            : Math.min(1, 0.65 + confirmedOthers * 0.12);
           break;
         }
       }
 
       if (matchedStart !== null && matchedStart >= 2.2 && matchedStart <= 34) {
         const snapped = snapToNearestSilenceBoundary(matchedStart, audioBySourceId.get(src.id));
-        src.hookEndSec = Math.max(2.0, Math.min(34, snapped));
-        src.hookConfidence = Math.round(matchConfidence * 100) / 100;
-        src.hasDistinctHook = true;
-        src.bodyStartSec = src.hookEndSec;
-        const hookLines = (subtitlesBySourceId.get(src.id) ?? []).filter(
-          (l) => l.absStartSec < src.hookEndSec - 0.12,
-        );
-        src.hookText = hookLines.map((l) => l.text).join(" ").slice(0, 120);
+        const clampedEnd = Math.max(2.0, Math.min(34, snapped));
+
+        // Guard: never snap hookEndSec into the middle of the last pre-roll line
+        // Find the last line whose start is before matchedStart (not clampedEnd, which may already be pulled back)
+        const allSubs = subtitlesBySourceId.get(src.id) ?? [];
+        const lastPreLine = [...allSubs]
+          .reverse()
+          .find((l) => l.absStartSec < matchedStart! - 0.15);
+        let safeEnd = clampedEnd;
+        if (lastPreLine && clampedEnd < lastPreLine.absEndSec - 0.12) {
+          safeEnd = Math.min(matchedStart, lastPreLine.absEndSec + 0.08);
+        }
+
+        // Dual-source independent pre-roll mutual confirmation
+        if (dualSourceConfirmed) {
+          src.hookEndSec = Math.max(2.0, Math.min(34, safeEnd));
+          src.hookConfidence = Math.round(matchConfidence * 100) / 100;
+          src.hasDistinctHook = true;
+          src.bodyStartSec = src.hookEndSec;
+          const hookLines = (subtitlesBySourceId.get(src.id) ?? []).filter(
+            (l) => l.absStartSec < src.hookEndSec - 0.12,
+          );
+          src.hookText = hookLines.map((l) => l.text).join(" ").slice(0, 120);
+          src.hookDetectionNote = `双源独立前贴互证：${src.hookEndSec.toFixed(1)}s 处匹配到其他源相同正片主线，置信度 ${(matchConfidence * 100).toFixed(0)}%`;
+        } else {
+          // Single-side pre-roll: I6 使用提炼的纯函数进行结构证据判定
+          const preText = allSubs
+            .filter((l) => l.absEndSec <= clampedEnd)
+            .map((l) => l.text)
+            .join(" ");
+          const openingVerdict = classifySourceOpeningHook({
+            preText,
+            sceneCutTimes: src.sceneCutTimes ?? [],
+            boundarySec: clampedEnd,
+          });
+
+          if (!openingVerdict.isDistinctHook) {
+            // The other source simply trimmed its opening; this source just retains normal body opening
+            src.hookEndSec = 0;
+            src.hookConfidence = 0;
+            src.hasDistinctHook = false;
+            src.bodyStartSec = 0;
+            const firstLines = (subtitlesBySourceId.get(src.id) ?? []).slice(0, 2);
+            src.hookText = firstLines.map((l) => l.text).join(" ").slice(0, 100);
+            src.hookDetectionNote = openingVerdict.reason;
+          } else {
+            src.hookEndSec = Math.max(2.0, Math.min(34, safeEnd));
+            src.hookConfidence = Math.round(matchConfidence * 100) / 100;
+            src.hasDistinctHook = true;
+            src.bodyStartSec = src.hookEndSec;
+            const hookLines = (subtitlesBySourceId.get(src.id) ?? []).filter(
+              (l) => l.absStartSec < src.hookEndSec - 0.12,
+            );
+            src.hookText = hookLines.map((l) => l.text).join(" ").slice(0, 120);
+            src.hookDetectionNote = `${openingVerdict.reason}（置信度 ${(matchConfidence * 100).toFixed(0)}%）`;
+          }
+        }
       } else {
         src.hookEndSec = 0;
         src.hookConfidence = matchedStart !== null ? Math.round(matchConfidence * 100) / 100 : 0;
@@ -1215,6 +1200,13 @@ export async function analyzeMashupSourcesDeep(options: {
         src.bodyStartSec = 0;
         const firstLines = (subtitlesBySourceId.get(src.id) ?? []).slice(0, 2);
         src.hookText = firstLines.map((l) => l.text).join(" ").slice(0, 100);
+        if (matchedStart === null) {
+          src.hookDetectionNote = "未检测到跨源主线对齐点，未识别到独立片头前贴";
+        } else if (matchedStart < 2.2) {
+          src.hookDetectionNote = `主线匹配点 ${matchedStart.toFixed(1)}s 过早（<2.2s），不构成独立前贴`;
+        } else {
+          src.hookDetectionNote = `主线匹配点 ${matchedStart.toFixed(1)}s 超出前贴上限（>34s）`;
+        }
       }
     }
   }
@@ -1310,503 +1302,22 @@ export async function analyzeMashupSourcesDeep(options: {
     sources,
   };
 
+  // C7: 构造稳定的 sourceId→episodeNum 映射（基于二阶段去重前的 pseudoEps）
+  const analysisSourceEpisodeMap: Record<string, number> = {};
+  for (const [epNum, src] of epNumToSource) {
+    analysisSourceEpisodeMap[src.id] = epNum;
+  }
+
   return {
     inspection: finalInspection,
     sources,
     splicePoints,
     audioIndex: localAudioIndex,
+    audioBySourceId,
+    analysisFingerprint: fingerprint,
+    analysisSourceEpisodeMap,
     subtitlesBySourceId,
+    energyVecsBySourceId: energyVecs,
     cacheHits: { audio: audioCacheHit, subtitles: subtitleCacheHit },
   };
-}
-
-function findPostSilenceAfter(
-  timeSec: number,
-  audioEp: EpisodeAudioIndex | undefined,
-  durationSec: number,
-): number {
-  if (!audioEp || audioEp.runs.length === 0) return 0.4;
-  for (let i = 0; i < audioEp.runs.length; i++) {
-    const r = audioEp.runs[i];
-    if (r.absEndSec >= timeSec - 0.5 && r.absStartSec <= timeSec + 0.5) {
-      const next = audioEp.runs[i + 1];
-      if (!next) return Math.max(0.3, durationSec - r.absEndSec);
-      return Math.max(0, next.absStartSec - r.absEndSec);
-    }
-  }
-  return 0.35;
-}
-
-function snapSymmetricPostSpeechSilence(
-  endSec: number,
-  gapSec: number,
-  audioEp: EpisodeAudioIndex | undefined,
-  minSec: number,
-  maxSec: number,
-): number {
-  let cut = endSec + Math.min(0.12, gapSec * 0.45);
-  if (audioEp && audioEp.runs.length > 0) {
-    const runIdx = audioEp.runs.findIndex(
-      (r) => r.absEndSec >= endSec - 0.5 && r.absStartSec <= endSec + 0.4,
-    );
-    if (runIdx >= 0) {
-      const r = audioEp.runs[runIdx];
-      const nextR = audioEp.runs[runIdx + 1];
-      const safeEnd = r.absEndSec + Math.min(0.1, Math.max(0.03, gapSec * 0.4));
-      cut = nextR ? Math.min(safeEnd, Math.max(r.absEndSec + 0.02, nextR.absStartSec - 0.04)) : safeEnd;
-    }
-  }
-  return Math.round(Math.min(maxSec, Math.max(minSec, cut)) * 100) / 100;
-}
-
-function refineCutWithinLocalSilence(
-  targetSec: number,
-  audioEp: EpisodeAudioIndex | undefined,
-  minSec: number,
-  maxSec: number,
-  maxShiftSec = 0.25,
-): number {
-  let cut = Math.min(maxSec, Math.max(minSec, targetSec));
-  if (audioEp && audioEp.runs.length > 0) {
-    const inside = audioEp.runs.find((r) => cut > r.absStartSec + 0.04 && cut < r.absEndSec - 0.04);
-    if (inside) {
-      const toEnd = inside.absEndSec + 0.04 - cut;
-      const toStart = cut - (inside.absStartSec - 0.04);
-      if (toEnd <= maxShiftSec && toEnd <= toStart) {
-        cut = inside.absEndSec + 0.04;
-      } else if (toStart <= maxShiftSec) {
-        cut = inside.absStartSec - 0.04;
-      }
-    }
-  }
-  return Math.round(Math.min(maxSec, Math.max(minSec, cut)) * 100) / 100;
-}
-
-/**
- * 10Hz 对数响度包络跨源波形精校（支持相对倍速重采样）：
- * 以切点前后共 8s 跨接窗口 [tA - 5s, tA + 3s] 做时间缩放后的皮尔逊相关性滑动搜索，
- * 既能把字幕时间戳误差锁定回 ±0.1s，也能在切点后出现镜头/剪辑分支时立即拉低 r 并拦断错误换源。
- */
-export function verifyAndAlignSpliceAudio(
-  vecA: Float32Array,
-  vecB: Float32Array,
-  tA: number,
-  tBEst: number,
-  slopeBoverA: number,
-): { alignedB: number; peakR: number } | null {
-  if (vecA.length < 40 || vecB.length < 40) return null;
-  if (!Number.isFinite(slopeBoverA) || slopeBoverA < 0.7 || slopeBoverA > 1.45) return null;
-
-  const durA = vecA.length / 10;
-  const postSec = Math.max(1.0, Math.min(3.0, durA - tA - 0.2));
-  const preSec = Math.max(2.5, Math.min(8.0 - postSec, tA - 0.1));
-  const totalSecA = preSec + postSec;
-  if (totalSecA < 4.5) return null;
-
-  const sA0 = Math.max(0, Math.round((tA - preSec) * 10));
-  const wA = Math.round(totalSecA * 10);
-  if (sA0 + wA > vecA.length) return null;
-
-  const wB = Math.round(wA / slopeBoverA);
-  if (wB < 30 || wB >= vecB.length) return null;
-
-  // Build slope-rescaled log-RMS template from A (dA / dB = slopeBoverA)
-  const pat = new Float32Array(wB);
-  let sumX = 0;
-  for (let i = 0; i < wB; i++) {
-    const pos = sA0 + i * slopeBoverA;
-    const lo = Math.min(vecA.length - 1, Math.floor(pos));
-    const hi = Math.min(vecA.length - 1, lo + 1);
-    const frac = pos - Math.floor(pos);
-    const val = vecA[lo] * (1 - frac) + vecA[hi] * frac;
-    const logV = Math.log10(Math.max(0, val) + 1e-4);
-    pat[i] = logV;
-    sumX += logV;
-  }
-  const meanX = sumX / wB;
-  let denX = 0;
-  for (let i = 0; i < wB; i++) {
-    const dx = pat[i] - meanX;
-    pat[i] = dx;
-    denX += dx * dx;
-  }
-  if (denX < 1e-8) return null;
-
-  const preStepsB = (tA * 10 - sA0) / slopeBoverA;
-  const estStartB = Math.round(tBEst * 10 - preStepsB);
-  const searchMin = Math.max(0, estStartB - 100);
-  const searchMax = Math.min(vecB.length - wB, estStartB + 100);
-  if (searchMin > searchMax) return null;
-
-  // Precompute log-RMS for search slice of B
-  const bSliceStart = searchMin;
-  const bSliceEnd = searchMax + wB;
-  const logB = new Float32Array(bSliceEnd - bSliceStart);
-  for (let i = 0; i < logB.length; i++) {
-    logB[i] = Math.log10(Math.max(0, vecB[bSliceStart + i]) + 1e-4);
-  }
-
-  const corrAt = (startIdx: number): number => {
-    const base = startIdx - bSliceStart;
-    let sumY = 0;
-    for (let i = 0; i < wB; i++) sumY += logB[base + i];
-    const meanY = sumY / wB;
-    let num = 0;
-    let denY = 0;
-    for (let i = 0; i < wB; i++) {
-      const dy = logB[base + i] - meanY;
-      num += pat[i] * dy;
-      denY += dy * dy;
-    }
-    const den = Math.sqrt(denX * denY);
-    return den > 1e-9 ? num / den : 0;
-  };
-
-  let bestIdx = searchMin;
-  let bestR = -2;
-  for (let idx = searchMin; idx <= searchMax; idx++) {
-    const r = corrAt(idx);
-    if (r > bestR) {
-      bestR = r;
-      bestIdx = idx;
-    }
-  }
-
-  // Sub-100ms 3-point parabolic refinement around peak
-  let refinedIdx = bestIdx;
-  if (bestIdx > searchMin && bestIdx < searchMax) {
-    const rPrev = corrAt(bestIdx - 1);
-    const rNext = corrAt(bestIdx + 1);
-    const denom = rPrev - 2 * bestR + rNext;
-    if (denom < -1e-6) {
-      const delta = Math.max(-0.5, Math.min(0.5, (0.5 * (rPrev - rNext)) / denom));
-      refinedIdx = bestIdx + delta;
-    }
-  }
-
-  const alignedB = Math.round(((refinedIdx + preStepsB) / 10) * 100) / 100;
-  return { alignedB, peakR: Math.round(bestR * 1000) / 1000 };
-}
-
-/**
- * 构建经过「长跨度异常字幕过滤 + 邻域多句序列确认 + 全局 RANSAC 线性离群剔除 + 10Hz 音轨波形精校」的跨源换源点表。
- * 保证每条兼容换源点在 A→B 与 B→A 双向切换时均落在同一句间静音中点，彻底杜绝跳剧情、倒带与复读。
- */
-export function buildVerifiedSplicePoints(options: {
-  activeSources: MashupSourceItemDto[];
-  subtitlesBySourceId: Map<string, SubtitleLine[]>;
-  audioBySourceId: Map<string, EpisodeAudioIndex>;
-  energyVecsBySourceId?: Map<string, Float32Array>;
-}): { splicePoints: MashupMidSplicePointDto[]; pairSlopes: Map<string, number> } {
-  const { activeSources, subtitlesBySourceId, audioBySourceId, energyVecsBySourceId } = options;
-  const splicePoints: MashupMidSplicePointDto[] = [];
-  const pairSlopes = new Map<string, number>();
-
-  interface PreLine {
-    line: SubtitleLine;
-    norm: string;
-    g3: Set<string>;
-  }
-
-  const prepLines = (src: MashupSourceItemDto): PreLine[] => {
-    const raw = subtitlesBySourceId.get(src.id) ?? [];
-    const out: PreLine[] = [];
-    for (const l of raw) {
-      if (l.absEndSec < src.bodyStartSec + 12 || l.absEndSec > src.bodyEndSec - 8) continue;
-      // Reject collapsed/merged long Whisper blocks (>4.8s) whose absEndSec drifts 5–20s past actual dialogue!
-      if (l.absEndSec - l.absStartSec > 4.8) continue;
-      const norm = normalizeAlignmentText(l.text);
-      if (norm.length < 5) continue;
-      out.push({ line: l, norm, g3: buildGrams(norm, 3) });
-    }
-    return out;
-  };
-
-  const textSim = (a: PreLine, b: PreLine): number => {
-    const shared = countSharedGrams(a.g3, b.g3);
-    const minG = Math.max(1, Math.min(a.g3.size, b.g3.size));
-    const ratio = shared / minG;
-    const sub6 =
-      (a.norm.length >= 6 && b.norm.includes(a.norm.slice(0, 6))) ||
-      (b.norm.length >= 6 && a.norm.includes(b.norm.slice(0, 6)));
-    if ((shared >= 3 && ratio >= 0.45) || sub6) {
-      return ratio + (sub6 ? 0.25 : 0);
-    }
-    return 0;
-  };
-
-  const preBySrc = new Map<string, PreLine[]>();
-  for (const s of activeSources) preBySrc.set(s.id, prepLines(s));
-
-  for (let i = 0; i < activeSources.length; i++) {
-    const a = activeSources[i];
-    const preA = preBySrc.get(a.id) ?? [];
-    const audioA = audioBySourceId.get(a.id);
-    const vecA = energyVecsBySourceId?.get(a.id);
-
-    for (let j = i + 1; j < activeSources.length; j++) {
-      const b = activeSources[j];
-      if (b.effectiveOrientation !== a.effectiveOrientation) continue;
-      const preB = preBySrc.get(b.id) ?? [];
-      if (preA.length === 0 || preB.length === 0) continue;
-      const audioB = audioBySourceId.get(b.id);
-      const vecB = energyVecsBySourceId?.get(b.id);
-      const hasAudioVecs = Boolean(vecA && vecA.length >= 40 && vecB && vecB.length >= 40);
-
-      interface RawMatch {
-        la: SubtitleLine;
-        lb: SubtitleLine;
-        gapA: number;
-        gapB: number;
-        support: number;
-        sim: number;
-      }
-
-      const rawMatches: RawMatch[] = [];
-      for (let idxA = 0; idxA < preA.length; idxA++) {
-        const pa = preA[idxA];
-        let bestIdxB = -1;
-        let bestScore = -1;
-        let bestSupport = 0;
-        let bestSim = 0;
-
-        for (let idxB = 0; idxB < preB.length; idxB++) {
-          const pb = preB[idxB];
-          const sim = textSim(pa, pb);
-          if (sim <= 0) continue;
-
-          // Chronological neighborhood confirmation within ±3/±4 lines & ±14/±16s
-          let support = 0;
-          const aLo = Math.max(0, idxA - 3);
-          const aHi = Math.min(preA.length - 1, idxA + 3);
-          const bLo = Math.max(0, idxB - 4);
-          const bHi = Math.min(preB.length - 1, idxB + 4);
-          for (let i2 = aLo; i2 <= aHi; i2++) {
-            if (i2 === idxA) continue;
-            const dA = preA[i2].line.absEndSec - pa.line.absEndSec;
-            if (Math.abs(dA) > 14 || Math.abs(dA) < 0.3) continue;
-            let hitNeighbor = false;
-            for (let j2 = bLo; j2 <= bHi; j2++) {
-              if (j2 === idxB) continue;
-              const dB = preB[j2].line.absEndSec - pb.line.absEndSec;
-              if (dA * dB <= 0 || Math.abs(dB) > 16) continue;
-              const localRatio = dA / dB;
-              if (localRatio < 0.7 || localRatio > 1.45) continue;
-              if (textSim(preA[i2], preB[j2]) > 0) {
-                hitNeighbor = true;
-                break;
-              }
-            }
-            if (hitNeighbor) support++;
-          }
-
-          const score = support * 2.0 + sim;
-          if (score > bestScore) {
-            bestScore = score;
-            bestIdxB = idxB;
-            bestSupport = support;
-            bestSim = sim;
-          }
-        }
-
-        if (bestIdxB < 0) continue;
-        const la = pa.line;
-        const lb = preB[bestIdxB].line;
-        const gapA = findPostSilenceAfter(la.absEndSec, audioA, a.durationSec);
-        const gapB = findPostSilenceAfter(lb.absEndSec, audioB, b.durationSec);
-
-        // Deduplicate closely spaced matches (<6s in A) keeping stronger support/sim
-        const prevM = rawMatches[rawMatches.length - 1];
-        if (prevM && la.absEndSec - prevM.la.absEndSec < 6.0) {
-          if (bestSupport * 2 + bestSim > prevM.support * 2 + prevM.sim) {
-            rawMatches[rawMatches.length - 1] = { la, lb, gapA, gapB, support: bestSupport, sim: bestSim };
-          }
-        } else if (rawMatches.length < 48) {
-          rawMatches.push({ la, lb, gapA, gapB, support: bestSupport, sim: bestSim });
-        }
-      }
-
-      if (rawMatches.length === 0) continue;
-
-      // Global RANSAC linear timeline fit: tB = invSlope * tA + intercept (slopeBoverA = 1 / invSlope = dA / dB)
-      let bestModel: {
-        invSlope: number;
-        intercept: number;
-        inliers: RawMatch[];
-        supportSum: number;
-        medRes: number;
-      } | null = null;
-
-      for (let m1 = 0; m1 < rawMatches.length; m1++) {
-        for (let m2 = m1 + 1; m2 < rawMatches.length; m2++) {
-          const dA = rawMatches[m2].la.absEndSec - rawMatches[m1].la.absEndSec;
-          const dB = rawMatches[m2].lb.absEndSec - rawMatches[m1].lb.absEndSec;
-          if (dA < 16 || dB < 12) continue;
-          const sBoverA = dA / dB;
-          if (sBoverA < 0.72 || sBoverA > 1.38) continue;
-          const invSlope = dB / dA;
-          const intercept = rawMatches[m1].lb.absEndSec - invSlope * rawMatches[m1].la.absEndSec;
-
-          const inliers: RawMatch[] = [];
-          const residuals: number[] = [];
-          let supportSum = 0;
-          for (const rm of rawMatches) {
-            const res = Math.abs(rm.lb.absEndSec - (invSlope * rm.la.absEndSec + intercept));
-            if (res <= 3.2) {
-              inliers.push(rm);
-              residuals.push(res);
-              supportSum += rm.support;
-            }
-          }
-          if (inliers.length < 2) continue;
-          residuals.sort((x, y) => x - y);
-          const medRes = residuals[Math.floor(residuals.length / 2)];
-          if (
-            !bestModel ||
-            inliers.length > bestModel.inliers.length ||
-            (inliers.length === bestModel.inliers.length && supportSum > bestModel.supportSum) ||
-            (inliers.length === bestModel.inliers.length &&
-              supportSum === bestModel.supportSum &&
-              medRes < bestModel.medRes)
-          ) {
-            bestModel = { invSlope, intercept, inliers, supportSum, medRes };
-          }
-        }
-      }
-
-      let slopeBoverA = 1.0;
-      let verifiedMatches: RawMatch[] = [];
-      let hasLinearConsensus = false;
-
-      if (bestModel && bestModel.inliers.length >= 2) {
-        hasLinearConsensus = true;
-        // Refine slope using median pairwise slope across inliers for maximum stability
-        const inlierSlopes: number[] = [];
-        const ins = bestModel.inliers;
-        for (let m1 = 0; m1 < ins.length; m1++) {
-          for (let m2 = m1 + 1; m2 < ins.length; m2++) {
-            const dA = ins[m2].la.absEndSec - ins[m1].la.absEndSec;
-            const dB = ins[m2].lb.absEndSec - ins[m1].lb.absEndSec;
-            if (dA >= 16 && dB >= 12) {
-              const s = dA / dB;
-              if (s >= 0.72 && s <= 1.38) inlierSlopes.push(s);
-            }
-          }
-        }
-        if (inlierSlopes.length > 0) {
-          inlierSlopes.sort((x, y) => x - y);
-          slopeBoverA = Math.round(inlierSlopes[Math.floor(inlierSlopes.length / 2)] * 100) / 100;
-        } else {
-          slopeBoverA = Math.round((1 / bestModel.invSlope) * 100) / 100;
-        }
-        const refinedInvSlope = 1 / slopeBoverA;
-        const intercepts = ins.map((rm) => rm.lb.absEndSec - refinedInvSlope * rm.la.absEndSec).sort((x, y) => x - y);
-        const refinedIntercept = intercepts[Math.floor(intercepts.length / 2)];
-
-        pairSlopes.set(`${a.id}|${b.id}`, slopeBoverA);
-        pairSlopes.set(`${b.id}|${a.id}`, Math.round((1 / slopeBoverA) * 100) / 100);
-
-        verifiedMatches = rawMatches.filter(
-          (rm) => Math.abs(rm.lb.absEndSec - (refinedInvSlope * rm.la.absEndSec + refinedIntercept)) <= 3.2,
-        );
-      } else {
-        // Without a 2-point global linear fit, require neighborhood confirmation (or strong audio check later)
-        verifiedMatches = rawMatches.filter((rm) => rm.support >= 1);
-      }
-
-      if (verifiedMatches.length === 0) continue;
-
-      // Thin verified matches to >= 12s spacing in A, preferring stronger support + cleaner silence
-      const thinned: RawMatch[] = [];
-      for (const rm of verifiedMatches) {
-        const prevM = thinned[thinned.length - 1];
-        if (prevM && rm.la.absEndSec - prevM.la.absEndSec < 12.0) {
-          const curScore = rm.support * 2 + Math.min(0.6, Math.min(rm.gapA, rm.gapB));
-          const prevScore = prevM.support * 2 + Math.min(0.6, Math.min(prevM.gapA, prevM.gapB));
-          if (curScore > prevScore) thinned[thinned.length - 1] = rm;
-        } else if (thinned.length < 24) {
-          thinned.push(rm);
-        }
-      }
-
-      const speedDelta = Math.round(Math.abs(slopeBoverA - 1.0) * 100) / 100;
-      const minAudioCorr = hasLinearConsensus ? 0.62 : 0.75;
-
-      for (const rm of thinned) {
-        const minGap = Math.min(rm.gapA, rm.gapB);
-        if (minGap < 0.22) continue;
-
-        // Symmetric shared-silence exit/entry point in A right after rm.la
-        const cutA = snapSymmetricPostSpeechSilence(
-          rm.la.absEndSec,
-          rm.gapA,
-          audioA,
-          a.bodyStartSec + 10,
-          a.bodyEndSec,
-        );
-
-        let cutB = snapSymmetricPostSpeechSilence(
-          rm.lb.absEndSec,
-          rm.gapB,
-          audioB,
-          b.bodyStartSec,
-          b.bodyEndSec - 10,
-        );
-        let audioCorr: number | undefined;
-
-        let outOfBoundsAligned = false;
-        if (hasAudioVecs && vecA && vecB) {
-          const audioMatch = verifyAndAlignSpliceAudio(vecA, vecB, cutA, rm.lb.absEndSec, slopeBoverA);
-          if (audioMatch) {
-            audioCorr = audioMatch.peakR;
-            if (audioMatch.peakR >= minAudioCorr) {
-              // Never clamp an audio-locked point by >0.25s into b.bodyEndSec - 10; drop if too close to tail/head!
-              if (audioMatch.alignedB < b.bodyStartSec || audioMatch.alignedB > b.bodyEndSec - 10) {
-                outOfBoundsAligned = true;
-              } else {
-                cutB = refineCutWithinLocalSilence(
-                  audioMatch.alignedB,
-                  audioB,
-                  b.bodyStartSec,
-                  b.bodyEndSec - 10,
-                  0.25,
-                );
-              }
-            }
-          }
-        }
-
-        if (outOfBoundsAligned || cutB < b.bodyStartSec || cutB > b.bodyEndSec - 10) continue;
-
-        const nearCutA = (a.sceneCutTimes ?? []).some((t) => Math.abs(t - cutA) <= 0.85);
-        const nearCutB = (b.sceneCutTimes ?? []).some((t) => Math.abs(t - cutB) <= 0.85);
-        const nearSceneCut = nearCutA || nearCutB;
-
-        const reasons: string[] = [];
-        if (speedDelta > 0.14) reasons.push(`倍速差 ${Math.round(speedDelta * 100)}% (>14%)`);
-        if (a.qualityTier === "low" || b.qualityTier === "low") reasons.push("含低清源");
-        if (minGap < 0.24) reasons.push(`句尾静音仅 ${minGap.toFixed(2)}s`);
-        if (audioCorr !== undefined && audioCorr < minAudioCorr) {
-          reasons.push(`音轨波形不连续 (r=${audioCorr.toFixed(3)}<${minAudioCorr})`);
-        }
-        const compatible = reasons.length === 0;
-
-        splicePoints.push({
-          sourceIdA: a.id,
-          timeA: cutA,
-          sourceIdB: b.id,
-          timeB: cutB,
-          matchedText: rm.la.text.slice(0, 52),
-          postSilenceSec: Math.round(minGap * 100) / 100,
-          speedRatioDelta: speedDelta,
-          ...(audioCorr !== undefined ? { audioCorr } : {}),
-          nearSceneCut,
-          compatible,
-          ...(reasons.length > 0 ? { incompatReason: reasons.join("；") } : {}),
-        });
-      }
-    }
-  }
-
-  return { splicePoints, pairSlopes };
 }

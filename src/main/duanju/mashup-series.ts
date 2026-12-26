@@ -2,10 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
-  AssetBankEntryDto,
-  BatchExportCompletedInputDto,
-  BatchExportCompletedResultDto,
-  CutPlanSessionDto,
   EpisodeItemDto,
   ExportJianyingDraftInputDto,
   ExportJianyingDraftResultDto,
@@ -20,54 +16,53 @@ import type {
   MashupOutroSelectionMode,
   MashupPlanSessionDto,
   MashupSplicePolicy,
-  PreviewClipAudioResultDto,
-  PreviewClipVideoResultDto,
   ProgressEventDto,
   RerunMashupAiInputDto,
   RunLedgerDto,
   RunLedgerSummaryDto,
 } from "../../shared/duanju-ipc";
-import { probeMedia, runFfmpegBuffer } from "../media/ffmpeg";
 import {
   getAppSettings,
   listAssetBankEntries,
   listPublishedFingerprints,
   loadMashupSession,
-  loadPlanSession,
   recordPublishedFingerprints,
   resolveDataDir,
-  saveAssetBankEntries,
   saveMashupSession,
 } from "../storage/app-store";
 import { logDiagnostic, redactSensitiveText } from "../storage/diagnostic-log";
-import {
-  exportSessionToJianyingDraft,
-  exportSessionToMp4,
-} from "./cut-series";
-import { writeMashupMultiTimelineJianyingDraft } from "./jianying-direct-writer";
+import * as jianyingWriter from "./jianying-direct-writer";
+import { extractFrameThumbDataUrl } from "./vision-storyboard";
 import { type AsyncSemaphore, sharedJobManager } from "./job-manager";
-import { computeDramaFingerprint, loadCachedSubtitles } from "./analysis-cache";
+import { computeDramaFingerprint } from "./analysis-cache";
+import {
+  renderAiTelemetryMarkdownLines,
+  runWithAiTelemetry,
+} from "./ai-telemetry";
+import { assertNoBlockedClipsForExport } from "./clip-quality-oracle";
 import { analyzeMashupSourcesDeep } from "./mashup-analyzer";
-import {
-  buildDedupRecipe,
-  computeGainDbForSource,
-  computeOriginalityScore,
-  computeWallClockDurationSec,
-  planMashupClips,
-  validateMashupPlan,
-} from "./mashup-planner";
-import { clampUserVolumeOffsetDb, rebalanceClipSegmentGains } from "./mashup-policy";
-import {
-  exportMashupMp4Clips,
-  renderMashupTransitionPreviewMp4,
-} from "./mashup-renderer";
-import { extractAudioSnippetDataUrl, extractFrameThumbDataUrl } from "./vision-storyboard";
+import { planMashupClips, validateMashupPlan } from "./mashup-planner";
+import * as mashupRenderer from "./mashup-renderer";
+import { loadSessionAnalysisCache, withMashupSessionTransaction } from "./mashup-clip-mutations";
 import { writeZipArchive } from "./zip-writer";
 
+export {
+  batchExportCompletedSessions,
+  removeAssetBankEntry,
+  saveNewAssetBankEntry,
+} from "./batch-session-exporter";
+export {
+  previewMashupClipAudio,
+  previewMashupClipVideo,
+  repairAllMashupClipsHealth,
+  repairMashupClipHealth,
+  updateMashupClip,
+  updateMashupSourceBoundary,
+} from "./mashup-clip-mutations";
+
 /**
- * 多源爆款混剪单一深模块门面（mashupSeries）：
- * 串联素材体检/去重/去黑边/跨源对齐 -> 三档深度策略规划与 04 PCM 闸门 ->
- * 运行日志 RunLedger 落盘 -> 剪映多时间线草稿 / MP4 双出口 + 交付审计包。
+ * 多源爆款混剪主流程门面（mashupSeries）：
+ * 串联素材深度分析、AI 导演编排、运行账本与双出口交付，并统一重导出微调与批量交付子模块。
  */
 
 export interface MashupRuntimeOptions {
@@ -99,6 +94,7 @@ function buildMashupRunLedger(
   stages: RunLedgerDto["stages"],
   diffs: RunLedgerDto["diffs"],
   warnings: string[],
+  audioGateRounds = 1,
 ): { ledger: RunLedgerDto; summary: RunLedgerSummaryDto } {
   const totalElapsedMs = Math.max(1, Date.now() - startedMs);
   const lines: string[] = [];
@@ -120,6 +116,10 @@ function buildMashupRunLedger(
   lines.push(`| 音频与响度 | 04 原片 PCM 复核通过 **${session.validation.audioPassCount}/${session.clips.length}** · EBU R128 统一规范 **-13.0 LUFS / -1.0 dBTP** |`);
   lines.push(`| 规划器 | \`${session.plannerUsed}\`${session.aiModelUsed ? ` · 模型 \`${session.aiModelUsed}\`` : ""}${session.aiDegradedReason ? ` · ⚠ ${session.aiDegradedReason}` : ""} |`);
   lines.push("");
+
+  if (session.aiTelemetry && session.aiTelemetry.calls > 0) {
+    lines.push(...renderAiTelemetryMarkdownLines(session.aiTelemetry));
+  }
 
   if (session.directorReport) {
     lines.push("## 一·补、AI 导演全剧剧情拆解");
@@ -170,7 +170,7 @@ function buildMashupRunLedger(
   lines.push("## 四、每条混剪成片结构、去重配方与选点依据");
   lines.push("");
   for (const c of session.clips) {
-    lines.push(`### 第 ${String(c.no).padStart(2, "0")} 条 · ${c.title}（${c.targetWidth}×${c.targetHeight} · ${fmtMmSs(c.totalDurationSec)} · 导演分 ${c.directorQuality?.totalScore ?? "-"} · 原创度 ${c.originality.totalScore} · 来源 \`${c.origin ?? "ai_director"}\`）`);
+    lines.push(`### 第 ${String(c.no).padStart(2, "0")} 条 · ${c.title}（${c.targetWidth}×${c.targetHeight} · ${fmtMmSs(c.totalDurationSec)} · 导演分 ${c.directorQuality?.totalScore ?? "-"} · 原创度 ${c.originality.totalScore} · 来源 \`${c.origin ?? "unknown"}\`）`);
     lines.push("");
     const segStr = c.segments
       .map((s) => `[${s.role}] ${s.fileName.slice(0, 22)} (${s.trimStartSec.toFixed(1)}–${s.trimEndSec.toFixed(1)}s, gain ${s.gainDb >= 0 ? "+" : ""}${s.gainDb}dB)`)
@@ -205,12 +205,13 @@ function buildMashupRunLedger(
       totalAnchors: session.splicePoints.length,
       cjkNoiseFilteredCount: 0,
       fallbackRowNumbers: [],
-      audioGateRounds: 1,
+      audioGateRounds,
       audioGateViolationsLeft: session.clips.filter((c) => !c.audioCheckOk).length,
       subtitleEngine: "mashup-align",
     },
     diffs,
     warnings: warnings.map((w) => redactSensitiveText(w)),
+    ...(session.aiTelemetry ? { aiTelemetry: session.aiTelemetry } : {}),
     markdownReport,
   };
 
@@ -224,8 +225,9 @@ function buildMashupRunLedger(
     totalEpisodes: session.sources.length,
     diffCount: diffs.length,
     fallbackRows: [],
-    audioGateRounds: 1,
+    audioGateRounds,
     audioGateViolationsLeft: ledger.coverageAudit.audioGateViolationsLeft,
+    ...(session.aiTelemetry ? { aiTelemetry: session.aiTelemetry } : {}),
   };
   return { ledger, summary };
 }
@@ -346,35 +348,39 @@ export async function generateMashupPlanSession(
 
   const tPlan = Date.now();
   emit({ stage: "plan", percent: 74, message: "AI 首席编剧与导演正在精读全源剧情、严控时长并终审…" });
-  const planned = await runAi(() =>
-    planMashupClips({
-      dramaTitle: effectiveDramaTitle,
-      sources: analysis.sources,
-      splicePoints: analysis.splicePoints,
-      outros: analysis.inspection.outros,
-      extraHooks,
-      audioIndex: analysis.audioIndex,
-      subtitlesBySourceId: analysis.subtitlesBySourceId,
-      clipCount,
-      minDurationSec,
-      maxDurationSec,
-      softMaxOverrunSec,
-      durationMode,
-      targetDurationSec: input.targetDurationSec,
-      durationToleranceSec: input.durationToleranceSec,
-      depthMode,
-      orientationMode,
-      outroSelectionMode,
-      aiQualityMode,
-      splicePolicy,
-      useAiRanking: input.useAiRanking !== false,
-      enableTransitionWhoosh: input.enableTransitionWhoosh ?? depthMode !== "hook_swap",
-      avoidPublishedFingerprints,
-      onProgress: (pct, message, detail) => {
-        emit({ stage: "plan", percent: pct, message, detail });
-      },
-      signal,
-    }),
+  const { result: planned, telemetry: aiTelemetry } = await runWithAiTelemetry(() =>
+    runAi(() =>
+      planMashupClips({
+        dramaTitle: effectiveDramaTitle,
+        sources: analysis.sources,
+        splicePoints: analysis.splicePoints,
+        outros: analysis.inspection.outros,
+        extraHooks,
+        audioIndex: analysis.audioIndex,
+        audioBySourceId: analysis.audioBySourceId,
+        subtitlesBySourceId: analysis.subtitlesBySourceId,
+        energyVecsBySourceId: analysis.energyVecsBySourceId,
+        clipCount,
+        minDurationSec,
+        maxDurationSec,
+        softMaxOverrunSec,
+        durationMode,
+        targetDurationSec: input.targetDurationSec,
+        durationToleranceSec: input.durationToleranceSec,
+        depthMode,
+        orientationMode,
+        outroSelectionMode,
+        aiQualityMode,
+        splicePolicy,
+        useAiRanking: input.useAiRanking !== false,
+        enableTransitionWhoosh: input.enableTransitionWhoosh ?? depthMode !== "hook_swap",
+        avoidPublishedFingerprints,
+        onProgress: (pct, message, detail) => {
+          emit({ stage: "plan", percent: pct, message, detail });
+        },
+        signal,
+      }),
+    ),
   );
   stages.push({
     stage: "dp_pair",
@@ -437,10 +443,14 @@ export async function generateMashupPlanSession(
     clips: clipsWithThumbs,
     orientationGroups: planned.orientationGroups,
     avoidedPublishedCount: planned.avoidedPublishedCount,
+    healthSummary: planned.healthSummary,
+    ...(aiTelemetry.calls > 0 ? { aiTelemetry } : {}),
     validation: planned.validation,
+    analysisFingerprint: analysis.analysisFingerprint,
+    analysisSourceEpisodeMap: analysis.analysisSourceEpisodeMap,
   };
 
-  const { summary } = buildMashupRunLedger(session, jobId, startedMs, stages, planned.diffs, planned.warnings);
+  const { summary } = buildMashupRunLedger(session, jobId, startedMs, stages, planned.diffs, planned.warnings, planned.audioGateRounds);
   session.runLedgerSummary = summary;
   saveMashupSession(session);
   logDiagnostic("info", "mashup.plan.done", `混剪规划完成：${effectiveDramaTitle} (${clipsWithThumbs.length} 条)`, {
@@ -523,34 +533,38 @@ export async function rerunMashupAiReview(
         ? `已锁定保留 ${lockedClips.length} 条，正在为其余 ${Math.max(0, existing.targetClipCount - lockedClips.length)} 条重新执行 AI 导演编排…`
         : "正在使用当前 AI 模型重新执行首席编剧、严控时长求解与 Critic 终审…",
   });
-  const planned = await planMashupClips({
-    dramaTitle: existing.dramaTitle,
-    sources: analysis.sources,
-    splicePoints: analysis.splicePoints,
-    outros: analysis.inspection.outros,
-    audioIndex: analysis.audioIndex,
-    subtitlesBySourceId: analysis.subtitlesBySourceId,
-    clipCount: existing.targetClipCount,
-    minDurationSec,
-    maxDurationSec,
-    softMaxOverrunSec,
-    durationMode: existing.durationMode ?? "strict_range",
-    targetDurationSec: existing.targetDurationSec,
-    durationToleranceSec: existing.durationToleranceSec,
-    depthMode: existing.depthMode,
-    orientationMode: existing.orientationMode,
-    outroSelectionMode,
-    aiQualityMode,
-    splicePolicy,
-    useAiRanking: aiQualityMode !== "fast_rules",
-    enableTransitionWhoosh: existing.clips[0]?.dedupRecipe.addTransitionWhoosh ?? existing.depthMode !== "hook_swap",
-    avoidPublishedFingerprints,
-    lockedClips,
-    onProgress: (pct, message, detail) => {
-      emit({ stage: "plan", percent: Math.max(50, Math.min(92, pct)), message, detail });
-    },
-    signal,
-  });
+  const { result: planned, telemetry: aiTelemetry } = await runWithAiTelemetry(() =>
+    planMashupClips({
+      dramaTitle: existing.dramaTitle,
+      sources: analysis.sources,
+      splicePoints: analysis.splicePoints,
+      outros: analysis.inspection.outros,
+      audioIndex: analysis.audioIndex,
+      audioBySourceId: analysis.audioBySourceId,
+      subtitlesBySourceId: analysis.subtitlesBySourceId,
+      energyVecsBySourceId: analysis.energyVecsBySourceId,
+      clipCount: existing.targetClipCount,
+      minDurationSec,
+      maxDurationSec,
+      softMaxOverrunSec,
+      durationMode: existing.durationMode ?? "strict_range",
+      targetDurationSec: existing.targetDurationSec,
+      durationToleranceSec: existing.durationToleranceSec,
+      depthMode: existing.depthMode,
+      orientationMode: existing.orientationMode,
+      outroSelectionMode,
+      aiQualityMode,
+      splicePolicy,
+      useAiRanking: aiQualityMode !== "fast_rules",
+      enableTransitionWhoosh: existing.clips[0]?.dedupRecipe.addTransitionWhoosh ?? existing.depthMode !== "hook_swap",
+      avoidPublishedFingerprints,
+      lockedClips,
+      onProgress: (pct, message, detail) => {
+        emit({ stage: "plan", percent: Math.max(50, Math.min(92, pct)), message, detail });
+      },
+      signal,
+    }),
+  );
   stages.push({
     stage: "dp_pair",
     status: planned.aiDegradedReason ? "fallback" : "done",
@@ -592,12 +606,27 @@ export async function rerunMashupAiReview(
     clips: clipsWithThumbs,
     orientationGroups: planned.orientationGroups,
     avoidedPublishedCount: planned.avoidedPublishedCount,
+    healthSummary: planned.healthSummary,
+    ...(aiTelemetry.calls > 0 ? { aiTelemetry } : {}),
     validation: planned.validation,
+    analysisFingerprint: analysis.analysisFingerprint,
+    analysisSourceEpisodeMap: analysis.analysisSourceEpisodeMap,
   };
 
-  const { summary } = buildMashupRunLedger(updated, jobId, startedMs, stages, planned.diffs, planned.warnings);
+  const { summary } = buildMashupRunLedger(updated, jobId, startedMs, stages, planned.diffs, planned.warnings, planned.audioGateRounds);
   updated.runLedgerSummary = summary;
-  saveMashupSession(updated);
+  const committed = await withMashupSessionTransaction(
+    input.sessionId,
+    input.expectedRevision,
+    (current) => {
+      const committedUpdated: MashupPlanSessionDto = {
+        ...updated,
+        revision: current.revision,
+      };
+      Object.assign(current, committedUpdated);
+    },
+  ).then(({ session }) => session);
+  updated.revision = committed.revision;
   logDiagnostic("info", "mashup.rerun_ai.done", `重新 AI 审核完成：${updated.dramaTitle} (${updated.plannerUsed})`, {
     sessionId: updated.sessionId,
     aiModelUsed: updated.aiModelUsed,
@@ -607,659 +636,14 @@ export async function rerunMashupAiReview(
   return updated;
 }
 
-export function updateMashupSourceBoundary(input: {
-  sessionId: string;
-  sourceId: string;
-  hookEndSec?: number;
-  ctaTrimStartSec?: number;
-}): MashupPlanSessionDto {
-  const session = loadMashupSession(input.sessionId);
-  if (!session) throw new Error("找不到混剪会话");
-  const src = session.sources.find((s) => s.id === input.sourceId);
-  if (!src) throw new Error(`找不到源素材 ${input.sourceId}`);
-
-  if (input.hookEndSec !== undefined) {
-    const clamped = Math.round(Math.max(0, Math.min(src.durationSec - 15, input.hookEndSec)) * 100) / 100;
-    src.hookEndSec = clamped;
-    src.hasDistinctHook = clamped >= 1.5;
-    src.bodyStartSec = clamped;
+function assertMashupValidationForExport(
+  session: MashupPlanSessionDto,
+  targetClips: MashupClipDto[],
+): void {
+  const validation = validateMashupPlan(targetClips, session.sources);
+  if (!validation.passed) {
+    throw new Error(`混剪导出被业务红线拦截：${validation.violations.join("；") || "没有可导出的有效成片"}`);
   }
-  if (input.ctaTrimStartSec !== undefined) {
-    const clamped = Math.round(Math.max(src.bodyStartSec + 10, Math.min(src.durationSec, input.ctaTrimStartSec)) * 100) / 100;
-    src.ctaTrimStartSec = clamped;
-    src.bodyEndSec = clamped;
-    src.ctaDetected = clamped < src.durationSec - 0.5;
-  }
-  src.usableBodySec = Math.round(Math.max(0, src.bodyEndSec - src.bodyStartSec) * 100) / 100;
-
-  // Update affected clip segments
-  for (const clip of session.clips) {
-    for (const seg of clip.segments) {
-      if (seg.sourceId !== src.id) continue;
-      if (seg.role === "hook" && seg.trimStartSec === 0 && src.hookEndSec >= 1.5) {
-        seg.trimEndSec = src.hookEndSec;
-        seg.durationSec = Math.round(Math.max(0.5, seg.trimEndSec - seg.trimStartSec) * 100) / 100;
-        clip.hookDurationSec = seg.durationSec;
-      } else if (seg.role === "body") {
-        seg.trimStartSec = Math.max(src.bodyStartSec, Math.min(seg.trimStartSec, src.bodyEndSec - 5));
-        seg.trimEndSec = Math.min(src.bodyEndSec, seg.trimEndSec);
-        seg.durationSec = Math.round(Math.max(1, seg.trimEndSec - seg.trimStartSec) * 100) / 100;
-      }
-    }
-    clip.totalDurationSec =
-      Math.round(
-        clip.segments.reduce(
-          (acc, s) => acc + (s.role === "outro" ? s.durationSec : s.durationSec / clip.dedupRecipe.speedRatio),
-          0,
-        ) * 100,
-      ) / 100;
-  }
-
-  session.validation = validateMashupPlan(session.clips, session.sources);
-  saveMashupSession(session);
-  return session;
-}
-
-export async function updateMashupClip(input: {
-  sessionId: string;
-  clipNo: number;
-  title?: string;
-  hookSourceId?: string;
-  bodySourceId?: string;
-  customEndSourceId?: string;
-  customEndSec?: number;
-  outroId?: string | null;
-  depthMode?: MashupDepthMode;
-  userVolumeGainDb?: number;
-  hookTrimDeltaSec?: number;
-  mineHookFromBody?: boolean;
-  enableSmartFrameDrop?: boolean;
-  enableFlashTransition?: boolean;
-  enableHookTitleBanner?: boolean;
-  hookTitleText?: string;
-  hookTitleStyle?: "viral_yellow" | "alert_red" | "news_white" | "cinema_gold";
-  bgmFilePath?: string | null;
-  bgmVolumeDb?: number;
-  voiceoverFilePath?: string | null;
-  voiceoverText?: string;
-  voiceoverVolumeDb?: number;
-  deleteClip?: boolean;
-}): Promise<MashupPlanSessionDto> {
-  const session = loadMashupSession(input.sessionId);
-  if (!session) throw new Error("找不到混剪会话");
-
-  const durBounds = {
-    minDurationSec: session.minDurationSec,
-    maxDurationSec: session.maxDurationSec,
-    softMaxOverrunSec: session.softMaxOverrunSec ?? 20,
-  };
-
-  if (input.deleteClip) {
-    session.clips = session.clips
-      .filter((c) => c.no !== input.clipNo)
-      .map((c, idx) => ({ ...c, no: idx + 1 }));
-    session.validation = validateMashupPlan(session.clips, session.sources, durBounds);
-    saveMashupSession(session);
-    return session;
-  }
-
-  const clip = session.clips.find((c) => c.no === input.clipNo);
-  if (!clip) throw new Error(`找不到第 ${input.clipNo} 条混剪`);
-
-  if (input.title !== undefined && input.title.trim()) {
-    clip.title = input.title.trim();
-  }
-  if (input.hookSourceId) {
-    const newHook = session.sources.find((s) => s.id === input.hookSourceId);
-    if (newHook) {
-      const hEnd = newHook.hasDistinctHook && newHook.hookEndSec >= 1.5 ? newHook.hookEndSec : Math.min(8, newHook.durationSec * 0.15);
-      clip.hookSourceId = newHook.id;
-      clip.hookText = newHook.hookText || newHook.fileName;
-      clip.hookDurationSec = Math.round(hEnd * 100) / 100;
-      clip.segments[0] = {
-        role: "hook",
-        sourceId: newHook.id,
-        filePath: newHook.filePath,
-        fileName: newHook.fileName,
-        trimStartSec: 0,
-        trimEndSec: clip.hookDurationSec,
-        durationSec: clip.hookDurationSec,
-        crop: newHook.activeCrop,
-        sourceWidth: newHook.width,
-        sourceHeight: newHook.height,
-        gainDb: computeGainDbForSource(newHook.loudnessLufs),
-      };
-      clip.origin = "user_edited";
-    }
-  }
-  if (input.bodySourceId) {
-    const newBody = session.sources.find((s) => s.id === input.bodySourceId);
-    if (newBody) {
-      const hookSeg = clip.segments.find((s) => s.role === "hook");
-      const outroSeg = clip.segments.find((s) => s.role === "outro");
-      const maxBody = Math.max(25, session.maxDurationSec - (hookSeg?.durationSec ?? 0) - (outroSeg?.durationSec ?? 0));
-      const bEnd = Math.min(newBody.bodyEndSec, newBody.bodyStartSec + maxBody);
-      const bDur = Math.round(Math.max(10, bEnd - newBody.bodyStartSec) * 100) / 100;
-      const nextSegs: MashupClipDto["segments"] = [];
-      if (hookSeg) nextSegs.push(hookSeg);
-      nextSegs.push({
-        role: "body",
-        sourceId: newBody.id,
-        filePath: newBody.filePath,
-        fileName: newBody.fileName,
-        trimStartSec: newBody.bodyStartSec,
-        trimEndSec: Math.round(bEnd * 100) / 100,
-        durationSec: bDur,
-        crop: newBody.activeCrop,
-        sourceWidth: newBody.width,
-        sourceHeight: newBody.height,
-        gainDb: computeGainDbForSource(newBody.loudnessLufs),
-      });
-      if (outroSeg) nextSegs.push(outroSeg);
-      clip.segments = nextSegs;
-      clip.bodySourceIds = [newBody.id];
-      clip.midSpliceCount = 0;
-      clip.origin = "user_edited";
-    }
-  }
-  if (input.customEndSec !== undefined) {
-    const lastBody = [...clip.segments].reverse().find((s) => s.role !== "outro");
-    if (lastBody && (!input.customEndSourceId || lastBody.sourceId === input.customEndSourceId)) {
-      const src = session.sources.find((s) => s.id === lastBody.sourceId);
-      const maxE = src ? src.bodyEndSec : input.customEndSec;
-      const clamped = Math.round(Math.max(lastBody.trimStartSec + 10, Math.min(maxE, input.customEndSec)) * 100) / 100;
-      lastBody.trimEndSec = clamped;
-      lastBody.durationSec = Math.round((clamped - lastBody.trimStartSec) * 100) / 100;
-      const matchedCand = (clip.candidateEndings ?? []).find(
-        (ce) => ce.sourceId === lastBody.sourceId && Math.abs(ce.endSec - clamped) < 0.8,
-      );
-      if (matchedCand) clip.endText = matchedCand.text;
-      clip.origin = "user_edited";
-    }
-  }
-  if (input.outroId !== undefined) {
-    clip.segments = clip.segments.filter((s) => s.role !== "outro");
-    if (input.outroId === null) {
-      clip.outroId = null;
-      clip.outroFileName = null;
-    } else {
-      const outro = session.outros.find((o) => o.id === input.outroId);
-      if (outro) {
-        clip.outroId = outro.id;
-        clip.outroFileName = outro.fileName;
-        clip.segments.push({
-          role: "outro",
-          sourceId: outro.id,
-          filePath: outro.filePath,
-          fileName: outro.fileName,
-          trimStartSec: 0,
-          trimEndSec: outro.durationSec,
-          durationSec: outro.durationSec,
-          crop: null,
-          sourceWidth: outro.width,
-          sourceHeight: outro.height,
-          gainDb: 0,
-        });
-      }
-    }
-  }
-  if (input.depthMode) {
-    const prevRecipe = clip.dedupRecipe;
-    clip.dedupRecipe = {
-      ...buildDedupRecipe(clip.no, input.depthMode, input.depthMode !== "hook_swap"),
-      enableSmartFrameDrop: prevRecipe.enableSmartFrameDrop,
-      enableFlashTransition: prevRecipe.enableFlashTransition,
-      enableHookTitleBanner: prevRecipe.enableHookTitleBanner,
-      hookTitleText: prevRecipe.hookTitleText,
-      hookTitleStyle: prevRecipe.hookTitleStyle,
-    };
-  }
-  if (input.userVolumeGainDb !== undefined) {
-    clip.userVolumeGainDb = clampUserVolumeOffsetDb(input.userVolumeGainDb);
-  }
-  if (input.hookTrimDeltaSec !== undefined && clip.segments[0]?.role === "hook") {
-    const hSeg = clip.segments[0];
-    const srcObj = session.sources.find((s) => s.id === hSeg.sourceId);
-    const maxEnd = srcObj ? Math.max(hSeg.trimStartSec + 2.0, srcObj.durationSec - 1.0) : hSeg.trimEndSec + 2.0;
-    const nextEnd = Math.round(
-      Math.max(hSeg.trimStartSec + 2.0, Math.min(maxEnd, hSeg.trimEndSec + input.hookTrimDeltaSec)) * 100,
-    ) / 100;
-    hSeg.trimEndSec = nextEnd;
-    hSeg.durationSec = Math.round(Math.max(1.5, hSeg.trimEndSec - hSeg.trimStartSec) * 100) / 100;
-    clip.hookDurationSec = hSeg.durationSec;
-    clip.origin = "user_edited";
-  }
-  if (input.mineHookFromBody) {
-    // Mine a 5.5s high-climax flashback hook from 45%–78% of an alternative or primary body source
-    const activeSources = session.sources.filter((s) => !s.isDuplicateOfId && s.usableBodySec >= 35);
-    const candidateSource =
-      activeSources.find((s) => s.id !== clip.bodySourceIds[0] && s.durationSec >= 50) ??
-      activeSources.find((s) => s.id === clip.bodySourceIds[0]) ??
-      activeSources[0];
-    if (candidateSource) {
-      const spanStart = candidateSource.bodyStartSec + candidateSource.usableBodySec * 0.45;
-      const spanEnd = Math.min(
-        candidateSource.bodyEndSec - 6.0,
-        candidateSource.bodyStartSec + candidateSource.usableBodySec * 0.78,
-      );
-      const climaxStart = Math.round(
-        Math.max(candidateSource.bodyStartSec + 8, spanStart + ((clip.no * 13) % Math.max(4, Math.floor(Math.max(5, spanEnd - spanStart))))) * 100,
-      ) / 100;
-      const climaxDur = 5.5;
-      const climaxEnd = Math.round(Math.min(candidateSource.bodyEndSec - 0.5, climaxStart + climaxDur) * 100) / 100;
-      clip.hookSourceId = candidateSource.id;
-      clip.hookDurationSec = Math.round(Math.max(2.0, climaxEnd - climaxStart) * 100) / 100;
-      clip.hookText = `【正片高潮倒叙 ${Math.floor(climaxStart / 60)}:${String(Math.round(climaxStart % 60)).padStart(2, "0")}】${clip.title}`;
-      const minedSeg = {
-        role: "hook" as const,
-        sourceId: candidateSource.id,
-        filePath: candidateSource.filePath,
-        fileName: candidateSource.fileName,
-        trimStartSec: climaxStart,
-        trimEndSec: climaxEnd,
-        durationSec: clip.hookDurationSec,
-        crop: candidateSource.activeCrop,
-        sourceWidth: candidateSource.width,
-        sourceHeight: candidateSource.height,
-        gainDb: computeGainDbForSource(candidateSource.loudnessLufs),
-      };
-      if (clip.segments[0]?.role === "hook") {
-        clip.segments[0] = minedSeg;
-      } else {
-        clip.segments.unshift(minedSeg);
-      }
-      clip.dedupRecipe.enableFlashTransition = true;
-      clip.origin = "user_edited";
-    }
-  }
-  if (input.enableSmartFrameDrop !== undefined) {
-    clip.dedupRecipe.enableSmartFrameDrop = input.enableSmartFrameDrop;
-  }
-  if (input.enableFlashTransition !== undefined) {
-    clip.dedupRecipe.enableFlashTransition = input.enableFlashTransition;
-  }
-  if (input.enableHookTitleBanner !== undefined) {
-    clip.dedupRecipe.enableHookTitleBanner = input.enableHookTitleBanner;
-  }
-  if (input.hookTitleText !== undefined) {
-    clip.dedupRecipe.hookTitleText = input.hookTitleText.trim() || undefined;
-  }
-  if (input.hookTitleStyle !== undefined) {
-    clip.dedupRecipe.hookTitleStyle = input.hookTitleStyle;
-  }
-  if (input.bgmFilePath !== undefined) {
-    clip.bgmFilePath = input.bgmFilePath;
-  }
-  if (input.bgmVolumeDb !== undefined) {
-    clip.bgmVolumeDb = Math.max(-30, Math.min(-4, input.bgmVolumeDb));
-  }
-  if (input.voiceoverFilePath !== undefined) {
-    clip.voiceoverFilePath = input.voiceoverFilePath;
-    if (input.voiceoverFilePath === null) {
-      clip.voiceoverText = undefined;
-    }
-  }
-  if (input.voiceoverText !== undefined) {
-    clip.voiceoverText = input.voiceoverText.trim() || undefined;
-  }
-  if (input.voiceoverVolumeDb !== undefined) {
-    clip.voiceoverVolumeDb = Math.max(-12, Math.min(6, input.voiceoverVolumeDb));
-  }
-
-  // Re-apply cross-source loudness balance whenever user swaps hook/body source!
-  if (input.hookSourceId || input.bodySourceId || input.mineHookFromBody) {
-    const lufsMap = new Map<string, number | null>(
-      session.sources.map((s) => [s.id, s.loudnessLufs ?? null]),
-    );
-    clip.segments = rebalanceClipSegmentGains(clip.segments, lufsMap);
-  }
-
-  // Refresh opening thumbnail whenever hook source or flashback climax hook changed
-  if ((input.hookSourceId || input.mineHookFromBody) && clip.segments[0]) {
-    const hSeg = clip.segments[0];
-    if (fs.existsSync(hSeg.filePath)) {
-      const thumbTs = hSeg.trimStartSec + Math.min(1.2, hSeg.durationSec * 0.35);
-      clip.openThumbDataUrl = await extractFrameThumbDataUrl(
-        [
-          {
-            episodeNum: 1,
-            fileName: hSeg.fileName,
-            filePath: hSeg.filePath,
-            durationSec: Math.max(hSeg.trimEndSec + 1, 5),
-            absStartSec: 0,
-            width: hSeg.sourceWidth || clip.targetWidth,
-            height: hSeg.sourceHeight || clip.targetHeight,
-            fps: 30,
-            hasAudio: true,
-          },
-        ],
-        thumbTs,
-      ).catch(() => clip.openThumbDataUrl ?? null);
-    }
-  }
-
-  const primaryBody = session.sources.find((s) => s.id === clip.bodySourceIds[0]);
-  clip.originality = computeOriginalityScore({
-    hookSourceId: clip.hookSourceId,
-    bodySourceIds: clip.bodySourceIds,
-    midSpliceCount: clip.midSpliceCount,
-    ctaStrippedOnBody: Boolean(primaryBody?.ctaDetected),
-    hasOwnOutro: Boolean(clip.outroId),
-    recipe: clip.dedupRecipe,
-    bodyQualityTier: primaryBody?.qualityTier ?? "high",
-    blackBarFixed: Boolean(primaryBody?.activeCrop),
-    isLongMinedFlashHook: (clip.segments[0]?.trimStartSec ?? 0) > 1.0,
-  });
-  clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
-  clip.durationCompliant =
-    clip.totalDurationSec >= durBounds.minDurationSec - 0.5 &&
-    clip.totalDurationSec <= durBounds.maxDurationSec + durBounds.softMaxOverrunSec + 0.5;
-
-  session.validation = validateMashupPlan(session.clips, session.sources, durBounds);
-  saveMashupSession(session);
-  return session;
-}
-
-export async function previewMashupClipAudio(input: {
-  sessionId: string;
-  clipNo: number;
-  part: "hook_splice" | "mid_splice" | "end";
-}): Promise<PreviewClipAudioResultDto> {
-  const session = loadMashupSession(input.sessionId);
-  if (!session) throw new Error("找不到混剪会话");
-  const clip = session.clips.find((c) => c.no === input.clipNo);
-  if (!clip) throw new Error(`找不到第 ${input.clipNo} 条混剪`);
-
-  // Cross-splice real seamless preview: stitches 2.5s BEFORE seam + 2.5s AFTER seam so you hear the actual transition!
-  const stitchTwoAudioSlices = async (
-    segA: MashupClipDto["segments"][number],
-    aStart: number,
-    aDur: number,
-    segB: MashupClipDto["segments"][number],
-    bStart: number,
-    bDur: number,
-    label: string,
-  ): Promise<PreviewClipAudioResultDto> => {
-    const wavBuf = await runFfmpegBuffer([
-      "-v", "error",
-      "-ss", Math.max(0, aStart).toFixed(3), "-t", Math.max(0.4, aDur).toFixed(3), "-i", segA.filePath,
-      "-ss", Math.max(0, bStart).toFixed(3), "-t", Math.max(0.4, bDur).toFixed(3), "-i", segB.filePath,
-      "-filter_complex",
-      `[0:a]aresample=16000,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${segA.gainDb.toFixed(1)}dB[a0];[1:a]aresample=16000,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${segB.gainDb.toFixed(1)}dB[a1];[a0][a1]concat=n=2:v=0:a=1[aout]`,
-      "-map", "[aout]",
-      "-c:a", "pcm_s16le",
-      "-f", "wav",
-      "pipe:1",
-    ]);
-    return {
-      audioDataUrl: `data:audio/wav;base64,${wavBuf.toString("base64")}`,
-      durationSec: Math.round((aDur + bDur) * 100) / 100,
-      label,
-    };
-  };
-
-  if (input.part === "hook_splice" && clip.segments.length >= 2) {
-    const hookSeg = clip.segments[0];
-    const bodySeg = clip.segments[1];
-    const aDur = Math.min(2.6, Math.max(0.8, hookSeg.durationSec));
-    const aStart = Math.max(hookSeg.trimStartSec, hookSeg.trimEndSec - aDur);
-    const bDur = Math.min(2.6, Math.max(0.8, bodySeg.durationSec));
-    return stitchTwoAudioSlices(
-      hookSeg,
-      aStart,
-      aDur,
-      bodySeg,
-      bodySeg.trimStartSec,
-      bDur,
-      `第 ${clip.no} 条 · 跨切点无缝试听（前贴尾 ${aDur.toFixed(1)}s → 正片头 ${bDur.toFixed(1)}s）`,
-    );
-  }
-
-  if (input.part === "mid_splice") {
-    const spliceIdx = clip.segments.findIndex((s) => s.role === "body_splice");
-    if (spliceIdx >= 1) {
-      const segA = clip.segments[spliceIdx - 1];
-      const segB = clip.segments[spliceIdx];
-      const aDur = Math.min(2.5, Math.max(0.8, segA.durationSec));
-      const aStart = Math.max(segA.trimStartSec, segA.trimEndSec - aDur);
-      const bDur = Math.min(2.5, Math.max(0.8, segB.durationSec));
-      return stitchTwoAudioSlices(
-        segA,
-        aStart,
-        aDur,
-        segB,
-        segB.trimStartSec,
-        bDur,
-        `第 ${clip.no} 条 · 跨换源点无缝试听（主源尾 ${aDur.toFixed(1)}s → 接力源头 ${bDur.toFixed(1)}s）`,
-      );
-    }
-  }
-
-  const targetSeg = [...clip.segments].reverse().find((s) => s.role !== "outro") ?? clip.segments[0];
-  const startSec = Math.max(targetSeg.trimStartSec, targetSeg.trimEndSec - 4.0);
-  const fakeEp: EpisodeItemDto = {
-    episodeNum: 1,
-    fileName: targetSeg.fileName,
-    filePath: targetSeg.filePath,
-    durationSec: Math.max(targetSeg.trimEndSec + 1, 10),
-    absStartSec: 0,
-    width: targetSeg.sourceWidth,
-    height: targetSeg.sourceHeight,
-    fps: 30,
-    hasAudio: true,
-  };
-  const snip = await extractAudioSnippetDataUrl({
-    episodes: [fakeEp],
-    startAbsSec: startSec,
-    endAbsSec: Math.min(fakeEp.durationSec, startSec + 4.0),
-    part: "end",
-  });
-  return {
-    audioDataUrl: snip.audioDataUrl,
-    durationSec: snip.durationSec,
-    label: `第 ${clip.no} 条 · 悬念收尾前 4.0s`,
-  };
-}
-
-export async function previewMashupClipVideo(input: {
-  sessionId: string;
-  clipNo: number;
-  part: "hook_splice" | "mid_splice" | "end";
-}): Promise<PreviewClipVideoResultDto> {
-  const session = loadMashupSession(input.sessionId);
-  if (!session) throw new Error("找不到混剪会话");
-  const clip = session.clips.find((c) => c.no === input.clipNo);
-  if (!clip) throw new Error(`找不到第 ${input.clipNo} 条混剪`);
-  return renderMashupTransitionPreviewMp4({ clip, part: input.part });
-}
-
-/**
- * 批量队列一键交付：一次性把后台队列里所有已完成的剧目（支持混剪与短剧切片混合）
- * 统一写入剪映草稿或逐部建子目录导出 MP4，并产出总汇总报告 Markdown。
- */
-export async function batchExportCompletedSessions(
-  input: BatchExportCompletedInputDto,
-  onProgress?: (event: ProgressEventDto) => void,
-): Promise<BatchExportCompletedResultDto> {
-  const settings = getAppSettings();
-  const draftsRoot = input.draftsRoot?.trim() || settings.draftsRoot;
-  const includeAuditBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
-  const outputRoot =
-    input.target === "mp4"
-      ? path.resolve(input.outputDir?.trim() || path.join(resolveDataDir(), "deliverables", "batch-mp4"))
-      : path.resolve(draftsRoot);
-
-  if (input.target === "mp4") {
-    fs.mkdirSync(outputRoot, { recursive: true });
-  }
-
-  const results: BatchExportCompletedResultDto["results"] = [];
-  const reportRows: string[] = [];
-
-  for (let i = 0; i < input.items.length; i++) {
-    const item = input.items[i];
-    const pct = Math.round((i / Math.max(1, input.items.length)) * 95);
-
-    if (item.workflowKind === "mashup") {
-      const ses = loadMashupSession(item.sessionId);
-      if (!ses) {
-        results.push({
-          sessionId: item.sessionId,
-          dramaTitle: item.sessionId,
-          ok: false,
-          error: "找不到混剪会话记录",
-        });
-        reportRows.push(`| ${i + 1} | ${item.sessionId} | 多源混剪 | - | - | ❌ 失败 | 找不到混剪会话记录 |`);
-        continue;
-      }
-      onProgress?.({
-        stage: input.target === "mp4" ? "mp4" : "draft",
-        percent: pct,
-        message: `批量交付 (${i + 1}/${input.items.length})：《${ses.dramaTitle}》`,
-      });
-      try {
-        if (input.target === "jianying") {
-          const res = await exportMashupSessionToJianyingDraft({
-            sessionId: ses.sessionId,
-            draftName: ses.draftName,
-            draftsRoot,
-            includeAuditBundle,
-          });
-          results.push({
-            sessionId: ses.sessionId,
-            dramaTitle: ses.dramaTitle,
-            ok: true,
-            targetPath: res.draftPath,
-            clipCount: res.timelineCount,
-          });
-          reportRows.push(
-            `| ${i + 1} | 《${ses.dramaTitle}》 | 多源混剪 | ${ses.clips.length} 条 | 导演 ${ses.validation.avgDirectorQualityScore ?? "-"} / 原创 ${ses.validation.avgOriginalityScore} / 违规 ${ses.validation.durationViolations ?? 0} | ${ses.aiDegradedReason ? "⚠ 降级导出" : "✅ 成功"} | \`${res.draftPath}\` |`,
-          );
-        } else {
-          const safeFolder = ses.draftName.replace(/[<>:"/\\|?*]+/g, "_").trim() || ses.sessionId;
-          const subOut = path.join(outputRoot, safeFolder);
-          const res = await exportMashupSessionToMp4({
-            sessionId: ses.sessionId,
-            outputDir: subOut,
-            includeAuditBundle,
-          });
-          results.push({
-            sessionId: ses.sessionId,
-            dramaTitle: ses.dramaTitle,
-            ok: true,
-            targetPath: res.outputDir,
-            clipCount: res.exportedFiles.length,
-          });
-          reportRows.push(
-            `| ${i + 1} | 《${ses.dramaTitle}》 | 多源混剪 | ${res.exportedFiles.length} 条 | 导演 ${ses.validation.avgDirectorQualityScore ?? "-"} / 原创 ${ses.validation.avgOriginalityScore} / 违规 ${ses.validation.durationViolations ?? 0} | ${ses.aiDegradedReason ? "⚠ 降级导出" : "✅ 成功"} | \`${res.outputDir}\` |`,
-          );
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        results.push({ sessionId: ses.sessionId, dramaTitle: ses.dramaTitle, ok: false, error: msg });
-        reportRows.push(`| ${i + 1} | 《${ses.dramaTitle}》 | 多源混剪 | ${ses.clips.length} 条 | - | ❌ 失败 | ${msg.slice(0, 80)} |`);
-      }
-    } else {
-      const ses = loadPlanSession(item.sessionId);
-      if (!ses) {
-        results.push({
-          sessionId: item.sessionId,
-          dramaTitle: item.sessionId,
-          ok: false,
-          error: "找不到短剧切片会话记录",
-        });
-        reportRows.push(`| ${i + 1} | ${item.sessionId} | 短剧切片 | - | - | ❌ 失败 | 找不到短剧切片会话记录 |`);
-        continue;
-      }
-      onProgress?.({
-        stage: input.target === "mp4" ? "mp4" : "draft",
-        percent: pct,
-        message: `批量交付 (${i + 1}/${input.items.length})：《${ses.dramaTitle}》`,
-      });
-      try {
-        if (input.target === "jianying") {
-          const res = await exportSessionToJianyingDraft({
-            sessionId: ses.sessionId,
-            draftName: ses.draftName,
-            draftsRoot,
-            includeAuditBundle,
-          });
-          results.push({
-            sessionId: ses.sessionId,
-            dramaTitle: ses.dramaTitle,
-            ok: true,
-            targetPath: res.draftPath,
-            clipCount: res.timelineCount,
-          });
-          reportRows.push(
-            `| ${i + 1} | 《${ses.dramaTitle}》 | 短剧切片 | ${res.timelineCount} 条 | 音频 ${ses.validation.audioPassCount}/${ses.rows.length} | ✅ 成功 | \`${res.draftPath}\` |`,
-          );
-        } else {
-          const safeFolder = ses.draftName.replace(/[<>:"/\\|?*]+/g, "_").trim() || ses.sessionId;
-          const subOut = path.join(outputRoot, safeFolder);
-          const res = await exportSessionToMp4({
-            sessionId: ses.sessionId,
-            outputDir: subOut,
-            includeAuditBundle,
-          });
-          results.push({
-            sessionId: ses.sessionId,
-            dramaTitle: ses.dramaTitle,
-            ok: true,
-            targetPath: res.outputDir,
-            clipCount: res.exportedFiles.length,
-          });
-          reportRows.push(
-            `| ${i + 1} | 《${ses.dramaTitle}》 | 短剧切片 | ${res.exportedFiles.length} 条 | 音频 ${ses.validation.audioPassCount}/${ses.rows.length} | ✅ 成功 | \`${res.outputDir}\` |`,
-          );
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        results.push({ sessionId: ses.sessionId, dramaTitle: ses.dramaTitle, ok: false, error: msg });
-        reportRows.push(`| ${i + 1} | 《${ses.dramaTitle}》 | 短剧切片 | ${ses.rows.length} 条 | - | ❌ 失败 | ${msg.slice(0, 80)} |`);
-      }
-    }
-  }
-
-  const now = new Date();
-  const stamp = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
-  // Never write non-draft files inside JianYing's draftsRoot; store JianYing batch summary under deliverables/!
-  const summaryDir =
-    input.target === "mp4"
-      ? outputRoot
-      : path.join(resolveDataDir(), "deliverables");
-  fs.mkdirSync(summaryDir, { recursive: true });
-  const summaryReportPath = path.join(summaryDir, `批量交付总汇总表-${stamp}.md`);
-
-  const successCount = results.filter((r) => r.ok).length;
-  const failedCount = results.length - successCount;
-  const md = [
-    `# MUXI 批量交付总汇总表（${input.target === "mp4" ? "批量成品 MP4" : "剪映多时间线草稿"}）`,
-    "",
-    `> 生成时间：${now.toISOString()} · 总计 **${results.length}** 部剧 · 成功 **${successCount}** · 失败 **${failedCount}**`,
-    `> 输出根目录：\`${outputRoot}\``,
-    "",
-    "| # | 剧名 | 模式 | 产出条数 | 质量摘要 | 状态 | 交付路径 / 说明 |",
-    "|---|---|---|---|---|---|---|",
-    ...reportRows,
-    "",
-  ].join("\n");
-  fs.writeFileSync(summaryReportPath, redactSensitiveText(md), "utf8");
-
-  onProgress?.({
-    stage: input.target === "mp4" ? "mp4" : "draft",
-    percent: 100,
-    message: `批量交付完成：成功 ${successCount}/${results.length} 部剧`,
-  });
-
-  return {
-    totalCount: results.length,
-    successCount,
-    failedCount,
-    summaryReportPath,
-    outputRoot,
-    results,
-  };
 }
 
 function writeMashupAuditBundle(session: MashupPlanSessionDto, targetDir: string): { bundleDir: string; files: string[] } {
@@ -1314,6 +698,8 @@ export async function exportMashupSessionToJianyingDraft(
 ): Promise<ExportJianyingDraftResultDto> {
   const session = loadMashupSession(input.sessionId);
   if (!session) throw new Error("找不到混剪会话，请先生成混剪方案");
+  assertNoBlockedClipsForExport(session.clips);
+  assertMashupValidationForExport(session, session.clips);
   const settings = getAppSettings();
   const draftsRoot = input.draftsRoot?.trim() || settings.draftsRoot;
   const draftName = input.draftName?.trim() || session.draftName;
@@ -1321,43 +707,9 @@ export async function exportMashupSessionToJianyingDraft(
   onProgress?.({ stage: "draft", percent: 20, message: `正在写入剪映多时间线混剪草稿「${draftName}」…` });
   let subtitlesBySourceId: Map<string, import("./subtitle-extractor").SubtitleLine[]> | undefined;
   if (input.includeSubtitleTrack) {
-    const activeSources = session.sources.filter((s) => !s.isDuplicateOfId);
-    let absCursor = 0;
-    const pseudoEps: EpisodeItemDto[] = activeSources.map((s, idx) => {
-      const ep: EpisodeItemDto = {
-        episodeNum: idx + 1,
-        fileName: s.fileName,
-        filePath: s.filePath,
-        durationSec: s.durationSec,
-        absStartSec: absCursor,
-        width: s.width,
-        height: s.height,
-        fps: s.fps,
-        hasAudio: s.hasAudio,
-      };
-      absCursor += s.durationSec;
-      return ep;
-    });
-    const fpBase = computeDramaFingerprint(pseudoEps);
-    const cached =
-      loadCachedSubtitles(`mashup_dual_${fpBase}`) ?? loadCachedSubtitles(`mashup_${fpBase}`);
-    if (cached && cached.lines.length > 0) {
-      subtitlesBySourceId = new Map();
-      for (let i = 0; i < activeSources.length; i++) {
-        const src = activeSources[i];
-        const ep = pseudoEps[i];
-        const lines = cached.lines
-          .filter((l) => l.episodeNum === i + 1)
-          .map((l) => ({
-            ...l,
-            absStartSec: Math.max(0, l.absStartSec - ep.absStartSec),
-            absEndSec: Math.max(0, l.absEndSec - ep.absStartSec),
-          }));
-        subtitlesBySourceId.set(src.id, lines);
-      }
-    }
+    subtitlesBySourceId = loadSessionAnalysisCache(session).subtitlesBySourceId;
   }
-  const result = await writeMashupMultiTimelineJianyingDraft({
+  const result = await jianyingWriter.writeMashupMultiTimelineJianyingDraft({
     draftsRoot,
     draftName,
     clips: session.clips,
@@ -1399,12 +751,15 @@ export async function exportMashupSessionToMp4(
 ): Promise<ExportMp4ResultDto> {
   const session = loadMashupSession(input.sessionId);
   if (!session) throw new Error("找不到混剪会话，请先生成混剪方案");
+  assertNoBlockedClipsForExport(session.clips, input.clipNumbers);
+  // A subset is a delivery selection, not a way to bypass batch-wide uniqueness rules.
+  assertMashupValidationForExport(session, session.clips);
   const settings = getAppSettings();
   const runMedia = <T>(fn: () => Promise<T>) =>
     runtime?.mediaPool ? runtime.mediaPool.run(fn, runtime.signal) : fn();
 
   const res = await runMedia(() =>
-    exportMashupMp4Clips({
+    mashupRenderer.exportMashupMp4Clips({
       session,
       outputDir: input.outputDir,
       clipNumbers: input.clipNumbers,
@@ -1440,56 +795,3 @@ export async function exportMashupSessionToMp4(
   }
   return res;
 }
-
-export async function saveNewAssetBankEntry(input: {
-  id?: string;
-  kind: "outro" | "hook" | "bgm";
-  label: string;
-  filePath: string;
-  orientation?: "portrait" | "landscape";
-  durationSec?: number;
-  trimStartSec?: number;
-  trimEndSec?: number;
-  dramaTitle?: string;
-  tags?: string[];
-}): Promise<AssetBankEntryDto[]> {
-  const resolved = path.resolve(input.filePath);
-  if (!fs.existsSync(resolved)) {
-    throw new Error(`找不到素材文件：${resolved}`);
-  }
-  let orientation = input.orientation;
-  let durationSec = input.durationSec;
-  if (!orientation || !durationSec) {
-    const meta = await probeMedia(resolved);
-    orientation = orientation ?? (meta.width >= meta.height ? "landscape" : "portrait");
-    durationSec = durationSec ?? Math.round(meta.durationSec * 100) / 100;
-  }
-
-  const list = listAssetBankEntries();
-  const entry: AssetBankEntryDto = {
-    id: input.id || `ast_${crypto.randomBytes(4).toString("hex")}`,
-    kind: input.kind,
-    label: input.label.trim(),
-    filePath: resolved,
-    orientation,
-    durationSec,
-    trimStartSec: input.trimStartSec,
-    trimEndSec: input.trimEndSec,
-    dramaTitle: input.dramaTitle,
-    tags: input.tags ?? [],
-    createdAt: new Date().toISOString(),
-  };
-
-  const idx = list.findIndex((e) => e.id === entry.id);
-  if (idx >= 0) list[idx] = entry;
-  else list.unshift(entry);
-  return saveAssetBankEntries(list);
-}
-
-export function removeAssetBankEntry(id: string): AssetBankEntryDto[] {
-  const next = listAssetBankEntries().filter((e) => e.id !== id);
-  return saveAssetBankEntries(next);
-}
-
-// Re-export CutPlanSessionDto type usage helper to keep lint quiet
-export type _AnySession = CutPlanSessionDto | MashupPlanSessionDto;

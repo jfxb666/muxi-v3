@@ -20,6 +20,7 @@ import type {
   AiModelRoutingDto,
   AiProviderConfigDto,
   AiProviderRegistryDto,
+  AiTelemetrySummaryDto,
   MagpieDetectResultDto,
 } from "../../../shared/duanju-ipc";
 
@@ -62,6 +63,21 @@ export function ProviderRegistryPanel({
   // Link / JSON import box
   const [showPayloadImport, setShowPayloadImport] = useState(false);
   const [payloadText, setPayloadText] = useState("");
+  const [aiTelemetry, setAiTelemetry] = useState<AiTelemetrySummaryDto | null>(null);
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
+
+  const loadAiTelemetry = async () => {
+    try {
+      const summary = await window.muxi.getAiTelemetry({ sinceDays: 30 });
+      setAiTelemetry(summary);
+    } catch {
+      // ignore if preload unavailable in unit smoke
+    }
+  };
+
+  useEffect(() => {
+    void loadAiTelemetry();
+  }, []);
 
   useEffect(() => {
     if (!selectedId && providers.length > 0) {
@@ -887,6 +903,80 @@ export function ProviderRegistryPanel({
         <span>
           故障备用链：<strong className="tabular-nums">{routing.fallbackChain.length}</strong> 个
         </span>
+      </div>
+
+      {/* Historical AI Call Reliability & Token Telemetry (Stage C) */}
+      <div className="ios-subcard p-3 space-y-2 text-[11.5px]" data-testid="provider-ai-telemetry">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setTelemetryOpen((v) => !v)}
+            className="font-semibold flex items-center gap-1.5 text-left"
+            style={{ color: "var(--ios-label)" }}
+          >
+            <Sparkles size={12} style={{ color: "var(--ios-ai-text)" }} />
+            <span>
+              近 30 天 AI 调用成功率与 Token 统计：
+              {aiTelemetry && aiTelemetry.totalCalls > 0
+                ? ` 成功 ${aiTelemetry.succeededCalls}/${aiTelemetry.totalCalls} 次（${aiTelemetry.successRatePct.toFixed(1)}%）· 合计 ${aiTelemetry.totalTokens.toLocaleString()} tokens`
+                : " 暂无云端调用记录"}
+            </span>
+          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void loadAiTelemetry()}
+              className="ios-btn-glass px-2 py-0.5 text-[10.5px] flex items-center gap-1"
+            >
+              <RefreshCw size={10} />
+              <span>刷新</span>
+            </button>
+            {aiTelemetry && aiTelemetry.totalCalls > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await window.muxi.resetAiTelemetry();
+                  setStatusMsg(`已清空 ${res.cleared} 条历史 AI 调用统计记录`);
+                  await loadAiTelemetry();
+                }}
+                className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
+              >
+                清空统计
+              </button>
+            )}
+          </div>
+        </div>
+        {telemetryOpen && aiTelemetry && aiTelemetry.totalCalls > 0 && (
+          <div className="space-y-1.5 pt-1 text-[11px]" style={{ color: "var(--ios-label-2)" }}>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              <span>Prompt: {aiTelemetry.promptTokens.toLocaleString()}</span>
+              <span>Completion: {aiTelemetry.completionTokens.toLocaleString()}</span>
+              <span>截断(length): {aiTelemetry.finishLengthCount}</span>
+              <span>JSON自愈: {aiTelemetry.jsonRepairedCount}</span>
+              <span>故障转移: {aiTelemetry.fallbackCount}</span>
+              <span>均耗时: {(aiTelemetry.avgLatencyMs / 1000).toFixed(2)}s</span>
+            </div>
+            {aiTelemetry.byModel.length > 0 && (
+              <div className="space-y-1">
+                {aiTelemetry.byModel.slice(0, 6).map((m) => (
+                  <div
+                    key={`${m.providerName}::${m.model}`}
+                    className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded-lg"
+                    style={{ background: "var(--ios-inset)" }}
+                  >
+                    <span className="font-mono truncate">
+                      {m.providerName} / {m.model}
+                    </span>
+                    <span className="tabular-nums">
+                      {m.succeeded}/{m.calls} ({m.successRatePct.toFixed(0)}%) ·{" "}
+                      {m.totalTokens.toLocaleString()} tok · {(m.avgLatencyMs / 1000).toFixed(1)}s
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {statusMsg && (

@@ -82,6 +82,8 @@ export function useMuxiWorkflow(options?: {
   const [foregroundJobId, setForegroundJobId] = useState<string | null>(null);
   const foregroundJobIdRef = useRef<string | null>(null);
   foregroundJobIdRef.current = foregroundJobId;
+  const batchAudioGainInFlightRef = useRef(false);
+  const healthRepairInFlightRef = useRef(false);
 
   // RunLog drawer state
   const [runLogOpen, setRunLogOpen] = useState(false);
@@ -622,19 +624,31 @@ export function useMuxiWorkflow(options?: {
   };
 
   const handleBatchAudioGainChange = async (audioGainDb: number) => {
-    if (!session) return;
+    if (!session || batchAudioGainInFlightRef.current) return;
+    batchAudioGainInFlightRef.current = true;
+    setErrorBanner(null);
+    let latest = session;
+    const total = session.rows.length;
+    let completed = 0;
     try {
-      let latest = session;
       for (const r of session.rows) {
-        latest = await window.muxi.updateClipRow({
-          sessionId: session.sessionId,
-          clipNo: r.no,
-          audioGainDb,
-        });
+        try {
+          latest = await window.muxi.updateClipRow({
+            sessionId: session.sessionId,
+            clipNo: r.no,
+            audioGainDb,
+          });
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          const message = `批量音量已完成 ${completed}/${total} 条，在第 ${r.no} 条失败：${detail}`;
+          setErrorBanner(message);
+          throw new Error(message);
+        }
+        completed += 1;
+        setSession(latest);
       }
-      setSession(latest);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      batchAudioGainInFlightRef.current = false;
     }
   };
 
@@ -955,6 +969,44 @@ export function useMuxiWorkflow(options?: {
     setEnv(envLatest);
   };
 
+  const handleRepairClipHealth = async (clipNo: number) => {
+    if (!session || healthRepairInFlightRef.current) return;
+    healthRepairInFlightRef.current = true;
+    setErrorBanner(null);
+    try {
+      const updated = (await window.muxi.repairClipHealth({
+        sessionId: session.sessionId,
+        workflowKind: "series",
+        clipNo,
+      })) as CutPlanSessionDto;
+      setSession(updated);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+      throw err;
+    } finally {
+      healthRepairInFlightRef.current = false;
+    }
+  };
+
+  const handleRepairAllHealth = async () => {
+    if (!session || healthRepairInFlightRef.current) return;
+    healthRepairInFlightRef.current = true;
+    setErrorBanner(null);
+    try {
+      const updated = (await window.muxi.repairClipHealth({
+        sessionId: session.sessionId,
+        workflowKind: "series",
+        repairAll: true,
+      })) as CutPlanSessionDto;
+      setSession(updated);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+      throw err;
+    } finally {
+      healthRepairInFlightRef.current = false;
+    }
+  };
+
   return {
     activeView,
     setActiveView: navigateToView,
@@ -1094,6 +1146,8 @@ export function useMuxiWorkflow(options?: {
     handleSpawnVariant,
     handleSwapEnding,
     handleDeleteClip,
+    handleRepairClipHealth,
+    handleRepairAllHealth,
     handleRefreshJianyingStatus,
     handleCloseJianying,
     handleLaunchJianying,

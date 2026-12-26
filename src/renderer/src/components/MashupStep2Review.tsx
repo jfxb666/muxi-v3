@@ -2,9 +2,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  ChevronDown,
-  ChevronUp,
-  Clapperboard,
   Clock,
   FileText,
   Film,
@@ -14,7 +11,6 @@ import {
   Music,
   RefreshCw,
   Scissors,
-  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -22,22 +18,27 @@ import {
   Unlock,
   Volume2,
   Waves,
-  X,
   Zap,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import type {
   HookTitleStyle,
   MashupAiQualityMode,
   MashupDepthMode,
+  MashupMidSplicePointDto,
   MashupPlanSessionDto,
+  MashupSegmentDto,
   PreviewClipVideoResultDto,
   SynthesizeHookVoiceoverResultDto,
 } from "../../../shared/duanju-ipc";
+import { BatchHealthBanner, ClipHealthBadge, ClipHealthChecklist } from "./ClipHealthBadge";
+import { MashupReviewToolbar, type MashupReviewFilterMode } from "./MashupReviewToolbar";
+import { MashupSourceForensicsPanel } from "./MashupSourceForensicsPanel";
+import { MashupVideoPreviewModal } from "./MashupVideoPreviewModal";
 import type { ToastTone } from "./ToastHost";
 import { VolumeGainSlider } from "./VolumeGainSlider";
 import { WaveformTrimBar } from "./WaveformTrimBar";
+import { useMashupSessionMutationBusy } from "../hooks/useMashupWorkflow";
 
 interface MashupStep2ReviewProps {
   session: MashupPlanSessionDto;
@@ -78,17 +79,24 @@ interface MashupStep2ReviewProps {
       voiceoverText?: string;
       voiceoverVolumeDb?: number;
       deleteClip?: boolean;
+      locked?: boolean;
     },
   ) => Promise<void>;
-  onBatchUpdateClips?: (patch: {
-    userVolumeGainDb?: number;
-    enableSmartFrameDrop?: boolean;
-    enableFlashTransition?: boolean;
-    enableHookTitleBanner?: boolean;
-    hookTitleStyle?: HookTitleStyle;
-    bgmFilePath?: string | null;
-    bgmVolumeDb?: number;
-  }) => Promise<void>;
+  onBatchUpdateClips?: (
+    patch: {
+      userVolumeGainDb?: number;
+      enableSmartFrameDrop?: boolean;
+      enableFlashTransition?: boolean;
+      enableHookTitleBanner?: boolean;
+      hookTitleStyle?: HookTitleStyle;
+      bgmFilePath?: string | null;
+      bgmVolumeDb?: number;
+      locked?: boolean;
+    },
+    onProgress?: (completed: number, total: number) => void,
+  ) => Promise<void>;
+  onRepairClipHealth?: (clipNo: number) => Promise<void>;
+  onRepairAllHealth?: () => Promise<void>;
   onSynthesizeVoiceover?: (
     clipNo: number,
     text: string,
@@ -104,12 +112,58 @@ function fmtSec(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function originLabel(origin?: string): { text: string; tone: "ai" | "green" | "orange" | "blue" } {
+export function originLabel(
+  origin?: string,
+): { text: string; tone: "ai" | "green" | "orange" | "blue" | "neutral" } {
   if (origin === "ai_vision_director") return { text: "视觉+文本导演", tone: "ai" };
   if (origin === "ai_director") return { text: "AI 导演", tone: "ai" };
   if (origin === "critic_repaired") return { text: "Critic 终审优化", tone: "green" };
   if (origin === "user_edited") return { text: "人工精修", tone: "blue" };
+  if (!origin) return { text: "旧会话 · 来源未知", tone: "neutral" };
   return { text: "离线规则降级", tone: "orange" };
+}
+
+function formatSourceRange(seg: MashupSegmentDto): string {
+  return `${seg.sourceId} (${seg.trimStartSec.toFixed(1)}–${seg.trimEndSec.toFixed(1)}s)`;
+}
+
+export function findMatchingSplicePoint(
+  points: MashupMidSplicePointDto[],
+  previous: MashupSegmentDto,
+  next: MashupSegmentDto,
+): MashupMidSplicePointDto | undefined {
+  return points
+    .flatMap((point) => {
+      if (point.sourceIdA === previous.sourceId && point.sourceIdB === next.sourceId) {
+        return [{
+          point,
+          distance: Math.abs(point.timeA - previous.trimEndSec) + Math.abs(point.timeB - next.trimStartSec),
+        }];
+      }
+      if (point.sourceIdB === previous.sourceId && point.sourceIdA === next.sourceId) {
+        return [{
+          point,
+          distance: Math.abs(point.timeB - previous.trimEndSec) + Math.abs(point.timeA - next.trimStartSec),
+        }];
+      }
+      return [];
+    })
+    .sort((a, b) => a.distance - b.distance)
+    .find((candidate) => candidate.distance <= 2)?.point;
+}
+
+export function reconcileLockedClipNos(
+  current: number[],
+  sessionChanged: boolean,
+  clips: Array<{ no: number; locked?: boolean }>,
+): number[] {
+  if (sessionChanged) return clips.filter((clip) => clip.locked).map((clip) => clip.no);
+  const available = new Set(clips.map((clip) => clip.no));
+  const persisted = clips.filter((clip) => clip.locked).map((clip) => clip.no);
+  return Array.from(new Set([
+    ...current.filter((clipNo) => available.has(clipNo)),
+    ...persisted,
+  ])).sort((a, b) => a - b);
 }
 
 export function MashupStep2Review({
@@ -124,6 +178,8 @@ export function MashupStep2Review({
   onRerunAi,
   onUpdateSourceBoundary,
   onUpdateClip,
+  onRepairClipHealth,
+  onRepairAllHealth,
   onBatchUpdateClips,
   onSynthesizeVoiceover,
   onPreviewAudio,
@@ -147,14 +203,78 @@ export function MashupStep2Review({
   const [voBusyClip, setVoBusyClip] = useState<number | null>(null);
   const [voAudioPreviewByClip, setVoAudioPreviewByClip] = useState<Record<number, string>>({});
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterMode, setFilterMode] = useState<"all" | "locked" | "unlocked" | "attention">("all");
+  const [filterMode, setFilterMode] = useState<MashupReviewFilterMode>("all");
+  const [repairingClipNo, setRepairingClipNo] = useState<number | null>(null);
+  const [repairingAll, setRepairingAll] = useState(false);
+  const repairingClipRef = useRef<number | null>(null);
+  const repairingAllRef = useRef(false);
   const [focusedClipNo, setFocusedClipNo] = useState<number | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const batchBusyRef = useRef(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    label: string;
+    completed: number;
+    total: number;
+  } | null>(null);
+  const lockSessionIdRef = useRef(session.sessionId);
+  const workflowMutationBusy = useMashupSessionMutationBusy();
+  const singleMutationRef = useRef(false);
+  const [singleMutationBusy, setSingleMutationBusy] = useState(false);
+  const sessionMutationBusy =
+    workflowMutationBusy ||
+    singleMutationBusy ||
+    batchBusy ||
+    repairingAll ||
+    repairingClipNo !== null ||
+    voBusyClip !== null;
+
+  async function runSingleMutation<T>(action: () => Promise<T>, label: string): Promise<T | undefined> {
+    if (
+      workflowMutationBusy ||
+      singleMutationRef.current ||
+      batchBusyRef.current ||
+      repairingAllRef.current ||
+      repairingClipRef.current !== null
+    ) {
+      onToast?.(`${label}未执行：另一项会话变更正在进行，请等待完成后再操作`, "info");
+      return undefined;
+    }
+    singleMutationRef.current = true;
+    setSingleMutationBusy(true);
+    try {
+      return await action();
+    } catch (err) {
+      onToast?.(`${label}失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+      return undefined;
+    } finally {
+      singleMutationRef.current = false;
+      setSingleMutationBusy(false);
+    }
+  }
+
+  const runUpdateClip = async (
+    clipNo: number,
+    patch: Parameters<MashupStep2ReviewProps["onUpdateClip"]>[1],
+  ) => {
+    const updated = await runSingleMutation(async () => {
+      await onUpdateClip(clipNo, patch);
+      return true;
+    }, `更新第 ${clipNo} 条`);
+    return updated === true;
+  };
 
   const visibleClips = session.clips.filter((clip) => {
     if (filterMode === "locked" && !lockedClipNos.includes(clip.no)) return false;
     if (filterMode === "unlocked" && lockedClipNos.includes(clip.no)) return false;
-    if (filterMode === "attention" && clip.durationCompliant !== false && clip.audioCheckOk) return false;
+    if (
+      filterMode === "attention" &&
+      clip.durationCompliant !== false &&
+      clip.audioCheckOk &&
+      clip.audioCheckStatus !== "unverified" &&
+      clip.audioCheckStatus !== "failed"
+    ) return false;
+    if (filterMode === "blocked" && clip.health?.status !== "blocked") return false;
+    if (filterMode === "repaired" && clip.health?.status !== "repaired_warn") return false;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -191,37 +311,197 @@ export function MashupStep2Review({
         document
           .getElementById(`muxi-mashup-card-${nextNo}`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const targetClip = visibleClips.find((c) => c.no === focusedClipNo) ?? visibleClips[0];
+        if (targetClip) {
+          setFocusedClipNo(targetClip.no);
+          void onPreviewAudio(targetClip.no, targetClip.midSpliceCount > 0 ? "mid_splice" : "hook_splice");
+        }
       } else if (e.key.toLowerCase() === "l" && !e.ctrlKey && !e.metaKey && !e.altKey && focusedClipNo !== null) {
         e.preventDefault();
         toggleLockClip(focusedClipNo);
+      } else if (
+        e.key.toLowerCase() === "r" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        focusedClipNo !== null &&
+        onRepairClipHealth
+      ) {
+        e.preventDefault();
+        void runClipRepair(focusedClipNo);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [videoPreview, visibleClips, focusedClipNo]);
+  }, [videoPreview, visibleClips, focusedClipNo, onPreviewAudio, onRepairClipHealth]);
 
   const runBatchPatch = async (
     label: string,
     patch: Parameters<NonNullable<MashupStep2ReviewProps["onBatchUpdateClips"]>>[0],
+    callbacks?: {
+      onStart?: () => void;
+      onProgress?: (completed: number, total: number) => void;
+      onSuccess?: (completed: number) => void;
+      onError?: (completed: number, error: unknown) => void;
+    },
   ) => {
-    if (!onBatchUpdateClips || batchBusy) return;
+    if (!onBatchUpdateClips) return;
+    if (
+      batchBusyRef.current ||
+      workflowMutationBusy ||
+      singleMutationRef.current ||
+      repairingAllRef.current ||
+      repairingClipRef.current !== null
+    ) {
+      onToast?.("上一项批量处理尚未完成，请等待当前进度结束后再操作", "info");
+      return;
+    }
+    if (session.clips.length === 0) {
+      onToast?.("当前没有可批量处理的混剪条", "warn");
+      return;
+    }
+    batchBusyRef.current = true;
     setBatchBusy(true);
+    setBatchProgress({ label, completed: 0, total: session.clips.length });
+    let completedCount = 0;
+    callbacks?.onStart?.();
     try {
-      await onBatchUpdateClips(patch);
+      await onBatchUpdateClips(patch, (nextCompleted, total) => {
+        completedCount = nextCompleted;
+        setBatchProgress({ label, completed: nextCompleted, total });
+        callbacks?.onProgress?.(nextCompleted, total);
+      });
+      completedCount = session.clips.length;
+      callbacks?.onSuccess?.(completedCount);
       onToast?.(`${label}（已同步应用到全部 ${session.clips.length} 条）`, "success");
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(`批量处理失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+      callbacks?.onError?.(completedCount, err);
     } finally {
+      batchBusyRef.current = false;
       setBatchBusy(false);
+      setBatchProgress(null);
+    }
+  };
+
+  const runBatchLockAll = async () => {
+    if (!onBatchUpdateClips) {
+      onToast?.("全部锁定/解锁未执行：当前缺少会话持久化接口", "warn");
+      return;
+    }
+    const allClipNos = session.clips.map((clip) => clip.no);
+    const nextLocked = lockedClipNos.length < allClipNos.length;
+    const previousLocked = new Set(lockedClipNos);
+    const succeeded = new Set<number>();
+    const label = nextLocked ? "全部锁定" : "全部解锁";
+    await runBatchPatch(label, { locked: nextLocked }, {
+      onStart: () => setLockedClipNos(nextLocked ? allClipNos : []),
+      onProgress: (completed) => {
+        succeeded.clear();
+        allClipNos.slice(0, completed).forEach((clipNo) => succeeded.add(clipNo));
+      },
+      onSuccess: () => setLockedClipNos(nextLocked ? allClipNos : []),
+      onError: (completed) => {
+        setLockedClipNos(
+          allClipNos.filter((clipNo) =>
+            succeeded.has(clipNo) ? nextLocked : previousLocked.has(clipNo),
+          ),
+        );
+        onToast?.(
+          `${label}仅成功持久化 ${completed}/${allClipNos.length} 条，已回滚 ${allClipNos.length - completed} 个未成功项的本地锁态，请解决错误后重试`,
+          "warn",
+        );
+      },
+    });
+  };
+
+  const runClipRepair = async (clipNo: number) => {
+    if (!onRepairClipHealth) return;
+    if (
+      repairingAllRef.current ||
+      repairingClipRef.current !== null ||
+      workflowMutationBusy ||
+      singleMutationRef.current ||
+      batchBusyRef.current
+    ) {
+      onToast?.("已有修复/复检任务正在处理，请等待完成后再操作", "info");
+      return;
+    }
+    repairingClipRef.current = clipNo;
+    setRepairingClipNo(clipNo);
+    try {
+      await onRepairClipHealth(clipNo);
+      onToast?.(`第 ${clipNo} 条已完成体检与自动修复/复检`, "success");
+    } catch (err) {
+      onToast?.(
+        `第 ${clipNo} 条修复/复检失败：${err instanceof Error ? err.message : String(err)}`,
+        "warn",
+      );
+    } finally {
+      repairingClipRef.current = null;
+      setRepairingClipNo(null);
+    }
+  };
+
+  const runRepairAll = async () => {
+    if (!onRepairAllHealth) return;
+    if (
+      repairingAllRef.current ||
+      repairingClipRef.current !== null ||
+      workflowMutationBusy ||
+      singleMutationRef.current ||
+      batchBusyRef.current
+    ) {
+      onToast?.("已有修复/复检任务正在处理，请等待完成后再操作", "info");
+      return;
+    }
+    repairingAllRef.current = true;
+    setRepairingAll(true);
+    try {
+      await onRepairAllHealth();
+      onToast?.("整批修复/复检已完成，请按最新体检结果处理剩余拦截或提醒", "success");
+    } catch (err) {
+      onToast?.(`整批修复/复检失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+    } finally {
+      repairingAllRef.current = false;
+      setRepairingAll(false);
     }
   };
 
   useEffect(() => {
-    setLockedClipNos(session.clips.filter((c) => c.locked).map((c) => c.no));
+    const sessionChanged = lockSessionIdRef.current !== session.sessionId;
+    lockSessionIdRef.current = session.sessionId;
+    setLockedClipNos((current) => {
+      const next = reconcileLockedClipNos(current, sessionChanged, session.clips);
+      return next.length === current.length && next.every((clipNo, index) => clipNo === current[index])
+        ? current
+        : next;
+    });
   }, [session.sessionId, session.clips]);
 
-  const toggleLockClip = (no: number) =>
-    setLockedClipNos((prev) => (prev.includes(no) ? prev.filter((x) => x !== no) : [...prev, no]));
+  useEffect(() => {
+    if (filterMode === "blocked" && (session.healthSummary?.blockedCount ?? 0) === 0) {
+      setFilterMode("all");
+    } else if (filterMode === "repaired" && (session.healthSummary?.repairedWarnCount ?? 0) === 0) {
+      setFilterMode("all");
+    }
+  }, [filterMode, session.healthSummary?.blockedCount, session.healthSummary?.repairedWarnCount]);
+
+  const toggleLockClip = (no: number) => {
+    if (sessionMutationBusy || singleMutationRef.current || !session.clips.some((clip) => clip.no === no)) return;
+    const wasLocked = lockedClipNos.includes(no);
+    const nextLocked = !wasLocked;
+    setLockedClipNos((prev) => (nextLocked ? [...prev, no] : prev.filter((clipNo) => clipNo !== no)));
+    void runUpdateClip(no, { locked: nextLocked }).then((persisted) => {
+      if (persisted) return;
+      setLockedClipNos((current) => {
+        if (wasLocked) return current.includes(no) ? current : [...current, no].sort((a, b) => a - b);
+        return current.filter((clipNo) => clipNo !== no);
+      });
+    });
+  };
 
   const handleResetFingerprints = async () => {
     setClearingFp(true);
@@ -236,6 +516,22 @@ export function MashupStep2Review({
   };
 
   const unlockedCount = Math.max(0, session.clips.length - lockedClipNos.length);
+  const uncheckedClipCount = session.healthSummary?.uncheckedCount ??
+    session.clips.filter((clip) => !clip.health).length;
+  const checkedHealth = session.clips.flatMap((clip) => clip.health ? [clip.health] : []);
+  const displayHealthSummary = session.healthSummary || uncheckedClipCount > 0
+    ? {
+        total: session.clips.length,
+        readyCount: checkedHealth.filter((health) => health.status === "pass").length,
+        repairedWarnCount: checkedHealth.filter((health) => health.status === "repaired_warn").length,
+        blockedCount: checkedHealth.filter((health) => health.status === "blocked").length,
+        avgHealthScore: checkedHealth.length > 0
+          ? Math.round(checkedHealth.reduce((sum, health) => sum + health.score, 0) / checkedHealth.length)
+          : 0,
+        uncheckedCount: uncheckedClipCount,
+        gatePassRates: session.healthSummary?.gatePassRates ?? {},
+      }
+    : undefined;
 
   const activeSources = session.sources.filter((s) => !s.isDuplicateOfId);
   const toggleExpand = (no: number) =>
@@ -295,6 +591,21 @@ export function MashupStep2Review({
                 模型：{session.aiModelUsed}
               </span>
             )}
+            {session.aiTelemetry && session.aiTelemetry.calls > 0 && (
+              <span
+                data-testid="mashup-ai-telemetry-pill"
+                className="px-2.5 py-0.5 rounded-full font-semibold"
+                style={
+                  session.aiTelemetry.failed === 0
+                    ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
+                    : { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
+                }
+                title={`AI 调用 ${session.aiTelemetry.succeeded}/${session.aiTelemetry.calls} 成功（${session.aiTelemetry.successRatePct.toFixed(1)}%），Prompt ${session.aiTelemetry.promptTokens} + Completion ${session.aiTelemetry.completionTokens} = ${session.aiTelemetry.totalTokens} tokens`}
+              >
+                AI 成功 {session.aiTelemetry.succeeded}/{session.aiTelemetry.calls} ·{" "}
+                {session.aiTelemetry.totalTokens.toLocaleString()} tok
+              </span>
+            )}
             {(session.avoidedPublishedCount ?? 0) > 0 && (
               <span
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
@@ -304,7 +615,7 @@ export function MashupStep2Review({
                 <span>二刷防撞库：已避让历史 {session.avoidedPublishedCount} 条</span>
                 <button
                   type="button"
-                  disabled={clearingFp}
+                  disabled={clearingFp || sessionMutationBusy}
                   onClick={() => void handleResetFingerprints()}
                   className="underline ml-1 hover:opacity-80 disabled:opacity-40"
                 >
@@ -318,6 +629,7 @@ export function MashupStep2Review({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
+            disabled={sessionMutationBusy}
             onClick={onBackToStep1}
             className="ios-btn-glass ios-press px-3 py-1.5 text-[12px] font-medium flex items-center gap-1"
           >
@@ -326,8 +638,8 @@ export function MashupStep2Review({
           </button>
           <button
             type="button"
-            disabled={rerunningAi || (lockedClipNos.length > 0 && unlockedCount === 0)}
-            onClick={() => void onRerunAi(rerunMode, lockedClipNos)}
+            disabled={rerunningAi || sessionMutationBusy || (lockedClipNos.length > 0 && unlockedCount === 0)}
+            onClick={() => void runSingleMutation(() => onRerunAi(rerunMode, lockedClipNos), "AI 重审")}
             className="ios-btn-tinted ios-press px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
             title={
               lockedClipNos.length > 0
@@ -354,8 +666,10 @@ export function MashupStep2Review({
           </button>
           <button
             type="button"
+            disabled={sessionMutationBusy}
             onClick={onNextToStep3}
-            className="ios-btn-primary ios-press px-5 py-1.5 text-[12.5px] font-semibold flex items-center gap-1.5"
+            className="ios-btn-primary ios-press px-5 py-1.5 text-[12.5px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            title={sessionMutationBusy ? "会话变更完成后才能进入导出，避免导出中间态" : undefined}
           >
             <span>下一步：剪映草稿 / 批量导出</span>
             <ArrowRight size={14} />
@@ -363,374 +677,66 @@ export function MashupStep2Review({
         </div>
       </div>
 
-      {/* Zero-Silent-Fallback Prominent Degradation Alert with 1-Click Re-run AI */}
-      {session.aiDegradedReason && (
-        <div
-          className="rounded-2xl px-4 py-3 text-[12.5px] flex flex-wrap items-center justify-between gap-3"
-          style={{
-            background: "var(--ios-orange-tint)",
-            border: "1px solid var(--ios-orange-border)",
-            color: "var(--ios-orange-text)",
+      {/* Independent Clip Quality Oracle Batch Banner */}
+      {displayHealthSummary && (
+        <BatchHealthBanner
+          summary={displayHealthSummary}
+          uncheckedCount={uncheckedClipCount}
+          onFilterBlocked={() => setFilterMode("blocked")}
+          onFilterRepaired={() => setFilterMode("repaired")}
+          repairingAll={repairingAll}
+          mutationBusy={sessionMutationBusy}
+          onRepairAll={onRepairAllHealth ? () => void runRepairAll() : undefined}
+        />
+      )}
+
+      <fieldset disabled={sessionMutationBusy} className="contents">
+        <MashupSourceForensicsPanel
+          session={session}
+          activeSources={activeSources}
+          showDirectorReport={showDirectorReport}
+          onToggleDirectorReport={() => setShowDirectorReport((v) => !v)}
+          showSources={showSources}
+          onToggleSources={() => setShowSources((v) => !v)}
+          rerunMode={rerunMode}
+          onChangeRerunMode={setRerunMode}
+          rerunningAi={rerunningAi}
+          lockedClipNos={lockedClipNos}
+          unlockedCount={unlockedCount}
+          playingNote={playingNote}
+          onRerunAi={async (mode, locks) => {
+            await runSingleMutation(() => onRerunAi(mode, locks), "AI 重审");
           }}
-        >
-          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            <AlertTriangle size={16} className="shrink-0 mt-0.5" />
-            <div className="space-y-0.5 min-w-0">
-              <div className="font-bold">本次未成功调用云端 AI 导演，已诚实降级为本地双轨字幕求解器</div>
-              <div className="text-[12px] opacity-90 select-text">{session.aiDegradedReason}</div>
-              <div className="text-[11px] opacity-80">
-                提示：可先在右上角切换可用模型，再点右侧按钮一键重审，无需重扫素材。
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <select
-              value={rerunMode}
-              onChange={(e) => setRerunMode(e.target.value as MashupAiQualityMode)}
-              className="ios-input px-2 py-1 text-[11.5px]"
-              disabled={rerunningAi}
-            >
-              <option value="director_deep">满血 AI 导演</option>
-              <option value="vision_director">视觉+文本双模态</option>
-            </select>
-            <button
-              type="button"
-              disabled={rerunningAi || (lockedClipNos.length > 0 && unlockedCount === 0)}
-              onClick={() => void onRerunAi(rerunMode, lockedClipNos)}
-              className="ios-btn-primary ios-press px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
-            >
-              {rerunningAi ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-              <span>
-                {rerunningAi
-                  ? "正在重新调用 AI…"
-                  : lockedClipNos.length > 0
-                  ? `仅重审未锁定 (${unlockedCount} 条)`
-                  : "一键重新 AI 导演审核"}
-              </span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* AI Director Full-Story Report */}
-      {session.directorReport && (
-        <section className="ios-card overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setShowDirectorReport((v) => !v)}
-            className="w-full px-4 py-3 flex items-center justify-between text-[13px] font-bold"
-          >
-            <span className="flex items-center gap-2">
-              <Clapperboard size={15} style={{ color: "var(--ios-ai-text)" }} />
-              <span>AI 首席编剧 · 全剧剧情拆解与前贴/悬念池（{session.directorReport.topHooks.length} 个前贴 · {session.directorReport.topCliffhangers.length} 个悬念尾）</span>
-            </span>
-            {showDirectorReport ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-          </button>
-          {showDirectorReport && (
-            <div className="px-4 pb-4 pt-2 border-t space-y-2.5 text-[12px]" style={{ borderColor: "var(--ios-separator)" }}>
-              <div>
-                <strong style={{ color: "var(--ios-ai-text)" }}>核心卖点：</strong>
-                <span>{session.directorReport.logline}</span>
-              </div>
-              {session.directorReport.mainPlot && (
-                <div className="leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-                  <strong style={{ color: "var(--ios-label)" }}>全剧脉络：</strong>
-                  {session.directorReport.mainPlot}
-                </div>
-              )}
-              {session.directorReport.characterConflicts.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {session.directorReport.characterConflicts.map((c, i) => (
-                    <span
-                      key={i}
-                      className="px-2.5 py-0.5 rounded-full text-[11px]"
-                      style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
-                    >
-                      {c}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {session.directorReport.storyEntryGroups.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {session.directorReport.storyEntryGroups.map((g, i) => (
-                    <div key={i} className="ios-subcard px-2.5 py-1.5 text-[11px]">
-                      <span className="font-semibold" style={{ color: "var(--ios-blue-text)" }}>
-                        {g.label}
-                      </span>{" "}
-                      <span className="font-mono opacity-80">({g.sourceIds.join(", ")})</span>
-                      {g.description && <span style={{ color: "var(--ios-label-3)" }}> — {g.description}</span>}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {!session.directorReport && session.aiSummary && (
-        <div className="ios-card px-4 py-3 text-[12.5px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-          <strong style={{ color: "var(--ios-label)" }}>混剪总览：</strong>
-          {session.aiSummary}
-        </div>
-      )}
-
-      {playingNote && (
-        <div
-          className="rounded-xl px-3.5 py-2 text-[12px] font-semibold flex items-center gap-2"
-          style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-        >
-          <Volume2 size={14} />
-          <span>{playingNote}</span>
-        </div>
-      )}
-
-      {/* Collapsible Source Forensics & Boundary Tuning Table */}
-      <section className="ios-card overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setShowSources((v) => !v)}
-          className="w-full px-4 py-3 flex items-center justify-between text-[13px] font-semibold"
-        >
-          <span>
-            源素材体检 & 前贴/尾卡分界点微调（共 {session.sources.length} 源 · 有效 {activeSources.length} · 剔除重复 {session.validation.duplicateSourcesSkipped} · 兼容换源点 {session.splicePoints.filter((s) => s.compatible).length}/{session.splicePoints.length}）
-          </span>
-          {showSources ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-        </button>
-
-        {showSources && (
-          <div className="px-4 pb-4 space-y-2 border-t pt-3" style={{ borderColor: "var(--ios-separator)" }}>
-            {session.sources.map((src) => (
-              <div
-                key={`${session.sessionId}-${src.id}`}
-                className="ios-subcard px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
-                style={src.isDuplicateOfId ? { opacity: 0.55 } : undefined}
-              >
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  {src.thumbDataUrl && (
-                    <img
-                      src={src.thumbDataUrl}
-                      alt={src.fileName}
-                      className="w-8 h-12 rounded object-cover shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <div className="font-semibold truncate">{src.fileName}</div>
-                    <div className="text-[10.5px] flex flex-wrap gap-2" style={{ color: "var(--ios-label-3)" }}>
-                      <span>{src.id}</span>
-                      <span>{src.width}×{src.height} ({src.effectiveOrientation === "landscape" ? "横" : "竖"})</span>
-                      <span>画质 {src.qualityScore}</span>
-                      <span>总长 {src.durationSec.toFixed(1)}s</span>
-                      {src.relativeSpeedRatio && Math.abs(src.relativeSpeedRatio - 1) >= 0.05 && (
-                        <span style={{ color: "var(--ios-orange-text)" }}>
-                          相对倍速 {src.relativeSpeedRatio.toFixed(2)}×
-                        </span>
-                      )}
-                      {src.loudnessLufs !== null && <span>{src.loudnessLufs} LUFS</span>}
-                      {src.isDuplicateOfId && <span>⏭ 重复/低清副本(={src.isDuplicateOfId})</span>}
-                      {src.activeCrop && (
-                        <span style={{ color: "var(--ios-ai-text)" }}>
-                          ✂ 去黑边 {src.activeCrop.w}×{src.activeCrop.h}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {!src.isDuplicateOfId && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <label className="flex items-center gap-1">
-                      <span className="text-[10.5px]" style={{ color: "var(--ios-label-3)" }}>前贴终点(s)</span>
-                      <input
-                        key={`${session.sessionId}-${src.id}-hook-${src.hookEndSec}`}
-                        type="number"
-                        step={0.2}
-                        min={0}
-                        max={src.durationSec - 10}
-                        defaultValue={src.hookEndSec}
-                        onBlur={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && Math.abs(v - src.hookEndSec) > 0.05) {
-                            void onUpdateSourceBoundary(src.id, { hookEndSec: v });
-                          }
-                        }}
-                        className="ios-input w-16 px-1.5 py-0.5 text-[11px] tabular-nums"
-                      />
-                    </label>
-                    <label className="flex items-center gap-1">
-                      <span className="text-[10.5px]" style={{ color: "var(--ios-label-3)" }}>去尾卡点(s)</span>
-                      <input
-                        key={`${session.sessionId}-${src.id}-cta-${src.ctaTrimStartSec}`}
-                        type="number"
-                        step={0.2}
-                        min={10}
-                        max={src.durationSec}
-                        defaultValue={src.ctaTrimStartSec}
-                        onBlur={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && Math.abs(v - src.ctaTrimStartSec) > 0.05) {
-                            void onUpdateSourceBoundary(src.id, { ctaTrimStartSec: v });
-                          }
-                        }}
-                        className="ios-input w-16 px-1.5 py-0.5 text-[11px] tabular-nums"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+          onUpdateSourceBoundary={async (sourceId, patch) => {
+            await runSingleMutation(() => onUpdateSourceBoundary(sourceId, patch), "源素材分界点更新");
+          }}
+        />
+      </fieldset>
 
       {/* v2.0 Batch Pro Packaging & Review Filter Toolbar */}
-      <section className="ios-card p-3.5 space-y-2.5 text-[11.5px]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {onBatchUpdateClips && (
-              <>
-                <button
-                  type="button"
-                  disabled={batchBusy}
-                  onClick={() =>
-                    void runBatchPatch("已全批开启深度过原创三板斧", {
-                      enableSmartFrameDrop: true,
-                      enableFlashTransition: true,
-                      enableHookTitleBanner: true,
-                    })
-                  }
-                  className="ios-btn-tinted ios-press px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-40"
-                  title="一键为全部混剪条开启：每 17 帧智能抽帧 + 0.12s 闪白转场 + 前 3 秒钩子大字"
-                >
-                  {batchBusy ? <Loader2 size={11} className="animate-spin" /> : <Zap size={11} />}
-                  <span>全批开过原创三板斧</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={batchBusy}
-                  onClick={async () => {
-                    const p = await window.muxi.pickFile("为全部混剪条统一铺设自动闪避 BGM", [
-                      "mp3",
-                      "wav",
-                      "m4a",
-                      "aac",
-                    ]);
-                    if (p) await runBatchPatch("已为全部混剪条铺设自动闪避 BGM", { bgmFilePath: p });
-                  }}
-                  className="ios-btn-glass ios-press px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-40"
-                >
-                  <Music size={11} />
-                  <span>全批配统一 BGM</span>
-                </button>
-                {session.clips.some((c) => Boolean(c.bgmFilePath)) && (
-                  <button
-                    type="button"
-                    disabled={batchBusy}
-                    onClick={() => void runBatchPatch("已清除全部条 BGM", { bgmFilePath: null })}
-                    className="ios-btn-glass ios-press px-2 py-1 text-[11px] disabled:opacity-40"
-                  >
-                    清全部 BGM
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                setExpandedClipNos(
-                  expandedClipNos.length >= session.clips.length
-                    ? []
-                    : session.clips.map((c) => c.no),
-                )
-              }
-              className="ios-btn-glass ios-press px-2.5 py-1 text-[11px] font-medium"
-            >
-              {expandedClipNos.length >= session.clips.length ? "全部收起" : "全部展开"}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setLockedClipNos(
-                  lockedClipNos.length >= session.clips.length
-                    ? []
-                    : session.clips.map((c) => c.no),
-                )
-              }
-              className="ios-btn-glass ios-press px-2.5 py-1 text-[11px] font-medium flex items-center gap-1"
-            >
-              {lockedClipNos.length >= session.clips.length ? <Unlock size={11} /> : <Lock size={11} />}
-              <span>
-                {lockedClipNos.length >= session.clips.length
-                  ? "全解锁"
-                  : `全锁 (${lockedClipNos.length}/${session.clips.length})`}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: "var(--ios-separator)" }}>
-          <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[220px]">
-            <div className="relative flex-1 max-w-[240px]">
-              <Search
-                size={12}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
-                style={{ color: "var(--ios-label-3)" }}
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜标题 / 前贴 / 结尾句…"
-                className="ios-input w-full pl-7 pr-2.5 py-1 text-[11.5px] select-text"
-              />
-            </div>
-            {(
-              [
-                { id: "all", label: `全部 (${session.clips.length})` },
-                { id: "locked", label: `已锁 (${lockedClipNos.length})` },
-                { id: "unlocked", label: `未锁 (${unlockedCount})` },
-                {
-                  id: "attention",
-                  label: `需关注 (${session.clips.filter((c) => c.durationCompliant === false || !c.audioCheckOk).length})`,
-                },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setFilterMode(f.id)}
-                className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold"
-                style={
-                  filterMode === f.id
-                    ? { background: "var(--ios-blue)", color: "#fff" }
-                    : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
-                }
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          {onBatchUpdateClips && (
-            <div className="w-full sm:w-auto sm:min-w-[240px]">
-              <VolumeGainSlider
-                valueDb={session.clips[0]?.userVolumeGainDb ?? 0}
-                label="全批人声音量"
-                ariaLabel="批量调节全部混剪条人声音量"
-                onCommit={(nextDb) =>
-                  void runBatchPatch(`全批人声音量已调至 ${nextDb > 0 ? `+${nextDb}` : nextDb} dB`, {
-                    userVolumeGainDb: nextDb,
-                  })
-                }
-              />
-            </div>
-          )}
-        </div>
-      </section>
+      <MashupReviewToolbar
+        session={session}
+        batchBusy={batchBusy}
+        sessionMutationBusy={sessionMutationBusy}
+        batchProgress={batchProgress}
+        expandedClipNos={expandedClipNos}
+        lockedClipNos={lockedClipNos}
+        unlockedCount={unlockedCount}
+        searchQuery={searchQuery}
+        filterMode={filterMode}
+        hasBatchUpdate={Boolean(onBatchUpdateClips)}
+        onRunBatchPatch={runBatchPatch}
+        onToggleExpandAll={() =>
+          setExpandedClipNos(
+            expandedClipNos.length >= session.clips.length
+              ? []
+              : session.clips.map((c) => c.no),
+          )
+        }
+        onToggleLockAll={runBatchLockAll}
+        onSearchChange={setSearchQuery}
+        onFilterModeChange={setFilterMode}
+      />
 
       {/* Mashup Clip Cards */}
       <div className="space-y-3">
@@ -749,9 +755,158 @@ export function MashupStep2Review({
               ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
               : origBadge.tone === "blue"
               ? { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
+              : origBadge.tone === "neutral"
+              ? { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
               : { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" };
 
           const durOk = clip.durationCompliant !== false;
+          const hookSegments = clip.segments.filter((seg) => seg.role === "hook");
+          const bodySegments = clip.segments.filter((seg) => seg.role === "body");
+          const outroSegments = clip.segments.filter((seg) => seg.role === "outro");
+          const hookSource = session.sources.find((source) => source.id === clip.hookSourceId);
+          const firstHookSegment = hookSegments[0];
+          const isLegacyMidHook = !clip.hookOrigin && (firstHookSegment?.trimStartSec ?? 0) > 10;
+          const isLegacyOpeningHook =
+            !clip.hookOrigin &&
+            firstHookSegment !== undefined &&
+            firstHookSegment.trimStartSec <= 1.0;
+          const isOpeningFallback =
+            clip.hookOrigin === "source_opening_fallback" ||
+            (!clip.hookOrigin && !isLegacyMidHook && hookSource?.hasDistinctHook === false);
+          const hookKind =
+            isOpeningFallback
+              ? "fallback"
+              : clip.hookOrigin === "ai_flash_forward" ||
+                  clip.hookOrigin === "local_flash_forward" ||
+                  isLegacyMidHook
+                ? "flash_forward"
+                : "stable";
+          const defaultHookType =
+            clip.hookOrigin === "source_opening_fallback"
+              ? "原片开场兜底（非独立前贴）"
+              : clip.hookOrigin === "asset_bank"
+                ? "资产库前贴"
+                : clip.hookOrigin === "opening_pre_roll"
+                  ? "真片头前贴"
+                  : clip.hookOrigin === "ai_flash_forward" || clip.hookOrigin === "local_flash_forward"
+                    ? "剧内倒叙前贴"
+                    : isLegacyMidHook
+                      ? "片中摘取前贴"
+                      : hookSource?.hasDistinctHook === false
+                        ? "原片开场兜底（旧会话·非独立前贴）"
+                        : "片头前贴（旧会话）";
+          const hookType = clip.hookOriginLabel?.trim() || defaultHookType;
+          const hookBadgeStyle =
+            hookKind === "fallback"
+              ? { background: "var(--ios-inset)", color: "var(--ios-orange-text)" }
+              : hookKind === "flash_forward"
+                ? clip.hookOrigin === "local_flash_forward" || isLegacyMidHook
+                  ? { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
+                  : { background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }
+                : clip.hookOrigin === "asset_bank"
+                  ? { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
+                  : { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" };
+          const hookSelectionReason = clip.hookSelectionReason?.trim()
+            ? clip.hookSelectionReason
+            : clip.hookOrigin === "opening_pre_roll" || isLegacyOpeningHook
+              ? hookSource?.hookReason
+              : undefined;
+          const bodyLeadText = clip.bodyLeadText || clip.hookToBodyBridge?.bodyLeadText;
+          const firstBodySegment = bodySegments[0];
+          const legacyHookToBodyDetail = firstHookSegment && firstBodySegment
+            ? `由 ${formatSourceRange(firstHookSegment)} 切入 ${formatSourceRange(firstBodySegment)} 正片区间`
+            : firstBodySegment
+              ? `正片从 ${formatSourceRange(firstBodySegment)} 开始`
+              : firstHookSegment
+                ? `当前仅记录 ${formatSourceRange(firstHookSegment)} 前贴，未提供独立正片区间`
+                : "当前会话未记录前贴与正片片段区间";
+          const rejectedComboNotes = (clip.rejectedComboNotes ?? []).filter(
+            (note) => Boolean(note.label?.trim() && note.whyWeaker?.trim()),
+          );
+          const hasDirectorReview = Boolean(
+            clip.whyThisCombo || clip.criticNote || rejectedComboNotes.length > 0,
+          );
+          const relayTransitions = clip.segments
+            .map((seg, index) => ({ seg, index }))
+            .filter(({ seg }) => seg.role === "body_splice")
+            .map(({ seg, index }) => {
+              const previous = clip.segments
+                .slice(0, index)
+                .reverse()
+                .find((candidate) => candidate.role !== "outro");
+              return {
+                seg,
+                previous,
+                point: previous
+                  ? findMatchingSplicePoint(session.splicePoints, previous, seg)
+                  : undefined,
+              };
+            });
+          const lastBodySegment = [...clip.segments]
+            .reverse()
+            .find((seg) => seg.role === "body" || seg.role === "body_splice");
+          const sourceRiskNotes = session.sources
+            .filter(
+              (source) =>
+                Boolean(source.watermarkRiskNote) &&
+                clip.segments.some((seg) => seg.sourceId === source.id),
+            )
+            .map((source) => `${source.id}：${source.watermarkRiskNote}`);
+          const audioCheckLegacy = clip.audioCheckStatus === undefined;
+          const audioCheckVerified = clip.audioCheckStatus === "pass" && clip.audioCheckOk;
+          const audioStatusRisk = audioCheckLegacy
+            ? "悬念尾：历史结果 · 音频未按新规则复检，不能视为新规则实测通过"
+            : clip.audioCheckStatus === "unverified"
+              ? "悬念尾：收尾音频未实测，不能视为校验通过"
+              : clip.audioCheckStatus === "failed"
+                ? `悬念尾：收尾音频检测失败：${clip.audioNote || "请重新执行音频检测"}`
+                : !audioCheckVerified
+                  ? `悬念尾：${clip.audioNote}`
+                  : null;
+          const audioStatusLabel = audioCheckLegacy
+            ? "历史结果 · 音频未按新规则复检"
+            : clip.audioCheckStatus === "unverified"
+              ? "音频未实测"
+              : clip.audioCheckStatus === "failed"
+                ? "音频检测失败"
+                : audioCheckVerified
+                  ? "句尾校验通过"
+                  : "需要复核";
+          const audioStatusExplanation = audioCheckLegacy
+            ? `历史结果 · 音频未按新规则复检${clip.audioNote ? `；原记录：${clip.audioNote}` : ""}`
+            : clip.audioCheckStatus === "unverified"
+              ? `收尾音频未实测；${clip.audioNote || "暂无音频测量记录"}`
+              : clip.audioCheckStatus === "failed"
+                ? `收尾音频检测失败；${clip.audioNote || "请重新执行音频检测"}`
+                : clip.audioNote;
+          const audioStatusColor = audioCheckVerified
+            ? "var(--ios-green-text)"
+            : audioCheckLegacy
+              ? "var(--ios-label-2)"
+              : "var(--ios-orange-text)";
+          const audioStatusBackground = audioCheckVerified
+            ? "var(--ios-green-tint)"
+            : audioCheckLegacy
+              ? "var(--ios-inset)"
+              : "var(--ios-orange-tint)";
+          const logicRisks = Array.from(
+            new Set(
+              [
+                audioStatusRisk,
+                clip.hookToBodyBridge?.riskNote
+                  ? `前贴→正片：${clip.hookToBodyBridge.riskNote}`
+                  : null,
+                ...clip.originality.warnings,
+                ...relayTransitions.map(({ point }) =>
+                  point?.compatible === false
+                    ? point.incompatReason || "换源点被标记为不兼容，请人工试听复核"
+                    : null,
+                ),
+                ...sourceRiskNotes,
+                ...(clip.directorQuality?.notes ?? []),
+              ].filter((note): note is string => Boolean(note)),
+            ),
+          );
 
           return (
             <article
@@ -765,8 +920,11 @@ export function MashupStep2Review({
                   : undefined
               }
             >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="space-y-3">
+                <div
+                  data-testid="mashup-card-primary"
+                  className="flex flex-col sm:flex-row items-start gap-3 min-w-0 w-full"
+                >
                   {/* 3-frame preview strip (with live Hook Title overlay preview when enabled!) */}
                   <div className="flex items-center gap-1 shrink-0">
                     {[
@@ -808,10 +966,11 @@ export function MashupStep2Review({
                       <input
                         key={`${session.sessionId}-${clip.no}-${clip.title}`}
                         type="text"
+                        disabled={sessionMutationBusy}
                         defaultValue={clip.title}
                         onBlur={(e) => {
                           if (e.target.value.trim() && e.target.value.trim() !== clip.title) {
-                            void onUpdateClip(clip.no, { title: e.target.value.trim() });
+                            void runUpdateClip(clip.no, { title: e.target.value.trim() });
                           }
                         }}
                         className="ios-input px-2 py-0.5 text-[12.5px] font-semibold w-52 select-text"
@@ -846,57 +1005,302 @@ export function MashupStep2Review({
                         <ShieldCheck size={10} />
                         <span>原创 {clip.originality.totalScore}</span>
                       </span>
+                      <ClipHealthBadge
+                        health={clip.health}
+                        repairing={repairingClipNo === clip.no}
+                        mutationBusy={sessionMutationBusy}
+                        onRepair={
+                          onRepairClipHealth
+                            ? () => void runClipRepair(clip.no)
+                            : undefined
+                        }
+                      />
                     </div>
 
-                    {/* Hook & Ending Quotes */}
-                    <div className="text-[11.5px] space-y-0.5" style={{ color: "var(--ios-label-2)" }}>
-                      <div className="truncate">
-                        <strong style={{ color: "var(--ios-ai-text)" }}>前贴：</strong>
-                        <span>「{clip.hookText || "-"}」</span>
-                      </div>
-                      <div className="truncate">
-                        <strong style={{ color: "var(--ios-blue-text)" }}>悬念尾：</strong>
-                        <span>「{clip.endText || "-"}」</span>
-                      </div>
-                    </div>
+                    <ClipHealthChecklist health={clip.health} />
 
-                    {/* Segment flow pills */}
-                    <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
-                      {clip.segments.map((seg, idx) => (
-                        <span
-                          key={idx}
-                          className="px-2 py-0.5 rounded-md font-mono"
-                          style={
-                            seg.role === "hook"
-                              ? { background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }
-                              : seg.role === "body_splice"
-                              ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
-                              : seg.role === "outro"
-                              ? { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
-                              : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
-                          }
+                    {/* 始终可见的整体剧情与拼接逻辑：完整文本不再单行截断。 */}
+                    <section
+                      data-testid="mashup-logic-flow"
+                      aria-label={`第 ${clip.no} 条整体视频逻辑`}
+                      className="mt-2.5 rounded-xl border p-3 space-y-2.5"
+                      style={{ borderColor: "var(--ios-separator)", background: "var(--ios-inset)" }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                          <span style={{ color: "var(--ios-label)" }}>整体逻辑 · 按播放顺序</span>
+                          <span
+                            className="px-2 py-0.5 rounded-full font-medium"
+                            style={{ background: "var(--ios-card)", color: "var(--ios-label-2)" }}
+                          >
+                            前贴 → 正片 → {relayTransitions.length > 0 ? `换源接力 ×${relayTransitions.length} → ` : ""}悬念尾
+                            {outroSegments.length > 0 ? " → 片尾" : ""}
+                          </span>
+                        </div>
+                        {clip.directorQuality && (
+                          <div className="flex flex-wrap gap-1.5 text-[10px]">
+                            <span className="px-2 py-0.5 rounded-full" style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}>
+                              剧情衔接 {clip.directorQuality.narrativeCoherence}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full" style={{ background: "var(--ios-card)", color: "var(--ios-label-2)" }}>
+                              音画顺滑 {clip.directorQuality.avSmoothness}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {clip.whyThisCombo && (
+                        <p className="text-[11.5px] leading-relaxed whitespace-pre-wrap break-words select-text" style={{ color: "var(--ios-label-2)" }}>
+                          <strong style={{ color: "var(--ios-ai-text)" }}>组合逻辑：</strong>
+                          {clip.whyThisCombo}
+                        </p>
+                      )}
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 items-stretch">
+                        <section
+                          data-testid="mashup-flow-hook"
+                          className="min-w-0 rounded-xl border p-2.5 space-y-2"
+                          style={{ borderColor: "var(--ios-ai-tint)", background: "var(--ios-card)" }}
                         >
-                          {seg.role === "hook"
-                            ? "前贴"
-                            : seg.role === "body_splice"
-                            ? "顺延接力"
-                            : seg.role === "outro"
-                            ? "片尾"
-                            : "正片"}
-                          :{seg.sourceId} ({seg.trimStartSec.toFixed(1)}–{seg.trimEndSec.toFixed(1)}s)
-                        </span>
-                      ))}
-                      <span className="ml-1" style={{ color: "var(--ios-label-3)" }}>
-                        · {clip.audioNote}
-                      </span>
-                    </div>
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <strong className="text-[11.5px]" style={{ color: "var(--ios-ai-text)" }}>01 · 前贴</strong>
+                            <span
+                              data-testid="mashup-hook-origin"
+                              data-hook-kind={hookKind}
+                              className="text-[10px] px-1.5 py-0.5 rounded-full break-words"
+                              style={hookBadgeStyle}
+                            >
+                              {hookType}
+                            </span>
+                          </div>
+                          {isOpeningFallback && (
+                            <p className="text-[10.5px] leading-relaxed break-words" style={{ color: "var(--ios-orange-text)" }}>
+                              当前直接使用原片开场，不是独立前贴。
+                            </p>
+                          )}
+                          <p
+                            data-testid="mashup-hook-text"
+                            className="text-[12px] leading-relaxed whitespace-pre-wrap break-words select-text"
+                            style={{ color: "var(--ios-label)" }}
+                            title={clip.hookText}
+                          >
+                            「{clip.hookText || "未提供前贴台词"}」
+                          </p>
+                          <div className="space-y-1.5">
+                            {hookSegments.map((seg, index) => (
+                              <div key={`${seg.sourceId}-${index}`} className="text-[10.5px] leading-relaxed break-words" style={{ color: "var(--ios-label-2)" }}>
+                                <div className="font-mono font-semibold">来源 {formatSourceRange(seg)}</div>
+                                <div>{seg.fileName}</div>
+                              </div>
+                            ))}
+                          </div>
+                          <p className="text-[10.5px] leading-relaxed break-words" style={{ color: "var(--ios-label-3)" }}>
+                            衔接正片：{clip.dedupRecipe.enableFlashTransition ? "0.12s 闪白转场" : "按切点直接转场"}
+                            {clip.voiceoverFilePath ? " · 已叠加悬念配音" : ""}
+                          </p>
+                          {hookSelectionReason && (
+                            <p className="text-[10.5px] leading-relaxed break-words" style={{ color: "var(--ios-label-3)" }}>
+                              选段依据：{hookSelectionReason}
+                            </p>
+                          )}
+                        </section>
+
+                        <section
+                          data-testid="mashup-flow-body"
+                          className="min-w-0 rounded-xl border p-2.5 space-y-2"
+                          style={{ borderColor: "var(--ios-separator)", background: "var(--ios-card)" }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <strong className="text-[11.5px]" style={{ color: "var(--ios-blue-text)" }}>02 · 正片</strong>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full" style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}>
+                              完整来源区间
+                            </span>
+                          </div>
+                          <div
+                            data-testid="mashup-hook-body-bridge"
+                            className="rounded-xl border px-2.5 py-2 space-y-1.5"
+                            style={{
+                              borderColor: clip.hookToBodyBridge?.riskNote ? "var(--ios-orange-border)" : "var(--ios-separator)",
+                              background: "var(--ios-card)",
+                            }}
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                              <strong style={{ color: "var(--ios-label)" }}>前贴 → 正片</strong>
+                              <span
+                                data-testid="mashup-hook-body-relation"
+                                className="px-2 py-0.5 rounded-full font-semibold break-words"
+                                style={{
+                                  background: clip.hookToBodyBridge?.riskNote ? "var(--ios-orange-tint)" : "var(--ios-blue-tint)",
+                                  color: clip.hookToBodyBridge?.riskNote ? "var(--ios-orange-text)" : "var(--ios-blue-text)",
+                                }}
+                              >
+                                {clip.hookToBodyBridge?.label || "旧会话 · 客观结构事实"}
+                              </span>
+                            </div>
+                            <p className="text-[11px] leading-relaxed whitespace-pre-wrap break-words select-text" style={{ color: "var(--ios-label-2)" }}>
+                              <strong>衔接实况：</strong>
+                              {clip.hookToBodyBridge?.detail || legacyHookToBodyDetail}
+                            </p>
+                            {clip.hookToBodyBridge?.hookTailText && (
+                              <p className="text-[11px] leading-relaxed whitespace-pre-wrap break-words select-text" style={{ color: "var(--ios-label-2)" }}>
+                                <strong>前贴收句：</strong>「{clip.hookToBodyBridge.hookTailText}」
+                              </p>
+                            )}
+                            {clip.hookToBodyBridge?.riskNote && (
+                              <div
+                                data-testid="mashup-hook-bridge-risk"
+                                className="flex items-start gap-1.5 rounded-lg px-2 py-1.5 text-[11px] leading-relaxed whitespace-pre-wrap break-words"
+                                style={{ background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }}
+                              >
+                                <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                                <span><strong>衔接风险：</strong>{clip.hookToBodyBridge.riskNote}</span>
+                              </div>
+                            )}
+                          </div>
+                          {bodyLeadText && (
+                            <p
+                              data-testid="mashup-body-lead"
+                              className="text-[12px] leading-relaxed whitespace-pre-wrap break-words select-text"
+                              style={{ color: "var(--ios-label)" }}
+                            >
+                              <strong style={{ color: "var(--ios-blue-text)" }}>正片真实起句：</strong>
+                              「{bodyLeadText}」
+                            </p>
+                          )}
+                          {bodySegments.length > 0 ? (
+                            <div className="space-y-2">
+                              {bodySegments.map((seg, index) => (
+                                <div key={`${seg.sourceId}-${index}`} className="rounded-lg px-2 py-1.5 space-y-1" style={{ background: "var(--ios-inset)" }}>
+                                  <div className="text-[10.5px] font-mono font-semibold leading-relaxed break-words" style={{ color: "var(--ios-label-2)" }}>
+                                    {formatSourceRange(seg)}
+                                  </div>
+                                  <div className="text-[10.5px] leading-relaxed break-words" style={{ color: "var(--ios-label-3)" }}>
+                                    {seg.fileName}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[11px]" style={{ color: "var(--ios-orange-text)" }}>当前方案未提供独立正片片段</p>
+                          )}
+                        </section>
+
+                        <section
+                          data-testid="mashup-flow-relay"
+                          className="min-w-0 rounded-xl border p-2.5 space-y-2"
+                          style={{ borderColor: "var(--ios-green-border)", background: "var(--ios-card)" }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <strong className="text-[11.5px]" style={{ color: "var(--ios-green-text)" }}>03 · 换源接力</strong>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full" style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}>
+                              {relayTransitions.length > 0 ? `${relayTransitions.length} 次接力` : "无换源"}
+                            </span>
+                          </div>
+                          {relayTransitions.length > 0 ? (
+                            <div className="space-y-2">
+                              {relayTransitions.map(({ seg, previous, point }, index) => (
+                                <div key={`${seg.sourceId}-${index}`} className="rounded-lg px-2 py-1.5 space-y-1.5" style={{ background: "var(--ios-inset)" }}>
+                                  <div className="text-[10.5px] font-mono font-semibold leading-relaxed break-words" style={{ color: "var(--ios-green-text)" }}>
+                                    来源 {formatSourceRange(seg)}
+                                  </div>
+                                  <div className="text-[10.5px] leading-relaxed break-words" style={{ color: "var(--ios-label-2)" }}>
+                                    衔接方式：{previous ? `${previous.sourceId} → ${seg.sourceId}` : "接续前段"}；
+                                    {point?.matchedText ? "按对齐台词与静音换源" : "按已记录时间码直接换源"}
+                                    {point?.nearSceneCut ? " · 靠近场景切点" : ""}
+                                  </div>
+                                  {point?.matchedText && (
+                                    <p className="text-[11px] leading-relaxed whitespace-pre-wrap break-words select-text" style={{ color: "var(--ios-label)" }}>
+                                      对齐台词：「{point.matchedText}」
+                                    </p>
+                                  )}
+                                  {point && (
+                                    <div className="text-[10px] leading-relaxed break-words" style={{ color: point.compatible === false ? "var(--ios-orange-text)" : "var(--ios-label-3)" }}>
+                                      接点静音 {point.postSilenceSec.toFixed(2)}s · {point.compatible === false ? "需人工复核" : "兼容"}
+                                      {point.audioCorr !== undefined
+                                        ? ` · 音频相关性 ${point.audioCorr.toFixed(2)}`
+                                        : " · 音频相关性未实测"}
+                                      {point.incompatReason ? ` · ${point.incompatReason}` : ""}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
+                              本条没有换源接力，正片连续播放至悬念尾。
+                            </p>
+                          )}
+                        </section>
+
+                        <section
+                          data-testid="mashup-flow-ending"
+                          className="min-w-0 rounded-xl border p-2.5 space-y-2"
+                          style={{ borderColor: audioCheckVerified ? "var(--ios-green-border)" : audioCheckLegacy ? "var(--ios-separator)" : "var(--ios-orange-border)", background: "var(--ios-card)" }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <strong className="text-[11.5px]" style={{ color: audioStatusColor }}>
+                              04 · 悬念尾
+                            </strong>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full" style={{ background: audioStatusBackground, color: audioStatusColor }}>
+                              {audioStatusLabel}
+                            </span>
+                          </div>
+                          <p
+                            data-testid="mashup-end-text"
+                            className="text-[12px] leading-relaxed whitespace-pre-wrap break-words select-text"
+                            style={{ color: "var(--ios-label)" }}
+                            title={clip.endText}
+                          >
+                            「{clip.endText || "未提供悬念尾台词"}」
+                          </p>
+                          {lastBodySegment && (
+                            <div className="text-[10.5px] leading-relaxed break-words" style={{ color: "var(--ios-label-2)" }}>
+                              收尾来源 {lastBodySegment.sourceId} · 截止 {lastBodySegment.trimEndSec.toFixed(1)}s
+                            </div>
+                          )}
+                          <p className="text-[10.5px] leading-relaxed break-words" style={{ color: audioStatusColor }}>
+                            收尾方式：{audioStatusExplanation}
+                          </p>
+                        </section>
+                      </div>
+
+                      {outroSegments.length > 0 && (
+                        <div className="rounded-lg px-2.5 py-2 text-[10.5px] leading-relaxed break-words" style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}>
+                          <strong>片尾衔接：</strong>
+                          {outroSegments.map((seg) => `${seg.sourceId} (${seg.trimStartSec.toFixed(1)}–${seg.trimEndSec.toFixed(1)}s) · ${seg.fileName}`).join("；")}
+                          ，位于悬念尾之后，不计入正片剧情。
+                        </div>
+                      )}
+
+                      <div
+                        className="flex items-start gap-2 rounded-lg px-2.5 py-2 text-[10.5px] leading-relaxed"
+                        style={{
+                          background: logicRisks.length > 0 ? "var(--ios-orange-tint)" : "var(--ios-green-tint)",
+                          color: logicRisks.length > 0 ? "var(--ios-orange-text)" : "var(--ios-green-text)",
+                        }}
+                      >
+                        {logicRisks.length > 0 ? <AlertTriangle size={12} className="mt-0.5 shrink-0" /> : <ShieldCheck size={12} className="mt-0.5 shrink-0" />}
+                        <div className="min-w-0 space-y-1 break-words">
+                          <strong>{logicRisks.length > 0 ? "风险提示与人工复核：" : "衔接复核："}</strong>
+                          {logicRisks.length > 0 ? (
+                            logicRisks.map((note, index) => <div key={`${index}-${note}`}>• {note}</div>)
+                          ) : (
+                            <span>当前未记录换源、原创或收尾风险，仍建议用下方音画试看确认实际衔接。</span>
+                          )}
+                        </div>
+                      </div>
+                    </section>
                   </div>
                 </div>
 
                 {/* Quick actions */}
-                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                <div
+                  data-testid="mashup-card-actions"
+                  className="flex items-center justify-end gap-1.5 w-full flex-wrap"
+                >
                   <button
                     type="button"
+                    disabled={sessionMutationBusy}
                     onClick={() => toggleLockClip(clip.no)}
                     className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1"
                     style={
@@ -963,7 +1367,8 @@ export function MashupStep2Review({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onUpdateClip(clip.no, { deleteClip: true })}
+                    disabled={sessionMutationBusy}
+                    onClick={() => void runUpdateClip(clip.no, { deleteClip: true })}
                     className="p-1.5 rounded-lg"
                     style={{ background: "var(--ios-red-tint)", color: "var(--ios-red-text)" }}
                     title={`删除第 ${clip.no} 条`}
@@ -975,13 +1380,17 @@ export function MashupStep2Review({
 
               {/* Expanded controls + 1-click Cliffhanger Switcher + AI Rationale + Dual Scorecard */}
               {expanded && (
-                <div className="pt-3 border-t space-y-3" style={{ borderColor: "var(--ios-separator)" }}>
+                <fieldset
+                  disabled={sessionMutationBusy}
+                  className="pt-3 border-t space-y-3 min-w-0"
+                  style={{ borderColor: "var(--ios-separator)" }}
+                >
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 text-[11.5px]">
                     <label className="space-y-1">
                       <span className="font-semibold block" style={{ color: "var(--ios-label-2)" }}>更换前贴源</span>
                       <select
                         value={clip.hookSourceId}
-                        onChange={(e) => void onUpdateClip(clip.no, { hookSourceId: e.target.value })}
+                        onChange={(e) => void runUpdateClip(clip.no, { hookSourceId: e.target.value })}
                         className="ios-input w-full px-2 py-1 text-[11.5px]"
                       >
                         {activeSources.map((s) => (
@@ -995,7 +1404,7 @@ export function MashupStep2Review({
                       <span className="font-semibold block" style={{ color: "var(--ios-label-2)" }}>更换主体正片源</span>
                       <select
                         value={clip.bodySourceIds[0] || ""}
-                        onChange={(e) => void onUpdateClip(clip.no, { bodySourceId: e.target.value })}
+                        onChange={(e) => void runUpdateClip(clip.no, { bodySourceId: e.target.value })}
                         className="ios-input w-full px-2 py-1 text-[11.5px]"
                       >
                         {activeSources.map((s) => (
@@ -1010,7 +1419,7 @@ export function MashupStep2Review({
                       <select
                         value={clip.dedupRecipe.speedRatio === 1.0 && clip.dedupRecipe.zoomRatio === 1.0 ? "hook_swap" : "deep_remix"}
                         onChange={(e) =>
-                          void onUpdateClip(clip.no, { depthMode: e.target.value as MashupDepthMode })
+                          void runUpdateClip(clip.no, { depthMode: e.target.value as MashupDepthMode })
                         }
                         className="ios-input w-full px-2 py-1 text-[11.5px]"
                       >
@@ -1023,7 +1432,7 @@ export function MashupStep2Review({
                       <select
                         value={clip.outroId ?? "__NONE__"}
                         onChange={(e) =>
-                          void onUpdateClip(clip.no, {
+                          void runUpdateClip(clip.no, {
                             outroId: e.target.value === "__NONE__" ? null : e.target.value,
                           })
                         }
@@ -1043,7 +1452,7 @@ export function MashupStep2Review({
                   <VolumeGainSlider
                     valueDb={clip.userVolumeGainDb ?? 0}
                     ariaLabel={`第 ${clip.no} 条人声音量调节`}
-                    onCommit={(nextDb) => void onUpdateClip(clip.no, { userVolumeGainDb: nextDb })}
+                    onCommit={(nextDb) => void runUpdateClip(clip.no, { userVolumeGainDb: nextDb })}
                   />
 
                   {/* v1.2 Deep Originality, Hook Polish & Auto-Ducking BGM Bar */}
@@ -1056,7 +1465,7 @@ export function MashupStep2Review({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => void onUpdateClip(clip.no, { hookTrimDeltaSec: -0.5 })}
+                          onClick={() => void runUpdateClip(clip.no, { hookTrimDeltaSec: -0.5 })}
                           className="ios-btn-glass ios-press px-2 py-0.5 text-[10.5px] font-medium"
                           title="前贴结尾缩短 0.5 秒"
                         >
@@ -1064,7 +1473,7 @@ export function MashupStep2Review({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void onUpdateClip(clip.no, { hookTrimDeltaSec: 0.5 })}
+                          onClick={() => void runUpdateClip(clip.no, { hookTrimDeltaSec: 0.5 })}
                           className="ios-btn-glass ios-press px-2 py-0.5 text-[10.5px] font-medium"
                           title="前贴结尾延长 0.5 秒"
                         >
@@ -1072,7 +1481,7 @@ export function MashupStep2Review({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void onUpdateClip(clip.no, { mineHookFromBody: true })}
+                          onClick={() => void runUpdateClip(clip.no, { mineHookFromBody: true })}
                           className="ios-btn-tinted ios-press px-2.5 py-0.5 text-[10.5px] font-semibold flex items-center gap-1"
                           title="放弃当前前贴，自动从正片中后段反挖 5.5s 最强高潮倒叙作前贴（自动开启闪白转场）"
                         >
@@ -1086,7 +1495,7 @@ export function MashupStep2Review({
                       <button
                         type="button"
                         onClick={() =>
-                          void onUpdateClip(clip.no, {
+                          void runUpdateClip(clip.no, {
                             enableSmartFrameDrop: !clip.dedupRecipe.enableSmartFrameDrop,
                           })
                         }
@@ -1104,7 +1513,7 @@ export function MashupStep2Review({
                       <button
                         type="button"
                         onClick={() =>
-                          void onUpdateClip(clip.no, {
+                          void runUpdateClip(clip.no, {
                             enableFlashTransition: !clip.dedupRecipe.enableFlashTransition,
                           })
                         }
@@ -1122,7 +1531,7 @@ export function MashupStep2Review({
                       <button
                         type="button"
                         onClick={() =>
-                          void onUpdateClip(clip.no, {
+                          void runUpdateClip(clip.no, {
                             enableHookTitleBanner: !clip.dedupRecipe.enableHookTitleBanner,
                           })
                         }
@@ -1149,7 +1558,7 @@ export function MashupStep2Review({
                             "m4a",
                             "aac",
                           ]);
-                          if (p) void onUpdateClip(clip.no, { bgmFilePath: p });
+                          if (p) void runUpdateClip(clip.no, { bgmFilePath: p });
                         }}
                         className="ios-press px-2.5 py-1 rounded-full text-[10.5px] font-semibold flex items-center gap-1 transition-all"
                         style={
@@ -1170,7 +1579,7 @@ export function MashupStep2Review({
                       {clip.bgmFilePath && (
                         <button
                           type="button"
-                          onClick={() => void onUpdateClip(clip.no, { bgmFilePath: null })}
+                          onClick={() => void runUpdateClip(clip.no, { bgmFilePath: null })}
                           className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
                         >
                           清除 BGM
@@ -1239,7 +1648,7 @@ export function MashupStep2Review({
                             <button
                               key={st.id}
                               type="button"
-                              onClick={() => void onUpdateClip(clip.no, { hookTitleStyle: st.id })}
+                              onClick={() => void runUpdateClip(clip.no, { hookTitleStyle: st.id })}
                               className="ios-press px-2 py-0.5 rounded-md text-[10.5px] font-semibold"
                               style={
                                 active
@@ -1258,7 +1667,7 @@ export function MashupStep2Review({
                           onBlur={(e) => {
                             const v = e.target.value.trim();
                             if (v && v !== (clip.dedupRecipe.hookTitleText ?? clip.title)) {
-                              void onUpdateClip(clip.no, { hookTitleText: v });
+                              void runUpdateClip(clip.no, { hookTitleText: v });
                             }
                           }}
                           placeholder="输入前 3 秒大字文案（最多 22 字）"
@@ -1314,10 +1723,13 @@ export function MashupStep2Review({
                             }
                             setVoBusyClip(clip.no);
                             try {
-                              const res = await onSynthesizeVoiceover(
-                                clip.no,
-                                line,
-                                voRateByClip[clip.no] ?? 1.15,
+                              const res = await runSingleMutation(
+                                () => onSynthesizeVoiceover(
+                                  clip.no,
+                                  line,
+                                  voRateByClip[clip.no] ?? 1.15,
+                                ),
+                                `合成第 ${clip.no} 条配音`,
                               );
                               if (res) {
                                 setVoAudioPreviewByClip((prev) => ({
@@ -1343,7 +1755,7 @@ export function MashupStep2Review({
                         {clip.voiceoverFilePath && (
                           <button
                             type="button"
-                            onClick={() => void onUpdateClip(clip.no, { voiceoverFilePath: null })}
+                            onClick={() => void runUpdateClip(clip.no, { voiceoverFilePath: null })}
                             className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
                           >
                             清除配音
@@ -1372,13 +1784,13 @@ export function MashupStep2Review({
                         if (waveformTarget.target === "hook_end") {
                           const hSeg = clip.segments[0];
                           if (hSeg) {
-                            await onUpdateClip(clip.no, {
+                            await runUpdateClip(clip.no, {
                               hookTrimDeltaSec: Math.round((nextSec - hSeg.trimEndSec) * 100) / 100,
                             });
                           }
                         } else {
                           const lastBody = [...clip.segments].reverse().find((s) => s.role !== "outro");
-                          await onUpdateClip(clip.no, {
+                          await runUpdateClip(clip.no, {
                             customEndSourceId: lastBody?.sourceId,
                             customEndSec: nextSec,
                           });
@@ -1406,7 +1818,7 @@ export function MashupStep2Review({
                               key={idx}
                               type="button"
                               onClick={() =>
-                                void onUpdateClip(clip.no, {
+                                void runUpdateClip(clip.no, {
                                   customEndSourceId: ce.sourceId,
                                   customEndSec: ce.endSec,
                                 })
@@ -1436,23 +1848,30 @@ export function MashupStep2Review({
                     </div>
                   )}
 
-                  {clip.whyThisCombo && (
-                    <div className="ios-subcard p-3 text-[11.5px] space-y-1.5">
-                      <div>
-                        <strong style={{ color: "var(--ios-ai-text)" }}>导演组合判词：</strong>
-                        <span>{clip.whyThisCombo}</span>
-                      </div>
+                  {hasDirectorReview && (
+                    <div data-testid="mashup-director-review" className="ios-subcard p-3 text-[11.5px] space-y-1.5">
+                      {clip.whyThisCombo && (
+                        <div className="whitespace-pre-wrap break-words">
+                          <strong style={{ color: "var(--ios-ai-text)" }}>导演组合判词：</strong>
+                          <span>{clip.whyThisCombo}</span>
+                        </div>
+                      )}
                       {clip.criticNote && (
-                        <div style={{ color: "var(--ios-green-text)" }}>
+                        <div className="whitespace-pre-wrap break-words" style={{ color: "var(--ios-green-text)" }}>
                           <strong>Critic 终审：</strong>
                           <span>{clip.criticNote}</span>
                         </div>
                       )}
-                      {(clip.rejectedComboNotes ?? []).map((rej, i) => (
-                        <div key={i} className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>
-                          • 淘汰对比 {rej.label}：{rej.whyWeaker}
+                      {rejectedComboNotes.length > 0 && (
+                        <div data-testid="mashup-rejected-combos" className="space-y-1">
+                          <strong style={{ color: "var(--ios-label-2)" }}>真实对比淘汰：</strong>
+                          {rejectedComboNotes.map((rej, i) => (
+                            <div key={i} className="text-[11px] whitespace-pre-wrap break-words" style={{ color: "var(--ios-label-3)" }}>
+                              • 淘汰对比 {rej.label}：{rej.whyWeaker}
+                            </div>
+                          ))}
                         </div>
-                      ))}
+                      )}
                     </div>
                   )}
 
@@ -1470,63 +1889,16 @@ export function MashupStep2Review({
                       </div>
                     ))}
                   </div>
-                </div>
+                </fieldset>
               )}
             </article>
           );
         })}
       </div>
-      {/* 5 秒跨切点真实音画无缝试看浮层（Portal 到 body 根部，彻底避免 ios-page-enter transform 劫持 fixed 定位） */}
-      {videoPreview &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[90] flex items-center justify-center p-4"
-            style={{ background: "rgba(10, 12, 22, 0.62)", backdropFilter: "blur(10px)" }}
-            onClick={onCloseVideoPreview}
-          >
-            <div
-              className="ios-sheet-panel p-4 space-y-3 max-w-2xl w-full"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Film size={15} style={{ color: "var(--ios-blue-text)" }} className="shrink-0" />
-                  <span className="text-[13px] font-bold truncate">{videoPreview.label}</span>
-                  <span
-                    className="text-[10.5px] font-mono px-2 py-0.5 rounded-full shrink-0"
-                    style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
-                  >
-                    {videoPreview.durationSec.toFixed(1)}s · 实景滤镜
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onCloseVideoPreview}
-                  className="w-7 h-7 rounded-full flex items-center justify-center ios-press"
-                  style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
-                  aria-label="关闭视频试看"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <div className="flex justify-center rounded-2xl overflow-hidden bg-black/90">
-                <video
-                  key={videoPreview.videoDataUrl}
-                  src={videoPreview.videoDataUrl}
-                  controls
-                  autoPlay
-                  loop
-                  playsInline
-                  className="max-h-[68vh] w-auto object-contain"
-                />
-              </div>
-              <div className="text-[11px] text-center" style={{ color: "var(--ios-label-3)" }}>
-                已真实应用去黑边裁切、1–3% 字幕安全微缩放与当前音量增益，循环播放方便核验切点流畅度。
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      <MashupVideoPreviewModal
+        videoPreview={videoPreview}
+        onClose={onCloseVideoPreview}
+      />
     </div>
   );
 }

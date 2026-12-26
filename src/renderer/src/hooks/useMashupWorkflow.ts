@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import type {
   AssetBankEntryDto,
   ExportJianyingDraftResultDto,
@@ -16,6 +16,50 @@ import type {
 } from "../../../shared/duanju-ipc";
 
 export type MashupStepId = 1 | 2 | 3;
+
+let sessionMutationBusySnapshot = false;
+const sessionMutationBusyListeners = new Set<() => void>();
+
+function publishSessionMutationBusy(busy: boolean) {
+  if (sessionMutationBusySnapshot === busy) return;
+  sessionMutationBusySnapshot = busy;
+  sessionMutationBusyListeners.forEach((listener) => listener());
+}
+
+function subscribeSessionMutationBusy(listener: () => void) {
+  sessionMutationBusyListeners.add(listener);
+  return () => {
+    sessionMutationBusyListeners.delete(listener);
+  };
+}
+
+function getSessionMutationBusySnapshot() {
+  return sessionMutationBusySnapshot;
+}
+
+function getMashupExportValidationError(session: MashupPlanSessionDto): string | null {
+  const uniqueEndingCount = session.validation.uniqueEndings ?? session.clips.length;
+  return session.validation.passed &&
+    session.validation.violations.length === 0 &&
+    uniqueEndingCount >= session.clips.length
+    ? null
+    : "当前方案未通过唯一性/组合硬规则校验，请先回到 Step 2 解决红线违规后再导出";
+}
+
+function getSessionWriteErrorMessage(err: unknown): string {
+  const detail = err instanceof Error ? err.message : String(err);
+  if (!/revision|版本冲突|已被其他操作更新/i.test(detail)) return detail;
+  return `会话版本冲突，请刷新会话后再操作；本次修改未保存，未使用旧快照重试。原始错误：${detail}`;
+}
+
+/** Lets the review UI observe the workflow lock without widening the shared IPC contract. */
+export function useMashupSessionMutationBusy() {
+  return useSyncExternalStore(
+    subscribeSessionMutationBusy,
+    getSessionMutationBusySnapshot,
+    getSessionMutationBusySnapshot,
+  );
+}
 
 export function useMashupWorkflow(callbacks: {
   onStartBackgroundJob: (jobId: string, label: string) => void;
@@ -54,6 +98,13 @@ export function useMashupWorkflow(callbacks: {
   const [batchFolders, setBatchFolders] = useState<MashupBatchFolderItemDto[]>([]);
   const [selectedBatchPaths, setSelectedBatchPaths] = useState<string[]>([]);
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
+  const [batchEnqueueBusy, setBatchEnqueueBusy] = useState(false);
+  const [batchEnqueueResult, setBatchEnqueueResult] = useState<{
+    succeeded: Array<{ title: string; jobId: string }>;
+    failed: Array<{ title: string; error: string }>;
+    message: string;
+  } | null>(null);
+  const batchEnqueueInFlightRef = useRef(false);
 
   // Asset bank
   const [assetBank, setAssetBank] = useState<AssetBankEntryDto[]>([]);
@@ -70,6 +121,28 @@ export function useMashupWorkflow(callbacks: {
   const [playingNote, setPlayingNote] = useState<string | null>(null);
   const [videoPreview, setVideoPreview] = useState<PreviewClipVideoResultDto | null>(null);
   const [loadingVideoPreview, setLoadingVideoPreview] = useState(false);
+  const sessionMutationLockRef = useRef(false);
+  const sessionMutationLabelRef = useRef("会话变更");
+  const sessionMutationBusy = useMashupSessionMutationBusy();
+
+  const reportSessionMutationBusy = (label: string) => {
+    const message = `${label}未执行：${sessionMutationLabelRef.current}正在进行，请等待完成后再操作`;
+    callbacks.onError(message);
+    return message;
+  };
+
+  const beginSessionMutation = (label: string) => {
+    if (sessionMutationLockRef.current) {
+      throw new Error(reportSessionMutationBusy(label));
+    }
+    sessionMutationLockRef.current = true;
+    sessionMutationLabelRef.current = label;
+    publishSessionMutationBusy(true);
+    return () => {
+      sessionMutationLockRef.current = false;
+      publishSessionMutationBusy(false);
+    };
+  };
 
   const refreshAssetBank = async () => {
     try {
@@ -211,41 +284,79 @@ export function useMashupWorkflow(callbacks: {
   };
 
   const handleEnqueueBatchJobs = async () => {
+    if (batchEnqueueInFlightRef.current) return;
     const chosen = batchFolders.filter((f) => selectedBatchPaths.includes(f.folderPath));
     if (chosen.length === 0) return;
+    batchEnqueueInFlightRef.current = true;
+    setBatchEnqueueBusy(true);
+    setBatchEnqueueResult(null);
     callbacks.onError(null);
-    for (const item of chosen) {
-      await window.muxi.enqueueMashupPlanJob({
-        sourcesDir: item.folderPath,
-        outrosDir: enableOutro && outrosDir.trim() ? outrosDir.trim() : null,
-        portraitOutrosDir: enableOutro && portraitOutrosDir.trim() ? portraitOutrosDir.trim() : null,
-        landscapeOutrosDir: enableOutro && landscapeOutrosDir.trim() ? landscapeOutrosDir.trim() : null,
-        enableOutro,
-        outroSelectionMode,
-        customDramaTitle: item.guessedDramaTitle,
-        clipCount,
-        minDurationSec: Math.max(120, Math.round(minDurationSec)),
-        maxDurationSec: Math.max(Math.max(120, Math.round(minDurationSec)) + 15, Math.round(maxDurationSec)),
-        softMaxOverrunSec: Math.max(0, Math.min(60, Math.round(softMaxOverrunSec))),
-        durationMode,
-        targetDurationSec: durationMode === "target_exact" ? Math.max(120, Math.round(targetDurationSec)) : undefined,
-        durationToleranceSec: durationMode === "target_exact" ? Math.max(5, Math.round(durationToleranceSec)) : undefined,
-        depthMode,
-        orientationMode,
-        aiQualityMode: useAiRanking ? aiQualityMode : "fast_rules",
-        splicePolicy,
-        useAiRanking,
-        enableTransitionWhoosh,
-      });
+    const succeeded: Array<{ title: string; jobId: string }> = [];
+    const failed: Array<{ title: string; error: string }> = [];
+    setBatchMessage(`正在逐部入队 0/${chosen.length} 部，请勿重复点击…`);
+    try {
+      for (const item of chosen) {
+        try {
+          const { jobId } = await window.muxi.enqueueMashupPlanJob({
+            sourcesDir: item.folderPath,
+            outrosDir: enableOutro && outrosDir.trim() ? outrosDir.trim() : null,
+            portraitOutrosDir: enableOutro && portraitOutrosDir.trim() ? portraitOutrosDir.trim() : null,
+            landscapeOutrosDir: enableOutro && landscapeOutrosDir.trim() ? landscapeOutrosDir.trim() : null,
+            enableOutro,
+            outroSelectionMode,
+            customDramaTitle: item.guessedDramaTitle,
+            clipCount,
+            minDurationSec: Math.max(120, Math.round(minDurationSec)),
+            maxDurationSec: Math.max(Math.max(120, Math.round(minDurationSec)) + 15, Math.round(maxDurationSec)),
+            softMaxOverrunSec: Math.max(0, Math.min(60, Math.round(softMaxOverrunSec))),
+            durationMode,
+            targetDurationSec: durationMode === "target_exact" ? Math.max(120, Math.round(targetDurationSec)) : undefined,
+            durationToleranceSec: durationMode === "target_exact" ? Math.max(5, Math.round(durationToleranceSec)) : undefined,
+            depthMode,
+            orientationMode,
+            aiQualityMode: useAiRanking ? aiQualityMode : "fast_rules",
+            splicePolicy,
+            useAiRanking,
+            enableTransitionWhoosh,
+          });
+          succeeded.push({ title: item.guessedDramaTitle, jobId });
+          setSelectedBatchPaths((current) => current.filter((folderPath) => folderPath !== item.folderPath));
+        } catch (err) {
+          failed.push({
+            title: item.guessedDramaTitle,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        setBatchMessage(
+          `正在逐部入队 ${succeeded.length + failed.length}/${chosen.length} 部：已入队 ${succeeded.length} 部，失败 ${failed.length} 部…`,
+        );
+      }
+      const message = [
+        `已入队 ${succeeded.length}/${chosen.length} 部，失败 ${failed.length} 部。`,
+        succeeded.length > 0
+          ? `成功：${succeeded.map((item) => `《${item.title}》(jobId: ${item.jobId})`).join("、")}。已入队项已移出本次待入队选择，不会重复入队。`
+          : "",
+        failed.length > 0
+          ? `失败明细：${failed.map((item) => `《${item.title}》：${item.error}`).join("；")}。可保留选择后仅重试失败项。`
+          : "",
+        "点击右下角「后台任务坞」实时查看进度与审片。",
+      ].filter(Boolean).join(" ");
+      setBatchMessage(message);
+      setBatchEnqueueResult({ succeeded, failed, message });
+      if (failed.length > 0) callbacks.onError(message);
+    } finally {
+      batchEnqueueInFlightRef.current = false;
+      setBatchEnqueueBusy(false);
     }
-    setBatchMessage(`已将 ${chosen.length} 部剧目全部加入后台并发队列！点击右下角「后台任务坞」实时查看进度与审片。`);
   };
 
   const handleRerunMashupAi = async (
     overrideMode?: MashupAiQualityMode,
     lockedClipNos?: number[],
   ) => {
-    if (!session || rerunningAi) return;
+    if (!session) return;
+    const expectedRevision = session.revision;
+    const endSessionMutation = beginSessionMutation("AI 重审");
     setRerunningAi(true);
     callbacks.onError(null);
     try {
@@ -253,25 +364,36 @@ export function useMashupWorkflow(callbacks: {
         sessionId: session.sessionId,
         aiQualityMode: overrideMode ?? (session.aiQualityMode === "fast_rules" ? "director_deep" : session.aiQualityMode ?? "director_deep"),
         ...(lockedClipNos && lockedClipNos.length > 0 ? { lockedClipNos } : {}),
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       });
       setSession(updated);
       await callbacks.onRefreshRecents();
     } catch (err) {
-      callbacks.onError(err instanceof Error ? err.message : String(err));
+      callbacks.onError(getSessionWriteErrorMessage(err));
     } finally {
       setRerunningAi(false);
+      endSessionMutation();
     }
   };
 
   const loadExistingSession = async (sessionId: string): Promise<boolean> => {
-    const loaded = await window.muxi.loadMashupSession(sessionId);
-    if (!loaded) return false;
-    setSession(loaded);
-    setDraftNameInput(loaded.draftName);
-    setSourcesDir(loaded.sourcesDir);
-    setCustomDramaTitle(loaded.dramaTitle);
-    setStep(2);
-    return true;
+    if (sessionMutationLockRef.current) {
+      reportSessionMutationBusy("加载其他会话");
+      return false;
+    }
+    const endSessionMutation = beginSessionMutation("加载会话");
+    try {
+      const loaded = await window.muxi.loadMashupSession(sessionId);
+      if (!loaded) return false;
+      setSession(loaded);
+      setDraftNameInput(loaded.draftName);
+      setSourcesDir(loaded.sourcesDir);
+      setCustomDramaTitle(loaded.dramaTitle);
+      setStep(2);
+      return true;
+    } finally {
+      endSessionMutation();
+    }
   };
 
   const handleUpdateSourceBoundary = async (
@@ -279,12 +401,23 @@ export function useMashupWorkflow(callbacks: {
     patch: { hookEndSec?: number; ctaTrimStartSec?: number },
   ) => {
     if (!session) return;
-    const updated = await window.muxi.updateMashupSourceBoundary({
-      sessionId: session.sessionId,
-      sourceId,
-      ...patch,
-    });
-    setSession(updated);
+    const expectedRevision = session.revision;
+    const endSessionMutation = beginSessionMutation("源素材分界点更新");
+    try {
+      const updated = await window.muxi.updateMashupSourceBoundary({
+        sessionId: session.sessionId,
+        sourceId,
+        ...patch,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      });
+      setSession(updated);
+    } catch (err) {
+      const message = getSessionWriteErrorMessage(err);
+      callbacks.onError(message);
+      throw new Error(message);
+    } finally {
+      endSessionMutation();
+    }
   };
 
   const handleUpdateClip = async (
@@ -311,49 +444,90 @@ export function useMashupWorkflow(callbacks: {
       voiceoverText?: string;
       voiceoverVolumeDb?: number;
       deleteClip?: boolean;
+      locked?: boolean;
+      expectedRevision?: number;
     },
   ) => {
     if (!session) return;
-    const updated = await window.muxi.updateMashupClip({
-      sessionId: session.sessionId,
-      clipNo,
-      ...patch,
-    });
-    setSession(updated);
+    const endSessionMutation = beginSessionMutation(patch.deleteClip ? `删除第 ${clipNo} 条` : `更新第 ${clipNo} 条`);
+    try {
+      const updated = await window.muxi.updateMashupClip({
+        sessionId: session.sessionId,
+        clipNo,
+        ...patch,
+        expectedRevision: patch.expectedRevision ?? session.revision,
+      });
+      setSession(updated);
+    } finally {
+      endSessionMutation();
+    }
   };
 
-  const handleBatchUpdateMashupClips = async (patch: {
-    userVolumeGainDb?: number;
-    enableSmartFrameDrop?: boolean;
-    enableFlashTransition?: boolean;
-    enableHookTitleBanner?: boolean;
-    hookTitleStyle?: "viral_yellow" | "alert_red" | "news_white" | "cinema_gold";
-    bgmFilePath?: string | null;
-    bgmVolumeDb?: number;
-  }) => {
+  const handleBatchUpdateMashupClips = async (
+    patch: {
+      userVolumeGainDb?: number;
+      enableSmartFrameDrop?: boolean;
+      enableFlashTransition?: boolean;
+      enableHookTitleBanner?: boolean;
+      hookTitleStyle?: "viral_yellow" | "alert_red" | "news_white" | "cinema_gold";
+      bgmFilePath?: string | null;
+      bgmVolumeDb?: number;
+      locked?: boolean;
+    },
+    onProgress?: (completed: number, total: number) => void,
+  ) => {
     if (!session || session.clips.length === 0) return;
+    const endSessionMutation = beginSessionMutation("批量逐条更新");
+    callbacks.onError(null);
     let latest = session;
-    for (const c of session.clips) {
-      latest = await window.muxi.updateMashupClip({
-        sessionId: session.sessionId,
-        clipNo: c.no,
-        ...patch,
-      });
+    const total = session.clips.length;
+    let completed = 0;
+    try {
+      for (const c of session.clips) {
+        try {
+          latest = await window.muxi.updateMashupClip({
+            sessionId: session.sessionId,
+            clipNo: c.no,
+            ...patch,
+            expectedRevision: latest.revision,
+          });
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          const message = `批量更新已完成 ${completed}/${total} 条，在第 ${c.no} 条失败：${detail}`;
+          callbacks.onError(message);
+          throw new Error(message);
+        }
+        completed += 1;
+        setSession(latest);
+        onProgress?.(completed, total);
+      }
+    } finally {
+      endSessionMutation();
     }
-    setSession(latest);
   };
 
   const handleSynthesizeVoiceover = async (clipNo: number, text: string, rate = 1.15) => {
     if (!session) return null;
+    const expectedRevision = session.revision;
+    const endSessionMutation = beginSessionMutation(`合成第 ${clipNo} 条配音`);
     callbacks.onError(null);
-    const res = await window.muxi.synthesizeHookVoiceover({
-      sessionId: session.sessionId,
-      clipNo,
-      text,
-      rate,
-    });
-    setSession(res.session);
-    return res;
+    try {
+      const res = await window.muxi.synthesizeHookVoiceover({
+        sessionId: session.sessionId,
+        clipNo,
+        text,
+        rate,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      });
+      setSession(res.session);
+      return res;
+    } catch (err) {
+      const message = getSessionWriteErrorMessage(err);
+      callbacks.onError(message);
+      throw new Error(message);
+    } finally {
+      endSessionMutation();
+    }
   };
 
   const handlePreviewAudio = async (
@@ -412,6 +586,16 @@ export function useMashupWorkflow(callbacks: {
     includeSubtitleTrack = false,
   ) => {
     if (!session) return;
+    if (sessionMutationLockRef.current) {
+      reportSessionMutationBusy("剪映草稿导出");
+      return;
+    }
+    const validationError = getMashupExportValidationError(session);
+    if (validationError) {
+      callbacks.onError(validationError);
+      return;
+    }
+    const endSessionMutation = beginSessionMutation("剪映草稿导出");
     setExporting(true);
     callbacks.onError(null);
     try {
@@ -428,16 +612,27 @@ export function useMashupWorkflow(callbacks: {
       callbacks.onError(err instanceof Error ? err.message : String(err));
     } finally {
       setExporting(false);
+      endSessionMutation();
     }
   };
 
   const handleExportMp4 = async (includeAuditBundle: boolean, clipNumbers?: number[]) => {
     if (!session) return;
-    const outDir = await window.muxi.pickDirectory("选择混剪成片 MP4 输出目录");
-    if (!outDir) return;
+    if (sessionMutationLockRef.current) {
+      reportSessionMutationBusy("MP4 导出入队");
+      return;
+    }
+    const validationError = getMashupExportValidationError(session);
+    if (validationError) {
+      callbacks.onError(validationError);
+      return;
+    }
+    const endSessionMutation = beginSessionMutation("MP4 导出入队");
     callbacks.onError(null);
     setMp4Result(null);
     try {
+      const outDir = await window.muxi.pickDirectory("选择混剪成片 MP4 输出目录");
+      if (!outDir) return;
       const count = clipNumbers?.length ? clipNumbers.length : session.clips.length;
       const { jobId } = await window.muxi.enqueueMashupMp4Job({
         sessionId: session.sessionId,
@@ -452,6 +647,8 @@ export function useMashupWorkflow(callbacks: {
       );
     } catch (err) {
       callbacks.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      endSessionMutation();
     }
   };
 
@@ -474,6 +671,50 @@ export function useMashupWorkflow(callbacks: {
     const next = await window.muxi.deleteAssetBankEntry(id);
     setAssetBank(next);
     setSelectedExtraHookIds((prev) => prev.filter((x) => x !== id));
+  };
+
+  const handleRepairClipHealth = async (clipNo: number) => {
+    if (!session) return;
+    const expectedRevision = session.revision;
+    const endSessionMutation = beginSessionMutation(`修复/复检第 ${clipNo} 条`);
+    callbacks.onError(null);
+    try {
+      const updated = (await window.muxi.repairClipHealth({
+        sessionId: session.sessionId,
+        workflowKind: "mashup",
+        clipNo,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      })) as MashupPlanSessionDto;
+      setSession(updated);
+    } catch (err) {
+      const message = getSessionWriteErrorMessage(err);
+      callbacks.onError(message);
+      throw new Error(message);
+    } finally {
+      endSessionMutation();
+    }
+  };
+
+  const handleRepairAllHealth = async () => {
+    if (!session) return;
+    const expectedRevision = session.revision;
+    const endSessionMutation = beginSessionMutation("整批修复/复检");
+    callbacks.onError(null);
+    try {
+      const updated = (await window.muxi.repairClipHealth({
+        sessionId: session.sessionId,
+        workflowKind: "mashup",
+        repairAll: true,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      })) as MashupPlanSessionDto;
+      setSession(updated);
+    } catch (err) {
+      const message = getSessionWriteErrorMessage(err);
+      callbacks.onError(message);
+      throw new Error(message);
+    } finally {
+      endSessionMutation();
+    }
   };
 
   return {
@@ -526,12 +767,15 @@ export function useMashupWorkflow(callbacks: {
     selectedBatchPaths,
     setSelectedBatchPaths,
     batchMessage,
+    batchEnqueueBusy,
+    batchEnqueueResult,
     assetBank,
     selectedExtraHookIds,
     setSelectedExtraHookIds,
     refreshAssetBank,
     session,
     setSession,
+    sessionMutationBusy,
     draftNameInput,
     setDraftNameInput,
     draftResult,
@@ -554,6 +798,8 @@ export function useMashupWorkflow(callbacks: {
     loadExistingSession,
     handleUpdateSourceBoundary,
     handleUpdateClip,
+    handleRepairClipHealth,
+    handleRepairAllHealth,
     handleBatchUpdateMashupClips,
     handleSynthesizeVoiceover,
     handlePreviewAudio,

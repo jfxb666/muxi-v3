@@ -110,6 +110,26 @@ export function getAppStoreDb(): DatabaseSync {
       score REAL NOT NULL,
       imported_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS ai_call_telemetry (
+      id TEXT PRIMARY KEY,
+      session_id TEXT,
+      workflow_kind TEXT NOT NULL DEFAULT 'system',
+      task_kind TEXT NOT NULL,
+      provider_name TEXT NOT NULL,
+      model TEXT NOT NULL,
+      ok INTEGER NOT NULL,
+      finish_reason TEXT,
+      error_category TEXT NOT NULL,
+      error_message TEXT,
+      json_repaired INTEGER NOT NULL DEFAULT 0,
+      retried_compact INTEGER NOT NULL DEFAULT 0,
+      fallback_used INTEGER NOT NULL DEFAULT 0,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      completion_tokens INTEGER NOT NULL DEFAULT 0,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
   // Safe additive migration for pre-v0.6 SQLite databases missing workflow_kind
   try {

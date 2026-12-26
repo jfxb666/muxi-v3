@@ -229,6 +229,8 @@ export async function planWithCloudAi(options: {
           apiKey,
           model,
           temperature: 0.25,
+          responseFormatJson: true,
+          telemetry: { workflowKind: "series", taskKind: "series_pass1" },
           messages: [
             { role: "system", content: "You are a senior short-drama editor. Output strict JSON only." },
             { role: "user", content: pass1Prompt },
@@ -413,6 +415,8 @@ export async function planWithCloudAi(options: {
     apiKey,
     model,
     temperature: 0.25,
+    responseFormatJson: true,
+    telemetry: { workflowKind: "series", taskKind: "series_pass2" },
     messages: [
       { role: "system", content: "You are a senior short-drama editor. Output strict JSON only." },
       { role: "user", content: pass2Prompt },

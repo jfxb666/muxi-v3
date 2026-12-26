@@ -1,0 +1,63 @@
+{
+  "version": "1.0",
+  "updatedAt": "2026-12-25",
+  "instructions": "请参考 golden/LABELING_GUIDE.md，把每部剧的 verdict 改为 \"good\" 或 \"bad\"，并填写一句 reason；若具体某条成片有问题，可在 clipLabels 中补充 {\"clipNo\": 7, \"verdict\": \"bad\", \"reason\": \"...\"}。",
+  "dramas": [
+    {
+      "id": "drama_20",
+      "dramaTitle": "遇见你的避风港",
+      "sourcesDir": "D:\\抖音素材下载\\20",
+      "minDurationSec": 120,
+      "maxDurationSec": 240,
+      "clipCount": 10,
+      "verdict": "unlabeled",
+      "reason": "",
+      "clipLabels": []
+    },
+    {
+      "id": "drama_19",
+      "dramaTitle": "贴完窗膜的第四天，他们找上门",
+      "sourcesDir": "D:\\抖音素材下载\\19",
+      "minDurationSec": 120,
+      "maxDurationSec": 240,
+      "clipCount": 10,
+      "verdict": "unlabeled",
+      "reason": "",
+      "clipLabels": []
+    },
+    {
+      "id": "drama_18",
+      "dramaTitle": "寒土生繁花之真假千金",
+      "sourcesDir": "D:\\抖音素材下载\\18",
+      "minDurationSec": 120,
+      "maxDurationSec": 240,
+      "clipCount": 10,
+      "verdict": "unlabeled",
+      "reason": "",
+      "clipLabels": []
+    },
+    {
+      "id": "drama_17",
+      "dramaTitle": "许她一灶烟火",
+      "sourcesDir": "D:\\抖音素材下载\\17",
+      "minDurationSec": 120,
+      "maxDurationSec": 240,
+      "clipCount": 12,
+      "verdict": "unlabeled",
+      "reason": "",
+      "clipLabels": []
+    }
+  ],
+  "seriesDramas": [
+    {
+      "id": "series_1208",
+      "dramaTitle": "1208分集短剧实测",
+      "episodesDir": "D:\\原素材\\1208",
+      "clipCount": 10,
+      "minDurationSec": 120,
+      "maxDurationSec": 240,
+      "verdict": "unlabeled",
+      "reason": ""
+    }
+  ]
+}

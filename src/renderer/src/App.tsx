@@ -770,6 +770,8 @@ export function App() {
               onExactTrim={wf.handleExactTrim}
               onOpenRunLog={() => void wf.handleOpenRunLog(wf.session?.sessionId)}
               onDeleteClip={wf.handleDeleteClip}
+              onRepairClipHealth={wf.handleRepairClipHealth}
+              onRepairAllHealth={wf.handleRepairAllHealth}
               onExportSingleMp4={(no) => wf.handleExportMp4([no])}
               onToast={pushToast}
             />
@@ -890,6 +892,8 @@ export function App() {
               onRerunAi={mashup.handleRerunMashupAi}
               onUpdateSourceBoundary={mashup.handleUpdateSourceBoundary}
               onUpdateClip={mashup.handleUpdateClip}
+              onRepairClipHealth={mashup.handleRepairClipHealth}
+              onRepairAllHealth={mashup.handleRepairAllHealth}
               onBatchUpdateClips={mashup.handleBatchUpdateMashupClips}
               onSynthesizeVoiceover={mashup.handleSynthesizeVoiceover}
               onPreviewAudio={mashup.handlePreviewAudio}

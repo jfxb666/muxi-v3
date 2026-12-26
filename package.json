@@ -1,6 +1,6 @@
 {
   "name": "muxi-v3",
-  "version": "2.0.1",
+  "version": "2.2.0",
   "private": true,
   "author": "MUXI",
   "description": "MUXI — 人人可用的本地化短剧批量剪辑工具",
@@ -11,6 +11,9 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "eval:golden": "tsc -p tsconfig.main.json && node scripts/eval-golden.mjs",
+    "eval:golden:real": "tsc -p tsconfig.main.json && node scripts/eval-golden.mjs --real",
+    "eval:golden:compare": "tsc -p tsconfig.main.json && node scripts/eval-golden.mjs --real --compare-ai",
     "setup:ffmpeg": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ffmpeg.ps1",
     "setup:whisper": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-whisper.ps1",
     "build:icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-icon.ps1",

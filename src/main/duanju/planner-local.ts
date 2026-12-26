@@ -5,6 +5,7 @@ import type {
   PacingStrategy,
   SentenceAnchorDto,
 } from "../../shared/duanju-ipc";
+import { computeHookGeneBoost } from "./analytics-flywheel";
 import { matchesPublishedSignature } from "./dp-pair-solver";
 import {
   buildRowFromAnchors,
@@ -73,12 +74,14 @@ export function planWithLocalRules(options: {
       : 0;
 
   const footageShort = totalFootageUnderMin(totalDurationSec, avgOutro, config.minDurationSec);
+  const rawMinBody = Math.max(4, config.minDurationSec - avgOutro);
+  const rawMaxBody = Math.max(rawMinBody + 4, config.maxDurationSec - avgOutro);
   const minBody = footageShort
     ? Math.max(8, totalDurationSec * 0.32 - avgOutro)
-    : Math.max(15, config.minDurationSec - avgOutro);
+    : rawMinBody;
   const maxBody = footageShort
     ? Math.max(minBody + 6, totalDurationSec * 0.78 - avgOutro)
-    : Math.max(minBody + 20, config.maxDurationSec - avgOutro);
+    : rawMaxBody;
 
   const lockedRows = config.lockedRows ?? [];
   const avoidFps = config.avoidPublishedFingerprints ?? [];
@@ -93,6 +96,12 @@ export function planWithLocalRules(options: {
         publishedEndIds.add(a.id);
       }
     }
+  }
+
+  const geneBoostByAnchorId = new Map<string, number>();
+  for (const a of anchors) {
+    const b = computeHookGeneBoost(a.text);
+    if (b !== 0) geneBoostByAnchorId.set(a.id, b * 4);
   }
 
   const maxPlayableStart = Math.max(0, totalDurationSec - minBody - 0.5);
@@ -142,13 +151,16 @@ export function planWithLocalRules(options: {
         const covPenaltyB = (coverage.get(Math.floor(b.absStartSec)) ?? 0) * 11;
         const pubPenA = publishedOpenIds.has(a.id) ? 45 : 0;
         const pubPenB = publishedOpenIds.has(b.id) ? 45 : 0;
+        const geneA = geneBoostByAnchorId.get(a.id) ?? 0;
+        const geneB = geneBoostByAnchorId.get(b.id) ?? 0;
         return (
-          b.hookScore -
+          b.hookScore +
+          geneB -
           distPenaltyB -
           reusePenaltyB -
           covPenaltyB -
           pubPenB -
-          (a.hookScore - distPenaltyA - reusePenaltyA - covPenaltyA - pubPenA)
+          (a.hookScore + geneA - distPenaltyA - reusePenaltyA - covPenaltyA - pubPenA)
         );
       })
       .slice(0, 14);
@@ -190,6 +202,7 @@ export function planWithLocalRules(options: {
 
         const totalScore =
           openAnc.hookScore +
+          (geneBoostByAnchorId.get(openAnc.id) ?? 0) +
           endAnc.cliffhangerScore +
           cleanStopBonus -
           targetDiffPenalty -

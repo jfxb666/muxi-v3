@@ -106,6 +106,72 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(page.locator('img[alt="第 1 条开头画面"]')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('img[alt="第 1 条结尾画面"]')).toBeVisible({ timeout: 10_000 });
 
+    // v2.1 Oracle #1: Batch & per-clip Independent Clip Quality Oracle badges visible
+    await expect(page.getByTestId("batch-health-banner")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("batch-health-banner")).toContainText(/可直接发/);
+    await expect(page.getByTestId("clip-health-badge").first()).toBeVisible({ timeout: 10_000 });
+
+    // v2.1 Oracle #2: DOM text truncation / overflow oracle (zero clipped rationale badges)
+    const truncatedPills = await page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll('[data-oracle-no-truncate="true"]'));
+      return els
+        .filter((el) => el.scrollWidth > el.clientWidth + 2)
+        .map((el) => ({ text: (el.textContent || "").trim(), sw: el.scrollWidth, cw: el.clientWidth }));
+    });
+    expect(truncatedPills).toEqual([]);
+
+    // v2.1 Oracle #3: Real Video Preview Frame Oracle (verifies video stream decodes real non-black pixels, not audio-only!)
+    await page.getByRole("button", { name: /看开头 5s/ }).first().click();
+    const videoDialog = page.getByRole("dialog", { name: /声画预览/ });
+    await expect(videoDialog).toBeVisible({ timeout: 25_000 });
+    const videoEl = videoDialog.locator("video").first();
+    await expect(videoEl).toBeVisible({ timeout: 15_000 });
+    const frameCheck = await videoEl.evaluate(async (vid: HTMLVideoElement) => {
+      const waitFrame = () =>
+        new Promise<void>((resolve) => {
+          if (vid.readyState >= 2 && vid.videoWidth > 0) {
+            resolve();
+            return;
+          }
+          const done = () => resolve();
+          vid.addEventListener("loadeddata", done, { once: true });
+          vid.addEventListener("canplay", done, { once: true });
+          setTimeout(done, 8000);
+        });
+      await waitFrame();
+      try {
+        vid.currentTime = Math.min(0.4, Number.isFinite(vid.duration) ? vid.duration * 0.2 : 0.3);
+        await new Promise((r) => setTimeout(r, 350));
+      } catch {
+        // ignore seek timing
+      }
+      const w = vid.videoWidth;
+      const h = vid.videoHeight;
+      let meanLuma = -1;
+      if (w > 0 && h > 0) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(vid, 0, 0, 64, 64);
+          const data = ctx.getImageData(0, 0, 64, 64).data;
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          }
+          meanLuma = Math.round((sum / (64 * 64)) * 10) / 10;
+        }
+      }
+      return { readyState: vid.readyState, videoWidth: w, videoHeight: h, meanLuma };
+    });
+    expect(frameCheck.videoWidth).toBeGreaterThan(0);
+    expect(frameCheck.videoHeight).toBeGreaterThan(0);
+    expect(frameCheck.readyState).toBeGreaterThanOrEqual(2);
+    expect(frameCheck.meanLuma).toBeGreaterThan(1);
+    await page.getByRole("button", { name: "关闭视频试看" }).click();
+    await expect(videoDialog).toBeHidden();
+
     // Open RunLogDrawer and verify stage timing + markdown report render
     await page.getByRole("button", { name: "运行日志" }).first().click();
     const logDialog = page.getByRole("dialog", { name: /完整运行日志/ });

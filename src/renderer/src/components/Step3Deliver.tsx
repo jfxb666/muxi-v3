@@ -23,6 +23,7 @@ import type {
   ExportMp4ResultDto,
 } from "../../../shared/duanju-ipc";
 import { AppleSwitch, JianyingTrackPreview } from "./AppleUi";
+import { ExportBlockedAlert } from "./ClipHealthBadge";
 import { ExportQcSummaryBadge, ExportQcSummaryList } from "./ExportQcSummaryList";
 import { PublishKitCard } from "./PublishKitCard";
 import type { ToastTone } from "./ToastHost";
@@ -85,6 +86,7 @@ export function Step3Deliver({
   const hasOutro = session.rows.some((r) => Boolean(r.outroId));
   const jianyingRunning = Boolean(env?.jianyingRunning);
   const canLaunchJianying = Boolean(env?.jianyingExePath);
+  const blockedRows = session.rows.filter((r) => r.health?.status === "blocked");
 
   const handleCopyPath = async (p: string) => {
     try {
@@ -120,6 +122,8 @@ export function Step3Deliver({
           </p>
         </div>
       </div>
+
+      <ExportBlockedAlert blockedItems={blockedRows} onBackToFix={onBackToStep2} />
 
       <div className="grid md:grid-cols-12 gap-5 items-start">
         {/* 主交付卡片（左 7/12）：剪映专业版多时间线草稿 */}
@@ -331,9 +335,9 @@ export function Step3Deliver({
 
             <button
               type="button"
-              disabled={Boolean(busyLabel)}
+              disabled={Boolean(busyLabel) || blockedRows.length > 0}
               onClick={() => void onExportJianying(includeSubtitleTrack)}
-              className="ios-btn-primary ios-press w-full py-3 text-[14px] font-semibold flex items-center justify-center gap-2"
+              className="ios-btn-primary ios-press w-full py-3 text-[14px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
             >
               <Download size={16} />
               <span>立即写入剪映草稿（{session.rows.length} 条时间线）</span>
@@ -601,7 +605,7 @@ export function Step3Deliver({
 
           <button
             type="button"
-            disabled={Boolean(busyLabel)}
+            disabled={Boolean(busyLabel) || blockedRows.length > 0}
             onClick={() => void onExportAllMp4()}
             className="ios-btn-glass ios-press w-full py-3 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
           >
