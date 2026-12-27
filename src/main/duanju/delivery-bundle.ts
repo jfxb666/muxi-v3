@@ -5,6 +5,7 @@ import type {
   ExportDeliveryBundleResultDto,
 } from "../../shared/duanju-ipc";
 import { redactSensitiveText } from "../storage/diagnostic-log";
+import { sanitizeJianyingDraftName } from "./jianying-draft-verifier";
 import { generateQcContactSheets } from "./qc-contact-sheet";
 import { loadRunLedger, renderRunLedgerMarkdown } from "./run-ledger";
 import { writeZipArchive, type ZipEntryInput } from "./zip-writer";
@@ -22,10 +23,6 @@ import { writeZipArchive, type ZipEntryInput } from "./zip-writer";
 function fmtMmSs(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-function sanitizeFileBase(name: string): string {
-  return name.replace(/[<>:"/\\|?*]/g, "_").trim() || "muxi-delivery";
 }
 
 function buildPlanTsv(session: CutPlanSessionDto): string {
@@ -132,7 +129,9 @@ export async function exportSessionDeliveryBundle(options: {
   const { session, includeContactSheets = true, signal } = options;
   const bundleDir = path.resolve(options.targetDir);
   fs.mkdirSync(bundleDir, { recursive: true });
-  const baseName = sanitizeFileBase(session.draftName);
+  // I-2: 统一复用草稿名净化（控制字符 / Windows 非法字符 / .. / 保留设备名 / 截断 ≤80），
+  // 彻底消除 \n、\t 或 120 字超长 draftName 导致写入抛 ENOENT / 路径过长。
+  const baseName = sanitizeJianyingDraftName(session.draftName, session.sessionId);
 
   const ledgerObj = loadRunLedger(session.sessionId);
   const runLogMd = ledgerObj

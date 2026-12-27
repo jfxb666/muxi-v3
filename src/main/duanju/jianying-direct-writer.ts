@@ -408,6 +408,10 @@ export async function writeMultiTimelineJianyingDraft(options: {
         options.includeSubtitleTrack && options.anchors?.length
           ? options.anchors
               .filter((a) => a.absEndSec > row.startAbsSec && a.absStartSec < row.endAbsSec)
+              // M6 物理核验：成片 t=0 对应原片 row.startAbsSec（首句 = anchor.absStartSec - startLeadSec）。
+              // 原片 a.absStartSec 出现在成片时间轴的精确物理时刻就是 a.absStartSec - row.startAbsSec
+              // （首句天然落在 +startLeadSec ≈ +0.06s 的人声真实开口处），再减 startLeadSec 会导致
+              // 字幕提前 60ms「未开口先出字」，故保留物理精确值不做人为提前。
               .map((a) => ({
                 startUs: secToUs(Math.max(0, a.absStartSec - row.startAbsSec)),
                 endUs: secToUs(Math.max(0, Math.min(row.endAbsSec, a.absEndSec) - row.startAbsSec)),

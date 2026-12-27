@@ -30,8 +30,8 @@ import { clampMashupZoomRatio, computeEffectiveGainDb } from "./mashup-policy";
  * - 片尾按原速 1.0x 拼接，输出 30fps H.264 (~3.8Mbps) + AAC 44.1kHz 成片。
  */
 
-function sanitizeName(name: string): string {
-  return name.replace(/[<>:"/\\|?*]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 72) || "mashup";
+function cleanName(name: string): string {
+  return name.replace(/[<>:"/\\|?*]+/g, "_").replace(/\s+/g, " ").trim();
 }
 
 export function formatMashupOutputFileName(
@@ -41,13 +41,28 @@ export function formatMashupOutputFileName(
 ): string {
   const now = new Date();
   const mmdd = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-  const raw = (template || "{drama}-{MMDD}-原创-达-{no}")
+  // I-3: 空白模板回退默认；剥离模板末尾自带的 .mp4，防止输出 .mp4.mp4
+  const trimmedTemplate = String(template ?? "").trim().replace(/\.mp4$/i, "").trim();
+  const baseTemplate = trimmedTemplate || "{drama}-{MMDD}-原创-达-{no}";
+  // I7: 模板缺少 {no}/{no2} 时自动追加 -{no}，避免整批成片落到同一路径被 -y 静默覆盖
+  const effectiveTemplate = /\{no\}|\{no2\}/.test(baseTemplate) ? baseTemplate : `${baseTemplate}-{no}`;
+  const usesNo2Only = /\{no2\}/.test(effectiveTemplate) && !/\{no\}/.test(effectiveTemplate);
+  const noStr = usesNo2Only ? String(clip.no).padStart(2, "0") : String(clip.no);
+  const noSuffix = `-${noStr}`;
+  const raw = effectiveTemplate
     .replace(/\{MMDD\}/g, mmdd)
     .replace(/\{drama\}/g, dramaTitle)
     .replace(/\{no\}/g, String(clip.no))
     .replace(/\{no2\}/g, String(clip.no).padStart(2, "0"))
     .replace(/\{title\}/g, clip.title);
-  return `${sanitizeName(raw)}.mp4`;
+  const full = cleanName(raw);
+  let safe = full.slice(0, 72) || "mashup";
+  // I-3: 72 字符截断预算内序号段绝不能被截掉；若被截断则主体前缀收缩后强制在末尾拼回 -{no}
+  if (full.length > 72 && !safe.endsWith(noSuffix)) {
+    const prefixBudget = Math.max(1, 72 - noSuffix.length);
+    safe = `${full.slice(0, prefixBudget)}${noSuffix}`;
+  }
+  return `${safe}.mp4`;
 }
 
 function buildVideoChainForSegment(
@@ -515,6 +530,7 @@ export async function exportMashupMp4Clips(options: {
   fileNamingTemplate?: string;
   signal?: AbortSignal;
   onProgress?: (event: ProgressEventDto) => void;
+  onClipExported?: (exported: { clipNo: number; filePath: string; fileName: string }) => void;
 }): Promise<ExportMp4ResultDto> {
   const { session, outputDir, signal, onProgress } = options;
   const resolvedOut = path.resolve(outputDir);
@@ -531,11 +547,20 @@ export async function exportMashupMp4Clips(options: {
   }
 
   const exportedFiles: ExportMp4ResultDto["exportedFiles"] = [];
+  // I7: Windows 大小写不敏感路径防覆盖守卫
+  const usedPaths = new Set<string>();
   for (let i = 0; i < targets.length; i++) {
     if (signal?.aborted) throw new Error("TASK_CANCELLED");
     const clip = targets[i];
     const fileName = formatMashupOutputFileName(template, session.dramaTitle, clip);
     const outPath = path.join(resolvedOut, fileName);
+    const pathKey = path.resolve(outPath).toLowerCase();
+    if (usedPaths.has(pathKey)) {
+      throw new Error(
+        `混剪成片输出路径重复：${fileName}（第 ${clip.no} 条与前面成片路径冲突，已中止导出以避免静默覆盖）`,
+      );
+    }
+    usedPaths.add(pathKey);
     onProgress?.({
       stage: "mp4",
       percent: Math.round((i / targets.length) * 95),
@@ -543,22 +568,42 @@ export async function exportMashupMp4Clips(options: {
       detail: `${clip.targetWidth}×${clip.targetHeight} · 原创度 ${clip.originality.totalScore} 分`,
     });
 
-    const rendered = await renderSingleMashupClip({
-      clip,
-      outputFilePath: outPath,
-      signal,
-    });
-    const qc = await auditExportedMp4({
-      filePath: rendered.filePath,
-      expectedDurationSec: clip.totalDurationSec,
-      signal,
-    });
-    exportedFiles.push({
-      clipNo: clip.no,
-      filePath: rendered.filePath,
-      durationSec: qc.actualDurationSec > 0 ? qc.actualDurationSec : rendered.durationSec,
-      qc,
-    });
+    try {
+      const rendered = await renderSingleMashupClip({
+        clip,
+        outputFilePath: outPath,
+        signal,
+      });
+      const qc = await auditExportedMp4({
+        filePath: rendered.filePath,
+        expectedDurationSec: clip.totalDurationSec,
+        signal,
+      });
+      exportedFiles.push({
+        clipNo: clip.no,
+        filePath: rendered.filePath,
+        durationSec: qc.actualDurationSec > 0 ? qc.actualDurationSec : rendered.durationSec,
+        qc,
+      });
+      // I8: 每成功落盘一条立即通知调用方登记发布指纹（中途失败也不丢已交付成片指纹）
+      try {
+        options.onClipExported?.({ clipNo: clip.no, filePath: rendered.filePath, fileName });
+      } catch {
+        // non-fatal fingerprint callback
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
+      const reason = err instanceof Error ? err.message : String(err);
+      if (exportedFiles.length > 0) {
+        const doneList = exportedFiles
+          .map((f) => `第 ${f.clipNo} 条 ${path.basename(f.filePath)}`)
+          .join("、");
+        throw new Error(
+          `第 ${clip.no} 条混剪成片渲染/质检失败：${reason}。已成功落盘 ${exportedFiles.length} 条：${doneList}`,
+        );
+      }
+      throw err instanceof Error ? err : new Error(reason);
+    }
   }
 
   const qcSummary = summarizeExportQc(exportedFiles);

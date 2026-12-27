@@ -20,6 +20,7 @@ import {
 } from "../storage/app-store";
 import { redactSensitiveText } from "../storage/diagnostic-log";
 import { exportSessionToJianyingDraft, exportSessionToMp4 } from "./cut-series";
+import { sanitizeJianyingDraftName } from "./jianying-draft-verifier";
 import {
   exportMashupSessionToJianyingDraft,
   exportMashupSessionToMp4,
@@ -113,7 +114,7 @@ export async function batchExportCompletedSessions(
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         results.push({ sessionId: ses.sessionId, dramaTitle: ses.dramaTitle, ok: false, error: msg });
-        reportRows.push(`| ${i + 1} | 《${ses.dramaTitle}》 | 多源混剪 | ${ses.clips.length} 条 | - | ❌ 失败 | ${msg.slice(0, 80)} |`);
+        reportRows.push(`| ${i + 1} | 《${ses.dramaTitle}》 | 多源混剪 | ${ses.clips.length} 条 | - | ❌ 失败 | ${msg.slice(0, 160)} |`);
       }
     } else {
       const ses = loadPlanSession(item.sessionId);
@@ -151,8 +152,14 @@ export async function batchExportCompletedSessions(
             `| ${i + 1} | 《${ses.dramaTitle}》 | 短剧切片 | ${res.timelineCount} 条 | 音频 ${ses.validation.audioPassCount}/${ses.rows.length} | ✅ 成功 | \`${res.draftPath}\` |`,
           );
         } else {
-          const safeFolder = ses.draftName.replace(/[<>:"/\\|?*]+/g, "_").trim() || ses.sessionId;
-          const subOut = path.join(outputRoot, safeFolder);
+          // Minor #10: 短剧子目录名复用统一草稿净化规则并硬断言不越出 outputRoot（兼容盘符根如 D:\）
+          const safeFolder = sanitizeJianyingDraftName(ses.draftName, ses.sessionId);
+          const resolvedRoot = path.resolve(outputRoot);
+          const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
+          const subOut = path.resolve(resolvedRoot, safeFolder);
+          if (!subOut.startsWith(rootPrefix)) {
+            throw new Error(`短剧批量交付输出目录越界，已拒绝导出：${subOut}`);
+          }
           const res = await exportSessionToMp4({
             sessionId: ses.sessionId,
             outputDir: subOut,
@@ -172,20 +179,24 @@ export async function batchExportCompletedSessions(
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         results.push({ sessionId: ses.sessionId, dramaTitle: ses.dramaTitle, ok: false, error: msg });
-        reportRows.push(`| ${i + 1} | 《${ses.dramaTitle}》 | 短剧切片 | ${ses.rows.length} 条 | - | ❌ 失败 | ${msg.slice(0, 80)} |`);
+        reportRows.push(`| ${i + 1} | 《${ses.dramaTitle}》 | 短剧切片 | ${ses.rows.length} 条 | - | ❌ 失败 | ${msg.slice(0, 160)} |`);
       }
     }
   }
 
   const now = new Date();
-  const stamp = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+  // M9: 汇总表文件名精确到秒，并自动递增 -2/-3 后缀，杜绝同秒/同分钟两次批量交付互相覆盖历史汇总表
+  const stamp = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
   // Never write non-draft files inside JianYing's draftsRoot; store JianYing batch summary under deliverables/!
   const summaryDir =
     input.target === "mp4"
       ? outputRoot
       : path.join(resolveDataDir(), "deliverables");
   fs.mkdirSync(summaryDir, { recursive: true });
-  const summaryReportPath = path.join(summaryDir, `批量交付总汇总表-${stamp}.md`);
+  let summaryReportPath = path.join(summaryDir, `批量交付总汇总表-${stamp}.md`);
+  for (let seq = 2; fs.existsSync(summaryReportPath); seq++) {
+    summaryReportPath = path.join(summaryDir, `批量交付总汇总表-${stamp}-${seq}.md`);
+  }
 
   const successCount = results.filter((r) => r.ok).length;
   const failedCount = results.length - successCount;

@@ -161,7 +161,9 @@ export async function exportPublishKit(
           return normalizeSeriesSession(ses);
         })();
 
-  const dateTag = new Date().toISOString().slice(5, 10).replace("-", "");
+  // M4: 发布运营套件日期标签使用本地时间（避免 UTC+8 凌晨 0–8 点显示“昨天”）。
+  const now = new Date();
+  const dateTag = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
   const safeDrama = sanitizeName(normalized.dramaTitle);
   const outputDir = input.outputDir?.trim()
     ? path.resolve(input.outputDir.trim())

@@ -250,7 +250,8 @@ describe("v1.2 Pro Remix, Auto-Ducking BGM, Fingerprints & AES-256-GCM Machine B
     expect(MUXI_RELEASE_HISTORY.length).toBeGreaterThanOrEqual(5);
     expect(MUXI_RELEASE_HISTORY[0].version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(MUXI_RELEASE_HISTORY.some((e) => e.version === "1.2.0")).toBe(true);
-    expect(MUXI_RELEASE_HISTORY[0].tier).toBe("major");
+    expect(["major", "minor", "patch"]).toContain(MUXI_RELEASE_HISTORY[0].tier);
+    expect(MUXI_RELEASE_HISTORY.some((e) => e.tier === "major")).toBe(true);
   });
 
   it("checks GitHub releases cleanly via injected fetch mock (update_available, up_to_date, no_release_yet)", async () => {

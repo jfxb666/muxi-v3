@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -378,6 +379,17 @@ export function getAppSettings(): AppSettingsDto {
   };
 }
 
+/**
+ * I7: 成片命名模板防批量静默覆盖 —— 非空模板若缺少 {no}/{no2} 序号占位符，自动在末尾追加 `-{no}`；
+ * 空模板回退默认值（默认值本身已带 `{no}`）。与 renderer 的兜底规则保持一致。
+ */
+function normalizeNamingTemplate(raw: string, fallback: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (/\{no\}|\{no2\}/.test(trimmed)) return trimmed;
+  return `${trimmed}-{no}`;
+}
+
 export function saveAppSettings(input: SaveSettingsInputDto): AppSettingsDto {
   const prevActiveVendor = getActiveVendorId();
   // Before switching vendors, migrate any legacy single key into the previous active vendor slot so it is never lost!
@@ -437,7 +449,7 @@ export function saveAppSettings(input: SaveSettingsInputDto): AppSettingsDto {
     setKv("export_audit_bundle_default", input.exportAuditBundleByDefault ? "1" : "0");
   }
   if (input.fileNamingTemplate !== undefined) {
-    setKv("file_naming_template", input.fileNamingTemplate.trim() || "{MMDD}-{drama}-{no}-{title}");
+    setKv("file_naming_template", normalizeNamingTemplate(input.fileNamingTemplate, "{MMDD}-{drama}-{no}-{title}"));
   }
   if (input.defaultStartPage !== undefined) {
     setKv("default_start_page", input.defaultStartPage);
@@ -449,7 +461,10 @@ export function saveAppSettings(input: SaveSettingsInputDto): AppSettingsDto {
     setKv("mashup_default_orientation", input.mashupDefaultOrientation);
   }
   if (input.mashupNamingTemplate !== undefined) {
-    setKv("mashup_naming_template", input.mashupNamingTemplate.trim() || "{drama}-{MMDD}-原创-达-{no}");
+    setKv(
+      "mashup_naming_template",
+      normalizeNamingTemplate(input.mashupNamingTemplate, "{drama}-{MMDD}-原创-达-{no}"),
+    );
   }
   if (input.httpProxyUrl !== undefined) {
     setKv("http_proxy_url", input.httpProxyUrl.trim());
@@ -836,10 +851,15 @@ export function clearAppCaches(scope: "previews" | "analysis" | "all"): ClearCac
 // ---------------- v1.2 Cross-Batch Anti-Collision Fingerprints ----------------
 
 function normalizeDramaKey(dramaTitle: string): string {
-  return (dramaTitle || "default")
+  const normalized = (dramaTitle || "default")
     .toLowerCase()
-    .replace(/[\s\-_《》「」【】()（）·]+/g, "")
-    .slice(0, 48) || "default";
+    .replace(/[\s\-_《》「」【】()（）·]+/g, "");
+  if (!normalized) return "default";
+  // M8: 短剧名（≤48 字符）保持与旧版完全一致的 key（100% 兼容存量指纹）；
+  // 超长剧名保留前 40 字符 + `_` + 7 位 SHA-1 短哈希，避免前 48 字相同的两部剧共用同一指纹池。
+  if (normalized.length <= 48) return normalized;
+  const shortHash = crypto.createHash("sha1").update(normalized, "utf8").digest("hex").slice(0, 7);
+  return `${normalized.slice(0, 40)}_${shortHash}`;
 }
 
 export function recordPublishedFingerprints(
@@ -869,7 +889,7 @@ export function recordPublishedFingerprints(
 
 export function listPublishedFingerprints(
   dramaTitle: string,
-  limit = 200,
+  limit = 2000,
 ): PublishedFingerprintRecordDto[] {
   const db = getAppStoreDb();
   const dramaKey = normalizeDramaKey(dramaTitle);

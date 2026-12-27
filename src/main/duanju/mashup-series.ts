@@ -42,7 +42,7 @@ import {
 } from "./ai-telemetry";
 import { assertNoBlockedClipsForExport } from "./clip-quality-oracle";
 import { analyzeMashupSourcesDeep } from "./mashup-analyzer";
-import { planMashupClips, validateMashupPlan } from "./mashup-planner";
+import { planMashupClips, resolveEffectiveDurationBounds, validateMashupPlan } from "./mashup-planner";
 import * as mashupRenderer from "./mashup-renderer";
 import { loadSessionAnalysisCache, withMashupSessionTransaction } from "./mashup-clip-mutations";
 import { writeZipArchive } from "./zip-writer";
@@ -96,6 +96,13 @@ function getMashupRunLogPaths(sessionId: string): { jsonPath: string; mdPath: st
 function fmtMmSs(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/**
+ * M4: 本地日期 MMDD 标签（避免 UTC+8 凌晨 0–8 点用 toISOString() 显示成昨天）。
+ */
+export function formatLocalMmdd(date: Date = new Date()): string {
+  return `${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
 }
 
 function buildMashupRunLedger(
@@ -416,7 +423,7 @@ export async function generateMashupPlanSession(
       ? planned.detectedDramaTitle.slice(0, 24)
       : effectiveDramaTitle;
 
-  const dateTag = new Date().toISOString().slice(5, 10).replace("-", "");
+  const dateTag = formatLocalMmdd(new Date());
   const draftName = sanitizeMashupDraftName(
     input.draftName?.trim() || `${finalDramaTitle}-${dateTag}-混剪${clipsWithThumbs.length}条`,
   );
@@ -495,6 +502,15 @@ export async function rerunMashupAiReview(
   const signal = runtime?.signal;
   const emit = (evt: ProgressEventDto) =>
     onProgress?.(runtime?.jobId ? { ...evt, jobId: runtime.jobId } : evt);
+  // M7: 遵循 runtime 传入的并发信号量，未传 runtime 时 100% 兼容旧调用
+  const runMedia = <T>(fn: () => Promise<T>) =>
+    runtime?.mediaPool ? runtime.mediaPool.run(fn, signal) : fn();
+  const runPlan = <T>(fn: () => Promise<T>) =>
+    runtime?.aiPool
+      ? runtime.aiPool.run(fn, signal)
+      : runtime?.mediaPool
+      ? runtime.mediaPool.run(fn, signal)
+      : fn();
 
   const aiQualityMode: MashupAiQualityMode =
     input.aiQualityMode ??
@@ -511,17 +527,19 @@ export async function rerunMashupAiReview(
   const stages: RunLedgerDto["stages"] = [];
   const tCache = Date.now();
   emit({ stage: "ocr", percent: 20, message: "正在读取本地双轨字幕与音频缓存（无需重跑识别）…" });
-  const analysis = await analyzeMashupSourcesDeep({
-    sourcesDir: existing.sourcesDir,
-    outrosDir: enableOutro ? existing.outrosDir : null,
-    portraitOutrosDir: enableOutro ? existing.portraitOutrosDir : null,
-    landscapeOutrosDir: enableOutro ? existing.landscapeOutrosDir : null,
-    enableOutro,
-    signal,
-    onProgress: (percent, message, detail) => {
-      emit({ stage: "audio", percent: 20 + Math.round(percent * 0.25), message, detail });
-    },
-  });
+  const analysis = await runMedia(() =>
+    analyzeMashupSourcesDeep({
+      sourcesDir: existing.sourcesDir,
+      outrosDir: enableOutro ? existing.outrosDir : null,
+      portraitOutrosDir: enableOutro ? existing.portraitOutrosDir : null,
+      landscapeOutrosDir: enableOutro ? existing.landscapeOutrosDir : null,
+      enableOutro,
+      signal,
+      onProgress: (percent, message, detail) => {
+        emit({ stage: "audio", percent: 20 + Math.round(percent * 0.25), message, detail });
+      },
+    }),
+  );
   stages.push({
     stage: "probe",
     status: analysis.cacheHits.audio && analysis.cacheHits.subtitles ? "skipped_cache" : "done",
@@ -548,36 +566,38 @@ export async function rerunMashupAiReview(
         : "正在使用当前 AI 模型重新执行首席编剧、严控时长求解与 Critic 终审…",
   });
   const { result: planned, telemetry: aiTelemetry } = await runWithAiTelemetry(() =>
-    planMashupClips({
-      dramaTitle: existing.dramaTitle,
-      sources: analysis.sources,
-      splicePoints: analysis.splicePoints,
-      outros: analysis.inspection.outros,
-      audioIndex: analysis.audioIndex,
-      audioBySourceId: analysis.audioBySourceId,
-      subtitlesBySourceId: analysis.subtitlesBySourceId,
-      energyVecsBySourceId: analysis.energyVecsBySourceId,
-      clipCount: existing.targetClipCount,
-      minDurationSec,
-      maxDurationSec,
-      softMaxOverrunSec,
-      durationMode: existing.durationMode ?? "strict_range",
-      targetDurationSec: existing.targetDurationSec,
-      durationToleranceSec: existing.durationToleranceSec,
-      depthMode: existing.depthMode,
-      orientationMode: existing.orientationMode,
-      outroSelectionMode,
-      aiQualityMode,
-      splicePolicy,
-      useAiRanking: aiQualityMode !== "fast_rules",
-      enableTransitionWhoosh: existing.clips[0]?.dedupRecipe.addTransitionWhoosh ?? existing.depthMode !== "hook_swap",
-      avoidPublishedFingerprints,
-      lockedClips,
-      onProgress: (pct, message, detail) => {
-        emit({ stage: "plan", percent: Math.max(50, Math.min(92, pct)), message, detail });
-      },
-      signal,
-    }),
+    runPlan(() =>
+      planMashupClips({
+        dramaTitle: existing.dramaTitle,
+        sources: analysis.sources,
+        splicePoints: analysis.splicePoints,
+        outros: analysis.inspection.outros,
+        audioIndex: analysis.audioIndex,
+        audioBySourceId: analysis.audioBySourceId,
+        subtitlesBySourceId: analysis.subtitlesBySourceId,
+        energyVecsBySourceId: analysis.energyVecsBySourceId,
+        clipCount: existing.targetClipCount,
+        minDurationSec,
+        maxDurationSec,
+        softMaxOverrunSec,
+        durationMode: existing.durationMode ?? "strict_range",
+        targetDurationSec: existing.targetDurationSec,
+        durationToleranceSec: existing.durationToleranceSec,
+        depthMode: existing.depthMode,
+        orientationMode: existing.orientationMode,
+        outroSelectionMode,
+        aiQualityMode,
+        splicePolicy,
+        useAiRanking: aiQualityMode !== "fast_rules",
+        enableTransitionWhoosh: existing.clips[0]?.dedupRecipe.addTransitionWhoosh ?? existing.depthMode !== "hook_swap",
+        avoidPublishedFingerprints,
+        lockedClips,
+        onProgress: (pct, message, detail) => {
+          emit({ stage: "plan", percent: Math.max(50, Math.min(92, pct)), message, detail });
+        },
+        signal,
+      }),
+    ),
   );
   stages.push({
     stage: "dp_pair",
@@ -590,7 +610,9 @@ export async function rerunMashupAiReview(
   const needThumbClips = planned.clips.filter((c) => !c.locked || !c.openThumbDataUrl);
   emit({ stage: "plan", percent: 94, message: `正在刷新 ${needThumbClips.length} 条成片节点缩略图…` });
   const refreshedThumbs =
-    needThumbClips.length > 0 ? await populateMashupClipThumbnails(needThumbClips, signal) : [];
+    needThumbClips.length > 0
+      ? await runMedia(() => populateMashupClipThumbnails(needThumbClips, signal))
+      : [];
   const thumbByNo = new Map(refreshedThumbs.map((c) => [c.no, c]));
   const clipsWithThumbs = planned.clips.map((c) => thumbByNo.get(c.no) ?? c);
   stages.push({
@@ -623,11 +645,16 @@ export async function rerunMashupAiReview(
     healthSummary: planned.healthSummary,
     // I5: 重跑 AI 审核后同步刷新少出片诊断；无告警时显式清空旧 planWarnings
     planWarnings: planned.warnings.length > 0 ? planned.warnings : undefined,
-    ...(aiTelemetry.calls > 0 ? { aiTelemetry } : {}),
     validation: planned.validation,
     analysisFingerprint: analysis.analysisFingerprint,
     analysisSourceEpisodeMap: analysis.analysisSourceEpisodeMap,
   };
+  // M7: 本次重审未产生任何云端 AI 调用（降级本地规则）时，绝不残留上一次旧遥测数据
+  if (aiTelemetry.calls > 0) {
+    updated.aiTelemetry = aiTelemetry;
+  } else {
+    delete updated.aiTelemetry;
+  }
 
   const { summary } = buildMashupRunLedger(updated, jobId, startedMs, stages, planned.diffs, planned.warnings, planned.audioGateRounds);
   updated.runLedgerSummary = summary;
@@ -639,6 +666,11 @@ export async function rerunMashupAiReview(
         ...updated,
         revision: current.revision,
       };
+      // M7: Object.assign 不会删除旧 key，必须显式清理降级重审后的残留旧遥测
+      if (aiTelemetry.calls === 0) {
+        delete current.aiTelemetry;
+        delete committedUpdated.aiTelemetry;
+      }
       Object.assign(current, committedUpdated);
     },
   ).then(({ session }) => session);
@@ -656,7 +688,10 @@ function assertMashupValidationForExport(
   session: MashupPlanSessionDto,
   targetClips: MashupClipDto[],
 ): void {
-  const validation = validateMashupPlan(targetClips, session.sources);
+  // I9: 使用统一有效时长边界（含 target_exact 的 target±tolerance 与 softMaxOverrunSec），
+  // 封堵批量交付与直调 IPC 绕过时长红线的缺口。
+  const durationBounds = resolveEffectiveDurationBounds(session).bounds;
+  const validation = validateMashupPlan(targetClips, session.sources, durationBounds);
   if (!validation.passed) {
     throw new Error(`混剪导出被业务红线拦截：${validation.violations.join("；") || "没有可导出的有效成片"}`);
   }
@@ -779,6 +814,27 @@ export async function exportMashupSessionToMp4(
   const runMedia = <T>(fn: () => Promise<T>) =>
     runtime?.mediaPool ? runtime.mediaPool.run(fn, runtime.signal) : fn();
 
+  // I8: 每成功落盘一条立即登记发布指纹；中途失败时已交付成片绝不漏记
+  const recordedNos = new Set<number>();
+  const recordFingerprintsFor = (clips: MashupClipDto[]) => {
+    const pending = clips.filter((c) => !recordedNos.has(c.no));
+    if (pending.length === 0) return;
+    try {
+      recordPublishedFingerprints(
+        session.dramaTitle,
+        "mashup",
+        pending.map((c) => ({
+          hookSig: `${c.hookSourceId}:${c.hookText.slice(0, 24)}`,
+          endSig: `${c.bodySourceIds[c.bodySourceIds.length - 1] ?? ""}:${c.endText.slice(0, 24)}`,
+        })),
+      );
+      // 仅在本次写库成功返回后才标记已登条号；偶发失败时留给循环后兜底补记重试
+      for (const c of pending) recordedNos.add(c.no);
+    } catch {
+      // non-fatal fingerprint record; 未成功登记的条号由兜底补记重试
+    }
+  };
+
   const res = await runMedia(() =>
     mashupRenderer.exportMashupMp4Clips({
       session,
@@ -788,24 +844,16 @@ export async function exportMashupSessionToMp4(
       signal: runtime?.signal,
       onProgress: (evt) =>
         onProgress?.(runtime?.jobId ? { ...evt, jobId: runtime.jobId } : evt),
+      onClipExported: (exported) => {
+        const clip = session.clips.find((c) => c.no === exported.clipNo);
+        if (clip) recordFingerprintsFor([clip]);
+      },
     }),
   );
 
-  try {
-    const exportedNos = new Set(res.exportedFiles.map((f) => f.clipNo));
-    recordPublishedFingerprints(
-      session.dramaTitle,
-      "mashup",
-      session.clips
-        .filter((c) => exportedNos.has(c.no))
-        .map((c) => ({
-          hookSig: `${c.hookSourceId}:${c.hookText.slice(0, 24)}`,
-          endSig: `${c.bodySourceIds[c.bodySourceIds.length - 1] ?? ""}:${c.endText.slice(0, 24)}`,
-        })),
-    );
-  } catch {
-    // non-fatal fingerprint record
-  }
+  // 兜底：对成功返回但未通过回调登记过的成片（如旧实现/测试桩）补记指纹，已登条号自动跳过
+  const exportedNos = new Set(res.exportedFiles.map((f) => f.clipNo));
+  recordFingerprintsFor(session.clips.filter((c) => exportedNos.has(c.no)));
 
   const shouldBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
   if (shouldBundle) {

@@ -46,7 +46,7 @@ import {
   resolvePostGateEndingCollisions,
   validateMashupPlan,
 } from "./mashup-planner";
-import { clampUserVolumeOffsetDb, rebalanceClipSegmentGains } from "./mashup-policy";
+import { clampUserVolumeOffsetDb, computeEffectiveGainDb, rebalanceClipSegmentGains } from "./mashup-policy";
 import { findRealEndTextForSegment } from "./mashup-seam-gate";
 import { renderMashupTransitionPreviewMp4 } from "./mashup-renderer";
 import type { SubtitleLine } from "./subtitle-extractor";
@@ -1324,6 +1324,12 @@ export async function previewMashupClipAudio(input: {
   if (!clip) throw new Error(`找不到第 ${input.clipNo} 条混剪`);
 
   // Cross-splice real seamless preview: stitches 2.5s BEFORE seam + 2.5s AFTER seam so you hear the actual transition!
+  const previewSpeedRatio =
+    Number.isFinite(clip.dedupRecipe?.speedRatio) && clip.dedupRecipe.speedRatio > 0
+      ? clip.dedupRecipe.speedRatio
+      : 1.0;
+  const previewUserVolumeGainDb = clip.userVolumeGainDb ?? 0;
+
   const stitchTwoAudioSlices = async (
     segA: MashupSegmentDto,
     aStart: number,
@@ -1332,21 +1338,52 @@ export async function previewMashupClipAudio(input: {
     bStart: number,
     bDur: number,
     label: string,
+    speedRatio = 1.0,
+    userVolumeGainDb = 0,
   ): Promise<PreviewClipAudioResultDto> => {
+    // M5: 渲染前先检查源文件存在性，缺失时抛出中文可读报错而非原样冒出 ffmpeg stderr
+    if (!fs.existsSync(segA.filePath)) {
+      throw new Error(`找不到混剪试听源文件：第 ${clip.no} 条 ${segA.role}（${segA.fileName}），路径不存在：${segA.filePath}`);
+    }
+    if (!fs.existsSync(segB.filePath)) {
+      throw new Error(`找不到混剪试听源文件：第 ${clip.no} 条 ${segB.role}（${segB.fileName}），路径不存在：${segB.filePath}`);
+    }
+
+    const safeSpeedRatio = Number.isFinite(speedRatio) && speedRatio > 0 ? speedRatio : 1.0;
+    const buildSliceAudioChain = (idx: number, seg: MashupSegmentDto): string => {
+      const isOutro = seg.role === "outro";
+      const segSpeed = isOutro ? 1.0 : safeSpeedRatio;
+      // 与 mashup-renderer 音频链同一口径：有效增益 = 自动响度增益 + 用户音量微调（outro 不加用户偏移）
+      const effectiveGainDb = computeEffectiveGainDb(seg.gainDb, isOutro ? 0 : userVolumeGainDb ?? 0);
+      const chain = [
+        `[${idx}:a]aresample=16000`,
+        "aformat=sample_fmts=fltp:channel_layouts=mono",
+      ];
+      if (Math.abs(segSpeed - 1) >= 0.001) {
+        const clampedSpeed = Math.max(0.5, Math.min(2.0, segSpeed));
+        chain.push(`atempo=${clampedSpeed.toFixed(4)}`);
+      }
+      chain.push(`volume=${effectiveGainDb.toFixed(1)}dB`);
+      return `${chain.join(",")}[a${idx}]`;
+    };
+
     const wavBuf = await runFfmpegBuffer([
       "-v", "error",
       "-ss", Math.max(0, aStart).toFixed(3), "-t", Math.max(0.4, aDur).toFixed(3), "-i", segA.filePath,
       "-ss", Math.max(0, bStart).toFixed(3), "-t", Math.max(0.4, bDur).toFixed(3), "-i", segB.filePath,
       "-filter_complex",
-      `[0:a]aresample=16000,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${segA.gainDb.toFixed(1)}dB[a0];[1:a]aresample=16000,aformat=sample_fmts=fltp:channel_layouts=mono,volume=${segB.gainDb.toFixed(1)}dB[a1];[a0][a1]concat=n=2:v=0:a=1[aout]`,
+      `${buildSliceAudioChain(0, segA)};${buildSliceAudioChain(1, segB)};[a0][a1]concat=n=2:v=0:a=1[aout]`,
       "-map", "[aout]",
       "-c:a", "pcm_s16le",
       "-f", "wav",
       "pipe:1",
     ]);
+    const speedA = segA.role === "outro" ? 1.0 : safeSpeedRatio;
+    const speedB = segB.role === "outro" ? 1.0 : safeSpeedRatio;
+    const outDurSec = Math.max(0.4, aDur) / speedA + Math.max(0.4, bDur) / speedB;
     return {
       audioDataUrl: `data:audio/wav;base64,${wavBuf.toString("base64")}`,
-      durationSec: Math.round((aDur + bDur) * 100) / 100,
+      durationSec: Math.round(outDurSec * 100) / 100,
       label,
     };
   };
@@ -1365,6 +1402,8 @@ export async function previewMashupClipAudio(input: {
       bodySeg.trimStartSec,
       bDur,
       `第 ${clip.no} 条 · 跨切点无缝试听（前贴尾 ${aDur.toFixed(1)}s → 正片头 ${bDur.toFixed(1)}s）`,
+      previewSpeedRatio,
+      previewUserVolumeGainDb,
     );
   }
 
@@ -1396,6 +1435,8 @@ export async function previewMashupClipAudio(input: {
         segB.trimStartSec,
         bDur,
         `第 ${clip.no} 条 · 第 ${wantedHop} 棒换源试听（主源尾 ${aDur.toFixed(1)}s → 接力源头 ${bDur.toFixed(1)}s）`,
+        previewSpeedRatio,
+        previewUserVolumeGainDb,
       );
     }
   }

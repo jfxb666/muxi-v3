@@ -7,6 +7,7 @@ import type {
 } from "../../shared/duanju-ipc";
 import { isJianyingRunning } from "../media/bundled-paths";
 import { probeMedia } from "../media/ffmpeg";
+import { logDiagnostic } from "../storage/diagnostic-log";
 import { resolveSafeChildDir, verifyJianyingDraftOnDisk } from "./jianying-draft-verifier";
 import {
   buildDraftMetaInfo,
@@ -168,89 +169,108 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
 
     // Optional v1.2 BGM audio track with exact duration probing & seamless loop-tiling (never exceeds material.duration!)
     if (clip.bgmFilePath && fs.existsSync(clip.bgmFilePath) && cursorUs > 0) {
-      let bgmDurUs = cursorUs;
+      // M2: 损坏/不可探测 BGM 严禁把 bgmDurUs 兜底成整条成片时长 cursorUs（会产生超长非法 source_timerange），
+      // 改为 bgmDurUs = 0 跳过该 BGM 轨并记录诊断日志。
+      let bgmDurUs = 0;
+      const bgmFileName = path.basename(clip.bgmFilePath);
       try {
         const bgmProbe = await probeMedia(clip.bgmFilePath);
         if (bgmProbe.durationSec >= 0.5) {
           bgmDurUs = Math.round(bgmProbe.durationSec * 1_000_000);
+        } else {
+          logDiagnostic(
+            "warn",
+            "mashup.draft.bgm_skipped",
+            `BGM 探测时长异常（${bgmProbe.durationSec}s < 0.5s），已跳过该 BGM 轨：${bgmFileName}`,
+            { clipNo: clip.no, bgmFilePath: clip.bgmFilePath },
+          );
         }
-      } catch {
-        bgmDurUs = cursorUs;
+      } catch (err) {
+        bgmDurUs = 0;
+        logDiagnostic(
+          "warn",
+          "mashup.draft.bgm_skipped",
+          `BGM 探测失败，已跳过该 BGM 轨：${bgmFileName}（${err instanceof Error ? err.message : String(err)}）`,
+          { clipNo: clip.no, bgmFilePath: clip.bgmFilePath },
+        );
       }
 
-      const bgmId = hexId();
-      audios.push({
-        app_id: 0,
-        category_id: "",
-        category_name: "local",
-        check_flag: 1,
-        duration: bgmDurUs,
-        effect_id: "",
-        formula_id: "",
-        id: bgmId,
-        intensifies_path: "",
-        local_material_id: "",
-        music_id: "",
-        name: path.basename(clip.bgmFilePath),
-        path: path.resolve(clip.bgmFilePath).replace(/\\/g, "/"),
-        source_platform: 0,
-        type: "extract_music",
-        wave_points: [],
-      });
-
-      const bgmSegments: Array<Record<string, unknown>> = [];
-      // 与渲染管线一致的线性音量：bgmVolumeDb ?? -16，钳制在 -28..-6 dB
-      const bgmVolDb = Math.max(-28, Math.min(-6, clip.bgmVolumeDb ?? -16));
-      const bgmLinearVol = Math.round(Math.pow(10, bgmVolDb / 20) * 1000) / 1000;
-      let bgmCursor = 0;
-      while (bgmCursor < cursorUs) {
-        const chunkUs = Math.min(bgmDurUs, cursorUs - bgmCursor);
-        if (chunkUs < 50_000) break;
-        const bgmSpeedId = hexId();
-        speeds.push(buildSpeedJson(bgmSpeedId, 1.0));
-        bgmSegments.push({
-          cartoon: false,
-          clip: null,
-          enable_adjust: false,
-          enable_color_curves: true,
-          enable_color_wheels: true,
-          enable_lut: false,
-          enable_smart_color_adjust: false,
-          extra_material_refs: [bgmSpeedId],
-          group_id: "",
-          id: hexId(),
-          intensifies_audio: false,
-          is_placeholder: false,
-          is_tone_modify: false,
-          keyframe_refs: [],
-          last_nonzero_volume: bgmLinearVol,
-          material_id: bgmId,
-          render_index: 0,
-          reverse: false,
-          source_timerange: { duration: chunkUs, start: 0 },
-          speed: 1.0,
-          target_timerange: { duration: chunkUs, start: bgmCursor },
-          template_id: "",
-          template_scene: "default",
-          track_attribute: 0,
-          track_render_index: 0,
-          uniform_scale: null,
-          visible: true,
-          volume: bgmLinearVol,
+      if (bgmDurUs > 0) {
+        const bgmId = hexId();
+        audios.push({
+          app_id: 0,
+          category_id: "",
+          category_name: "local",
+          check_flag: 1,
+          duration: bgmDurUs,
+          effect_id: "",
+          formula_id: "",
+          id: bgmId,
+          intensifies_path: "",
+          local_material_id: "",
+          music_id: "",
+          name: bgmFileName,
+          path: path.resolve(clip.bgmFilePath).replace(/\\/g, "/"),
+          source_platform: 0,
+          type: "extract_music",
+          wave_points: [],
         });
-        bgmCursor += chunkUs;
-      }
 
-      if (bgmSegments.length > 0) {
-        extraTracks.push({
-          attribute: 0,
-          flag: 0,
-          id: hexId(),
-          is_default_name: false,
-          name: "BGMTrack",
-          segments: bgmSegments,
-          type: "audio",
-        });
+        const bgmSegments: Array<Record<string, unknown>> = [];
+        // 与渲染管线一致的线性音量：bgmVolumeDb ?? -16，钳制在 -28..-6 dB
+        const bgmVolDb = Math.max(-28, Math.min(-6, clip.bgmVolumeDb ?? -16));
+        const bgmLinearVol = Math.round(Math.pow(10, bgmVolDb / 20) * 1000) / 1000;
+        let bgmCursor = 0;
+        while (bgmCursor < cursorUs) {
+          const chunkUs = Math.min(bgmDurUs, cursorUs - bgmCursor);
+          // M1: 尾段门槛 1ms（原 50ms 会提前掐断成片结尾前 50ms 的 BGM 听感）
+          if (chunkUs < 1_000) break;
+          const bgmSpeedId = hexId();
+          speeds.push(buildSpeedJson(bgmSpeedId, 1.0));
+          bgmSegments.push({
+            cartoon: false,
+            clip: null,
+            enable_adjust: false,
+            enable_color_curves: true,
+            enable_color_wheels: true,
+            enable_lut: false,
+            enable_smart_color_adjust: false,
+            extra_material_refs: [bgmSpeedId],
+            group_id: "",
+            id: hexId(),
+            intensifies_audio: false,
+            is_placeholder: false,
+            is_tone_modify: false,
+            keyframe_refs: [],
+            last_nonzero_volume: bgmLinearVol,
+            material_id: bgmId,
+            render_index: 0,
+            reverse: false,
+            source_timerange: { duration: chunkUs, start: 0 },
+            speed: 1.0,
+            target_timerange: { duration: chunkUs, start: bgmCursor },
+            template_id: "",
+            template_scene: "default",
+            track_attribute: 0,
+            track_render_index: 0,
+            uniform_scale: null,
+            visible: true,
+            volume: bgmLinearVol,
+          });
+          bgmCursor += chunkUs;
+        }
+
+        if (bgmSegments.length > 0) {
+          extraTracks.push({
+            attribute: 0,
+            flag: 0,
+            id: hexId(),
+            is_default_name: false,
+            name: "BGMTrack",
+            segments: bgmSegments,
+            type: "audio",
+          });
+        }
       }
     }
 

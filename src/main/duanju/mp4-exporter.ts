@@ -27,20 +27,59 @@ function escapeConcatFile(filePath: string): string {
  * - 正片跨集区间自动拼接 + 叠加去黑边后的模板 PNG；
  * - 片尾独立拼接在末尾，片尾绝不叠加模板 PNG。
  */
-function formatOutputFileName(options: {
+export function formatOutputFileName(options: {
   template?: string;
   dramaTitle: string;
   no: number;
   title: string;
 }): string {
-  const dateTag = new Date().toISOString().slice(5, 10).replace("-", "");
-  const tpl = options.template?.trim() || "{drama}_{no}_{title}";
-  const rendered = tpl
+  // M4: 日期标签使用本地时间（避免 UTC+8 凌晨 0–8 点显示“昨天”）。
+  const now = new Date();
+  const dateTag = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+  const noPadded = String(options.no).padStart(2, "0");
+  // I-3: 先 trim 并剥除模板末尾自带的 .mp4（调用方统一补 .mp4，避免生成 .mp4.mp4）。
+  let tpl = (options.template?.trim() || "{drama}_{no}_{title}")
+    .replace(/(?:\.mp4)+$/i, "")
+    .trim();
+  // I7: 模板缺少编号占位符时自动追加 `-{no}`，防止多条成片静默重名覆盖。
+  if (!/\{no\}|\{no2\}/.test(tpl)) {
+    tpl = `${tpl}-{no}`;
+  }
+  const hasTrailingNo = /([_\-\s.]?)\{no2?\}$/.test(tpl);
+  let rendered = tpl
     .replace(/\{MMDD\}/g, dateTag)
     .replace(/\{drama\}/g, options.dramaTitle)
-    .replace(/\{no\}/g, String(options.no).padStart(2, "0"))
+    .replace(/\{no\}/g, noPadded)
+    .replace(/\{no2\}/g, noPadded)
     .replace(/\{title\}/g, options.title);
-  return rendered.replace(/[<>:"/\\|?*]/g, "_").replace(/\s+/g, " ").trim().slice(0, 88) || `clip_${options.no}`;
+  rendered = rendered
+    .replace(/[<>:"/\\|?*]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/(?:\.mp4)+$/i, "")
+    .trim();
+  if (!rendered) return `clip_${options.no}`;
+  if (rendered.length <= 88) return rendered;
+
+  // I-3: 长模板/长剧名截断时优先保留尾部序号后缀（先截主体前缀到 88 - noSuffix.length 再拼回），
+  // 确保 no=1/2 生成的文件名仍唯一，不会因截掉序号被误判同路径冲突。
+  if (hasTrailingNo && rendered.endsWith(noPadded)) {
+    const noIdx = rendered.length - noPadded.length;
+    const beforeNo = rendered.slice(0, noIdx);
+    const sep = /[_\-\s.]$/.test(beforeNo) ? beforeNo.slice(-1) : "";
+    const noSuffix = `${sep}${noPadded}`;
+    const body = beforeNo.slice(0, beforeNo.length - sep.length);
+    const maxPrefix = Math.max(1, 88 - noSuffix.length);
+    const head = body.slice(0, maxPrefix).trimEnd();
+    return `${head}${noSuffix}`;
+  }
+  const naive = rendered.slice(0, 88).trimEnd();
+  if (!naive.includes(noPadded)) {
+    const forcedSuffix = `-${noPadded}`;
+    const head = rendered.slice(0, Math.max(1, 88 - forcedSuffix.length)).trimEnd();
+    return `${head}${forcedSuffix}`;
+  }
+  return naive;
 }
 
 export async function exportDirectMp4Clips(options: {
@@ -55,6 +94,7 @@ export async function exportDirectMp4Clips(options: {
   hardenedOverlayPath: string | null;
   fileNamingTemplate?: string;
   onProgress?: (percent: number, detail: string) => void;
+  onClipExported?: (exported: { clipNo: number; filePath: string; fileName: string }) => void;
   signal?: AbortSignal;
 }): Promise<ExportMp4ResultDto> {
   const {
@@ -69,6 +109,7 @@ export async function exportDirectMp4Clips(options: {
     hardenedOverlayPath,
     fileNamingTemplate,
     onProgress,
+    onClipExported,
     signal,
   } = options;
 
@@ -80,6 +121,28 @@ export async function exportDirectMp4Clips(options: {
     hardenedOverlayPath && fs.existsSync(hardenedOverlayPath) ? hardenedOverlayPath : null;
 
   const exportedFiles: ExportMp4ResultDto["exportedFiles"] = [];
+
+  // I7: 预计算并校验全部输出路径，任何重名冲突立即中止，绝不静默覆盖前一条成片。
+  const usedPaths = new Set<string>();
+  const plannedOutputPaths: string[] = [];
+  for (const row of rows) {
+    const safeTitle = formatOutputFileName({
+      template: fileNamingTemplate,
+      dramaTitle,
+      no: row.no,
+      title: row.title,
+    });
+    const finalMp4 = path.join(resolvedOut, `${safeTitle}.mp4`);
+    const collisionKey = path.resolve(finalMp4).toLowerCase();
+    if (usedPaths.has(collisionKey)) {
+      throw new Error(
+        `导出文件名冲突：${path.basename(finalMp4)} 与前面成片重名，已中止以防止覆盖（请检查命名模板是否包含 {no} 占位符）`,
+      );
+    }
+    usedPaths.add(collisionKey);
+    plannedOutputPaths.push(finalMp4);
+  }
+
   const settings = getAppSettings();
   const hw = await detectHardwareH264Encoder(settings.enableHardwareAccel !== false);
 
@@ -178,13 +241,7 @@ export async function exportDirectMp4Clips(options: {
         partFiles.push(outroPart);
       }
 
-      const safeTitle = formatOutputFileName({
-        template: fileNamingTemplate,
-        dramaTitle,
-        no: row.no,
-        title: row.title,
-      });
-      const finalMp4 = path.join(resolvedOut, `${safeTitle}.mp4`);
+      const finalMp4 = plannedOutputPaths[idx];
 
       if (partFiles.length === 1) {
         fs.copyFileSync(partFiles[0], finalMp4);
@@ -219,6 +276,13 @@ export async function exportDirectMp4Clips(options: {
         filePath: finalMp4,
         durationSec: finalProbe.durationSec,
         qc,
+      });
+      // I-3: 仅在 probeMedia / auditExportedMp4 校验完成并写入 exportedFiles 后回调，
+      // 避免未进入导出结果的成片提前登记发布指纹。
+      onClipExported?.({
+        clipNo: row.no,
+        filePath: finalMp4,
+        fileName: path.basename(finalMp4),
       });
     } finally {
       try { fs.rmSync(tempWork, { recursive: true, force: true }); } catch { /* ignore */ }

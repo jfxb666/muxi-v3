@@ -3,11 +3,14 @@ import type {
   ClipRowActionInputDto,
   CutPlanSessionDto,
   CutRowDto,
+  EpisodeItemDto,
   NudgeClipInputDto,
+  SentenceAnchorDto,
   UpdateClipRowInputDto,
 } from "../../shared/duanju-ipc";
 import { loadPlanSession, savePlanSession } from "../storage/app-store";
 import { computeDramaFingerprint, loadCachedAudioIndex, loadCachedSubtitles } from "./analysis-cache";
+import { snapEndSec, snapStartSec } from "./audio-envelope";
 import { verifyAndRepairCutPlanAudioGate } from "./audio-gate-verifier";
 import {
   auditAndRepairSeriesRows,
@@ -27,6 +30,63 @@ import { extractFrameThumbDataUrl } from "./vision-storyboard";
 /**
  * 短剧切片 Step 2 交互微调与体检自愈深模块（前/后句微调、波形精修、衍生变体、换结尾、删除与单条/批量一键修复）。
  */
+
+/**
+ * I6: 按当前 row.startAbsSec / row.endAbsSec 定位最近锚点（同时核对锚点原始边界与 snap 对齐点），
+ * 供精确修剪后 anchorId 置空时微调/换尾/衍生变体稳定恢复，绝不跳回旧锚点。
+ */
+function findNearestStartAnchor(
+  anchors: SentenceAnchorDto[],
+  episodes: EpisodeItemDto[],
+  targetAbsSec: number,
+): { anchor: SentenceAnchorDto; distance: number } | null {
+  if (anchors.length === 0) return null;
+  const epByNum = new Map(episodes.map((e) => [e.episodeNum, e]));
+  let best: { anchor: SentenceAnchorDto; distance: number } | null = null;
+  for (let i = 0; i < anchors.length; i++) {
+    const anchor = anchors[i];
+    const ep = epByNum.get(anchor.episodeNum) ?? episodes[0];
+    let snappedStart = anchor.absStartSec;
+    if (ep) {
+      const prev = i > 0 ? anchors[i - 1] : undefined;
+      snappedStart = snapStartSec(anchor, prev, ep).startAbsSec;
+    }
+    const distance = Math.min(
+      Math.abs(anchor.absStartSec - targetAbsSec),
+      Math.abs(snappedStart - targetAbsSec),
+    );
+    if (!best || distance < best.distance) {
+      best = { anchor, distance };
+    }
+  }
+  return best;
+}
+
+function findNearestEndAnchor(
+  anchors: SentenceAnchorDto[],
+  episodes: EpisodeItemDto[],
+  targetAbsSec: number,
+): { anchor: SentenceAnchorDto; distance: number } | null {
+  if (anchors.length === 0) return null;
+  const epByNum = new Map(episodes.map((e) => [e.episodeNum, e]));
+  let best: { anchor: SentenceAnchorDto; distance: number } | null = null;
+  for (const anchor of anchors) {
+    const ep = epByNum.get(anchor.episodeNum) ?? episodes[0];
+    const paddedEnd = anchor.absEndSec + 0.38;
+    let snappedEnd = paddedEnd;
+    if (ep) {
+      snappedEnd = snapEndSec(anchor, ep).endAbsSec;
+    }
+    const distance = Math.min(
+      Math.abs(paddedEnd - targetAbsSec),
+      Math.abs(snappedEnd - targetAbsSec),
+    );
+    if (!best || distance < best.distance) {
+      best = { anchor, distance };
+    }
+  }
+  return best;
+}
 
 export function computeSeriesGateBounds(session: CutPlanSessionDto): {
   minTotalSec: number;
@@ -78,11 +138,11 @@ export function nudgeSessionClipSentence(input: NudgeClipInputDto): CutPlanSessi
 
   let startAnc =
     (row.startAnchorId ? anchorById.get(row.startAnchorId)?.anchor : undefined) ??
-    anchors.find((a) => a.absStartSec >= row.startAbsSec) ??
+    findNearestStartAnchor(anchors, session.inspection.episodes, row.startAbsSec)?.anchor ??
     anchors[0];
   let endAnc =
     (row.endAnchorId ? anchorById.get(row.endAnchorId)?.anchor : undefined) ??
-    [...anchors].reverse().find((a) => a.absEndSec <= row.endAbsSec) ??
+    findNearestEndAnchor(anchors, session.inspection.episodes, row.endAbsSec)?.anchor ??
     anchors[anchors.length - 1];
 
   if (input.target === "start") {
@@ -284,14 +344,46 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
         : prev.audioGainDb,
   };
 
-  if (input.endAbsSec !== undefined && Math.abs(nextRow.endAbsSec - prev.endAbsSec) > 0.05) {
-    const matchedEndAnc = session.anchors.find(
-      (a) => Math.abs(a.absEndSec + 0.38 - nextRow.endAbsSec) <= 0.45,
+  // I6/I-4: 精确修剪后按「实际变化」同步锚点 ID；非锚点落点必须显式置 null，
+  // 避免后续微调读取旧锚点跳回旧位置。仅改 startAbsSec 把 endAbsSec 顶高时同样要重算 endAnchorId。
+  if (Math.abs(nextRow.startAbsSec - prev.startAbsSec) > 0.001) {
+    const matchedStart = findNearestStartAnchor(
+      session.anchors,
+      session.inspection.episodes,
+      nextRow.startAbsSec,
     );
-    if (matchedEndAnc) {
-      nextRow.endAnchorId = matchedEndAnc.id;
-      nextRow.postSpeechGapSec = Math.min(0.45, matchedEndAnc.postSilenceSec);
-      nextRow.audioCheckOk = matchedEndAnc.postSilenceSec >= 0.25;
+    // I-4: 落点晚于命中锚点开口超过 0.05s 属于「非锚点落点」（已剪进句内），必须置 null。
+    const validStartHit =
+      matchedStart !== null &&
+      matchedStart.distance <= 0.45 &&
+      nextRow.startAbsSec <= matchedStart.anchor.absStartSec + 0.05;
+    if (validStartHit) {
+      nextRow.startAnchorId = matchedStart.anchor.id;
+      nextRow.startLeadSec =
+        Math.round(Math.max(0, matchedStart.anchor.absStartSec - nextRow.startAbsSec) * 100) / 100;
+      if (input.openText === undefined) {
+        nextRow.openText = matchedStart.anchor.text;
+      }
+    } else {
+      nextRow.startAnchorId = null;
+    }
+  }
+
+  if (Math.abs(nextRow.endAbsSec - prev.endAbsSec) > 0.001) {
+    const matchedEnd = findNearestEndAnchor(
+      session.anchors,
+      session.inspection.episodes,
+      nextRow.endAbsSec,
+    );
+    if (matchedEnd && matchedEnd.distance <= 0.45) {
+      nextRow.endAnchorId = matchedEnd.anchor.id;
+      nextRow.postSpeechGapSec = Math.min(0.45, matchedEnd.anchor.postSilenceSec);
+      nextRow.audioCheckOk = matchedEnd.anchor.postSilenceSec >= 0.25;
+      if (input.endText === undefined) {
+        nextRow.endText = matchedEnd.anchor.text;
+      }
+    } else {
+      nextRow.endAnchorId = null;
     }
   }
 
@@ -370,8 +462,7 @@ export async function spawnSessionClipVariant(
     (sourceRow.startAnchorId
       ? anchors.find((a) => a.id === sourceRow.startAnchorId)
       : undefined) ??
-    anchors.find((a) => Math.abs(a.absStartSec - sourceRow.startAbsSec) <= 1.2) ??
-    anchors.find((a) => a.absStartSec >= sourceRow.startAbsSec) ??
+    findNearestStartAnchor(anchors, session.inspection.episodes, sourceRow.startAbsSec)?.anchor ??
     anchors[0];
   if (!startAnchor) throw new Error("当前会话缺少人声锚点，无法衍生变体");
 
@@ -531,7 +622,7 @@ export async function swapSessionClipEnding(
   const anchors = session.anchors;
   const startAnchor =
     (row.startAnchorId ? anchors.find((a) => a.id === row.startAnchorId) : undefined) ??
-    anchors.find((a) => Math.abs(a.absStartSec - row.startAbsSec) <= 1.2) ??
+    findNearestStartAnchor(anchors, session.inspection.episodes, row.startAbsSec)?.anchor ??
     anchors[0];
   if (!startAnchor) throw new Error("缺少起始锚点，无法切换结尾");
 
@@ -776,4 +867,3 @@ export async function repairAllSeriesRowsHealth(sessionId: string): Promise<CutP
   }
   return session;
 }
-

@@ -61,7 +61,11 @@ export function registerMashupIpcHandlers(): void {
 
   handleTrusted(IPC_CHANNELS.rerunMashupAi, async (_event, rawArg) => {
     const parsed = rerunMashupAiSchema.parse(rawArg);
-    return rerunMashupAiReview(parsed, broadcastProgress);
+    // M7: 重审直接调用 IPC 时也纳入 sharedJobManager 的 AI / 媒体并发信号量，避免绕过后台队列限流
+    return rerunMashupAiReview(parsed, broadcastProgress, {
+      aiPool: sharedJobManager.aiPool,
+      mediaPool: sharedJobManager.mediaPool,
+    });
   });
 
   handleTrusted(IPC_CHANNELS.updateMashupSourceBoundary, (_event, rawArg) => {
