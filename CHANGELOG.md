@@ -1,5 +1,17 @@
 # MUXI 短剧快剪 — 版本更新日志 (Changelog)
 
+## v2.3.2 (2026-12-27) · 发布安全与工程门禁
+> 自动更新强制 SHA-256 · 生产 CSP · Windows 签名发布 · ESLint 与 CI 门禁 · 文档同步
+
+### 发布安全
+- **自动更新强制校验**：缺少或格式错误的 SHA-256 时拒绝下载后启动安装包，校验不一致时删除临时文件并拦截安装。
+- **Windows 签名发布**：Release workflow 使用强制代码签名配置，并在 Windows runner 上验证 Authenticode 签名。
+- **生产 CSP**：Renderer 移除内联主题脚本，启用 `script-src 'self'`、`object-src 'none'` 和受限网络来源。
+
+### 工程门禁
+- 新增 ESLint 静态检查并接入 `verify`、CI 和 Release workflow。
+- README 同步到 `v2.3.2`，补充更新安全、签名证书和质量门禁说明。
+
 ## v2.3.1 (2026-12-27) · 导出防线加固 · 短剧交互修复与工程稳定性补丁
 > 混剪导出时长红线补漏 · 自定义命名防碰撞 · 短剧取消与锚点同步修复 · 音画体验与存储细节打磨
 

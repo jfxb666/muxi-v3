@@ -235,7 +235,7 @@ export function UpdateCenterModal({
               )}
 
               <div className="flex flex-wrap items-center gap-2">
-                {checkResult.installerAsset && (
+                {checkResult.installerAsset?.expectedSha256 ? (
                   <button
                     type="button"
                     disabled={downloading}
@@ -253,7 +253,18 @@ export function UpdateCenterModal({
                           }`}
                     </span>
                   </button>
-                )}
+                ) : checkResult.installerAsset ? (
+                  <div
+                    className="rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
+                    style={{
+                      background: "var(--ios-orange-tint)",
+                      color: "var(--ios-orange-text)",
+                      border: "1px solid var(--ios-orange-border)",
+                    }}
+                  >
+                    已找到安装包，但 Release 没有可验证的 SHA-256。为保护本机安全，自动安装已停用，请在浏览器中确认官方资产后手动安装。
+                  </div>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void window.muxi.openReleasePage(checkResult.releasePageUrl)}

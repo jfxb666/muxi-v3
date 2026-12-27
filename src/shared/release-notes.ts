@@ -19,6 +19,31 @@ export interface ReleaseNoteEntry {
  */
 export const MUXI_RELEASE_HISTORY: readonly ReleaseNoteEntry[] = [
   {
+    version: "2.3.2",
+    date: "2026-12-27",
+    title: "发布安全与工程门禁",
+    tier: "patch",
+    summary:
+      "自动更新强制 SHA-256 校验，生产 Renderer 启用 CSP，Windows Release 强制 Authenticode 签名，并将 ESLint、类型检查、测试和 Golden Gate 纳入发布门禁。",
+    sections: [
+      {
+        heading: "发布安全",
+        items: [
+          "自动更新在缺少、格式错误或不匹配 SHA-256 时拒绝启动安装包。",
+          "Release workflow 使用强制代码签名配置并验证 Authenticode 签名。",
+          "Renderer 移除内联启动脚本并启用生产 CSP。",
+        ],
+      },
+      {
+        heading: "工程门禁",
+        items: [
+          "新增 ESLint 静态检查并接入 verify、CI 和 Release workflow。",
+          "README 同步当前版本、更新安全和发布质量门禁说明。",
+        ],
+      },
+    ],
+  },
+  {
     version: "2.3.1",
     date: "2026-12-27",
     title: "导出防线加固 · 短剧交互修复与工程稳定性补丁",

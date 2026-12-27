@@ -9,6 +9,10 @@ const steps = [
     command: ["node", ["node_modules/typescript/bin/tsc", "-b", "--noEmit"]],
   },
   {
+    name: "ESLint 静态检查",
+    command: ["node", ["node_modules/eslint/bin/eslint.js", "src", "tests", "e2e", "--max-warnings", "0"]],
+  },
+  {
     name: "Vitest 单元与真实媒体集成测试",
     command: ["node", ["node_modules/vitest/vitest.mjs", "run"]],
   },

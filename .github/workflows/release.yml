@@ -32,6 +32,7 @@ jobs:
       - name: Typecheck & Unit tests
         run: |
           npm run typecheck
+          npm run lint
           npm test
           npm run eval:golden
 
@@ -39,9 +40,22 @@ jobs:
         run: npm run setup:whisper
 
       - name: Build & Package Windows NSIS Installer
+        env:
+          CSC_LINK: ${{ secrets.MUXI_WINDOWS_CERT_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MUXI_WINDOWS_CERT_PASSWORD }}
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:CSC_LINK) -or [string]::IsNullOrWhiteSpace($env:CSC_KEY_PASSWORD)) { throw "Missing MUXI_WINDOWS_CERT_BASE64 or MUXI_WINDOWS_CERT_PASSWORD repository secrets" }
           npm run build
-          npx electron-builder --win nsis --publish never '--config.directories.output=out-release'
+          npx electron-builder --win nsis --publish never --config electron-builder.release.config.cjs '--config.directories.output=out-release'
+
+      - name: Verify Authenticode signature
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path out-release -Filter "MUXI-Setup-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "MUXI-Setup-*.exe not found in out-release" }
+          $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
+          if ($sig.Status -ne "Valid") { throw "Invalid Authenticode signature: $($sig.Status) $($sig.StatusMessage)" }
+          Write-Host "Authenticode signature valid: $($sig.SignerCertificate.Subject)"
 
       - name: Generate SHA256SUMS.txt & Release Notes
         shell: pwsh

@@ -3,19 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' file: blob:; font-src 'self' data:; connect-src 'self' http://localhost:* ws://localhost:*;"
+    />
     <title>MUXI</title>
-    <script>
-      (() => {
-        const root = document.documentElement;
-        let theme = "light";
-        try {
-          const savedTheme = localStorage.getItem("muxi:theme-mode");
-          theme = savedTheme === "dark" ? "dark" : "light";
-        } catch {}
-        root.dataset.muxiTheme = theme;
-        root.dataset.resolvedTheme = theme;
-      })();
-    </script>
+    <script type="module" src="./src/theme-init.ts"></script>
   </head>
   <body>
     <div id="root"></div>

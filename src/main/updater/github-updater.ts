@@ -81,6 +81,17 @@ export function isAllowedGitHubReleasePageUrl(rawUrl: string): boolean {
   }
 }
 
+function requireExpectedSha256(raw: string | null | undefined): string {
+  const normalized = raw?.trim().toLowerCase() ?? "";
+  if (!normalized) {
+    throw new Error("SHA-256 校验值缺失，已拒绝自动安装。请打开 Release 页面手动确认安装包。");
+  }
+  if (!/^[0-9a-f]{64}$/.test(normalized)) {
+    throw new Error("SHA-256 校验值格式无效，已拒绝自动安装。请重新检查 Release 资产。");
+  }
+  return normalized;
+}
+
 interface RawGitHubAsset {
   name?: string;
   browser_download_url?: string;
@@ -296,6 +307,7 @@ export async function downloadAndLaunchGitHubUpdate(options: {
   if (!isAllowedGitHubDownloadUrl(options.downloadUrl)) {
     throw new Error("更新包地址不在官方 GitHub Releases 白名单内，已拒绝下载");
   }
+  const expectedSha256 = requireExpectedSha256(options.expectedSha256);
 
   const safeName =
     options.fileName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "MUXI-Setup-Update.exe";
@@ -373,15 +385,14 @@ export async function downloadAndLaunchGitHubUpdate(options: {
     }
 
     const actualSha256 = hasher.digest("hex").toLowerCase();
-    const expectedClean = options.expectedSha256?.trim().toLowerCase() || "";
-    if (expectedClean && /^[0-9a-f]{64}$/.test(expectedClean) && actualSha256 !== expectedClean) {
+    if (actualSha256 !== expectedSha256) {
       try {
         if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
       } catch {
         // ignore
       }
       logDiagnostic("error", "github-updater", "安装包 SHA-256 校验不匹配，已拦截启动", {
-        expected: expectedClean.slice(0, 16),
+        expected: expectedSha256.slice(0, 16),
         actual: actualSha256.slice(0, 16),
       });
       throw new Error("安装包 SHA-256 校验失败（文件可能损坏或被篡改），已中止安装");
@@ -394,9 +405,7 @@ export async function downloadAndLaunchGitHubUpdate(options: {
       percent: 100,
       downloadedBytes,
       totalBytes: totalBytes || downloadedBytes,
-      message: expectedClean
-        ? "SHA-256 校验通过，正在启动安装向导…"
-        : "下载完成，正在启动安装向导…",
+      message: "SHA-256 校验通过，正在启动安装向导…",
     });
 
     const openErr = await options.launchFile(destPath);
@@ -407,7 +416,7 @@ export async function downloadAndLaunchGitHubUpdate(options: {
       sha256: actualSha256,
       message: openErr
         ? `安装包已下载至 ${destPath}，但未能自动启动：${openErr}`
-        : `已启动 ${safeName} 安装向导${expectedClean ? "（SHA-256 校验通过）" : ""}，请按提示完成覆盖升级`,
+        : `已启动 ${safeName} 安装向导（SHA-256 校验通过），请按提示完成覆盖升级`,
     };
   } finally {
     clearTimeout(timer);
