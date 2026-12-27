@@ -16,7 +16,12 @@ import { resolveFfmpegPath } from "../media/bundled-paths";
 import type { EpisodeAudioIndex } from "./audio-envelope";
 import { compute10HzEnergyVector, evaluateSpliceContinuity, verifyAndAlignSpliceAudio } from "./mashup-splice-aligner";
 import { scoreHookExcerptSalience, snapEndingToLastSpeechRun } from "./mashup-candidate-pools";
-import { areMashupEndingsColliding, evaluateHookToBodyLink, isRejectedHookToBodyBridge } from "./mashup-chain-solver";
+import {
+  areMashupEndingsColliding,
+  evaluateHookToBodyLink,
+  isFlashForwardHookSeg,
+  isRejectedHookToBodyBridge,
+} from "./mashup-chain-solver";
 import { computeWallClockDurationSec, rebalanceClipSegmentGains } from "./mashup-policy";
 import { findRealEndTextForSegment, hookBodyLinesRepeat, isSameSourceAtomicHookBodySeam, linesRepeatEachOther, repairSameSourceAtomicSeam, textOverlapRatio } from "./mashup-seam-gate";
 import type { SubtitleLine } from "./subtitle-extractor";
@@ -296,6 +301,8 @@ export async function auditAndRepairMashupClips(options: {
   diffs: CutMutationDiffDto[];
   checkVisualTail?: boolean;
   skipAudioDecode?: boolean;
+  /** v2.3：可选传入结尾池，供多棒回退时优先选择同源高分悬念断崖尾 */
+  endingsBySource?: Map<string, import("./mashup-candidate-pools").EndingCandidate[]>;
   signal?: AbortSignal;
 }): Promise<{
   clips: MashupClipDto[];
@@ -380,14 +387,238 @@ export async function auditAndRepairMashupClips(options: {
       continue;
     }
 
-    // ---------------- Gate 1: Splice Continuity (body -> body_splice) ----------------
-    let audioLockedSpliceIdx = -1;
-    const spliceIdx = clip.segments.findIndex(
-      (s, i) => s.role === "body" && clip.segments[i + 1]?.role === "body_splice",
-    );
-    if (spliceIdx >= 0) {
+    // ---------------- Gate 1: Splice Continuity (all relay seams: body→body_splice & body_splice→body_splice) ----------------
+    // v2.3：逐棒校验所有换源接缝。第 2 棒（4 素材 C→D）失效时，优先换点；换点不可行则「单棒回退」——
+    // 直接移除坏的第 2 棒、把 C 安全延伸到无碰撞高分悬念尾，保留已验证通过的第 1 棒（B→C）。
+    const audioLockedSpliceKeys = new Set<string>();
+    const findRelaySeams = (): number[] => {
+      const idxs: number[] = [];
+      for (let i = 0; i < clip.segments.length - 1; i++) {
+        const prevS = clip.segments[i];
+        const nextS = clip.segments[i + 1];
+        if ((prevS.role === "body" || prevS.role === "body_splice") && nextS.role === "body_splice") {
+          idxs.push(i);
+        }
+      }
+      return idxs;
+    };
+    /** 从下标 fromIdx 开始，移除其后所有 body_splice 段，并用主源（clip.segments[fromIdx]）安全延伸补足时长。 */
+    const dropSpliceTailFrom = (spliceIdx: number, opts: { isHop2: boolean }): ClipHealthCheckItemDto | null => {
       const prev = clip.segments[spliceIdx];
       const next = clip.segments[spliceIdx + 1];
+      if (!prev || !next || next.role !== "body_splice") return null;
+      const srcA = sourceById.get(prev.sourceId);
+      if (!srcA) return null;
+      // 移除该坏棒及其后的所有 body_splice（保证结构一致性：保留前面的已验证棒）
+      const tailToDrop: typeof clip.segments = [];
+      for (let k = spliceIdx + 1; k < clip.segments.length && clip.segments[k].role !== "outro"; k++) {
+        if (clip.segments[k].role === "body_splice") tailToDrop.push(clip.segments[k]);
+      }
+      const droppedIds = new Set(tailToDrop);
+      const nextIdxStill = () => clip.segments.indexOf(next);
+      const bridgeNext = clip.segments.find(
+        (s, idx) => idx > spliceIdx && s.role === "body_splice",
+      );
+      const firstDropped = bridgeNext ?? next;
+      const speed = clip.dedupRecipe.speedRatio;
+      const otherOut = clip.segments
+        .filter((s) => !droppedIds.has(s) && s !== prev)
+        .reduce(
+          (acc, s) => acc + (s.role === "outro" ? s.durationSec : s.durationSec / speed),
+          0,
+        );
+      const neededBodyRaw = Math.max(25, (hardMinSec - otherOut) * speed);
+      const maxBodyRaw = Math.max(neededBodyRaw, (softUpperSec - otherOut) * speed);
+      const availRaw = srcA.bodyEndSec - prev.trimStartSec;
+      if (availRaw < neededBodyRaw) return null;
+      const droppedRawDur = tailToDrop.reduce((a, s) => a + s.durationSec, 0);
+      const targetEnd = Math.min(
+        srcA.bodyEndSec,
+        prev.trimStartSec +
+          Math.min(availRaw, Math.max(neededBodyRaw + 12, Math.min(maxBodyRaw, prev.durationSec + droppedRawDur))),
+      );
+      const audioA = audioBySourceId.get(srcA.id);
+      const cleanEnd = refineCutInAudioSilence(
+        targetEnd,
+        audioA,
+        prev.trimStartSec + neededBodyRaw,
+        srcA.bodyEndSec,
+      );
+      const otherEndings: Array<{ sourceId: string; endSec: number; quote: string }> = [];
+      for (const other of clips) {
+        if (other === clip) continue;
+        const otherLast = [...other.segments].reverse().find((s) => s.role !== "outro");
+        if (!otherLast) continue;
+        const otherSubs = subtitlesBySourceId.get(otherLast.sourceId) ?? [];
+        const otherReal = findRealEndTextForSegment(otherLast, subtitlesBySourceId);
+        const otherQuote =
+          otherReal !== "悬念自然收尾"
+            ? otherReal
+            : otherSubs.length === 0 && other.endText
+              ? other.endText
+              : otherReal;
+        otherEndings.push({
+          sourceId: otherLast.sourceId,
+          endSec: otherLast.trimEndSec,
+          quote: otherQuote,
+        });
+      }
+      const collidesWithOtherClips = (sourceId: string, endSec: number, quote: string): boolean =>
+        otherEndings.some((e) => areMashupEndingsColliding({ sourceId, endSec, quote }, e));
+      const candStart = prev.trimStartSec;
+      // Fix Pass A：被延伸段为 body_splice 时至少保留 25s（不被下游闸门压短）
+      const minExtendLen = prev.role === "body_splice" ? 25 : 15;
+      const minEndForDur = candStart + Math.max(minExtendLen, (hardMinSec - 0.5 - otherOut) * speed);
+      const maxEndAllowed = Math.min(
+        srcA.bodyEndSec,
+        candStart + Math.max(0, (softUpperSec + 0.5 - otherOut) * speed),
+      );
+      // Fix Pass A：补齐音频包络缺失场景（C1 同类）—— 无 20ms RMS 包络时不盲扫 1.0s 网格/音频 run，
+      // 仅保留真实字幕句尾与候选池，且显式标 audioCheckStatus = "unverified"。
+      const hasAudioEnv = Boolean(audioA && audioA.runs.length > 0);
+      const hookSegDrop = clip.segments[0]?.role === "hook" ? clip.segments[0] : undefined;
+      const hookFlashDrop = isFlashForwardHookSeg(clip, hookSegDrop, sources);
+      const overlapsFlashHookDrop = (endSec: number): boolean =>
+        hookFlashDrop &&
+        Boolean(hookSegDrop) &&
+        prev.sourceId === hookSegDrop!.sourceId &&
+        prev.trimStartSec < hookSegDrop!.trimEndSec - 0.5 &&
+        endSec > hookSegDrop!.trimStartSec + 0.5;
+      const quoteForEnd = (endSec: number, hintQuote?: string): string => {
+        const real = findRealEndTextForSegment(
+          {
+            ...prev,
+            trimEndSec: endSec,
+            durationSec: Math.round((endSec - prev.trimStartSec) * 100) / 100,
+          },
+          subtitlesBySourceId,
+        );
+        if (real !== "悬念自然收尾") return real;
+        if (hintQuote && hintQuote.trim() && hintQuote.trim() !== "悬念自然收尾") {
+          return hintQuote.trim().slice(0, 72);
+        }
+        return real;
+      };
+      const endingCandidates: Array<{ endSec: number; quote: string; score: number; tier: number }> = [];
+      const addEndCandidate = (rawEnd: number, hintQuote: string | undefined, score: number, tier: number): void => {
+        if (!Number.isFinite(rawEnd)) return;
+        if (!(rawEnd > candStart + minExtendLen) || rawEnd > srcA.bodyEndSec) return;
+        const snapped = snapEndingToLastSpeechRun(rawEnd, candStart + minExtendLen, srcA.bodyEndSec, audioA);
+        if (!(snapped > candStart + minExtendLen) || snapped > srcA.bodyEndSec) return;
+        if (overlapsFlashHookDrop(snapped)) return;
+        const candTotal = otherOut + (snapped - candStart) / speed;
+        if (candTotal < hardMinSec - 0.5 || candTotal > softUpperSec + 0.5) return;
+        const quote = quoteForEnd(snapped, hintQuote);
+        if (collidesWithOtherClips(srcA.id, snapped, quote)) return;
+        if (endingCandidates.some((c) => Math.abs(c.endSec - snapped) < 0.05)) return;
+        endingCandidates.push({ endSec: snapped, quote, score, tier });
+      };
+      for (const ce of clip.candidateEndings ?? []) {
+        if (ce.sourceId !== srcA.id) continue;
+        addEndCandidate(ce.endSec, ce.text, Number.isFinite(ce.score) ? ce.score : 7.5, 0);
+      }
+      if (options.endingsBySource) {
+        for (const ec of options.endingsBySource.get(srcA.id) ?? []) {
+          addEndCandidate(ec.endSec, ec.quote, Number.isFinite(ec.score) ? ec.score : 7.5, 0);
+        }
+      }
+      for (const l of subtitlesBySourceId.get(srcA.id) ?? []) {
+        addEndCandidate(l.absEndSec + 0.25, l.text, 7.0, 1);
+      }
+      if (hasAudioEnv && audioA) {
+        for (const r of audioA.runs) addEndCandidate(r.absEndSec + 0.28, undefined, 7.2, 1);
+        for (let t = Math.min(maxEndAllowed, srcA.bodyEndSec); t >= minEndForDur; t -= 1.0) {
+          const refined = refineCutInAudioSilence(t, audioA, minEndForDur, srcA.bodyEndSec);
+          addEndCandidate(refined, undefined, 6.5, 2);
+        }
+      }
+      // 无音频包络（C1 同类）：绝不盲扫 1.0s 网格/音频 run，只保留候选池、真实字幕句尾与按目标时长算出的单次延伸终点；
+      // 选中后显式标 audioCheckStatus="unverified"（下方处理）。
+      addEndCandidate(cleanEnd, undefined, 7.4, 0);
+      const preferNearest = endingCandidates.every((c) => c.tier >= 1);
+      endingCandidates.sort((a, b) => {
+        if (!preferNearest) {
+          if (a.tier !== b.tier) return a.tier - b.tier;
+          if (b.score !== a.score) return b.score - a.score;
+          return Math.abs(a.endSec - cleanEnd) - Math.abs(b.endSec - cleanEnd);
+        }
+        const distDiff = Math.abs(a.endSec - cleanEnd) - Math.abs(b.endSec - cleanEnd);
+        if (Math.abs(distDiff) > 0.01) return distDiff;
+        if (a.tier !== b.tier) return a.tier - b.tier;
+        return b.score - a.score;
+      });
+      const chosenEndCandidate = endingCandidates[0];
+      const chosenEnd = chosenEndCandidate ? chosenEndCandidate.endSec : cleanEnd;
+      const chosenQuote = chosenEndCandidate ? chosenEndCandidate.quote : quoteForEnd(chosenEnd);
+      if (!hasAudioEnv && (chosenEnd < candStart + minExtendLen || overlapsFlashHookDrop(chosenEnd))) return null;
+      if (chosenEnd < candStart + minExtendLen) return null;
+      const beforeDesc = `${prev.sourceId}+${firstDropped.sourceId}`;
+      prev.trimEndSec = chosenEnd;
+      prev.durationSec = Math.round((chosenEnd - prev.trimStartSec) * 100) / 100;
+      // 从后往前移除该棒及其后的全部 body_splice 段
+      for (let k = clip.segments.length - 1; k > spliceIdx; k--) {
+        if (clip.segments[k].role === "body_splice") clip.segments.splice(k, 1);
+      }
+      void nextIdxStill;
+      const keptBodyIds: string[] = [];
+      for (const s of clip.segments) {
+        if ((s.role === "body" || s.role === "body_splice") && !keptBodyIds.includes(s.sourceId)) {
+          keptBodyIds.push(s.sourceId);
+        }
+      }
+      clip.bodySourceIds = keptBodyIds;
+      clip.midSpliceCount = clip.segments.filter((s) => s.role === "body_splice").length;
+      clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
+      const refreshedEnd = findRealEndTextForSegment(prev, subtitlesBySourceId);
+      clip.endText = refreshedEnd !== "悬念自然收尾" ? refreshedEnd : chosenQuote;
+      // Fix Pass A：删除已移除源（如 4 素材的 D）在 candidateEndings 中的过期项，只保留延伸主源
+      const keptSourceIds = new Set(keptBodyIds);
+      clip.candidateEndings = clip.candidateEndings
+        ?.filter((ce) => keptSourceIds.has(ce.sourceId))
+        .map((ce) =>
+          ce.sourceId === srcA.id
+            ? { ...ce, resultingTotalSec: Math.round((otherOut + (ce.endSec - candStart) / speed) * 100) / 100 }
+            : ce,
+        );
+      if (!hasAudioEnv) {
+        clip.audioCheckOk = false;
+        clip.audioCheckStatus = "unverified";
+        clip.audioNote =
+          "缺少音频包络缓存，未能按 20ms RMS 实测收尾静音（已仅按真实字幕句尾/候选池延伸，请人工试听确认）";
+      }
+      diffs.push({
+        round: "oracle_repair",
+        clipNo: clip.no,
+        field: "midSplice",
+        beforeValue: opts.isHop2 ? `${prev.sourceId}→${firstDropped.sourceId}（第2棒）` : beforeDesc,
+        afterValue: `${prev.sourceId}(0-${chosenEnd.toFixed(1)}s ${opts.isHop2 ? "单棒回退" : "单源连续"})`,
+        reason: opts.isHop2
+          ? `第 2 棒接力（${prev.sourceId}→${firstDropped.sourceId}）连续性校验失败，已单棒回退：移除坏棒并保留已验证第 1 棒，${prev.sourceId} 安全延伸至无碰撞高分悬念尾`
+          : `换源点连续性校验失败，已自动移除问题换源并改用主源连续延伸`,
+      });
+      return {
+        gate: "splice_continuity",
+        label: opts.isHop2 ? "换源连续性（第2棒）" : "换源连续性",
+        status: "repaired_warn",
+        metric: opts.isHop2 ? `${prev.sourceId}→${firstDropped.sourceId} 不连贯→已单棒回退` : "连续性失败→已移除换源",
+        message: opts.isHop2
+          ? `第 2 棒接力 ${prev.sourceId}→${firstDropped.sourceId} 剧情/音轨连续性不通过，已自动单棒回退为 3 源结构并保留第 1 棒，${prev.sourceId} 延伸至 ${chosenEnd.toFixed(1)}s`
+          : `原换源点连续性不通过（下一句剧情不连贯），已自动移除并改为单源连续正片`,
+        autoRepaired: true,
+        repairDetail: opts.isHop2 ? `单棒回退：移除 ${firstDropped.sourceId}` : `移除 ${firstDropped.sourceId} 接力`,
+      };
+    };
+
+    const relaySeamIdxs = findRelaySeams();
+    for (let seamPos = 0; seamPos < relaySeamIdxs.length; seamPos++) {
+      // 因前序修复可能改变 segments 下标，按角色重新定位
+      const liveIdxs = findRelaySeams();
+      if (seamPos >= liveIdxs.length) break;
+      const spliceIdx = liveIdxs[seamPos];
+      const prev = clip.segments[spliceIdx];
+      const next = clip.segments[spliceIdx + 1];
+      const isHop2Seam = seamPos >= 1 || prev.role === "body_splice";
+      if (!prev || !next) continue;
       const srcA = sourceById.get(prev.sourceId);
       const srcB = sourceById.get(next.sourceId);
       const slope =
@@ -417,6 +648,15 @@ export async function auditAndRepairMashupClips(options: {
           subtitlesBySourceId,
         });
       const currentContinuity = continuityAt(prev.trimEndSec, next.trimStartSec);
+      // C2: 同源倒叙前贴保护 —— 换点/重对齐后的主源/接力段不得把播放区间推进倒叙前贴区间（否则画面/台词重播）
+      const hookSegOracle = clip.segments[0]?.role === "hook" ? clip.segments[0] : undefined;
+      const hookFlashOracle = isFlashForwardHookSeg(clip, hookSegOracle, sources);
+      const overlapsFlashHook = (sid: string, s0: number, s1: number): boolean =>
+        hookFlashOracle &&
+        Boolean(hookSegOracle) &&
+        sid === hookSegOracle!.sourceId &&
+        s0 < hookSegOracle!.trimEndSec - 0.5 &&
+        s1 > hookSegOracle!.trimStartSec + 0.5;
 
       const vecA = await ensureEnergyVec(srcA);
       const vecB = await ensureEnergyVec(srcB);
@@ -426,13 +666,34 @@ export async function auditAndRepairMashupClips(options: {
       let measuredPeakR = 0;
       let measuredErrSec = 0;
       if (hasVecs && vecA && vecB) {
-        const audioMatch = verifyAndAlignSpliceAudio(
+        // 实测倍速倍率在换源反向上存在歧义（倍速漂移判定方向相反），先按 srcB/srcA，偏移过大时再试倒数倍率取更贴合者
+        let audioMatch = verifyAndAlignSpliceAudio(
           vecA,
           vecB,
           prev.trimEndSec,
           next.trimStartSec,
           slope,
         );
+        if (
+          audioMatch &&
+          Math.abs(audioMatch.alignedB - next.trimStartSec) > 0.35 &&
+          Math.abs(slope - 1) > 1e-6
+        ) {
+          const altMatch = verifyAndAlignSpliceAudio(
+            vecA,
+            vecB,
+            prev.trimEndSec,
+            next.trimStartSec,
+            1 / slope,
+          );
+          if (
+            altMatch &&
+            Math.abs(altMatch.alignedB - next.trimStartSec) <
+              Math.abs(audioMatch.alignedB - next.trimStartSec)
+          ) {
+            audioMatch = altMatch;
+          }
+        }
         const peakR = audioMatch?.peakR ?? 0;
         const alignedB = audioMatch?.alignedB ?? next.trimStartSec;
         const errSec = Math.round(Math.abs(alignedB - next.trimStartSec) * 100) / 100;
@@ -442,7 +703,7 @@ export async function auditAndRepairMashupClips(options: {
         if (audioMatch && peakR >= 0.62 && errSec <= 0.35 &&
           (currentContinuity.status === "verified" || currentContinuity.status === "insufficient_evidence")) {
           if (peakR >= 0.70 && errSec <= 0.30) {
-            audioLockedSpliceIdx = spliceIdx;
+            audioLockedSpliceKeys.add(`${prev.sourceId}@${next.sourceId}@${prev.trimEndSec.toFixed(2)}`);
           }
           spliceCheck = {
             gate: "splice_continuity",
@@ -472,14 +733,14 @@ export async function auditAndRepairMashupClips(options: {
             next.trimEndSec - 10,
           );
           const refinedContinuity = continuityAt(prev.trimEndSec, refined);
-          if (refinedContinuity.ok) {
+          if (refinedContinuity.ok && !overlapsFlashHook(prev.sourceId, prev.trimStartSec, prev.trimEndSec) && !overlapsFlashHook(next.sourceId, refined, next.trimEndSec)) {
             const candidateDur = Math.round((next.trimEndSec - refined) * 100) / 100;
             next.trimStartSec = refined;
             next.durationSec = candidateDur;
             const nextTotal = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
             if (nextTotal >= hardMinSec - 0.5 && nextTotal <= softUpperSec + 0.5) {
               clip.totalDurationSec = nextTotal;
-              audioLockedSpliceIdx = spliceIdx;
+              audioLockedSpliceKeys.add(`${prev.sourceId}@${next.sourceId}@${prev.trimEndSec.toFixed(2)}`);
               diffs.push({
                 round: "oracle_repair",
                 clipNo: clip.no,
@@ -557,8 +818,11 @@ export async function auditAndRepairMashupClips(options: {
             const tA = isAB ? sp.timeA : sp.timeB;
             const tB = isAB ? sp.timeB : sp.timeA;
             if (Math.abs(tA - prev.trimEndSec) < 2.0) return false;
-            if (tA - prev.trimStartSec < 20 || next.trimEndSec - tB < 15) return false;
+            // Fix Pass A（Round 2 · Important #2）：换点后两侧接力段都必须 >= 25s，绝不把 3/4 素材接力段压到 25s 以下
+            if (tA - prev.trimStartSec < 25 || next.trimEndSec - tB < 25) return false;
             if (!continuityAt(tA, tB, sp.matchedText).ok) return false;
+            if (overlapsFlashHook(prev.sourceId, prev.trimStartSec, tA)) return false;
+            if (overlapsFlashHook(next.sourceId, tB, next.trimEndSec)) return false;
             const newRaw =
               clip.segments.reduce((acc, s, idx) => {
                 if (s.role === "outro") return acc;
@@ -603,158 +867,8 @@ export async function auditAndRepairMashupClips(options: {
             repairDetail: `切换至 ${newCutA.toFixed(1)}s→${newCutB.toFixed(1)}s`,
           };
         } else if (srcA) {
-          // Try dropping broken body_splice and extending body on srcA cleanly within [hardMinSec, softUpperSec]
-          const otherOut =
-            clip.segments
-              .filter((s, idx) => idx !== spliceIdx && idx !== spliceIdx + 1)
-              .reduce(
-                (acc, s) =>
-                  acc + (s.role === "outro" ? s.durationSec : s.durationSec / clip.dedupRecipe.speedRatio),
-                0,
-              );
-          const speed = clip.dedupRecipe.speedRatio;
-          const neededBodyRaw = Math.max(25, (hardMinSec - otherOut) * speed);
-          const maxBodyRaw = Math.max(neededBodyRaw, (softUpperSec - otherOut) * speed);
-          const availRaw = srcA.bodyEndSec - prev.trimStartSec;
-          if (availRaw >= neededBodyRaw) {
-            const targetEnd = Math.min(
-              srcA.bodyEndSec,
-              prev.trimStartSec + Math.min(availRaw, Math.max(neededBodyRaw + 12, Math.min(maxBodyRaw, prev.durationSec + next.durationSec))),
-            );
-            const audioA = audioBySourceId.get(srcA.id);
-            const cleanEnd = refineCutInAudioSilence(
-              targetEnd,
-              audioA,
-              prev.trimStartSec + neededBodyRaw,
-              srcA.bodyEndSec,
-            );
-            // 后置全批防撞：拆换源回退到主源单源延伸时，不得把多条成片都推到同一个 srcA.bodyEndSec。
-            // 先汇总同批其他条已占用的结尾（共享碰撞尺子），优先选同源且不碰撞的最高分候选尾，
-            // 否则在 [trimStart+neededBodyRaw, bodyEndSec] 内按音频静音边界/字幕句尾回退寻找安全尾点。
-            const otherEndings: Array<{ sourceId: string; endSec: number; quote: string }> = [];
-            for (const other of clips) {
-              if (other === clip) continue;
-              const otherLast = [...other.segments].reverse().find((s) => s.role !== "outro");
-              if (!otherLast) continue;
-              const otherSubs = subtitlesBySourceId.get(otherLast.sourceId) ?? [];
-              const otherReal = findRealEndTextForSegment(otherLast, subtitlesBySourceId);
-              const otherQuote =
-                otherReal !== "悬念自然收尾"
-                  ? otherReal
-                  : otherSubs.length === 0 && other.endText
-                    ? other.endText
-                    : otherReal;
-              otherEndings.push({
-                sourceId: otherLast.sourceId,
-                endSec: otherLast.trimEndSec,
-                quote: otherQuote,
-              });
-            }
-            const collidesWithOtherClips = (sourceId: string, endSec: number, quote: string): boolean =>
-              otherEndings.some((e) => areMashupEndingsColliding({ sourceId, endSec, quote }, e));
-
-            const candStart = prev.trimStartSec;
-            const minEndForDur = candStart + Math.max(15, (hardMinSec - 0.5 - otherOut) * speed);
-            const maxEndAllowed = Math.min(
-              srcA.bodyEndSec,
-              candStart + Math.max(0, (softUpperSec + 0.5 - otherOut) * speed),
-            );
-            const quoteForEnd = (endSec: number, hintQuote?: string): string => {
-              const real = findRealEndTextForSegment(
-                {
-                  ...prev,
-                  trimEndSec: endSec,
-                  durationSec: Math.round((endSec - prev.trimStartSec) * 100) / 100,
-                },
-                subtitlesBySourceId,
-              );
-              if (real !== "悬念自然收尾") return real;
-              if (hintQuote && hintQuote.trim() && hintQuote.trim() !== "悬念自然收尾") {
-                return hintQuote.trim().slice(0, 72);
-              }
-              return real;
-            };
-            const endingCandidates: Array<{ endSec: number; quote: string; score: number; tier: number }> = [];
-            const addEndCandidate = (
-              rawEnd: number,
-              hintQuote: string | undefined,
-              score: number,
-              tier: number,
-            ): void => {
-              if (!Number.isFinite(rawEnd)) return;
-              if (!(rawEnd > candStart + 15) || rawEnd > srcA.bodyEndSec) return;
-              const snapped = snapEndingToLastSpeechRun(rawEnd, candStart + 15, srcA.bodyEndSec, audioA);
-              if (!(snapped > candStart + 15) || snapped > srcA.bodyEndSec) return;
-              const candTotal = otherOut + (snapped - candStart) / speed;
-              if (candTotal < hardMinSec - 0.5 || candTotal > softUpperSec + 0.5) return;
-              const quote = quoteForEnd(snapped, hintQuote);
-              if (collidesWithOtherClips(srcA.id, snapped, quote)) return;
-              if (endingCandidates.some((c) => Math.abs(c.endSec - snapped) < 0.05)) return;
-              endingCandidates.push({ endSec: snapped, quote, score, tier });
-            };
-
-            for (const ce of clip.candidateEndings ?? []) {
-              if (ce.sourceId !== srcA.id) continue;
-              addEndCandidate(ce.endSec, ce.text, Number.isFinite(ce.score) ? ce.score : 7.5, 0);
-            }
-            for (const l of subtitlesBySourceId.get(srcA.id) ?? []) {
-              addEndCandidate(l.absEndSec + 0.25, l.text, 7.0, 1);
-            }
-            if (audioA) {
-              for (const r of audioA.runs) addEndCandidate(r.absEndSec + 0.28, undefined, 7.2, 1);
-            }
-            for (let t = Math.min(maxEndAllowed, srcA.bodyEndSec); t >= minEndForDur; t -= 1.0) {
-              const refined = refineCutInAudioSilence(t, audioA, minEndForDur, srcA.bodyEndSec);
-              addEndCandidate(refined, undefined, 6.5, 2);
-            }
-            addEndCandidate(cleanEnd, undefined, 7.4, 0);
-
-            const preferNearest = endingCandidates.every((c) => c.tier >= 1);
-            endingCandidates.sort((a, b) => {
-              if (!preferNearest) {
-                if (a.tier !== b.tier) return a.tier - b.tier;
-                if (b.score !== a.score) return b.score - a.score;
-                return Math.abs(a.endSec - cleanEnd) - Math.abs(b.endSec - cleanEnd);
-              }
-              const distDiff = Math.abs(a.endSec - cleanEnd) - Math.abs(b.endSec - cleanEnd);
-              if (Math.abs(distDiff) > 0.01) return distDiff;
-              if (a.tier !== b.tier) return a.tier - b.tier;
-              return b.score - a.score;
-            });
-            const chosenEndCandidate = endingCandidates[0];
-            const chosenEnd = chosenEndCandidate ? chosenEndCandidate.endSec : cleanEnd;
-            const chosenQuote = chosenEndCandidate ? chosenEndCandidate.quote : quoteForEnd(cleanEnd);
-            const oldDesc = `${prev.sourceId}+${next.sourceId}`;
-            prev.trimEndSec = chosenEnd;
-            prev.durationSec = Math.round((chosenEnd - prev.trimStartSec) * 100) / 100;
-            clip.segments.splice(spliceIdx + 1, 1);
-            clip.bodySourceIds = [prev.sourceId];
-            clip.midSpliceCount = 0;
-            clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
-            const refreshedEnd = findRealEndTextForSegment(prev, subtitlesBySourceId);
-            clip.endText = refreshedEnd !== "悬念自然收尾" ? refreshedEnd : chosenQuote;
-            diffs.push({
-              round: "oracle_repair",
-              clipNo: clip.no,
-              field: "midSplice",
-              beforeValue: oldDesc,
-              afterValue: `${prev.sourceId}(0-${chosenEnd.toFixed(1)}s 单源连续)`,
-              reason: currentContinuity.ok
-                ? `换源点音轨不连续（r=${repairPeakR.toFixed(2)}），已自动移除问题换源并改用主源连续延伸`
-                : `换源后剧情不连贯（${currentContinuity.reason}），已自动移除问题换源并改用主源连续延伸`,
-            });
-            spliceCheck = {
-              gate: "splice_continuity",
-              label: "换源连续性",
-              status: "repaired_warn",
-              metric: currentContinuity.ok ? `原r=${repairPeakR.toFixed(2)}→已移除换源` : "剧情不连贯→已移除换源",
-              message: currentContinuity.ok
-                ? `原换源点音轨断裂（r=${repairPeakR.toFixed(2)}），已自动移除并改为单源连续正片`
-                : `原换源点剧情不连贯（${currentContinuity.reason}），已自动移除并改为单源连续正片`,
-              autoRepaired: true,
-              repairDetail: `移除 ${next.sourceId} 接力`,
-            };
-          }
+          // 通用单源/单棒回退：保留前面已验证的棒，移除坏棒及其后的 body_splice，主源安全延伸至无碰撞高分悬念尾
+          spliceCheck = dropSpliceTailFrom(spliceIdx, { isHop2: isHop2Seam });
         }
         if (!spliceCheck) {
           spliceCheck = {
@@ -775,6 +889,8 @@ export async function auditAndRepairMashupClips(options: {
     }
 
     // ---------------- Gate 1.5: Hook Authenticity (true pre-roll vs mid/late ordinary excerpt) ----------------
+    // 记录 Gate 1.5 是否核实该片中摘取前贴具备真实爆点（供后续桥接对旧会话区间启发式做佐证）
+    let hookExcerptVettedFlash = false;
     const hookSeg = clip.segments[0]?.role === "hook" ? clip.segments[0] : undefined;
     if (hookSeg) {
       const hookSrc = sourceById.get(hookSeg.sourceId);
@@ -825,6 +941,7 @@ export async function auditAndRepairMashupClips(options: {
               hookStatus = "repaired_warn";
               hookMsg = "前贴取自原片中后段普通台词，未达到爆点前贴标准，建议更换为片头独立前贴或强冲突倒叙";
             } else {
+              hookExcerptVettedFlash = true;
               hookMsg = "剧内高能倒叙前贴（已通过爆点强度校验）";
             }
           }
@@ -946,10 +1063,11 @@ export async function auditAndRepairMashupClips(options: {
         }
         continue;
       }
-      const isMidSplice = prev.role === "body" && next.role === "body_splice";
+      const isMidSplice =
+        (prev.role === "body" || prev.role === "body_splice") && next.role === "body_splice";
       // Trust raw 10Hz audio waveform alignment as ground truth on audio-locked mid-splices:
       // never let lagging Whisper end-timestamps push a verified waveform match off its peak!
-      if (isMidSplice && i === audioLockedSpliceIdx) continue;
+      if (isMidSplice && audioLockedSpliceKeys.has(`${prev.sourceId}@${next.sourceId}@${prev.trimEndSec.toFixed(2)}`)) continue;
 
       const prevSubs = (subtitlesBySourceId.get(prev.sourceId) ?? [])
         .filter(
@@ -1012,10 +1130,13 @@ export async function auditAndRepairMashupClips(options: {
         const nextDur = Math.round((next.trimEndSec - snapped) * 100) / 100;
         const shrinkOut = (snapped - next.trimStartSec) / clip.dedupRecipe.speedRatio;
         const newTotal = clip.totalDurationSec - shrinkOut;
+        // Fix Pass A：接力正片段（body_splice）原段 >=25s 时，推进后安全下限保持 25s
+        const minNextDur =
+          next.role === "body_splice" && next.trimEndSec - next.trimStartSec >= 25 ? 25 : 10;
         if (
           snapped > next.trimStartSec + 0.05 &&
           snapped - next.trimStartSec <= maxAdvance &&
-          nextDur >= 10 &&
+          nextDur >= minNextDur &&
           newTotal >= hardMinSec - 0.5
         ) {
           const oldStart = next.trimStartSec;
@@ -1152,28 +1273,88 @@ export async function auditAndRepairMashupClips(options: {
       const hookSrc = sourceById.get(hookSeg.sourceId);
       const bodySrc = bodySegAfterRepair ? sourceById.get(bodySegAfterRepair.sourceId) : undefined;
       if (bodySegAfterRepair && hookSrc && bodySrc) {
-        const link = evaluateHookToBodyLink({
-          hook: {
-            id: `oracle_${hookSrc.id}_${hookSeg.trimStartSec.toFixed(1)}`,
-            source: hookSrc,
-            trimStart: hookSeg.trimStartSec,
-            trimEnd: hookSeg.trimEndSec,
-            category: "体检后前贴",
-            origin: clip.hookOrigin ?? "source_opening_fallback",
-            isTruePreRoll: clip.hookOrigin === "opening_pre_roll" || clip.hookOrigin === "asset_bank",
-            text: clip.hookText,
-            score: 7,
-            reason: "体检推进正片入口后复核",
-            isFlashForward: clip.hookOrigin === "local_flash_forward" || clip.hookOrigin === "ai_flash_forward",
-            ...(hookSrc.storyEntryGroup ? { bestEntryGroup: hookSrc.storyEntryGroup } : {}),
-          },
-          body: bodySrc,
-          arcStartSec: bodySegAfterRepair.trimStartSec,
-          subtitlesBySourceId,
-          splicePoints,
-          groupSources: sources.filter((s) => !s.isDuplicateOfId),
-        });
+        // Fix Pass A（Round 2 · DS-C4）：重算桥接前先记录原 bridge 上的 AI Critic weak 判定 ——
+        // 体检官重算绝不能把 Critic 的 weak 降级洗白，后续 reconcile / 单条修复路径必须完整承接。
+        const prevBridge = clip.hookToBodyBridge;
+        const hasCriticWeakMark = Boolean(
+          prevBridge &&
+            prevBridge.coherenceLevel === "weak" &&
+            (/AI\s?终审/.test(prevBridge.riskNote ?? "") ||
+              /AI\s?终审/.test(prevBridge.logicEvidence ?? "") ||
+              /AI\s?终审/.test(prevBridge.detail ?? "")),
+        );
+        // Fix Pass A（Round 2 · Minor #2）：统一 isFlashForwardHookSeg（legacy 缺 hookOrigin 时按区间启发式）
+        const hookIsFlashHeuristic = isFlashForwardHookSeg(clip, hookSeg, sources);
+        const buildBridgeLink = (flashForward: boolean) =>
+          evaluateHookToBodyLink({
+            hook: {
+              id: `oracle_${hookSrc.id}_${hookSeg.trimStartSec.toFixed(1)}`,
+              source: hookSrc,
+              trimStart: hookSeg.trimStartSec,
+              trimEnd: hookSeg.trimEndSec,
+              category: "体检后前贴",
+              origin: clip.hookOrigin ?? "source_opening_fallback",
+              isTruePreRoll: clip.hookOrigin === "opening_pre_roll" || clip.hookOrigin === "asset_bank",
+              text: clip.hookText,
+              score: 7,
+              reason: "体检推进正片入口后复核",
+              isFlashForward: flashForward,
+              ...(hookSrc.storyEntryGroup ? { bestEntryGroup: hookSrc.storyEntryGroup } : {}),
+            },
+            body: bodySrc,
+            arcStartSec: bodySegAfterRepair.trimStartSec,
+            subtitlesBySourceId,
+            splicePoints,
+            groupSources: sources.filter((s) => !s.isDuplicateOfId),
+          });
+        let link = buildBridgeLink(hookIsFlashHeuristic);
+        if (
+          link.reject &&
+          !clip.hookOrigin &&
+          hookIsFlashHeuristic &&
+          !hookExcerptVettedFlash &&
+          link.bridge.label === "跨源倒叙（无时间轴映射）"
+        ) {
+          // 兼容旧会话（缺 hookOrigin）：区间启发式仅说明前贴起点靠后，Gate 1.5 已核实它并非高能倒叙前贴（片中普通摘取），
+          // 不按「倒叙无时间轴映射」硬拦截；改按普通跨源衔接评估（前贴来源的 repaired_warn 黄牌仍保留）。
+          link = buildBridgeLink(false);
+        }
         clip.hookToBodyBridge = link.bridge;
+        if (hasCriticWeakMark && !link.reject && !isRejectedHookToBodyBridge(link.bridge)) {
+          const b = clip.hookToBodyBridge;
+          const ensureAiTag = (text: string | undefined, fallback: string): string => {
+            const t = text?.trim();
+            if (!t) return fallback;
+            return t.includes("AI 终审") ? t : `AI 终审：${t}`;
+          };
+          const criticRiskText = ensureAiTag(
+            prevBridge!.riskNote ?? prevBridge!.detail,
+            "AI 终审：Critic 终审判定前贴与正片衔接 weak",
+          );
+          const criticEvidenceText = ensureAiTag(
+            prevBridge!.logicEvidence ?? prevBridge!.detail,
+            "AI 终审判定衔接 weak：Critic 终审判定前贴与正片衔接生硬",
+          );
+          b.coherenceLevel = "weak";
+          b.coherenceScore = Math.min(b.coherenceScore ?? 45, prevBridge!.coherenceScore ?? 45, 45);
+          const curRisk = b.riskNote?.trim();
+          if (!curRisk?.includes(criticRiskText)) {
+            b.riskNote = curRisk ? `${curRisk}；${criticRiskText}` : criticRiskText;
+          }
+          const curEv = b.logicEvidence?.trim();
+          if (!curEv?.includes(criticEvidenceText)) {
+            b.logicEvidence = curEv ? `${curEv}；${criticEvidenceText}` : criticEvidenceText;
+          }
+          const prevDetail = prevBridge!.detail?.trim();
+          if (prevDetail && !b.detail.includes(prevDetail)) {
+            b.detail = `${b.detail}；${prevDetail}`;
+          }
+          if (clip.directorQuality) {
+            const dq = clip.directorQuality;
+            if (dq.totalScore > 78) dq.totalScore = 78;
+            if (dq.level === "high") dq.level = "medium";
+          }
+        }
         if (link.reject || isRejectedHookToBodyBridge(link.bridge)) {
           const bridgeCheck: ClipHealthCheckItemDto = {
             gate: "source_integrity",

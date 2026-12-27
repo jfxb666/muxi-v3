@@ -17,6 +17,26 @@ import type {
 
 export type MashupStepId = 1 | 2 | 3;
 
+/** Builds the previewMashupAudio / previewMashupVideo payload while keeping 2-arg calls unchanged. */
+export function buildMashupPreviewInput(
+  sessionId: string,
+  clipNo: number,
+  part: "hook_splice" | "mid_splice" | "end",
+  hopIndex?: number,
+): {
+  sessionId: string;
+  clipNo: number;
+  part: "hook_splice" | "mid_splice" | "end";
+  hopIndex?: number;
+} {
+  return {
+    sessionId,
+    clipNo,
+    part,
+    ...(typeof hopIndex === "number" && Number.isFinite(hopIndex) ? { hopIndex } : {}),
+  };
+}
+
 let sessionMutationBusySnapshot = false;
 const sessionMutationBusyListeners = new Set<() => void>();
 
@@ -533,15 +553,18 @@ export function useMashupWorkflow(callbacks: {
   const handlePreviewAudio = async (
     clipNo: number,
     part: "hook_splice" | "mid_splice" | "end",
+    hopIndex?: number,
   ) => {
     if (!session) return;
-    setPlayingNote(`正在截取第 ${clipNo} 条音频…`);
+    const hopLabel =
+      part === "mid_splice" && typeof hopIndex === "number" && Number.isFinite(hopIndex)
+        ? `（第 ${hopIndex} 棒）`
+        : "";
+    setPlayingNote(`正在截取第 ${clipNo} 条${hopLabel}音频…`);
     try {
-      const res = await window.muxi.previewMashupAudio({
-        sessionId: session.sessionId,
-        clipNo,
-        part,
-      });
+      const res = await window.muxi.previewMashupAudio(
+        buildMashupPreviewInput(session.sessionId, clipNo, part, hopIndex),
+      );
       if (audioElRef.current) {
         audioElRef.current.pause();
       }
@@ -559,17 +582,20 @@ export function useMashupWorkflow(callbacks: {
   const handlePreviewVideo = async (
     clipNo: number,
     part: "hook_splice" | "mid_splice" | "end",
+    hopIndex?: number,
   ) => {
     if (!session || loadingVideoPreview) return;
+    const hopLabel =
+      part === "mid_splice" && typeof hopIndex === "number" && Number.isFinite(hopIndex)
+        ? `（第 ${hopIndex} 棒）`
+        : "";
     setLoadingVideoPreview(true);
     callbacks.onError(null);
-    setPlayingNote(`正在合成第 ${clipNo} 条 5 秒音画试看片段…`);
+    setPlayingNote(`正在合成第 ${clipNo} 条${hopLabel} 5 秒音画试看片段…`);
     try {
-      const res = await window.muxi.previewMashupVideo({
-        sessionId: session.sessionId,
-        clipNo,
-        part,
-      });
+      const res = await window.muxi.previewMashupVideo(
+        buildMashupPreviewInput(session.sessionId, clipNo, part, hopIndex),
+      );
       setVideoPreview(res);
       setPlayingNote(null);
     } catch (err) {

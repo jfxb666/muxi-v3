@@ -363,6 +363,7 @@ export async function renderSingleMashupClip(options: {
 export async function renderMashupTransitionPreviewMp4(options: {
   clip: MashupClipDto;
   part: "hook_splice" | "mid_splice" | "end";
+  hopIndex?: number;
   signal?: AbortSignal;
 }): Promise<PreviewClipVideoResultDto> {
   const { clip, part, signal } = options;
@@ -393,9 +394,18 @@ export async function renderMashupTransitionPreviewMp4(options: {
     slices.push({ seg: bodySeg, seekStart: bodySeg.trimStartSec, dur: bDur });
     label = `第 ${clip.no} 条 · 音画跨切点试看（前贴尾 ${aDur.toFixed(1)}s → 正片头 ${bDur.toFixed(1)}s）`;
   } else if (part === "mid_splice") {
-    const secondBodyIdx = clip.segments.findIndex((s, idx) => idx >= 2 && s.role === "body_splice");
-    const spliceIdx =
-      secondBodyIdx >= 2 ? secondBodyIdx : clip.segments.findIndex((s) => s.role === "body_splice");
+    // 多段接力：按 hopIndex 取第 N 个换源接缝（body/body_splice → body_splice）及其前一段；越界回退到首个换源点
+    const seamIdxs: number[] = [];
+    for (let i = 1; i < clip.segments.length; i++) {
+      const prev = clip.segments[i - 1];
+      const next = clip.segments[i];
+      if ((prev.role === "body" || prev.role === "body_splice") && next.role === "body_splice") seamIdxs.push(i);
+    }
+    if (seamIdxs.length === 0) {
+      clip.segments.forEach((s, i) => { if (s.role === "body_splice" && i >= 1) seamIdxs.push(i); });
+    }
+    const wantedHop = Number.isInteger(options.hopIndex) && (options.hopIndex as number) >= 1 ? (options.hopIndex as number) : 1;
+    const spliceIdx = seamIdxs[wantedHop - 1] ?? seamIdxs[0] ?? -1;
     if (spliceIdx >= 1) {
       const segA = clip.segments[spliceIdx - 1];
       const segB = clip.segments[spliceIdx];
@@ -404,7 +414,7 @@ export async function renderMashupTransitionPreviewMp4(options: {
       const bDur = Math.min(2.5, Math.max(0.8, segB.durationSec));
       slices.push({ seg: segA, seekStart: aStart, dur: aDur });
       slices.push({ seg: segB, seekStart: segB.trimStartSec, dur: bDur });
-      label = `第 ${clip.no} 条 · 音画换源试看（主源尾 ${aDur.toFixed(1)}s → 接力源头 ${bDur.toFixed(1)}s）`;
+      label = `第 ${clip.no} 条 · 第 ${wantedHop} 棒换源试看（主源尾 ${aDur.toFixed(1)}s → 接力源头 ${bDur.toFixed(1)}s）`;
     }
   }
 
@@ -413,7 +423,7 @@ export async function renderMashupTransitionPreviewMp4(options: {
     const dur = Math.min(4.5, Math.max(1.0, targetSeg.durationSec));
     const start = Math.max(targetSeg.trimStartSec, targetSeg.trimEndSec - dur);
     slices.push({ seg: targetSeg, seekStart: start, dur });
-    label = `第 ${clip.no} 条 · 悬念收尾音画试看（末 ${dur.toFixed(1)}s）`;
+    label = `第 ${clip.no} 条 · 悬念收尾试看（末 ${dur.toFixed(1)}s）`;
   }
 
   const previewClip: MashupClipDto = {

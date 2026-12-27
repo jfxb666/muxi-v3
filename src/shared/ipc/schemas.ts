@@ -8,8 +8,8 @@ export const generatePlanInputSchema = z.object({
   outrosDir: z.string().nullable().optional(),
   enableTemplate: z.boolean().optional(),
   enableOutro: z.boolean().optional(),
-  draftName: z.string().optional(),
-  customDramaTitle: z.string().optional(),
+  draftName: z.string().max(120).optional(),
+  customDramaTitle: z.string().max(120).optional(),
   jobId: z.string().optional(),
   clipCount: z.number().int().min(1).max(40).optional(),
   minDurationSec: z.number().min(15).max(1800).optional(),
@@ -233,8 +233,8 @@ export const generateMashupPlanSchema = z.object({
   landscapeOutrosDir: z.string().nullable().optional(),
   enableOutro: z.boolean().optional(),
   outroSelectionMode: z.enum(["auto", "force_portrait", "force_landscape"]).optional(),
-  customDramaTitle: z.string().optional(),
-  draftName: z.string().optional(),
+  customDramaTitle: z.string().max(120).optional(),
+  draftName: z.string().max(120).optional(),
   jobId: z.string().optional(),
   clipCount: z.number().int().min(1).max(40).optional(),
   minDurationSec: z.number().min(15).max(1800).optional(),
@@ -304,6 +304,8 @@ export const previewMashupAudioSchema = z.object({
   sessionId: z.string().min(1),
   clipNo: z.number().int().min(1),
   part: z.enum(["hook_splice", "mid_splice", "end"]),
+  /** 多段接力时指定第几棒换源接点（1..4，缺省 1；越界安全回退到第 1 个 body_splice） */
+  hopIndex: z.number().int().min(1).max(4).optional(),
 });
 
 export const batchExportCompletedJobsSchema = z.object({

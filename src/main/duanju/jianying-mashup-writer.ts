@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -6,7 +7,7 @@ import type {
 } from "../../shared/duanju-ipc";
 import { isJianyingRunning } from "../media/bundled-paths";
 import { probeMedia } from "../media/ffmpeg";
-import { verifyJianyingDraftOnDisk } from "./jianying-draft-verifier";
+import { resolveSafeChildDir, verifyJianyingDraftOnDisk } from "./jianying-draft-verifier";
 import {
   buildDraftMetaInfo,
   buildEditableSubtitleTrack,
@@ -16,10 +17,8 @@ import {
   buildVisualSegmentJson,
   extractDraftCoverBestEffort,
   hexId,
-  isPlaintextJsonFile,
   resolveHookTitleStyleSpec,
   secToUs,
-  sha256File,
   upperGuid,
 } from "./jianying-protocol-builders";
 import { clampMashupZoomRatio, gainDbToLinearVolumeWithOffset } from "./mashup-policy";
@@ -40,26 +39,30 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
   }
 
   const draftsRoot = path.resolve(options.draftsRoot);
+  const { safeName, fullPath: draftPath } = resolveSafeChildDir(
+    draftsRoot,
+    options.draftName,
+    "未命名混剪",
+  );
   fs.mkdirSync(draftsRoot, { recursive: true });
-  const safeName = options.draftName.replace(/[<>:"/\\|?*]+/g, "_").trim() || "MUXI混剪草稿";
-  const draftPath = path.join(draftsRoot, safeName);
+  // 与短剧直写器同等级：所有落盘 I/O 先写入 .writing_<hex> 暂存目录，
+  // 真实自检通过后才原子切换到正式 draftPath，绝不提前破坏旧草稿。
+  const stagingDir = path.join(
+    draftsRoot,
+    `${safeName}.writing_${crypto.randomBytes(4).toString("hex")}`,
+  );
+  fs.mkdirSync(stagingDir, { recursive: true });
   let backedUpEncryptedPath: string | null = null;
 
-  if (fs.existsSync(draftPath)) {
-    const stamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
-    const bakPath = `${draftPath}_bak_${stamp}`;
-    fs.renameSync(draftPath, bakPath);
-    backedUpEncryptedPath = bakPath;
-  }
-
-  const timelinesRoot = path.join(draftPath, "Timelines");
-  fs.mkdirSync(timelinesRoot, { recursive: true });
-
+  const timelinesRoot = path.join(stagingDir, "Timelines");
   const timelineIds: string[] = [];
   const timelineNames: string[] = [];
   let mainDurationUs = 0;
   let totalSec = 0;
+  let verify!: Awaited<ReturnType<typeof verifyJianyingDraftOnDisk>>;
 
+  try {
+  fs.mkdirSync(timelinesRoot, { recursive: true });
   for (let i = 0; i < options.clips.length; i++) {
     const clip = options.clips[i];
     const tid = upperGuid();
@@ -196,6 +199,9 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
       });
 
       const bgmSegments: Array<Record<string, unknown>> = [];
+      // 与渲染管线一致的线性音量：bgmVolumeDb ?? -16，钳制在 -28..-6 dB
+      const bgmVolDb = Math.max(-28, Math.min(-6, clip.bgmVolumeDb ?? -16));
+      const bgmLinearVol = Math.round(Math.pow(10, bgmVolDb / 20) * 1000) / 1000;
       let bgmCursor = 0;
       while (bgmCursor < cursorUs) {
         const chunkUs = Math.min(bgmDurUs, cursorUs - bgmCursor);
@@ -217,7 +223,7 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
           is_placeholder: false,
           is_tone_modify: false,
           keyframe_refs: [],
-          last_nonzero_volume: 0.18,
+          last_nonzero_volume: bgmLinearVol,
           material_id: bgmId,
           render_index: 0,
           reverse: false,
@@ -230,7 +236,7 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
           track_render_index: 0,
           uniform_scale: null,
           visible: true,
-          volume: 0.18,
+          volume: bgmLinearVol,
         });
         bgmCursor += chunkUs;
       }
@@ -510,7 +516,7 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
   const mainId = timelineIds[0];
   fs.copyFileSync(
     path.join(timelinesRoot, mainId, "draft_content.json"),
-    path.join(draftPath, "draft_content.json"),
+    path.join(stagingDir, "draft_content.json"),
   );
   const baseTimeUs = Date.now() * 1000;
   fs.writeFileSync(
@@ -533,7 +539,7 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
     "utf8",
   );
   fs.writeFileSync(
-    path.join(draftPath, "timeline_layout.json"),
+    path.join(stagingDir, "timeline_layout.json"),
     JSON.stringify({
       activeTimeline: mainId,
       dockItems: [{ dockIndex: 0, ratio: 1, timelineIds, timelineNames }],
@@ -548,14 +554,14 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
     extractDraftCoverBestEffort(
       firstClipSeg.filePath,
       firstClipSeg.trimStartSec + 0.5,
-      path.join(draftPath, "draft_cover.jpg"),
+      path.join(stagingDir, "draft_cover.jpg"),
     )
   ) {
     mashupCoverRel = "draft_cover.jpg";
   }
 
   fs.writeFileSync(
-    path.join(draftPath, "draft_meta_info.json"),
+    path.join(stagingDir, "draft_meta_info.json"),
     JSON.stringify(
       buildDraftMetaInfo({
         draftId: upperGuid(),
@@ -568,13 +574,65 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
     ),
     "utf8",
   );
-  fs.writeFileSync(path.join(draftPath, "attachment_editing.json"), "{}", "utf8");
-  fs.writeFileSync(path.join(draftPath, "attachment_pc_common.json"), "{}", "utf8");
+  fs.writeFileSync(path.join(stagingDir, "attachment_editing.json"), "{}", "utf8");
+  fs.writeFileSync(path.join(stagingDir, "attachment_pc_common.json"), "{}", "utf8");
 
-  const rootPlain = isPlaintextJsonFile(path.join(draftPath, "draft_content.json"));
-  const rootEqualsMain =
-    sha256File(path.join(draftPath, "draft_content.json")) ===
-    sha256File(path.join(timelinesRoot, mainId, "draft_content.json"));
+  // 对暂存目录执行真实 on-disk 自检（不再返回硬编码全 true 的假 verify）。
+  verify = await verifyJianyingDraftOnDisk({
+    draftPath: stagingDir,
+    expectedTimelineCount: options.clips.length,
+    expectOverlay: false,
+    expectOutro: false,
+    allowMashupAuxiliaryAudio: true,
+  });
+  if (!verify.ok) {
+    throw new Error(`剪映混剪草稿自检未通过：${verify.details.join("；")}`);
+  }
+
+  // 自检通过后才正式切换：旧草稿先改名带唯一后缀的 _bak_* 备份，再原子重命名暂存目录。
+  if (fs.existsSync(draftPath)) {
+    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    let bakPath = "";
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidate = path.join(
+        draftsRoot,
+        `${safeName}_bak_${stamp}_${crypto.randomBytes(2).toString("hex")}`,
+      );
+      if (!fs.existsSync(candidate)) {
+        bakPath = candidate;
+        break;
+      }
+    }
+    if (!bakPath) {
+      throw new Error("无法为旧混剪草稿生成唯一的 _bak_ 备份目录名");
+    }
+    fs.renameSync(draftPath, bakPath);
+    backedUpEncryptedPath = bakPath;
+  }
+  fs.renameSync(stagingDir, draftPath);
+  } catch (err) {
+    // 旧草稿若已在第 1 次 rename 后滞留 _bak_*，第 2 次 rename 失败时必须原样恢复。
+    if (
+      backedUpEncryptedPath &&
+      !fs.existsSync(draftPath) &&
+      fs.existsSync(backedUpEncryptedPath)
+    ) {
+      try {
+        fs.renameSync(backedUpEncryptedPath, draftPath);
+        backedUpEncryptedPath = null;
+      } catch {
+        // best-effort restore
+      }
+    }
+    if (fs.existsSync(stagingDir)) {
+      try {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+      } catch {
+        // best-effort cleanup
+      }
+    }
+    throw err;
+  }
 
   return {
     draftName: safeName,
@@ -584,19 +642,6 @@ export async function writeMashupMultiTimelineJianyingDraft(options: {
     timelineCount: timelineIds.length,
     totalMinutes: Math.round((totalSec / 60) * 100) / 100,
     jianyingRunning: isJianyingRunning(),
-    verify: {
-      ok: rootPlain && rootEqualsMain && timelineIds.length === options.clips.length,
-      timelineCountOk: timelineIds.length === options.clips.length,
-      idsConsistent: true,
-      rootEqualsMain,
-      allPlaintext: rootPlain,
-      videoCleanNoGaps: true,
-      audioTracksZero: true,
-      scaleRuleOnePointZero: true,
-      overlayCoversBodyOnly: true,
-      overlayEdgeAlphaZero: true,
-      details: [],
-    },
+    verify,
   };
 }
-

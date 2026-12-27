@@ -93,6 +93,40 @@ export interface MashupHookToBodyBridgeDto {
   bodyLeadText: string;
   detail: string;
   riskNote?: string;
+  /** 0–100：前贴尾句 ↔ 正片 1 首句真实逻辑咬合分（诚实评分，不虚标） */
+  coherenceScore?: number;
+  /** strong >= 75 / acceptable 50–74 / weak < 50 */
+  coherenceLevel?: "strong" | "acceptable" | "weak";
+  /** 基于真实台词/时间轴/入口组/AI 语义的客观衔接依据（禁止空泛套话） */
+  logicEvidence?: string;
+}
+
+/** 多段连续接力每一棒的交棒 → 接棒证据（4 素材 = 2 棒） */
+export interface MashupRelayHopDto {
+  hopIndex: number; // 1 = 正片1→正片2, 2 = 正片2→正片3 (4素材)
+  fromSourceId: string;
+  fromFileName: string;
+  cutOutSec: number;
+  toSourceId: string;
+  toFileName: string;
+  cutInSec: number;
+  outLineText: string;
+  inLineText: string;
+  matchedText?: string;
+  audioCorr?: number;
+  continuityStatus: "verified" | "insufficient_evidence" | "failed";
+  reason: string;
+}
+
+/** 成片结尾强悬念钩子说明（末 2 句 + 类型 + 0–10 分） */
+export interface MashupEndingHookDto {
+  strength: "strong" | "medium" | "weak";
+  /** 如 "质问悬念" | "反转摊牌" | "真相揭秘" | "危机威胁" | "AI 精选悬念" | "自然句尾" | "偏平淡收尾" */
+  category: string;
+  score: number; // 0-10
+  reason: string;
+  preLineText?: string; // 倒数第 2 句，补足悬念上下文
+  endLineText: string; // 最后 1 句，戛然而止钩子句
 }
 
 export interface MashupMidSplicePointDto {
@@ -229,6 +263,10 @@ export interface MashupClipDto {
   hookSelectionReason?: string;
   bodyLeadText?: string;
   hookToBodyBridge?: MashupHookToBodyBridgeDto;
+  /** 多段连续接力（3 素材 1 棒 / 4 素材 2 棒）的逐棒真实衔接证据 */
+  relayHops?: MashupRelayHopDto[];
+  /** 结尾强悬念钩子说明（真实末 2 句 + 悬念类型） */
+  endingHook?: MashupEndingHookDto;
   openThumbDataUrl?: string | null;
   spliceThumbDataUrl?: string | null;
   endThumbDataUrl?: string | null;
@@ -296,6 +334,8 @@ export interface MashupPlanSessionDto {
   runLedgerSummary?: RunLedgerSummaryDto;
   healthSummary?: BatchHealthSummaryDto;
   aiTelemetry?: AiRunTelemetryDto;
+  /** 持久化规划瓶颈提示（如猜多少出条、素材重叠不足等） */
+  planWarnings?: string[];
   validation: MashupValidationSummaryDto;
   /** 每次会话写入自增的乐观锁版本号（用于并发 mutation 冲突检测） */
   revision?: number;

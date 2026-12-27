@@ -11,6 +11,10 @@ import { aiChatCompletionWithFallback, extractFirstJsonObject } from "./ai-gatew
 import { resolveAiRouteCandidates } from "./ai-provider-registry";
 import { buildHookGenePromptGuidance } from "./analytics-flywheel";
 import { classifySourceOpeningHook } from "./mashup-candidate-pools";
+import {
+  buildEndingHookForClip,
+  isFlashForwardHookSeg,
+} from "./mashup-chain-solver";
 import { computeWallClockDurationSec } from "./mashup-policy";
 import type { SubtitleLine } from "./subtitle-extractor";
 import { buildCutPointVerifyGrids } from "./vision-storyboard";
@@ -232,9 +236,9 @@ export async function runScreenwriterAgent(options: {
       ``,
       `请精读以下原片台词时间轴（长片已标注省略区间），完成 5 项专业导演拆解：`,
       `1. 【剧情与多入口图谱】：总结全剧核心剧情（logline + mainPlot + characterConflicts），并归类这些原片分别从哪几个正片入口切入（例如”旁白开场组” vs “律师电话/冲突直入组”）。`,
-      `2. 【精准划定完整前贴边界（最关键！）】：仔细看每条源前 0–25 秒！严格区分三种情况：(A) 真独立前贴=开头 5–12 秒独立抓人钩子，说完后才切入共享正片主线，标 hasDistinctHook: true；(B) 正常正片开场=开头就是正片内容，只是恰好其他源剪掉了这段，标 hasDistinctHook: false；(C) 剧内倒叙=从原片中后段摘取的高冲突片段。对 (A) 给出完整不腰斩的 hookStartSec 和 hookEndSec（精确到 0.1s）、hookCategory、1–10 钩子分、原句 quote、具体台词/冲突依据（严禁空话），以及最适合衔接的正片入口组（bestEntryGroup）。`,
-      `3. 【挖掘 4–10 个剧内高能倒叙前贴（flashForwardHooks）】：从长合集与各源中后段（≥35s 之后）挑选 5–11 秒冲突最炸裂、情绪反转最强、且不剧透结局的片段作倒叙前贴（必须是完整语义对话，绝不选法律条文或无意义碎句！）。每条 reason 必须写清具体台词和冲突依据。`,
-      `4. 【挑出至少 ${Math.max(16, options.clipCount * 2)} 个高质量悬念断崖结尾（cliffhangerEndings，硬要求每条可用源至少给 2–4 个！）】：覆盖所有可用源（**特别要深度挖掘最长的合集源中后段的多个不同反转高潮点**），每个结尾必须在强冲突/反转/揭秘/金句处戛然而止，标出精确 endSec（句尾时间码）、1–10 悬念分、真实末句 quote、为什么停在这里最勾人点左下角看全集。确保不同结尾彼此间隔 ≥15 秒、覆盖短/中/长不同进度！`,
+      `2. 【精准划定完整前贴边界（最关键！）】：仔细看每条源前 0–25 秒！严格区分三种情况：(A) 真独立前贴=开头 5–12 秒独立抓人钩子，说完后才切入共享正片主线，标 hasDistinctHook: true；(B) 正常正片开场=开头就是正片内容，只是恰好其他源剪掉了这段，标 hasDistinctHook: false；(C) 剧内倒叙=从原片中后段摘取的高冲突片段。对 (A) 给出完整不腰斩的 hookStartSec 和 hookEndSec（精确到 0.1s）、hookCategory、1–10 钩子分、原句 quote、具体台词/冲突依据（严禁空话），以及最适合衔接的正片入口组（bestEntryGroup）。**每一个片头前贴（hasDistinctHook: true 的 sourceHooks）都必须给出 bestEntryGroup，并写清「衔接依据」（reason 中必须指出前贴尾句与哪个源的正片首句/入口组逻辑咬合：如「前贴尾句『遗嘱谁签的字』→ 正片首句『律师把遗嘱摔在桌上』直接接住」；没有衔接依据的前贴视为不合格）。**`,
+      `3. 【挖掘 4–10 个剧内高能倒叙前贴（flashForwardHooks）】：从长合集与各源中后段（≥35s 之后）挑选 5–11 秒冲突最炸裂、情绪反转最强、且不剧透结局的片段作倒叙前贴（必须是完整语义对话，绝不选法律条文或无意义碎句！）。每条 reason 必须写清具体台词和冲突依据，并给出最佳衔接正片入口组 bestEntryGroup。`,
+      `4. 【挑出至少 ${Math.max(16, options.clipCount * 2)} 个高质量悬念断崖结尾（cliffhangerEndings，硬要求每条可用源至少给 2–4 个！）】：覆盖所有可用源（**特别要深度挖掘最长的合集源中后段的多个不同反转高潮点**），每个结尾必须在强冲突/反转/揭秘/金句处戛然而止，标出精确 endSec（句尾时间码）、1–10 悬念分、真实末句 quote、为什么停在这里最勾人点左下角看全集。**优先挖掘四类强悬念断崖：① 质问悬念（反问/质问收口，如「你凭什么替我签这份协议？」）；② 反转摊牌（打脸/认亲/翻盘/亮底牌前夕）；③ 真相揭密（秘密/原来/竟然/真相/居然）；④ 危机威胁（倒计时/威胁/住手/出事/报警/下跪）。严禁把「好的/行吧/知道了/没事/走吧/嗯/谢谢」这类日常寒暄平淡句当结尾！** 确保不同结尾彼此间隔 ≥15 秒、覆盖短/中/长不同进度！`,
       `5. 【补抓同行引导片尾（ctaStrips）】与【识别真实剧名（detectedDramaTitle）】：如果某些源末尾有口播/字幕引导“点击下方/河马剧场/看全集”，标出 ctaTrimStartSec；若原剧名只是数字编号，请根据剧情/文件名给出 4–14 字精准中文剧名写入 detectedDramaTitle。`,
       ``,
       `严格只输出合法 JSON（不要 markdown 围栏，不要解释废话，不要长思考过程）：`,
@@ -516,12 +520,20 @@ export async function runDirectorCriticAgent(options: {
 
       const bridge = c.hookToBodyBridge;
       const bridgeStr = bridge
-        ? `  前贴→正片衔接: ${bridge.label}(${bridge.relation}) | 前贴末句: "${bridge.hookTailText}" | 正片首句: "${bridge.bodyLeadText}"${bridge.riskNote ? ` | 风险: ${bridge.riskNote}` : ""}`
+        ? `  前贴→正片衔接: ${bridge.label}(${bridge.relation}) | 前贴末句: "${bridge.hookTailText}" | 正片首句: "${bridge.bodyLeadText}"${typeof bridge.coherenceScore === "number" ? ` | 逻辑咬合: ${bridge.coherenceScore}/100(${bridge.coherenceLevel ?? "未分级"})` : ""}${bridge.logicEvidence ? ` | 咬合依据: ${bridge.logicEvidence.slice(0, 140)}` : ""}${bridge.riskNote ? ` | 风险: ${bridge.riskNote}` : ""}`
         : "";
 
-      // Mid-splice boundary context with matched text and audio correlation
-      let spliceStr = "";
-      if (bodySeg && spliceSeg) {
+      // v2.3: ALL relay hops (3-source hop 1; 4-source hop 1 + hop 2) with handover lines + audioCorr
+      const relayDigestStr = (c.relayHops ?? [])
+        .map(
+          (h) =>
+            `  接力第${h.hopIndex}棒: ${h.fromSourceId}@${h.cutOutSec.toFixed(1)}s 交棒末句:"${h.outLineText || "无字幕"}" → ${h.toSourceId}@${h.cutInSec.toFixed(1)}s 接棒首句:"${h.inLineText || "无字幕"}"${h.matchedText ? ` | 匹配台词:"${h.matchedText.slice(0, 40)}"` : ""}${typeof h.audioCorr === "number" ? ` | 音轨相关性:${h.audioCorr.toFixed(2)}` : ""} | 连续性:${h.continuityStatus}${h.reason ? `(${h.reason.slice(0, 70)})` : ""}`,
+        )
+        .join("\n");
+
+      // Legacy fallback context when relayHops is absent (e.g. locked old clips)
+      let spliceStr = relayDigestStr;
+      if (!spliceStr && bodySeg && spliceSeg) {
         const bodyTailLines = (options.subtitlesBySourceId.get(bodySeg.sourceId) ?? [])
           .filter((l) => l.absEndSec >= bodySeg.trimEndSec - 5.0 && l.absStartSec <= bodySeg.trimEndSec + 0.3)
           .slice(-2)
@@ -544,6 +556,11 @@ export async function runDirectorCriticAgent(options: {
         spliceStr = `  换源接缝: ${bodySeg.sourceId}@${bodySeg.trimEndSec.toFixed(1)}s 切出末句: "${bodyTailLines}" → ${spliceSeg.sourceId}@${spliceSeg.trimStartSec.toFixed(1)}s 切入首句: "${spliceHeadLines}"${spInfo}`;
       }
 
+      const endingHook = c.endingHook;
+      const endingHookStr = endingHook
+        ? `  结尾钩子(${endingHook.category}/${endingHook.strength}, ${endingHook.score}/10): 倒数第2句:"${endingHook.preLineText ?? "无字幕"}" → 末句:"${endingHook.endLineText}" | 依据: ${endingHook.reason.slice(0, 100)}`
+        : "";
+
       const candEndStr = (c.candidateEndings ?? [])
         .slice(0, 4)
         .map(
@@ -564,6 +581,7 @@ export async function runDirectorCriticAgent(options: {
         `  正片起句: "${bodyFirstLines}"`,
         bridgeStr,
         spliceStr,
+        endingHookStr,
         `  当前结尾(${lastBody?.sourceId}@${lastBody?.trimEndSec}s): "${c.endText.slice(0, 72)}"`,
         candEndStr ? `  备选悬念尾: ${candEndStr}` : "",
         rejectedStr,
@@ -579,7 +597,9 @@ export async function runDirectorCriticAgent(options: {
     `1. 起一个有爆款网感的 8–14 字中文成片标题（结合本条独特前贴与结尾冲突，每条绝不雷同）；`,
     `2. 写出客观组合判词 whyThisCombo（50–90字：客观说明前贴特点、前贴与正片起句的真实衔接关系（如有跳跃或弱关联须直说，严禁硬夸因果呼应）、以及当前结尾的悬念强弱）。`,
     `3. 严查质量硬伤：如果某条当前结尾太水/太平淡且备选悬念尾里有更强悬念，设 issueSeverity="repair_ending" 并给 preferredEndingIdx；如果中段换源逻辑割裂则设 issueSeverity="drop_mid_splice"；若当前结尾末句存在明显语音同音错别字，请给 cleanedEndText 纠错（不改动原意）；没毛病则设 "none" 并给一句 25 字内质检评语 criticNote。`,
-    `4. 评估前贴→正片衔接质量：设 hookBodyCoherence 为 "strong"(完美衔接) / "acceptable"(可接受) / "weak"(跳跃生硬)，并在 hookBodyBridgeNote 中写具体原因（30字内）。`,
+    `4. 评估前贴→正片衔接质量：设 hookBodyCoherence 为 "strong"(完美衔接) / "acceptable"(可接受) / "weak"(跳跃生硬)，并在 hookBodyBridgeNote 中写具体原因（30字内）；请结合上方给出的「逻辑咬合分 / 咬合依据 / 前贴末句 / 正片首句」以及每一棒接力的交棒末句、接棒首句、音轨相关性如实判断，若系统给出的逻辑咬合分偏低或前贴末句与正片首句明显接不上，必须判 weak，严禁硬夸。`,
+    ``,
+    `【多段接力与结尾钩子审查】：4 素材成片含「接力第1棒」「接力第2棒」两条换源接缝，请逐棒检查交棒末句与接棒首句是否语义连贯（不连贯可设 issueSeverity="drop_mid_splice"）；结尾钩子给出倒数第2句与末句的悬念类型，若类别为「偏平淡收尾」或 strength="weak" 且备选悬念尾中有更强断崖，设 issueSeverity="repair_ending" 并给 preferredEndingIdx。`,
     ``,
     `【淘汰备选引用规则】：rejectedCompare 只允许引用上方明确列出的「淘汰备选」条目，严禁编造不存在的备选方案。如果上方没有列出淘汰备选，则 rejectedCompare 留空数组。`,
     ``,
@@ -636,11 +656,12 @@ export function applyCriticReviewsToClips(options: {
   reviews: NonNullable<CriticAiJson["clipReviews"]>;
   clips: MashupClipDto[];
   sources?: MashupSourceItemDto[];
+  subtitlesBySourceId?: Map<string, SubtitleLine[]>;
   hardMinSec: number;
   softUpperSec: number;
   diffs: CutMutationDiffDto[];
 }): void {
-  const { reviews, clips, sources, hardMinSec, softUpperSec, diffs } = options;
+  const { reviews, clips, sources, subtitlesBySourceId, hardMinSec, softUpperSec, diffs } = options;
 
   for (const rev of reviews) {
     const clip = clips.find((c) => c.no === rev.clipNo);
@@ -668,6 +689,11 @@ export function applyCriticReviewsToClips(options: {
       }
       if (accept) {
         clip.endText = cleaned.slice(0, 72);
+        // Fix Pass A：接受 AI 纠错 cleanedEndText 时立即同步重算 endingHook（避免 endText 与 endingHook.endLineText 脱节）
+        clip.endingHook = buildEndingHookForClip(
+          clip,
+          subtitlesBySourceId ?? new Map(),
+        ) ?? clip.endingHook;
       }
     }
     if (rev.whyThisCombo?.trim()) clip.whyThisCombo = rev.whyThisCombo.trim();
@@ -697,27 +723,75 @@ export function applyCriticReviewsToClips(options: {
     if (rev.criticNote?.trim()) clip.criticNote = rev.criticNote.trim();
 
     // Apply hook-body coherence review: append AI note, preserve system facts
-    if (rev.hookBodyBridgeNote?.trim() && clip.hookToBodyBridge) {
-      const aiNote = rev.hookBodyBridgeNote.trim();
-      const isDefaultDetail = clip.hookToBodyBridge.detail === "前贴与正片衔接未检测到异常";
-      clip.hookToBodyBridge.detail = isDefaultDetail
-        ? aiNote
-        : `${clip.hookToBodyBridge.detail}；AI终审：${aiNote}`;
-      if (rev.hookBodyCoherence === "weak") {
-        clip.hookToBodyBridge.riskNote = aiNote;
-        // Deduct narrative coherence and recalculate total/level
+    // Fix Pass A：Critic 判 weak 时即使 hookBodyBridgeNote 为空也必须立即降级（无 note 用清晰默认说明）。
+    const isCriticWeak = rev.hookBodyCoherence === "weak";
+    if (clip.hookToBodyBridge && (rev.hookBodyBridgeNote?.trim() || isCriticWeak)) {
+      const aiNote =
+        rev.hookBodyBridgeNote?.trim() ||
+        "AI 终审判定前贴与正片衔接生硬，主题/因果关联不足（未补充具体说明）";
+      const bridge = clip.hookToBodyBridge;
+      const isDefaultDetail = bridge.detail === "前贴与正片衔接未检测到异常";
+      if (!bridge.detail.includes(aiNote)) {
+        bridge.detail = isDefaultDetail ? aiNote : `${bridge.detail}；AI终审：${aiNote}`;
+      }
+      if (isCriticWeak) {
+        // v2.3：Critic 判 weak 时必须同步结构化咬合字段（coherenceLevel/coherenceScore/logicEvidence）与 riskNote
+        bridge.coherenceLevel = "weak";
+        bridge.coherenceScore = Math.min(bridge.coherenceScore ?? 45, 45);
+        // 向 riskNote 追加而非覆盖旧风险
+        const weakRiskTag = `AI 终审：${aiNote}`;
+        bridge.riskNote = bridge.riskNote?.trim()
+          ? bridge.riskNote.includes(weakRiskTag)
+            ? bridge.riskNote
+            : `${bridge.riskNote}；${weakRiskTag}`
+          : weakRiskTag;
+        const prevEvidence = bridge.logicEvidence?.trim();
+        bridge.logicEvidence =
+          prevEvidence && !prevEvidence.includes(aiNote)
+            ? `${prevEvidence}；AI 终审判定衔接 weak：${aiNote}`
+            : prevEvidence && prevEvidence.includes(aiNote)
+              ? prevEvidence
+              : `AI 终审判定衔接 weak：${aiNote}`;
+        // Deduct narrative coherence and recalculate total/level；同时强制施加桥接风险上限（<=78 且不得 high）
         if (clip.directorQuality) {
-          clip.directorQuality.narrativeCoherence = Math.max(4, clip.directorQuality.narrativeCoherence - 4);
-          clip.directorQuality.totalScore =
-            clip.directorQuality.hookIntegrity +
-            clip.directorQuality.narrativeCoherence +
-            clip.directorQuality.cliffhangerTension +
-            clip.directorQuality.avSmoothness +
-            clip.directorQuality.durationCompliance;
-          clip.directorQuality.level =
-            clip.directorQuality.totalScore >= 82 ? "high" : clip.directorQuality.totalScore >= 64 ? "medium" : "low";
-          clip.directorQuality.notes.push(`AI 终审判定前贴→正片衔接 ${rev.hookBodyCoherence}：${aiNote}`);
+          const dq = clip.directorQuality;
+          dq.narrativeCoherence = Math.max(4, dq.narrativeCoherence - 4);
+          const recomputed =
+            dq.hookIntegrity +
+            dq.narrativeCoherence +
+            dq.cliffhangerTension +
+            dq.avSmoothness +
+            dq.durationCompliance;
+          dq.totalScore = Math.min(78, recomputed);
+          dq.level = dq.totalScore >= 82 ? "high" : dq.totalScore >= 64 ? "medium" : "low";
+          if (dq.totalScore <= 78) dq.level = dq.totalScore >= 64 ? "medium" : "low";
+          const noteText = `AI 终审判定前贴→正片衔接 weak：${aiNote}`;
+          if (!dq.notes.includes(noteText)) dq.notes.push(noteText);
         }
+      }
+    } else if (isCriticWeak) {
+      // clip 缺少 bridge 字段时也要建立 weak 结构化桥接（绝不因字段缺失放行 acceptable/strong）
+      const aiNote =
+        rev.hookBodyBridgeNote?.trim() || "AI 终审判定前贴与正片衔接生硬（未补充具体说明）";
+      clip.hookToBodyBridge = {
+        relation: "unverified_fallback",
+        label: "AI 终审弱衔接",
+        hookTailText: clip.hookToBodyBridge?.hookTailText ?? "",
+        bodyLeadText: clip.hookToBodyBridge?.bodyLeadText ?? clip.bodyLeadText ?? "",
+        detail: aiNote,
+        riskNote: `AI 终审：${aiNote}`,
+        coherenceScore: 40,
+        coherenceLevel: "weak",
+        logicEvidence: `AI 终审判定衔接 weak：${aiNote}`,
+      };
+      if (clip.directorQuality) {
+        const dq = clip.directorQuality;
+        dq.narrativeCoherence = Math.max(4, dq.narrativeCoherence - 4);
+        const recomputed =
+          dq.hookIntegrity + dq.narrativeCoherence + dq.cliffhangerTension + dq.avSmoothness + dq.durationCompliance;
+        dq.totalScore = Math.min(78, recomputed);
+        dq.level = dq.totalScore >= 64 ? "medium" : "low";
+        dq.notes.push(`AI 终审判定前贴→正片衔接 weak：${aiNote}`);
       }
     }
 
@@ -761,18 +835,31 @@ export function applyCriticReviewsToClips(options: {
         });
       }
     } else if (rev.issueSeverity === "drop_mid_splice") {
-      const spliceIdx = clip.segments.findIndex((s) => s.role === "body_splice");
+      // Fix Pass A（Critical）：4 素材成片可能含 2 个 body_splice —— 触发 drop_mid_splice 时必须
+      // 一次性移除全部 body_splice 段，再安全延伸 bodySeg（夹在 bodySrc.bodyEndSec 与 softUpperSec 内、避让倒叙重叠）。
+      const spliceSegs = clip.segments.filter((s) => s.role === "body_splice");
       const bodySeg = clip.segments.find((s) => s.role === "body");
-      if (spliceIdx >= 0 && bodySeg) {
+      if (spliceSegs.length > 0 && bodySeg) {
+        const droppedSet = new Set(spliceSegs);
+        const speed = clip.dedupRecipe.speedRatio;
         const otherWallSec = clip.segments
-          .filter((seg, idx) => idx !== spliceIdx && seg !== bodySeg)
+          .filter((s) => s !== bodySeg && !droppedSet.has(s))
           .reduce(
-            (acc, s) =>
-              acc + (s.role === "outro" ? s.durationSec : s.durationSec / clip.dedupRecipe.speedRatio),
+            (acc, s) => acc + (s.role === "outro" ? s.durationSec : s.durationSec / speed),
             0,
           );
         const bodySrc = sources?.find((s) => s.id === bodySeg.sourceId);
         const maxBodyEnd = bodySrc ? bodySrc.bodyEndSec : bodySeg.trimEndSec;
+        const maxBySoft = bodySeg.trimStartSec + Math.max(0, (softUpperSec - otherWallSec) * speed);
+        const effectiveMaxEnd = Math.min(maxBodyEnd, maxBySoft);
+        const hookSeg = clip.segments.find((s) => s.role === "hook");
+        const hookIsFlash = isFlashForwardHookSeg(clip, hookSeg, sources ?? []);
+        const overlapsFlashHook = (endSec: number): boolean =>
+          hookIsFlash &&
+          Boolean(hookSeg) &&
+          bodySeg.sourceId === hookSeg!.sourceId &&
+          bodySeg.trimStartSec < hookSeg!.trimEndSec - 0.5 &&
+          endSec > hookSeg!.trimStartSec + 0.5;
         const collidesBodyEnd = (endSec: number) =>
           clips.some((other) => {
             if (other.no === clip.no) return false;
@@ -783,47 +870,65 @@ export function applyCriticReviewsToClips(options: {
                 Math.abs(otherLast.trimEndSec - endSec) < 7.0,
             );
           });
+        const totalForBodyEnd = (endSec: number) =>
+          otherWallSec + (endSec - bodySeg.trimStartSec) / speed;
 
         const candOnBody = (clip.candidateEndings ?? []).find((ce) => {
           if (ce.sourceId !== bodySeg.sourceId) return false;
-          if (ce.endSec <= bodySeg.trimStartSec + 15 || ce.endSec > maxBodyEnd + 0.1) return false;
+          if (ce.endSec <= bodySeg.trimStartSec + 15 || ce.endSec > effectiveMaxEnd + 0.1) return false;
+          if (overlapsFlashHook(ce.endSec)) return false;
           if (collidesBodyEnd(ce.endSec)) return false;
-          const tot = otherWallSec + (ce.endSec - bodySeg.trimStartSec) / clip.dedupRecipe.speedRatio;
+          const tot = totalForBodyEnd(ce.endSec);
           return tot >= hardMinSec - 0.5 && tot <= softUpperSec + 0.5;
         });
 
         let chosenEndSec: number | null = candOnBody?.endSec ?? null;
         const chosenEndText: string | null = candOnBody?.text ?? null;
 
-        if (chosenEndSec === null && bodySrc) {
-          const neededBodyRaw = Math.max(20, (hardMinSec - otherWallSec) * clip.dedupRecipe.speedRatio);
-          const maxBodyRaw = Math.max(neededBodyRaw, (softUpperSec - otherWallSec) * clip.dedupRecipe.speedRatio);
-          const availRaw = bodySrc.bodyEndSec - bodySeg.trimStartSec;
+        if (chosenEndSec === null) {
+          const neededBodyRaw = Math.max(20, (hardMinSec - otherWallSec) * speed);
+          const maxBodyRaw = Math.max(neededBodyRaw, (softUpperSec - otherWallSec) * speed);
+          const availRaw = effectiveMaxEnd - bodySeg.trimStartSec;
           if (availRaw >= neededBodyRaw - 0.5) {
+            const droppedRawDur = spliceSegs.reduce((a, s) => a + s.durationSec, 0);
             const targetRaw = Math.min(
               availRaw,
-              Math.max(
-                neededBodyRaw + 6,
-                Math.min(maxBodyRaw, bodySeg.durationSec + clip.segments[spliceIdx].durationSec),
-              ),
+              Math.max(neededBodyRaw + 6, Math.min(maxBodyRaw, bodySeg.durationSec + droppedRawDur)),
             );
-            const candEnd = Math.round(Math.min(bodySrc.bodyEndSec, bodySeg.trimStartSec + targetRaw) * 100) / 100;
-            if (!collidesBodyEnd(candEnd)) {
+            const candEnd =
+              Math.round(Math.min(effectiveMaxEnd, bodySeg.trimStartSec + targetRaw) * 100) / 100;
+            if (!collidesBodyEnd(candEnd) && !overlapsFlashHook(candEnd)) {
               chosenEndSec = candEnd;
             }
           }
         }
 
         if (chosenEndSec !== null) {
-          const droppedSourceId = clip.segments[spliceIdx].sourceId;
-          const beforeDesc = `${bodySeg.sourceId}+${droppedSourceId}`;
+          const beforeDesc = `${bodySeg.sourceId}+${spliceSegs.map((s) => s.sourceId).join("+")}`;
           bodySeg.trimEndSec = chosenEndSec;
           bodySeg.durationSec = Math.round((chosenEndSec - bodySeg.trimStartSec) * 100) / 100;
-          clip.segments.splice(spliceIdx, 1);
+          // 移除全部 body_splice 段（不只第 1 个）
+          clip.segments = clip.segments.filter((s) => s.role !== "body_splice");
           clip.bodySourceIds = [bodySeg.sourceId];
           clip.midSpliceCount = 0;
           clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
           if (chosenEndText) clip.endText = chosenEndText;
+          // 清空 relayHops 并同步刷新 endingHook / candidateEndings
+          clip.relayHops = [];
+          const keptBodyIds = new Set(clip.bodySourceIds);
+          clip.candidateEndings = (clip.candidateEndings ?? [])
+            .filter((ce) => keptBodyIds.has(ce.sourceId))
+            .map((ce) => ({
+              ...ce,
+              resultingTotalSec: Math.round(totalForBodyEnd(ce.endSec) * 100) / 100,
+            }));
+          clip.endingHook =
+            buildEndingHookForClip(
+              clip,
+              subtitlesBySourceId ?? new Map(),
+              candOnBody && Number.isFinite(candOnBody.score) ? candOnBody.score : undefined,
+              candOnBody?.reason,
+            ) ?? clip.endingHook;
           clip.origin = "critic_repaired";
           diffs.push({
             round: "critic_repair",
@@ -831,7 +936,7 @@ export function applyCriticReviewsToClips(options: {
             field: "midSplice",
             beforeValue: beforeDesc,
             afterValue: `${bodySeg.sourceId}(${bodySeg.trimStartSec.toFixed(1)}-${chosenEndSec.toFixed(1)}s 单源)`,
-            reason: `Critic AI 终审移除割裂换源：${rev.criticNote || "改为单源连续叙事"}`,
+            reason: `Critic AI 终审移除割裂换源（清除全部 ${spliceSegs.length} 个接力段）：${rev.criticNote || "改为单源连续叙事"}`,
           });
         }
       }

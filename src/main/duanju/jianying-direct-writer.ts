@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -8,7 +9,7 @@ import type {
   SentenceAnchorDto,
 } from "../../shared/duanju-ipc";
 import { isJianyingRunning } from "../media/bundled-paths";
-import { verifyJianyingDraftOnDisk } from "./jianying-draft-verifier";
+import { resolveSafeChildDir, verifyJianyingDraftOnDisk } from "./jianying-draft-verifier";
 import {
   buildDraftMetaInfo,
   buildEditableSubtitleTrack,
@@ -26,7 +27,11 @@ import { gainDbToLinearVolumeWithOffset } from "./mashup-policy";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
 export { isPlaintextJsonFile } from "./jianying-protocol-builders";
-export { verifyJianyingDraftOnDisk } from "./jianying-draft-verifier";
+export {
+  resolveSafeChildDir,
+  sanitizeJianyingDraftName,
+  verifyJianyingDraftOnDisk,
+} from "./jianying-draft-verifier";
 export { writeMashupMultiTimelineJianyingDraft } from "./jianying-mashup-writer";
 
 /**
@@ -42,6 +47,7 @@ function buildSingleTimelineContent(options: {
   episodes: EpisodeItemDto[];
   outroById: Map<string, OutroItemDto>;
   hardenedOverlayPath: string | null;
+  hardenedOverlayReady?: boolean;
   subtitleCues?: Array<{ startUs: number; endUs: number; text: string }>;
 }): Record<string, unknown> {
   const {
@@ -53,6 +59,7 @@ function buildSingleTimelineContent(options: {
     episodes,
     outroById,
     hardenedOverlayPath,
+    hardenedOverlayReady,
     subtitleCues,
   } = options;
 
@@ -151,7 +158,12 @@ function buildSingleTimelineContent(options: {
   ];
 
   // Inject hardened template PNG on independent Overlay track covering [0, bodyDurationUs] ONLY
-  if (hardenedOverlayPath && fs.existsSync(hardenedOverlayPath) && bodyDurationUs > 0) {
+  // hardenedOverlayPath 为写入 JSON 的最终正式路径；暂存阶段以 hardenedOverlayReady 判定素材已落盘。
+  if (
+    hardenedOverlayPath &&
+    (hardenedOverlayReady ?? fs.existsSync(hardenedOverlayPath)) &&
+    bodyDurationUs > 0
+  ) {
     const photoId = hexId();
     videos.push(
       buildVideoMaterialJson({
@@ -340,187 +352,246 @@ export async function writeMultiTimelineJianyingDraft(options: {
   anchors?: SentenceAnchorDto[];
 }): Promise<ExportJianyingDraftResultDto> {
   const draftsRoot = path.resolve(options.draftsRoot);
-  const safeName = options.draftName.replace(/[<>:"/\\|?*]/g, "_").trim() || "MUXI_短剧成片";
+  const { safeName, fullPath: draftPath } = resolveSafeChildDir(
+    draftsRoot,
+    options.draftName,
+    "未命名草稿",
+  );
   fs.mkdirSync(draftsRoot, { recursive: true });
 
-  const draftPath = path.join(draftsRoot, safeName);
+  // I2: 所有落盘 I/O 先写入同级暂存目录，自检通过后才原子切换到正式 draftPath，绝不提前破坏旧草稿。
+  const stagingDir = path.join(
+    draftsRoot,
+    `${safeName}.writing_${crypto.randomBytes(4).toString("hex")}`,
+  );
+  fs.mkdirSync(stagingDir, { recursive: true });
   let backedUpEncryptedPath: string | null = null;
 
-  // Safe handling of existing drafts (especially JianYing 11.x encrypted drafts): rename to _bak_*, never destroy!
-  if (fs.existsSync(draftPath)) {
-    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
-    const bakPath = path.join(draftsRoot, `${safeName}_bak_${stamp}`);
-    fs.renameSync(draftPath, bakPath);
-    backedUpEncryptedPath = bakPath;
-  }
+  try {
+    const timelinesRoot = path.join(stagingDir, "Timelines");
+    fs.mkdirSync(timelinesRoot, { recursive: true });
 
-  const timelinesRoot = path.join(draftPath, "Timelines");
-  fs.mkdirSync(timelinesRoot, { recursive: true });
+    // Copy hardened overlay PNG inside draft's own muxi_assets/ folder so draft stays self-contained even if %TEMP% clears!
+    // 注意：JSON 内写入最终正式 draftPath，实际落盘复制发生在 stagingDir，切换后路径依然有效。
+    let draftOverlayPath: string | null = null;
+    if (options.hardenedOverlaySourcePath && fs.existsSync(options.hardenedOverlaySourcePath)) {
+      const assetDir = path.join(stagingDir, "muxi_assets");
+      fs.mkdirSync(assetDir, { recursive: true });
+      const overlayFileName = path.basename(options.hardenedOverlaySourcePath);
+      fs.copyFileSync(
+        options.hardenedOverlaySourcePath,
+        path.join(assetDir, overlayFileName),
+      );
+      draftOverlayPath = path.join(draftPath, "muxi_assets", overlayFileName);
+    }
 
-  // Copy hardened overlay PNG inside draft's own muxi_assets/ folder so draft stays self-contained even if %TEMP% clears!
-  let draftOverlayPath: string | null = null;
-  if (options.hardenedOverlaySourcePath && fs.existsSync(options.hardenedOverlaySourcePath)) {
-    const assetDir = path.join(draftPath, "muxi_assets");
-    fs.mkdirSync(assetDir, { recursive: true });
-    draftOverlayPath = path.join(assetDir, path.basename(options.hardenedOverlaySourcePath));
-    fs.copyFileSync(options.hardenedOverlaySourcePath, draftOverlayPath);
-  }
+    const outroById = new Map(options.outros.map((o) => [o.id, o]));
+    const timelineIds: string[] = [];
+    const timelineNames: string[] = [];
+    const expectOutroByTimeline: boolean[] = [];
+    let mainDurationUs = 0;
+    let totalSec = 0;
 
-  const outroById = new Map(options.outros.map((o) => [o.id, o]));
-  const timelineIds: string[] = [];
-  const timelineNames: string[] = [];
-  let mainDurationUs = 0;
-  let totalSec = 0;
+    for (let i = 0; i < options.rows.length; i++) {
+      const row = options.rows[i];
+      const tid = upperGuid();
+      const tName = `时间线${String(i + 1).padStart(2, "0")}`;
+      timelineIds.push(tid);
+      timelineNames.push(tName);
+      const rowOutro = row.outroId ? outroById.get(row.outroId) : undefined;
+      expectOutroByTimeline.push(Boolean(rowOutro && fs.existsSync(rowOutro.filePath)));
 
-  for (let i = 0; i < options.rows.length; i++) {
-    const row = options.rows[i];
-    const tid = upperGuid();
-    const tName = `时间线${String(i + 1).padStart(2, "0")}`;
-    timelineIds.push(tid);
-    timelineNames.push(tName);
+      const tDir = path.join(timelinesRoot, tid);
+      fs.mkdirSync(tDir, { recursive: true });
 
-    const tDir = path.join(timelinesRoot, tid);
-    fs.mkdirSync(tDir, { recursive: true });
+      const subtitleCues =
+        options.includeSubtitleTrack && options.anchors?.length
+          ? options.anchors
+              .filter((a) => a.absEndSec > row.startAbsSec && a.absStartSec < row.endAbsSec)
+              .map((a) => ({
+                startUs: secToUs(Math.max(0, a.absStartSec - row.startAbsSec)),
+                endUs: secToUs(Math.max(0, Math.min(row.endAbsSec, a.absEndSec) - row.startAbsSec)),
+                text: a.text,
+              }))
+          : undefined;
 
-    const subtitleCues =
-      options.includeSubtitleTrack && options.anchors?.length
-        ? options.anchors
-            .filter((a) => a.absEndSec > row.startAbsSec && a.absStartSec < row.endAbsSec)
-            .map((a) => ({
-              startUs: secToUs(Math.max(0, a.absStartSec - row.startAbsSec)),
-              endUs: secToUs(Math.max(0, Math.min(row.endAbsSec, a.absEndSec) - row.startAbsSec)),
-              text: a.text,
-            }))
-        : undefined;
+      const content = buildSingleTimelineContent({
+        timelineId: tid,
+        canvasWidth: options.canvasWidth,
+        canvasHeight: options.canvasHeight,
+        fps: options.fps,
+        row,
+        episodes: options.episodes,
+        outroById,
+        hardenedOverlayPath: draftOverlayPath,
+        hardenedOverlayReady: Boolean(draftOverlayPath),
+        subtitleCues,
+      });
 
-    const content = buildSingleTimelineContent({
-      timelineId: tid,
-      canvasWidth: options.canvasWidth,
-      canvasHeight: options.canvasHeight,
-      fps: options.fps,
-      row,
-      episodes: options.episodes,
-      outroById,
-      hardenedOverlayPath: draftOverlayPath,
-      subtitleCues,
+      const durUs = Number(content.duration ?? 0);
+      if (i === 0) mainDurationUs = durUs;
+      totalSec += durUs / 1_000_000;
+
+      fs.writeFileSync(
+        path.join(tDir, "draft_content.json"),
+        JSON.stringify(content),
+        "utf8",
+      );
+      fs.writeFileSync(path.join(tDir, "attachment_editing.json"), "{}", "utf8");
+      fs.writeFileSync(path.join(tDir, "attachment_pc_common.json"), "{}", "utf8");
+    }
+
+    const mainId = timelineIds[0];
+    // Root draft_content.json MUST be an exact byte copy of main timeline's draft_content.json
+    fs.copyFileSync(
+      path.join(timelinesRoot, mainId, "draft_content.json"),
+      path.join(stagingDir, "draft_content.json"),
+    );
+
+    // Timelines/project.json
+    const baseTimeUs = Date.now() * 1000;
+    const projectJson = {
+      config: {
+        color_space: 0,
+        hdr_vivid: false,
+        mixed_track_mode_on: false,
+        render_index_track_mode_on: false,
+        use_float_render: false,
+      },
+      create_time: baseTimeUs,
+      id: mainId,
+      main_timeline_id: mainId,
+      timelines: timelineIds.map((tid, i) => ({
+        create_time: baseTimeUs + i * 1_000_000,
+        id: tid,
+        is_marked_delete: false,
+        name: timelineNames[i],
+        update_time: baseTimeUs + i * 1_000_000,
+      })),
+      update_time: baseTimeUs,
+      version: 0,
+    };
+    fs.writeFileSync(path.join(timelinesRoot, "project.json"), JSON.stringify(projectJson), "utf8");
+
+    // Root timeline_layout.json
+    const layoutJson = {
+      activeTimeline: mainId,
+      dockItems: [
+        {
+          dockIndex: 0,
+          ratio: 1,
+          timelineIds,
+          timelineNames,
+        },
+      ],
+      layoutOrientation: 1,
+    };
+    fs.writeFileSync(path.join(stagingDir, "timeline_layout.json"), JSON.stringify(layoutJson), "utf8");
+
+    // Extract draft cover thumbnail from Clip #1 opening highlight frame
+    let draftCoverRel = "";
+    const firstRow = options.rows[0];
+    if (firstRow) {
+      const firstSlice = expandContinuousRangeToClips(
+        options.episodes,
+        firstRow.startAbsSec,
+        Math.min(firstRow.endAbsSec, firstRow.startAbsSec + 2),
+      )[0];
+      if (
+        firstSlice &&
+        extractDraftCoverBestEffort(
+          firstSlice.filePath,
+          firstSlice.sourceStartSec + 0.5,
+          path.join(stagingDir, "draft_cover.jpg"),
+        )
+      ) {
+        draftCoverRel = "draft_cover.jpg";
+      }
+    }
+
+    // Root draft_meta_info.json（路径字段必须指向最终正式 draftPath，而非临时 stagingDir）
+    const metaJson = buildDraftMetaInfo({
+      draftId: upperGuid(),
+      draftName: safeName,
+      draftFoldPath: draftPath,
+      draftsRoot,
+      mainDurationUs,
+      draftCover: draftCoverRel,
     });
-
-    const durUs = Number(content.duration ?? 0);
-    if (i === 0) mainDurationUs = durUs;
-    totalSec += durUs / 1_000_000;
-
     fs.writeFileSync(
-      path.join(tDir, "draft_content.json"),
-      JSON.stringify(content),
+      path.join(stagingDir, "draft_meta_info.json"),
+      JSON.stringify(metaJson),
       "utf8",
     );
-    fs.writeFileSync(path.join(tDir, "attachment_editing.json"), "{}", "utf8");
-    fs.writeFileSync(path.join(tDir, "attachment_pc_common.json"), "{}", "utf8");
-  }
+    fs.writeFileSync(path.join(stagingDir, "attachment_editing.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(stagingDir, "attachment_pc_common.json"), "{}", "utf8");
 
-  const mainId = timelineIds[0];
-  // Root draft_content.json MUST be an exact byte copy of main timeline's draft_content.json
-  fs.copyFileSync(
-    path.join(timelinesRoot, mainId, "draft_content.json"),
-    path.join(draftPath, "draft_content.json"),
-  );
+    const verify = await verifyJianyingDraftOnDisk({
+      draftPath: stagingDir,
+      expectedTimelineCount: options.rows.length,
+      expectOverlay: Boolean(draftOverlayPath),
+      expectOutro: expectOutroByTimeline.some(Boolean),
+      expectOutroByTimeline,
+    });
 
-  // Timelines/project.json
-  const baseTimeUs = Date.now() * 1000;
-  const projectJson = {
-    config: {
-      color_space: 0,
-      hdr_vivid: false,
-      mixed_track_mode_on: false,
-      render_index_track_mode_on: false,
-      use_float_render: false,
-    },
-    create_time: baseTimeUs,
-    id: mainId,
-    main_timeline_id: mainId,
-    timelines: timelineIds.map((tid, i) => ({
-      create_time: baseTimeUs + i * 1_000_000,
-      id: tid,
-      is_marked_delete: false,
-      name: timelineNames[i],
-      update_time: baseTimeUs + i * 1_000_000,
-    })),
-    update_time: baseTimeUs,
-    version: 0,
-  };
-  fs.writeFileSync(path.join(timelinesRoot, "project.json"), JSON.stringify(projectJson), "utf8");
-
-  // Root timeline_layout.json
-  const layoutJson = {
-    activeTimeline: mainId,
-    dockItems: [
-      {
-        dockIndex: 0,
-        ratio: 1,
-        timelineIds,
-        timelineNames,
-      },
-    ],
-    layoutOrientation: 1,
-  };
-  fs.writeFileSync(path.join(draftPath, "timeline_layout.json"), JSON.stringify(layoutJson), "utf8");
-
-  // Extract draft cover thumbnail from Clip #1 opening highlight frame
-  let draftCoverRel = "";
-  const firstRow = options.rows[0];
-  if (firstRow) {
-    const firstSlice = expandContinuousRangeToClips(
-      options.episodes,
-      firstRow.startAbsSec,
-      Math.min(firstRow.endAbsSec, firstRow.startAbsSec + 2),
-    )[0];
-    if (
-      firstSlice &&
-      extractDraftCoverBestEffort(
-        firstSlice.filePath,
-        firstSlice.sourceStartSec + 0.5,
-        path.join(draftPath, "draft_cover.jpg"),
-      )
-    ) {
-      draftCoverRel = "draft_cover.jpg";
+    if (!verify.ok) {
+      throw new Error(`剪映草稿自检未通过：${verify.details.join("；")}`);
     }
+
+    // 自检通过后才正式切换：旧草稿先改名 _bak_* 备份（不销毁），再原子重命名暂存目录为正式目录。
+    if (fs.existsSync(draftPath)) {
+      const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+      let bakPath = "";
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const candidate = path.join(
+          draftsRoot,
+          `${safeName}_bak_${stamp}_${crypto.randomBytes(2).toString("hex")}`,
+        );
+        if (!fs.existsSync(candidate)) {
+          bakPath = candidate;
+          break;
+        }
+      }
+      if (!bakPath) {
+        throw new Error("无法为旧草稿生成唯一的 _bak_ 备份目录名");
+      }
+      fs.renameSync(draftPath, bakPath);
+      backedUpEncryptedPath = bakPath;
+    }
+    fs.renameSync(stagingDir, draftPath);
+
+    return {
+      draftName: safeName,
+      draftPath,
+      draftsRoot,
+      backedUpEncryptedPath,
+      timelineCount: timelineIds.length,
+      totalMinutes: Math.round((totalSec / 60) * 100) / 100,
+      jianyingRunning: isJianyingRunning(),
+      verify,
+    };
+  } catch (err) {
+    // 任何失败（含自检失败）都清理暂存目录，原草稿目录保持原样且不产生 _bak_*。
+    // 若第 2 次 rename 失败导致旧草稿滞留在 _bak_*，立即原样恢复回正式 draftPath。
+    if (
+      backedUpEncryptedPath &&
+      !fs.existsSync(draftPath) &&
+      fs.existsSync(backedUpEncryptedPath)
+    ) {
+      try {
+        fs.renameSync(backedUpEncryptedPath, draftPath);
+        backedUpEncryptedPath = null;
+      } catch {
+        // best-effort restore
+      }
+    }
+    if (fs.existsSync(stagingDir)) {
+      try {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+      } catch {
+        // best-effort cleanup
+      }
+    }
+    throw err;
   }
-
-  // Root draft_meta_info.json
-  const metaJson = buildDraftMetaInfo({
-    draftId: upperGuid(),
-    draftName: safeName,
-    draftFoldPath: draftPath,
-    draftsRoot,
-    mainDurationUs,
-    draftCover: draftCoverRel,
-  });
-  fs.writeFileSync(path.join(draftPath, "draft_meta_info.json"), JSON.stringify(metaJson), "utf8");
-  fs.writeFileSync(path.join(draftPath, "attachment_editing.json"), "{}", "utf8");
-  fs.writeFileSync(path.join(draftPath, "attachment_pc_common.json"), "{}", "utf8");
-
-  const hasAnyOutro = options.rows.some(
-    (r) => r.outroId !== null && outroById.has(r.outroId),
-  );
-  const verify = await verifyJianyingDraftOnDisk({
-    draftPath,
-    expectedTimelineCount: options.rows.length,
-    expectOverlay: Boolean(draftOverlayPath),
-    expectOutro: hasAnyOutro,
-  });
-
-  if (!verify.ok) {
-    throw new Error(`剪映草稿自检未通过：${verify.details.join("；")}`);
-  }
-
-  return {
-    draftName: safeName,
-    draftPath,
-    draftsRoot,
-    backedUpEncryptedPath,
-    timelineCount: timelineIds.length,
-    totalMinutes: Math.round((totalSec / 60) * 100) / 100,
-    jianyingRunning: isJianyingRunning(),
-    verify,
-  };
 }

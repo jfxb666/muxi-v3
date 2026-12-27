@@ -53,6 +53,25 @@ function fmtSec(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/**
+ * I5: 少出片诊断只认可规划器真实瓶颈（session.planWarnings），
+ * 绝不把 session.validation.warnings（音频提醒/重复尾建议）误当成少出片原因。
+ */
+export const COUNT_SHORTFALL_FALLBACK_DIAGNOSIS =
+  "受可用独立前贴数、时长区间或唯一结尾约束影响，未能凑满目标条数";
+
+export function getCountShortfallDiagnosis(planWarnings?: string[] | null): {
+  warnings: string[];
+  isFallback: boolean;
+} {
+  const warnings = (Array.isArray(planWarnings) ? planWarnings : [])
+    .map((w) => (typeof w === "string" ? w.trim() : ""))
+    .filter((w) => w.length > 0);
+  return warnings.length > 0
+    ? { warnings, isFallback: false }
+    : { warnings: [COUNT_SHORTFALL_FALLBACK_DIAGNOSIS], isFallback: true };
+}
+
 export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
   const [selectedClipNos, setSelectedClipNos] = useState<number[]>(() =>
     props.session.clips.map((c) => c.no),
@@ -83,7 +102,8 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
   const targetClipCount = props.session.targetClipCount ?? 0;
   const countShortfall =
     targetClipCount > 0 && props.session.clips.length < targetClipCount;
-  const countShortfallWarnings = props.session.validation.warnings ?? [];
+  const countShortfallDiagnosis = getCountShortfallDiagnosis(props.session.planWarnings);
+  const countShortfallWarnings = countShortfallDiagnosis.warnings;
 
   useEffect(() => {
     if (!validationExportBlocked) {

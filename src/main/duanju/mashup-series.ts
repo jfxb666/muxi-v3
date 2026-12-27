@@ -32,6 +32,7 @@ import {
 } from "../storage/app-store";
 import { logDiagnostic, redactSensitiveText } from "../storage/diagnostic-log";
 import * as jianyingWriter from "./jianying-direct-writer";
+import { sanitizeJianyingDraftName } from "./jianying-draft-verifier";
 import { extractFrameThumbDataUrl } from "./vision-storyboard";
 import { type AsyncSemaphore, sharedJobManager } from "./job-manager";
 import { computeDramaFingerprint } from "./analysis-cache";
@@ -70,6 +71,16 @@ export interface MashupRuntimeOptions {
   signal?: AbortSignal;
   aiPool?: AsyncSemaphore;
   mediaPool?: AsyncSemaphore;
+}
+
+/**
+ * 净化混剪草稿名（C4 统一规则）：直接复用 sanitizeJianyingDraftName 的同一套净化规则
+ * （控制字符/Windows 非法字符、`..` 路径穿越、首尾点号空格、Windows 保留设备名防护、
+ * 合并连续下划线、限长 80 字符与空名回退），与短剧导出/剪映草稿写入器保持单一真相源。
+ * 合法中文/数字/连字符（如 `剧目-1230-混剪12条`）保持原样。
+ */
+export function sanitizeMashupDraftName(raw: string, fallback = "未命名混剪"): string {
+  return sanitizeJianyingDraftName(raw, fallback);
 }
 
 function getMashupRunLogPaths(sessionId: string): { jsonPath: string; mdPath: string } {
@@ -406,8 +417,9 @@ export async function generateMashupPlanSession(
       : effectiveDramaTitle;
 
   const dateTag = new Date().toISOString().slice(5, 10).replace("-", "");
-  const draftName =
-    input.draftName?.trim() || `${finalDramaTitle}-${dateTag}-混剪${clipsWithThumbs.length}条`;
+  const draftName = sanitizeMashupDraftName(
+    input.draftName?.trim() || `${finalDramaTitle}-${dateTag}-混剪${clipsWithThumbs.length}条`,
+  );
 
   const session: MashupPlanSessionDto = {
     sessionId: `msh_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
@@ -444,6 +456,8 @@ export async function generateMashupPlanSession(
     orientationGroups: planned.orientationGroups,
     avoidedPublishedCount: planned.avoidedPublishedCount,
     healthSummary: planned.healthSummary,
+    // I5: 少出片/硬约束诊断随会话持久化，重跑 AI 审核时同步刷新，避免 Step 3 丢失真实告警
+    planWarnings: planned.warnings.length > 0 ? planned.warnings : undefined,
     ...(aiTelemetry.calls > 0 ? { aiTelemetry } : {}),
     validation: planned.validation,
     analysisFingerprint: analysis.analysisFingerprint,
@@ -607,6 +621,8 @@ export async function rerunMashupAiReview(
     orientationGroups: planned.orientationGroups,
     avoidedPublishedCount: planned.avoidedPublishedCount,
     healthSummary: planned.healthSummary,
+    // I5: 重跑 AI 审核后同步刷新少出片诊断；无告警时显式清空旧 planWarnings
+    planWarnings: planned.warnings.length > 0 ? planned.warnings : undefined,
     ...(aiTelemetry.calls > 0 ? { aiTelemetry } : {}),
     validation: planned.validation,
     analysisFingerprint: analysis.analysisFingerprint,
@@ -646,11 +662,16 @@ function assertMashupValidationForExport(
   }
 }
 
-function writeMashupAuditBundle(session: MashupPlanSessionDto, targetDir: string): { bundleDir: string; files: string[] } {
+export function writeMashupAuditBundle(
+  session: MashupPlanSessionDto,
+  targetDir: string,
+  draftNameOverride?: string,
+): { bundleDir: string; files: string[] } {
+  const safeDraftName = sanitizeMashupDraftName(draftNameOverride || session.draftName);
   fs.mkdirSync(targetDir, { recursive: true });
   const files: string[] = [];
   const logPaths = getMashupRunLogPaths(session.sessionId);
-  const logMdDest = path.join(targetDir, `${session.draftName}-完整运行日志.md`);
+  const logMdDest = path.join(targetDir, `${safeDraftName}-完整运行日志.md`);
   if (fs.existsSync(logPaths.mdPath)) {
     fs.copyFileSync(logPaths.mdPath, logMdDest);
     files.push(logMdDest);
@@ -675,11 +696,11 @@ function writeMashupAuditBundle(session: MashupPlanSessionDto, targetDir: string
       ].join("\t"),
     ),
   ];
-  const tsvPath = path.join(targetDir, `${session.draftName}-plan.tsv`);
+  const tsvPath = path.join(targetDir, `${safeDraftName}-plan.tsv`);
   fs.writeFileSync(tsvPath, tsvLines.join("\n"), "utf8");
   files.push(tsvPath);
 
-  const zipPath = path.join(targetDir, `${session.draftName}-原始记录.zip`);
+  const zipPath = path.join(targetDir, `${safeDraftName}-原始记录.zip`);
   const zipEntries: Array<{ name: string; content: Buffer | string }> = [
     { name: "plan.tsv", content: tsvLines.join("\n") },
     { name: "mashup_session.json", content: redactSensitiveText(JSON.stringify(session, null, 2)) },
@@ -702,7 +723,7 @@ export async function exportMashupSessionToJianyingDraft(
   assertMashupValidationForExport(session, session.clips);
   const settings = getAppSettings();
   const draftsRoot = input.draftsRoot?.trim() || settings.draftsRoot;
-  const draftName = input.draftName?.trim() || session.draftName;
+  const draftName = sanitizeMashupDraftName(input.draftName?.trim() || session.draftName);
 
   onProgress?.({ stage: "draft", percent: 20, message: `正在写入剪映多时间线混剪草稿「${draftName}」…` });
   let subtitlesBySourceId: Map<string, import("./subtitle-extractor").SubtitleLine[]> | undefined;
@@ -735,7 +756,7 @@ export async function exportMashupSessionToJianyingDraft(
     const auditDir =
       input.auditOutputDir?.trim() ||
       path.join(resolveDataDir(), "deliverables", `${result.draftName}-混剪审计包`);
-    const bundle = writeMashupAuditBundle(session, auditDir);
+    const bundle = writeMashupAuditBundle(session, auditDir, result.draftName);
     result.auditBundleDir = bundle.bundleDir;
     result.auditFiles = bundle.files;
   }
@@ -788,8 +809,14 @@ export async function exportMashupSessionToMp4(
 
   const shouldBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
   if (shouldBundle) {
-    const bundleDir = path.join(res.outputDir, `${session.draftName}-交付审计包`);
-    const bundle = writeMashupAuditBundle(session, bundleDir);
+    const safeDraftName = sanitizeMashupDraftName(session.draftName);
+    const resolvedOutDir = path.resolve(res.outputDir);
+    const bundleDir = path.join(res.outputDir, `${safeDraftName}-交付审计包`);
+    const resolvedBundleDir = path.resolve(bundleDir);
+    if (!resolvedBundleDir.startsWith(resolvedOutDir + path.sep)) {
+      throw new Error(`混剪审计包输出路径越界，已拒绝导出：${resolvedBundleDir}`);
+    }
+    const bundle = writeMashupAuditBundle(session, bundleDir, safeDraftName);
     res.auditBundleDir = bundle.bundleDir;
     res.auditFiles = bundle.files;
   }

@@ -260,7 +260,9 @@ export function sanitizeClipJoinSeams(options: {
         }
       }
 
-      const isMidSplice = prev.role === "body" && next.role === "body_splice";
+      // v2.3：4 素材两段连续接力中 body_splice→body_splice 同样是换源接缝
+      const isMidSplice =
+        (prev.role === "body" || prev.role === "body_splice") && next.role === "body_splice";
       const prevTailLines = prevSubs
         .filter(
           (l) =>
@@ -284,6 +286,9 @@ export function sanitizeClipJoinSeams(options: {
 
       let newStart = next.trimStartSec;
       let matchedReason = "";
+      // Fix Pass A：接力正片段（body_splice）原段 >=25s 时，推进/回退后安全下限保持 25s
+      const minNextDur =
+        next.role === "body_splice" && next.trimEndSec - next.trimStartSec >= 25 ? 25 : 10;
 
       if (prevTailLines.length > 0 && nextHeadLines.length > 0) {
         const isHookToBody = prev.role === "hook" && next.role === "body";
@@ -313,7 +318,7 @@ export function sanitizeClipJoinSeams(options: {
           }
           const maxAllowedAdvance = isMidSplice ? 2.5 : 5.5;
           if (
-            next.trimEndSec - snapped >= 10 &&
+            next.trimEndSec - snapped >= minNextDur &&
             snapped > next.trimStartSec + 0.08 &&
             snapped - next.trimStartSec <= maxAllowedAdvance
           ) {
@@ -334,7 +339,7 @@ export function sanitizeClipJoinSeams(options: {
           if (isMidSplice && newStart - midRun.absStartSec <= 0.45 && !matchedReason) {
             // Pull back slightly to the start of the sentence instead of dropping an entire sentence on an audio-locked splice!
             const pullBack = Math.round(Math.max(0, midRun.absStartSec - 0.04) * 100) / 100;
-            if (pullBack < newStart - 0.05 && next.trimEndSec - pullBack >= 10) {
+            if (pullBack < newStart - 0.05 && next.trimEndSec - pullBack >= minNextDur) {
               newStart = pullBack;
               matchedReason = "换源切入点微回退至本句起音，避免吃字与跳句";
             }
@@ -346,7 +351,7 @@ export function sanitizeClipJoinSeams(options: {
           ) {
             // 跨源前贴 → 正片：入口落在首句人声中段（≤0.75s）时回退到本句起音，避免半字切入或整句被推丢
             const pullBack = Math.round(Math.max(0, midRun.absStartSec - 0.04) * 100) / 100;
-            if (pullBack < newStart - 0.05 && next.trimEndSec - pullBack >= 10) {
+            if (pullBack < newStart - 0.05 && next.trimEndSec - pullBack >= minNextDur) {
               newStart = pullBack;
               matchedReason = "前贴接正片入口微回退至首句起音，避免半字切入与丢首句";
             }
@@ -356,7 +361,7 @@ export function sanitizeClipJoinSeams(options: {
               : midRun.absEndSec + 0.05;
             const maxMidAdvance = isMidSplice ? 1.2 : Infinity;
             if (
-              next.trimEndSec - advanceTarget >= 10 &&
+              next.trimEndSec - advanceTarget >= minNextDur &&
               advanceTarget > newStart + 0.05 &&
               advanceTarget - newStart <= maxMidAdvance
             ) {

@@ -425,21 +425,50 @@ export function verifyAndAlignSpliceAudio(
     return den > 1e-9 ? num / den : 0;
   };
 
+  // 逐点计算 [searchMin, searchMax] 相关度曲线：真实短剧对白存在近似周期节律（句长+停顿 ~4–5s），
+  // 合成/节律高度规则的对白会让 ±10s 窗口内出现多个几乎并列的周期相关峰；
+  // 纯 argmax 会为了 +0.005 的噪声抖动跳到 4 秒外的周期重影，把切入点锁到错误台词上。
+  const corrCurve = new Float32Array(searchMax - searchMin + 1);
   let bestIdx = searchMin;
   let bestR = -2;
   for (let idx = searchMin; idx <= searchMax; idx++) {
     const r = corrAt(idx);
+    corrCurve[idx - searchMin] = r;
     if (r > bestR) {
       bestR = r;
       bestIdx = idx;
     }
   }
 
+  // 近邻偏好 tie-breaker：字幕锚点 + 全局线性预测点给出的 estStartB 附近（±1.5s）若已有高相关峰，
+  // 只有当远处峰值比近处峰值显著更强（优势 > 0.03，足以排除周期并列抖动）时，才采信远处偏移峰。
+  const NEAR_ANCHOR_STEPS = 15; // ±1.5s
+  const PERIODIC_TIE_MARGIN = 0.03;
+  const nearLo = Math.max(searchMin, estStartB - NEAR_ANCHOR_STEPS);
+  const nearHi = Math.min(searchMax, estStartB + NEAR_ANCHOR_STEPS);
+  let nearIdx = estStartB;
+  let nearR = -2;
+  for (let idx = nearLo; idx <= nearHi; idx++) {
+    const r = corrCurve[idx - searchMin];
+    if (r > nearR) {
+      nearR = r;
+      nearIdx = idx;
+    }
+  }
+  if (
+    nearR > -2 &&
+    Math.abs(bestIdx - estStartB) > NEAR_ANCHOR_STEPS &&
+    bestR - nearR < PERIODIC_TIE_MARGIN
+  ) {
+    bestIdx = nearIdx;
+    bestR = nearR;
+  }
+
   // Sub-100ms 3-point parabolic refinement around peak
   let refinedIdx = bestIdx;
   if (bestIdx > searchMin && bestIdx < searchMax) {
-    const rPrev = corrAt(bestIdx - 1);
-    const rNext = corrAt(bestIdx + 1);
+    const rPrev = corrCurve[bestIdx - 1 - searchMin];
+    const rNext = corrCurve[bestIdx + 1 - searchMin];
     const denom = rPrev - 2 * bestR + rNext;
     if (denom < -1e-6) {
       const delta = Math.max(-0.5, Math.min(0.5, (0.5 * (rPrev - rNext)) / denom));

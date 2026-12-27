@@ -204,11 +204,13 @@ export interface DuanjuBridge {
     sessionId: string;
     clipNo: number;
     part: "hook_splice" | "mid_splice" | "end";
+    hopIndex?: number;
   }): Promise<PreviewClipAudioResultDto>;
   previewMashupVideo(input: {
     sessionId: string;
     clipNo: number;
     part: "hook_splice" | "mid_splice" | "end";
+    hopIndex?: number;
   }): Promise<PreviewClipVideoResultDto>;
   exportMashupJianyingDraft(input: ExportJianyingDraftInputDto): Promise<ExportJianyingDraftResultDto>;
   exportMashupMp4(input: ExportMp4InputDto): Promise<ExportMp4ResultDto>;

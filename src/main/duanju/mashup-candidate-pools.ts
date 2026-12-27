@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type {
   AssetBankEntryDto,
   MashupDirectorReportDto,
+  MashupEndingHookDto,
   MashupHookOrigin,
   MashupOrientationMode,
   MashupSourceItemDto,
@@ -175,6 +176,152 @@ export interface EndingCandidate {
   quote: string;
   reason: string;
   aiPicked: boolean;
+  /** v2.3：倒数第 2 句，补足悬念上下文 */
+  preLineText?: string;
+  /** v2.3：结尾悬念类型（质问悬念 / 反转摊牌 / 真相揭秘 / 危机威胁 / AI 精选悬念 / 自然句尾 / 偏平淡收尾） */
+  category?: string;
+  /** v2.3：悬念强度分档 */
+  strength?: "strong" | "medium" | "weak";
+}
+
+const FLAT_ENDING_TAIL_RE =
+  /^(好的|好吧|好嘞|好呀|好哒|行|行吧|行啊|可以|没事|没关系|没什么|知道了|知道啦|明白|明白了|懂了|收到|谢谢|谢谢你|多谢|走吧|走啦|走咯|再见|拜拜|嗯|嗯嗯|哦|哦哦|早|晚安|辛苦了|不客气|没问题|对的|是的|好了|算了|随便|还好|不错|对|好|哦好|嗯好)+$/;
+
+// v2.3 Fix Pass A：常见平淡收场/附和句式前缀（如「原来如此，我知道了」「原来是这样啊，明白了」），
+// 必须在强悬念信号（"原来" 会命中真相揭秘）之前优先判定为平淡收尾。
+const FLAT_ENDING_PREFIX_RE =
+  /^(原来如此|原来是这样子?|原来是这样啊|原来是这样|原来啊|这样啊|是嘛|是吗|哦这样|这样啊那行|那好吧)+/;
+
+const ENDING_CLIFFHANGER_SIGNALS: Array<{
+  category: string;
+  re: RegExp;
+  weight: number;
+  note: string;
+}> = [
+  {
+    category: "质问悬念",
+    re: /(凭什么|为什么|怎么|难道|是不是|你以为|谁|什么|还敢|怎么可能|到底|难道说|你配|算什么|吗|呢)/,
+    weight: 1.5,
+    note: "以反问/质问收口，留下未解之问",
+  },
+  {
+    category: "反转摊牌",
+    re: /(打脸|翻盘|底牌|认亲|亲生|摊牌|不装了|亮出|等着瞧|后悔|跪下|求我|休想|做梦|撕破脸|好戏|才刚刚开始|是你逼我的|身份)/,
+    weight: 1.7,
+    note: "打脸/摊牌前夕戛然而止",
+  },
+  {
+    category: "真相揭秘",
+    re: /(秘密|原来|竟然|真相|居然|没想到|想不到|瞒|冒充|顶替|幕后|黑手|真凶|监控|证据|病历|遗嘱)/,
+    weight: 1.4,
+    note: "真相/身份揭秘瞬间断章",
+  },
+  {
+    category: "危机威胁",
+    re: /(倒计时|威胁|住手|出事|报警|下跪|跪下|死|杀|弄死|毁掉|完了|来不及|滚出去|滚开|闭嘴|代价|偿命|坐牢)/,
+    weight: 1.5,
+    note: "危机/威胁逼近的强后果悬念",
+  },
+];
+
+/**
+ * v2.3 结尾强悬念钩子引擎（本地可解释 + AI 精选融合）：
+ * - 识别并加分：质问悬念（反问词 + 问号/吗）、反转摊牌、真相揭秘、危机威胁；
+ * - 明确惩罚平淡收束 / 日常寒暄句（好的/行吧/知道了/没事/走吧/嗯/谢谢…），分数压低至 <=5.8；
+ * - 结合 AI 编剧精选（aiInfo.score / reason）输出诚实 strength / category / score / reason / preLineText / endLineText。
+ */
+export function evaluateEndingCliffhanger(
+  endLineText: string,
+  prevLineText?: string,
+  aiInfo?: { score?: number; reason?: string },
+): MashupEndingHookDto {
+  const raw = (endLineText ?? "").trim().replace(/\s+/g, " ");
+  const endLineNorm = raw.slice(0, 80) || "悬念自然收尾";
+  const preLineNorm = (prevLineText ?? "").trim().replace(/\s+/g, " ").slice(0, 80) || undefined;
+  const compact = raw.replace(/[\s，。、；：！？!?,.…""''《》()（）~—\-]/g, "");
+
+  const finish = (
+    strength: "strong" | "medium" | "weak",
+    category: string,
+    score: number,
+    reason: string,
+  ): MashupEndingHookDto => ({
+    strength,
+    category,
+    score: Math.round(Math.max(0, Math.min(10, score)) * 10) / 10,
+    reason,
+    ...(preLineNorm ? { preLineText: preLineNorm } : {}),
+    endLineText: endLineNorm,
+  });
+
+  // 1) 平淡收束 / 日常寒暄句：优先判定并明确压低分数（<=5.4），确保高分悬念尾稳定胜出
+  // （先剔除「我/那/先/就/也/都/真的」等口语填充词，再剔除「原来如此/原来是这样」等附和前缀，
+  //   避免「好的，我知道了，谢谢你」「原来如此，我知道了」这类收场句被“原来”误判成真相揭秘）
+  const flatProbe = compact
+    .replace(/(我|那|先|就|也|都|真的|实在|这就)/g, "")
+    .replace(FLAT_ENDING_PREFIX_RE, "")
+    .replace(/^(啊|呀|哦|嗯|诶|哎)+/, "");
+  const isFlat = flatProbe.length > 0 && flatProbe.length <= 10 && FLAT_ENDING_TAIL_RE.test(flatProbe);
+  if (isFlat) {
+    return finish(
+      "weak",
+      "偏平淡收尾",
+      4.6,
+      `末句「${endLineNorm.slice(0, 18)}」属于平淡的日常应答/寒暄收束，无悬念张力，不适合做断崖结尾`,
+    );
+  }
+
+  // 2) 强悬念本地信号识别
+  const hits: Array<{ category: string; weight: number; note: string }> = [];
+  const hasQuestionMark = /[？?]/.test(raw);
+  for (const s of ENDING_CLIFFHANGER_SIGNALS) {
+    if (!s.re.test(raw)) continue;
+    if (s.category === "质问悬念" && !(hasQuestionMark || /吗/.test(raw))) continue;
+    hits.push({ category: s.category, weight: s.weight, note: s.note });
+  }
+
+  let score = 6.4; // 中性陈述句尾：自然句尾保底
+  let category = "自然句尾";
+  let reason = `末句「${endLineNorm.slice(0, 18)}」为常规陈述/自然收束，未命中强悬念冲突词，建议优先更高张力断崖句`;
+
+  if (hits.length > 0) {
+    hits.sort((a, b) => b.weight - a.weight);
+    category = hits[0].category;
+    score = 6.4 + hits[0].weight + (hits.length > 1 ? 0.45 * (hits.length - 1) : 0);
+    if (hasQuestionMark) score += 0.55;
+    if (/[！!]/.test(raw)) score += 0.35;
+    if (/[…]|\.\.\.|——/.test(raw)) score += 0.35;
+    if (raw.length <= 16) score += 0.2;
+    const catList = hits.map((h) => h.category).join("+");
+    reason = `末句「${endLineNorm.slice(0, 22)}」命中「${catList}」（${hits[0].note}${hasQuestionMark ? "，问句收口" : ""}）`;
+  } else if (/[！!]/.test(raw)) {
+    category = "自然句尾";
+    score += 0.35;
+    reason = `末句「${endLineNorm.slice(0, 22)}」以感叹强语气收尾，有一定情绪张力但缺少核心悬念冲突`;
+  }
+
+  // 3) 融合 AI 编剧精选高分悬念
+  const aiScoreRaw = aiInfo?.score;
+  if (typeof aiScoreRaw === "number" && Number.isFinite(aiScoreRaw) && aiScoreRaw >= 5) {
+    const aiScore = Math.max(5, Math.min(9.9, aiScoreRaw));
+    if (aiScore > score) {
+      score = aiScore;
+      const aiReason = aiInfo?.reason?.trim();
+      if (hits.length === 0 || aiScore >= 8.6) {
+        category = "AI 精选悬念";
+        reason = aiReason
+          ? `AI 编剧精选高分悬念断崖（${aiScore.toFixed(1)} 分）：${aiReason}`
+          : `AI 编剧精选高分悬念断崖（${aiScore.toFixed(1)} 分），末句「${endLineNorm.slice(0, 20)}」`;
+      } else if (aiReason) {
+        reason = `${reason}；AI 复评：${aiReason}`;
+      }
+    } else if (aiInfo?.reason?.trim()) {
+      reason = `${reason}；AI 复评：${aiInfo.reason.trim()}`;
+    }
+  }
+
+  const strength: "strong" | "medium" | "weak" = score >= 8.0 ? "strong" : score >= 6.4 ? "medium" : "weak";
+  return finish(strength, category, score, reason);
 }
 
 export interface BodyArcAnchor {
@@ -283,21 +430,40 @@ export function buildEndingPoolBySource(options: {
         },
         subtitlesBySourceId,
       );
+    const sortedSubs = (subtitlesBySourceId.get(src.id) ?? [])
+      .filter((l) => isReadableChineseOrLatinLine(l.text))
+      .slice()
+      .sort((a, b) => a.absEndSec - b.absEndSec);
+    let endIdx = -1;
+    for (let i = 0; i < sortedSubs.length; i++) {
+      if (sortedSubs[i].absEndSec <= clampedEnd + 0.35) endIdx = i;
+    }
+    const prevLine = endIdx > 0 ? sortedSubs[endIdx - 1].text : undefined;
     const sc = Math.max(5.0, Math.min(9.9, Number(ce.score ?? 8.6)));
+    const aiHook = evaluateEndingCliffhanger(quote, prevLine, {
+      score: sc,
+      reason: ce.reason?.trim() || "AI 精选剧情悬念断崖",
+    });
+    // Fix Pass A（Round 2 · Minor #1）：AI 精选句被判定为平淡/偏弱收尾（weak）时，不得用 Math.max 拉回 8.6
+    // 自相矛盾，回落到 aiHook.score（<=5.4），保证分数与 weak 标签一致。
+    const finalScore = aiHook.strength === "weak" ? aiHook.score : Math.max(sc, aiHook.score);
     endingsBySource.get(src.id)!.push({
       sourceId: src.id,
       endSec: clampedEnd,
-      score: sc,
+      score: finalScore,
       quote,
-      reason: ce.reason?.trim() || "AI 精选剧情悬念断崖",
+      reason: aiHook.reason,
       aiPicked: true,
+      preLineText: aiHook.preLineText,
+      category: aiHook.category,
+      strength: aiHook.strength,
     });
     reportEndings.push({
       sourceId: src.id,
       endSec: clampedEnd,
-      score: sc,
+      score: finalScore,
       quote,
-      reason: ce.reason?.trim() || "AI 精选剧情悬念断崖",
+      reason: aiHook.reason,
     });
   }
 
@@ -313,7 +479,12 @@ export function buildEndingPoolBySource(options: {
       .slice()
       .sort((a, b) => a.absEndSec - b.absEndSec);
     const audioEp = audioBySourceId.get(src.id);
-    for (const l of subs) {
+    const sortedSubsForPrev = (subtitlesBySourceId.get(src.id) ?? [])
+      .filter((l) => isReadableChineseOrLatinLine(l.text))
+      .slice()
+      .sort((a, b) => a.absEndSec - b.absEndSec);
+    for (let li = 0; li < subs.length; li++) {
+      const l = subs[li];
       const endSec = snapEndingToLastSpeechRun(
         l.absEndSec + 0.25,
         src.bodyStartSec + 25,
@@ -323,18 +494,22 @@ export function buildEndingPoolBySource(options: {
       // 与共享结尾碰撞尺子保持安全余量（同源 <7.0s 即碰撞），按 >=7.2s 间隔充分收录候选尾点，
       // 为后置全批防撞避让留足同源备选。
       if (arr.some((e) => Math.abs(e.endSec - endSec) < 7.2)) continue;
-      const hasStrongPunct = /[？?！!…]/.test(l.text);
-      const hasDramaWord = /(离婚|遗产|背叛|出轨|真相|秘密|原来|居然|没想到|好戏|开始|律师|千万|亿|后悔|滚)/.test(
-        l.text,
+      // v2.3：按真实语义位置找本句的上一句（不只依赖过滤后数组下标）
+      const absIdxInAll = sortedSubsForPrev.findIndex(
+        (x) => x.absStartSec === l.absStartSec && x.absEndSec === l.absEndSec && x.text === l.text,
       );
-      const localScore = Math.round((6.6 + (hasStrongPunct ? 0.9 : 0) + (hasDramaWord ? 0.8 : 0)) * 10) / 10;
+      const prevLine = absIdxInAll > 0 ? sortedSubsForPrev[absIdxInAll - 1].text : undefined;
+      const hook = evaluateEndingCliffhanger(l.text, prevLine);
       arr.push({
         sourceId: src.id,
         endSec,
-        score: localScore,
+        score: hook.score,
         quote: l.text.trim().slice(0, 64),
-        reason: hasDramaWord ? "强冲突台词句尾自然停顿" : "完整句尾静音停顿",
+        reason: hook.reason,
         aiPicked: false,
+        preLineText: hook.preLineText,
+        category: hook.category,
+        strength: hook.strength,
       });
     }
     if (src.usableBodySec >= 25) {
@@ -345,14 +520,25 @@ export function buildEndingPoolBySource(options: {
         audioEp,
       );
       if (!arr.some((e) => Math.abs(e.endSec - naturalEnd) < 4.0)) {
-        const lastClean = [...subs].reverse().find((l) => l.absStartSec <= naturalEnd + 0.2) ?? [...subs].reverse()[0];
+        let lastIdx = -1;
+        for (let i = 0; i < sortedSubsForPrev.length; i++) {
+          if (sortedSubsForPrev[i].absStartSec <= naturalEnd + 0.2) lastIdx = i;
+        }
+        const lastClean = lastIdx >= 0 ? sortedSubsForPrev[lastIdx] : [...sortedSubsForPrev].reverse()[0];
+        const prevClean = lastIdx > 0 ? sortedSubsForPrev[lastIdx - 1].text : undefined;
+        const naturalHook = evaluateEndingCliffhanger(lastClean?.text?.trim() || "正片自然收尾", prevClean);
+        // Fix Pass A：取消 naturalEnd 对平淡句的 Math.max(7.4, ...) 硬抬升 —— weak 保留真实低分与 weak；
+        // 非平淡自然尾保持分数与 strength 一致（score 与 strength 由同一阈值派生）。
         arr.push({
           sourceId: src.id,
           endSec: naturalEnd,
-          score: 7.4,
+          score: naturalHook.score,
           quote: lastClean?.text?.trim().slice(0, 64) || "正片自然收尾",
-          reason: "正片去尾卡后自然悬念落点",
+          reason: naturalHook.category === "自然句尾" ? "正片去尾卡后自然悬念落点" : naturalHook.reason,
           aiPicked: false,
+          preLineText: naturalHook.preLineText,
+          category: naturalHook.category,
+          strength: naturalHook.strength,
         });
       }
     }
@@ -718,15 +904,25 @@ export function buildHookPoolForGroup(options: {
   // 允许按低优先级把尚未进入前贴池的其他源的开场片段（诚实标注「原片开场兜底」）补入池中；
   // 求解器优先选高分真前贴与倒叙，只有确实不够凑目标条数时才会落到这些兜底前贴上。
   const targetDistinctHooks = Math.ceil(grpTargetCount / 2);
-  const sourcesWithHooks = new Set(hookPool.map((h) => h.source.id));
+  // I4：只把「已收录独立开场/片头前贴（open_* 或 opening_pre_roll）」的源排除在兜底开场之外；
+  // 仅有片中倒叙前贴（flash_forward）的源必须仍可作为开场兜底候选，绝不因已有倒叙前贴而失去兜底资格。
+  const sourcesWithOpeningHooks = new Set(
+    hookPool
+      .filter((h) => h.origin === "opening_pre_roll" || h.id === `open_${h.source.id}`)
+      .map((h) => h.source.id),
+  );
   const fallbackSources = [...groupSources]
-    .filter((s) => !sourcesWithHooks.has(s.id))
+    .filter((s) => !sourcesWithOpeningHooks.has(s.id))
     .sort((a, b) => b.qualityScore - a.qualityScore);
+  // M1：在兜底循环前记录真实前贴数量，避免 reason 文案把刚 push 的兜底项误算成「真前贴数量」
+  const initialRealHookCount = hookPool.length;
   const fallbackNeeded =
-    hookPool.length === 0
+    initialRealHookCount === 0
       ? Math.max(3, targetDistinctHooks)
-      : Math.max(0, targetDistinctHooks - hookPool.length);
+      : Math.max(0, targetDistinctHooks - initialRealHookCount);
   for (const s of fallbackSources.slice(0, fallbackNeeded)) {
+    // 同一源可能既已有倒叙前贴又补入兜底开场：id 仍用 open_${s.id}，origin 区分 opening_pre_roll 与 source_opening_fallback
+    if (hookPool.some((h) => h.id === `open_${s.id}`)) continue;
     const subs = subtitlesBySourceId.get(s.id) ?? [];
     const fallbackMax = Math.min(10.0, Math.max(4.0, s.durationSec * 0.12));
     const snapped = buildSnappedHookExcerpt(subs, 0, Math.min(8.0, fallbackMax), 2.2, fallbackMax);
@@ -755,9 +951,9 @@ export function buildHookPoolForGroup(options: {
       text,
       score: 6.4,
       reason:
-        hookPool.length === 0
+        initialRealHookCount === 0
           ? `当前素材组未检测到片头独立前贴或达标倒叙，兜底使用 ${s.id} 开头 ${hStart.toFixed(1)}–${Math.max(hStart + 1.8, hEnd).toFixed(1)}s（非独立爆款前贴）`
-          : `真前贴与达标倒叙仅 ${hookPool.length} 个，不足目标 ${grpTargetCount} 条所需的 ${targetDistinctHooks} 个不同开头，低优先级补入 ${s.id} 原片开场 ${hStart.toFixed(1)}–${Math.max(hStart + 1.8, hEnd).toFixed(1)}s（非独立爆款前贴）`,
+          : `真前贴与达标倒叙仅 ${initialRealHookCount} 个，不足目标 ${grpTargetCount} 条所需的 ${targetDistinctHooks} 个不同开头，低优先级补入 ${s.id} 原片开场 ${hStart.toFixed(1)}–${Math.max(hStart + 1.8, hEnd).toFixed(1)}s（非独立爆款前贴）`,
       isFlashForward: false,
     });
   }

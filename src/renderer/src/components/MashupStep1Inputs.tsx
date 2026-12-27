@@ -105,6 +105,40 @@ function fmtMmSs(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/**
+ * I3: target_exact 模式下由目标时长 ± 容差推导 min/max 硬区间。
+ * 最低边界按契约取 Math.max(30, target - tolerance)，上边界取 target + tolerance。
+ */
+export function computeTargetExactDurationRange(
+  targetDurationSec: number,
+  durationToleranceSec: number,
+): { minDurationSec: number; maxDurationSec: number } {
+  const target = Number.isFinite(targetDurationSec) ? targetDurationSec : 180;
+  const tolerance = Number.isFinite(durationToleranceSec) ? durationToleranceSec : 15;
+  return {
+    minDurationSec: Math.max(30, target - tolerance),
+    maxDurationSec: target + tolerance,
+  };
+}
+
+/**
+ * I3: 立即把 target_exact 的推导区间写回 minDurationSec / maxDurationSec，
+ * 杜绝切换模式或调整目标/容差后仍提交旧的 120–240 区间。
+ */
+export function applyTargetExactDurationRange(
+  setters: {
+    setMinDurationSec: (n: number) => void;
+    setMaxDurationSec: (n: number) => void;
+  },
+  targetDurationSec: number,
+  durationToleranceSec: number,
+): { minDurationSec: number; maxDurationSec: number } {
+  const range = computeTargetExactDurationRange(targetDurationSec, durationToleranceSec);
+  setters.setMinDurationSec(range.minDurationSec);
+  setters.setMaxDurationSec(range.maxDurationSec);
+  return range;
+}
+
 export function MashupStep1Inputs(props: MashupStep1InputsProps) {
   const [showBank, setShowBank] = useState(false);
 
@@ -579,7 +613,17 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
             </span>
             <select
               value={props.durationMode}
-              onChange={(e) => props.setDurationMode(e.target.value as MashupDurationMode)}
+              onChange={(e) => {
+                const nextMode = e.target.value as MashupDurationMode;
+                props.setDurationMode(nextMode);
+                if (nextMode === "target_exact") {
+                  applyTargetExactDurationRange(
+                    props,
+                    props.targetDurationSec,
+                    props.durationToleranceSec,
+                  );
+                }
+              }}
               className="ios-input w-full px-2.5 py-1.5 text-[12px]"
             >
               <option value="strict_range">严格区间硬控（推荐）</option>
@@ -603,8 +647,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                   onChange={(e) => {
                     const v = Math.max(120, Number(e.target.value) || 180);
                     props.setTargetDurationSec(v);
-                    props.setMinDurationSec(Math.max(120, v - props.durationToleranceSec));
-                    props.setMaxDurationSec(v + props.durationToleranceSec);
+                    applyTargetExactDurationRange(props, v, props.durationToleranceSec);
                   }}
                   className="ios-input w-full px-2.5 py-1.5 text-[12px] tabular-nums font-mono"
                 />
@@ -619,7 +662,11 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                   max={90}
                   step={5}
                   value={props.durationToleranceSec}
-                  onChange={(e) => props.setDurationToleranceSec(Math.max(5, Math.min(90, Number(e.target.value) || 15)))}
+                  onChange={(e) => {
+                    const tolerance = Math.max(5, Math.min(90, Number(e.target.value) || 15));
+                    props.setDurationToleranceSec(tolerance);
+                    applyTargetExactDurationRange(props, props.targetDurationSec, tolerance);
+                  }}
                   className="ios-input w-full px-2.5 py-1.5 text-[12px] tabular-nums font-mono"
                 />
               </label>
