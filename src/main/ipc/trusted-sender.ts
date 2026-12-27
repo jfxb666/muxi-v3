@@ -40,7 +40,7 @@ export function isTrustedRendererUrl(rawUrl: string): boolean {
   }
 
   const configuredDevUrl = process.env.VITE_DEV_SERVER_URL;
-  if (!configuredDevUrl) return false;
+  if (app.isPackaged || !configuredDevUrl) return false;
   try {
     const expected = new URL(configuredDevUrl);
     return parsed.protocol === expected.protocol && parsed.origin === expected.origin;

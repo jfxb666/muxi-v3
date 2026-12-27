@@ -59,6 +59,7 @@ import {
   downloadAndLaunchGitHubUpdate,
   GITHUB_RELEASES_URL,
   isAllowedGitHubReleasePageUrl,
+  verifyWindowsInstaller,
 } from "../updater/github-updater";
 import {
   broadcastEnvInstallProgress,
@@ -177,15 +178,31 @@ export function registerSettingsIpcHandlers(): void {
 
   handleTrusted(IPC_CHANNELS.checkForUpdates, async () => checkForGitHubUpdates(app.getVersion()));
 
+  let installingUpdate = false;
   handleTrusted(IPC_CHANNELS.downloadUpdate, async (_event, rawArg) => {
     const parsed = downloadUpdateSchema.parse(rawArg);
-    return downloadAndLaunchGitHubUpdate({
-      downloadUrl: parsed.downloadUrl,
-      fileName: parsed.fileName,
-      expectedSha256: parsed.expectedSha256 ?? null,
-      onProgress: broadcastUpdateDownloadProgress,
-      launchFile: (filePath) => shell.openPath(filePath),
-    });
+    if (installingUpdate) throw new Error("更新正在进行中");
+    installingUpdate = true;
+    try {
+      const current = await checkForGitHubUpdates(app.getVersion());
+      const asset = current.installerAsset;
+      if (!current.hasUpdate || !asset?.expectedSha256 || asset.name !== parsed.fileName ||
+          asset.downloadUrl !== parsed.downloadUrl || asset.expectedSha256 !== parsed.expectedSha256) {
+        throw new Error(current.errorMessage || "官方发布信息已变更或缺少校验值，请重新检查更新");
+      }
+      return await downloadAndLaunchGitHubUpdate({
+        downloadUrl: asset.downloadUrl,
+        fileName: asset.name,
+        expectedSha256: asset.expectedSha256,
+        onProgress: broadcastUpdateDownloadProgress,
+        launchFile: async (filePath) => {
+          await verifyWindowsInstaller(filePath);
+          return shell.openPath(filePath);
+        },
+      });
+    } finally {
+      installingUpdate = false;
+    }
   });
 
   handleTrusted(IPC_CHANNELS.openReleasePage, async (_event, rawArg) => {

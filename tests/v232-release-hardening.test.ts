@@ -3,7 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { downloadAndLaunchGitHubUpdate } from "../src/main/updater/github-updater";
+import {
+  downloadAndLaunchGitHubUpdate,
+  extractExpectedSha256,
+  isAllowedGitHubReleasePageUrl,
+  selectInstallerAsset,
+  verifyWindowsInstaller,
+} from "../src/main/updater/github-updater";
 import { closeAppStore, setStoreDataDirForTests } from "../src/main/storage/app-store";
 
 const tempDirs: string[] = [];
@@ -28,6 +34,44 @@ afterEach(() => {
 });
 
 describe("v2.3.2 release hardening", () => {
+  it.runIf(process.platform === "win32")("blocks an unsigned Windows executable before launch", async () => {
+    const dir = makeTempDir("muxi-signing-");
+    setStoreDataDirForTests(dir);
+    const file = path.join(dir, "unsigned [test].exe");
+    fs.writeFileSync(file, "MZ test");
+    await expect(verifyWindowsInstaller(file)).rejects.toThrow(/Authenticode/);
+  });
+
+  it("only accepts complete checksums for the selected installer and rejects off-site redirects", async () => {
+    setStoreDataDirForTests(makeTempDir("muxi-release-"));
+    const fileName = "MUXI-Setup-2.3.2.exe";
+    const hash = "a".repeat(64);
+    expect(extractExpectedSha256(undefined, fileName, hash + "  other.exe")).toBeNull();
+    expect(extractExpectedSha256(fileName + " sha256: " + hash + "1", fileName)).toBeNull();
+    expect(extractExpectedSha256(fileName + " sha256: " + hash, fileName)).toBe(hash);
+    await expect(downloadAndLaunchGitHubUpdate({
+      downloadUrl: "https://github.com/jfxb666/muxi-v3/releases/download/v2.3.2/" + fileName,
+      fileName,
+      expectedSha256: hash,
+      fetchImpl: async () => Response.redirect("https://example.org/installer.exe"),
+      launchFile: async () => { throw new Error("Unexpected installer launch"); },
+    })).rejects.toThrow(/重定向/);
+  });
+
+  it("binds release pages and installers to the official repository, tag and filename", () => {
+    const repo = "https://github.com/jfxb666/muxi-v3";
+    const name = "MUXI-Setup-2.3.2.exe";
+    expect(isAllowedGitHubReleasePageUrl(repo + "/releases/tag/v2.3.2")).toBe(true);
+    expect(isAllowedGitHubReleasePageUrl(repo + "-fork/releases")).toBe(false);
+    for (const browser_download_url of [
+      repo + "-fork/releases/download/v2.3.2/" + name,
+      repo + "/releases/download/v2.3.1/" + name,
+      repo + "/releases/download/v2.3.2/other.exe",
+    ]) {
+      expect(selectInstallerAsset([{ name, browser_download_url }])).toBeNull();
+    }
+  });
+
   it("ships a production CSP without inline scripts", () => {
     const html = fs.readFileSync(path.join(process.cwd(), "src/renderer/index.html"), "utf8");
     expect(html).toContain('http-equiv="Content-Security-Policy"');

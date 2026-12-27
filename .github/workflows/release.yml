@@ -29,39 +29,55 @@ jobs:
       - name: Setup bundled FFmpeg
         run: npm run setup:ffmpeg
 
-      - name: Typecheck & Unit tests
+      - name: Check release version
+        shell: pwsh
         run: |
-          npm run typecheck
-          npm run lint
-          npm test
-          npm run eval:golden
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") { throw "Tag does not match package version $version" }
+          "MUXI_VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Unit and integration tests
+        run: npm test
+      - name: Golden Eval Regression Gate
+        run: npm run eval:golden
 
       - name: Setup bundled Whisper
         run: npm run setup:whisper
 
-      - name: Build & Package Windows NSIS Installer
+      - name: Build
+        run: npm run build
+
+      - name: Sign and package Windows NSIS installer
         env:
           CSC_LINK: ${{ secrets.MUXI_WINDOWS_CERT_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.MUXI_WINDOWS_CERT_PASSWORD }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CSC_LINK) -or [string]::IsNullOrWhiteSpace($env:CSC_KEY_PASSWORD)) { throw "Missing MUXI_WINDOWS_CERT_BASE64 or MUXI_WINDOWS_CERT_PASSWORD repository secrets" }
-          npm run build
           npx electron-builder --win nsis --publish never --config electron-builder.release.config.cjs '--config.directories.output=out-release'
 
       - name: Verify Authenticode signature
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path out-release -Filter "MUXI-Setup-*.exe" | Select-Object -First 1
-          if (-not $exe) { throw "MUXI-Setup-*.exe not found in out-release" }
-          $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
+          $exe = Get-Item -LiteralPath "out-release/MUXI-Setup-$env:MUXI_VERSION.exe"
+          $sig = Get-AuthenticodeSignature -LiteralPath $exe.FullName
           if ($sig.Status -ne "Valid") { throw "Invalid Authenticode signature: $($sig.Status) $($sig.StatusMessage)" }
+          $appSig = Get-AuthenticodeSignature -LiteralPath "out-release/win-unpacked/MUXI.exe"
+          if ($appSig.Status -ne 'Valid' -or $appSig.SignerCertificate.Subject -ne $sig.SignerCertificate.Subject) { throw "App signature invalid or publisher differs from installer" }
           Write-Host "Authenticode signature valid: $($sig.SignerCertificate.Subject)"
+
+      - name: Packaged Windows acceptance
+        env:
+          MUXI_PACKAGED_DIR: out-release
+        run: npx playwright test e2e/packaged-three-step.spec.ts
 
       - name: Generate SHA256SUMS.txt & Release Notes
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path out-release -Filter "MUXI-Setup-*.exe" | Select-Object -First 1
-          if (-not $exe) { throw "MUXI-Setup-*.exe not found in out-release" }
+          $exe = Get-Item -LiteralPath "out-release/MUXI-Setup-$env:MUXI_VERSION.exe"
           $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($exe.Name)" | Out-File -FilePath out-release/SHA256SUMS.txt -Encoding ascii -NoNewline
           Write-Host "SHA256=$($hash) FILE=$($exe.Name)"
@@ -81,6 +97,7 @@ jobs:
         with:
           name: "${{ github.ref_name }} · MUXI 短剧快剪"
           body_path: out-release/RELEASE_NOTES.md
+          fail_on_unmatched_files: true
           files: |
             out-release/MUXI-Setup-*.exe
             out-release/SHA256SUMS.txt

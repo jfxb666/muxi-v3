@@ -32,6 +32,7 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     APPDATA: path.join(tempDir, "AppData"),
     PATH: "C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
     MUXI_USER_DATA_DIR: userDataDir,
+    MUXI_TEST_DRAFTS_ROOT: draftsRoot,
   };
 
   const app = await electron.launch({
@@ -42,6 +43,9 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
 
   try {
     const page = await app.firstWindow();
+    const csp = page.locator('meta[http-equiv="Content-Security-Policy"]');
+    await expect(csp).toHaveAttribute("content", /script-src 'self';/);
+    await expect(csp).toHaveAttribute("content", /connect-src 'self';/);
 
     // v0.6 Step 0: Unified Dual-Entry Launchpad loads cleanly on boot
     await expect(page.getByTestId("home-launchpad")).toBeVisible({ timeout: 20_000 });
@@ -121,9 +125,12 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     expect(truncatedPills).toEqual([]);
 
     // v2.1 Oracle #3: Real Video Preview Frame Oracle (verifies video stream decodes real non-black pixels, not audio-only!)
-    await page.getByRole("button", { name: /看开头 5s/ }).first().click();
+    const previewButton = page.getByRole("button", { name: /看开头 5s/ }).first();
+    await previewButton.scrollIntoViewIfNeeded();
+    await previewButton.click();
     const videoDialog = page.getByRole("dialog", { name: /声画预览/ });
-    await expect(videoDialog).toBeVisible({ timeout: 25_000 });
+    await expect(videoDialog.or(page.getByText(/音画试看失败/))).toBeVisible({ timeout: 25_000 });
+    await expect(videoDialog).toBeVisible();
     const videoEl = videoDialog.locator("video").first();
     await expect(videoEl).toBeVisible({ timeout: 15_000 });
     const frameCheck = await videoEl.evaluate(async (vid: HTMLVideoElement) => {

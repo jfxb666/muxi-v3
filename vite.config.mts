@@ -10,7 +10,17 @@ const vendorChunks: Array<[RegExp, string]> = [
 ];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: "vite-dev-csp",
+      apply: "serve",
+      transformIndexHtml: (html) => html
+        .replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
+        .replace("connect-src 'self'", "connect-src 'self' ws://localhost:* ws://127.0.0.1:*"),
+    },
+  ],
   root: "src/renderer",
   base: "./",
   resolve: {

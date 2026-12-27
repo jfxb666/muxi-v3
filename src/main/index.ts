@@ -123,7 +123,7 @@ if (!hasSingleInstanceLock) {
     window.webContents.on("will-navigate", guardNavigation);
     window.webContents.on("will-redirect", guardNavigation);
 
-    if (process.env.VITE_DEV_SERVER_URL) {
+    if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) {
       window.loadURL(process.env.VITE_DEV_SERVER_URL);
     } else {
       window.loadFile(path.join(__dirname, "../renderer/index.html"));

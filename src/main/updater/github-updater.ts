@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -60,7 +63,8 @@ export function classifyUpdateTier(
 export function isAllowedGitHubDownloadUrl(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol !== "https:") return false;
+    if (u.protocol !== "https:" || u.port || u.username || u.password) return false;
+    if (u.hostname === "github.com") return u.href.startsWith(GITHUB_RELEASES_URL + "/download/");
     const host = u.hostname.toLowerCase();
     return ALLOWED_DOWNLOAD_HOSTS.has(host);
   } catch {
@@ -71,11 +75,9 @@ export function isAllowedGitHubDownloadUrl(rawUrl: string): boolean {
 export function isAllowedGitHubReleasePageUrl(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
-    return (
-      u.protocol === "https:" &&
-      u.hostname.toLowerCase() === "github.com" &&
-      u.pathname.toLowerCase().startsWith(`/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`.toLowerCase())
-    );
+    if (u.username || u.password) return false;
+    const page = u.origin + u.pathname.replace(/\/$/, "");
+    return page === GITHUB_RELEASES_URL || page.startsWith(GITHUB_RELEASES_URL + "/tag/");
   } catch {
     return false;
   }
@@ -105,23 +107,26 @@ interface RawGitHubRelease {
   html_url?: string;
   published_at?: string;
   draft?: boolean;
+  prerelease?: boolean;
   assets?: RawGitHubAsset[];
+}
+
+function isOfficialInstaller(name: string, url: string, releaseVersion?: string): boolean {
+  const version = /^MUXI-Setup-(\d+\.\d+\.\d+)\.exe$/.exec(name)?.[1];
+  if (!version || (releaseVersion && version !== releaseVersion)) return false;
+  return url === GITHUB_RELEASES_URL + "/download/v" + version + "/" + name;
 }
 
 export function selectInstallerAsset(
   assets: RawGitHubAsset[] | undefined,
+  releaseVersion?: string,
 ): UpdateInstallerAssetDto | null {
-  if (!Array.isArray(assets) || assets.length === 0) return null;
-  const valid = assets.filter(
-    (a): a is Required<Pick<RawGitHubAsset, "name" | "browser_download_url">> & { size?: number } =>
-      typeof a?.name === "string" &&
-      typeof a?.browser_download_url === "string" &&
-      isAllowedGitHubDownloadUrl(a.browser_download_url),
+  if (!Array.isArray(assets)) return null;
+  const preferred = assets.find((asset) =>
+    asset?.name && asset.browser_download_url &&
+    isOfficialInstaller(asset.name, asset.browser_download_url, releaseVersion),
   );
-  const preferred =
-    valid.find((a) => /^MUXI-Setup-.*\.exe$/i.test(a.name)) ??
-    valid.find((a) => /\.exe$/i.test(a.name));
-  if (!preferred) return null;
+  if (!preferred?.name || !preferred.browser_download_url) return null;
   return {
     name: preferred.name,
     downloadUrl: preferred.browser_download_url,
@@ -138,29 +143,43 @@ export function extractExpectedSha256(
   assetName: string,
   checksumText?: string,
 ): string | null {
-  const escapedName = assetName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (checksumText) {
-    // Format: "<64hex>  MUXI-Setup-1.3.0.exe" or "<64hex> *MUXI-Setup-1.3.0.exe"
-    const namedRe = new RegExp(`\\b([0-9a-fA-F]{64})\\s+\\*?[^\\r\\n]*${escapedName}\\b`, "i");
-    const mNamed = checksumText.match(namedRe);
-    if (mNamed?.[1]) return mNamed[1].toLowerCase();
-    // Single-hash file (e.g. MUXI-Setup-1.3.0.exe.sha256)
-    const lines = checksumText.trim().split(/\r?\n/).filter((l) => l.trim().length > 0);
-    if (lines.length === 1) {
-      const mSingle = lines[0].match(/\b([0-9a-fA-F]{64})\b/);
-      if (mSingle?.[1]) return mSingle[1].toLowerCase();
+  if (checksumText?.trim()) {
+    const lines = checksumText.trim().split(/\r?\n/);
+    if (lines.length === 1 && /^[a-f\d]{64}$/i.test(lines[0])) return lines[0].toLowerCase();
+    for (const line of lines) {
+      const match = /^([a-f\d]{64})\s+\*?(.+)$/i.exec(line.trim());
+      if (match?.[2] === assetName) return match[1].toLowerCase();
     }
+    return null;
   }
-  if (releaseBody) {
-    const bodyNamed = releaseBody.match(
-      new RegExp(`${escapedName}[^\\r\\n]*?([0-9a-fA-F]{64})|([0-9a-fA-F]{64})[^\\r\\n]*?${escapedName}`, "i"),
-    );
-    const hit = bodyNamed?.[1] || bodyNamed?.[2];
-    if (hit) return hit.toLowerCase();
-    const generic = releaseBody.match(/sha-?256\s*[:=]\s*`?([0-9a-fA-F]{64})`?/i);
-    if (generic?.[1]) return generic[1].toLowerCase();
+  for (const line of releaseBody?.split(/\r?\n/) ?? []) {
+    const names = line.match(/[\w.-]+\.exe\b/gi);
+    if (names && (names.length !== 1 || names[0] !== assetName)) continue;
+    const hash = names
+      ? line.match(/\b([a-f\d]{64})\b/i)
+      : line.trim().match(/^sha-?256\s*[:=]\s*\x60?([a-f\d]{64})\x60?$/i);
+    if (hash) return hash[1].toLowerCase();
   }
   return null;
+}
+
+async function fetchReleaseAsset(
+  fetchImpl: typeof fetch, url: string, init: RequestInit,
+): Promise<Response> {
+  for (let hop = 0; hop <= 5; hop++) {
+    if (!isAllowedGitHubDownloadUrl(url)) throw new Error("拒绝非 GitHub 资产重定向");
+    const response = await fetchImpl(url, { ...init, redirect: "manual" });
+    if (response.url && !isAllowedGitHubDownloadUrl(response.url)) {
+      await response.body?.cancel();
+      throw new Error("拒绝非 GitHub 资产重定向");
+    }
+    if (response.status < 300 || response.status >= 400) return response;
+    const location = response.headers.get("location");
+    await response.body?.cancel();
+    if (!location) throw new Error("GitHub 资产重定向地址缺失");
+    url = new URL(location, url).href;
+  }
+  throw new Error("GitHub 资产重定向次数过多");
 }
 
 /**
@@ -183,18 +202,18 @@ export async function checkForGitHubUpdates(
   try {
     let release: RawGitHubRelease | null = null;
     const latestUrl = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`;
-    const resp = await fetchImpl(latestUrl, { headers, signal: controller.signal });
+    const resp = await fetchImpl(latestUrl, { headers, signal: controller.signal, redirect: "error" });
 
     if (resp.ok) {
       release = (await resp.json()) as RawGitHubRelease;
     } else if (resp.status === 404) {
       const listResp = await fetchImpl(
         `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases?per_page=5`,
-        { headers, signal: controller.signal },
+        { headers, signal: controller.signal, redirect: "error" },
       );
       if (listResp.ok) {
         const list = (await listResp.json()) as RawGitHubRelease[];
-        release = Array.isArray(list) ? list.find((r) => !r.draft) ?? null : null;
+        release = Array.isArray(list) ? list.find((r) => !r.draft && !r.prerelease) ?? null : null;
       }
       if (!release) {
         return {
@@ -215,24 +234,27 @@ export async function checkForGitHubUpdates(
       throw new Error(`GitHub API 返回 HTTP ${resp.status}`);
     }
 
-    const latestVersion = (release?.tag_name || release?.name || cleanCurrent).replace(/^v/i, "");
+    if (!release?.tag_name || !/^v\d+\.\d+\.\d+$/.test(release.tag_name) || release.draft || release.prerelease) {
+      throw new Error("GitHub 正式版本标签无效");
+    }
+    const latestVersion = release.tag_name.slice(1);
     const hasUpdate = compareSemver(latestVersion, cleanCurrent) > 0;
     const updateTier = classifyUpdateTier(cleanCurrent, latestVersion);
-    const installerAsset = selectInstallerAsset(release?.assets);
+    const installerAsset = selectInstallerAsset(release?.assets, latestVersion);
     if (installerAsset) {
       let checksumText: string | undefined;
       const checksumAsset = (release?.assets ?? []).find(
         (a) =>
           typeof a?.name === "string" &&
           typeof a?.browser_download_url === "string" &&
-          isAllowedGitHubDownloadUrl(a.browser_download_url) &&
+          a.browser_download_url === GITHUB_RELEASES_URL + "/download/v" + latestVersion + "/" + a.name &&
           (a.name.toLowerCase() === "sha256sums.txt" ||
             a.name.toLowerCase() === `${installerAsset.name.toLowerCase()}.sha256` ||
             a.name.toLowerCase() === "checksums.txt"),
       );
       if (checksumAsset?.browser_download_url) {
         try {
-          const sumResp = await fetchImpl(checksumAsset.browser_download_url, {
+          const sumResp = await fetchReleaseAsset(fetchImpl, checksumAsset.browser_download_url, {
             headers: { "User-Agent": `MUXI-Desktop/${cleanCurrent}` },
             signal: controller.signal,
           });
@@ -293,9 +315,27 @@ export async function checkForGitHubUpdates(
   }
 }
 
-/**
- * 流式下载 GitHub Release 的 Windows NSIS 安装包，并调用系统打开启动无缝覆盖升级。
- */
+/** 仅允许有效的 Authenticode 签名。已签名版本还要求安装包与本应用的发布者一致。 */
+export async function verifyWindowsInstaller(filePath: string): Promise<void> {
+  const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$installer = Get-AuthenticodeSignature -LiteralPath $env:MUXI_UPDATE_FILE",
+    "if ($installer.Status -ne 'Valid') { exit 1 }",
+    "$app = Get-AuthenticodeSignature -LiteralPath $env:MUXI_CURRENT_APP",
+    "if ($app.Status -ne 'NotSigned' -and ($app.Status -ne 'Valid' -or $installer.SignerCertificate.Subject -ne $app.SignerCertificate.Subject)) { exit 2 }",
+  ].join("\n");
+  try {
+    await promisify(execFile)(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+      env: { ...process.env, MUXI_UPDATE_FILE: filePath, MUXI_CURRENT_APP: process.execPath },
+      timeout: 30_000,
+      windowsHide: true,
+    });
+  } catch {
+    throw new Error("安装包 Authenticode 签名或发布者校验失败，已中止安装");
+  }
+}
+
 export async function downloadAndLaunchGitHubUpdate(options: {
   downloadUrl: string;
   fileName: string;
@@ -304,21 +344,17 @@ export async function downloadAndLaunchGitHubUpdate(options: {
   onProgress?: (evt: UpdateDownloadProgressDto) => void;
   launchFile: (filePath: string) => Promise<string>;
 }): Promise<UpdateDownloadResultDto> {
-  if (!isAllowedGitHubDownloadUrl(options.downloadUrl)) {
+  if (!isOfficialInstaller(options.fileName, options.downloadUrl)) {
     throw new Error("更新包地址不在官方 GitHub Releases 白名单内，已拒绝下载");
   }
   const expectedSha256 = requireExpectedSha256(options.expectedSha256);
 
-  const safeName =
-    options.fileName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "MUXI-Setup-Update.exe";
-  if (!safeName.toLowerCase().endsWith(".exe")) {
-    throw new Error("仅允许自动下载并启动 Windows .exe 安装程序");
-  }
-
+  const safeName = options.fileName;
   const updatesDir = path.join(resolveDataDir(), "updates");
   fs.mkdirSync(updatesDir, { recursive: true });
-  const destPath = path.join(updatesDir, safeName);
-  const partPath = `${destPath}.part`;
+  const downloadDir = fs.mkdtempSync(path.join(updatesDir, "release-"));
+  const destPath = path.join(downloadDir, safeName);
+  const partPath = destPath + ".part";
 
   options.onProgress?.({
     percent: 2,
@@ -331,8 +367,7 @@ export async function downloadAndLaunchGitHubUpdate(options: {
   const timer = setTimeout(() => controller.abort(), 15 * 60 * 1000);
   const fetchFn = options.fetchImpl ?? systemFetch;
   try {
-    const resp = await fetchFn(options.downloadUrl, {
-      redirect: "follow",
+    const resp = await fetchReleaseAsset(fetchFn, options.downloadUrl, {
       signal: controller.signal,
       headers: { "User-Agent": "MUXI-Desktop-Updater" },
     });
@@ -340,57 +375,36 @@ export async function downloadAndLaunchGitHubUpdate(options: {
       throw new Error(`下载更新包失败：HTTP ${resp.status}`);
     }
     const totalBytes = Number(resp.headers.get("content-length") || 0);
-    const reader = resp.body.getReader();
-    const out = fs.createWriteStream(partPath);
     const hasher = crypto.createHash("sha256");
     let downloadedBytes = 0;
     let lastEmitMs = 0;
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          const buf = Buffer.from(value);
-          downloadedBytes += buf.byteLength;
-          hasher.update(buf);
-          out.write(buf);
-          const now = Date.now();
-          if (now - lastEmitMs > 200) {
-            lastEmitMs = now;
-            const pct = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 50;
-            const mbDone = (downloadedBytes / (1024 * 1024)).toFixed(1);
-            const mbTot = totalBytes > 0 ? ` / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB` : " MB";
-            options.onProgress?.({
-              percent: pct,
-              downloadedBytes,
-              totalBytes,
-              message: `正在下载新版本安装包（${mbDone}${mbTot}）`,
-            });
-          }
-        }
-      }
-      await new Promise<void>((res, rej) => {
-        out.end(() => res());
-        out.on("error", rej);
-      });
-    } catch (err) {
-      out.destroy();
+    const reader = resp.body.getReader();
+    async function* chunks() {
       try {
-        if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
-      } catch {
-        // ignore
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          downloadedBytes += value.byteLength;
+          hasher.update(value);
+          yield value;
+          const now = Date.now();
+          if (now - lastEmitMs < 200) continue;
+          lastEmitMs = now;
+          const mbDone = (downloadedBytes / (1024 * 1024)).toFixed(1);
+          options.onProgress?.({
+            percent: totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 50,
+            downloadedBytes,
+            totalBytes,
+            message: "正在下载新版本安装包（" + mbDone + " MB）",
+          });
+        }
+      } finally {
+        reader.releaseLock();
       }
-      throw err;
     }
-
+    await pipeline(chunks(), fs.createWriteStream(partPath, { flags: "wx" }), { signal: controller.signal });
     const actualSha256 = hasher.digest("hex").toLowerCase();
     if (actualSha256 !== expectedSha256) {
-      try {
-        if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
-      } catch {
-        // ignore
-      }
       logDiagnostic("error", "github-updater", "安装包 SHA-256 校验不匹配，已拦截启动", {
         expected: expectedSha256.slice(0, 16),
         actual: actualSha256.slice(0, 16),
@@ -398,14 +412,13 @@ export async function downloadAndLaunchGitHubUpdate(options: {
       throw new Error("安装包 SHA-256 校验失败（文件可能损坏或被篡改），已中止安装");
     }
 
-    if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
     fs.renameSync(partPath, destPath);
 
     options.onProgress?.({
       percent: 100,
       downloadedBytes,
       totalBytes: totalBytes || downloadedBytes,
-      message: "SHA-256 校验通过，正在启动安装向导…",
+      message: "SHA-256 校验通过，正在验证 Windows 签名…",
     });
 
     const openErr = await options.launchFile(destPath);
@@ -418,6 +431,10 @@ export async function downloadAndLaunchGitHubUpdate(options: {
         ? `安装包已下载至 ${destPath}，但未能自动启动：${openErr}`
         : `已启动 ${safeName} 安装向导（SHA-256 校验通过），请按提示完成覆盖升级`,
     };
+  } catch (error) {
+    controller.abort();
+    await fs.promises.rm(downloadDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    throw error;
   } finally {
     clearTimeout(timer);
   }

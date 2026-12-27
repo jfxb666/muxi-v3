@@ -9,6 +9,10 @@
  * 不吞 ENOENT，也不改 `force` 的语义。只在测试进程里生效。
  */
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll } from "vitest";
+import { setStoreDataDirForTests } from "../src/main/storage/app-store";
 
 const RETRY_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 const DELAYS = [10, 30, 60];
@@ -50,3 +54,13 @@ export function installFsRetry(): void {
 }
 
 installFsRetry();
+
+// Older tests can reset the store override during a suite. Keep the fallback isolated too.
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-vitest-"));
+process.env.MUXI_USER_DATA_DIR = path.join(sandbox, "userData");
+process.env.MUXI_TEST_DRAFTS_ROOT = path.join(sandbox, "drafts");
+setStoreDataDirForTests(process.env.MUXI_USER_DATA_DIR);
+afterAll(() => {
+  setStoreDataDirForTests(null);
+  fs.rmSync(sandbox, { recursive: true, force: true });
+});

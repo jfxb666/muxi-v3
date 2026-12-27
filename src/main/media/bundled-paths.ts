@@ -128,6 +128,7 @@ export function checkBinaryExecutable(binPath: string, versionArg = "-version"):
  * 3) 回退到剪映默认草稿目录
  */
 export function detectJianyingDraftsRoot(): string {
+  if (process.env.MUXI_TEST_DRAFTS_ROOT) return path.resolve(process.env.MUXI_TEST_DRAFTS_ROOT);
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
   const defaultDraftDir = path.join(
     localAppData,
@@ -173,6 +174,7 @@ export function detectJianyingDraftsRoot(): string {
 }
 
 export function detectDefaultOutrosDir(): string {
+  if (process.env.MUXI_TEST_DRAFTS_ROOT) return "";
   for (const candidate of [
     "D:\\片尾\\片尾",
     "D:\\片尾",

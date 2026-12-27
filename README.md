@@ -22,11 +22,11 @@
 ## 开发与打包命令
 
 ```powershell
-npm install
+npm ci                 # Node.js 22.13+，使用项目锁文件安装依赖
 npm run setup:ffmpeg   # 将本机 ffmpeg/ffprobe 放入 resources/ffmpeg 供开发与打包内置
 npm run verify         # 类型检查 + ESLint + Vitest + Main/Preload/Renderer 构建
 npm run lint           # ESLint 静态检查
-npm test               # 运行 20 个测试文件和真实媒体集成测试
+npm test               # 运行全部 Vitest 用例，包含真实媒体集成测试
 npm run eval:golden    # 运行 Mashup / Series 双入口 Golden Gate
 npm run electron:dev   # 启动桌面端开发热更新预览
 npm run dist           # 本地打包 Windows 安装包 out/MUXI-Setup-2.3.2.exe
@@ -34,12 +34,12 @@ npm run dist           # 本地打包 Windows 安装包 out/MUXI-Setup-2.3.2.exe
 
 ## 发布和更新安全
 
-- GitHub Release 的自动更新只接受官方 GitHub Releases HTTPS 地址。
-- 只有拿到 64 位 SHA-256 校验值并验证通过后，MUXI 才会启动安装包。
-- Release workflow 使用 `electron-builder.release.config.cjs` 强制代码签名，并在 Windows runner 上验证 Authenticode 签名。
+- 主进程在安装前重新获取官方仓库最新正式版，核对版本、安装包名称、地址与 SHA-256。下载仅允许 GitHub Releases 和对应资产域名。
+- 应用在下载完成后核验 SHA-256 和 Windows Authenticode 签名。已签名客户端还会核对发布者身份。
+- Release workflow 使用 `electron-builder.release.config.cjs` 强制代码签名，分别验证安装包与应用主程序，并在打包产物上执行三步端到端验收。
 - 发布仓库需要配置 `MUXI_WINDOWS_CERT_BASE64` 和 `MUXI_WINDOWS_CERT_PASSWORD` 两个 Actions Secrets。没有签名证书时，release workflow 会失败，不会发布未签名安装包。
 - 无法取得校验值时，可以打开 GitHub Release 页面手动核对资产，应用不会自动执行未验证的安装包。
 
 ## 质量门禁
 
-当前版本的发布门禁包含 `npm run typecheck`、`npm run lint`、`npm test`、`npm run eval:golden`、生产构建和 Windows 打包验证。Golden Gate 同时覆盖多源混剪和原片短剧切片，发布前必须保持 `blocked = 0`。
+发布标签须与 package.json 版本一致。类型检查、零警告 ESLint、Vitest、Golden Gate、生产构建、Windows 签名与打包验收逐步执行，任一步失败即停止发布。Golden Gate 同时覆盖多源混剪和原片短剧切片，发布前必须保持 `blocked = 0`。

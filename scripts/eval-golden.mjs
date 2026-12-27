@@ -1,3 +1,4 @@
+import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -18,7 +19,7 @@ const {
   loadCachedAudioIndex,
   loadCachedSubtitles,
 } = require(path.join(ROOT, "dist", "main", "duanju", "analysis-cache.js"));
-const { getAppStoreDb } = require(path.join(ROOT, "dist", "main", "storage", "app-store.js"));
+const { getAppStoreDb, setStoreDataDirForTests } = require(path.join(ROOT, "dist", "main", "storage", "app-store.js"));
 const { planMashupClips } = require(path.join(ROOT, "dist", "main", "duanju", "mashup-planner.js"));
 const {
   auditAndRepairMashupClips,
@@ -807,6 +808,9 @@ async function main() {
   const result = useReal ? await runRealEval() : await runPortableEval();
   const labels = fs.existsSync(LABELS_PATH) ? JSON.parse(fs.readFileSync(LABELS_PATH, "utf8")) : {};
   const seriesResult = useReal ? await runRealSeriesEval(labels) : await runPortableSeriesEval();
+  if (!useReal && (!result.cases.length || !seriesResult?.cases.length)) {
+    throw new Error("Portable Golden Gate requires both Mashup and Series fixtures");
+  }
 
   console.log(`\n=== MUXI Golden Eval · Mashup (${result.mode.toUpperCase()}) ===`);
   for (const c of result.cases) {
@@ -903,13 +907,15 @@ async function main() {
     console.error(
       `[GOLDEN GATE FAIL] Mashup score ${result.avgScore} dropped below baseline floor ${floorScore} (baseline=${target.minScore}, tolerance=${tolerance})`,
     );
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   if (result.totalBlocked > target.maxBlocked) {
     console.error(
       `[GOLDEN GATE FAIL] Mashup blocked clip count ${result.totalBlocked} exceeded baseline maxBlocked=${target.maxBlocked}`,
     );
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   if (seriesResult && seriesResult.cases.length > 0 && baseline[seriesKey]) {
@@ -919,13 +925,15 @@ async function main() {
       console.error(
         `[GOLDEN GATE FAIL] Series score ${seriesResult.avgScore} dropped below baseline floor ${sFloor} (baseline=${sTarget.minScore}, tolerance=${tolerance})`,
       );
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
     if (seriesResult.totalBlocked > sTarget.maxBlocked) {
       console.error(
         `[GOLDEN GATE FAIL] Series blocked clip count ${seriesResult.totalBlocked} exceeded baseline maxBlocked=${sTarget.maxBlocked}`,
       );
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
   }
 
@@ -938,7 +946,20 @@ async function main() {
   );
 }
 
-main().catch((err) => {
+const sandbox = useReal ? null : fs.mkdtempSync(path.join(os.tmpdir(), "muxi-golden-"));
+if (sandbox) {
+  process.env.MUXI_USER_DATA_DIR = sandbox;
+  process.env.MUXI_TEST_DRAFTS_ROOT = path.join(sandbox, "drafts");
+  setStoreDataDirForTests(sandbox);
+}
+try {
+  await main();
+} catch (err) {
   console.error("[GOLDEN EVAL ERROR]", err);
-  process.exit(1);
-});
+  process.exitCode = 1;
+} finally {
+  if (sandbox) {
+    setStoreDataDirForTests(null);
+    fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
