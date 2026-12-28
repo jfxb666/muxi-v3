@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   EpisodeItemDto,
+  ExportDeliveryBundleResultDto,
   ExportJianyingDraftInputDto,
   ExportJianyingDraftResultDto,
   ExportMp4InputDto,
@@ -32,6 +33,7 @@ import {
 } from "../storage/app-store";
 import { logDiagnostic, redactSensitiveText } from "../storage/diagnostic-log";
 import * as jianyingWriter from "./jianying-direct-writer";
+import { exportAuditOnce, exportDraftOnce } from "./export-receipt";
 import { sanitizeJianyingDraftName } from "./jianying-draft-verifier";
 import { extractFrameThumbDataUrl } from "./vision-storyboard";
 import { type AsyncSemaphore, sharedJobManager } from "./job-manager";
@@ -45,6 +47,7 @@ import { analyzeMashupSourcesDeep } from "./mashup-analyzer";
 import { planMashupClips, resolveEffectiveDurationBounds, validateMashupPlan } from "./mashup-planner";
 import * as mashupRenderer from "./mashup-renderer";
 import { loadSessionAnalysisCache, withMashupSessionTransaction } from "./mashup-clip-mutations";
+import { getLedgerPaths, loadRunLedger } from "./run-ledger";
 import { writeZipArchive } from "./zip-writer";
 
 export {
@@ -83,15 +86,7 @@ export function sanitizeMashupDraftName(raw: string, fallback = "未命名混剪
   return sanitizeJianyingDraftName(raw, fallback);
 }
 
-function getMashupRunLogPaths(sessionId: string): { jsonPath: string; mdPath: string } {
-  const dir = path.join(resolveDataDir(), "run-logs");
-  fs.mkdirSync(dir, { recursive: true });
-  const safeId = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
-  return {
-    jsonPath: path.join(dir, `${safeId}.json`),
-    mdPath: path.join(dir, `${safeId}.md`),
-  };
-}
+
 
 function fmtMmSs(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -233,7 +228,7 @@ function buildMashupRunLedger(
     markdownReport,
   };
 
-  const paths = getMashupRunLogPaths(session.sessionId);
+  const paths = getLedgerPaths(session.sessionId);
   fs.writeFileSync(paths.jsonPath, redactSensitiveText(JSON.stringify(ledger, null, 2)), "utf8");
   fs.writeFileSync(paths.mdPath, markdownReport, "utf8");
 
@@ -318,7 +313,7 @@ export async function generateMashupPlanSession(
   const splicePolicy: MashupSplicePolicy = input.splicePolicy ?? "smart_compatible";
   const clipCount = input.clipCount ?? 12;
   const minDurationSec = input.minDurationSec ?? 120;
-  const maxDurationSec = Math.max(minDurationSec + 30, input.maxDurationSec ?? 240);
+  const maxDurationSec = Math.max(minDurationSec + 15, input.maxDurationSec ?? 240);
   const softMaxOverrunSec = input.softMaxOverrunSec ?? 20;
   const hasAnyOutroPath = Boolean(
     input.outrosDir?.trim() || input.portraitOutrosDir?.trim() || input.landscapeOutrosDir?.trim(),
@@ -459,6 +454,9 @@ export async function generateMashupPlanSession(
     sources: analysis.sources,
     splicePoints: analysis.splicePoints,
     outros: analysis.inspection.outros,
+    ...(analysis.inspection.outros.length === 1
+      ? { outroFilePath: analysis.inspection.outros[0].filePath }
+      : {}),
     clips: clipsWithThumbs,
     orientationGroups: planned.orientationGroups,
     avoidedPublishedCount: planned.avoidedPublishedCount,
@@ -639,6 +637,9 @@ export async function rerunMashupAiReview(
     sources: analysis.sources,
     splicePoints: analysis.splicePoints,
     outros: analysis.inspection.outros,
+    ...(analysis.inspection.outros.length === 1
+      ? { outroFilePath: analysis.inspection.outros[0].filePath }
+      : {}),
     clips: clipsWithThumbs,
     orientationGroups: planned.orientationGroups,
     avoidedPublishedCount: planned.avoidedPublishedCount,
@@ -705,12 +706,15 @@ export function writeMashupAuditBundle(
   const safeDraftName = sanitizeMashupDraftName(draftNameOverride || session.draftName);
   fs.mkdirSync(targetDir, { recursive: true });
   const files: string[] = [];
-  const logPaths = getMashupRunLogPaths(session.sessionId);
+  const logPaths = getLedgerPaths(session.sessionId);
   const logMdDest = path.join(targetDir, `${safeDraftName}-完整运行日志.md`);
-  if (fs.existsSync(logPaths.mdPath)) {
-    fs.copyFileSync(logPaths.mdPath, logMdDest);
-    files.push(logMdDest);
-  }
+  const ledgerObj = loadRunLedger(session.sessionId);
+  const runLogMd = redactSensitiveText(
+    ledgerObj?.markdownReport ||
+      (fs.existsSync(logPaths.mdPath) ? fs.readFileSync(logPaths.mdPath, "utf8") : ""),
+  );
+  fs.writeFileSync(logMdDest, runLogMd, "utf8");
+  files.push(logMdDest);
 
   const tsvLines = [
     "no\ttitle\torientation\tresolution\tduration_sec\thook_src\tbody_srcs\toutro\tspeed\tzoom\toriginality\taudio_ok",
@@ -740,12 +744,28 @@ export function writeMashupAuditBundle(
     { name: "plan.tsv", content: tsvLines.join("\n") },
     { name: "mashup_session.json", content: redactSensitiveText(JSON.stringify(session, null, 2)) },
   ];
-  if (fs.existsSync(logPaths.mdPath)) {
-    zipEntries.push({ name: "run_log.md", content: fs.readFileSync(logPaths.mdPath, "utf8") });
-  }
+  zipEntries.push({ name: "run_log.md", content: runLogMd });
   writeZipArchive(zipPath, zipEntries);
   files.push(zipPath);
   return { bundleDir: targetDir, files };
+}
+
+export function exportMashupAuditBundle(input: {
+  sessionId: string;
+  targetDir: string;
+  includeContactSheets?: boolean;
+}): ExportDeliveryBundleResultDto {
+  const session = loadMashupSession(input.sessionId);
+  if (!session) throw new Error("找不到混剪会话，请先生成混剪方案");
+  const bundle = writeMashupAuditBundle(session, input.targetDir);
+  const zipPath = bundle.files.find((file) => file.endsWith("-原始记录.zip")) || "";
+  return {
+    bundleDir: bundle.bundleDir,
+    files: bundle.files,
+    contactSheets: [],
+    zipPath,
+    darkFrameWarnings: [],
+  };
 }
 
 export async function exportMashupSessionToJianyingDraft(
@@ -761,29 +781,31 @@ export async function exportMashupSessionToJianyingDraft(
   const draftName = sanitizeMashupDraftName(input.draftName?.trim() || session.draftName);
 
   onProgress?.({ stage: "draft", percent: 20, message: `正在写入剪映多时间线混剪草稿「${draftName}」…` });
-  let subtitlesBySourceId: Map<string, import("./subtitle-extractor").SubtitleLine[]> | undefined;
-  if (input.includeSubtitleTrack) {
-    subtitlesBySourceId = loadSessionAnalysisCache(session).subtitlesBySourceId;
-  }
-  const result = await jianyingWriter.writeMashupMultiTimelineJianyingDraft({
+  const draft = {
     draftsRoot,
     draftName,
-    clips: session.clips,
     includeSubtitleTrack: Boolean(input.includeSubtitleTrack),
-    subtitlesBySourceId,
+    subtitlesBySourceId: input.includeSubtitleTrack ? loadSessionAnalysisCache(session).subtitlesBySourceId : undefined,
+  };
+  const result = await exportDraftOnce({
+    ...draft,
+    session,
+    write: () => jianyingWriter.writeMashupMultiTimelineJianyingDraft({ ...draft, clips: session.clips }),
   });
 
-  try {
-    recordPublishedFingerprints(
-      session.dramaTitle,
-      "mashup",
-      session.clips.map((c) => ({
-        hookSig: `${c.hookSourceId}:${c.hookText.slice(0, 24)}`,
-        endSig: `${c.bodySourceIds[c.bodySourceIds.length - 1] ?? ""}:${c.endText.slice(0, 24)}`,
-      })),
-    );
-  } catch {
-    // non-fatal fingerprint record
+  if (!result.reused) {
+    try {
+      recordPublishedFingerprints(
+        session.dramaTitle,
+        "mashup",
+        session.clips.map((c) => ({
+          hookSig: `${c.hookSourceId}:${c.hookText.slice(0, 24)}`,
+          endSig: `${c.bodySourceIds[c.bodySourceIds.length - 1] ?? ""}:${c.endText.slice(0, 24)}`,
+        })),
+      );
+    } catch {
+      // non-fatal fingerprint record
+    }
   }
 
   const shouldBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
@@ -791,7 +813,12 @@ export async function exportMashupSessionToJianyingDraft(
     const auditDir =
       input.auditOutputDir?.trim() ||
       path.join(resolveDataDir(), "deliverables", `${result.draftName}-混剪审计包`);
-    const bundle = writeMashupAuditBundle(session, auditDir, result.draftName);
+    const bundle = await exportAuditOnce({
+      session,
+      targetDir: auditDir,
+      draftName: result.draftName,
+      write: () => writeMashupAuditBundle(session, auditDir, result.draftName),
+    });
     result.auditBundleDir = bundle.bundleDir;
     result.auditFiles = bundle.files;
   }
@@ -852,7 +879,7 @@ export async function exportMashupSessionToMp4(
   );
 
   // 兜底：对成功返回但未通过回调登记过的成片（如旧实现/测试桩）补记指纹，已登条号自动跳过
-  const exportedNos = new Set(res.exportedFiles.map((f) => f.clipNo));
+  const exportedNos = new Set(res.exportedFiles.filter((f) => !f.reused).map((f) => f.clipNo));
   recordFingerprintsFor(session.clips.filter((c) => exportedNos.has(c.no)));
 
   const shouldBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
@@ -864,7 +891,12 @@ export async function exportMashupSessionToMp4(
     if (!resolvedBundleDir.startsWith(resolvedOutDir + path.sep)) {
       throw new Error(`混剪审计包输出路径越界，已拒绝导出：${resolvedBundleDir}`);
     }
-    const bundle = writeMashupAuditBundle(session, bundleDir, safeDraftName);
+    const bundle = await exportAuditOnce({
+      session,
+      targetDir: bundleDir,
+      draftName: safeDraftName,
+      write: () => writeMashupAuditBundle(session, bundleDir, safeDraftName),
+    });
     res.auditBundleDir = bundle.bundleDir;
     res.auditFiles = bundle.files;
   }

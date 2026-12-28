@@ -127,7 +127,7 @@ export interface DetectedH264EncoderInfo {
   label: string;
 }
 
-let cachedHardwareEncoder: DetectedH264EncoderInfo | null = null;
+let cachedHardwareEncoder: Promise<DetectedH264EncoderInfo> | undefined;
 
 function probeSingleH264Encoder(encoder: HardwareH264Encoder, timeoutMs = 4000): Promise<boolean> {
   return new Promise((resolve) => {
@@ -161,31 +161,31 @@ function probeSingleH264Encoder(encoder: HardwareH264Encoder, timeoutMs = 4000):
   });
 }
 
-/**
- * 探测本机真正可用的 GPU H.264 硬编器（实测 1 帧编码到 null，避免只有驱动名无硬件的假阳性），进程内缓存一次。
- */
-export async function detectHardwareH264Encoder(
-  useHardwareAccel = true,
-): Promise<DetectedH264EncoderInfo> {
-  if (!useHardwareAccel) {
-    return { encoder: "libx264", label: "CPU 软编 (libx264)" };
-  }
-  if (cachedHardwareEncoder) {
-    return cachedHardwareEncoder;
-  }
+const softwareEncoder: DetectedH264EncoderInfo = { encoder: "libx264", label: "CPU 软编 (libx264)" };
+
+async function probeHardwareH264Encoder(): Promise<DetectedH264EncoderInfo> {
   const candidates: Array<{ encoder: HardwareH264Encoder; label: string }> = [
     { encoder: "h264_nvenc", label: "NVIDIA NVENC 硬件加速" },
     { encoder: "h264_qsv", label: "Intel QSV 硬件加速" },
     { encoder: "h264_amf", label: "AMD AMF 硬件加速" },
   ];
   for (const cand of candidates) {
-    if (await probeSingleH264Encoder(cand.encoder, 4000)) {
-      cachedHardwareEncoder = cand;
-      return cand;
-    }
+    if (await probeSingleH264Encoder(cand.encoder)) return cand;
   }
-  cachedHardwareEncoder = { encoder: "libx264", label: "CPU 软编 (libx264)" };
+  return softwareEncoder;
+}
+
+/** 启动检测、性能面板与导出共享同一次 FFmpeg 单帧编码实测。 */
+export async function detectHardwareH264Encoder(
+  useHardwareAccel = true,
+): Promise<DetectedH264EncoderInfo> {
+  if (!useHardwareAccel) return softwareEncoder;
+  cachedHardwareEncoder ??= probeHardwareH264Encoder().catch(() => softwareEncoder);
   return cachedHardwareEncoder;
+}
+
+export function invalidateHardwareEncoderCache(): void {
+  cachedHardwareEncoder = undefined;
 }
 
 export function buildH264VideoEncodeArgs(

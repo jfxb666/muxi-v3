@@ -1,9 +1,24 @@
 import { defineConfig } from "vitest/config";
 import path from "node:path";
 
+const unit = ["tests/unit/**/*.test.ts", "tests/v21-deep-modules.test.ts"];
+// Legacy suites mixing pure logic and FFmpeg stay together until their media fixtures move.
+const media = [
+  "tests/media/**/*.test.ts",
+  "tests/{ai-gateway-and-planners,cache-review-diagnostics,duanju-core,ledger-dp-gate-jobs}.test.ts",
+  "tests/{v06,v07,v10,v11,v12,v13,v20}-*.test.ts",
+  "tests/v21-oracle-and-golden.test.ts",
+  "tests/v23-mashup-relay-and-cliffhanger.test.ts",
+  "tests/v231-mashup-export-and-storage.test.ts",
+];
+
 export default defineConfig({
   test: {
-    include: ["tests/**/*.test.ts"],
+    projects: [
+      { extends: true, test: { name: "unit", include: unit } },
+      { extends: true, test: { name: "integration", include: ["tests/**/*.test.ts"], exclude: [...unit, ...media] } },
+      { extends: true, test: { name: "media", include: media } },
+    ],
     // Windows 上 SQLite 的 -shm/-wal 偶发未释放会让清理抛 EBUSY；见 tests/setup-fs-retry.ts。
     setupFiles: ["tests/setup-fs-retry.ts"],
     // 默认 5s 对「真 fs + 真 sqlite（32 步 migration）」的 workflow 用例不够：Windows NTFS

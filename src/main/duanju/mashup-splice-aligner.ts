@@ -811,6 +811,7 @@ export function buildVerifiedSplicePoints(options: {
         if (outOfBoundsAligned || cutB < b.bodyStartSec || cutB > b.bodyEndSec - 10) continue;
 
         // 下一句话连贯性闸门：音轨精校若把 B 源切入点拨过后续整句，退回文本吸附点；仍不连贯则整点淘汰。
+        const reasons: string[] = [];
         let continuity = evaluateSpliceContinuity({
           sourceAId: a.id,
           cutA,
@@ -820,8 +821,10 @@ export function buildVerifiedSplicePoints(options: {
           subtitlesBySourceId,
         });
         if (!continuity.ok && audioRealigned) {
+          // 原峰只验证了被否决的切入点。保留字幕点用于诊断，禁止把原峰分数移给它参与排片。
+          reasons.push(`音轨精校点剧情不连贯（${continuity.reason}），字幕回退点未经音轨验证`);
+          audioCorr = undefined;
           cutB = textSnappedCutB;
-          audioRealigned = false;
           continuity = evaluateSpliceContinuity({
             sourceAId: a.id,
             cutA,
@@ -837,7 +840,6 @@ export function buildVerifiedSplicePoints(options: {
         const nearCutB = (b.sceneCutTimes ?? []).some((t) => Math.abs(t - cutB) <= 0.85);
         const nearSceneCut = nearCutA || nearCutB;
 
-        const reasons: string[] = [];
         if (speedDelta > 0.14) reasons.push(`倍速差 ${Math.round(speedDelta * 100)}% (>14%)`);
         if (a.qualityTier === "low" || b.qualityTier === "low") reasons.push("含低清源");
         if (minGap < 0.24) reasons.push(`句尾静音仅 ${minGap.toFixed(2)}s`);

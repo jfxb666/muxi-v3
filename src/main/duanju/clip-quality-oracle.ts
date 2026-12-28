@@ -23,7 +23,7 @@ import {
   isRejectedHookToBodyBridge,
 } from "./mashup-chain-solver";
 import { computeWallClockDurationSec, rebalanceClipSegmentGains } from "./mashup-policy";
-import { findRealEndTextForSegment, hookBodyLinesRepeat, isSameSourceAtomicHookBodySeam, linesRepeatEachOther, repairSameSourceAtomicSeam, textOverlapRatio } from "./mashup-seam-gate";
+import { findRealEndTextForSegment, hookBodyLinesRepeat, isPlayedSpliceLine, isSameSourceAtomicHookBodySeam, linesRepeatEachOther, repairSameSourceAtomicSeam, textOverlapRatio, invalidateMashupClipAudioEvidence } from "./mashup-seam-gate";
 import type { SubtitleLine } from "./subtitle-extractor";
 import { locateAtAbsSec } from "./timeline-probe";
 
@@ -553,6 +553,7 @@ export async function auditAndRepairMashupClips(options: {
       if (!hasAudioEnv && (chosenEnd < candStart + minExtendLen || overlapsFlashHookDrop(chosenEnd))) return null;
       if (chosenEnd < candStart + minExtendLen) return null;
       const beforeDesc = `${prev.sourceId}+${firstDropped.sourceId}`;
+      invalidateMashupClipAudioEvidence(clip, "raw PCM evidence invalidated by single-source splice-tail fallback");
       prev.trimEndSec = chosenEnd;
       prev.durationSec = Math.round((chosenEnd - prev.trimStartSec) * 100) / 100;
       // 从后往前移除该棒及其后的全部 body_splice 段
@@ -1073,8 +1074,7 @@ export async function auditAndRepairMashupClips(options: {
         .filter(
           (l) =>
             l.absEndSec >= prev.trimEndSec - 4.0 &&
-            l.absStartSec <= prev.trimEndSec + 0.3 &&
-            (!isMidSplice || l.absEndSec - l.absStartSec <= 4.5),
+            (isMidSplice ? isPlayedSpliceLine(l, prev.trimEndSec) : l.absStartSec <= prev.trimEndSec + 0.3),
         )
         .slice(-2);
 
@@ -1217,6 +1217,7 @@ export async function auditAndRepairMashupClips(options: {
               next.durationSec = oldNextDur;
               seamMessage = "时长补偿修复复读未通过（首个新剧情句或音频起点不安全），已回滚";
             } else {
+              invalidateMashupClipAudioEvidence(clip, "raw PCM evidence invalidated by seam-repair tail extension");
               tailBody.trimEndSec = targetTailEnd;
               tailBody.durationSec = Math.round((tailBody.trimEndSec - tailBody.trimStartSec) * 100) / 100;
               clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
@@ -1395,6 +1396,7 @@ export async function auditAndRepairMashupClips(options: {
               clip.totalDurationSec - shrinkOut >= hardMinSec - 0.5
             ) {
               const oldEnd = lastBody.trimEndSec;
+              invalidateMashupClipAudioEvidence(clip, "raw PCM evidence invalidated by oracle audio-tail repair");
               lastBody.trimEndSec = targetEnd;
               lastBody.durationSec = Math.round((targetEnd - lastBody.trimStartSec) * 100) / 100;
               clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
@@ -1432,6 +1434,7 @@ export async function auditAndRepairMashupClips(options: {
             clip.totalDurationSec - shrinkOut >= hardMinSec - 0.5
           ) {
             const oldEnd = lastBody.trimEndSec;
+            invalidateMashupClipAudioEvidence(clip, "raw PCM evidence invalidated by visual-tail repair");
             lastBody.trimEndSec = targetEnd;
             lastBody.durationSec = Math.round((targetEnd - lastBody.trimStartSec) * 100) / 100;
             clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);

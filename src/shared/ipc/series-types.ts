@@ -282,5 +282,8 @@ export interface UpdateClipRowInputDto {
   endText?: string;
   outroId?: string | null;
   audioGainDb?: number;
+  locked?: boolean;
 }
+
+export type SeriesClipPatch = Omit<UpdateClipRowInputDto, "sessionId">;
 

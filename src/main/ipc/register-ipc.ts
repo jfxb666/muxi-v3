@@ -6,6 +6,7 @@ import {
   upsertJobHistory,
 } from "../storage/app-store";
 import { broadcastJobs, broadcastProgress } from "./ipc-helpers";
+import { registerJobIpcHandlers } from "./register-job-ipc";
 import { registerMashupIpcHandlers } from "./register-mashup-ipc";
 import { registerSeriesIpcHandlers } from "./register-series-ipc";
 import { registerSettingsIpcHandlers } from "./register-settings-ipc";
@@ -18,6 +19,7 @@ export function registerIpcHandlers(): void {
   sharedJobManager.setCallbacks({
     onJobListChanged: broadcastJobs,
     onProgress: broadcastProgress,
+    onJobCheckpoint: upsertJobHistory,
     onJobTerminal: upsertJobHistory,
     onJobDismissed: deleteJobHistory,
   });
@@ -30,6 +32,7 @@ export function registerIpcHandlers(): void {
   }
 
   registerSettingsIpcHandlers();
+  registerJobIpcHandlers();
   registerSeriesIpcHandlers();
   registerMashupIpcHandlers();
 }

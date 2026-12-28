@@ -1,4 +1,4 @@
-import os from "node:os";
+import { withGoldenSandbox } from "./eval-golden-sandbox.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -12,14 +12,13 @@ const ROOT = path.resolve(__dirname, "..");
 const {
   buildVerifiedSplicePoints,
   analyzeMashupSourcesDeep,
-  compute10HzEnergyVector,
 } = require(path.join(ROOT, "dist", "main", "duanju", "mashup-analyzer.js"));
 const {
   computeDramaFingerprint,
   loadCachedAudioIndex,
   loadCachedSubtitles,
 } = require(path.join(ROOT, "dist", "main", "duanju", "analysis-cache.js"));
-const { getAppStoreDb, setStoreDataDirForTests } = require(path.join(ROOT, "dist", "main", "storage", "app-store.js"));
+const { setStoreDataDirForTests } = require(path.join(ROOT, "dist", "main", "storage", "app-store.js"));
 const { planMashupClips } = require(path.join(ROOT, "dist", "main", "duanju", "mashup-planner.js"));
 const {
   auditAndRepairMashupClips,
@@ -381,106 +380,14 @@ async function runPortableEval() {
 }
 
 async function loadRealDramaAnalysis(drama) {
-  // Fast path: reuse saved MashupPlanSessionDto.sources + cached dual subtitles + cached 20ms audio + real 10Hz PCM vectors!
-  try {
-    const db = getAppStoreDb();
-    const row = db
-      .prepare(
-        "SELECT payload_json FROM plan_sessions WHERE workflow_kind = 'mashup' AND lower(episodes_dir) = lower(?) ORDER BY updated_at DESC LIMIT 1",
-      )
-      .get(drama.sourcesDir);
-    if (row && row.payload_json) {
-      const saved = JSON.parse(row.payload_json);
-      const activeSources = (saved.sources || []).filter((s) => !s.isDuplicateOfId);
-      if (activeSources.length > 0 && activeSources.every((s) => fs.existsSync(s.filePath))) {
-        let absCursor = 0;
-        const pseudoEps = activeSources.map((s, idx) => {
-          const ep = {
-            episodeNum: idx + 1,
-            fileName: s.fileName,
-            filePath: s.filePath,
-            durationSec: s.durationSec,
-            absStartSec: absCursor,
-            width: s.width,
-            height: s.height,
-            fps: s.fps,
-            hasAudio: s.hasAudio,
-          };
-          absCursor += s.durationSec;
-          return ep;
-        });
-        const fpBase = computeDramaFingerprint(pseudoEps);
-        const cachedSubs =
-          loadCachedSubtitles(`mashup_dual_${fpBase}`) ?? loadCachedSubtitles(`mashup_${fpBase}`);
-        const cachedAudio = loadCachedAudioIndex(`mashup_${fpBase}`);
-
-        if (cachedSubs && cachedSubs.lines.length > 0 && cachedAudio && cachedAudio.length > 0) {
-          const subtitlesBySourceId = new Map();
-          const audioBySourceId = new Map();
-          const localAudioIndex = [];
-          const energyVecsBySourceId = new Map();
-
-          for (let i = 0; i < activeSources.length; i++) {
-            const src = activeSources[i];
-            const ep = pseudoEps[i];
-            subtitlesBySourceId.set(
-              src.id,
-              cachedSubs.lines
-                .filter((l) => l.episodeNum === i + 1)
-                .map((l) => ({
-                  ...l,
-                  absStartSec: Math.round(Math.max(0, l.absStartSec - ep.absStartSec) * 100) / 100,
-                  absEndSec: Math.round(Math.max(0, l.absEndSec - ep.absStartSec) * 100) / 100,
-                })),
-            );
-            const a = cachedAudio.find((x) => x.episodeNum === i + 1);
-            const localA = a
-              ? {
-                  episodeNum: a.episodeNum,
-                  noiseFloorDb: a.noiseFloorDb,
-                  runs: a.runs.map((r) => ({
-                    ...r,
-                    absStartSec: Math.round(Math.max(0, r.absStartSec - ep.absStartSec) * 100) / 100,
-                    absEndSec: Math.round(Math.max(0, r.absEndSec - ep.absStartSec) * 100) / 100,
-                  })),
-                }
-              : { episodeNum: i + 1, noiseFloorDb: -34, runs: [] };
-            localAudioIndex.push(localA);
-            audioBySourceId.set(src.id, localA);
-            const vec = await compute10HzEnergyVector(src.filePath, Math.min(900, src.durationSec));
-            energyVecsBySourceId.set(src.id, vec);
-          }
-
-          const { splicePoints, pairSlopes } = buildVerifiedSplicePoints({
-            activeSources,
-            subtitlesBySourceId,
-            audioBySourceId,
-            energyVecsBySourceId,
-          });
-          const longestRef = [...activeSources].sort((x, y) => y.durationSec - x.durationSec)[0];
-          if (longestRef) {
-            longestRef.relativeSpeedRatio = 1.0;
-            for (const s of activeSources) {
-              if (s.id === longestRef.id) continue;
-              const direct = pairSlopes.get(`${longestRef.id}|${s.id}`);
-              if (direct) s.relativeSpeedRatio = direct;
-            }
-          }
-          return {
-            sources: saved.sources,
-            splicePoints,
-            audioIndex: localAudioIndex,
-            subtitlesBySourceId,
-            energyVecsBySourceId,
-          };
-        }
-      }
-    }
-  } catch {
-    // Fall back to full deep analysis below
-  }
-
+  let stage = -1;
   return analyzeMashupSourcesDeep({
+    onProgress(percent, message) {
+      if (Math.floor(percent / 10) > stage) {
+        stage = Math.floor(percent / 10);
+        console.log(`[REAL] ${drama.id} ${percent}% ${message}`);
+      }
+    },
     sourcesDir: drama.sourcesDir,
     enableOutro: false,
     skipWhisper: false,
@@ -489,11 +396,6 @@ async function loadRealDramaAnalysis(drama) {
 
 async function runRealEval() {
   const labels = JSON.parse(fs.readFileSync(LABELS_PATH, "utf8"));
-  // Point MUXI_USER_DATA_DIR to local Roaming AppData so cached subtitles & audio indexes are reused!
-  if (!process.env.MUXI_USER_DATA_DIR && process.env.APPDATA) {
-    process.env.MUXI_USER_DATA_DIR = path.join(process.env.APPDATA, "muxi-v3");
-  }
-
   const caseResults = [];
   for (const drama of labels.dramas) {
     if (!fs.existsSync(drama.sourcesDir)) {
@@ -589,6 +491,10 @@ async function runRealEval() {
       ...localRes.metrics,
       ...(aiCompare ? { aiCompare } : {}),
     });
+    const current = caseResults.at(-1);
+    console.log(
+      `[REAL] ${current.id} ${current.elapsedSec}s score=${current.composite}/100 clips=${current.clipCount} ready=${current.readyCount} repaired=${current.repairedCount} blocked=${current.blockedCount} splices=${current.compatibleSplices}/${current.totalSplices}`,
+    );
   }
 
   if (caseResults.length === 0) {
@@ -822,7 +728,7 @@ async function main() {
       console.log(`    BLOCKED: ${c.blockedDetails.join(" | ")}`);
     }
     if (c.repairedDetails && c.repairedDetails.length > 0) {
-      console.log(`    REPAIRED: ${c.repairedDetails.slice(0, 4).join(" | ")}`);
+      console.log(`    REPAIRED: ${c.repairedDetails.join(" | ")}`);
     }
     if (c.aiCompare) {
       if (c.aiCompare.skippedReason) {
@@ -946,20 +852,16 @@ async function main() {
   );
 }
 
-const sandbox = useReal ? null : fs.mkdtempSync(path.join(os.tmpdir(), "muxi-golden-"));
-if (sandbox) {
-  process.env.MUXI_USER_DATA_DIR = sandbox;
-  process.env.MUXI_TEST_DRAFTS_ROOT = path.join(sandbox, "drafts");
-  setStoreDataDirForTests(sandbox);
-}
 try {
-  await main();
+  await withGoldenSandbox(process.argv.slice(2), async (dir) => {
+    setStoreDataDirForTests(dir);
+    try {
+      await main();
+    } finally {
+      setStoreDataDirForTests(null);
+    }
+  });
 } catch (err) {
   console.error("[GOLDEN EVAL ERROR]", err);
   process.exitCode = 1;
-} finally {
-  if (sandbox) {
-    setStoreDataDirForTests(null);
-    fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 3 });
-  }
 }

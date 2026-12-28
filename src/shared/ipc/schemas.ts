@@ -1,9 +1,12 @@
+import type { IpcRequestKey } from "../ipc-channels";
 import { z } from "zod";
 
 /** IPC 入参运行时 Zod 契约校验 */
 
+const identifier = z.string().trim().min(1);
+
 export const generatePlanInputSchema = z.object({
-  episodesDir: z.string().min(1),
+  episodesDir: identifier,
   templatePngPath: z.string().nullable().optional(),
   outrosDir: z.string().nullable().optional(),
   enableTemplate: z.boolean().optional(),
@@ -23,13 +26,13 @@ export const generatePlanInputSchema = z.object({
 });
 
 export const rerunSeriesAiSchema = z.object({
-  sessionId: z.string().min(1),
-  analysisMode: z.enum(["auto", "vision_direct", "text_ai"]).optional(),
+  sessionId: identifier,
+  analysisMode: z.enum(["auto", "vision_direct", "text_ai", "local_offline"]).optional(),
   lockedRowNos: z.array(z.number().int().min(1)).max(40).optional(),
 });
 
 export const previewClipAudioSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   clipNo: z.number().int().min(1),
   part: z.enum(["open", "end"]),
 });
@@ -37,12 +40,12 @@ export const previewClipAudioSchema = z.object({
 export const previewClipFrameSchema = previewClipAudioSchema;
 
 export const clipRowActionSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   clipNo: z.number().int().min(1),
 });
 
 export const inspectInputsSchema = z.object({
-  episodesDir: z.string().min(1),
+  episodesDir: identifier,
   outrosDir: z.string().nullable().optional(),
 });
 
@@ -52,14 +55,14 @@ export const previewOverlaySchema = z.object({
 });
 
 export const nudgeClipInputSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   clipNo: z.number().int().min(1),
   target: z.enum(["start", "end"]),
   direction: z.union([z.literal(-1), z.literal(1)]),
 });
 
 export const updateClipRowSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   clipNo: z.number().int().min(1),
   title: z.string().optional(),
   startAbsSec: z.number().min(0).optional(),
@@ -70,10 +73,11 @@ export const updateClipRowSchema = z.object({
   endText: z.string().optional(),
   outroId: z.string().nullable().optional(),
   audioGainDb: z.number().min(-6).max(6).optional(),
+  locked: z.boolean().optional(),
 });
 
 export const exportDraftInputSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   draftName: z.string().optional(),
   draftsRoot: z.string().optional(),
   includeAuditBundle: z.boolean().optional(),
@@ -82,8 +86,8 @@ export const exportDraftInputSchema = z.object({
 });
 
 export const exportMp4InputSchema = z.object({
-  sessionId: z.string().min(1),
-  outputDir: z.string().min(1),
+  sessionId: identifier,
+  outputDir: identifier,
   clipNumbers: z.array(z.number().int().min(1)).optional(),
   includeAuditBundle: z.boolean().optional(),
   fileNamingTemplate: z.string().optional(),
@@ -91,13 +95,13 @@ export const exportMp4InputSchema = z.object({
 });
 
 export const exportDeliveryBundleSchema = z.object({
-  sessionId: z.string().min(1),
-  targetDir: z.string().min(1),
+  sessionId: identifier,
+  targetDir: identifier,
   includeContactSheets: z.boolean().optional(),
 });
 
 export const jobIdSchema = z.object({
-  jobId: z.string().min(1),
+  jobId: identifier,
 });
 
 export const saveSettingsSchema = z.object({
@@ -219,7 +223,7 @@ export const importProvidersPayloadSchema = z.object({
 });
 
 export const inspectMashupSourcesSchema = z.object({
-  sourcesDir: z.string().min(1),
+  sourcesDir: identifier,
   outrosDir: z.string().nullable().optional(),
   portraitOutrosDir: z.string().nullable().optional(),
   landscapeOutrosDir: z.string().nullable().optional(),
@@ -227,7 +231,7 @@ export const inspectMashupSourcesSchema = z.object({
 });
 
 export const generateMashupPlanSchema = z.object({
-  sourcesDir: z.string().min(1),
+  sourcesDir: identifier,
   outrosDir: z.string().nullable().optional(),
   portraitOutrosDir: z.string().nullable().optional(),
   landscapeOutrosDir: z.string().nullable().optional(),
@@ -254,7 +258,7 @@ export const generateMashupPlanSchema = z.object({
 });
 
 export const rerunMashupAiSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   aiQualityMode: z.enum(["director_deep", "vision_director", "fast_rules"]).optional(),
   splicePolicy: z.enum(["smart_compatible", "relay_extend_only", "no_mid_splice"]).optional(),
   minDurationSec: z.number().min(15).max(1800).optional(),
@@ -265,15 +269,15 @@ export const rerunMashupAiSchema = z.object({
 });
 
 export const updateMashupSourceBoundarySchema = z.object({
-  sessionId: z.string().min(1),
-  sourceId: z.string().min(1),
+  sessionId: identifier,
+  sourceId: identifier,
   hookEndSec: z.number().min(0).optional(),
   ctaTrimStartSec: z.number().min(1).optional(),
   expectedRevision: z.number().int().min(0).optional(),
 });
 
 export const updateMashupClipSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   clipNo: z.number().int().min(1),
   title: z.string().optional(),
   hookSourceId: z.string().optional(),
@@ -301,7 +305,7 @@ export const updateMashupClipSchema = z.object({
 });
 
 export const previewMashupAudioSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   clipNo: z.number().int().min(1),
   part: z.enum(["hook_splice", "mid_splice", "end"]),
   /** 多段接力时指定第几棒换源接点（1..4，缺省 1；越界安全回退到第 1 个 body_splice） */
@@ -312,7 +316,7 @@ export const batchExportCompletedJobsSchema = z.object({
   items: z
     .array(
       z.object({
-        sessionId: z.string().min(1),
+        sessionId: identifier,
         workflowKind: z.enum(["series", "mashup"]),
       }),
     )
@@ -363,20 +367,20 @@ export const installEnvComponentsSchema = z
   .optional();
 
 export const previewSeriesVideoSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   clipNo: z.number().int().min(1),
   part: z.enum(["open", "end"]),
 });
 
 export const exportPublishKitSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   workflowKind: z.enum(["series", "mashup"]),
   outputDir: z.string().optional(),
   coverStyle: z.enum(["raw", "viral_yellow", "alert_red", "cinema_gold"]).optional(),
 });
 
 export const clipWaveformSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   workflowKind: z.enum(["series", "mashup"]),
   clipNo: z.number().int().min(1),
   target: z.enum(["open", "end", "hook_end"]),
@@ -388,7 +392,7 @@ export const importAnalyticsCsvSchema = z.object({
 });
 
 export const synthesizeHookVoiceoverSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: identifier,
   clipNo: z.number().int().min(1),
   text: z.string().min(2).max(80),
   rate: z.number().min(0.8).max(1.5).optional(),
@@ -398,7 +402,7 @@ export const synthesizeHookVoiceoverSchema = z.object({
 
 export const repairClipHealthSchema = z
   .object({
-    sessionId: z.string().min(1),
+    sessionId: identifier,
     workflowKind: z.enum(["series", "mashup"]),
     clipNo: z.number().int().min(1).optional(),
     repairAll: z.boolean().optional(),
@@ -411,6 +415,121 @@ export const repairClipHealthSchema = z
 export const aiTelemetryQuerySchema = z
   .object({
     sinceDays: z.number().min(1).max(365).optional(),
-    sessionId: z.string().min(1).optional(),
+    sessionId: identifier.optional(),
   })
   .optional();
+
+const noInput = z.undefined();
+const optionalText = z.string().trim().optional();
+
+/** 每个请求通道必须有且只有一个运行时入参契约，事件通道不能被 invoke。 */
+export const ipcRequestSchemas = {
+  getEnvironment: noInput,
+  getRuntimePerformance: noInput,
+  auditRuntimeEnv: noInput,
+  installRuntimeEnv: installEnvComponentsSchema,
+  openJianyingDownload: noInput,
+  getStorageHealth: noInput,
+  clearAppCaches: clearAppCachesSchema,
+  pickDirectory: pickDirectorySchema,
+  pickFile: pickFileSchema,
+  openPath: identifier,
+  exportEncryptedBackup: encryptedBackupSchema,
+  importEncryptedBackup: encryptedBackupSchema,
+  checkForUpdates: noInput,
+  downloadUpdate: downloadUpdateSchema,
+  openReleasePage: optionalText,
+  getSettings: noInput,
+  saveSettings: saveSettingsSchema,
+  testAiConnection: noInput,
+  fetchAiModels: fetchAiModelsSchema.optional(),
+  exportDiagnostics: optionalText,
+  getAiProviderRegistry: noInput,
+  saveAiProvider: upsertAiProviderSchema,
+  deleteAiProvider: identifier,
+  saveAiRouting: saveAiRoutingSchema,
+  testAiProviderModel: testProviderModelSchema,
+  fetchProviderModels: fetchProviderModelsSchema.default({}),
+  detectLocalMagpie: noInput,
+  importLocalMagpie: importLocalMagpieSchema,
+  importProvidersPayload: importProvidersPayloadSchema,
+  exportProvidersJson: noInput,
+  getAiTelemetry: aiTelemetryQuerySchema,
+  resetAiTelemetry: noInput,
+  setWindowTheme: setWindowThemeSchema.catch("light"),
+  windowControl: windowControlSchema,
+  createSampleDrama: optionalText,
+  inspectInputs: inspectInputsSchema,
+  previewOverlay: previewOverlaySchema,
+  generatePlan: generatePlanInputSchema,
+  rerunSeriesAi: rerunSeriesAiSchema,
+  nudgeClipSentence: nudgeClipInputSchema,
+  updateClipRow: updateClipRowSchema,
+  spawnClipVariant: clipRowActionSchema,
+  swapClipEnding: clipRowActionSchema,
+  deleteClipRow: clipRowActionSchema,
+  previewClipAudio: previewClipAudioSchema,
+  previewClipFrame: previewClipFrameSchema,
+  previewClipVideo: previewSeriesVideoSchema,
+  scanSeriesBatchRoot: identifier,
+  exportPublishKit: exportPublishKitSchema,
+  getFingerprintStats: z.string().trim(),
+  clearPublishedFingerprints: clearPublishedFingerprintsSchema,
+  getClipWaveform: clipWaveformSchema,
+  importAnalyticsCsv: importAnalyticsCsvSchema.default({}),
+  seedHookGenes: noInput,
+  exportAnalyticsTemplate: optionalText,
+  listHookGenes: z.number().optional(),
+  clearHookGenes: noInput,
+  exportJianyingDraft: exportDraftInputSchema,
+  exportMp4Clips: exportMp4InputSchema,
+  cancelActiveTask: noInput,
+  refreshJianyingStatus: noInput,
+  closeJianying: noInput,
+  launchJianying: noInput,
+  listRecentSessions: noInput,
+  loadSession: identifier,
+  getRunLedger: identifier,
+  exportDeliveryBundle: exportDeliveryBundleSchema,
+  enqueuePlanJob: generatePlanInputSchema,
+  enqueueExportMp4Job: exportMp4InputSchema,
+  listJobs: noInput,
+  cancelJob: jobIdSchema,
+  retryJob: jobIdSchema,
+  dismissJob: jobIdSchema,
+  batchExportCompletedJobs: batchExportCompletedJobsSchema,
+  inspectMashupSources: inspectMashupSourcesSchema,
+  scanMashupBatchRoot: identifier,
+  generateMashupPlan: generateMashupPlanSchema,
+  enqueueMashupPlanJob: generateMashupPlanSchema,
+  rerunMashupAi: rerunMashupAiSchema,
+  updateMashupSourceBoundary: updateMashupSourceBoundarySchema,
+  updateMashupClip: updateMashupClipSchema,
+  previewMashupAudio: previewMashupAudioSchema,
+  previewMashupVideo: previewMashupAudioSchema,
+  exportMashupJianyingDraft: exportDraftInputSchema,
+  exportMashupMp4: exportMp4InputSchema,
+  enqueueMashupMp4Job: exportMp4InputSchema,
+  loadMashupSession: identifier,
+  repairClipHealth: repairClipHealthSchema,
+  synthesizeHookVoiceover: synthesizeHookVoiceoverSchema,
+  listAssetBank: noInput,
+  saveAssetBankEntry: saveAssetBankEntrySchema,
+  deleteAssetBankEntry: identifier,
+} satisfies Record<IpcRequestKey, z.ZodType>;
+
+export type IpcRequest<K extends IpcRequestKey> = z.output<(typeof ipcRequestSchemas)[K]>;
+export type IpcArguments<K extends IpcRequestKey> = IpcRequest<K> extends undefined
+  ? []
+  : [payload: z.input<(typeof ipcRequestSchemas)[K]>];
+
+export function parseIpcRequest<K extends IpcRequestKey>(key: K, payload: unknown): IpcRequest<K> {
+  // TS widens indexed method calls to the union of all returns. The same key selects both types.
+  return ipcRequestSchemas[key].parse(payload) as IpcRequest<K>;
+}
+
+export type MashupClipPatch = Omit<IpcRequest<"updateMashupClip">, "sessionId" | "clipNo">;
+export type MashupBatchPatch = Pick<MashupClipPatch,
+  | "userVolumeGainDb" | "enableSmartFrameDrop" | "enableFlashTransition" | "enableHookTitleBanner"
+  | "hookTitleStyle" | "bgmFilePath" | "bgmVolumeDb" | "locked"
+>;

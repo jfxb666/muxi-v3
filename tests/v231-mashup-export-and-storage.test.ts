@@ -317,6 +317,41 @@ function readErr(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+describe("v2.4.1 混剪草稿幂等导出", () => {
+  it("并发重试只写出一份，混剪修改或剪映加密后备份原稿并重新自检", async () => {
+    const tmp = initDataDir();
+    const filePath = path.join(tmp, "src.mp4");
+    const source = makeSource("src", filePath);
+    const session = makeSession({
+      sessionId: "retry-mashup",
+      sourcesDir: tmp,
+      sources: [source],
+      clips: [makeClip({ no: 1, sourceId: source.id, filePath })],
+    });
+    saveMashupSession(session);
+    const input = { sessionId: session.sessionId, draftsRoot: path.join(tmp, "drafts"), includeAuditBundle: false };
+    const [first, retry] = await Promise.all([
+      exportMashupSessionToJianyingDraft(input),
+      exportMashupSessionToJianyingDraft(input),
+    ]);
+    expect(retry.reused).toBe(true);
+    expect(fs.readdirSync(input.draftsRoot)).toEqual([first.draftName]);
+
+    session.clips[0].title = "修订选点";
+    session.revision = 1;
+    saveMashupSession(session);
+    const edited = await exportMashupSessionToJianyingDraft(input);
+    expect(edited.backedUpEncryptedPath).toContain("_bak_");
+    const file = "draft_content.json";
+    const encrypted = Buffer.from([0xa7, 0x9a, 0x36]);
+    fs.writeFileSync(path.join(edited.draftPath, file), encrypted);
+    const rebuilt = await exportMashupSessionToJianyingDraft(input);
+    expect(rebuilt.verify.ok).toBe(true);
+    expect(fs.readFileSync(path.join(rebuilt.backedUpEncryptedPath!, file))).toEqual(encrypted);
+    expect(fs.readFileSync(path.join(rebuilt.draftPath, file), "utf8")).toMatch(/^\{/);
+  });
+});
+
 describe("v2.3.1 Phase 1A — 混剪导出红线 / 防覆盖 / 指纹 / 试听音速 / 存储并发加固", () => {
   it("[I9] target_exact 时长越界混剪会话在剪映草稿、MP4 与批量交付入口全部被后端红线拦截", async () => {
     const tmp = initDataDir();
@@ -503,6 +538,21 @@ describe("v2.3.1 Phase 1A — 混剪导出红线 / 防覆盖 / 指纹 / 试听�
     expect(fps.length).toBe(1);
     expect(fps[0].hookSig).toBe(`src_good:${clip1.hookText.slice(0, 24)}`);
     expect(fps[0].endSig).toBe(`src_good:${clip1.endText.slice(0, 24)}`);
+
+    // Re-open the database and resume after repairing the missing second input.
+    const firstPath = path.join(outDir, outFiles[0]);
+    const firstMtime = fs.statSync(firstPath).mtimeMs;
+    closeAppStore();
+    fs.mkdirSync(path.dirname(missingFile));
+    fs.copyFileSync(goodFile, missingFile);
+    const resumed = await exportMashupSessionToMp4({
+      sessionId: session.sessionId, outputDir: outDir, includeAuditBundle: false,
+    });
+    expect(resumed.exportedFiles).toHaveLength(2);
+    expect(resumed.exportedFiles[0]).toMatchObject({ filePath: firstPath, reused: true });
+    expect(fs.statSync(firstPath).mtimeMs).toBe(firstMtime);
+    expect(listPublishedFingerprints(session.dramaTitle)).toHaveLength(2);
+    expect(fs.readdirSync(outDir)).toHaveLength(2);
   }, 60_000);
 
   it("[M1/M2] 混剪剪映草稿遇到损坏/过短 BGM 安全跳过，合法 20ms 尾段 BGM 不被丢弃", async () => {

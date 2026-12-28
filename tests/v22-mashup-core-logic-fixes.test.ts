@@ -28,14 +28,14 @@ import {
 } from "../src/main/duanju/mashup-chain-solver";
 import { buildEndingPoolBySource } from "../src/main/duanju/mashup-candidate-pools";
 import { buildDedupRecipe, computeWallClockDurationSec } from "../src/main/duanju/mashup-policy";
-import { sanitizeClipJoinSeams } from "../src/main/duanju/mashup-seam-gate";
+import { sanitizeClipJoinSeams, snapClipSeamsToAvoidFlashFrames } from "../src/main/duanju/mashup-seam-gate";
 import {
   buildVerifiedSplicePoints,
   evaluateSpliceContinuity,
 } from "../src/main/duanju/mashup-splice-aligner";
 import type { SubtitleLine } from "../src/main/duanju/subtitle-extractor";
 import { applyCriticReviewsToClips, formatSourceTranscriptForAi, snapBoundaryToSilenceGap } from "../src/main/duanju/mashup-director-agents";
-import { reconcileClipsAfterPostProcessing, planMashupClips, refreshMashupClipOriginality, resolvePostGateEndingCollisions } from "../src/main/duanju/mashup-planner";
+import { auditPlannedMashupTails, reconcileClipsAfterPostProcessing, planMashupClips, refreshMashupClipOriginality, resolvePostGateEndingCollisions } from "../src/main/duanju/mashup-planner";
 import {
   loadSessionAnalysisCache,
   repairAllMashupClipsHealth,
@@ -46,6 +46,7 @@ import {
 import { loadMashupSession, saveMashupSession, setStoreDataDirForTests } from "../src/main/storage/app-store";
 import { saveCachedAudioIndex, saveCachedSubtitles } from "../src/main/duanju/analysis-cache";
 import { auditMashupClipsOnRawPcm } from "../src/main/duanju/mashup-seam-gate";
+import { stripMashupCtaTail } from "../src/main/duanju/mashup-analyzer";
 import type { MashupPlanSessionDto } from "../src/shared/duanju-ipc";
 import { exportMashupSessionToJianyingDraft, exportMashupSessionToMp4 } from "../src/main/duanju/mashup-series";
 import * as ttsHookSynthesizer from "../src/main/duanju/tts-hook-synthesizer";
@@ -504,6 +505,103 @@ describe("v2.2 Mashup core logic fixes: real pre-roll, hook→body seam, next-li
       ],
     ]);
     expect(solveBestChainForPair({ ...common, arcStartSec: 210, endingsBySource: aheadEndings })).toBeNull();
+  });
+
+  it("换源去重保留主源切出后才开始的下句，接力从句首前的静音切入", () => {
+    const clip = makeClip({
+      no: 7,
+      bodySourceIds: ["src_2", "src_3"],
+      midSpliceCount: 1,
+      segments: [seg("body", "src_2", 10.22, 66.50), seg("body_splice", "src_3", 152.08, 224)],
+    });
+    const anchor = "黑板上的都可以随便点的";
+    const subs = new Map([
+      ["src_2", [mkLine(2, 65.44, 66.72, anchor), mkLine(2, 66.72, 67.52, "我吃啥都行")]],
+      ["src_3", [mkLine(3, 151.40, 152.40, anchor), mkLine(3, 152.40, 153.40, "我吃啥都行")]],
+    ]);
+    const audio = new Map<string, EpisodeAudioIndex>([
+      ["src_3", {
+        episodeNum: 3,
+        noiseFloorDb: -34,
+        runs: [
+          { episodeNum: 3, absStartSec: 151.58, absEndSec: 151.98, peakDb: -12 },
+          { episodeNum: 3, absStartSec: 152.22, absEndSec: 153.14, peakDb: -12 },
+          { episodeNum: 3, absStartSec: 153.68, absEndSec: 155.10, peakDb: -12 },
+        ],
+      }],
+    ]);
+    sanitizeClipJoinSeams({ clips: [clip], subtitlesBySourceId: subs, audioBySourceId: audio, diffs: [] });
+
+    expect(clip.segments[1].trimStartSec).toBe(152.08);
+    expect(evaluateSpliceContinuity({
+      sourceAId: "src_2", cutA: clip.segments[0].trimEndSec,
+      sourceBId: "src_3", cutB: clip.segments[1].trimStartSec,
+      matchedText: anchor, subtitlesBySourceId: subs,
+    }).status).toBe("verified");
+  });
+
+  it("换源去重只消除已经完整播过的重复前缀", () => {
+    const clip = makeClip({
+      bodySourceIds: ["a", "b"], midSpliceCount: 1,
+      segments: [seg("body", "a", 0, 60), seg("body_splice", "b", 80, 170)],
+    });
+    const subs = new Map([
+      ["a", [mkLine(1, 59, 60, "我吃啥都行")]],
+      ["b", [mkLine(2, 80.2, 81.2, "我吃啥都行"), mkLine(2, 81.6, 82.5, "你看着点就好")]],
+    ]);
+    sanitizeClipJoinSeams({ clips: [clip], subtitlesBySourceId: subs, audioBySourceId: new Map(), diffs: [] });
+    expect(clip.segments[1].trimStartSec).toBeGreaterThan(81.2);
+    expect(clip.segments[1].trimStartSec).toBeLessThan(81.6);
+  });
+
+  it("换源去重前若音轨峰越过下句，回退到字幕点不能沿用该峰的兼容结论", () => {
+    const srcA = makeSource("a", 100);
+    const srcB = makeSource("b", 100);
+    const lines = [
+      mkLine(1, 49, 50, "黑板上的都可以随便点的"),
+      mkLine(1, 50.4, 51.4, "我吃啥都行"),
+    ];
+    const wave = makeSyntheticWave(1000);
+    const delayed = new Float32Array(1000);
+    delayed.set(wave.subarray(0, 988), 12); // 10 Hz 音轨峰落在 B 源下句开始后 0.92 秒
+    const { splicePoints } = buildVerifiedSplicePoints({
+      activeSources: [srcA, srcB],
+      subtitlesBySourceId: new Map([
+        ["a", lines],
+        ["b", lines.map((line) => ({ ...line, episodeNum: 2 }))],
+      ]),
+      audioBySourceId: new Map(),
+      energyVecsBySourceId: new Map([["a", wave], ["b", delayed]]),
+    });
+
+    expect(splicePoints).toHaveLength(1);
+    expect(splicePoints[0].timeB).toBe(50.12);
+    expect(splicePoints[0].compatible).toBe(false);
+    expect(splicePoints[0].audioCorr).toBeUndefined();
+  });
+
+  it("换源去重终检在没有原始波形时也不能删掉未播出的下一句", async () => {
+    const anchor = "黑板上的都可以随便点的";
+    const clip = makeClip({
+      bodySourceIds: ["a", "b"], midSpliceCount: 1,
+      segments: [seg("body", "a", 10.22, 66.5), seg("body_splice", "b", 152.08, 224)],
+    });
+    const { clips } = await auditAndRepairMashupClips({
+      clips: [clip],
+      sources: [makeSource("a", 90), makeSource("b", 250)],
+      splicePoints: [{
+        sourceIdA: "a", sourceIdB: "b", timeA: 66.5, timeB: 152.08, matchedText: anchor,
+        postSilenceSec: 0.4, compatible: true, audioCorr: 0.82,
+      }],
+      subtitlesBySourceId: new Map([
+        ["a", [mkLine(1, 65.44, 66.72, anchor), mkLine(1, 66.72, 67.52, "我吃啥都行")]],
+        ["b", [mkLine(2, 151.4, 152.4, anchor), mkLine(2, 152.4, 153.4, "我吃啥都行")]],
+      ]),
+      audioBySourceId: new Map(), hardMinSec: 120, softUpperSec: 240,
+      diffs: [], checkVisualTail: false, skipAudioDecode: true,
+    });
+    expect(clips[0].segments[1].trimStartSec).toBe(152.08);
+    expect(clips[0].health?.checks.find((c) => c.gate === "seam_repeat")?.status).toBe("pass");
   });
 
   it("问题3：evaluateSpliceContinuity 能识别「下一句接到很后面」与「切点越过下句」", () => {
@@ -1664,6 +1762,169 @@ describe("I14/C4: Oracle 片中摘取无字幕索引不得给 pass/100", () => {
   });
 });
 
+describe("跨源完整句接缝", () => {
+  const lines = [
+    mkLine(6, 0, 3.76, "女孩刚租下房子"),
+    mkLine(6, 3.76, 6.16, "对面邻居素质低下"),
+    mkLine(6, 6.16, 8.04, "奶奶带着儿子和孙子"),
+    mkLine(6, 8.04, 10.16, "就用激光笔照进卧室"),
+  ];
+  const audio: EpisodeAudioIndex = {
+    episodeNum: 6, noiseFloorDb: -54,
+    runs: [
+      { episodeNum: 6, absStartSec: 6.2, absEndSec: 7.8, peakDb: -12 },
+      { episodeNum: 6, absStartSec: 8.08, absEndSec: 9.78, peakDb: -11 },
+    ],
+  };
+
+  it("末字幕 8040ms 后紧接新句时，落在 7800ms 收声之后、下一句之前", () => {
+    const excerpt = buildSnappedHookExcerpt(lines, 0, 8, 2.2, 10, audio);
+    expect(excerpt?.lines).toEqual(lines.slice(0, 3));
+    expect(excerpt?.end).toBe(7.98);
+    expect(buildSnappedHookExcerpt(lines, 0, 8, 2.2, 10)?.end).toBe(8.04);
+  });
+
+  it("跨源旧切点 8180ms 延至 9920ms 超窗，回退到上一段收声后的间隙", () => {
+    const clip = makeClip({ segments: [seg("hook", "src_6", 0, 8.18), seg("body", "src_1", 0, 150)] });
+    const diffs: CutMutationDiffDto[] = [];
+    sanitizeClipJoinSeams({
+      clips: [clip], subtitlesBySourceId: new Map([["src_6", lines]]),
+      audioBySourceId: new Map([["src_6", audio]]), diffs,
+    });
+    expect(clip.segments[0].trimEndSec).toBe(7.98);
+    expect(clip.hookDurationSec).toBe(7.98);
+    expect(diffs[0].afterValue).toContain("7.98");
+  });
+
+  it("正片 21s 的字幕横跨 22040ms 停顿，须从下一完整句开头接入", () => {
+    const bodyAudio: EpisodeAudioIndex = {
+      episodeNum: 1, noiseFloorDb: -30,
+      runs: [
+        { episodeNum: 1, absStartSec: 19.38, absEndSec: 21.9, peakDb: -15 },
+        { episodeNum: 1, absStartSec: 22.08, absEndSec: 23.72, peakDb: -14 },
+        { episodeNum: 1, absStartSec: 24.64, absEndSec: 24.88, peakDb: -14 },
+      ],
+    };
+    const clip = makeClip({ segments: [seg("hook", "src_6", 0, 7.98), seg("body", "src_1", 21, 150)] });
+    sanitizeClipJoinSeams({
+      clips: [clip],
+      subtitlesBySourceId: new Map([["src_6", lines], ["src_1", [
+        mkLine(1, 20, 21, "对面一家三口"),
+        mkLine(1, 21, 24, "已经在窗前僵硬地挂了三天"),
+        mkLine(1, 24, 26, "陈警官取走了我的窗膜"),
+      ]]]),
+      audioBySourceId: new Map([["src_6", audio], ["src_1", bodyAudio]]), diffs: [],
+    });
+    expect(clip.segments[1].trimStartSec).toBe(23.96);
+    expect(clip.segments[0].trimEndSec).toBe(7.98);
+  });
+
+  it("没有可用间隙时拒绝跨源前贴，同源原子边界与正常前贴仍可用", () => {
+    const continuous = { ...audio, runs: [{ ...audio.runs[0], absStartSec: 3, absEndSec: 10 }] };
+    const clips = [
+      makeClip({ no: 1, segments: [seg("hook", "src_6", 0, 8.18), seg("body", "src_1", 0, 150)] }),
+      makeClip({ no: 2, segments: [seg("hook", "src_6", 0, 8.18), seg("body", "src_6", 8.18, 150)] }),
+      makeClip({ no: 3, segments: [seg("hook", "src_6", 0, 10.2), seg("body", "src_1", 0, 150)] }),
+    ];
+    sanitizeClipJoinSeams({
+      clips, subtitlesBySourceId: new Map(), audioBySourceId: new Map([["src_6", continuous]]), diffs: [],
+    });
+    expect(clips.map((clip) => clip.no)).toEqual([2, 3]);
+    expect(clips[0].segments[0].trimEndSec).toBe(10.14);
+    expect(clips[0].segments[1].trimStartSec).toBe(10.14);
+    expect(clips[1].segments[0].trimEndSec).toBe(10.2);
+  });
+
+  it("不能为收紧空白跳过数句，也不能把正常切点推到紧邻下句", () => {
+    const clips = [
+      makeClip({ segments: [seg("hook", "src_4", 0, 11.92), seg("body", "src_1", 0, 150)] }),
+    ];
+    const runs = [[5.1, 6.14], [10.52, 10.84], [11.98, 14.56]].map(([absStartSec, absEndSec]) =>
+      ({ episodeNum: 4, absStartSec, absEndSec, peakDb: -11 }));
+    sanitizeClipJoinSeams({
+      clips, diffs: [],
+      subtitlesBySourceId: new Map([["src_4", [
+        mkLine(4, 10, 11.8, "好马上派过去了解情况"),
+        mkLine(4, 11.8, 13.36, "陈警官带着我走到对面楼"),
+      ]]]),
+      audioBySourceId: new Map([["src_4", { episodeNum: 4, noiseFloorDb: -28, runs }]]),
+    });
+    expect(clips[0].segments[0].trimEndSec).toBe(11.8);
+  });
+
+  it("防闪帧不能把前贴拉回收声前，不能吃掉正片开头或已验证的片尾缓冲", () => {
+    const clip = makeClip({ segments: [seg("hook", "src_6", 0, 7.98), seg("body", "src_1", 23.96, 150.85)] });
+    const bodyAudio: EpisodeAudioIndex = {
+      episodeNum: 1, noiseFloorDb: -30,
+      runs: [
+        { episodeNum: 1, absStartSec: 24, absEndSec: 25, peakDb: -14 },
+        { episodeNum: 1, absStartSec: 149, absEndSec: 150.58, peakDb: -14 },
+      ],
+    };
+    snapClipSeamsToAvoidFlashFrames({
+      clips: [clip], diffs: [],
+      sceneCutsBySourceId: new Map([["src_6", [7.82]], ["src_1", [24.01, 150.75]]]),
+      audioBySourceId: new Map([["src_6", audio], ["src_1", bodyAudio]]),
+    });
+    expect(clip.segments.map((s) => [s.trimStartSec, s.trimEndSec])).toEqual([[0, 7.98], [23.96, 150.85]]);
+  });
+
+  it("旧切点已经落在同一句内的换气处，也须恢复到完整句入口", () => {
+    const clip = makeClip({ segments: [seg("hook", "src_6", 0, 7.98), seg("body", "src_1", 22.04, 150)] });
+    const runs = [[19.38, 21.9], [22.08, 23.72], [24.64, 24.88]].map(([absStartSec, absEndSec]) =>
+      ({ episodeNum: 1, absStartSec, absEndSec, peakDb: -14 }));
+    sanitizeClipJoinSeams({
+      clips: [clip], diffs: [],
+      subtitlesBySourceId: new Map([["src_1", [
+        mkLine(1, 21, 24, "已经在窗前僵硬地挂了三天"),
+        mkLine(1, 24, 26, "陈警官取走了我的窗膜"),
+      ]]]),
+      audioBySourceId: new Map([["src_1", { episodeNum: 1, noiseFloorDb: -30, runs }]]),
+    });
+    expect(clip.segments[1].trimStartSec).toBe(23.96);
+  });
+
+  it("长配乐段覆盖下一个完整句时，拒绝跳过它后从后半句起播", () => {
+    const clips = [makeClip({ segments: [seg("hook", "src_6", 0, 7.98), seg("body", "src_2", 15, 150)] })];
+    const runs = [[12, 18.36], [18.6, 19.18]].map(([absStartSec, absEndSec]) =>
+      ({ episodeNum: 2, absStartSec, absEndSec, peakDb: -10 }));
+    sanitizeClipJoinSeams({
+      clips, diffs: [],
+      subtitlesBySourceId: new Map([["src_2", [
+        mkLine(2, 15, 17.08, "已经在窗前僵硬地挂了三天"),
+        mkLine(2, 17.08, 18.52, "陈警官取走了我的窗膜"),
+        mkLine(2, 18.52, 19.72, "带回去化验"),
+      ]]]),
+      audioBySourceId: new Map([["src_2", { episodeNum: 2, noiseFloorDb: -26, runs }]]),
+    });
+    expect(clips).toHaveLength(0);
+  });
+
+  it("上一句尚未收声且没有边界时不能生成跨源摘录，短句可在窗口内补齐", () => {
+    const continuous = { ...audio, runs: [{ ...audio.runs[0], absStartSec: 3, absEndSec: 10 }] };
+    expect(buildSnappedHookExcerpt(lines, 0, 8, 2.2, 10, continuous)).toBeNull();
+    const clip = makeClip({ segments: [seg("hook", "src_6", 0, 7.5), seg("body", "src_1", 0, 150)] });
+    sanitizeClipJoinSeams({
+      clips: [clip], diffs: [],
+      subtitlesBySourceId: new Map([["src_6", lines]]), audioBySourceId: new Map([["src_6", audio]]),
+    });
+    expect(clip.segments[0].trimEndSec).toBe(7.98);
+  });
+
+  it.each([false, true])("只去掉跨源前贴真正播放过的重句，保留切出后才起音的正片首句（已播 %s）", (played) => {
+    const shared = "这笔十六亿遗产今天必须当场宣读";
+    const clip = makeClip({ segments: [seg("hook", "a", 0, 7.68), seg("body", "b", 8, 128)] });
+    sanitizeClipJoinSeams({
+      clips: [clip], diffs: [], audioBySourceId: new Map(),
+      subtitlesBySourceId: new Map([
+        ["a", [mkLine(1, 5, 7.5, played ? shared : "全场瞬间炸锅"), mkLine(1, 8, 12.4, shared)]],
+        ["b", [mkLine(2, 8, 12.4, shared), mkLine(2, 12.6, 15, "这里还有一份协议")]],
+      ]),
+    });
+    expect(clip.segments[1].trimStartSec).toBe(played ? 12.46 : 8);
+  });
+});
+
 describe("I14/C5: 同源连续 hook→body 原子边界同步", () => {
   it("人声段 4.8–5.4s、hook 0–5s、body 从 5s 开始 → 原子同步至 5.54s，prev.trimEndSec === next.trimStartSec", () => {
     const clip = makeClip({
@@ -1973,6 +2234,374 @@ function seg(role: "hook" | "body" | "body_splice", sourceId: string, start: num
     trimStartSec: start, trimEndSec: end, durationSec: end - start,
     sourceWidth: 1080, sourceHeight: 1920, gainDb: 0 } as const;
 }
+
+describe("R13 换尾后的原片 PCM 证据", () => {
+  async function fixture() {
+    const dir = round2TempDir();
+    const sources = ["a", "b", "old"].map((id) => {
+      const filePath = path.join(dir, id + ".mp4");
+      fs.writeFileSync(filePath, "PCM fixture");
+      return makeSource(id, 200, { filePath });
+    });
+    const segment = (role: "hook" | "body" | "body_splice", id: string, start: number, end: number) =>
+      ({ ...seg(role, id, start, end), filePath: path.join(dir, id + ".mp4") });
+    const audioBySourceId = new Map<string, EpisodeAudioIndex>(sources.map(({ id }) => [id, {
+      episodeNum: 1, noiseFloorDb: -34,
+      runs: [150, 170].map((t) => ({ episodeNum: 1, absStartSec: t - 2, absEndSec: t - 0.28, peakDb: -10 })),
+    }]));
+    const subtitlesBySourceId = new Map(sources.map(({ id }) => [id, [
+      mkLine(1, 57, 59.7, "你听见门外的声音了吗"), mkLine(1, 61, 63, "我先出去看一下"),
+      mkLine(1, 148, 149.72, "他怎么会在这里"), mkLine(1, 168, 169.72, "遗嘱竟然是伪造的"),
+    ]]));
+    const opts = { sources, audioBySourceId, subtitlesBySourceId, splicePoints: [], checkVisualTail: false,
+      energyVecsBySourceId: new Map(sources.map(({ id }) => [id, id === "old" ? new Float32Array(0) : makeSyntheticWave(2000)])) };
+    const clip = makeClip({ hookSourceId: "a", bodySourceIds: ["a"], hookOrigin: "source_opening_fallback",
+      segments: [segment("hook", "a", 0, 5), segment("body", "a", 5, 150)], hookDurationSec: 5,
+      endText: "他怎么会在这里", audioCheckStatus: "pass", audioNote: "旧尾已验证",
+      dedupRecipe: { ...buildDedupRecipe(1, "hook_swap", false), speedRatio: 1 } });
+    // 只固定待终检的排片及解码输入。包络两处均干净，原片旧尾通过，新尾仅有 0.22s 句间隙。
+    const decode = vi.spyOn(await import("../src/main/media/ffmpeg"), "decodeMono16kPcm");
+    const pcm = (clean: boolean) => {
+      const samples = new Int16Array(160 * 320).fill(12000, 70 * 320, 103 * 320);
+      return clean ? samples : samples.fill(12000, 113 * 320);
+    };
+    const plan = async (lockedClips: MashupClipDto[] = []) => {
+      vi.spyOn(await import("../src/main/duanju/mashup-chain-solver"), "solveMashupMatrixForGroup")
+        .mockReturnValue({ clips: [clip], nextClipNo: clip.no + 1 });
+      return planMashupClips({ ...opts, lockedClips, dramaTitle: "换尾复核", audioIndex: [], outros: [],
+        minDurationSec: 120, maxDurationSec: 240, clipCount: 1 + lockedClips.length, depthMode: "hook_swap",
+        orientationMode: "force_portrait", useAiRanking: false, enableTransitionWhoosh: false });
+    };
+    return { opts, clip, segment, decode, pcm, plan };
+  }
+
+  function expectWarning(result: Awaited<ReturnType<typeof planMashupClips>>, status = "failed") {
+    const clip = result.clips.find((c) => !c.locked)!;
+    expect(clip).toMatchObject({ audioCheckOk: false, audioCheckStatus: status });
+    expect(clip.audioNote).toContain(status === "failed" ? "0.22s" : "解码异常");
+    expect(clip.health?.checks.filter((c) => c.gate === "audio_cut_clean")).toEqual([
+      expect.objectContaining({ status: "repaired_warn", message: clip.audioNote }),
+    ]);
+    expect(result.healthSummary?.gatePassRates.audio_cut_clean).toEqual({ passed: 0, repaired: 1, blocked: 0 });
+    expect(result.healthSummary?.avgHealthScore).toBe(clip.health?.score);
+    expect(result.validation.audioPassCount).toBe(0);
+    return clip;
+  }
+
+  it.each([false, true])("单源或第二棒回退清除旧证据并按新原片计分（第二棒 %s）", async (second) => {
+    const { opts, clip, segment, decode, pcm, plan } = await fixture();
+    const id = second ? "b" : "a";
+    clip.segments = [clip.segments[0], segment("body", "a", 5, second ? 60 : 90),
+      ...(second ? [segment("body_splice", "b", 60, 90)] : []), segment("body_splice", "old", 90, 150)];
+    clip.bodySourceIds = second ? ["a", "b", "old"] : ["a", "old"];
+    clip.midSpliceCount = second ? 2 : 1;
+    const oracle = await auditAndRepairMashupClips({ ...opts, clips: [structuredClone(clip)], diffs: [],
+      hardMinSec: 120, softUpperSec: 260, skipAudioDecode: true });
+    expect(oracle.clips[0]).toMatchObject({ audioCheckOk: false, audioCheckStatus: "unverified", midSpliceCount: second ? 1 : 0 });
+    expect(oracle.clips[0].audioNote).not.toBe(clip.audioNote);
+    decode.mockImplementation(async (file) => pcm(path.basename(file) === "old.mp4"));
+    const final = expectWarning(await plan());
+    expect(final.bodySourceIds).toEqual(second ? ["a", "b"] : ["a"]);
+    const tail = final.segments[final.segments.length - 1];
+    expect(path.basename(decode.mock.calls[0][0])).toBe("old.mp4");
+    expect(tail.sourceId).toBe(id);
+    expect(decode).toHaveBeenCalledWith(tail.filePath, expect.objectContaining({ startSec: tail.trimEndSec - 2.2 }));
+    expect(final.health?.score).toBe(84);
+  });
+
+  it("后置防撞换尾即使包络通过也要重验落盘时间，并重建体检及批次汇总", async () => {
+    const { clip, decode, pcm, plan } = await fixture();
+    const locked = { ...structuredClone(clip), no: 1, locked: true, audioCheckOk: false,
+      audioCheckStatus: "unverified" as const, audioNote: "尚未实测" };
+    clip.no = 2;
+    decode.mockImplementation(async (_, range) => pcm((range?.startSec ?? 0) < 155));
+    const final = expectWarning(await plan([locked]));
+    expect(final.segments[1].trimEndSec).toBeCloseTo(170, 1);
+    expect(decode.mock.calls.map(([, range]) => range?.startSec)).toEqual([147.8, final.segments[1].trimEndSec - 2.2]);
+    expect(final.health?.score).toBe(92);
+  });
+
+  it("锁定条的人工末句、时长、PCM 及体检快照全程冻结", async () => {
+    const { clip, decode, pcm, plan } = await fixture();
+    const locked = { ...structuredClone(clip), no: 7, locked: true, totalDurationSec: 169.9, endText: "人工校正的结尾",
+      health: { status: "pass" as const, score: 100, checks: [], repairedCount: 0, warnings: [], blockedReasons: [],
+        checkedAt: "2026-01-01T00:00:00.000Z" } };
+    locked.segments[1].trimEndSec = 170;
+    locked.segments[1].durationSec = 165;
+    const before = structuredClone(locked);
+    clip.no = 8;
+    decode.mockResolvedValue(pcm(true));
+    const result = await plan([locked]);
+    expect(result.clips.find((c) => c.locked)).toStrictEqual(before);
+    expect(locked).toStrictEqual(before);
+    expect(decode.mock.calls.map(([, range]) => range?.startSec)).toEqual([147.8, 147.8]);
+  });
+
+  it("未采纳 +0.10s 微调时按实际切点报 0.02s，不沿用候选的 0.32s", async () => {
+    const { opts, clip, decode } = await fixture();
+    // 切点第 110 帧，113 帧后暂静，129 帧再开口。115 帧仅是探测候选。
+    decode.mockResolvedValue(new Int16Array(160 * 320).fill(12000, 70 * 320, 114 * 320).fill(12000, 129 * 320));
+    const result = await auditMashupClipsOnRawPcm({ ...opts, clips: [clip], hardMinSec: 120, softUpperSec: 260 });
+    expect(result.diffs).toEqual([]);
+    expect(result.clips[0].segments[1].trimEndSec).toBe(150);
+    expect(result.clips[0].audioCheckStatus).toBe("failed");
+    expect(result.clips[0].audioNote).toContain("0.02s");
+    expect(result.clips[0].audioNote).not.toContain("0.32s");
+  });
+
+  it("最终解码异常时撤销先前通过，不以包络冒充原片已验证", async () => {
+    const { decode, pcm, plan } = await fixture();
+    decode.mockResolvedValueOnce(pcm(true)).mockRejectedValue(new Error("decode failed"));
+    const final = expectWarning(await plan(), "unverified");
+    expect(final.health?.score).toBe(92);
+  });
+});
+
+describe("R7 原片 PCM 备选尾点复验", () => {
+  async function checkTails(
+    ends: number[], gaps: Array<number | "shortTail" | "decodeError">,
+    otherClips: MashupClipDto[] = [], hookStart?: number, nextLine = false,
+  ) {
+    const filePath = path.join(round2TempDir(), "pcm.mp4");
+    fs.writeFileSync(filePath, "mock decoded PCM");
+    const ffmpeg = await import("../src/main/media/ffmpeg");
+    const decode = vi.spyOn(ffmpeg, "decodeMono16kPcm").mockImplementation(async () => {
+      const pcm = new Int16Array(16_000 * 3.2);
+      // 20ms 帧，切点在第 110 帧，句尾在第 102 帧。0.45s 向上取整到第 23 帧。
+      const gap = gaps.shift() ?? 0.22;
+      if (gap === "decodeError") throw new Error("decode error");
+      const lastVoice = gap === "shortTail" ? 105 : 102;
+      pcm.fill(12000, 70 * 320, (lastVoice + 1) * 320);
+      pcm.fill(12000, (lastVoice + Math.ceil((gap === "shortTail" ? 0.5 : gap) / 0.02)) * 320);
+      return pcm;
+    });
+    const source = makeSource("src_a", 300, { filePath });
+    const clip = makeClip({
+      segments: [hookStart ? seg("hook", source.id, hookStart, hookStart + 5) : seg("hook", "src_h", 0, 5),
+        { ...seg("body", source.id, 5, 150), filePath }],
+      dedupRecipe: { ...buildDedupRecipe(1, "hook_swap", false), speedRatio: 1 },
+      endText: "今天我就要回家",
+    });
+    const allEnds = [...new Set([150, ...ends])].sort((a, b) => a - b);
+    const quote = (end: number) => end === 150 ? clip.endText : `证据编号${end}`;
+    const result = await auditPlannedMashupTails({
+      clips: [clip, ...otherClips], sources: [source], hardMinSec: 120, softUpperSec: 240,
+      audioBySourceId: new Map([[source.id, { episodeNum: 1, noiseFloorDb: -34,
+        runs: allEnds.map((end) => ({ episodeNum: 1, absStartSec: end - 2, absEndSec: end - 0.25, peakDb: -10 })) }]]),
+      subtitlesBySourceId: new Map([
+        [source.id, allEnds.map((end) => mkLine(1, end - 2, end - 0.25, quote(end)))
+          .concat(nextLine ? [mkLine(1, 159.92, 161.2, "等一下")] : []).sort((a, b) => a.absStartSec - b.absStartSec)],
+        ["src_b", [mkLine(2, 180, 181.75, "我不清楚发生了什么")]],
+      ]),
+      endingsBySource: new Map([[source.id, ends.map((endSec) => ({
+        sourceId: source.id, endSec, cleanTail: true, score: 8, quote: quote(endSec), reason: "台词", aiPicked: false,
+      }))]]),
+    });
+    return { ...result, decode };
+  }
+
+  it("包络假干净，实测 0.22s，第二个合规备选实测 ≥0.45s 后同步末句和时长并消除告警", async () => {
+    const { clips: [clip], decode, diffs } = await checkTails([160, 170, 180], [0.22, 0.32, 0.45]);
+    expect(decode).toHaveBeenCalledTimes(3);
+    expect(clip.segments[1].trimEndSec).toBe(170);
+    expect(clip.totalDurationSec).toBe(170);
+    expect(clip.endText).toBe("证据编号170");
+    expect(clip.audioCheckStatus).toBe("pass");
+    expect(clip.audioCheckOk).toBe(true);
+    expect(clip.audioNote).not.toContain("未达到");
+    expect(diffs).toHaveLength(1);
+  });
+
+  it.each([
+    { reason: "同源备选全部短间隔，额外解码至多四次", ends: [160, 170, 180, 190, 200], attempts: 4 },
+    { reason: "没有备选", ends: [], attempts: 0 },
+  ])("$reason，保留原保底和实测警告", async ({ ends, attempts }) => {
+    const { clips, decode, diffs } = await checkTails(ends, [0.22, 0.32, 0.26, 0.28, 0.34, 0.46]);
+    expect(decode).toHaveBeenCalledTimes(1 + attempts);
+    expect(clips).toHaveLength(1);
+    expect(clips[0].segments[1].trimEndSec).toBe(150);
+    expect(clips[0].audioCheckStatus).toBe("failed");
+    expect(clips[0].audioNote).toContain("0.22s");
+    expect(diffs).toEqual([]);
+  });
+
+  it("撞锁定尾、时长越界或覆盖同源倒叙前贴的备选均不解码", async () => {
+    const locked = makeClip({ no: 2, locked: true, segments: [seg("body", "src_a", 5, 163)] });
+    const { clips, decode } = await checkTails([160, 115, 250, 190], [0.22, 0.46], [locked], 185);
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(clips[0].segments[1].trimEndSec).toBe(150);
+    expect(clips[0].audioNote).toContain("0.22s");
+    expect(clips[1].segments[0].trimEndSec).toBe(163);
+  });
+
+  it("同源邻近的干净句尾只为 PCM 复验保留，主排仍按原防撞间距去重", () => {
+    round2TempDir();
+    const src = makeSource("src_2", 120.14, { bodyEndSec: 120.14 });
+    const pools = buildEndingPoolBySource({
+      activeSources: [src], screenwriter: null,
+      subtitlesBySourceId: new Map([[src.id, [
+        mkLine(2, 113.76, 114.68, "你们翻我包干什么"),
+        mkLine(2, 114.68, 116.08, "难道是有人把钱放我包里了"),
+        mkLine(2, 116.08, 116.8, "我不要钱的"),
+        mkLine(2, 117.52, 118.52, "我已经很知足了"),
+        mkLine(2, 118.76, 120.04, "怎么可能"),
+      ]]]),
+      audioBySourceId: new Map([[src.id, { episodeNum: 2, noiseFloorDb: -34,
+        runs: [[113.66, 114.56], [114.8, 115.86], [116.26, 116.74], [116.94, 118.4], [118.78, 120.1]]
+          .map(([absStartSec, absEndSec]) => ({ episodeNum: 2, absStartSec, absEndSec, peakDb: -10 })) }]]),
+    });
+    expect(pools.endingsBySource.get(src.id)?.map((e) => e.endSec)).not.toContain(118.65);
+    expect(pools.pcmEndingsBySource.get(src.id)?.map((e) => e.endSec)).toContain(118.65);
+  });
+
+  it("跨源字幕不一致也避让锁定条目人工校正的真实结尾", async () => {
+    const locked = makeClip({ no: 2, locked: true, segments: [seg("body", "src_b", 0, 182)], endText: "证据编号160" });
+    const { clips, decode } = await checkTails([160], [0.22, 0.45], [locked]);
+    expect(decode).toHaveBeenCalledOnce();
+    expect(clips[0].segments[1].trimEndSec).toBe(150);
+    expect(clips[0].audioNote).toContain("0.22s");
+  });
+
+  it("主候选句尾仅 0.10s，首个备选解码异常时仍可选第二个实测通过的尾点", async () => {
+    const { clips, diffs } = await checkTails([160, 170], ["shortTail", "decodeError", 0.45]);
+    expect(diffs[0].reason).toContain("0.10s");
+    expect(clips[0].segments[1].trimEndSec).toBe(170);
+    expect(clips[0].audioCheckStatus).toBe("pass");
+  });
+
+  it("不能挪进下一句已开口的字幕区间，即使合并包络没有检出该句", async () => {
+    const { clips, decode } = await checkTails([160, 170], [0.22, 0.46], [], undefined, true);
+    expect(decode).toHaveBeenCalledTimes(2);
+    expect(clips[0].segments[1].trimEndSec).toBe(170);
+  });
+});
+
+describe("R9 持续口播引导尾", () => {
+  it("局部转写把提前的融合字幕分成剧情对白和引导口播，保留 221.75s 的对白并在 222s 切镜处收尾", async () => {
+    const src = makeSource("src_5", 224.38, {
+      filePath: path.join(round2TempDir(), "episode.mp4"), bodyStartSec: 6.46, sceneCutTimes: [220, 222],
+    });
+    const ffmpeg = await import("../src/main/media/ffmpeg");
+    const asr = await import("../src/main/duanju/subtitle-extractor");
+    vi.spyOn(ffmpeg, "runFfmpegStderr").mockResolvedValue("");
+    vi.spyOn(asr, "readLocalWhisperTail").mockResolvedValue([
+      mkLine(5, 221, 222, "由油架法务强制之行吗"),
+      mkLine(5, 222, 222.84, "点击下风"),
+      mkLine(5, 222.84, 224.2, "观看视频前级"),
+    ]);
+    await stripMashupCtaTail(src, [
+      mkLine(5, 220.28, 221.28, "由刘家法务强制执行吗"),
+      mkLine(5, 221.28, 223.28, "点击下风关看士兵前级"),
+    ], { episodeNum: 5, noiseFloorDb: -34, runs: [
+      { episodeNum: 5, absStartSec: 220, absEndSec: 224.2, peakDb: -3 },
+    ] });
+    expect(src).toMatchObject({ bodyEndSec: 222, ctaTrimStartSec: 222, usableBodySec: 215.54, ctaDetected: true });
+    expect(src.ctaText).toContain("点击下风");
+  });
+
+  it.each([
+    "我点击了监控回放，才知道是谁",
+    "医生让他观看视频",
+    "我们下一集再看吧",
+    "他点击屏幕观看视频，下一集讲真相",
+    "我点击下方的按钮，才看到证据",
+    "他刚才说点击下风关看士兵前级是什么意思",
+    "由刘家法务强制执行吗",
+  ])("末段持续对白或纯切镜不剥离：%s", async (text) => {
+    const src = makeSource("src_5", 224.38, { filePath: path.join(round2TempDir(), "episode.mp4"), sceneCutTimes: [222] });
+    vi.spyOn(await import("../src/main/media/ffmpeg"), "runFfmpegStderr").mockResolvedValue("");
+    const asr = vi.spyOn(await import("../src/main/duanju/subtitle-extractor"), "readLocalWhisperTail").mockResolvedValue([]);
+    await stripMashupCtaTail(src, [mkLine(5, 221.28, 223.28, text)], {
+      episodeNum: 5, noiseFloorDb: -34, runs: [{ episodeNum: 5, absStartSec: 221, absEndSec: 224.2, peakDb: -4 }],
+    });
+    expect(src).toMatchObject({ bodyEndSec: 224.38, ctaDetected: false, ctaText: "" });
+    expect(asr).not.toHaveBeenCalled();
+  });
+
+  it.each(["无切镜", "没有识别结果", "识别失败", "仍是剧情", "口播偏离切镜"])("疑似误字但%s，不按字幕起点删剧情", async (kind) => {
+    const src = makeSource("src_5", 224.38, {
+      filePath: path.join(round2TempDir(), "episode.mp4"), sceneCutTimes: kind === "无切镜" ? [] : [222],
+    });
+    vi.spyOn(await import("../src/main/media/ffmpeg"), "runFfmpegStderr").mockResolvedValue("");
+    const asr = vi.spyOn(await import("../src/main/duanju/subtitle-extractor"), "readLocalWhisperTail");
+    if (kind === "识别失败") asr.mockRejectedValue(new Error("no model"));
+    else if (kind === "没有识别结果") asr.mockResolvedValue([]);
+    else if (kind === "仍是剧情") asr.mockResolvedValue([mkLine(5, 222, 224.2, "点击这里能看视频吗")]);
+    else asr.mockResolvedValue([mkLine(5, kind === "无切镜" ? 222 : 222.8, 224.2, "点击下风观看视频前级")]);
+    await stripMashupCtaTail(src, [mkLine(5, 221.28, 223.28, "点击下风关看士兵前级")], undefined);
+    expect(src).toMatchObject({ bodyEndSec: 224.38, ctaDetected: false });
+  });
+
+  it.each(["點擊下幫臉接關卡完整版", "点击下方观看全集", "点击下方链接", "点击下方链接观看下一集"])("保留明确的片尾字幕剥离：%s", async (text) => {
+    const src = makeSource("src_5", 216.92, { filePath: path.join(round2TempDir(), "episode.mp4"), sceneCutTimes: [210] });
+    vi.spyOn(await import("../src/main/media/ffmpeg"), "runFfmpegStderr").mockResolvedValue("");
+    await stripMashupCtaTail(src, [mkLine(5, 214.16, 216.9, text)], undefined);
+    expect(src).toMatchObject({ bodyEndSec: 214.16, ctaDetected: true });
+  });
+
+  it("普通剧情的补帧文字同时包含点击、观看和视频也不删", async () => {
+    const src = makeSource("src_5", 224.38, { filePath: path.join(round2TempDir(), "episode.mp4"), sceneCutTimes: [222] });
+    vi.spyOn(await import("../src/main/media/ffmpeg"), "runFfmpegStderr").mockResolvedValue("black_start:3.62 black_end:3.75");
+    vi.spyOn(await import("../src/main/duanju/subtitle-extractor"), "readLocalFrameTexts")
+      .mockResolvedValue(["他点击屏幕观看视频", "我点击下方的按钮才看到证据"]);
+    await stripMashupCtaTail(src, [], undefined);
+    expect(src).toMatchObject({ bodyEndSec: 224.38, ctaDetected: false });
+  });
+});
+
+describe("R7 片尾引导卡剥离", () => {
+  it("没有黑闪，末段静音切镜后补帧确认观看全集，按切镜点剥离", async () => {
+    const src = makeSource("src_3", 261.39, { filePath: path.join(round2TempDir(), "episode.mp4"), sceneCutTimes: [259.5] });
+    const ffmpeg = await import("../src/main/media/ffmpeg");
+    const ocr = await import("../src/main/duanju/subtitle-extractor");
+    vi.spyOn(ffmpeg, "runFfmpegStderr").mockResolvedValue("");
+    vi.spyOn(ocr, "readLocalFrameTexts").mockResolvedValue(["觀 看 全 集"]);
+    await stripMashupCtaTail(src, [], {
+      episodeNum: 3, noiseFloorDb: -34, runs: [{ episodeNum: 3, absStartSec: 258.67, absEndSec: 259.33, peakDb: -5 }],
+    });
+    expect(src.bodyEndSec).toBe(259.5);
+    expect(src.ctaDetected).toBe(true);
+  });
+
+  it.each(["普通剧情黑场", "OCR 不可用"])("%s 时保留无引导词的完整正片", async (kind) => {
+    const src = makeSource("src_3", 261.39, { filePath: path.join(round2TempDir(), "episode.mp4"), sceneCutTimes: [259.5] });
+    const ffmpeg = await import("../src/main/media/ffmpeg");
+    const ocr = await import("../src/main/duanju/subtitle-extractor");
+    vi.spyOn(ffmpeg, "runFfmpegStderr").mockResolvedValue("black_start:4.21 black_end:4.41");
+    const read = vi.spyOn(ocr, "readLocalFrameTexts");
+    if (kind === "OCR 不可用") read.mockRejectedValue(new Error("no OCR"));
+    else read.mockResolvedValue(["天已经黑了", "回家吧"]);
+    await stripMashupCtaTail(src, [mkLine(3, 258.67, 259.33, "回家吧")], {
+      episodeNum: 3, noiseFloorDb: -34, runs: [{ episodeNum: 3, absStartSec: 258.67, absEndSec: 259.33, peakDb: -5 }],
+    });
+    expect(read).toHaveBeenCalledOnce();
+    expect(src.bodyEndSec).toBe(261.39);
+    expect(src.ctaDetected).toBe(false);
+    expect(src.ctaText).toBe("");
+  });
+
+  it("合并字幕误读为觀看前級，近黑转场后全帧 OCR 确认点击下方，正片回收到转场", async () => {
+    const filePath = path.join(round2TempDir(), "寒土生繁花 (3).mp4");
+    const src = makeSource("src_3", 261.39, { filePath, bodyStartSec: 8, sceneCutTimes: [254.25, 259.5] });
+    const ffmpeg = await import("../src/main/media/ffmpeg");
+    const ocr = await import("../src/main/duanju/subtitle-extractor");
+    vi.spyOn(ffmpeg, "runFfmpegStderr").mockResolvedValue(
+      "[Parsed_blackdetect_1] black_start:4.210026 black_end:4.243359 black_duration:0.0333333",
+    );
+    const read = vi.spyOn(ocr, "readLocalFrameTexts").mockResolvedValue(["点下", "点击下方", "点击下"]);
+    const audio = { episodeNum: 3, noiseFloorDb: -34, runs: [
+      { episodeNum: 3, absStartSec: 252.66, absEndSec: 259.60, peakDb: -3.3 },
+      { episodeNum: 3, absStartSec: 259.80, absEndSec: 260.64, peakDb: -6.3 },
+    ] };
+    await stripMashupCtaTail(src, [mkLine(3, 258.67, 259.33, "我还打你"), mkLine(3, 260.4, 261.39, "觀看前級")], audio);
+    expect(read).toHaveBeenCalledOnce();
+    expect(src.ctaDetected).toBe(true);
+    expect(src.ctaText).toContain("点击下方");
+    expect(src.bodyEndSec).toBe(259.6);
+    expect(src.ctaTrimStartSec).toBe(259.6);
+    expect(src.usableBodySec).toBe(251.6);
+  });
+});
 
 describe("R2-C4/I12: mined cross-source replay and original cache offsets", () => {
   it("mineHookFromBody rejects cross-source replay before saving, not merely labels it", async () => {
@@ -2543,6 +3172,65 @@ function assertCleanSilenceCut(
     expect(cutSec).toBeLessThanOrEqual(nextRun.absStartSec - 0.04 + 0.001);
   }
 }
+
+describe("R9 按可配对前贴补池", () => {
+  it.each([
+    ["按画质优先", "src_6"], ["首选开场过短", "src_5"], ["没有备用开场", ""], ["备用开场都过短", ""],
+  ])("5 个前贴中倒叙无合法正片，按实际复用容量补池（%s）", async (scenario, selected) => {
+    const dir = round2TempDir();
+    const subtitlesBySourceId = new Map<string, SubtitleLine[]>();
+    const audioBySourceId = new Map<string, EpisodeAudioIndex>();
+    const sources = Array.from({ length: scenario === "没有备用开场" ? 4 : 6 }, (_, i) => {
+      const ep = i + 1;
+      const id = `src_${ep}`;
+      const tooShort = ep > 4 && (scenario === "备用开场都过短" || (ep === 6 && scenario === "首选开场过短"));
+      const lines = Array.from({ length: tooShort ? 0 : 24 }, (_, j) => {
+        // 倒叙在 88s，同源正片须超过 100s，跨源则完全没有时间轴映射。
+        const text = ep === 1 && j === 10 ? "你给我滚出去，这辈子别再回来！" : safeLineText(ep * 1000 + j);
+        return mkLine(ep, 8 + j * 8, 12 + j * 8, text);
+      });
+      subtitlesBySourceId.set(id, lines);
+      audioBySourceId.set(id, {
+        episodeNum: ep, noiseFloorDb: -34,
+        runs: lines.map(({ absStartSec, absEndSec }) => ({ episodeNum: ep, absStartSec, absEndSec, peakDb: -10 })),
+      });
+      return makeSource(id, tooShort ? 1.5 : 205, {
+        bodyEndSec: tooShort ? 1.5 : 203,
+        filePath: path.join(dir, `${id}.mp4`), hasDistinctHook: ep <= 4, hookEndSec: ep <= 4 ? 7.2 : 0,
+        hookText: ep <= 4 ? `片头钩子第${ep}段` : "", qualityScore: ep === 6 ? 94 : 81,
+      });
+    });
+    const { hookPool } = buildHookPoolForGroup({
+      groupSources: sources, groupOrientation: "portrait", canvas: { width: 1080, height: 1920 },
+      grpTargetCount: 10, screenwriter: null, subtitlesBySourceId, audioBySourceId,
+    });
+    expect(hookPool).toHaveLength(5);
+    expect(hookPool.filter((h) => h.isFlashForward)).toHaveLength(1);
+    const result = await planMashupClips({
+      dramaTitle: "按可配对数量补池", sources, splicePoints: [], outros: [], audioIndex: [], audioBySourceId,
+      subtitlesBySourceId, clipCount: 10, minDurationSec: 100, maxDurationSec: 140, depthMode: "hook_swap",
+      orientationMode: "force_portrait", aiQualityMode: "fast_rules", useAiRanking: false,
+      enableTransitionWhoosh: false, checkVisualTail: false,
+    });
+    const count = selected ? 10 : 8;
+    expect(result.clips).toHaveLength(count);
+    expect(result.validation).toMatchObject({ passed: true, uniqueEndings: count, violations: [] });
+    expect(result.warnings.some((w) => w.includes("少于目标"))).toBe(!selected);
+    expect(result.warnings.some((w) => w.includes("已诚实减少产量"))).toBe(!selected);
+    expect(result.clips.filter((c) => c.hookOrigin === "source_opening_fallback").map((c) => c.hookSourceId))
+      .toEqual(selected ? [selected, selected] : []);
+    const uses = new Map<string, number>();
+    for (const clip of result.clips) {
+      expect(["opening_pre_roll", "source_opening_fallback"]).toContain(clip.hookOrigin);
+      expect(clip.hookToBodyBridge?.label).not.toContain("倒叙越点");
+      expect(() => assertNoBlockedClipsForExport([clip])).not.toThrow();
+      const last = clip.segments.at(-1)!;
+      assertCleanSilenceCut(last.sourceId, last.trimEndSec, audioBySourceId);
+      uses.set(clip.hookSourceId, (uses.get(clip.hookSourceId) ?? 0) + 1);
+    }
+    expect(Math.max(...uses.values())).toBeLessThanOrEqual(2);
+  });
+});
 
 describe("v2.2.1 根治回归：前贴池按目标条数动态扩容 + 终检后置结尾防撞避让 + 既有撞尾会话一键化解", () => {
   it("15 条目标：仅 4 条真前贴的 6 条 300s 源经倒叙动态配额/二档补池/开场兜底补齐后，真实产出 15 条唯一结尾可导出成片", async () => {

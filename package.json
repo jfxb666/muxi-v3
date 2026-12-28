@@ -1,6 +1,6 @@
 {
   "name": "muxi-v3",
-  "version": "2.3.2",
+  "version": "2.4.0",
   "private": true,
   "author": "MUXI",
   "description": "MUXI — 人人可用的本地化短剧批量剪辑工具",
@@ -11,6 +11,10 @@
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint src tests e2e --max-warnings 0",
     "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:media": "vitest run --project media",
+    "test:e2e": "playwright test e2e/packaged-three-step.spec.ts",
     "test:watch": "vitest",
     "eval:golden": "tsc -p tsconfig.main.json && node scripts/eval-golden.mjs",
     "eval:golden:real": "tsc -p tsconfig.main.json && node scripts/eval-golden.mjs --real",

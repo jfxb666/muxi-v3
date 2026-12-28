@@ -23,6 +23,7 @@ import { auditAndRepairMashupClips, buildHealthReport, summarizeBatchHealth } fr
 import {
   buildBodyArcsForGroup,
   buildEndingPoolBySource,
+  cleanTailSpeechEnd,
   buildHookPoolForGroup,
   evaluateEndingCliffhanger,
   snapEndingToLastSpeechRun,
@@ -49,11 +50,13 @@ import {
 } from "./mashup-director-agents";
 import {
   auditMashupClipsOnRawPcm,
+  verifyAlternatePcmEnding,
   findRealEndTextForSegment,
   normalizeTextSimple,
   sanitizeClipJoinSeams,
   snapClipSeamsToAvoidFlashFrames,
   textOverlapRatio,
+  invalidateMashupClipAudioEvidence,
 } from "./mashup-seam-gate";
 import { computeWallClockDurationSec } from "./mashup-policy";
 import type { SubtitleLine } from "./subtitle-extractor";
@@ -582,6 +585,78 @@ function resolveClipEndingIdentityForCollision(
   return { sourceId: lastBody.sourceId, endSec: lastBody.trimEndSec, quote };
 }
 
+/** 仅在三轮 PCM 闸门结束后尝试一次，按结尾池原有排序复验，失败不改原条目。 */
+export async function auditPlannedMashupTails(options: Parameters<typeof auditMashupClipsOnRawPcm>[0] & {
+  sources: MashupSourceItemDto[];
+  endingsBySource: Map<string, EndingCandidate[]>;
+}) {
+  const { sources, subtitlesBySourceId, audioBySourceId, hardMinSec, softUpperSec, signal } = options;
+  const { clips, diffs, rounds, shortPcmTails } = await auditMashupClipsOnRawPcm(options);
+  for (const clip of clips) {
+    if (clip.locked || !shortPcmTails.has(clip.no)) continue;
+    const last = [...clip.segments].reverse().find((s) => s.role === "body" || s.role === "body_splice");
+    if (!last) continue;
+    const src = sources.find((s) => s.id === last.sourceId);
+    const audio = audioBySourceId.get(last.sourceId);
+    if (!src || !audio || cleanTailSpeechEnd(last.trimEndSec, audio) === null) continue;
+    const hook = clip.segments.find((s) => s.role === "hook");
+    // 终检按成片展示的末句防撞，人工校正和原字幕不一致时两份身份都要保护。
+    const occupied = clips.flatMap((other) => {
+      if (other === clip) return [];
+      const identity = resolveClipEndingIdentityForCollision(other, subtitlesBySourceId);
+      if (!identity) return [];
+      return other.endText && other.endText !== identity.quote
+        ? [identity, { ...identity, quote: other.endText }]
+        : [identity];
+    });
+    const tried = new Set<number>();
+    for (const candidate of options.endingsBySource.get(src.id) ?? []) {
+      if (signal?.aborted) throw new Error("TASK_CANCELLED");
+      if (tried.size >= 4) break;
+      const end = candidate.endSec;
+      if (!candidate.cleanTail || candidate.sourceId !== src.id || end === last.trimEndSec || tried.has(end) ||
+          !Number.isFinite(end) || end <= last.trimStartSec + 15 || end > src.bodyEndSec) continue;
+      const speechEnd = cleanTailSpeechEnd(end, audio);
+      if (speechEnd === null || subtitlesBySourceId.get(src.id)?.some(
+        (line) => line.absStartSec >= speechEnd && line.absStartSec < end,
+      )) continue;
+      if (hook?.sourceId === src.id && last.trimStartSec < hook.trimEndSec - 0.5 && end > hook.trimStartSec + 0.5) continue;
+      const segment = { ...last, trimEndSec: end, durationSec: Math.round((end - last.trimStartSec) * 100) / 100 };
+      const total = computeWallClockDurationSec(clip.segments.map((s) => s === last ? segment : s), clip.dedupRecipe.speedRatio);
+      if (total < hardMinSec || total > softUpperSec) continue;
+      const real = findRealEndTextForSegment(segment, subtitlesBySourceId);
+      const quote = isPlaceholderEndingQuote(real) ? candidate.quote : real;
+      const identity = { sourceId: src.id, endSec: end, quote };
+      if (occupied.some((other) => areMashupEndingsColliding(identity, other))) continue;
+      tried.add(end);
+      let note: string | null;
+      try {
+        note = await verifyAlternatePcmEnding(last.filePath, end, audio, signal);
+      } catch {
+        if (signal?.aborted) throw new Error("TASK_CANCELLED");
+        continue;
+      }
+      if (signal?.aborted) throw new Error("TASK_CANCELLED");
+      if (!note) continue;
+      diffs.push({
+        round: "audio_gate_alternate", clipNo: clip.no, field: "endAbsSec",
+        beforeValue: `${src.id}@${last.trimEndSec.toFixed(2)}s`, afterValue: `${src.id}@${end.toFixed(2)}s`,
+        reason: `${clip.audioNote}，已换用同源备选末句，${note}`,
+      });
+      Object.assign(last, segment);
+      clip.totalDurationSec = total;
+      clip.durationCompliant = true;
+      clip.endText = quote;
+      refreshClipEndingIdentity(clip, subtitlesBySourceId, true);
+      clip.audioCheckOk = true;
+      clip.audioCheckStatus = "pass";
+      clip.audioNote = note;
+      break;
+    }
+  }
+  return { clips, diffs, rounds };
+}
+
 function evaluatePrecomputedEndingAudioForResolvedCut(
   sourceId: string,
   cutSec: number,
@@ -659,6 +734,21 @@ function evaluatePrecomputedEndingAudioForResolvedCut(
  * - 仍无解则按字幕句尾 / 音频静音 run / 静音网格扫描，挑选离原尾最近且合法的安全句尾；
  * - 同步更新 lastBody.trimEndSec/durationSec、clip.totalDurationSec/endText、音频闸门状态与时长健康项，并写入 diff。
  */
+/** Refresh the audio-cut health item from the clip's final PCM verdict. */
+function syncClipAudioHealthFromFinalPcm(clip: MashupClipDto): void {
+  if (clip.locked || !clip.health) return;
+  const existing = clip.health.checks.filter((c) => c.gate !== "audio_cut_clean");
+  const passed = clip.audioCheckOk && clip.audioCheckStatus === "pass";
+  existing.push({
+    gate: "audio_cut_clean",
+    label: "audio cut cleanliness",
+    status: passed ? "pass" : "repaired_warn",
+    metric: passed ? "raw PCM verified" : clip.audioCheckStatus === "failed" ? "raw PCM failed" : "raw PCM unverified",
+    message: clip.audioNote || "raw PCM final cut recheck pending",
+  });
+  clip.health = buildHealthReport(existing);
+}
+
 export function resolvePostGateEndingCollisions(options: {
   clips: MashupClipDto[];
   sources: MashupSourceItemDto[];
@@ -903,6 +993,7 @@ export function resolvePostGateEndingCollisions(options: {
 
     if (chosen) {
       const oldEnd = lastBody.trimEndSec;
+      invalidateMashupClipAudioEvidence(clip, "raw PCM evidence invalidated by post-gate ending collision replacement");
       lastBody.trimEndSec = chosen.endSec;
       lastBody.durationSec = Math.round((chosen.endSec - lastBody.trimStartSec) * 100) / 100;
       clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
@@ -1381,7 +1472,7 @@ export async function planMashupClips(options: {
     groups.push({ orientation: forced, list: activeSources });
   }
 
-  const { endingsBySource, reportEndings } = buildEndingPoolBySource({
+  const { endingsBySource, pcmEndingsBySource, reportEndings } = buildEndingPoolBySource({
     activeSources,
     screenwriter,
     subtitlesBySourceId: options.subtitlesBySourceId,
@@ -1390,8 +1481,8 @@ export async function planMashupClips(options: {
 
   const allReportHooks: MashupDirectorReportDto["topHooks"] = [];
   const rawClips: MashupClipDto[] = [];
-  const usedComboKeys = new Set<string>();
-  const usedEndings: Array<{ sourceId: string; endSec: number; quote: string }> = [];
+  let usedComboKeys = new Set<string>();
+  let usedEndings: Array<{ sourceId: string; endSec: number; quote: string }> = [];
   const initialHookUseCount = new Map<string, number>();
   for (const lk of lockedClips) {
     const hookSeg = lk.segments.find((s) => s.role === "hook");
@@ -1434,7 +1525,7 @@ export async function planMashupClips(options: {
         : Math.max(1, Math.min(leftCount, Math.round(remainingClipCount * (grp.list.length / activeSources.length))));
     const canvas = targetCanvasFor(grp.orientation, options.orientationMode);
 
-    const { hookPool, reportHooks } = buildHookPoolForGroup({
+    const { hookPool, reserveOpenings, reportHooks } = buildHookPoolForGroup({
       groupSources: grp.list,
       groupOrientation: grp.orientation,
       canvas,
@@ -1453,7 +1544,7 @@ export async function planMashupClips(options: {
       audioBySourceId,
     });
 
-    const solved = solveMashupMatrixForGroup({
+    const groupOptions = {
       dramaTitle: options.dramaTitle,
       groupOrientation: grp.orientation,
       groupSources: grp.list,
@@ -1475,15 +1566,35 @@ export async function planMashupClips(options: {
       rawMaxSec,
       softUpperSec,
       subtitlesBySourceId: options.subtitlesBySourceId,
+      audioBySourceId,
       lufsBySourceId,
       plannerUsed,
       isVisionUsed,
-      usedComboKeys,
-      usedEndings,
       initialHookUseCount,
       avoidFps,
-      warnings,
-    });
+    };
+    // 每轮均从已锁定和先前分组的占用状态重排，丢弃试排产生的占用和缺条告警。
+    const solveGroup = () => {
+      const state = {
+        usedComboKeys: new Set(usedComboKeys), usedEndings: [...usedEndings],
+        warnings: [] as string[], diffs: [] as CutMutationDiffDto[],
+      };
+      const result = solveMashupMatrixForGroup({ ...groupOptions, ...state });
+      return { ...result, ...state };
+    };
+    let solved = solveGroup();
+    for (const opening of reserveOpenings) {
+      if (solved.clips.length >= grpTargetCount) break;
+      if ((initialHookUseCount.get(opening.id) ?? 0) >= 2) continue;
+      hookPool.push(opening);
+      hookPool.sort((a, b) => b.score - a.score);
+      const retry = solveGroup();
+      if (retry.clips.length > solved.clips.length && retry.clips.every((c) => c.durationCompliant)) solved = retry;
+    }
+    usedComboKeys = solved.usedComboKeys;
+    usedEndings = solved.usedEndings;
+    warnings.push(...solved.warnings);
+    diffs.push(...solved.diffs);
     rawClips.push(...solved.clips);
     stage2GroupStats.push({
       orientation: grp.orientation,
@@ -1526,12 +1637,13 @@ export async function planMashupClips(options: {
 
   // Lock numbers before any gate: every diff now addresses the same final clip number.
   const auditedClips: MashupClipDto[] = [...lockedClips, ...rawClips];
-  sanitizeClipJoinSeams({
+  const rejectedSeams = sanitizeClipJoinSeams({
     clips: auditedClips,
     subtitlesBySourceId: options.subtitlesBySourceId,
     audioBySourceId,
     diffs,
   });
+  if (rejectedSeams.size) warnings.push(`跨源前贴或正片入口无完整句间隙，已拒绝 ${rejectedSeams.size} 条不安全接缝`);
   snapClipSeamsToAvoidFlashFrames({
     clips: auditedClips,
     sceneCutsBySourceId,
@@ -1540,8 +1652,10 @@ export async function planMashupClips(options: {
   });
 
   options.onProgress?.(92, "正在执行独立 04 原片 PCM 三轮音频闸门校验…");
-  const audited = await auditMashupClipsOnRawPcm({
+  const audited = await auditPlannedMashupTails({
     clips: auditedClips,
+    sources: activeSources,
+    endingsBySource: pcmEndingsBySource,
     audioBySourceId,
     subtitlesBySourceId: options.subtitlesBySourceId,
     hardMinSec,
@@ -1596,6 +1710,28 @@ export async function planMashupClips(options: {
   }
 
   // 实际产出 < 目标条数：把真实瓶颈原因清晰写入 warnings（不静默少出片）
+  // Final raw-source PCM replay runs after every Oracle fallback and post-gate
+  // ending replacement. This prevents a pre-mutation envelope verdict from
+  // being carried into the final clip or its health summary.
+  options.onProgress?.(95, "final raw PCM recheck after tail mutations");
+  const finalPcmAudited = await auditPlannedMashupTails({
+    clips: finalClips,
+    sources: activeSources,
+    endingsBySource: pcmEndingsBySource,
+    audioBySourceId,
+    subtitlesBySourceId: options.subtitlesBySourceId,
+    hardMinSec,
+    softUpperSec,
+    signal: options.signal,
+  });
+  diffs.push(...finalPcmAudited.diffs);
+  finalClips.splice(0, finalClips.length, ...finalPcmAudited.clips.sort((a, b) => a.no - b.no));
+  for (let i = 0; i < finalClips.length; i++) {
+    const snap = finalClips[i].locked ? lockedSnapshotByNo.get(finalClips[i].no) : undefined;
+    if (snap) finalClips[i] = JSON.parse(JSON.stringify(snap)) as MashupClipDto;
+    syncClipAudioHealthFromFinalPcm(finalClips[i]);
+  }
+
   if (finalClips.length < options.clipCount) {
     const shortage = options.clipCount - finalClips.length;
     const detail = stage2GroupStats
@@ -1711,7 +1847,7 @@ export async function planMashupClips(options: {
     validation,
     healthSummary,
     orientationGroups,
-    audioGateRounds: audited.rounds,
+    audioGateRounds: Math.max(audited.rounds, finalPcmAudited.rounds),
     avoidedPublishedCount,
   };
 }

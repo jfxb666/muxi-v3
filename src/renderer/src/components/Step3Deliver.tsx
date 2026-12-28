@@ -12,19 +12,19 @@ import {
   Power,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Video,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   CutPlanSessionDto,
   EnvironmentStatusDto,
   ExportJianyingDraftResultDto,
   ExportMp4ResultDto,
 } from "../../../shared/duanju-ipc";
-import { AppleSwitch, JianyingTrackPreview } from "./AppleUi";
+import { AppleSwitch, fmtMinSec, JianyingTrackPreview } from "./AppleUi";
 import { ExportBlockedAlert } from "./ClipHealthBadge";
-import { ExportQcSummaryBadge, ExportQcSummaryList } from "./ExportQcSummaryList";
+import { DeliveryEncoding, DeliverySelection } from "./DeliverySelection";
+import { Mp4DeliveryReport } from "./ExportQcSummaryList";
 import { PublishKitCard } from "./PublishKitCard";
 import type { ToastTone } from "./ToastHost";
 
@@ -51,6 +51,8 @@ interface Step3DeliverProps {
   onPickDraftsRoot: () => Promise<void>;
   onExportJianying: (includeSubtitleTrack?: boolean) => Promise<void>;
   onExportAllMp4: () => Promise<void>;
+  onExportMp4: (clipNumbers?: number[]) => Promise<void>;
+  mp4QueuedNotice?: { outputDir: string; count: number } | null;
   onOpenPath: (targetPath: string) => Promise<void>;
   onToast?: (message: string, tone?: ToastTone) => void;
 }
@@ -78,15 +80,28 @@ export function Step3Deliver({
   onPickDraftsRoot,
   onExportJianying,
   onExportAllMp4,
+  onExportMp4,
+  mp4QueuedNotice,
   onOpenPath,
   onToast,
 }: Step3DeliverProps) {
+  const [selectedClipNos, setSelectedClipNos] = useState<number[]>(() => session.rows.map((r) => r.no));
   const [copiedPath, setCopiedPath] = useState(false);
   const [includeSubtitleTrack, setIncludeSubtitleTrack] = useState(false);
   const hasOutro = session.rows.some((r) => Boolean(r.outroId));
   const jianyingRunning = Boolean(env?.jianyingRunning);
   const canLaunchJianying = Boolean(env?.jianyingExePath);
   const blockedRows = session.rows.filter((r) => r.health?.status === "blocked");
+  const blockedSelectedRows = blockedRows.filter((r) => selectedClipNos.includes(r.no));
+
+  useEffect(() => {
+    setSelectedClipNos(session.rows.map((r) => r.no));
+  }, [session.sessionId, session.rows.length]);
+
+  const toggleClip = (no: number) =>
+    setSelectedClipNos((prev) =>
+      prev.includes(no) ? prev.filter((x) => x !== no) : [...prev, no].sort((a, b) => a - b),
+    );
 
   const handleCopyPath = async (p: string) => {
     try {
@@ -99,56 +114,55 @@ export function Step3Deliver({
   };
 
   return (
-    <div className="space-y-4 ios-page-enter pb-6">
+    <div className="delivery-page space-y-4 ios-page-enter pb-6">
       {/* 紧凑优雅的顶部返回 + 大标题行 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="muxi-page-header ios-card">
         <div className="min-w-0">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onBackToStep2}
-              className="ios-btn-glass ios-press px-3 py-1.5 rounded-full inline-flex items-center gap-1 text-[12px] font-medium shrink-0"
-              style={{ color: "var(--ios-blue-text)" }}
+              className="muxi-pill-action ios-press text-[12px] shrink-0"
+              style={{ color: "var(--ios-blue-text)", borderColor: "var(--ios-blue-border)" }}
             >
               <ArrowLeft size={13} />
               <span>返回微调排片</span>
             </button>
-            <h1 className="text-[22px] font-bold tracking-[-0.025em] leading-tight truncate">
+            <h1 className="muxi-page-title truncate">
               交付《{session.dramaTitle}》成片
             </h1>
           </div>
-          <p className="text-[12.5px] mt-1" style={{ color: "var(--ios-label-2)" }}>
-            推荐一键写入剪映多时间线草稿（秒级生成、零原片拷贝），支持一键关闭或重启剪映自动刷新草稿列表。
+          <p className="muxi-page-subtitle">
+            继续剪辑可写入全部时间线。直接交付视频可勾选单条或批量渲染。
           </p>
+        </div>
+        <div className="delivery-overview">
+          <strong>{session.rows.length} 条方案</strong>
+          <span>{fmtMinSec(session.rows.reduce((sum, row) => sum + row.totalDurationSec, 0))}</span>
+          {blockedRows.length > 0 && <strong className="tone-danger">拦截 {blockedRows.length} 条</strong>}
         </div>
       </div>
 
       <ExportBlockedAlert blockedItems={blockedRows} onBackToFix={onBackToStep2} />
 
-      <div className="grid md:grid-cols-12 gap-5 items-start">
+      <div className="delivery-grid">
         {/* 主交付卡片（左 7/12）：剪映专业版多时间线草稿 */}
         <section
-          className="md:col-span-7 ios-card p-5 space-y-3.5 flex flex-col justify-between"
+          className="ios-card muxi-surface p-5 space-y-3.5 flex flex-col justify-between"
           style={{ borderColor: "var(--ios-blue-border)" }}
         >
           <div className="space-y-3.5">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
-                <span
-                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
-                  style={{
-                    background: "var(--ios-blue-tint)",
-                    color: "var(--ios-blue-text)",
-                  }}
-                >
+                <span className="muxi-badge muxi-badge-blue">
                   <Layers size={11} />
-                  <span>主推荐 · 秒级免拷贝 · 兼容剪映 11.x / 5.9</span>
+                  <span>可继续编辑 · 引用本地原片</span>
                 </span>
                 <h2 className="text-[18.5px] font-bold tracking-tight pt-0.5">
                   一键导入剪映专业版草稿
                 </h2>
                 <p className="text-[12px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-                  单个剪映工程内自动生成 {session.rows.length} 条独立可编辑时间线，原片本地直引不复制，不占额外硬盘。
+                  在同一工程写入 {session.rows.length} 条独立时间线。请保留原片路径，避免剪映找不到素材。
                 </p>
               </div>
               <div className="w-11 h-11 ios-squircle ios-icon-brand flex items-center justify-center shrink-0">
@@ -337,7 +351,7 @@ export function Step3Deliver({
               type="button"
               disabled={Boolean(busyLabel) || blockedRows.length > 0}
               onClick={() => void onExportJianying(includeSubtitleTrack)}
-              className="ios-btn-primary ios-press w-full py-3 text-[14px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
+              className="ios-btn-primary muxi-cta ios-press w-full py-3 text-[14px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
             >
               <Download size={16} />
               <span>立即写入剪映草稿（{session.rows.length} 条时间线）</span>
@@ -346,7 +360,8 @@ export function Step3Deliver({
             {/* 写入成功 Apple Green Card */}
             {draftResult && (
               <div
-                className="rounded-[20px] p-3.5 space-y-2.5 text-[12px] ios-page-enter"
+                role="status"
+                className="delivery-draft p-3.5 space-y-2.5 text-[12px] ios-page-enter"
                 style={{
                   background: "var(--ios-green-tint)",
                   border: "1px solid var(--ios-green-border)",
@@ -359,7 +374,7 @@ export function Step3Deliver({
                   >
                     <ShieldCheck size={17} className="shrink-0" />
                     <span className="truncate">
-                      草稿生成成功！{draftResult.timelineCount} 条时间线 · 合计{" "}
+                      {draftResult.reused ? "已复用草稿 · " : "草稿生成成功！"}{draftResult.timelineCount} 条时间线 · 合计{" "}
                       {draftResult.totalMinutes} 分钟
                     </span>
                   </div>
@@ -482,7 +497,7 @@ export function Step3Deliver({
         </section>
 
         {/* 辅交付卡片（右 5/12）：直接批量渲染 MP4 */}
-        <section className="md:col-span-5 ios-card p-5 flex flex-col justify-between gap-4">
+        <section className="ios-card muxi-surface p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3.5">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
@@ -493,7 +508,7 @@ export function Step3Deliver({
                     color: "var(--ios-label-2)",
                   }}
                 >
-                  免开剪映 · 直接拿成品
+                  独立视频 · 可选条目
                 </span>
                 <h2 className="text-[18.5px] font-bold tracking-tight pt-0.5">
                   直接批量渲染 MP4 视频
@@ -505,10 +520,9 @@ export function Step3Deliver({
             </div>
 
             <p className="text-[12px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-              电脑没装剪映、或无需二次精修时，可直接调用内置 FFmpeg 把 {session.rows.length}{" "}
-              条方案一次性合成为成品 MP4（自动跨集拼接{session.overlay ? "、正片叠透明模板" : ""}
-              {hasOutro ? "、片尾轮换拼接" : ""}）。
+              自动跨集拼接{session.overlay ? "、叠加模板" : ""}{hasOutro ? "并追加片尾" : ""}，无需打开剪映。
             </p>
+            <DeliveryEncoding env={env} />
 
             {/* 交付规格分组表 */}
             <div className="ios-subcard overflow-hidden text-[12px]">
@@ -537,81 +551,65 @@ export function Step3Deliver({
               </div>
             </div>
 
-            {/* 选哪一种交付提示 */}
-            <div
-              className="rounded-2xl p-3.5 text-[11.5px] leading-relaxed space-y-1"
-              style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
-            >
+            <DeliverySelection
+              clips={session.rows}
+              selected={selectedClipNos}
+              onSelect={setSelectedClipNos}
+              onToggle={toggleClip}
+              onTrial={(no) => onExportMp4([no])}
+            />
+
+            {mp4QueuedNotice && (
               <div
-                className="font-semibold flex items-center gap-1.5"
-                style={{ color: "var(--ios-label)" }}
+                className="ios-subcard p-3 space-y-2 text-[12px]"
+                style={{ border: "1px solid var(--ios-blue)" }}
               >
-                <Sparkles size={12} style={{ color: "var(--ios-blue-text)" }} />
-                <span>如何选择交付方式？</span>
-              </div>
-              <div>• 需要加背景音乐、调色或剪映一键成片 → 选左侧「导入剪映草稿」</div>
-              <div>• 已经满意排片，直接发抖音 / 视频号 / 快手 → 选下方「直接渲染 MP4」</div>
-            </div>
-
-            {mp4Result && (
-              <div
-                className="rounded-2xl p-3.5 text-[12px] space-y-2.5 ios-page-enter"
-                style={{
-                  background: "var(--ios-green-tint)",
-                  border: "1px solid var(--ios-green-border)",
-                }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-semibold" style={{ color: "var(--ios-green-text)" }}>
-                    ✓ 已成功导出 {mp4Result.exportedFiles.length} 个 MP4 文件
-                  </div>
-                  <ExportQcSummaryBadge
-                    qcSummary={mp4Result.qcSummary}
-                    label="自动质检"
-                    passBg="var(--ios-card-solid)"
-                  />
-                </div>
-
-                <ExportQcSummaryList
-                  files={mp4Result.exportedFiles}
-                  keyPrefix="series-mp4"
-                  itemBg="var(--ios-card-solid)"
-                  maxHeightClass="max-h-36"
-                />
-
                 <div
-                  className="font-mono text-[11px] truncate select-text"
-                  style={{ color: "var(--ios-label-2)" }}
-                  title={mp4Result.outputDir}
+                  className="font-semibold flex items-center gap-1.5"
+                  style={{ color: "var(--ios-blue-text)" }}
                 >
-                  {mp4Result.outputDir}
+                  <Check size={14} />
+                  <span>
+                    已将 {mp4QueuedNotice.count} 条 MP4 加入后台渲染队列，可在任务坞查看进度
+                  </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void onOpenPath(mp4Result.outputDir)}
-                  className="ios-press px-3 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
-                  style={{
-                    background: "var(--ios-card-solid)",
-                    color: "var(--ios-green-text)",
-                    boxShadow: "var(--ios-shadow-sm)",
-                  }}
+                  onClick={() => void onOpenPath(mp4QueuedNotice.outputDir)}
+                  className="ios-btn-glass px-2.5 py-1 text-[11.5px]"
                 >
-                  <ExternalLink size={11} />
-                  <span>打开视频输出目录</span>
+                  打开输出目录
                 </button>
               </div>
             )}
+
+            {mp4Result && <Mp4DeliveryReport workflow="series" result={mp4Result} onOpenPath={onOpenPath} />}
           </div>
 
-          <button
-            type="button"
-            disabled={Boolean(busyLabel) || blockedRows.length > 0}
-            onClick={() => void onExportAllMp4()}
-            className="ios-btn-glass ios-press w-full py-3 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
-          >
-            <Video size={15} />
-            <span>选择目录并渲染全部 {session.rows.length} 条 MP4</span>
-          </button>
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={
+                Boolean(busyLabel) ||
+                selectedClipNos.length === 0 ||
+                blockedSelectedRows.length > 0
+              }
+              onClick={() => void onExportMp4(selectedClipNos)}
+              className="ios-btn-primary ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
+            >
+              <Video size={15} />
+              <span>选择目录并后台渲染已选 {selectedClipNos.length} 条 MP4</span>
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busyLabel) || blockedRows.length > 0}
+              onClick={() => void onExportAllMp4()}
+              className="ios-btn-glass ios-press w-full py-3 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
+            >
+              <Video size={15} />
+              <span>选择目录并渲染全部 {session.rows.length} 条 MP4</span>
+            </button>
+          </div>
         </section>
       </div>
 

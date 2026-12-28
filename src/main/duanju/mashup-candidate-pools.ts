@@ -15,7 +15,7 @@ import {
   snapToSilence,
 } from "./mashup-director-agents";
 import { MASHUP_POLICY } from "./mashup-policy";
-import { findRealEndTextForSegment } from "./mashup-seam-gate";
+import { findRealEndTextForSegment, resolveCrossSourceHookEnd, snapHookSentenceEnd } from "./mashup-seam-gate";
 import type { SubtitleLine } from "./subtitle-extractor";
 
 /**
@@ -124,7 +124,7 @@ const LOCAL_FLASH_HOOK_MIN_SALIENCE = 1.6;
 
 /**
  * 把提示区间扩展/收缩为完整句子组成的候选前贴片段：
- * 起点必须落在句首静音，终点必须落在句尾（+0.14s 戛然而止），绝不从半句中间切入或切在下一句半途。
+ * 起点回到句首，终点结合末句收声、下句字幕和下次起音确定。
  */
 export function buildSnappedHookExcerpt(
   subtitles: SubtitleLine[],
@@ -132,6 +132,7 @@ export function buildSnappedHookExcerpt(
   endHint: number,
   minDur = MIN_HOOK_DURATION_SEC,
   maxDur = MAX_HOOK_DURATION_SEC,
+  audio?: EpisodeAudioIndex,
 ): { start: number; end: number; lines: SubtitleLine[] } | null {
   const usable = subtitles
     .filter((l) => {
@@ -164,14 +165,19 @@ export function buildSnappedHookExcerpt(
   const chosen = usable.slice(firstIdx, lastIdx + 1);
   if (chosen.length === 0) return null;
   const start = Math.round(Math.max(0, chosen[0].absStartSec - 0.06) * 100) / 100;
-  const end = Math.round((chosen[chosen.length - 1].absEndSec + 0.14) * 100) / 100;
-  if (end - start < minDur || end - start > maxDur + 0.5) return null;
+  const nextStart = usable[lastIdx + 1]?.absStartSec;
+  const target = snapHookSentenceEnd(usable[lastIdx].absEndSec, nextStart, audio);
+  const end = resolveCrossSourceHookEnd(start, target, usable, audio);
+  if (end === null || (nextStart !== undefined && end > nextStart) ||
+      end - start < minDur || end - start > maxDur + 0.5) return null;
   return { start, end, lines: chosen };
 }
 
 export interface EndingCandidate {
   sourceId: string;
   endSec: number;
+  /** 仅用于排片优先级的包络预测，实际音频仍须经过 PCM 复核。 */
+  cleanTail?: boolean;
   score: number;
   quote: string;
   reason: string;
@@ -388,6 +394,23 @@ export function snapEndingToLastSpeechRun(
   return Math.round(base * 100) / 100;
 }
 
+/** 返回干净静音区之前的人声末点。按毫秒对照收尾闸门，避免 0.35 / 0.15 边界浮点误差。 */
+export function cleanTailSpeechEnd(endSec: number, audio: EpisodeAudioIndex | undefined): number | null {
+  if (!audio?.runs.length) return null;
+  const nextIndex = audio.runs.findIndex((run) => run.absEndSec > endSec);
+  const last = audio.runs[(nextIndex < 0 ? audio.runs.length : nextIndex) - 1];
+  if (!last) return null;
+  const cutMs = Math.round(endSec * 1000);
+  const lastMs = Math.round(last.absEndSec * 1000);
+  const tailMs = cutMs - lastMs;
+  if (tailMs < 150 || tailMs > 600) return null;
+  if (nextIndex >= 0) {
+    const nextMs = Math.round(audio.runs[nextIndex].absStartSec * 1000);
+    if (nextMs - lastMs < 350 || nextMs - cutMs < 40) return null;
+  }
+  return last.absEndSec;
+}
+
 export function buildEndingPoolBySource(options: {
   activeSources: MashupSourceItemDto[];
   screenwriter: ScreenwriterAiJson | null;
@@ -395,10 +418,12 @@ export function buildEndingPoolBySource(options: {
   audioBySourceId: Map<string, EpisodeAudioIndex>;
 }): {
   endingsBySource: Map<string, EndingCandidate[]>;
+  pcmEndingsBySource: Map<string, EndingCandidate[]>;
   reportEndings: MashupDirectorReportDto["topCliffhangers"];
 } {
   const { activeSources, screenwriter, subtitlesBySourceId, audioBySourceId } = options;
   const endingsBySource = new Map<string, EndingCandidate[]>();
+  const pcmEndingsBySource = new Map<string, EndingCandidate[]>();
   const reportEndings: MashupDirectorReportDto["topCliffhangers"] = [];
   for (const s of activeSources) endingsBySource.set(s.id, []);
 
@@ -450,6 +475,7 @@ export function buildEndingPoolBySource(options: {
     endingsBySource.get(src.id)!.push({
       sourceId: src.id,
       endSec: clampedEnd,
+      cleanTail: cleanTailSpeechEnd(clampedEnd, audioBySourceId.get(src.id)) !== null,
       score: finalScore,
       quote,
       reason: aiHook.reason,
@@ -469,42 +495,43 @@ export function buildEndingPoolBySource(options: {
 
   for (const src of activeSources) {
     const arr = endingsBySource.get(src.id)!;
-    const subs = (subtitlesBySourceId.get(src.id) ?? [])
-      .filter(
-        (l) =>
-          l.absEndSec >= src.bodyStartSec + 25 &&
-          l.absEndSec <= src.bodyEndSec &&
-          isReadableChineseOrLatinLine(l.text),
-      )
-      .slice()
-      .sort((a, b) => a.absEndSec - b.absEndSec);
+    const cleanAlternatives: EndingCandidate[] = [];
     const audioEp = audioBySourceId.get(src.id);
     const sortedSubsForPrev = (subtitlesBySourceId.get(src.id) ?? [])
       .filter((l) => isReadableChineseOrLatinLine(l.text))
-      .slice()
       .sort((a, b) => a.absEndSec - b.absEndSec);
-    for (let li = 0; li < subs.length; li++) {
-      const l = subs[li];
+    for (let li = 0; li < sortedSubsForPrev.length; li++) {
+      const l = sortedSubsForPrev[li];
+      if (!(l.absEndSec >= src.bodyStartSec + 25 && l.absEndSec <= src.bodyEndSec)) continue;
       const endSec = snapEndingToLastSpeechRun(
         l.absEndSec + 0.25,
         src.bodyStartSec + 25,
         src.bodyEndSec,
         audioEp,
       );
-      // 与共享结尾碰撞尺子保持安全余量（同源 <7.0s 即碰撞），按 >=7.2s 间隔充分收录候选尾点，
-      // 为后置全批防撞避让留足同源备选。
-      if (arr.some((e) => Math.abs(e.endSec - endSec) < 7.2)) continue;
-      // v2.3：按真实语义位置找本句的上一句（不只依赖过滤后数组下标）
-      const absIdxInAll = sortedSubsForPrev.findIndex(
-        (x) => x.absStartSec === l.absStartSec && x.absEndSec === l.absEndSec && x.text === l.text,
-      );
-      const prevLine = absIdxInAll > 0 ? sortedSubsForPrev[absIdxInAll - 1].text : undefined;
-      const hook = evaluateEndingCliffhanger(l.text, prevLine);
-      arr.push({
+      // 干净尾独立去重，不让先到的短停顿挡住后续干净尾。保留原时间序列作时长、撞尾兜底。
+      const speechEnd = cleanTailSpeechEnd(endSec, audioEp);
+      const cleanTail = speechEnd !== null;
+      const nearby = arr.some((e) => Math.abs(e.endSec - endSec) < 7.2);
+      if (nearby && !cleanTail) continue;
+      // +0.25s 若已落入下一段人声，吸附后要用真正播到的末句。沿用终检 0.6s 字幕拖尾容差，
+      // 但下一句若到静音区才开口，不能借用它的台词、悬念分或去重身份。
+      let endIdx = li;
+      if (cleanTail && endSec > l.absEndSec + 0.25) {
+        for (let j = li + 1; j < sortedSubsForPrev.length; j++) {
+          const next = sortedSubsForPrev[j];
+          if (next.absEndSec > endSec + 0.6 || next.absEndSec > src.bodyEndSec) break;
+          if (next.absStartSec < speechEnd) endIdx = j;
+        }
+      }
+      const quote = sortedSubsForPrev[endIdx].text;
+      const hook = evaluateEndingCliffhanger(quote, sortedSubsForPrev[endIdx - 1]?.text);
+      (nearby ? cleanAlternatives : arr).push({
         sourceId: src.id,
         endSec,
+        cleanTail,
         score: hook.score,
-        quote: l.text.trim().slice(0, 64),
+        quote: quote.trim().slice(0, 64),
         reason: hook.reason,
         aiPicked: false,
         preLineText: hook.preLineText,
@@ -519,7 +546,8 @@ export function buildEndingPoolBySource(options: {
         src.bodyEndSec,
         audioEp,
       );
-      if (!arr.some((e) => Math.abs(e.endSec - naturalEnd) < 4.0)) {
+      const cleanTail = cleanTailSpeechEnd(naturalEnd, audioEp) !== null;
+      if (!arr.some((e) => (!cleanTail || e.cleanTail) && Math.abs(e.endSec - naturalEnd) < 4.0)) {
         let lastIdx = -1;
         for (let i = 0; i < sortedSubsForPrev.length; i++) {
           if (sortedSubsForPrev[i].absStartSec <= naturalEnd + 0.2) lastIdx = i;
@@ -532,6 +560,7 @@ export function buildEndingPoolBySource(options: {
         arr.push({
           sourceId: src.id,
           endSec: naturalEnd,
+          cleanTail,
           score: naturalHook.score,
           quote: lastClean?.text?.trim().slice(0, 64) || "正片自然收尾",
           reason: naturalHook.category === "自然句尾" ? "正片去尾卡后自然悬念落点" : naturalHook.reason,
@@ -542,10 +571,15 @@ export function buildEndingPoolBySource(options: {
         });
       }
     }
-    arr.sort((a, b) => b.score - a.score);
+    for (const alt of cleanAlternatives.sort((a, b) => b.score - a.score)) {
+      if (!arr.some((e) => e.cleanTail && Math.abs(e.endSec - alt.endSec) < 7.2)) arr.push(alt);
+    }
+    arr.sort((a, b) => Number(b.cleanTail === true) - Number(a.cleanTail === true) || b.score - a.score);
+    // 主排 7.2s 去重不变。邻近句尾只供 PCM 失败后的复验，仍要逐个通过整批防撞。
+    pcmEndingsBySource.set(src.id, [...arr.filter((e) => e.cleanTail), ...cleanAlternatives]);
   }
 
-  return { endingsBySource, reportEndings };
+  return { endingsBySource, pcmEndingsBySource, reportEndings };
 }
 
 export function buildHookPoolForGroup(options: {
@@ -559,6 +593,7 @@ export function buildHookPoolForGroup(options: {
   extraHooks?: AssetBankEntryDto[];
 }): {
   hookPool: HookCandidate[];
+  reserveOpenings: HookCandidate[];
   reportHooks: MashupDirectorReportDto["topHooks"];
 } {
   const {
@@ -599,24 +634,19 @@ export function buildHookPoolForGroup(options: {
     let endClamped = Math.max(startClamped + MIN_HOOK_DURATION_SEC, Math.min(maxEnd, rawEnd));
     if (!Number.isFinite(startClamped) || !Number.isFinite(endClamped)) return null;
 
-    const excerpt = buildSnappedHookExcerpt(subs, startClamped, endClamped);
+    const excerpt = buildSnappedHookExcerpt(subs, startClamped, endClamped, undefined, undefined, audio);
     if (excerpt) {
       if (excerpt.start < minStart - 1.2 || excerpt.end > maxEnd + 1.0) return null;
       if (excerpt.start < src.bodyStartSec + 8) return null;
       let start = excerpt.start;
-      let end = excerpt.end;
+      const end = excerpt.end;
       if (audio && audio.runs.length > 0) {
         const snappedStart = snapToSilence(start, audio, "before_speech");
         if (Math.abs(snappedStart - start) <= 0.4 && snappedStart >= Math.max(0, src.bodyStartSec + 8)) {
           start = Math.min(start, snappedStart);
         }
-        const snappedEnd = snapToSilence(end, audio, "after_speech");
-        if (Math.abs(snappedEnd - end) <= 0.45) {
-          end = Math.max(end, Math.min(end + 0.35, snappedEnd));
-        }
       }
       start = Math.round(start * 100) / 100;
-      end = Math.round(end * 100) / 100;
       if (end - start < MIN_HOOK_DURATION_SEC || end - start > MAX_HOOK_DURATION_SEC + 0.6) return null;
       const text = excerpt.lines.map((l) => l.text.trim()).join(" ").slice(0, 120);
       if (scoreHookExcerptSalience(text).score < minSalience) return null;
@@ -920,12 +950,18 @@ export function buildHookPoolForGroup(options: {
     initialRealHookCount === 0
       ? Math.max(3, targetDistinctHooks)
       : Math.max(0, targetDistinctHooks - initialRealHookCount);
-  for (const s of fallbackSources.slice(0, fallbackNeeded)) {
+  // 池长只代表理论容量。有些倒叙与所有正片都无法配对，最多预留四次按质量顺序补池的机会。
+  const reserveOpenings: HookCandidate[] = [];
+  const maxOpeningRetries = 4;
+  for (const s of fallbackSources) {
+    if (reserveOpenings.length >= maxOpeningRetries) break;
     // 同一源可能既已有倒叙前贴又补入兜底开场：id 仍用 open_${s.id}，origin 区分 opening_pre_roll 与 source_opening_fallback
-    if (hookPool.some((h) => h.id === `open_${s.id}`)) continue;
+    if (sourcesWithOpeningHooks.has(s.id)) continue;
     const subs = subtitlesBySourceId.get(s.id) ?? [];
     const fallbackMax = Math.min(10.0, Math.max(4.0, s.durationSec * 0.12));
-    const snapped = buildSnappedHookExcerpt(subs, 0, Math.min(8.0, fallbackMax), 2.2, fallbackMax);
+    const snapped = buildSnappedHookExcerpt(
+      subs, 0, Math.min(8.0, fallbackMax), 2.2, fallbackMax, audioBySourceId.get(s.id),
+    );
     const hStart = snapped ? snapped.start : 0;
     const hEnd = snapped
       ? snapped.end
@@ -936,30 +972,37 @@ export function buildHookPoolForGroup(options: {
             "after_speech",
           ) * 100,
         ) / 100;
+    const trimEnd = Math.max(hStart + 1.8, hEnd);
+    if (!Number.isFinite(trimEnd) || trimEnd > Math.min(s.durationSec, s.bodyEndSec)) continue;
+    sourcesWithOpeningHooks.add(s.id);
     const text =
       (snapped ? snapped.lines.map((l) => l.text.trim()).join(" ").slice(0, 96) : "") ||
       s.hookText ||
       `${s.fileName.slice(0, 18)} 原片开场片段`;
-    hookPool.push({
+    const reserve = hookPool.length - initialRealHookCount >= fallbackNeeded;
+    const pool = reserve ? reserveOpenings : hookPool;
+    const range = `${hStart.toFixed(1)}–${trimEnd.toFixed(1)}s（非独立爆款前贴）`;
+    pool.push({
       id: `open_${s.id}`,
       source: s,
       trimStart: hStart,
-      trimEnd: Math.max(hStart + 1.8, hEnd),
+      trimEnd,
       category: "原片开场兜底",
       origin: "source_opening_fallback",
       isTruePreRoll: false,
       text,
       score: 6.4,
-      reason:
-        initialRealHookCount === 0
-          ? `当前素材组未检测到片头独立前贴或达标倒叙，兜底使用 ${s.id} 开头 ${hStart.toFixed(1)}–${Math.max(hStart + 1.8, hEnd).toFixed(1)}s（非独立爆款前贴）`
-          : `真前贴与达标倒叙仅 ${initialRealHookCount} 个，不足目标 ${grpTargetCount} 条所需的 ${targetDistinctHooks} 个不同开头，低优先级补入 ${s.id} 原片开场 ${hStart.toFixed(1)}–${Math.max(hStart + 1.8, hEnd).toFixed(1)}s（非独立爆款前贴）`,
+      reason: reserve
+        ? `已有前贴无法配足目标 ${grpTargetCount} 条，按画质顺序补入 ${s.id} 原片开场 ${range}`
+        : initialRealHookCount === 0
+          ? `当前素材组未检测到片头独立前贴或达标倒叙，兜底使用 ${s.id} 开头 ${range}`
+          : `真前贴与达标倒叙仅 ${initialRealHookCount} 个，不足目标 ${grpTargetCount} 条所需的 ${targetDistinctHooks} 个不同开头，低优先级补入 ${s.id} 原片开场 ${range}`,
       isFlashForward: false,
     });
   }
 
   hookPool.sort((a, b) => b.score - a.score);
-  return { hookPool, reportHooks };
+  return { hookPool, reserveOpenings, reportHooks };
 }
 
 /**

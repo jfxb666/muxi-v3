@@ -39,6 +39,8 @@ import {
 export { classifySourceOpeningHook } from "./mashup-candidate-pools";
 import {
   extractDramaSubtitles,
+  readLocalFrameTexts,
+  readLocalWhisperTail,
   runParallelWhisperTranscription,
   type SubtitleLine,
 } from "./subtitle-extractor";
@@ -64,7 +66,13 @@ export {
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".mkv", ".webm", ".m4v"]);
 
 const CTA_TAIL_RE =
-  /(点击下方|点左下角|下方链接|观看全集|看全集|完整剧情|完整版|未完待续|不用下载|点击.*观看|后续.*完整|点个关注|主页看|更多精彩|移步评论区|点击.*剧场|河马剧场|红果短剧)/;
+  /看全集|完整剧情|完整版|未完待续|不用下载|后续.*完整|点个关注|主页看|更多精彩|移步评论区|点击.*剧场|河马剧场|红果短剧/;
+
+// 「点击…观看」也可能是剧情叙述。字幕与补帧只接受独立的链接指令。
+const CTA_LINK_RE =
+  /^[请請]?(?:[点點][击擊]?(?:左?下方|左下角)(?:[链鏈]接)?|下方[链鏈]接)(?:免费)?(?:[观觀]?看(?:[视視][频頻])?(?:全集|下一集|完整版))?$/;
+
+const compactTailText = (text: string) => text.replace(/[\s\p{P}]/gu, "");
 
 const GENERIC_HASHTAG_RE =
   /^(短剧|漫剧|短剧推荐|漫剧推荐|好剧推荐|新剧来袭|热门短剧|热门短剧推荐|国产短剧|乡村短剧|情感|热播剧|精彩片段分享|剧有力量计划|剧有引力计划|云初令|ai生成|ai漫剧|星图短剧千万流量扶持|万亿流量加持|故事分享|故事推荐|每日好文|每日推文|一口气|都市|系统|美食|逆袭|虐文|新聊斋|追剧|免费短剧|爆款短剧|ai短剧推荐)$/i;
@@ -770,6 +778,95 @@ export interface FullMashupAnalysisResult {
   cacheHits: { audio: boolean; subtitles: boolean };
 }
 
+/** 最后 6 秒内取尾卡之前的近黑转场，兼容只有一帧的黑闪。 */
+async function findTailFade(src: MashupSourceItemDto, signal?: AbortSignal): Promise<number | undefined> {
+  const start = Math.max(0, src.durationSec - 6);
+  const log = await runFfmpegStderr([
+    "-hide_banner", "-nostdin", "-v", "info", "-ss", start.toFixed(3), "-i", src.filePath,
+    "-t", "6", "-vf", "scale=180:-2,blackdetect=d=0.03:pix_th=0.13:pic_th=0.86", "-an", "-f", "null", "-",
+  ], signal);
+  const fades = [...log.matchAll(/black_start:([\d.]+)\s+black_end:([\d.]+)/g)]
+    .filter((m) => Number(m[2]) > Number(m[1]) && start + Number(m[2]) < src.durationSec - 0.5);
+  const fade = fades.at(-1);
+  return fade ? Math.round((start + Number(fade[1])) * 100) / 100 : undefined;
+}
+
+// 只接受完整的末段指令，容忍同音误字及局部 Whisper 将指令拆成多行。
+const SPOKEN_CTA_RE =
+  /^(?:请|請)?[点點][击擊]左?[下笑][方风風](?:[链鏈]接)?(?:[观觀关關]?看(?:[视視][频頻]|士兵)?(?:[全前][集级級击擊]|下一集)|下一?[集击擊]更精彩)$/;
+
+function spokenTail(lines: SubtitleLine[], durationSec: number) {
+  if ((lines.at(-1)?.absEndSec ?? 0) < durationSec - 1.5) return;
+  let text = "";
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 3); i--) {
+    const line = lines[i];
+    const next = lines[i + 1];
+    if (line.absStartSec < durationSec - 5 || (next && next.absStartSec - line.absEndSec > 0.4)) break;
+    text = compactTailText(line.text) + text;
+    if (SPOKEN_CTA_RE.test(text)) return { start: line.absStartSec, text };
+  }
+}
+
+export async function stripMashupCtaTail(
+  src: MashupSourceItemDto, lines: SubtitleLine[], audio: EpisodeAudioIndex | undefined, signal?: AbortSignal,
+): Promise<void> {
+  const tailLines = lines.filter((l) => l.absStartSec >= Math.max(10, src.durationSec - 11.5));
+  const tailCuts = (src.sceneCutTimes ?? []).filter((t) => t > src.durationSec - 8.5 && t < src.durationSec - 0.8);
+  const ctaLine = tailLines.find((l) => CTA_TAIL_RE.test(l.text) || CTA_LINK_RE.test(compactTailText(l.text)));
+  const spoken = spokenTail(tailLines, src.durationSec);
+  const cuts = spoken ? tailCuts.filter((t) => t >= src.bodyStartSec + 15 && Math.abs(t - spoken.start) <= 1) : [];
+  let trim = src.durationSec;
+  let text = "";
+  if (ctaLine && (!cuts.length || !src.hasAudio)) {
+    const nearbyCut = tailCuts.find((c) => c >= ctaLine.absStartSec - 1.8 && c <= ctaLine.absStartSec + 1);
+    const raw = nearbyCut ?? snapToNearestSilenceBoundary(ctaLine.absStartSec, audio, 0.7, 0.2);
+    trim = Math.max(src.bodyStartSec + 15, Math.min(src.durationSec - 0.5, raw));
+    text = ctaLine.text.slice(0, 60);
+  } else if (cuts.length && src.hasAudio) {
+    // 融合字幕可能早于最后一句对白结束。只用它筛选切镜，复核口播起点后才按切镜收尾。
+    try {
+      const local = spokenTail(await readLocalWhisperTail(src.filePath, src.durationSec, signal), src.durationSec);
+      if (local) {
+        const nearest = cuts.sort((a, b) => Math.abs(a - local.start) - Math.abs(b - local.start))[0];
+        if (Math.abs(nearest - local.start) <= 0.2) {
+          trim = nearest;
+          text = local.text;
+        }
+      }
+    } catch {
+      if (signal?.aborted) throw new Error("TASK_CANCELLED");
+    }
+  }
+  if (!text && src.durationSec > src.bodyStartSec + 15.5) {
+    try {
+      const fade = await findTailFade(src, signal);
+      const cut = tailCuts.at(-1);
+      const silentCut = cut !== undefined && cut >= src.durationSec - 4.8 && cut <= src.durationSec - 1.2 &&
+        audio?.runs.length && !audio.runs.some((r) => r.absEndSec > cut + 0.25 && r.absEndSec - r.absStartSec > 0.6);
+      const boundary = fade ?? (silentCut ? cut : undefined);
+      if (boundary !== undefined && boundary >= src.bodyStartSec + 15) {
+        const times = [boundary + 0.3, src.durationSec - 0.5, src.durationSec - 0.1]
+          .map((t) => Math.round(t * 100) / 100).filter((t) => t > boundary);
+        const frames = await readLocalFrameTexts(src.filePath, [...new Set(times)], signal);
+        const confirmed = frames.map(compactTailText)
+          .find((s) => CTA_LINK_RE.test(s) || /[观觀]看全集|[点點]个关注/.test(s));
+        if (confirmed) {
+          trim = boundary;
+          text = confirmed.slice(0, 60);
+        }
+      }
+    } catch {
+      // 缺少 OCR 或无法读帧时，单凭静音或黑屏不足以删除正片。
+      if (signal?.aborted) throw new Error("TASK_CANCELLED");
+    }
+  }
+  src.ctaTrimStartSec = trim;
+  src.ctaDetected = Boolean(text);
+  src.ctaText = text;
+  src.bodyEndSec = trim;
+  src.usableBodySec = Math.round(Math.max(0, trim - src.bodyStartSec) * 100) / 100;
+}
+
 /**
  * 完整混剪素材深度分析 v0.7：
  * 体检 → 响度 + 场景切点 + 滑动音频指纹去重 → 20ms RMS → Whisper+WinOCR 双轨融合字幕 →
@@ -1215,44 +1312,7 @@ export async function analyzeMashupSourcesDeep(options: {
   onProgress?.(80, "正在识别并剥离末段同行引导片尾卡…");
   for (const src of activeSources) {
     if (signal?.aborted) throw new Error("TASK_CANCELLED");
-    const lines = subtitlesBySourceId.get(src.id) ?? [];
-    const tailLines = lines.filter((l) => l.absStartSec >= Math.max(10, src.durationSec - 11.5));
-    const tailCuts = (src.sceneCutTimes ?? []).filter(
-      (t) => t > src.durationSec - 8.5 && t < src.durationSec - 0.8,
-    );
-    const ctaLine = tailLines.find((l) => CTA_TAIL_RE.test(l.text));
-
-    if (ctaLine) {
-      const nearbyCut = tailCuts.find(
-        (c) => c >= ctaLine.absStartSec - 1.8 && c <= ctaLine.absStartSec + 1.0,
-      );
-      const rawTrim =
-        nearbyCut ??
-        snapToNearestSilenceBoundary(ctaLine.absStartSec, audioBySourceId.get(src.id), 0.7, 0.2);
-      src.ctaTrimStartSec = Math.max(src.bodyStartSec + 15, Math.min(src.durationSec - 0.5, rawTrim));
-      src.ctaDetected = true;
-      src.ctaText = ctaLine.text.slice(0, 60);
-    } else if (tailCuts.length > 0) {
-      const lastCut = tailCuts[tailCuts.length - 1];
-      const audioEp = audioBySourceId.get(src.id);
-      const speechAfterCut = (audioEp?.runs ?? []).some(
-        (r) => r.absStartSec > lastCut + 0.25 && r.absEndSec - r.absStartSec > 0.6,
-      );
-      if (lastCut >= src.durationSec - 4.8 && lastCut <= src.durationSec - 1.2 && !speechAfterCut) {
-        src.ctaTrimStartSec = Math.max(src.bodyStartSec + 15, lastCut);
-        src.ctaDetected = true;
-        src.ctaText = `末段 ${(src.durationSec - lastCut).toFixed(1)}s 静态引导卡`;
-      } else {
-        src.ctaTrimStartSec = src.durationSec;
-        src.ctaDetected = false;
-      }
-    } else {
-      src.ctaTrimStartSec = src.durationSec;
-      src.ctaDetected = false;
-    }
-
-    src.bodyEndSec = src.ctaTrimStartSec;
-    src.usableBodySec = Math.round(Math.max(0, src.bodyEndSec - src.bodyStartSec) * 100) / 100;
+    await stripMashupCtaTail(src, subtitlesBySourceId.get(src.id) ?? [], audioBySourceId.get(src.id), signal);
   }
 
   // Build cross-source splice alignment table with neighborhood confirmation, RANSAC outlier rejection & 10Hz audio verification!

@@ -1,3 +1,4 @@
+import type { PendingExport } from "./session-delivery";
 import { useEffect, useRef, useState } from "react";
 import type {
   AiModelInfoDto,
@@ -11,13 +12,13 @@ import type {
   CutPlanSessionDto,
   EnvironmentStatusDto,
   ExportJianyingDraftResultDto,
-  ExportMp4ResultDto,
   InputInspectionDto,
   OverlayPreviewDto,
   PacingStrategy,
   ProgressEventDto,
   RecentSessionSummaryDto,
   RunLedgerDto,
+  SeriesClipPatch,
   ThinkingDepth,
   VisionQualityMode,
 } from "../../../shared/duanju-ipc";
@@ -97,7 +98,7 @@ export function useMuxiWorkflow(options?: {
   const [draftNameInput, setDraftNameInput] = useState("");
   const [draftsRootInput, setDraftsRootInput] = useState("");
   const [draftResult, setDraftResult] = useState<ExportJianyingDraftResultDto | null>(null);
-  const [mp4Result, setMp4Result] = useState<ExportMp4ResultDto | null>(null);
+  const [pendingExport, setPendingExport] = useState<PendingExport | null>(null);
   const [jianyingNotice, setJianyingNotice] = useState<string | null>(null);
   const [refreshingJianying, setRefreshingJianying] = useState(false);
   const [closingJianying, setClosingJianying] = useState(false);
@@ -139,6 +140,9 @@ export function useMuxiWorkflow(options?: {
     void window.muxi.setWindowTheme?.(theme);
   }, [theme]);
 
+  const jobListReady = useRef(false);
+  const completedJobs = useRef(new Set<string>());
+
   const refreshBootState = async () => {
     try {
       const [envRes, cfgRes, recents, existingJobs, regRes] = await Promise.all([
@@ -151,7 +155,10 @@ export function useMuxiWorkflow(options?: {
       setEnv(envRes);
       setSettings(cfgRes);
       setRecentSessions(recents);
-      setJobs(existingJobs);
+      if (!jobListReady.current) {
+        completedJobs.current = new Set(existingJobs.filter((job) => job.status === "completed").map((job) => job.jobId));
+        setJobs(existingJobs);
+      }
       if (regRes) setProviderRegistry(regRes);
       setCfgDefaultStartPage(cfgRes.defaultStartPage ?? "home");
       setCfgMashupNamingTemplate(cfgRes.mashupNamingTemplate || "{drama}-{MMDD}-原创-达-{no}");
@@ -201,51 +208,13 @@ export function useMuxiWorkflow(options?: {
       }
     });
     const unsubJobs = window.muxi.onJobUpdate?.((nextJobs) => {
+      jobListReady.current = true;
       setJobs(nextJobs);
-      const fgId = foregroundJobIdRef.current;
-      if (!fgId) return;
-      const fg = nextJobs.find((j) => j.jobId === fgId);
-      if (!fg) return;
-      if (fg.status === "completed" && fg.sessionId) {
-        foregroundJobIdRef.current = null;
-        setForegroundJobId(null);
-        setBusyLabel(null);
-        setProgress(null);
-        void (async () => {
-          if (fg.kind === "mashup_plan") {
-            onMashupCompletedRef.current?.(fg.sessionId!);
-          } else {
-            const loaded = await window.muxi.loadSession(fg.sessionId!);
-            if (loaded) {
-              setSession(loaded);
-              setDraftNameInput(loaded.draftName);
-              setActiveView("series");
-              setStep(2);
-            }
-          }
-          const recents = await window.muxi.listRecentSessions();
-          setRecentSessions(recents);
-        })();
-      } else if (fg.status === "failed") {
-        foregroundJobIdRef.current = null;
-        setForegroundJobId(null);
-        setBusyLabel(null);
-        setProgress(null);
-        setErrorBanner(fg.error || fg.message);
-      } else if (fg.status === "cancelled") {
-        foregroundJobIdRef.current = null;
-        setForegroundJobId(null);
-        setBusyLabel(null);
-        setProgress(null);
-      } else if (fg.status === "running") {
-        setProgress({
-          jobId: fg.jobId,
-          stage: fg.stage,
-          percent: fg.percent,
-          message: fg.message,
-          detail: fg.detail,
-        });
+      const completed = nextJobs.filter((job) => job.status === "completed");
+      if (completed.some((job) => !completedJobs.current.has(job.jobId))) {
+        void refreshRecents().catch((error) => setErrorBanner(String(error)));
       }
+      completedJobs.current = new Set(completed.map((job) => job.jobId));
     });
     const unsubWin = window.muxi.onWindowState?.((st) => {
       setIsMaximized(Boolean(st.maximized));
@@ -256,6 +225,35 @@ export function useMuxiWorkflow(options?: {
       unsubWin?.();
     };
   }, []);
+
+  // A cached export may finish before the enqueue call returns its job id.
+  const foregroundJob = jobs.find((job) => job.jobId === foregroundJobId);
+  useEffect(() => {
+    if (!foregroundJob || foregroundJobIdRef.current !== foregroundJob.jobId) return;
+    const job = foregroundJob;
+    if (job.status === "running" || job.status === "queued") {
+      setProgress({
+        jobId: job.jobId,
+        stage: job.stage,
+        percent: job.percent,
+        message: job.message,
+        detail: job.detail,
+      });
+      return;
+    }
+    foregroundJobIdRef.current = null;
+    setForegroundJobId(null);
+    setBusyLabel(null);
+    setProgress(null);
+    if (job.status === "failed") {
+      setErrorBanner(job.error || job.message);
+    } else if (job.status === "completed" && job.kind === "export_mp4" && job.mp4Result) {
+      setPendingExport(null);
+    } else if (job.status === "completed" && job.sessionId) {
+      if (job.kind === "mashup_plan") onMashupCompletedRef.current?.(job.sessionId);
+      if (job.kind === "generate_plan") void handleLoadRecent(job.sessionId);
+    }
+  }, [foregroundJob]);
 
   const handleWindowControl = async (action: "minimize" | "toggleMaximize" | "close") => {
     const res = await window.muxi.windowControl?.(action);
@@ -380,6 +378,7 @@ export function useMuxiWorkflow(options?: {
     setErrorBanner(null);
     try {
       const demo = await window.muxi.createSampleDrama();
+      setCustomDramaTitle("");
       setEpisodesDir(demo.episodesDir);
       setTemplatePngPath(demo.templatePngPath);
       setOutrosDir(demo.outrosDir);
@@ -420,7 +419,7 @@ export function useMuxiWorkflow(options?: {
 
     setErrorBanner(null);
     setDraftResult(null);
-    setMp4Result(null);
+    setPendingExport(null);
     setJianyingNotice(null);
     try {
       const payload = {
@@ -471,19 +470,25 @@ export function useMuxiWorkflow(options?: {
     setForegroundJobId(null);
     setBusyLabel(null);
     setProgress(null);
-    // Clear Step 1 drama folder so user can immediately drop the next short drama concurrently!
-    setEpisodesDir("");
-    setCustomDramaTitle("");
-    setInspection(null);
-    setStep(1);
+    if (foregroundJob?.kind === "generate_plan") {
+      setEpisodesDir("");
+      setCustomDramaTitle("");
+      setInspection(null);
+      setStep(1);
+    }
   };
 
   const handleCancelForegroundJob = async () => {
     const fgId = foregroundJobIdRef.current;
-    if (fgId && window.muxi.cancelJob) {
-      await window.muxi.cancelJob(fgId);
-    } else {
-      await window.muxi.cancelActiveTask();
+    if (fgId) await window.muxi.cancelJob(fgId);
+  };
+
+  const handleRetryJob = async (jobId: string) => {
+    setErrorBanner(null);
+    try {
+      await window.muxi.retryJob(jobId);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -519,7 +524,7 @@ export function useMuxiWorkflow(options?: {
         targetDir: outDir,
         includeContactSheets: true,
       });
-      setBundleExportMessage(`已导出 ${res.files.length} 个审计文件（含 QC 联系表与 ZIP）：${res.bundleDir}`);
+      setBundleExportMessage(`已导出 ${res.files.length} 个审计文件${res.contactSheets.length ? "（含 QC 联系表）" : ""} · ${res.zipPath || res.bundleDir}`);
       await window.muxi.openPath(res.bundleDir);
     } catch (err) {
       setBundleExportMessage(`导出失败：${err instanceof Error ? err.message : String(err)}`);
@@ -535,11 +540,12 @@ export function useMuxiWorkflow(options?: {
     try {
       const updated = await window.muxi.rerunSeriesAi({
         sessionId: session.sessionId,
-        analysisMode: "auto",
+        analysisMode: session.plannerUsed === "local_rules" ? "local_offline" : "auto",
         ...(lockedRowNos && lockedRowNos.length > 0 ? { lockedRowNos } : {}),
       });
       setSession(updated);
       setDraftNameInput(updated.draftName);
+      setDraftResult(null);
       const recents = await window.muxi.listRecentSessions();
       setRecentSessions(recents);
     } catch (err) {
@@ -547,6 +553,12 @@ export function useMuxiWorkflow(options?: {
     } finally {
       setRerunningSeriesAi(false);
     }
+  };
+
+  const handleUpdateRows = async (patch: SeriesClipPatch) => {
+    if (!session) return;
+    const updated = await window.muxi.updateClipRow({ sessionId: session.sessionId, ...patch });
+    setSession((current) => current?.sessionId === updated.sessionId ? updated : current);
   };
 
   const handleSwitchOpenAnchor = async (clipNo: number, startAnchorId: string) => {
@@ -745,34 +757,22 @@ export function useMuxiWorkflow(options?: {
 
   const handleExportMp4 = async (clipNumbers?: number[]) => {
     if (!session) return;
-    const outDir = await window.muxi.pickDirectory("选择 MP4 成片保存文件夹");
-    if (!outDir) return;
-    setBusyLabel(
-      clipNumbers?.length === 1
-        ? `正在渲染第 ${clipNumbers[0]} 条成片 MP4…`
-        : `正在批量渲染 ${session.rows.length} 条成片 MP4…`,
-    );
     setErrorBanner(null);
     try {
-      const res = await window.muxi.exportMp4Clips({
+      const outputDir = await window.muxi.pickDirectory("选择 MP4 成片保存文件夹");
+      if (!outputDir) return;
+      const count = clipNumbers?.length || session.rows.length;
+      const { jobId } = await window.muxi.enqueueExportMp4Job({
         sessionId: session.sessionId,
-        outputDir: outDir,
+        outputDir,
         clipNumbers,
-        includeAuditBundle: !clipNumbers?.length && includeAuditBundle,
-        fileNamingTemplate: cfgFileNamingTemplate,
+        includeAuditBundle: step === 3 && includeAuditBundle,
+        fileNamingTemplate: settings?.fileNamingTemplate,
       });
-      setMp4Result(res);
-      if (clipNumbers?.length !== 1) {
-        setStep(3);
-      }
+      setPendingExport({ jobId, outputDir, count });
+      startForegroundBackgroundJob(jobId, `正在导出《${session.dramaTitle}》的 ${count} 条 MP4…`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes("TASK_CANCELLED")) {
-        setErrorBanner(msg);
-      }
-    } finally {
-      setBusyLabel(null);
-      setProgress(null);
+      setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -822,8 +822,12 @@ export function useMuxiWorkflow(options?: {
       setAiTestStatus(
         `已保存并切换至 ${envLatest.aiVendorLabel}（当前共保存 ${savedCount} 个供应商密钥，互不覆盖）`,
       );
+      return true;
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setErrorBanner(message);
+      setAiTestStatus(message);
+      return false;
     }
   };
 
@@ -888,14 +892,19 @@ export function useMuxiWorkflow(options?: {
   };
 
   const handleLoadRecent = async (sessionId: string) => {
-    const loaded = await window.muxi.loadSession(sessionId);
-    if (loaded) {
+    setErrorBanner(null);
+    try {
+      const loaded = await window.muxi.loadSession(sessionId);
+      if (!loaded) throw new Error("找不到这部短剧的排片记录，请重新导入素材。");
+      setCustomDramaTitle(loaded.dramaTitle);
+      setClipCount(loaded.clipCountTarget || loaded.rows.length);
+      setAnalysisMode(loaded.analysisModeUsed ?? "auto");
       setSession(loaded);
       setEpisodesDir(loaded.episodesDir);
       setTemplatePngPath(loaded.templatePngPath ?? "");
       setEnableTemplate(Boolean(loaded.templatePngPath));
       setOutrosDir(loaded.outrosDir ?? "");
-      setEnableOutro(Boolean(loaded.outrosDir));
+      setEnableOutro(Boolean(loaded.outrosDir || loaded.inspection.outros.length));
       setInspection(loaded.inspection);
       setOverlayPreview(loaded.overlay);
       setDraftNameInput(loaded.draftName);
@@ -904,9 +913,14 @@ export function useMuxiWorkflow(options?: {
       if (loaded.visionQualityUsed) setVisionQuality(loaded.visionQualityUsed);
       if (loaded.pacingStrategyUsed) setPacingStrategy(loaded.pacingStrategyUsed);
       setDraftResult(null);
-      setMp4Result(null);
+      setJianyingNotice(null);
       setHistoryOpen(false);
+      navigateToView("series");
       setStep(2);
+      return true;
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : String(error));
+      return false;
     }
   };
 
@@ -1064,6 +1078,7 @@ export function useMuxiWorkflow(options?: {
     progress,
     jobs,
     foregroundJobId,
+    foregroundJob,
     runLogOpen,
     setRunLogOpen,
     runLedger,
@@ -1079,7 +1094,7 @@ export function useMuxiWorkflow(options?: {
     draftsRootInput,
     setDraftsRootInput,
     draftResult,
-    mp4Result,
+    pendingExport,
     jianyingNotice,
     refreshingJianying,
     closingJianying,
@@ -1135,9 +1150,11 @@ export function useMuxiWorkflow(options?: {
     handleExportAuditBundle,
     rerunningSeriesAi,
     handleRerunSeriesAi,
+    handleUpdateRows,
     handleSwitchOpenAnchor,
     handleExactTrim,
     handleCancelJob: (jobId: string) => void window.muxi.cancelJob?.(jobId),
+    handleRetryJob,
     handleDismissJob: (jobId: string) => void window.muxi.dismissJob?.(jobId),
     handleNudge,
     handleTitleBlur,

@@ -71,6 +71,7 @@ interface Step1InputsProps {
   onPickOutrosDir: () => Promise<void>;
   onCreateDemo: () => Promise<void>;
   onGeneratePlan: () => Promise<void>;
+  onEnqueueSeriesBatch?: (items: SeriesBatchFolderItemDto[]) => Promise<void>;
   onOpenSettings: () => void;
   onToast?: (message: string, tone?: ToastTone) => void;
 }
@@ -132,14 +133,19 @@ export function Step1Inputs({
   onPickOutrosDir,
   onCreateDemo,
   onGeneratePlan,
+  onEnqueueSeriesBatch,
   onOpenSettings,
   onToast,
 }: Step1InputsProps) {
   const [dragOver, setDragOver] = useState<DropSlot>(null);
   const [batchFolders, setBatchFolders] = useState<SeriesBatchFolderItemDto[]>([]);
   const [selectedBatchPaths, setSelectedBatchPaths] = useState<string[]>([]);
+  const [enqueuedBatchPaths, setEnqueuedBatchPaths] = useState<string[]>([]);
+  const [batchFailures, setBatchFailures] = useState<Array<{ title: string; error: string }>>([]);
   const [scanningBatch, setScanningBatch] = useState(false);
   const [enqueuingBatch, setEnqueuingBatch] = useState(false);
+  const [enqueueProgress, setEnqueueProgress] = useState<{ done: number; total: number } | null>(null);
+  const [batchResult, setBatchResult] = useState<string | null>(null);
 
   const handleScanSeriesBatch = async () => {
     const root = await window.muxi.pickDirectory("选择包含多部短剧子文件夹的总素材目录");
@@ -149,6 +155,10 @@ export function Step1Inputs({
       const items = await window.muxi.scanSeriesBatchRoot(root);
       setBatchFolders(items);
       setSelectedBatchPaths(items.map((x) => x.folderPath));
+      setEnqueuedBatchPaths([]);
+      setBatchFailures([]);
+      setBatchResult(null);
+      setEnqueueProgress(null);
       if (items.length === 0) {
         onToast?.("该目录下未发现含 2 集以上视频的短剧子文件夹", "warn");
       } else {
@@ -163,34 +173,69 @@ export function Step1Inputs({
     const targets = batchFolders.filter((f) => selectedBatchPaths.includes(f.folderPath));
     if (targets.length === 0) return;
     setEnqueuingBatch(true);
+    setBatchResult(null);
+    setEnqueueProgress({ done: 0, total: targets.length });
+    const succeeded: string[] = [];
+    const failed: Array<{ title: string; error: string }> = [];
     try {
-      let okCount = 0;
-      for (const item of targets) {
-        await window.muxi.enqueuePlanJob({
-          episodesDir: item.folderPath,
-          customDramaTitle: item.dramaTitle,
-          templatePngPath: enableTemplate ? item.detectedTemplatePng || templatePngPath || null : null,
-          outrosDir: enableOutro ? outrosDir || null : null,
-          enableTemplate: enableTemplate && Boolean(item.detectedTemplatePng || templatePngPath),
-          enableOutro,
-          clipCount,
-          minDurationSec: Math.round(minDurationMin * 60),
-          maxDurationSec: Math.round(maxDurationMin * 60),
-          useAiEnhancement: analysisMode !== "local_offline",
-          analysisMode,
-          thinkingDepth,
-          visionQuality,
-          pacingStrategy,
-        });
-        okCount++;
+      if (onEnqueueSeriesBatch) {
+        for (const item of targets) {
+          try {
+            await onEnqueueSeriesBatch([item]);
+            succeeded.push(item.folderPath);
+            setEnqueuedBatchPaths((prev) => [...prev, item.folderPath]);
+          } catch (err) {
+            failed.push({
+              title: item.dramaTitle,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          setEnqueueProgress({ done: succeeded.length + failed.length, total: targets.length });
+        }
+      } else {
+        for (const item of targets) {
+          try {
+            await window.muxi.enqueuePlanJob({
+              episodesDir: item.folderPath,
+              customDramaTitle: item.dramaTitle,
+              templatePngPath: enableTemplate ? item.detectedTemplatePng || templatePngPath || null : null,
+              outrosDir: enableOutro ? outrosDir || null : null,
+              enableTemplate: enableTemplate && Boolean(item.detectedTemplatePng || templatePngPath),
+              enableOutro,
+              clipCount,
+              minDurationSec: Math.round(minDurationMin * 60),
+              maxDurationSec: Math.round(maxDurationMin * 60),
+              useAiEnhancement: analysisMode !== "local_offline",
+              analysisMode,
+              thinkingDepth,
+              visionQuality,
+              pacingStrategy,
+            });
+            succeeded.push(item.folderPath);
+            setEnqueuedBatchPaths((prev) => [...prev, item.folderPath]);
+          } catch (err) {
+            failed.push({
+              title: item.dramaTitle,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          setEnqueueProgress({ done: succeeded.length + failed.length, total: targets.length });
+        }
       }
-      onToast?.(`已将 ${okCount} 部原片短剧压入后台并发队列（右下角任务坞查看进度）`, "success");
-      setBatchFolders([]);
-      setSelectedBatchPaths([]);
-    } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      setBatchFailures(failed);
+      setSelectedBatchPaths((prev) => prev.filter((p) => !succeeded.includes(p)));
+      const summary =
+        `批量入队完成：成功 ${succeeded.length}/${targets.length} 部，失败 ${failed.length} 部。` +
+        (failed.length > 0 ? `失败明细：${failed.map((f) => `《${f.title}》：${f.error}`).join("；")}。` : "") +
+        "成功项已移出待入队选择，失败项保留勾选可重试；右下角任务坞查看进度。";
+      setBatchResult(summary);
+      onToast?.(
+        `已将 ${succeeded.length} 部原片短剧压入后台并发队列${failed.length > 0 ? `（${failed.length} 部失败，已保留可重试）` : ""}`,
+        failed.length > 0 ? "warn" : "success",
+      );
     } finally {
       setEnqueuingBatch(false);
+      setEnqueueProgress(null);
     }
   };
   const isCustomClipCount = clipCount !== 10 && clipCount !== 15 && clipCount !== 20;
@@ -251,6 +296,8 @@ export function Step1Inputs({
       ? "前段加权 6:4"
       : "全剧均匀";
 
+  const engineLabel = resolvedEffectiveMode === "vision_direct" ? "视觉直看"
+    : resolvedEffectiveMode === "text_ai" ? "文本分析" : "离线排片";
   const summaryParts: string[] = [];
   if (inspection) {
     summaryParts.push(
@@ -258,7 +305,8 @@ export function Step1Inputs({
     );
   }
   summaryParts.push(
-    enableTemplate && templatePngPath.trim() ? "模板已开启（零黑边）" : "不加模板",
+    !enableTemplate ? "不加模板" : !templatePngPath.trim() ? "未选模板"
+      : previewingOverlay ? "模板检查中" : overlayPreview ? "已预览模板" : "模板待检查",
   );
   summaryParts.push(
     enableOutro && inspection && inspection.outros.length > 0
@@ -270,15 +318,19 @@ export function Step1Inputs({
   }
 
   return (
-    <div className="space-y-5 ios-page-enter">
+    <div className="workflow-inputs space-y-5 ios-page-enter">
       {/* Apple Large Title Hero + 对齐网格的新手一键体验条 */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pt-0.5">
+      <div className="muxi-page-header ios-card">
         <div className="min-w-0">
-          <h1 className="text-[25px] font-bold tracking-[-0.025em] leading-tight">
+          <span className="muxi-eyebrow">
+            <Sparkles size={11} />
+            <span>原片短剧切片</span>
+          </span>
+          <h1 className="muxi-page-title mt-2.5">
             放入短剧素材，一键自动成片
           </h1>
           <p className="text-[13px] mt-1" style={{ color: "var(--ios-label-2)" }}>
-            拖入分集文件夹即可开始；模板与片尾可按需开关，时长与分析模式完全可控。
+            只需分集目录即可排片。模板和片尾可随时开启，生成后可逐条调整。
           </p>
         </div>
 
@@ -286,8 +338,8 @@ export function Step1Inputs({
           type="button"
           onClick={() => void onCreateDemo()}
           disabled={Boolean(busyLabel)}
-          className="ios-card ios-card-interactive ios-press px-4 py-2.5 flex items-center gap-3 shrink-0 disabled:opacity-40"
-          style={{ borderRadius: "16px" }}
+          className="ios-subcard ios-card-interactive ios-press px-4 py-2.5 flex items-center gap-3 shrink-0 disabled:opacity-40"
+          style={{ borderRadius: "var(--radius-panel)" }}
         >
           <span
             className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
@@ -310,14 +362,19 @@ export function Step1Inputs({
       </div>
 
       {/* 三张 Apple Bento 拖放素材卡片（模板与片尾带原生 iOS 拨动开关！） */}
-      <div className="grid md:grid-cols-3 gap-4 items-stretch">
+      <div className="input-section-title">
+        <h2><span>01</span>准备素材</h2>
+        <span>支持拖入文件夹或粘贴路径</span>
+      </div>
+      <div className="source-grid">
         {/* 1. 原片目录（必填） */}
         <section
+          aria-busy={inspecting}
           {...bindDrop("episodes", (p) => {
             setEpisodesDir(p);
             void onInspect(p, outrosDir, enableOutro);
           })}
-          className={`relative ios-card ios-card-interactive p-5 flex flex-col justify-between gap-4 ${
+          className={`relative ios-card muxi-surface muxi-surface-interactive p-5 flex flex-col justify-between gap-4 ${
             dragOver === "episodes" ? "ios-card-drop-active" : ""
           }`}
           style={{
@@ -339,27 +396,22 @@ export function Step1Inputs({
               <div className="w-10 h-10 ios-squircle ios-icon-blue flex items-center justify-center">
                 <Film size={19} />
               </div>
-              <span
-                className="text-[11px] font-semibold px-2.5 py-1 rounded-full"
-                style={{
-                  background: inspection ? "var(--ios-green-tint)" : "var(--ios-blue-tint)",
-                  color: inspection ? "var(--ios-green-text)" : "var(--ios-blue-text)",
-                }}
-              >
-                {inspection ? "✓ 已就绪" : "必填 · 第 1 项"}
+              <span className={`muxi-badge ${inspection ? "muxi-badge-green" : "muxi-badge-blue"}`}>
+                {inspecting ? "正在检查" : inspection ? "已识别" : "必填"}
               </span>
             </div>
 
             <div>
               <h2 className="text-[16px] font-semibold tracking-tight">短剧分集原片文件夹</h2>
               <p className="text-[12.5px] mt-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
-                放入整部短剧的 <code>1.mp4 … N.mp4</code>，支持直接拖拽文件夹进来自动拼轴。
+                按集号自动拼接，例如 <code>1.mp4 … N.mp4</code>。
               </p>
             </div>
 
             <div className="relative">
               <input
                 type="text"
+                aria-label="短剧分集原片文件夹"
                 value={episodesDir}
                 title={episodesDir}
                 onChange={(e) => setEpisodesDir(e.target.value)}
@@ -399,7 +451,7 @@ export function Step1Inputs({
               </div>
             )}
 
-            {inspection && (
+            {inspection && !inspecting && (
               <div
                 className="rounded-2xl p-3 text-[12px] space-y-1 min-h-[76px] flex flex-col justify-center"
                 style={{
@@ -456,7 +508,7 @@ export function Step1Inputs({
             setTemplatePngPath(p);
             void onPreviewOverlay(p);
           })}
-          className={`relative ios-card ios-card-interactive p-5 flex flex-col justify-between gap-4 ${
+          className={`relative ios-card muxi-surface muxi-surface-interactive p-5 flex flex-col justify-between gap-4 ${
             dragOver === "template" ? "ios-card-drop-active" : ""
           }`}
           style={{
@@ -485,10 +537,8 @@ export function Step1Inputs({
 
               <div className="flex items-center gap-2">
                 <span
-                  className="text-[11px] font-medium"
-                  style={{
-                    color: enableTemplate ? "var(--ios-green-text)" : "var(--ios-label-3)",
-                  }}
+                  className="text-[11px] font-semibold"
+                  style={{ color: enableTemplate ? "var(--ios-green-text)" : "var(--ios-label-3)" }}
                 >
                   {enableTemplate ? "已开启" : "已关闭"}
                 </span>
@@ -505,7 +555,7 @@ export function Step1Inputs({
               </div>
             </div>
 
-            <div className="transition-opacity" style={{ opacity: enableTemplate ? 1 : 0.62 }}>
+            <div className="transition-opacity" style={{ opacity: enableTemplate ? 1 : 0.87 }}>
               <h2 className="text-[16px] font-semibold tracking-tight">9:16 剧名角标模板 PNG</h2>
               <p className="text-[12.5px] mt-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
                 {enableTemplate
@@ -521,6 +571,7 @@ export function Step1Inputs({
               <div className="relative">
                 <input
                   type="text"
+                  aria-label="模板 PNG 路径"
                   value={templatePngPath}
                   title={templatePngPath}
                   disabled={!enableTemplate}
@@ -613,7 +664,7 @@ export function Step1Inputs({
             setOutrosDir(p);
             if (episodesDir.trim()) void onInspect(episodesDir, p, true);
           })}
-          className={`relative ios-card ios-card-interactive p-5 flex flex-col justify-between gap-4 ${
+          className={`relative ios-card muxi-surface muxi-surface-interactive p-5 flex flex-col justify-between gap-4 ${
             dragOver === "outros" ? "ios-card-drop-active" : ""
           }`}
           style={{
@@ -664,7 +715,7 @@ export function Step1Inputs({
               </div>
             </div>
 
-            <div className="transition-opacity" style={{ opacity: enableOutro ? 1 : 0.62 }}>
+            <div className="transition-opacity" style={{ opacity: enableOutro ? 1 : 0.87 }}>
               <h2 className="text-[16px] font-semibold tracking-tight">竖屏片尾视频文件夹</h2>
               <p className="text-[12.5px] mt-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
                 {enableOutro
@@ -680,6 +731,7 @@ export function Step1Inputs({
               <div className="relative">
                 <input
                   type="text"
+                  aria-label="片尾目录"
                   value={outrosDir}
                   title={outrosDir}
                   disabled={!enableOutro}
@@ -748,13 +800,13 @@ export function Step1Inputs({
       </div>
 
       {/* v1.1 原片短剧整目录多剧批量排队 */}
-      <section className="ios-card px-5 py-3.5 space-y-3">
+      <section className="ios-card muxi-surface px-5 py-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[12.5px]">
             <Layers size={14} style={{ color: "var(--ios-blue-text)" }} />
-            <span className="font-bold">批量多剧通宵入队</span>
+            <span className="font-bold">批量排片</span>
             <span className="text-[11.5px]" style={{ color: "var(--ios-label-3)" }}>
-              一次选择总素材目录（如 <code>D:\原素材\1205</code>），自动识别全部短剧子目录压入后台并发队列
+              选择包含多部短剧的总目录，勾选要加入后台的剧目。
             </span>
           </div>
           <button
@@ -773,6 +825,8 @@ export function Step1Inputs({
             <div className="max-h-40 overflow-y-auto ios-scroll grid grid-cols-1 md:grid-cols-2 gap-1.5 pr-1">
               {batchFolders.map((item) => {
                 const checked = selectedBatchPaths.includes(item.folderPath);
+                const enqueued = enqueuedBatchPaths.includes(item.folderPath);
+                const failure = batchFailures.find((f) => f.title === item.dramaTitle);
                 return (
                   <label
                     key={item.folderPath}
@@ -796,11 +850,32 @@ export function Step1Inputs({
                     </span>
                     <span className="text-[10.5px] shrink-0 tabular-nums" style={{ color: "var(--ios-label-3)" }}>
                       {item.episodeCount} 集{item.detectedTemplatePng ? " · 含模板" : ""}
+                      {enqueued ? " · 已入队" : ""}
+                      {failure ? " · 失败" : ""}
                     </span>
                   </label>
                 );
               })}
             </div>
+            {enqueueProgress && (
+              <div
+                className="text-[11.5px] font-semibold flex items-center gap-1.5"
+                style={{ color: "var(--ios-blue-text)" }}
+                data-testid="series-batch-progress"
+              >
+                <Loader2 size={12} className="animate-spin" />
+                <span>正在逐部入队 {enqueueProgress.done}/{enqueueProgress.total} 部，失败不会阻塞后续…</span>
+              </div>
+            )}
+            {batchResult && (
+              <div
+                className="rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
+                style={{ background: "var(--ios-subcard)", color: "var(--ios-label-2)" }}
+                data-testid="series-batch-result"
+              >
+                {batchResult}
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px]" style={{ color: "var(--ios-label-2)" }}>
                 已勾选 {selectedBatchPaths.length}/{batchFolders.length} 部短剧（沿用下方条数/时长/模式参数）
@@ -811,6 +886,9 @@ export function Step1Inputs({
                   onClick={() => {
                     setBatchFolders([]);
                     setSelectedBatchPaths([]);
+                    setEnqueuedBatchPaths([]);
+                    setBatchFailures([]);
+                    setBatchResult(null);
                   }}
                   className="ios-btn-glass px-3 py-1.5 text-[11.5px]"
                 >
@@ -832,6 +910,10 @@ export function Step1Inputs({
       </section>
 
       {/* 两行均衡 iOS Grouped 参数 + 分析模式 + 行动栏 */}
+      <div className="input-section-title">
+        <h2><span>02</span>设定排片参数</h2>
+        <span>目标 {clipCount} 条 · 每条 {minDurationMin}–{maxDurationMin} 分钟</span>
+      </div>
       <section className="ios-grouped">
         {/* 第一行：生成条数 + 自定义时长范围 + 投流分布策略 */}
         <div className="px-5 py-3.5 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
@@ -983,7 +1065,7 @@ export function Step1Inputs({
           </div>
         </div>
 
-        <div className="ios-grouped-divider" />
+        <div className="muxi-divider" />
 
         {/* 第二行：智能选片分析模式（自动推荐 / 视觉直看免 OCR / 文本深度思考 / 离线本地） */}
         <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -1025,6 +1107,7 @@ export function Step1Inputs({
                   return (
                     <button
                       key={m.id}
+                    aria-pressed={active}
                       type="button"
                       onClick={() => {
                         if (locked) {
@@ -1127,42 +1210,27 @@ export function Step1Inputs({
           )}
         </div>
 
-        <div className="ios-grouped-divider" />
-
-        {/* 第三行：左侧清晰状态摘要，右侧苹果蓝主启动 CTA */}
-        <div
-          className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-4"
-          style={{ background: "var(--ios-subcard)" }}
-        >
-          <div
-            className="text-[12.5px] flex items-center gap-2 min-w-0"
-            style={{ color: "var(--ios-label-2)" }}
-          >
-            <span
-              className="w-2 h-2 rounded-full shrink-0"
-              style={{
-                background: episodesDir.trim() ? "var(--ios-green)" : "var(--ios-label-4)",
-              }}
-            />
-            <span className="truncate">
-              {episodesDir.trim()
-                ? `准备就绪：${summaryParts.join(" · ")} · 单条 ${minDurationMin}–${maxDurationMin} 分钟`
-                : "请先在上方第 1 张卡片选择或拖入短剧分集原片文件夹"}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            disabled={!episodesDir.trim() || Boolean(busyLabel)}
-            onClick={() => void onGeneratePlan()}
-            className="ios-btn-primary ios-press px-7 py-3 text-[14px] font-semibold flex items-center gap-2 shrink-0"
-          >
-            <Sparkles size={15} />
-            <span>一键智能排片（{clipCount} 条）</span>
-            <ArrowRight size={15} />
-          </button>
-        </div>
       </section>
+
+      <div className="launch-bar" role="group" aria-label="短剧排片确认">
+        <div role="status">
+          <strong>{engineLabel} · 单条 {minDurationMin}–{maxDurationMin} 分钟</strong>
+          <p>
+            {!episodesDir.trim() ? "选择或拖入短剧分集原片文件夹后即可排片"
+              : inspecting ? "正在核对原片…" : summaryParts.join(" · ")}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={!episodesDir.trim() || Boolean(busyLabel)}
+          onClick={() => void onGeneratePlan()}
+          className="ios-btn-primary muxi-cta ios-press px-7 py-3 text-[14px] font-semibold flex items-center gap-2 shrink-0"
+        >
+          <Sparkles size={15} />
+          <span>一键智能排片（{clipCount} 条）</span>
+          <ArrowRight size={15} />
+        </button>
+      </div>
     </div>
   );
 }

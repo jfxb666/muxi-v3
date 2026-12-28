@@ -65,11 +65,11 @@ export function SeriesDirectorOverview({
   onRepairAll,
 }: SeriesDirectorOverviewProps) {
   return (
-    <section className="ios-card p-5 space-y-4">
+    <section className="ios-card muxi-surface p-5 space-y-4">
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-4">
+        <div className="review-heading">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <h1 className="text-[19px] font-bold tracking-tight">
+            <h1 className="muxi-page-title">
               《{session.dramaTitle}》· {session.rows.length} 条排片方案
             </h1>
             <span
@@ -155,7 +155,34 @@ export function SeriesDirectorOverview({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="review-actions">
+            {!session.directorReport && !session.aiSummary && onRerunAi && (
+              <button
+                type="button"
+                disabled={Boolean(rerunningAi) || lockedRowNos.length >= session.rows.length}
+                onClick={() => void onRerunAi(lockedRowNos)}
+                className="muxi-pill-action ios-press py-1 text-[11px] disabled:opacity-50"
+                style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+                title={
+                  lockedRowNos.length >= session.rows.length
+                    ? "全部条目已锁定，无需重排"
+                    : lockedRowNos.length > 0
+                    ? `保留已锁定的 ${lockedRowNos.length} 条，仅重排剩余 ${Math.max(0, session.rows.length - lockedRowNos.length)} 条`
+                    : "使用本地规则重新排片（免重跑 OCR）"
+                }
+              >
+                {rerunningAi ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                <span>
+                  {rerunningAi
+                    ? "本地重排中…"
+                    : lockedRowNos.length > 0
+                    ? `仅重排未锁定 (${Math.max(0, session.rows.length - lockedRowNos.length)} 条)`
+                    : session.plannerUsed === "cloud_ai"
+                    ? "重新 AI 审核"
+                    : "本地重新排片"}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onBackToStep1}
@@ -176,13 +203,13 @@ export function SeriesDirectorOverview({
         </div>
 
         <p className="text-[12.5px]" style={{ color: "var(--ios-label-3)" }}>
-          每条已自动截取开头/结尾首帧画面与原声试听；点击「听开头 4s / 听结尾 5s」瞬间验收戛然而止，或一键衍生同开头不同结尾变体。
+          先检查未通过的切点，再试听首尾。锁定满意的方案，重排时可保留这些条目。
         </p>
       </div>
 
       {/* 一体化 Apple Health 统计横条 */}
       <div
-        className="grid grid-cols-2 md:grid-cols-4 rounded-2xl py-2.5"
+        className="review-metrics"
         style={{
           background: "var(--ios-subcard)",
           border: "1px solid var(--ios-separator)",
@@ -199,7 +226,7 @@ export function SeriesDirectorOverview({
 
         <div className="px-4" style={{ borderLeft: "1px solid var(--ios-separator)" }}>
           <div className="text-[11px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-            结尾唯一 · 均分
+            唯一结尾 · 已评分切点均分
           </div>
           <div
             className="text-[13.5px] font-semibold tabular-nums mt-0.5"
@@ -215,9 +242,10 @@ export function SeriesDirectorOverview({
           </div>
           <div
             className="text-[13.5px] font-semibold tabular-nums mt-0.5"
-            style={{ color: "var(--ios-green-text)" }}
+            style={{ color: session.validation.audioPassCount === session.rows.length
+              ? "var(--ios-green-text)" : "var(--ios-orange-text)" }}
           >
-            {session.validation.audioPassCount} / {session.rows.length} 戛然而止
+            {session.validation.audioPassCount} / {session.rows.length} 通过
           </div>
         </div>
 
@@ -232,6 +260,53 @@ export function SeriesDirectorOverview({
           </div>
         </div>
       </div>
+
+      {session.healthSummary && (
+        <BatchHealthBanner
+          summary={session.healthSummary}
+          onFilterBlocked={onFilterBlocked}
+          onFilterRepaired={onFilterRepaired}
+          repairingAll={repairingAll}
+          onRepairAll={onRepairAll}
+        />
+      )}
+
+      {session.validation.violations.length > 0 && (
+        <div
+          role="status"
+          className="rounded-2xl px-3.5 py-2.5 text-[12px] space-y-1"
+          style={{
+            background: "var(--ios-red-tint)",
+            border: "1px solid var(--ios-red-border)",
+            color: "var(--ios-red-text)",
+          }}
+        >
+          {session.validation.violations.map((v, idx) => (
+            <div key={idx} className="flex items-start gap-2">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+              <span>{v}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {session.validation.warnings.length > 0 && (
+        <div
+          className="rounded-2xl px-3.5 py-2.5 text-[12px] space-y-1"
+          style={{
+            background: "var(--ios-orange-tint)",
+            border: "1px solid var(--ios-orange-border)",
+            color: "var(--ios-orange-text)",
+          }}
+        >
+          {session.validation.warnings.slice(0, 4).map((w, idx) => (
+            <div key={idx} className="flex items-start gap-2">
+              <Info size={14} className="shrink-0 mt-0.5" />
+              <span>{w}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* AI 全剧导演策划总纲 */}
       {(session.directorReport || session.aiSummary) && (
@@ -309,7 +384,9 @@ export function SeriesDirectorOverview({
                   className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
                   style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
                   title={
-                    lockedRowNos.length > 0
+                    lockedRowNos.length >= session.rows.length
+                      ? "全部条目已锁定，无需重排"
+                      : lockedRowNos.length > 0
                       ? `保留已锁定的 ${lockedRowNos.length} 条，仅用当前 AI 重排剩余 ${Math.max(0, session.rows.length - lockedRowNos.length)} 条`
                       : "复用本地字幕与音频缓存，直接用当前选中的云端 AI 模型重新排片（免重跑 OCR）"
                   }
@@ -320,7 +397,9 @@ export function SeriesDirectorOverview({
                       ? "重审中…"
                       : lockedRowNos.length > 0
                       ? `仅重排未锁定 (${Math.max(0, session.rows.length - lockedRowNos.length)} 条)`
-                      : "重新 AI 审核"}
+                      : session.plannerUsed === "cloud_ai"
+                      ? "重新 AI 审核"
+                      : "本地重新排片"}
                   </span>
                 </button>
               )}
@@ -390,52 +469,6 @@ export function SeriesDirectorOverview({
         highlightedNo={highlightedNo}
         onSelectClip={onSelectClip}
       />
-
-      {session.healthSummary && (
-        <BatchHealthBanner
-          summary={session.healthSummary}
-          onFilterBlocked={onFilterBlocked}
-          onFilterRepaired={onFilterRepaired}
-          repairingAll={repairingAll}
-          onRepairAll={onRepairAll}
-        />
-      )}
-
-      {session.validation.violations.length > 0 && (
-        <div
-          className="rounded-2xl px-3.5 py-2.5 text-[12px] space-y-1"
-          style={{
-            background: "var(--ios-red-tint)",
-            border: "1px solid var(--ios-red-border)",
-            color: "var(--ios-red-text)",
-          }}
-        >
-          {session.validation.violations.map((v, idx) => (
-            <div key={idx} className="flex items-start gap-2">
-              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-              <span>{v}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {session.validation.warnings.length > 0 && (
-        <div
-          className="rounded-2xl px-3.5 py-2.5 text-[12px] space-y-1"
-          style={{
-            background: "var(--ios-orange-tint)",
-            border: "1px solid var(--ios-orange-border)",
-            color: "var(--ios-orange-text)",
-          }}
-        >
-          {session.validation.warnings.slice(0, 4).map((w, idx) => (
-            <div key={idx} className="flex items-start gap-2">
-              <Info size={14} className="shrink-0 mt-0.5" />
-              <span>{w}</span>
-            </div>
-          ))}
-        </div>
-      )}
     </section>
   );
 }

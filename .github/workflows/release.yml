@@ -40,8 +40,12 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
-      - name: Unit and integration tests
-        run: npm test
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Integration tests
+        run: npm run test:integration
+      - name: Media tests
+        run: npm run test:media
       - name: Golden Eval Regression Gate
         run: npm run eval:golden
 
@@ -72,7 +76,7 @@ jobs:
       - name: Packaged Windows acceptance
         env:
           MUXI_PACKAGED_DIR: out-release
-        run: npx playwright test e2e/packaged-three-step.spec.ts
+        run: npm run test:e2e
 
       - name: Generate SHA256SUMS.txt & Release Notes
         shell: pwsh

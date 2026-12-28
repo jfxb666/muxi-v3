@@ -98,6 +98,7 @@ interface RawGitHubAsset {
   name?: string;
   browser_download_url?: string;
   size?: number;
+  digest?: string | null;
 }
 
 interface RawGitHubRelease {
@@ -142,15 +143,17 @@ export function extractExpectedSha256(
   releaseBody: string | undefined,
   assetName: string,
   checksumText?: string,
+  assetDigest?: string | null,
 ): string | null {
-  if (checksumText?.trim()) {
+  const hashes = new Set<string>();
+  if (checksumText !== undefined) {
     const lines = checksumText.trim().split(/\r?\n/);
-    if (lines.length === 1 && /^[a-f\d]{64}$/i.test(lines[0])) return lines[0].toLowerCase();
+    if (lines.length === 1 && /^[a-f\d]{64}$/i.test(lines[0])) hashes.add(lines[0].toLowerCase());
     for (const line of lines) {
       const match = /^([a-f\d]{64})\s+\*?(.+)$/i.exec(line.trim());
-      if (match?.[2] === assetName) return match[1].toLowerCase();
+      if (match?.[2] === assetName) hashes.add(match[1].toLowerCase());
     }
-    return null;
+    if (hashes.size !== 1) return null;
   }
   for (const line of releaseBody?.split(/\r?\n/) ?? []) {
     const names = line.match(/[\w.-]+\.exe\b/gi);
@@ -158,9 +161,14 @@ export function extractExpectedSha256(
     const hash = names
       ? line.match(/\b([a-f\d]{64})\b/i)
       : line.trim().match(/^sha-?256\s*[:=]\s*\x60?([a-f\d]{64})\x60?$/i);
-    if (hash) return hash[1].toLowerCase();
+    if (hash) hashes.add(hash[1].toLowerCase());
   }
-  return null;
+  if (assetDigest != null) {
+    const digest = /^sha256:([a-f\d]{64})$/i.exec(assetDigest);
+    if (!digest) return null;
+    hashes.add(digest[1].toLowerCase());
+  }
+  return hashes.size === 1 ? [...hashes][0] : null;
 }
 
 async function fetchReleaseAsset(
@@ -253,6 +261,8 @@ export async function checkForGitHubUpdates(
             a.name.toLowerCase() === "checksums.txt"),
       );
       if (checksumAsset?.browser_download_url) {
+        // A listed checksum is mandatory even when the release body contains a hash.
+        checksumText = "";
         try {
           const sumResp = await fetchReleaseAsset(fetchImpl, checksumAsset.browser_download_url, {
             headers: { "User-Agent": `MUXI-Desktop/${cleanCurrent}` },
@@ -262,13 +272,14 @@ export async function checkForGitHubUpdates(
             checksumText = await sumResp.text();
           }
         } catch {
-          // Best-effort checksum lookup; fallback to release body
+          // Keep manual release viewing available when the checksum cannot be fetched.
         }
       }
       installerAsset.expectedSha256 = extractExpectedSha256(
         release?.body,
         installerAsset.name,
         checksumText,
+        release.assets?.find((asset) => asset?.browser_download_url === installerAsset.downloadUrl)?.digest,
       );
     }
     const releasePageUrl =

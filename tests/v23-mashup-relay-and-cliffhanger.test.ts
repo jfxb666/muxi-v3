@@ -24,6 +24,7 @@ import {
   findThemeEchoWords,
   isFlashForwardHookSeg,
   solveBestChainForPair,
+  solveMashupMatrixForGroup,
 } from "../src/main/duanju/mashup-chain-solver";
 import { buildDedupRecipe, computeWallClockDurationSec } from "../src/main/duanju/mashup-policy";
 import { applyCriticReviewsToClips } from "../src/main/duanju/mashup-director-agents";
@@ -528,6 +529,125 @@ describe("v2.3 §2 前贴→正片真实逻辑咬合 + Critic 弱咬合回写", 
     expect(clip.hookToBodyBridge?.logicEvidence ?? "").toContain("前贴与正片主题完全无关");
     expect(clip.directorQuality?.narrativeCoherence).toBe(16);
     expect(clip.directorQuality?.totalScore).toBeLessThan(85);
+  });
+});
+
+describe("PCM 选尾", () => {
+  function audioIndex(intervals: [number, number][], episodeNum = 1): EpisodeAudioIndex {
+    return {
+      episodeNum,
+      noiseFloorDb: -35,
+      runs: intervals.map(([absStartSec, absEndSec]) => ({ episodeNum, absStartSec, absEndSec, peakDb: -6 })),
+    };
+  }
+
+  function buildTailWindow() {
+    tempDir();
+    const src = makeSource("src_b", 180);
+    const lines = [
+      mkLine(1, 119, 120, "你到底把那份遗嘱藏在哪里了？"),
+      mkLine(1, 122, 123, "这份遗嘱是谁写的？"),
+      mkLine(1, 124, 125, "文件就在桌上"),
+      mkLine(1, 139, 140, "你为什么不肯回答我？"),
+    ];
+    const audio = audioIndex([
+      [119, 120], [120.349, 121], // 349ms 句间
+      [122, 123.101], [123.6, 123.9], // 149ms 尾缓冲
+      [124, 125.1], [125.45, 126], // 150ms 尾缓冲，350ms 句间
+      [139, 140], [140.349, 141], [176, 177.8],
+    ]);
+    const { endingsBySource } = buildEndingPoolBySource({
+      activeSources: [src],
+      screenwriter: null,
+      subtitlesBySourceId: new Map([[src.id, lines]]),
+      audioBySourceId: new Map([[src.id, audio]]),
+    });
+    return { src, endingsBySource, lines };
+  }
+
+  it("同一窗口先收录句间 350ms、句尾缓冲 150ms 的干净尾，仍保留单独的 349ms 短停顿", () => {
+    const { src, endingsBySource } = buildTailWindow();
+    const pool = endingsBySource.get(src.id)!;
+    expect(pool.find((e) => e.endSec < 130)).toMatchObject({
+      endSec: 125.25, quote: "文件就在桌上", preLineText: "这份遗嘱是谁写的？",
+    });
+    expect(pool.some((e) => e.endSec === 140.25)).toBe(true);
+  });
+
+  it("4 秒内的短停顿也不能挡住干净自然尾，无包络时保持原有保底", () => {
+    tempDir();
+    const src = makeSource("src_b", 125);
+    const options = {
+      activeSources: [src], screenwriter: null,
+      subtitlesBySourceId: new Map([[src.id, [mkLine(1, 119, 120, "你到底要干什么？")]]]),
+    };
+    const pool = buildEndingPoolBySource({
+      ...options, audioBySourceId: new Map([[src.id, audioIndex([[119, 120], [120.3, 122.8]])]]),
+    }).endingsBySource.get(src.id)!;
+    expect(pool.map((e) => e.endSec)).toEqual([123, 120.25]);
+    const fallback = buildEndingPoolBySource({ ...options, audioBySourceId: new Map() });
+    expect(fallback.endingsBySource.get(src.id)?.map((e) => e.endSec)).toEqual([120.25]);
+  });
+
+  it("吸附至下一句完整人声尾时，按实际末句判断悬念与去重，排除提前出现的字幕", () => {
+    tempDir();
+    const src = makeSource("src_b", 180);
+    const lines = [
+      mkLine(1, 119, 120, "你到底把那份遗嘱藏在哪里了？"),
+      mkLine(1, 120.18, 121.03, "文件就在桌上"),
+      mkLine(1, 121.06, 121.8, "你给我站住！"), // 字幕早显，实际 121.4s 才开口
+    ];
+    const audio = audioIndex([[119, 120], [120.18, 121], [121.4, 121.8], [176, 177.8]]);
+    const pool = buildEndingPoolBySource({
+      activeSources: [src], screenwriter: null, subtitlesBySourceId: new Map([[src.id, lines]]),
+      audioBySourceId: new Map([[src.id, audio]]),
+    }).endingsBySource.get(src.id)!;
+    expect(pool.find((e) => e.endSec === 121.25)).toMatchObject({
+      quote: "文件就在桌上", preLineText: "你到底把那份遗嘱藏在哪里了？", category: "自然句尾",
+    });
+  });
+
+  it("求解时同窗干净尾优先于高分短停顿，超时或撞尾时原尾仍可合法成片", () => {
+    const { src, endingsBySource, lines } = buildTailWindow();
+    const { base, srcH, subs } = relayBase();
+    const options = {
+      ...base, body: src, groupSources: [srcH, src], endingsBySource, splicePoints: [],
+      subtitlesBySourceId: new Map([[srcH.id, subs.get(srcH.id)!], [src.id, lines]]),
+      recipe: { ...base.recipe, speedRatio: 1 }, desiredDur: 126,
+      hardMinSec: 120, rawMaxSec: 135, softUpperSec: 135, requireUniqueEnding: true,
+    };
+    expect(solveBestChainForPair(options)?.ending.endSec).toBe(125.25);
+    expect(solveBestChainForPair({ ...options, rawMaxSec: 128, softUpperSec: 128 }))
+      .toMatchObject({ totalDurationSec: 126.25, durationCompliant: true, ending: { endSec: 120.25 } });
+    // 目标窗口不足 5s 时，内部搜索会额外探测到 131.25s，但不得用它替代合规的短停顿。
+    expect(solveBestChainForPair({ ...options, hardMinSec: 126, rawMaxSec: 128, softUpperSec: 128 }))
+      .toMatchObject({ totalDurationSec: 126.25, durationCompliant: true, ending: { endSec: 120.25 } });
+    expect(solveBestChainForPair({
+      ...options, isEndingAlreadyUsed: (id, sec) => id === src.id && Math.abs(sec - 131) < 7,
+    })).toMatchObject({ totalDurationSec: 126.25, durationCompliant: true, ending: { endSec: 120.25 } });
+  });
+
+  it("同一前贴有两个合法正片时优先干净尾，下一条仍能用另一正片的唯一短停顿", () => {
+    const { src, endingsBySource } = buildTailWindow();
+    const { srcH, srcC, hook } = relaySources();
+    const shortOnly = buildEndingPoolBySource({
+      activeSources: [srcC], screenwriter: null,
+      subtitlesBySourceId: new Map([[srcC.id, [mkLine(3, 122, 123, "你凭什么把我赶出家门？")]]]),
+      audioBySourceId: new Map([[srcC.id, audioIndex([[122, 123], [123.3, 124], [256, 257.8]], 3)]]),
+    });
+    const { clips } = solveMashupMatrixForGroup({
+      dramaTitle: "选尾", groupOrientation: "portrait", groupSources: [srcH, srcC, src],
+      orientationMode: "force_portrait", grpTargetCount: 2, startClipNo: 1,
+      hookPool: [hook], bodyArcs: [srcC, src].map((body) => ({ body, arcStartSec: 0 })),
+      endingsBySource: new Map([...shortOnly.endingsBySource, ...endingsBySource]),
+      splicePoints: [], splicePolicy: "no_mid_splice", outros: [], outroSelectionMode: "auto",
+      depthMode: "hook_swap", enableTransitionWhoosh: false, durationMode: "strict_range",
+      hardMinSec: 120, rawMaxSec: 135, softUpperSec: 135, subtitlesBySourceId: new Map(),
+      lufsBySourceId: new Map(), plannerUsed: "local_rules", isVisionUsed: false,
+      usedComboKeys: new Set(), usedEndings: [], avoidFps: [], warnings: [],
+    });
+    expect(clips.map((c) => c.bodySourceIds)).toEqual([[src.id], [srcC.id]]);
+    expect(clips.every((c) => c.durationCompliant)).toBe(true);
   });
 });
 

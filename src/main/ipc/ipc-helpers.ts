@@ -1,52 +1,36 @@
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from "electron";
 import {
-  type BackgroundJobDto,
-  type EnvInstallProgressDto,
   IPC_CHANNELS,
-  type ProgressEventDto,
-  type UpdateDownloadProgressDto,
+  type IpcEventKey,
+  type IpcEventPayload,
+  type IpcRequest,
+  type IpcRequestKey,
+  type IpcResponse,
+  parseIpcRequest,
 } from "../../shared/duanju-ipc";
 import { assertTrustedIpcSender } from "./trusted-sender";
 
-export function broadcastProgress(event: ProgressEventDto): void {
+function broadcast<K extends IpcEventKey>(key: K, payload: IpcEventPayload<K>): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send(IPC_CHANNELS.progressEvent, event);
-    }
+    if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS[key], payload);
   }
 }
 
-export function broadcastJobs(jobs: BackgroundJobDto[]): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send(IPC_CHANNELS.jobUpdateEvent, jobs);
-    }
-  }
-}
+export const broadcastProgress = (event: IpcEventPayload<"progressEvent">) => broadcast("progressEvent", event);
+export const broadcastJobs = (jobs: IpcEventPayload<"jobUpdateEvent">) => broadcast("jobUpdateEvent", jobs);
+export const broadcastEnvInstallProgress = (event: IpcEventPayload<"envInstallProgressEvent">) =>
+  broadcast("envInstallProgressEvent", event);
+export const broadcastUpdateDownloadProgress = (event: IpcEventPayload<"updateDownloadProgressEvent">) =>
+  broadcast("updateDownloadProgressEvent", event);
 
-export function broadcastEnvInstallProgress(event: EnvInstallProgressDto): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send(IPC_CHANNELS.envInstallProgressEvent, event);
-    }
-  }
-}
-
-export function broadcastUpdateDownloadProgress(event: UpdateDownloadProgressDto): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send(IPC_CHANNELS.updateDownloadProgressEvent, event);
-    }
-  }
-}
-
-export function handleTrusted<T>(
-  channel: string,
-  handler: (event: IpcMainInvokeEvent, rawArg: unknown) => Promise<T> | T,
+export function handleTrusted<K extends IpcRequestKey>(
+  key: K,
+  handler: (event: IpcMainInvokeEvent, input: IpcRequest<K>) => IpcResponse<K> | Promise<IpcResponse<K>>,
 ): void {
+  const channel = IPC_CHANNELS[key];
   ipcMain.removeHandler(channel);
-  ipcMain.handle(channel, async (event, rawArg) => {
+  ipcMain.handle(channel, (event, rawArg: unknown) => {
     assertTrustedIpcSender(event);
-    return handler(event, rawArg);
+    return handler(event, parseIpcRequest(key, rawArg));
   });
 }

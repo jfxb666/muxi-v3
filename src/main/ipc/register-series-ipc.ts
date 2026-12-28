@@ -1,27 +1,5 @@
 import { BrowserWindow, dialog } from "electron";
 import {
-  batchExportCompletedJobsSchema,
-  clearPublishedFingerprintsSchema,
-  clipRowActionSchema,
-  clipWaveformSchema,
-  exportDeliveryBundleSchema,
-  exportDraftInputSchema,
-  exportMp4InputSchema,
-  exportPublishKitSchema,
-  generatePlanInputSchema,
-  importAnalyticsCsvSchema,
-  inspectInputsSchema,
-  IPC_CHANNELS,
-  jobIdSchema,
-  nudgeClipInputSchema,
-  previewClipAudioSchema,
-  previewClipFrameSchema,
-  previewOverlaySchema,
-  previewSeriesVideoSchema,
-  rerunSeriesAiSchema,
-  updateClipRowSchema,
-} from "../../shared/duanju-ipc";
-import {
   exportAnalyticsTemplateCsv,
   importAnalyticsPerformance,
   invalidateHookGeneCache,
@@ -51,14 +29,14 @@ import {
   swapSessionClipEnding,
   updateSessionClipRow,
 } from "../duanju/cut-series";
-import { sharedJobManager } from "../duanju/job-manager";
-import { batchExportCompletedSessions } from "../duanju/mashup-series";
+import { batchExportCompletedSessions, exportMashupAuditBundle } from "../duanju/mashup-series";
 import { exportPublishKit } from "../duanju/publish-kit";
 import { inspectDramaInputs } from "../duanju/timeline-probe";
 import { extractClipWaveformWindow } from "../duanju/waveform-extractor";
 import {
   clearHookPerformanceGenes,
   clearPublishedFingerprints,
+  getAppStoreDb,
   listHookPerformanceGenes,
   listPublishedFingerprints,
   listRecentPlanSessions,
@@ -66,41 +44,35 @@ import {
 } from "../storage/app-store";
 import { broadcastProgress, handleTrusted } from "./ipc-helpers";
 
-/** 短剧切片、运行账本、任务队列、波形、投流飞轮与剪映进程 IPC 注册器 */
+/** 短剧切片、运行账本、波形、投流飞轮与剪映进程 IPC 注册器 */
 export function registerSeriesIpcHandlers(): void {
-  handleTrusted(IPC_CHANNELS.createSampleDrama, async (_event, rawArg) => {
-    const targetDir = typeof rawArg === "string" && rawArg.trim() ? rawArg.trim() : undefined;
+  handleTrusted("createSampleDrama", async (_event, input) => {
+    const targetDir = input || undefined;
     return createDemoDrama(targetDir);
   });
 
-  handleTrusted(IPC_CHANNELS.inspectInputs, async (_event, rawArg) => {
-    const parsed = inspectInputsSchema.parse(rawArg);
+  handleTrusted("inspectInputs", async (_event, parsed) => {
     return inspectDramaInputs(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.previewOverlay, async (_event, rawArg) => {
-    const parsed = previewOverlaySchema.parse(rawArg);
+  handleTrusted("previewOverlay", async (_event, parsed) => {
     return previewTemplateOverlay(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.generatePlan, async (_event, rawArg) => {
-    const parsed = generatePlanInputSchema.parse(rawArg);
+  handleTrusted("generatePlan", async (_event, parsed) => {
     return generateCutPlanSession(parsed, broadcastProgress);
   });
 
-  handleTrusted(IPC_CHANNELS.rerunSeriesAi, async (_event, rawArg) => {
-    const parsed = rerunSeriesAiSchema.parse(rawArg);
+  handleTrusted("rerunSeriesAi", async (_event, parsed) => {
     return rerunSeriesAiReview(parsed, broadcastProgress);
   });
 
-  handleTrusted(IPC_CHANNELS.nudgeClipSentence, async (_event, rawArg) => {
-    const parsed = nudgeClipInputSchema.parse(rawArg);
+  handleTrusted("nudgeClipSentence", async (_event, parsed) => {
     nudgeSessionClipSentence(parsed);
     return refreshSessionClipThumbnails(parsed.sessionId, parsed.clipNo);
   });
 
-  handleTrusted(IPC_CHANNELS.updateClipRow, async (_event, rawArg) => {
-    const parsed = updateClipRowSchema.parse(rawArg);
+  handleTrusted("updateClipRow", async (_event, parsed) => {
     updateSessionClipRow(parsed);
     if (
       parsed.startAbsSec !== undefined ||
@@ -113,63 +85,51 @@ export function registerSeriesIpcHandlers(): void {
     return loadPlanSession(parsed.sessionId)!;
   });
 
-  handleTrusted(IPC_CHANNELS.spawnClipVariant, async (_event, rawArg) => {
-    const parsed = clipRowActionSchema.parse(rawArg);
+  handleTrusted("spawnClipVariant", async (_event, parsed) => {
     return spawnSessionClipVariant(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.swapClipEnding, async (_event, rawArg) => {
-    const parsed = clipRowActionSchema.parse(rawArg);
+  handleTrusted("swapClipEnding", async (_event, parsed) => {
     return swapSessionClipEnding(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.deleteClipRow, (_event, rawArg) => {
-    const parsed = clipRowActionSchema.parse(rawArg);
+  handleTrusted("deleteClipRow", (_event, parsed) => {
     return deleteSessionClipRow(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.previewClipAudio, async (_event, rawArg) => {
-    const parsed = previewClipAudioSchema.parse(rawArg);
+  handleTrusted("previewClipAudio", async (_event, parsed) => {
     return previewSessionClipAudio(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.previewClipFrame, async (_event, rawArg) => {
-    const parsed = previewClipFrameSchema.parse(rawArg);
+  handleTrusted("previewClipFrame", async (_event, parsed) => {
     return previewSessionClipFrame(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.previewClipVideo, async (_event, rawArg) => {
-    const parsed = previewSeriesVideoSchema.parse(rawArg);
+  handleTrusted("previewClipVideo", async (_event, parsed) => {
     return previewSessionClipVideo(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.scanSeriesBatchRoot, (_event, rawArg) => {
-    const rootDir = String(rawArg ?? "").trim();
+  handleTrusted("scanSeriesBatchRoot", (_event, rootDir) => {
     return rootDir ? scanSeriesBatchRoot(rootDir) : [];
   });
 
-  handleTrusted(IPC_CHANNELS.exportPublishKit, async (_event, rawArg) => {
-    const parsed = exportPublishKitSchema.parse(rawArg);
+  handleTrusted("exportPublishKit", async (_event, parsed) => {
     return exportPublishKit(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.getFingerprintStats, (_event, rawArg) => {
-    const title = String(rawArg ?? "").trim();
+  handleTrusted("getFingerprintStats", (_event, title) => {
     return { count: title ? listPublishedFingerprints(title).length : 0 };
   });
 
-  handleTrusted(IPC_CHANNELS.clearPublishedFingerprints, (_event, rawArg) => {
-    const parsed = clearPublishedFingerprintsSchema.parse(rawArg);
+  handleTrusted("clearPublishedFingerprints", (_event, parsed) => {
     return { cleared: clearPublishedFingerprints(parsed.dramaTitle, parsed.workflowKind) };
   });
 
-  handleTrusted(IPC_CHANNELS.getClipWaveform, async (_event, rawArg) => {
-    const parsed = clipWaveformSchema.parse(rawArg);
+  handleTrusted("getClipWaveform", async (_event, parsed) => {
     return extractClipWaveformWindow(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.importAnalyticsCsv, async (event, rawArg) => {
-    const parsed = importAnalyticsCsvSchema.parse(rawArg ?? {});
+  handleTrusted("importAnalyticsCsv", async (event, parsed) => {
     let filePath = parsed.filePath;
     if (filePath === "__PICK__") {
       const win = BrowserWindow.fromWebContents(event.sender);
@@ -187,12 +147,12 @@ export function registerSeriesIpcHandlers(): void {
     return importAnalyticsPerformance({ csvText: parsed.csvText, filePath });
   });
 
-  handleTrusted(IPC_CHANNELS.seedHookGenes, () => {
+  handleTrusted("seedHookGenes", () => {
     return seedHookGenesFromLocalHistory();
   });
 
-  handleTrusted(IPC_CHANNELS.exportAnalyticsTemplate, async (event, rawArg) => {
-    let targetPath = typeof rawArg === "string" && rawArg.trim() ? rawArg.trim() : undefined;
+  handleTrusted("exportAnalyticsTemplate", async (event, input) => {
+    let targetPath = input || undefined;
     if (targetPath === "__PICK__") {
       const win = BrowserWindow.fromWebContents(event.sender);
       const stamp = new Date().toISOString().slice(5, 10).replace("-", "");
@@ -210,100 +170,60 @@ export function registerSeriesIpcHandlers(): void {
     return exportAnalyticsTemplateCsv(targetPath);
   });
 
-  handleTrusted(IPC_CHANNELS.listHookGenes, (_event, rawArg) => {
-    const lim =
-      typeof rawArg === "number" && Number.isFinite(rawArg)
-        ? Math.max(1, Math.min(200, Math.round(rawArg)))
-        : 50;
-    return listHookPerformanceGenes(lim);
+  handleTrusted("listHookGenes", (_event, input = 50) => {
+    return listHookPerformanceGenes(Math.max(1, Math.min(200, Math.round(input))));
   });
 
-  handleTrusted(IPC_CHANNELS.clearHookGenes, () => {
+  handleTrusted("clearHookGenes", () => {
     invalidateHookGeneCache();
     return { cleared: clearHookPerformanceGenes() };
   });
 
-  handleTrusted(IPC_CHANNELS.exportJianyingDraft, async (_event, rawArg) => {
-    const parsed = exportDraftInputSchema.parse(rawArg);
+  handleTrusted("exportJianyingDraft", async (_event, parsed) => {
     return exportSessionToJianyingDraft(parsed, broadcastProgress);
   });
 
-  handleTrusted(IPC_CHANNELS.exportMp4Clips, async (_event, rawArg) => {
-    const parsed = exportMp4InputSchema.parse(rawArg);
+  handleTrusted("exportMp4Clips", async (_event, parsed) => {
     return exportSessionToMp4(parsed, broadcastProgress);
   });
 
-  handleTrusted(IPC_CHANNELS.cancelActiveTask, () => {
+  handleTrusted("cancelActiveTask", () => {
     return { cancelled: cancelActiveDuanjuTask() };
   });
 
-  handleTrusted(IPC_CHANNELS.refreshJianyingStatus, () => {
+  handleTrusted("refreshJianyingStatus", () => {
     return refreshJianyingAppStatus();
   });
 
-  handleTrusted(IPC_CHANNELS.closeJianying, async () => {
+  handleTrusted("closeJianying", async () => {
     return closeJianyingApp();
   });
 
-  handleTrusted(IPC_CHANNELS.launchJianying, () => {
+  handleTrusted("launchJianying", () => {
     return launchJianyingApp();
   });
 
-  handleTrusted(IPC_CHANNELS.listRecentSessions, () => {
+  handleTrusted("listRecentSessions", () => {
     return listRecentPlanSessions();
   });
 
-  handleTrusted(IPC_CHANNELS.loadSession, (_event, rawArg) => {
-    const sessionId = String(rawArg ?? "").trim();
+  handleTrusted("loadSession", (_event, sessionId) => {
     return sessionId ? loadPlanSession(sessionId) : null;
   });
 
-  handleTrusted(IPC_CHANNELS.getRunLedger, (_event, rawArg) => {
-    const sessionId = String(rawArg ?? "").trim();
+  handleTrusted("getRunLedger", (_event, sessionId) => {
     return sessionId ? getSessionRunLedger(sessionId) : null;
   });
 
-  handleTrusted(IPC_CHANNELS.exportDeliveryBundle, async (_event, rawArg) => {
-    const parsed = exportDeliveryBundleSchema.parse(rawArg);
+  handleTrusted("exportDeliveryBundle", async (_event, parsed) => {
+    const row = getAppStoreDb().prepare(
+      "SELECT session_id FROM plan_sessions WHERE session_id = ? AND workflow_kind = 'mashup'",
+    ).get(parsed.sessionId);
+    if (row) return exportMashupAuditBundle(parsed);
     return exportSessionAuditBundle(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.enqueuePlanJob, (_event, rawArg) => {
-    const parsed = generatePlanInputSchema.parse(rawArg);
-    return sharedJobManager.enqueuePlanJob(parsed, ({ jobId, input, signal, aiPool, mediaPool, onProgress }) =>
-      generateCutPlanSession(input, onProgress, { jobId, signal, aiPool, mediaPool }),
-    );
-  });
-
-  handleTrusted(IPC_CHANNELS.enqueueExportMp4Job, (_event, rawArg) => {
-    const parsed = exportMp4InputSchema.parse(rawArg);
-    const ses = loadPlanSession(parsed.sessionId);
-    const dramaTitle = ses?.dramaTitle || "成片导出";
-    return sharedJobManager.enqueueExportMp4Job(
-      parsed,
-      dramaTitle,
-      parsed.outputDir,
-      ({ jobId, input, signal, mediaPool, onProgress }) =>
-        exportSessionToMp4(input, onProgress, { jobId, signal, mediaPool }),
-    );
-  });
-
-  handleTrusted(IPC_CHANNELS.listJobs, () => {
-    return sharedJobManager.listJobs();
-  });
-
-  handleTrusted(IPC_CHANNELS.cancelJob, (_event, rawArg) => {
-    const { jobId } = jobIdSchema.parse(rawArg);
-    return { cancelled: sharedJobManager.cancelJob(jobId) };
-  });
-
-  handleTrusted(IPC_CHANNELS.dismissJob, (_event, rawArg) => {
-    const { jobId } = jobIdSchema.parse(rawArg);
-    return { dismissed: sharedJobManager.dismissJob(jobId) };
-  });
-
-  handleTrusted(IPC_CHANNELS.batchExportCompletedJobs, async (_event, rawArg) => {
-    const parsed = batchExportCompletedJobsSchema.parse(rawArg);
+  handleTrusted("batchExportCompletedJobs", async (_event, parsed) => {
     return batchExportCompletedSessions(parsed, broadcastProgress);
   });
 }

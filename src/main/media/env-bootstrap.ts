@@ -20,7 +20,7 @@ import {
   resolveWhisperPaths,
   resolveWinOcrScriptPath,
 } from "./bundled-paths";
-import { detectHardwareH264Encoder } from "./ffmpeg";
+import { detectHardwareH264Encoder, invalidateHardwareEncoderCache } from "./ffmpeg";
 
 export const OFFICIAL_JIANYING_URL = "https://www.capcut.cn/";
 
@@ -446,9 +446,7 @@ export async function auditRuntimeEnvironment(): Promise<EnvAuditReportDto> {
   const ocrScript = resolveWinOcrScriptPath();
   const zhOcrOk = Boolean(ocrScript) && (await probeWindowsZhOcrAvailable());
 
-  const hw = ffmpegOk
-    ? await detectHardwareH264Encoder(true)
-    : { encoder: "libx264", label: "CPU 软编 (libx264)" };
+  const hw = ffmpegOk ? await detectHardwareH264Encoder() : null;
 
   const jianyingExe = detectJianyingExecutablePath();
   const draftsRoot = detectJianyingDraftsRoot();
@@ -491,10 +489,11 @@ export async function auditRuntimeEnvironment(): Promise<EnvAuditReportDto> {
       name: "显卡 H.264 硬件编码加速",
       status: "optional_info",
       autoInstallable: false,
-      detail:
-        hw.encoder !== "libx264"
-          ? `已自动启用 ${hw.label}，MP4 渲染提速 3–6 倍`
-          : `当前环境使用 ${hw.label}（无兼容独显驱动时自动无缝回退，完全可用）`,
+      detail: !hw
+        ? "媒体引擎就绪后可检测 GPU 硬件编码能力"
+        : hw.encoder !== "libx264"
+          ? `${hw.label} 已通过 H.264 单帧编码实测`
+          : "未检测到可用的 H.264 硬编，可使用 CPU 软编 (libx264)",
     },
     {
       id: "jianying",
@@ -557,6 +556,7 @@ export async function installRuntimeEnvironment(options?: {
     try {
       if (id === "ffmpeg") {
         await installFfmpegAuto(onProgress);
+        invalidateHardwareEncoderCache();
       } else if (id === "whisper") {
         await installWhisperAuto(onProgress);
       } else if (id === "win_ocr") {

@@ -2,7 +2,7 @@
  * 单一跨进程契约统一出口（Main / Preload / Renderer 共用）。
  * 按领域拆分为 ./ipc/{common-types,series-types,mashup-types,schemas,bridge}.ts。
  */
-export { IPC_CHANNELS } from "./ipc-channels";
+export * from "./ipc-channels";
 export * from "./ipc/common-types";
 export * from "./ipc/series-types";
 export * from "./ipc/mashup-types";

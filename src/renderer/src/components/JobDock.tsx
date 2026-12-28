@@ -9,11 +9,13 @@ import {
   FolderOpen,
   Layers,
   Loader2,
+  RotateCcw,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ExportQcSummaryBadge } from "./ExportQcSummaryList";
 import type {
   BackgroundJobDto,
   BatchExportCompletedResultDto,
@@ -27,10 +29,20 @@ interface JobDockProps {
   onOpenSession: (sessionId: string, kind: BackgroundJobDto["kind"]) => void;
   onOpenLog: (sessionId: string) => void;
   onCancelJob: (jobId: string) => void;
+  onRetryJob: (jobId: string) => Promise<void>;
   onDismissJob: (jobId: string) => void;
   onBatchExportCompleted: (target: "jianying" | "mp4") => Promise<void>;
   onOpenPath: (targetPath: string) => Promise<void>;
 }
+
+const jobNames: Record<BackgroundJobDto["kind"], string> = {
+  generate_plan: "短剧排片", mashup_plan: "混剪排片", export_mp4: "短剧 MP4",
+  mashup_mp4: "混剪 MP4", export_draft: "剪映草稿",
+};
+const statusNames: Record<BackgroundJobDto["status"], string> = {
+  running: "处理中", queued: "排队", completed: "已完成",
+  interrupted: "已中断", cancelled: "已取消", failed: "失败",
+};
 
 function fmtElapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -47,37 +59,81 @@ export function JobDock({
   onOpenSession,
   onOpenLog,
   onCancelJob,
+  onRetryJob,
   onDismissJob,
   onBatchExportCompleted,
   onOpenPath,
 }: JobDockProps) {
   const [expanded, setExpanded] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
 
-  if (hiddenWhileHudOpen || jobs.length === 0) return null;
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const visible = !hiddenWhileHudOpen && jobs.length > 0;
+  useEffect(() => {
+    if (!expanded || !visible) return;
+    panelRef.current?.focus();
+    const collapse = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      setExpanded(false);
+      toggleRef.current?.focus();
+    };
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!panelRef.current?.contains(target) && !toggleRef.current?.contains(target)) setExpanded(false);
+    };
+    document.addEventListener("keydown", collapse);
+    document.addEventListener("pointerdown", dismiss);
+    return () => {
+      document.removeEventListener("keydown", collapse);
+      document.removeEventListener("pointerdown", dismiss);
+    };
+  }, [expanded, visible]);
+
+  if (!visible) return null;
 
   const running = jobs.filter((j) => j.status === "running" || j.status === "queued");
   const done = jobs.filter((j) => j.status === "completed");
+  const needsAttention = jobs.filter((j) => j.status === "failed" || j.status === "interrupted");
+  const cancelled = jobs.filter((j) => j.status === "cancelled");
+  const ordered = [...running, ...needsAttention, ...done, ...cancelled];
+  const retryableCount = needsAttention.filter((j) => j.canRetry).length;
   const exportableDone = done.filter(
     (j) => j.sessionId && (j.kind === "generate_plan" || j.kind === "mashup_plan"),
   );
-  const primary = running[0] ?? jobs[0];
+  const completedPlans = done.filter((job) => job.kind === "generate_plan" || job.kind === "mashup_plan");
+  const doneText = completedPlans.length === done.length
+    ? `${done.length} 部短剧已完成` : `${done.length} 个任务已完成`;
+  const primary = running.find((j) => j.status === "running") ?? running[0];
+  const percent = primary ? Math.max(0, Math.min(100, Math.round(primary.percent))) : 0;
 
   return (
-    <div className="fixed bottom-4 right-5 z-40 flex flex-col items-end gap-2 select-none">
+    <aside className="job-dock select-none" aria-label="任务状态">
+      <div className="dock-summary">
+        <Layers size={14} />
+        <strong>任务 {jobs.length}</strong>
+        {done.length > 0 && <span className="tone-good">完成 {done.length}</span>}
+        {needsAttention.length > 0 && <span className="tone-warn">待处理 {needsAttention.length}</span>}
+        {cancelled.length > 0 && <span>取消 {cancelled.length}</span>}
+      </div>
       {expanded && (
         <div
+          ref={panelRef}
+          id="background-jobs"
+          tabIndex={-1}
           role="region"
           aria-label="后台并发任务列表"
-          className="ios-sheet-panel w-[356px] max-h-[60vh] overflow-y-auto ios-scroll p-3.5 space-y-2.5"
+          className="job-panel ios-sheet-panel overflow-y-auto ios-scroll"
         >
-          <div className="flex items-center justify-between px-1">
+          <div className="job-panel-heading">
             <div className="text-[12.5px] font-bold flex items-center gap-1.5">
               <Zap size={13} style={{ color: "var(--ios-blue)" }} />
               <span>后台任务队列（{jobs.length}）</span>
             </div>
             <button
               type="button"
-              onClick={() => setExpanded(false)}
+              onClick={() => { setExpanded(false); toggleRef.current?.focus(); }}
               className="w-6 h-6 rounded-full flex items-center justify-center ios-press"
               style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
               aria-label="收起任务列表"
@@ -87,10 +143,14 @@ export function JobDock({
           </div>
 
           <div className="space-y-2">
-            {jobs.map((job) => {
+            {ordered.map((job) => {
               const isActive = job.status === "running" || job.status === "queued";
               return (
-                <div key={job.jobId} className="ios-subcard p-3 space-y-2 text-[11.5px]">
+                <div key={job.jobId} data-job-state={job.status} className="job-entry ios-subcard">
+                  <div className="job-meta">
+                    <strong>{jobNames[job.kind]}</strong>
+                    <span>{statusNames[job.status]}{isActive ? ` · ${Math.round(job.percent)}%` : ""}</span>
+                  </div>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold text-[12.5px] truncate flex items-center gap-1.5">
@@ -103,15 +163,15 @@ export function JobDock({
                         {job.status === "completed" && (
                           <CheckCircle2 size={12} className="shrink-0" style={{ color: "var(--ios-green)" }} />
                         )}
-                        {(job.status === "failed" || job.status === "cancelled") && (
+                        {(job.status === "failed" || job.status === "cancelled" || job.status === "interrupted") && (
                           <AlertTriangle size={12} className="shrink-0" style={{ color: "var(--ios-orange)" }} />
                         )}
                         <span className="truncate">《{job.dramaTitle}》</span>
                       </div>
-                      <div className="text-[11px] truncate mt-0.5" style={{ color: "var(--ios-label-3)" }}>
+                      <div title={job.error || job.message} className="job-detail" style={{ color: "var(--ios-label-3)" }}>
                         {job.status === "queued"
                           ? `排队中${job.queuePosition ? `（第 ${job.queuePosition} 位）` : ""}`
-                          : job.detail || job.message}
+                          : job.error || job.detail || job.message}
                       </div>
                     </div>
                     <span className="font-mono text-[10.5px] tabular-nums shrink-0" style={{ color: "var(--ios-label-3)" }}>
@@ -120,7 +180,13 @@ export function JobDock({
                   </div>
 
                   {isActive && (
-                    <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: "var(--ios-inset)" }}>
+                    <div
+                      role="progressbar"
+                      aria-label={`${job.dramaTitle}进度`}
+                      aria-valuenow={Math.max(0, Math.min(100, Math.round(job.percent)))}
+                      className="w-full h-1.5 rounded-full overflow-hidden"
+                      style={{ background: "var(--ios-inset)" }}
+                    >
                       <div
                         className="h-full rounded-full ios-progress-bar transition-all duration-300"
                         style={{ width: `${Math.max(4, Math.min(100, job.percent))}%` }}
@@ -128,7 +194,32 @@ export function JobDock({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-end gap-1.5">
+                  {job.mp4Result && <ExportQcSummaryBadge qcSummary={job.mp4Result.qcSummary} />}
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {job.mp4Result && (
+                      <button
+                        type="button"
+                        className="ios-btn-tinted px-2 mr-auto"
+                        onClick={() => void onOpenPath(job.mp4Result!.outputDir)}
+                      >
+                        打开成片目录
+                      </button>
+                    )}
+                    {job.canRetry && (
+                      <button
+                        type="button"
+                        disabled={retryingId !== null}
+                        onClick={() => {
+                          setRetryingId(job.jobId);
+                          void onRetryJob(job.jobId).finally(() => setRetryingId(null));
+                        }}
+                        className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-40"
+                        style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+                      >
+                        {retryingId === job.jobId ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={11} />}
+                        <span>{job.status === "interrupted" ? "恢复" : "重试"}{job.stage === "mp4" ? "导出" : "排片"}</span>
+                      </button>
+                    )}
                     {job.status === "completed" && job.sessionId && (
                       <>
                         <button
@@ -165,7 +256,11 @@ export function JobDock({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => onDismissJob(job.jobId)}
+                        onClick={() => {
+                          if (jobs.length === 1) setExpanded(false);
+                          onDismissJob(job.jobId);
+                        }}
+                        disabled={retryingId === job.jobId}
                         className="ios-press p-1 rounded-full"
                         style={{ background: "var(--ios-inset)", color: "var(--ios-label-3)" }}
                         aria-label={`移除任务 ${job.dramaTitle}`}
@@ -219,7 +314,10 @@ export function JobDock({
               {batchExportResult && (
                 <div
                   className="rounded-xl px-2.5 py-2 text-[11px] space-y-1.5"
-                  style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
+                  role="status"
+                  style={batchExportResult.failedCount
+                    ? { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
+                    : { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
                 >
                   <div className="font-semibold">
                     批量交付完成：成功 {batchExportResult.successCount}/{batchExportResult.totalCount} 部
@@ -250,29 +348,31 @@ export function JobDock({
         </div>
       )}
 
-      {/* 折叠态：苹果毛玻璃悬浮药丸 */}
       <button
         type="button"
+        ref={toggleRef}
         onClick={() => setExpanded((v) => !v)}
         aria-label="打开后台任务坞"
-        className="ios-card ios-press px-4 py-2.5 rounded-full flex items-center gap-2.5 shadow-lg"
-        style={{
-          borderColor: running.length > 0 ? "var(--ios-blue-border)" : "var(--ios-green-border)",
-          backdropFilter: "blur(24px)",
-        }}
+        aria-expanded={expanded}
+        aria-controls={expanded ? "background-jobs" : undefined}
+        className="dock-toggle ios-press"
       >
-        {running.length > 0 ? (
-          <Loader2 size={14} className="animate-spin shrink-0" style={{ color: "var(--ios-blue)" }} />
+        {primary ? (
+          <>
+            <Loader2 size={14} className="animate-spin shrink-0" />
+            <span className="truncate">{primary.dramaTitle} · {jobNames[primary.kind]}</span>
+            <strong>{percent}%</strong>
+          </>
+        ) : needsAttention.length ? (
+          <>
+            <AlertTriangle size={14} className="tone-warn" />
+            <span>{retryableCount ? `${retryableCount} 个任务可重试` : "查看待处理任务"}</span>
+          </>
         ) : (
-          <CheckCircle2 size={14} className="shrink-0" style={{ color: "var(--ios-green)" }} />
+          <span>{done.length ? doneText : "查看已取消任务"}</span>
         )}
-        <span className="text-[12px] font-semibold tabular-nums whitespace-nowrap">
-          {running.length > 0
-            ? `${running.length} 部短剧后台处理中 · ${Math.round(primary.percent)}%`
-            : `${done.length} 部短剧已完成`}
-        </span>
         {expanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
       </button>
-    </div>
+    </aside>
   );
 }

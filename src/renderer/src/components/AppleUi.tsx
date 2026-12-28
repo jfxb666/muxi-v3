@@ -12,9 +12,9 @@ export function fmtMinSec(sec: number): string {
 }
 
 export function fmtTimecode(sec: number): string {
-  const s = Math.max(0, sec);
-  const m = Math.floor(s / 60);
-  const rem = (s - m * 60).toFixed(1).padStart(4, "0");
+  const tenths = Math.round(Math.max(0, sec) * 10);
+  const m = Math.floor(tenths / 600);
+  const rem = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
   return `${String(m).padStart(2, "0")}:${rem}`;
 }
 
@@ -76,12 +76,14 @@ export function AppleSegmentedControl<T extends string | number>({
   value,
   onChange,
   size = "md",
+  steps = false,
   ariaLabel,
 }: {
   options: Array<SegmentOption<T>>;
   value: T;
   onChange: (next: T) => void;
   size?: "sm" | "md";
+  steps?: boolean;
   ariaLabel?: string;
 }) {
   const activeIdx = options.findIndex((o) => o.value === value);
@@ -93,7 +95,20 @@ export function AppleSegmentedControl<T extends string | number>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="relative grid items-center rounded-full p-[3px] select-none"
+      className="segment-control relative grid items-center rounded-full p-[3px] select-none"
+      onKeyDown={(event) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+        const index = tabs.indexOf(event.target as HTMLButtonElement);
+        if (index < 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const offset = event.key === "ArrowLeft" ? -1 : 1;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+          : (index + offset + tabs.length) % tabs.length;
+        tabs[next].focus();
+        tabs[next].click();
+      }}
       style={{
         gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`,
         background: "var(--ios-segment-track)",
@@ -123,6 +138,9 @@ export function AppleSegmentedControl<T extends string | number>({
             type="button"
             role="tab"
             aria-selected={isActive}
+            aria-current={steps && isActive ? "step" : undefined}
+            aria-label={steps ? opt.label : undefined}
+            tabIndex={!hasMatch || isActive || options[activeIdx]?.disabled ? 0 : -1}
             disabled={opt.disabled}
             onClick={() => !opt.disabled && onChange(opt.value)}
             className={`relative z-10 flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-medium transition-colors disabled:opacity-40 ${
@@ -132,7 +150,11 @@ export function AppleSegmentedControl<T extends string | number>({
               color: isActive ? "var(--ios-label)" : "var(--ios-label-2)",
             }}
           >
-            {opt.done && !isActive && (
+            {steps ? (
+              <span className="step-index" data-done={opt.done && !isActive} aria-hidden="true">
+                {opt.done && !isActive ? <Check size={12} strokeWidth={3} /> : opt.value}
+              </span>
+            ) : opt.done && !isActive && (
               <span
                 className="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
                 style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
@@ -140,7 +162,7 @@ export function AppleSegmentedControl<T extends string | number>({
                 <Check size={9} strokeWidth={3} />
               </span>
             )}
-            <span>{opt.label}</span>
+            <span>{steps ? opt.label.replace(/^\d+\.\s*/, "") : opt.label}</span>
           </button>
         );
       })}

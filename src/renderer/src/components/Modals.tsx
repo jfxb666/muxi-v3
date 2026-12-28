@@ -27,6 +27,7 @@ import type {
 } from "../../../shared/duanju-ipc";
 import { AppleSheet } from "./AppleUi";
 import { ProviderRegistryPanel } from "./ProviderRegistryPanel";
+import { RuntimePerformance } from "./RuntimePerformance";
 import type { ToastTone } from "./ToastHost";
 
 function fmtBytes(bytes: number): string {
@@ -122,6 +123,7 @@ export function SettingsSheet({
   onExportDiagnostics,
   onSaveSettings,
 }: SettingsSheetProps) {
+  const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab ?? "ai");
 
   useEffect(() => {
@@ -312,7 +314,7 @@ export function SettingsSheet({
   const tabs: Array<{ id: SettingsTabId; label: string; desc: string; icon: typeof Cpu }> = [
     { id: "ai", label: "AI 模型中心", desc: "多中转站 · Magpie 导入", icon: Cpu },
     { id: "paths", label: "片尾与目录", desc: "竖/横屏片尾 · 草稿路径", icon: Film },
-    { id: "prefs", label: "并发与系统", desc: "硬编 · 代理 · 换机备份", icon: Sliders },
+    { id: "prefs", label: "并发与系统", desc: "性能监控 · 硬编 · 备份", icon: Sliders },
     { id: "analytics", label: "投流数据飞轮", desc: "CSV 复盘 · 爆款基因库", icon: BarChart3 },
   ];
 
@@ -321,8 +323,8 @@ export function SettingsSheet({
       open={open}
       onClose={onClose}
       title="偏好设置与 AI 模型中心"
-      subtitle="左侧切换模块：管理多自定义 AI 中转站、竖/横屏双片尾默认目录以及并发与命名偏好"
-      widthClass="max-w-4xl"
+      subtitle="管理模型、素材目录、导出性能与投流复盘。调整通用偏好后请保存。"
+      widthClass="settings-sheet"
       footer={
         <>
           <button
@@ -336,23 +338,34 @@ export function SettingsSheet({
           </button>
           <button
             type="button"
-            onClick={() => void onSaveSettings()}
+            disabled={saving}
+            aria-busy={saving}
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await onSaveSettings();
+              } finally {
+                setSaving(false);
+              }
+            }}
             className="ios-btn-primary ios-press px-6 py-2 text-[13px] font-semibold"
           >
-            保存通用偏好
+            {saving ? "正在保存…" : "保存通用偏好"}
           </button>
         </>
       }
     >
-      <div className="grid grid-cols-12 gap-4 min-h-[480px]">
+      <div className="settings-layout">
         {/* Left macOS-style Settings Navigation Rail */}
-        <nav className="col-span-12 md:col-span-3 space-y-1.5">
+        <nav className="settings-nav" aria-label="设置分类">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                aria-current={active ? "page" : undefined}
+                aria-controls="settings-page"
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className="w-full ios-press text-left px-3 py-2.5 rounded-2xl flex items-center gap-2.5 transition-all"
@@ -381,14 +394,14 @@ export function SettingsSheet({
                 </div>
                 <div className="min-w-0">
                   <div className="text-[12.5px] font-bold truncate">{tab.label}</div>
-                  <div className="text-[10.5px] truncate opacity-75">{tab.desc}</div>
+                  <div className="settings-description">{tab.desc}</div>
                 </div>
               </button>
             );
           })}
 
           {aiTestStatus && (
-            <div
+            <div role="status"
               className="mt-3 rounded-xl px-3 py-2 text-[11px] leading-relaxed font-medium"
               style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
             >
@@ -398,7 +411,7 @@ export function SettingsSheet({
         </nav>
 
         {/* Right Content Pane */}
-        <div className="col-span-12 md:col-span-9 space-y-4">
+        <div className="settings-content space-y-4" id="settings-page" role="region" aria-label={tabs.find((tab) => tab.id === activeTab)?.label}>
           {activeTab === "ai" && (
             <ProviderRegistryPanel
               registry={providerRegistry}
@@ -532,7 +545,7 @@ export function SettingsSheet({
           {activeTab === "prefs" && (
             <div className="space-y-3">
               <div className="ios-subcard p-4 space-y-3.5 text-[12px]">
-                <div className="text-[13px] font-bold">任务并发与启动行为</div>
+                <h3 className="text-[14px] font-bold">任务并发与启动行为</h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <label className="space-y-1">
                     <span className="text-[11.5px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
@@ -574,6 +587,14 @@ export function SettingsSheet({
                     </select>
                   </label>
                 </div>
+                <div className="muxi-divider" />
+                <RuntimePerformance
+                  ffmpegAvailable={env?.ffmpegAvailable}
+                  mediaJobs={cfgMaxMediaJobs}
+                  onApplyMediaJobs={setCfgMaxMediaJobs}
+                  hardwareEnabled={cfgEnableHardwareAccel}
+                  onHardwareChange={setCfgEnableHardwareAccel}
+                />
               </div>
 
               <div className="ios-subcard p-4 space-y-3.5 text-[12px]">
@@ -602,39 +623,6 @@ export function SettingsSheet({
                     />
                   </label>
                 </div>
-
-                <div className="ios-grouped-divider" />
-
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[12px] font-semibold" style={{ color: "var(--ios-label-2)" }}>
-                        启用 GPU 硬件编码加速（NVENC / QSV / AMF）
-                      </span>
-                      {env?.hardwareEncoderLabel && (
-                        <span
-                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
-                          style={
-                            env.hardwareEncoder && env.hardwareEncoder !== "libx264"
-                              ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
-                              : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
-                          }
-                        >
-                          当前探测：{env.hardwareEncoderLabel}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[11px] block" style={{ color: "var(--ios-label-3)" }}>
-                      自动实测本机可用显卡加速 MP4 导出（提速 3–6 倍），不兼容时自动无感回退 CPU 软编
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={cfgEnableHardwareAccel}
-                    onChange={(e) => setCfgEnableHardwareAccel(e.target.checked)}
-                    aria-label="启用 GPU 硬件编码加速"
-                  />
-                </label>
 
                 <div className="ios-grouped-divider" />
 
@@ -709,7 +697,7 @@ export function SettingsSheet({
                     type="button"
                     disabled={Boolean(clearingScope)}
                     onClick={() => void handleClearCache("all")}
-                    className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                    className="danger-action ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
                   >
                     <Trash2 size={12} />
                     <span>{clearingScope === "all" ? "清理中…" : "清理全部缓存（保留历史与配置）"}</span>
@@ -819,10 +807,10 @@ export function SettingsSheet({
                   <div className="space-y-0.5">
                     <div className="font-bold text-[13.5px] flex items-center gap-1.5">
                       <Sparkles size={14} style={{ color: "var(--ios-ai-text)" }} />
-                      <span>爆款钩子基因库 & 投流复盘反哺</span>
+                      <span>用投流数据复盘开头表现</span>
                     </div>
                     <p className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>
-                      导入抖音 / 快手 / 巨量千川导出的投流 CSV/TSV 报表，自动提炼高 3 秒留存与高完播率钩子基因，并自动注入短剧与混剪 AI 导演提示词，越剪越懂你的账号受众！
+                      导入投流报表后，按 3 秒留存率与完播率整理样本，为后续 AI 排片提供参考。
                     </p>
                   </div>
                 </div>
@@ -867,7 +855,7 @@ export function SettingsSheet({
                       type="button"
                       disabled={genesBusy}
                       onClick={() => void handleClearHookGenes()}
-                      className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] ml-auto disabled:opacity-40"
+                      className="danger-action ios-press px-3 py-1.5 text-[11.5px] ml-auto disabled:opacity-40"
                     >
                       清空基因库 ({hookGenes.length})
                     </button>
@@ -876,7 +864,7 @@ export function SettingsSheet({
               </div>
 
               {hookGenes.length === 0 ? (
-                <div className="ios-subcard p-8 text-center space-y-1.5 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
+                <div className="muxi-empty">
                   <div className="font-semibold" style={{ color: "var(--ios-label-2)" }}>
                     暂无投流基因样本（未导入时不占用任何 AI Token）
                   </div>
@@ -884,8 +872,11 @@ export function SettingsSheet({
                 </div>
               ) : (
                 <div className="ios-subcard p-3 space-y-2 max-h-[300px] overflow-y-auto">
-                  <div className="text-[11px] font-semibold px-1" style={{ color: "var(--ios-green-text)" }}>
-                    ✓ 已激活 {hookGenes.filter((g) => g.score >= 58).length} 条高留存爆款基因 + {hookGenes.filter((g) => g.score < 42).length} 条避坑样本，下次排片自动反哺 AI 导演
+                  <div className="sample-summary">
+                    <span>本次载入 <strong>{hookGenes.length}</strong> 条</span>
+                    <span className="tone-good">高留存 <strong>{hookGenes.filter((g) => g.score >= 58).length}</strong> 条</span>
+                    <span className="tone-warn">低分样本 <strong>{hookGenes.filter((g) => g.score < 42).length}</strong> 条</span>
+                    {hookGenes.length > 15 && <span>显示前 15 条</span>}
                   </div>
                   {hookGenes.slice(0, 15).map((g) => (
                     <div
@@ -946,16 +937,31 @@ export function HistorySheet({
   recentSessions,
   onLoadRecent,
 }: HistorySheetProps) {
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
+  const term = query.trim().toLowerCase();
+  const visible = recentSessions.filter((item) => [item.dramaTitle, item.episodesDir,
+    item.workflowKind === "mashup" ? "多源混剪" : "短剧切片",
+  ].some((text) => text?.toLowerCase().includes(term)));
   return (
     <AppleSheet
       open={open}
       onClose={onClose}
       title="最近项目记录"
-      subtitle="支持一键恢复「短剧切片」或「多源混剪」历史方案继续微调或导出"
+      subtitle="选择项目可继续审片或导出"
       widthClass="max-w-lg"
     >
-      {recentSessions.length === 0 ? (
-        <div className="py-10 text-center space-y-2.5">
+      {recentSessions.length > 0 && (
+        <div className="history-search">
+          <input type="search" aria-label="搜索项目" className="ios-input flex-1 px-3"
+            value={query} onChange={(event) => setQuery(event.target.value)} placeholder="按剧名、目录或工作流搜索…" />
+          <span role="status">{visible.length} / {recentSessions.length}</span>
+        </div>
+      )}
+      {visible.length === 0 ? (
+        <div className="muxi-empty">
           <div
             className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center"
             style={{ background: "var(--ios-inset)", color: "var(--ios-label-3)" }}
@@ -963,12 +969,12 @@ export function HistorySheet({
             <History size={22} />
           </div>
           <p className="text-[13px] font-medium" style={{ color: "var(--ios-label-2)" }}>
-            还没有历史项目记录
+            {recentSessions.length ? "没有匹配的项目" : "还没有历史项目记录"}
           </p>
         </div>
       ) : (
         <div className="ios-subcard overflow-hidden">
-          {recentSessions.map((item, idx) => {
+          {visible.map((item, idx) => {
             const isMashup = item.workflowKind === "mashup";
             return (
               <div key={item.sessionId}>

@@ -17,7 +17,8 @@ import {
 } from "../media/ffmpeg";
 import { getAppSettings } from "../storage/app-store";
 import { escapeFfmpegFilterPath, resolveSystemChineseFontPath } from "./cover-poster";
-import { auditExportedMp4, summarizeExportQc } from "./export-qc";
+import { summarizeExportQc } from "./export-qc";
+import { deliverMp4 } from "./mp4-delivery";
 import { clampMashupZoomRatio, computeEffectiveGainDb } from "./mashup-policy";
 
 /**
@@ -569,25 +570,29 @@ export async function exportMashupMp4Clips(options: {
     });
 
     try {
-      const rendered = await renderSingleMashupClip({
-        clip,
-        outputFilePath: outPath,
-        signal,
-      });
-      const qc = await auditExportedMp4({
-        filePath: rendered.filePath,
-        expectedDurationSec: clip.totalDurationSec,
-        signal,
-      });
-      exportedFiles.push({
+      const rendered = await deliverMp4({
         clipNo: clip.no,
-        filePath: rendered.filePath,
-        durationSec: qc.actualDurationSec > 0 ? qc.actualDurationSec : rendered.durationSec,
-        qc,
+        filePath: outPath,
+        expectedDurationSec: clip.totalDurationSec,
+        recipe: {
+          mode: "mashup", sessionId: session.sessionId, hardware: settings.enableHardwareAccel,
+          title: clip.title, width: clip.targetWidth, height: clip.targetHeight,
+          segments: clip.segments, effects: clip.dedupRecipe, duration: clip.totalDurationSec,
+          gain: clip.userVolumeGainDb, voiceover: clip.voiceoverFilePath, voiceoverGain: clip.voiceoverVolumeDb,
+          bgm: clip.bgmFilePath, bgmGain: clip.bgmVolumeDb,
+        },
+        sources: [...clip.segments.map((seg) => seg.filePath), clip.bgmFilePath, clip.voiceoverFilePath],
+        signal,
+        render: async (outputFilePath) => {
+          const result = await renderSingleMashupClip({ clip, outputFilePath, signal });
+          return result.durationSec;
+        },
       });
+      exportedFiles.push(rendered);
+      if (rendered.reused) continue;
       // I8: 每成功落盘一条立即通知调用方登记发布指纹（中途失败也不丢已交付成片指纹）
       try {
-        options.onClipExported?.({ clipNo: clip.no, filePath: rendered.filePath, fileName });
+        options.onClipExported?.({ clipNo: clip.no, filePath: rendered.filePath, fileName: path.basename(rendered.filePath) });
       } catch {
         // non-fatal fingerprint callback
       }

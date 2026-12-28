@@ -27,20 +27,19 @@ import type {
   FetchAiModelsInputDto,
   FetchAiModelsResultDto,
   HookPerformanceGeneDto,
-  HookTitleStyle,
   ImportAnalyticsCsvInputDto,
   ImportAnalyticsCsvResultDto,
   ImportEncryptedBackupResultDto,
   ImportProvidersPayloadResultDto,
   JianyingStatusDto,
   MagpieDetectResultDto,
-  MashupDepthMode,
   PreviewClipAudioResultDto,
   PreviewClipVideoResultDto,
   ProgressEventDto,
   RecentSessionSummaryDto,
   RepairClipHealthInputDto,
   RunLedgerDto,
+  RuntimePerformanceDto,
   SaveSettingsInputDto,
   SeriesBatchFolderItemDto,
   StorageHealthDto,
@@ -74,8 +73,31 @@ import type {
   SynthesizeHookVoiceoverResultDto,
 } from "./mashup-types";
 
+import type { IpcRequestKey, IpcEventKey } from "../ipc-channels";
+import type { IpcRequest } from "./schemas";
+
+// The public renderer names predate these four transport keys.
+type MethodAliases = {
+  downloadUpdate: "downloadAndInstallUpdate";
+  installRuntimeEnv: "installRuntimeEnvironment";
+  auditRuntimeEnv: "auditRuntimeEnvironment";
+  openJianyingDownload: "openOfficialJianyingDownload";
+};
+type BridgeMethod<K extends IpcRequestKey> = K extends keyof MethodAliases ? MethodAliases[K] : K;
+export type IpcResponse<K extends IpcRequestKey> = Awaited<ReturnType<DuanjuBridge[BridgeMethod<K>]>>;
+
+type EventMethods = {
+  jobUpdateEvent: "onJobUpdate";
+  progressEvent: "onProgress";
+  envInstallProgressEvent: "onEnvInstallProgress";
+  updateDownloadProgressEvent: "onUpdateDownloadProgress";
+  windowStateEvent: "onWindowState";
+};
+export type IpcEventPayload<K extends IpcEventKey> = Parameters<Parameters<DuanjuBridge[EventMethods[K]]>[0]>[0];
+
 export interface DuanjuBridge {
   getEnvironment(): Promise<EnvironmentStatusDto>;
+  getRuntimePerformance(): Promise<RuntimePerformanceDto>;
   pickDirectory(title?: string, defaultPath?: string): Promise<string | null>;
   pickFile(title?: string, extensions?: string[]): Promise<string | null>;
   openPath(targetPath: string): Promise<{ ok: boolean; error?: string }>;
@@ -84,14 +106,10 @@ export interface DuanjuBridge {
     templatePngPath: string;
     outrosDir: string;
   }>;
-  inspectInputs(input: { episodesDir: string; outrosDir?: string | null }): Promise<InputInspectionDto>;
-  previewOverlay(input: { templatePngPath: string; sampleVideoPath?: string | null }): Promise<OverlayPreviewDto>;
+  inspectInputs(input: IpcRequest<"inspectInputs">): Promise<InputInspectionDto>;
+  previewOverlay(input: IpcRequest<"previewOverlay">): Promise<OverlayPreviewDto>;
   generatePlan(input: GeneratePlanInputDto): Promise<CutPlanSessionDto>;
-  rerunSeriesAi(input: {
-    sessionId: string;
-    analysisMode?: "auto" | "vision_direct" | "text_ai";
-    lockedRowNos?: number[];
-  }): Promise<CutPlanSessionDto>;
+  rerunSeriesAi(input: IpcRequest<"rerunSeriesAi">): Promise<CutPlanSessionDto>;
   nudgeClipSentence(input: NudgeClipInputDto): Promise<CutPlanSessionDto>;
   updateClipRow(input: UpdateClipRowInputDto): Promise<CutPlanSessionDto>;
   spawnClipVariant(input: ClipRowActionInputDto): Promise<CutPlanSessionDto>;
@@ -124,6 +142,7 @@ export interface DuanjuBridge {
   enqueueExportMp4Job(input: ExportMp4InputDto): Promise<{ jobId: string; job: BackgroundJobDto }>;
   listJobs(): Promise<BackgroundJobDto[]>;
   cancelJob(jobId: string): Promise<{ cancelled: boolean }>;
+  retryJob(jobId: string): Promise<{ jobId: string; job: BackgroundJobDto }>;
   dismissJob(jobId: string): Promise<{ dismissed: boolean }>;
   batchExportCompletedJobs(input: BatchExportCompletedInputDto): Promise<BatchExportCompletedResultDto>;
   onJobUpdate(callback: (jobs: BackgroundJobDto[]) => void): () => void;
@@ -137,98 +156,34 @@ export interface DuanjuBridge {
   saveAiProvider(input: UpsertAiProviderInputDto): Promise<AiProviderRegistryDto>;
   deleteAiProvider(providerId: string): Promise<AiProviderRegistryDto>;
   saveAiRouting(routing: AiModelRoutingDto): Promise<AiProviderRegistryDto>;
-  testAiProviderModel(input: { providerId: string; modelId: string }): Promise<{
+  testAiProviderModel(input: IpcRequest<"testAiProviderModel">): Promise<{
     ok: boolean;
     latencyMs: number;
     message: string;
     visionSupported?: boolean | null;
     capability?: AiCapabilityKind;
   }>;
-  fetchProviderModels(input: {
-    providerId?: string;
-    baseUrl?: string;
-    apiKey?: string;
-    customHeaders?: Record<string, string>;
-  }): Promise<FetchAiModelsResultDto>;
+  fetchProviderModels(input: IpcRequest<"fetchProviderModels">): Promise<FetchAiModelsResultDto>;
   detectLocalMagpie(): Promise<MagpieDetectResultDto>;
-  importLocalMagpie(input: { providerIds: string[]; configPath?: string }): Promise<ImportProvidersPayloadResultDto>;
+  importLocalMagpie(input: IpcRequest<"importLocalMagpie">): Promise<ImportProvidersPayloadResultDto>;
   importProvidersPayload(payload: string): Promise<ImportProvidersPayloadResultDto>;
   exportProvidersJson(): Promise<{ json: string; providerCount: number; modelCount: number }>;
   // v0.6 Multi-Source Mashup Remixer
-  inspectMashupSources(input: {
-    sourcesDir: string;
-    outrosDir?: string | null;
-    portraitOutrosDir?: string | null;
-    landscapeOutrosDir?: string | null;
-    enableOutro?: boolean;
-  }): Promise<MashupSourceInspectionDto>;
+  inspectMashupSources(input: IpcRequest<"inspectMashupSources">): Promise<MashupSourceInspectionDto>;
   scanMashupBatchRoot(rootDir: string): Promise<MashupBatchFolderItemDto[]>;
   generateMashupPlan(input: GenerateMashupPlanInputDto): Promise<MashupPlanSessionDto>;
   enqueueMashupPlanJob(input: GenerateMashupPlanInputDto): Promise<{ jobId: string; job: BackgroundJobDto }>;
   rerunMashupAi(input: RerunMashupAiInputDto): Promise<MashupPlanSessionDto>;
-  updateMashupSourceBoundary(input: {
-    sessionId: string;
-    sourceId: string;
-    hookEndSec?: number;
-    ctaTrimStartSec?: number;
-    expectedRevision?: number;
-  }): Promise<MashupPlanSessionDto>;
-  updateMashupClip(input: {
-    sessionId: string;
-    clipNo: number;
-    title?: string;
-    hookSourceId?: string;
-    bodySourceId?: string;
-    customEndSourceId?: string;
-    customEndSec?: number;
-    outroId?: string | null;
-    depthMode?: MashupDepthMode;
-    userVolumeGainDb?: number;
-    hookTrimDeltaSec?: number;
-    mineHookFromBody?: boolean;
-    enableSmartFrameDrop?: boolean;
-    enableFlashTransition?: boolean;
-    enableHookTitleBanner?: boolean;
-    hookTitleText?: string;
-    hookTitleStyle?: HookTitleStyle;
-    bgmFilePath?: string | null;
-    bgmVolumeDb?: number;
-    voiceoverFilePath?: string | null;
-    voiceoverText?: string;
-    voiceoverVolumeDb?: number;
-    deleteClip?: boolean;
-    locked?: boolean;
-    expectedRevision?: number;
-  }): Promise<MashupPlanSessionDto>;
-  previewMashupAudio(input: {
-    sessionId: string;
-    clipNo: number;
-    part: "hook_splice" | "mid_splice" | "end";
-    hopIndex?: number;
-  }): Promise<PreviewClipAudioResultDto>;
-  previewMashupVideo(input: {
-    sessionId: string;
-    clipNo: number;
-    part: "hook_splice" | "mid_splice" | "end";
-    hopIndex?: number;
-  }): Promise<PreviewClipVideoResultDto>;
+  updateMashupSourceBoundary(input: IpcRequest<"updateMashupSourceBoundary">): Promise<MashupPlanSessionDto>;
+  updateMashupClip(input: IpcRequest<"updateMashupClip">): Promise<MashupPlanSessionDto>;
+  previewMashupAudio(input: IpcRequest<"previewMashupAudio">): Promise<PreviewClipAudioResultDto>;
+  previewMashupVideo(input: IpcRequest<"previewMashupVideo">): Promise<PreviewClipVideoResultDto>;
   exportMashupJianyingDraft(input: ExportJianyingDraftInputDto): Promise<ExportJianyingDraftResultDto>;
   exportMashupMp4(input: ExportMp4InputDto): Promise<ExportMp4ResultDto>;
   enqueueMashupMp4Job(input: ExportMp4InputDto): Promise<{ jobId: string; job: BackgroundJobDto }>;
   loadMashupSession(sessionId: string): Promise<MashupPlanSessionDto | null>;
   listAssetBank(): Promise<AssetBankEntryDto[]>;
-  saveAssetBankEntry(input: {
-    id?: string;
-    kind: "outro" | "hook" | "bgm";
-    label: string;
-    filePath: string;
-    orientation?: "portrait" | "landscape";
-    durationSec?: number;
-    trimStartSec?: number;
-    trimEndSec?: number;
-    dramaTitle?: string;
-    tags?: string[];
-  }): Promise<AssetBankEntryDto[]>;
+  saveAssetBankEntry(input: IpcRequest<"saveAssetBankEntry">): Promise<AssetBankEntryDto[]>;
   deleteAssetBankEntry(id: string): Promise<AssetBankEntryDto[]>;
   // v1.0 Storage & Cache Health Center
   getStorageHealth(): Promise<StorageHealthDto>;
@@ -242,21 +197,11 @@ export interface DuanjuBridge {
   onEnvInstallProgress(callback: (event: EnvInstallProgressDto) => void): () => void;
   // v1.1 Series Batch Queue, 5s Video Preview & Viral Publish Kit
   scanSeriesBatchRoot(rootDir: string): Promise<SeriesBatchFolderItemDto[]>;
-  previewClipVideo(input: {
-    sessionId: string;
-    clipNo: number;
-    part: "open" | "end";
-  }): Promise<PreviewClipVideoResultDto>;
+  previewClipVideo(input: IpcRequest<"previewClipVideo">): Promise<PreviewClipVideoResultDto>;
   exportPublishKit(input: ExportPublishKitInputDto): Promise<ExportPublishKitResultDto>;
   // v1.2 Encrypted Machine-Migration Backup & Dedup Fingerprint Stats
-  exportEncryptedBackup(input: {
-    passphrase: string;
-    filePath: string;
-  }): Promise<ExportEncryptedBackupResultDto>;
-  importEncryptedBackup(input: {
-    passphrase: string;
-    filePath: string;
-  }): Promise<ImportEncryptedBackupResultDto>;
+  exportEncryptedBackup(input: IpcRequest<"exportEncryptedBackup">): Promise<ExportEncryptedBackupResultDto>;
+  importEncryptedBackup(input: IpcRequest<"importEncryptedBackup">): Promise<ImportEncryptedBackupResultDto>;
   getFingerprintStats(dramaTitle: string): Promise<{ count: number }>;
   clearPublishedFingerprints(
     dramaTitle: string,
@@ -264,11 +209,7 @@ export interface DuanjuBridge {
   ): Promise<{ cleared: number }>;
   // v1.2 GitHub Releases Auto-Update Center
   checkForUpdates(): Promise<UpdateCheckResultDto>;
-  downloadAndInstallUpdate(input: {
-    downloadUrl: string;
-    fileName: string;
-    expectedSha256?: string | null;
-  }): Promise<UpdateDownloadResultDto>;
+  downloadAndInstallUpdate(input: IpcRequest<"downloadUpdate">): Promise<UpdateDownloadResultDto>;
   openReleasePage(url?: string): Promise<{ ok: boolean }>;
   onUpdateDownloadProgress(callback: (event: UpdateDownloadProgressDto) => void): () => void;
   // v2.0 Visual Waveform, Analytics Flywheel & TTS Hook Voiceover

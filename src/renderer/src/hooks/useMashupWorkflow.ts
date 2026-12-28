@@ -1,8 +1,8 @@
+import type { PendingExport } from "./session-delivery";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type {
   AssetBankEntryDto,
   ExportJianyingDraftResultDto,
-  ExportMp4ResultDto,
   MashupAiQualityMode,
   MashupBatchFolderItemDto,
   MashupDepthMode,
@@ -134,8 +134,7 @@ export function useMashupWorkflow(callbacks: {
   const [session, setSession] = useState<MashupPlanSessionDto | null>(null);
   const [draftNameInput, setDraftNameInput] = useState("");
   const [draftResult, setDraftResult] = useState<ExportJianyingDraftResultDto | null>(null);
-  const [mp4Result, setMp4Result] = useState<ExportMp4ResultDto | null>(null);
-  const [mp4QueuedNotice, setMp4QueuedNotice] = useState<{ outputDir: string; count: number } | null>(null);
+  const [mp4QueuedNotice, setMp4QueuedNotice] = useState<PendingExport | null>(null);
   const [exporting, setExporting] = useState(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const [playingNote, setPlayingNote] = useState<string | null>(null);
@@ -192,7 +191,6 @@ export function useMashupWorkflow(callbacks: {
     const effLandscape = opts?.landscapeOutrosDir ?? landscapeOutrosDir;
     setInspecting(true);
     callbacks.onError(null);
-    setBatchFolders([]);
     try {
       const res = await window.muxi.inspectMashupSources({
         sourcesDir: dir.trim(),
@@ -276,7 +274,6 @@ export function useMashupWorkflow(callbacks: {
     }
     callbacks.onError(null);
     setDraftResult(null);
-    setMp4Result(null);
     const { jobId } = await window.muxi.enqueueMashupPlanJob({
       sourcesDir: sourcesDir.trim(),
       outrosDir: enableOutro && outrosDir.trim() ? outrosDir.trim() : null,
@@ -338,6 +335,7 @@ export function useMashupWorkflow(callbacks: {
             splicePolicy,
             useAiRanking,
             enableTransitionWhoosh,
+            extraHookAssetIds: selectedExtraHookIds.length > 0 ? selectedExtraHookIds : undefined,
           });
           succeeded.push({ title: item.guessedDramaTitle, jobId });
           setSelectedBatchPaths((current) => current.filter((folderPath) => folderPath !== item.folderPath));
@@ -406,9 +404,37 @@ export function useMashupWorkflow(callbacks: {
       const loaded = await window.muxi.loadMashupSession(sessionId);
       if (!loaded) return false;
       setSession(loaded);
+      setDraftResult(null);
+      setMp4QueuedNotice(null);
       setDraftNameInput(loaded.draftName);
       setSourcesDir(loaded.sourcesDir);
       setCustomDramaTitle(loaded.dramaTitle);
+      setOutrosDir(loaded.outrosDir ?? "");
+      setPortraitOutrosDir(loaded.portraitOutrosDir ?? "");
+      setLandscapeOutrosDir(loaded.landscapeOutrosDir ?? "");
+      setEnableOutro(loaded.enableOutro ?? (loaded.outros.length > 0));
+      setOutroSelectionMode(loaded.outroSelectionMode ?? "auto");
+      setDepthMode(loaded.depthMode);
+      setOrientationMode(loaded.orientationMode);
+      setAiQualityMode(loaded.aiQualityMode ?? "director_deep");
+      setUseAiRanking(loaded.aiQualityMode !== "fast_rules");
+      setSplicePolicy(loaded.splicePolicy ?? "smart_compatible");
+      setDurationMode(loaded.durationMode ?? "strict_range");
+      setTargetDurationSec(loaded.targetDurationSec ?? 180);
+      setDurationToleranceSec(loaded.durationToleranceSec ?? 15);
+      setSoftMaxOverrunSec(loaded.softMaxOverrunSec ?? 20);
+      setMinDurationSec(loaded.minDurationSec);
+      setMaxDurationSec(loaded.maxDurationSec);
+      setClipCount(loaded.targetClipCount);
+      setEnableTransitionWhoosh(loaded.clips[0]?.dedupRecipe.addTransitionWhoosh ?? true);
+      setVideoPreview(null);
+      setPlayingNote(null);
+      void triggerInspect(loaded.sourcesDir, {
+        outrosDir: loaded.outrosDir ?? "",
+        portraitOutrosDir: loaded.portraitOutrosDir ?? "",
+        landscapeOutrosDir: loaded.landscapeOutrosDir ?? "",
+        enableOutro: loaded.enableOutro ?? loaded.outros.length > 0,
+      });
       setStep(2);
       return true;
     } finally {
@@ -655,7 +681,6 @@ export function useMashupWorkflow(callbacks: {
     }
     const endSessionMutation = beginSessionMutation("MP4 导出入队");
     callbacks.onError(null);
-    setMp4Result(null);
     try {
       const outDir = await window.muxi.pickDirectory("选择混剪成片 MP4 输出目录");
       if (!outDir) return;
@@ -666,10 +691,10 @@ export function useMashupWorkflow(callbacks: {
         clipNumbers: clipNumbers?.length ? clipNumbers : undefined,
         includeAuditBundle,
       });
-      setMp4QueuedNotice({ outputDir: outDir, count });
+      setMp4QueuedNotice({ jobId, outputDir: outDir, count });
       callbacks.onStartBackgroundJob(
         jobId,
-        `GPU 加速渲染《${session.dramaTitle}》${count} 条混剪 MP4…`,
+        `正在渲染《${session.dramaTitle}》${count} 条混剪 MP4…`,
       );
     } catch (err) {
       callbacks.onError(err instanceof Error ? err.message : String(err));
@@ -805,7 +830,6 @@ export function useMashupWorkflow(callbacks: {
     draftNameInput,
     setDraftNameInput,
     draftResult,
-    mp4Result,
     mp4QueuedNotice,
     exporting,
     playingNote,

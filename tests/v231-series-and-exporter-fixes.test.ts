@@ -10,6 +10,7 @@ import type {
   SentenceAnchorDto,
 } from "../src/shared/duanju-ipc";
 import { buildRowFromAnchors } from "../src/main/duanju/cut-planner";
+import { batchExportCompletedSessions } from "../src/main/duanju/batch-session-exporter";
 import {
   cancelActiveDuanjuTask,
   exportSessionToJianyingDraft,
@@ -195,6 +196,67 @@ afterEach(() => {
       // ignore temp cleanup races on Windows
     }
   }
+});
+
+describe("v2.4.1 剪映草稿幂等导出", () => {
+  it("并发、重启和批量重试复用已验收的同一份草稿，不重复备份或刷新发布指纹", async () => {
+    const tmpDir = makeTempDir("muxi-draft-retry-");
+    setStoreDataDirForTests(path.join(tmpDir, "userdata"));
+    const session = makeSeriesSession({ tmpDir, sessionId: "retry-series" });
+    savePlanSession(session);
+    const input = { sessionId: session.sessionId, draftsRoot: path.join(tmpDir, "drafts"), includeAuditBundle: false };
+    const [first, second] = await Promise.all([
+      exportSessionToJianyingDraft(input),
+      exportSessionToJianyingDraft(input),
+    ]);
+    expect(second.draftPath).toBe(first.draftPath);
+    expect(fs.readdirSync(input.draftsRoot)).toEqual([session.draftName]);
+    const project = path.join(first.draftPath, "Timelines", "project.json");
+    const projectBefore = fs.readFileSync(project, "utf8");
+    const fingerprints = listPublishedFingerprints(session.dramaTitle);
+    expect(fingerprints).toHaveLength(1);
+    closeAppStore();
+    const retry = await exportSessionToJianyingDraft(input);
+    expect(retry.reused).toBe(true);
+    expect(retry.backedUpEncryptedPath).toBeNull();
+    const batch = await batchExportCompletedSessions({
+      items: [{ sessionId: session.sessionId, workflowKind: "series" }],
+      target: "jianying",
+      draftsRoot: input.draftsRoot,
+      includeAuditBundle: false,
+    });
+    expect(batch.successCount).toBe(1);
+    expect(fs.readFileSync(project, "utf8")).toBe(projectBefore);
+    expect(fs.readdirSync(input.draftsRoot)).toEqual([session.draftName]);
+    expect(listPublishedFingerprints(session.dramaTitle)).toEqual(fingerprints);
+  });
+
+  it("审计包按需补齐，完整时重复导出不重写；更改字幕选项触发草稿重建", async () => {
+    const tmpDir = makeTempDir("muxi-draft-audit-");
+    setStoreDataDirForTests(path.join(tmpDir, "userdata"));
+    const session = makeSeriesSession({ tmpDir, sessionId: "audit-series" });
+    savePlanSession(session);
+    const input = { sessionId: session.sessionId, draftsRoot: path.join(tmpDir, "drafts"), includeAuditBundle: true };
+    const first = await exportSessionToJianyingDraft(input);
+    const zip = first.auditFiles!.find((file) => file.endsWith(".zip"))!;
+    fs.utimesSync(zip, 1, 1);
+    await exportSessionToJianyingDraft(input);
+    expect(fs.statSync(zip).mtimeMs).toBe(1000);
+    fs.unlinkSync(zip);
+    const fixed = await exportSessionToJianyingDraft(input);
+    expect(fixed.reused).toBe(true);
+    expect(fs.statSync(zip).size).toBeGreaterThan(0);
+    expect(fs.readdirSync(input.draftsRoot)).toEqual([session.draftName]);
+    const changed = await exportSessionToJianyingDraft({ ...input, includeAuditBundle: false, includeSubtitleTrack: true });
+    expect(changed.backedUpEncryptedPath).toContain("_bak_");
+    expect(changed.auditBundleDir).toBeNull();
+    const project = path.join(changed.draftPath, "Timelines", "project.json");
+    fs.unlinkSync(project);
+    const repaired = await exportSessionToJianyingDraft({ ...input, includeAuditBundle: false, includeSubtitleTrack: true });
+    expect(repaired.verify.ok).toBe(true);
+    expect(fs.existsSync(project)).toBe(true);
+    expect(repaired.backedUpEncryptedPath).toContain("_bak_");
+  });
 });
 
 describe("MUXI v2.3.1 Phase 1B — 短剧取消 / 精确修剪锚点 / MP4 指纹 / 审计净化 / 本地日期 / 字幕物理对齐", () => {
@@ -635,6 +697,33 @@ describe("MUXI v2.3.1 Phase 1B — 短剧取消 / 精确修剪锚点 / MP4 指�
     expect(fpPartial.length).toBe(1);
     expect(fpPartial[0].hookSig).toBe(expected1.hookSig);
     expect(fpPartial[0].endSig).toBe(expected1.endSig);
+
+    // Concurrent retries reuse the first clip and render the missing clip only once.
+    closeAppStore();
+    failOnCall = 0;
+    encodeCalls = 0;
+    const retry = {
+      sessionId: session.sessionId,
+      outputDir: path.join(tmpDir, "mp4-partial"),
+      includeAuditBundle: false,
+    };
+    const [a, b] = await Promise.all([exportSessionToMp4(retry), exportSessionToMp4(retry)]);
+    expect(a.exportedFiles[0].reused).toBe(true);
+    expect(b.exportedFiles[0].reused).toBe(true);
+    expect(encodeCalls).toBe(1);
+    expect(fs.readdirSync(retry.outputDir)).toHaveLength(2);
+
+    // Even a same-size edit must survive a retry and cannot be returned as a cache hit.
+    const original = a.exportedFiles[0].filePath;
+    const edited = Buffer.alloc(2048, 17);
+    fs.writeFileSync(original, edited);
+    const replacement = await exportSessionToMp4({ ...retry, clipNumbers: [1] });
+    expect(replacement.exportedFiles[0].filePath).not.toBe(original);
+    expect(fs.readFileSync(original)).toEqual(edited);
+    expect(encodeCalls).toBe(2);
+    const repeated = await exportSessionToMp4(retry);
+    expect(repeated.exportedFiles.every((clip) => clip.reused)).toBe(true);
+    expect(encodeCalls).toBe(2);
   });
 
   it("C4: 短剧审计包目录复用 sanitizeJianyingDraftName 净化（.. / CON / 非法字符）且严格落在允许目录内", async () => {

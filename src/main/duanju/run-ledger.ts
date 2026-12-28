@@ -68,7 +68,7 @@ function getRunLogsDir(): string {
   return dir;
 }
 
-function getLedgerPaths(sessionId: string): { jsonPath: string; mdPath: string } {
+export function getLedgerPaths(sessionId: string): { jsonPath: string; mdPath: string } {
   const safeId = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const dir = getRunLogsDir();
   return {

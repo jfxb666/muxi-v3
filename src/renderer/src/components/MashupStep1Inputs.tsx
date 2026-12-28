@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   BookmarkPlus,
-  Clock,
   Cpu,
   Eye,
   FolderOpen,
@@ -12,8 +11,9 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type DragEvent } from "react";
 import type {
   AssetBankEntryDto,
   EnvironmentStatusDto,
@@ -26,6 +26,15 @@ import type {
   MashupSourceInspectionDto,
   MashupSplicePolicy,
 } from "../../../shared/duanju-ipc";
+
+type MashupDropSlot = "sources" | "portraitOutros" | "landscapeOutros" | "outros" | null;
+
+function extractFirstDroppedPath(e: DragEvent): string | null {
+  const file = e.dataTransfer.files?.[0];
+  if (!file) return null;
+  const resolved = window.muxi.getPathForFile?.(file);
+  return resolved && resolved.trim() ? resolved.trim() : null;
+}
 
 interface MashupStep1InputsProps {
   env: EnvironmentStatusDto | null;
@@ -75,11 +84,25 @@ interface MashupStep1InputsProps {
   selectedBatchPaths: string[];
   setSelectedBatchPaths: (v: string[]) => void;
   batchMessage: string | null;
+  batchEnqueueBusy?: boolean;
+  batchEnqueueResult?: {
+    succeeded: Array<{ title: string; jobId: string }>;
+    failed: Array<{ title: string; error: string }>;
+    message: string;
+  } | null;
   assetBank: AssetBankEntryDto[];
   selectedExtraHookIds: string[];
   setSelectedExtraHookIds: (v: string[]) => void;
   onRefreshAssetBank: () => Promise<void>;
-  onInspect: (dir: string) => Promise<void>;
+  onInspect: (
+    dir: string,
+    opts?: {
+      outrosDir?: string;
+      portraitOutrosDir?: string;
+      landscapeOutrosDir?: string;
+      enableOutro?: boolean;
+    },
+  ) => Promise<void>;
   onPickSourcesDir: () => Promise<void>;
   onPickBatchRootDir: () => Promise<void>;
   onPickOutrosDir: () => Promise<void>;
@@ -141,22 +164,59 @@ export function applyTargetExactDurationRange(
 
 export function MashupStep1Inputs(props: MashupStep1InputsProps) {
   const [showBank, setShowBank] = useState(false);
+  const [dropOver, setDropOver] = useState<MashupDropSlot>(null);
 
   useEffect(() => {
     void props.onRefreshAssetBank();
   }, []);
 
+  const bindDrop = (slot: Exclude<MashupDropSlot, null>, onPath: (p: string) => void) => ({
+    onDragOver: (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (dropOver !== slot) setDropOver(slot);
+    },
+    onDragLeave: (e: DragEvent) => {
+      e.preventDefault();
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        setDropOver((cur) => (cur === slot ? null : cur));
+      }
+    },
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDropOver(null);
+      const p = extractFirstDroppedPath(e);
+      if (p) onPath(p);
+    },
+  });
+
+  const triggerOutroInspect = (overrides: {
+    outrosDir?: string;
+    portraitOutrosDir?: string;
+    landscapeOutrosDir?: string;
+  }) => {
+    if (!props.sourcesDir.trim()) return;
+    void props.onInspect(props.sourcesDir, {
+      enableOutro: true,
+      outrosDir: overrides.outrosDir ?? props.outrosDir,
+      portraitOutrosDir: overrides.portraitOutrosDir ?? props.portraitOutrosDir,
+      landscapeOutrosDir: overrides.landscapeOutrosDir ?? props.landscapeOutrosDir,
+    });
+  };
+
   const hookAssets = props.assetBank.filter((a) => a.kind === "hook");
   const effectiveMinSec = Math.max(120, props.minDurationSec);
   const effectiveMaxSec = Math.max(effectiveMinSec + 15, props.maxDurationSec);
   const maxAvailSec = props.inspection?.estimatedMaxDurationSec ?? null;
+  const usesDirector = props.useAiRanking && props.aiQualityMode !== "fast_rules";
   const durationRisk = maxAvailSec !== null && maxAvailSec < effectiveMinSec;
 
   const setMinParts = (m: number, s: number) => {
     const total = Math.max(120, Math.min(1200, Math.max(0, m) * 60 + Math.max(0, Math.min(59, s))));
     props.setMinDurationSec(total);
     if (props.maxDurationSec < total + 15) {
-      props.setMaxDurationSec(total + 30);
+      props.setMaxDurationSec(total + 15);
     }
   };
   const setMaxParts = (m: number, s: number) => {
@@ -165,24 +225,28 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
   };
 
   return (
-    <div className="space-y-5 ios-page-enter" data-testid="mashup-step1">
+    <div className="workflow-inputs space-y-5 ios-page-enter" data-testid="mashup-step1">
       {/* Hero Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="muxi-page-header ios-card">
         <div className="space-y-1">
-          <h1 className="text-[21px] font-bold tracking-tight flex items-center gap-2">
-            <Layers size={20} style={{ color: "var(--ios-ai-text)" }} />
-            <span>多源爆款混剪 · AI 导演精读与严控时长工作台</span>
+          <span className="muxi-eyebrow muxi-eyebrow-purple">
+            <Layers size={11} />
+            <span>多源爆款混剪</span>
+          </span>
+          <h1 className="muxi-page-title mt-2.5 flex items-center gap-2">
+            <span>组合多源素材，设定成片时长</span>
           </h1>
-          <p className="text-[12.5px]" style={{ color: "var(--ios-label-2)" }}>
-            Whisper + OCR 双轨精读全剧 → AI 编剧定完整前贴与唯一悬念尾 → 兼容接力严控时长（绝不低于 2 分钟）→ Critic 质检与 04 原片音频复核。
+          <p className="muxi-page-subtitle">
+            选择同一部剧的多个视频。先检查可用时长，再选择排片模式。
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
+            aria-expanded={showBank}
             onClick={() => setShowBank((v) => !v)}
-            className="ios-btn-glass ios-press px-3 py-1.5 rounded-full text-[12px] font-medium flex items-center gap-1.5"
+            className="muxi-pill-action ios-press text-[12px]"
           >
             <BookmarkPlus size={13} />
             <span>前贴/片尾库 ({props.assetBank.length})</span>
@@ -200,7 +264,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
 
       {/* Optional Asset Bank */}
       {showBank && (
-        <section className="ios-card p-4 space-y-3">
+        <section className="ios-card muxi-surface p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13px] font-semibold">本地前贴 & 片尾资产库（勾选可参与本次混剪）</span>
             <div className="flex items-center gap-2">
@@ -280,7 +344,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
 
       {/* Batch Multi-Drama Queue Drawer */}
       {props.batchFolders.length > 0 && (
-        <section className="ios-card p-4 space-y-3" style={{ border: "1.5px solid var(--ios-purple)" }}>
+        <section className="ios-card muxi-surface muxi-surface-purple p-4 space-y-3" style={{ border: "1.5px solid var(--ios-purple)" }}>
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-[13.5px] font-bold">
@@ -294,13 +358,26 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
             </div>
             <button
               type="button"
-              disabled={props.selectedBatchPaths.length === 0}
+              disabled={props.selectedBatchPaths.length === 0 || props.batchEnqueueBusy}
               onClick={() => void props.onEnqueueBatchJobs()}
               className="ios-btn-primary ios-press px-4 py-2 text-[12.5px] font-semibold disabled:opacity-40"
             >
+              {props.batchEnqueueBusy && <Loader2 size={12} className="animate-spin inline mr-1" />}
               一键全部加入后台并发队列 ({props.selectedBatchPaths.length} 部剧)
             </button>
           </div>
+          {props.batchEnqueueResult && (
+            <div
+              className="rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
+              style={{ background: "var(--ios-subcard)", color: "var(--ios-label-2)" }}
+              data-testid="mashup-batch-result"
+            >
+              <div className="font-semibold">
+                成功 {props.batchEnqueueResult.succeeded.length} 部 / 失败 {props.batchEnqueueResult.failed.length} 部
+              </div>
+              <div>{props.batchEnqueueResult.message}</div>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-56 overflow-y-auto ios-scroll">
             {props.batchFolders.map((item) => {
               const checked = props.selectedBatchPaths.includes(item.folderPath);
@@ -338,21 +415,42 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
       )}
 
       {/* Card 1: Source Footage & Outro Pool */}
-      <section className="ios-card p-5 space-y-4">
-        <div className="grid grid-cols-12 gap-3 items-end">
+      <section
+        aria-busy={props.inspecting}
+        {...bindDrop("sources", (p) => {
+          props.setSourcesDir(p);
+          props.setCustomDramaTitle("");
+          void props.onInspect(p);
+        })}
+        className={`ios-card muxi-surface p-5 space-y-4 ${dropOver === "sources" ? "ios-card-drop-active" : ""}`}
+      >
+        {dropOver === "sources" && (
+          <div
+            className="pointer-events-none relative -mx-5 -mt-5 mb-4 rounded-[22px] flex flex-col items-center justify-center gap-1.5 py-10 backdrop-blur-sm"
+            style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+          >
+            <Upload size={24} />
+            <span className="text-[13px] font-semibold">松开即可导入多源素材文件夹</span>
+          </div>
+        )}
+        <div className="input-section-title">
+          <h2><span>01</span>选择同剧素材</h2>
+          <span>{props.inspecting ? "检查中…" : props.inspection
+            ? `已检查 ${props.inspection.totalFiles} 个文件` : "可拖入素材文件夹"}</span>
+        </div>
+        <div className="mashup-paths grid grid-cols-12 gap-3 items-end">
           <div className="col-span-8 space-y-1">
-            <label className="text-[12px] font-semibold block">
-              单部剧多源素材目录（如 `d:\抖音素材下载\11`）
-            </label>
+            <label className="text-[12px] font-semibold block" htmlFor="mashup-sources">素材目录 · 必填</label>
             <div className="flex gap-2">
               <input
                 type="text"
+                id="mashup-sources"
                 value={props.sourcesDir}
                 onChange={(e) => props.setSourcesDir(e.target.value)}
                 onBlur={() => {
                   if (props.sourcesDir.trim()) void props.onInspect(props.sourcesDir);
                 }}
-                placeholder="选择或粘贴包含同剧多条原片的文件夹路径…"
+                placeholder="拖入、选择或粘贴包含同剧多条原片的文件夹路径…"
                 className="ios-input flex-1 px-3 py-2 text-[12.5px] font-mono select-text"
               />
               <button
@@ -367,9 +465,10 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
           </div>
 
           <div className="col-span-4 space-y-1">
-            <label className="text-[12px] font-semibold block">剧名（用于导出命名）</label>
+            <label className="text-[12px] font-semibold block" htmlFor="mashup-title">剧名（用于导出命名）</label>
             <input
               type="text"
+              id="mashup-title"
               value={props.customDramaTitle}
               onChange={(e) => props.setCustomDramaTitle(e.target.value)}
               placeholder="自动从文件名识别，可手改"
@@ -428,7 +527,10 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => props.setEnableOutro(true)}
+                onClick={() => {
+                  props.setEnableOutro(true);
+                  triggerOutroInspect({});
+                }}
                 className="ios-press px-3 py-1 rounded-full text-[11.5px] font-semibold transition-all"
                 style={
                   props.enableOutro
@@ -440,7 +542,10 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
               </button>
               <button
                 type="button"
-                onClick={() => props.setEnableOutro(false)}
+                onClick={() => {
+                  props.setEnableOutro(false);
+                  if (props.sourcesDir.trim()) void props.onInspect(props.sourcesDir, { enableOutro: false });
+                }}
                 className="ios-press px-3 py-1 rounded-full text-[11.5px] font-semibold transition-all"
                 style={
                   !props.enableOutro
@@ -461,7 +566,21 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                 </span>
                 <select
                   value={props.outroSelectionMode}
-                  onChange={(e) => props.setOutroSelectionMode(e.target.value as MashupOutroSelectionMode)}
+                  onChange={(e) => {
+                    const mode = e.target.value as MashupOutroSelectionMode;
+                    props.setOutroSelectionMode(mode);
+                    if (props.sourcesDir.trim()) {
+                      const nextOutrosDir = mode === "force_portrait"
+                        ? props.portraitOutrosDir
+                        : mode === "force_landscape"
+                        ? props.landscapeOutrosDir
+                        : props.outrosDir;
+                      void props.onInspect(props.sourcesDir, {
+                        enableOutro: true,
+                        outrosDir: nextOutrosDir,
+                      });
+                    }
+                  }}
                   className="ios-input px-2.5 py-1 text-[11.5px]"
                 >
                   <option value="auto">按素材画幅自动匹配横竖屏（推荐）</option>
@@ -471,7 +590,15 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                <div className="ios-subcard p-2.5 space-y-1.5">
+                <div
+                  {...bindDrop("portraitOutros", (p) => {
+                    props.setPortraitOutrosDir(p);
+                    props.setEnableOutro(true);
+                    props.setOutroSelectionMode("force_portrait");
+                    triggerOutroInspect({ portraitOutrosDir: p, outrosDir: p });
+                  })}
+                  className={`ios-subcard p-2.5 space-y-1.5 ${dropOver === "portraitOutros" ? "ios-card-drop-active" : ""}`}
+                >
                   <div className="flex items-center justify-between text-[11.5px]">
                     <span className="font-semibold">竖屏片尾 (9:16)</span>
                     <div className="flex items-center gap-1">
@@ -495,12 +622,23 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                     type="text"
                     value={props.portraitOutrosDir}
                     onChange={(e) => props.setPortraitOutrosDir(e.target.value)}
+                    onBlur={() =>
+                      props.portraitOutrosDir.trim() && triggerOutroInspect({})
+                    }
                     placeholder="竖屏片尾视频文件或文件夹路径…"
                     className="ios-input w-full px-2.5 py-1 text-[11.5px] font-mono select-text"
                   />
                 </div>
 
-                <div className="ios-subcard p-2.5 space-y-1.5">
+                <div
+                  {...bindDrop("landscapeOutros", (p) => {
+                    props.setLandscapeOutrosDir(p);
+                    props.setEnableOutro(true);
+                    props.setOutroSelectionMode("force_landscape");
+                    triggerOutroInspect({ landscapeOutrosDir: p, outrosDir: p });
+                  })}
+                  className={`ios-subcard p-2.5 space-y-1.5 ${dropOver === "landscapeOutros" ? "ios-card-drop-active" : ""}`}
+                >
                   <div className="flex items-center justify-between text-[11.5px]">
                     <span className="font-semibold">横屏片尾 (16:9)</span>
                     <div className="flex items-center gap-1">
@@ -524,13 +662,23 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                     type="text"
                     value={props.landscapeOutrosDir}
                     onChange={(e) => props.setLandscapeOutrosDir(e.target.value)}
+                    onBlur={() =>
+                      props.landscapeOutrosDir.trim() && triggerOutroInspect({})
+                    }
                     placeholder="横屏片尾视频文件或文件夹路径…"
                     className="ios-input w-full px-2.5 py-1 text-[11.5px] font-mono select-text"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div
+                {...bindDrop("outros", (p) => {
+                  props.setOutrosDir(p);
+                  props.setEnableOutro(true);
+                  triggerOutroInspect({ outrosDir: p });
+                })}
+                className={`flex items-center gap-2 ${dropOver === "outros" ? "ios-card-drop-active" : ""}`}
+              >
                 <span className="text-[11px] shrink-0" style={{ color: "var(--ios-label-3)" }}>
                   或统一片尾池目录（自动识别内含横竖片尾）：
                 </span>
@@ -538,6 +686,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                   type="text"
                   value={props.outrosDir}
                   onChange={(e) => props.setOutrosDir(e.target.value)}
+                  onBlur={() => props.outrosDir.trim() && triggerOutroInspect({})}
                   placeholder="可选：统一存放横/竖屏片尾的目录…"
                   className="ios-input flex-1 px-2.5 py-1 text-[11px] font-mono select-text"
                 />
@@ -556,16 +705,13 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
 
       {/* Card 2: Dedicated Hard Duration Control Console */}
       <section className="ios-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-[13px] font-bold flex items-center gap-1.5">
-            <Clock size={15} style={{ color: "var(--ios-blue-text)" }} />
-            <span>时长硬约束控制台</span>
-          </div>
+        <div className="input-section-title">
+          <h2><span>02</span>时长硬约束控制台</h2>
           <span
             className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
             style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
           >
-            硬底线 ≥ {fmtMmSs(effectiveMinSec)}（绝不低于 2:00）· 允许句尾顺延 +{props.softMaxOverrunSec}s
+            {fmtMmSs(effectiveMinSec)} – {fmtMmSs(effectiveMaxSec)} · 句尾可顺延 {props.softMaxOverrunSec}s
           </span>
         </div>
 
@@ -579,11 +725,12 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
             return (
               <button
                 key={p.label}
+                aria-pressed={active}
                 type="button"
                 onClick={() => {
                   if (props.durationMode === "target_exact") props.setDurationMode("strict_range");
                   props.setMinDurationSec(p.min);
-                  props.setMaxDurationSec(p.max);
+                  props.setMaxDurationSec(Math.max(p.min + 15, p.max));
                 }}
                 className="ios-press px-3 py-1.5 rounded-xl text-[11.5px] font-semibold flex items-center gap-1.5 transition-all"
                 style={
@@ -753,7 +900,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
           >
             <AlertTriangle size={14} className="shrink-0" />
             <span>
-              当前目录最长单源约 {fmtMmSs(props.inspection?.maxSingleSourceSec ?? 0)}（含前贴/片尾上限约 {fmtMmSs(maxAvailSec ?? 0)}），低于你设定的最短时长 {fmtMmSs(effectiveMinSec)}，建议放入含长合集的源或调低上限。
+              当前目录最长单源约 {fmtMmSs(props.inspection?.maxSingleSourceSec ?? 0)}（含前贴/片尾上限约 {fmtMmSs(maxAvailSec ?? 0)}），低于你设定的最短时长 {fmtMmSs(effectiveMinSec)}，建议补充更长的源片，或在不低于 2:00 的前提下调低时长下限。
             </span>
           </div>
         )}
@@ -761,11 +908,8 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
 
       {/* Card 3: AI Director Depth, Compatibility Splice Policy & Launch */}
       <section className="ios-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-[13px] font-bold flex items-center gap-1.5">
-            <Sparkles size={14} style={{ color: "var(--ios-ai-text)" }} />
-            <span>AI 导演深度与过原创策略（不省思考 · 严禁镜像）</span>
-          </div>
+        <div className="input-section-title">
+          <h2><span>03</span>选择分析模式与画幅</h2>
           {props.env && !props.env.aiConfigured && (
             <button
               type="button"
@@ -773,7 +917,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
               className="text-[11.5px] font-semibold px-2.5 py-1 rounded-full ios-press"
               style={{ background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }}
             >
-              ⚠ 尚未配置云端 AI 模型，点此去设置 →
+              未配置云端模型 · 打开设置
             </button>
           )}
         </div>
@@ -785,19 +929,19 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
               id: "director_deep" as const,
               icon: Cpu,
               title: "满血 AI 导演（推荐）",
-              desc: "Whisper+OCR 双轨融合 → 编剧全源精读 → 导演严控时长配对 → Critic 终审自修（多花 2–4 分钟换极致质量）",
+              desc: "结合语音和字幕分析剧情，按时长配对并复核切点。",
             },
             {
               id: "vision_director" as const,
               icon: Eye,
               title: "视觉+文本双模态导演",
-              desc: "在满血导演基础上附带各源前贴/结尾高清分镜网格，让支持视觉的模型亲眼审看画面冲突与字幕排版",
+              desc: "增加前贴与结尾的画面复核，需使用支持视觉的模型。",
             },
             {
               id: "fast_rules" as const,
               icon: Layers,
               title: "离线本地快速模式",
-              desc: "不消耗云端 Token，仅用双轨字幕 + 本地静音与时长求解器快速出片（适合临时测试）",
+              desc: "依据本地字幕、静音和时长规则排片，无需云端模型。",
             },
           ].map((opt) => {
             const Icon = opt.icon;
@@ -806,12 +950,13 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
             return (
               <button
                 key={opt.id}
+                aria-pressed={active}
                 type="button"
                 onClick={() => {
                   props.setAiQualityMode(opt.id);
                   props.setUseAiRanking(opt.id !== "fast_rules");
                 }}
-                className="ios-press text-left p-3 rounded-2xl space-y-1 transition-all"
+                className="analysis-choice ios-press text-left p-3 rounded-2xl space-y-1"
                 style={
                   active
                     ? {
@@ -914,23 +1059,33 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
               </span>
             )}
           </div>
-
-          <button
-            type="button"
-            disabled={!props.sourcesDir.trim()}
-            onClick={() => void props.onGeneratePlan()}
-            className="ios-btn-primary ios-press px-6 py-2.5 text-[13.5px] font-semibold flex items-center gap-2 disabled:opacity-40"
-          >
-            <Play size={14} fill="currentColor" />
-            <span>启动 AI 导演深度分析与排片</span>
-          </button>
         </div>
 
         <div className="text-[11px] flex items-center gap-1.5" style={{ color: "var(--ios-label-3)" }}>
           <ShieldCheck size={12} />
-          <span>支持开始后随时点「缩小到后台 · 新开短剧」，多部混剪与短剧切片并发执行互不阻塞。</span>
+          <span>排片时可缩小到后台，继续处理其他项目。</span>
         </div>
       </section>
+
+      <div className="launch-bar" role="group" aria-label="混剪排片确认">
+        <div role="status">
+          <strong>{props.clipCount} 条混剪 · 单条 {fmtMmSs(effectiveMinSec)} – {fmtMmSs(effectiveMaxSec)}</strong>
+          <p className={durationRisk ? "tone-warn" : undefined}>
+            {!props.sourcesDir.trim() ? "选择同剧素材目录后即可排片" : props.inspecting ? "正在检查可用时长…"
+              : durationRisk ? "可用时长不足，请调整时长下限或补充素材"
+              : usesDirector ? "使用导演模式复核前贴与结尾" : "使用本地规则排片"}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={!props.sourcesDir.trim()}
+          onClick={() => void props.onGeneratePlan()}
+          className="ios-btn-primary muxi-cta ios-press px-6 py-2.5 text-[13.5px] font-semibold flex items-center gap-2 disabled:opacity-40"
+        >
+          <Play size={14} fill="currentColor" />
+          <span>{usesDirector ? "启动 AI 导演深度分析与排片" : "启动本地排片"}</span>
+        </button>
+      </div>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a real JianYing multi-timeline draft", async () => {
-  test.setTimeout(150_000);
+  test.setTimeout(210_000);
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-e2e-clean-"));
   const userDataDir = path.join(tempDir, "userData");
   const draftsRoot = path.join(tempDir, "JianyingPro Drafts");
@@ -35,14 +35,15 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     MUXI_TEST_DRAFTS_ROOT: draftsRoot,
   };
 
-  const app = await electron.launch({
+  const launch = () => electron.launch({
     executablePath: exePath,
     args: ["--disable-gpu", "--disable-crashpad-reporter"],
     env: cleanEnv,
   });
 
+  let app = await launch();
   try {
-    const page = await app.firstWindow();
+    let page = await app.firstWindow();
     const csp = page.locator('meta[http-equiv="Content-Security-Policy"]');
     await expect(csp).toHaveAttribute("content", /script-src 'self';/);
     await expect(csp).toHaveAttribute("content", /connect-src 'self';/);
@@ -52,11 +53,41 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(page.getByTestId("launch-series-btn")).toBeVisible();
     await expect(page.getByTestId("launch-mashup-btn")).toBeVisible();
 
+    // Keep keyboard and window controls usable at the minimum supported desktop size.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1020, 700));
+    const checkLayout = async () => {
+      const overflow = await page.evaluate(() =>
+        Array.from(document.querySelectorAll("main, header, nav, [role='dialog'], .review-card, .delivery-grid > section"))
+          .filter((element) => element.scrollWidth > element.clientWidth + 2)
+          .map((element) => [element.tagName, element.clientWidth, element.scrollWidth]));
+      expect(overflow).toEqual([]);
+    };
+    for (const [name, theme] of [["深色外观", "dark"], ["二次元黄昏星海主题", "anime"], ["浅色外观", "light"]]) {
+      await page.getByRole("button", { name }).click();
+      await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", theme);
+      await checkLayout();
+    }
+
     // Verify Magpie-style Multi-Provider Settings modal opens & allows adding a custom provider
     await page.getByRole("button", { name: "设置" }).click();
     await expect(page.getByTestId("magpie-provider-panel")).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "添加自定义提供商" }).click();
     await expect(page.getByText(/已新增自定义提供商槽位/)).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: /并发与系统/ }).click();
+    const monitor = page.getByTestId("runtime-performance");
+    await expect(monitor).toContainText(/建议本地媒体并发\s*[1-4]/, { timeout: 18_000 });
+    await expect(monitor).toContainText("H.264");
+    await expect(monitor.getByText(/^\d+%$/)).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByRole("spinbutton", { name: /本地媒体并发/ })).toHaveValue("2");
+    const hardware = monitor.getByRole("checkbox", { name: "启用 GPU 硬件编码加速" });
+    await hardware.uncheck();
+    await expect(monitor).toContainText("已选择 CPU 软编");
+    await hardware.check();
+    await expect(hardware).toBeChecked();
+    await hardware.uncheck();
+    await page.getByRole("button", { name: "保存通用偏好" }).click();
+    await expect(page.getByText("通用偏好设置已保存")).toBeVisible();
+    await checkLayout();
     await page.getByRole("button", { name: "关闭弹窗" }).click();
 
     // Verify Entry 2 (Multi-Source Mashup Remixer) renders and navigates back to Home cleanly
@@ -64,6 +95,7 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(page.getByTestId("mashup-step1")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/时长硬约束控制台/)).toBeVisible();
     await expect(page.getByText(/满血 AI 导演（推荐）/)).toBeVisible();
+    await checkLayout();
     await page.getByRole("button", { name: "首页" }).click();
     await expect(page.getByTestId("home-launchpad")).toBeVisible({ timeout: 10_000 });
 
@@ -72,6 +104,8 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
 
     // Step 1: Bundled media engine must show ready even on stripped PATH
     await expect(page.getByText("内置媒体引擎就绪")).toBeVisible({ timeout: 20_000 });
+
+    await checkLayout();
 
     // Strict default opt-in: template & outro switches must start OFF
     const templateSwitch = page.getByRole("switch", { name: "启用或关闭 9:16 模板叠加" });
@@ -99,9 +133,15 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(page.getByRole("button", { name: "打开后台任务坞" })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText("放入短剧素材，一键自动成片")).toBeVisible();
 
-    // Wait for background job to finish in JobDock, expand and open Step 2 review
-    await expect(page.getByText(/1 部短剧已完成/)).toBeVisible({ timeout: 75_000 });
-    await page.getByRole("button", { name: "打开后台任务坞" }).click();
+    // app.quit() saves the interrupted queue before closing the window. Reopen the same isolated profile.
+    await app.close();
+    app = await launch();
+    page = await app.firstWindow();
+    const dock = page.getByRole("button", { name: "打开后台任务坞" });
+    await expect(dock).toContainText("1 个任务可重试", { timeout: 25_000 });
+    await dock.click();
+    await page.getByRole("button", { name: "恢复排片" }).click();
+    await expect(dock).toContainText("1 部短剧已完成", { timeout: 75_000 });
     await page.getByRole("button", { name: "去审片" }).first().click();
 
     // Step 2: Plan preview, pacing badge, open/end frame thumbnails, audio preview, spawn variant & delete
@@ -115,6 +155,13 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(page.getByTestId("batch-health-banner")).toContainText(/可直接发/);
     await expect(page.getByTestId("clip-health-badge").first()).toBeVisible({ timeout: 10_000 });
 
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1020, 700));
+    await checkLayout();
+    const report = page.getByTestId("batch-health-banner");
+    await report.getByText(/分项通过率/).click();
+    await expect(report.getByRole("table")).toBeVisible();
+    await checkLayout();
+
     // v2.1 Oracle #2: DOM text truncation / overflow oracle (zero clipped rationale badges)
     const truncatedPills = await page.evaluate(() => {
       const els = Array.from(document.querySelectorAll('[data-oracle-no-truncate="true"]'));
@@ -123,6 +170,21 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
         .map((el) => ({ text: (el.textContent || "").trim(), sw: el.scrollWidth, cw: el.clientWidth }));
     });
     expect(truncatedPills).toEqual([]);
+
+    // A keyboard command after filtering must only act on a visible card.
+    const search = page.getByPlaceholder("搜标题 / 开头句 / 结尾句…");
+    const lastTitle = await page.getByLabel("第 4 条标题").inputValue();
+    await search.fill("no-match-for-filter-reset");
+    await page.getByRole("button", { name: "查看全部成片" }).click();
+    await expect(search).toHaveValue("");
+    await search.fill(lastTitle);
+    await expect(page.locator("#muxi-clip-card-1")).toHaveCount(0);
+    await search.blur();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("l");
+    await expect(page.locator("#muxi-clip-card-4").getByRole("button", { name: "已锁定" })).toBeVisible();
+    await page.keyboard.press("l");
+    await search.clear();
 
     // v2.1 Oracle #3: Real Video Preview Frame Oracle (verifies video stream decodes real non-black pixels, not audio-only!)
     const previewButton = page.getByRole("button", { name: /看开头 5s/ }).first();
@@ -216,6 +278,16 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
 
     await page.getByRole("button", { name: /下一步：导入剪映草稿/ }).click();
 
+    const picker = page.getByRole("region", { name: "选择要渲染的成片" });
+    await picker.getByRole("button", { name: "清空" }).click();
+    const renderSelected = page.getByRole("button", { name: /选择目录并后台渲染已选/ });
+    await expect(renderSelected).toBeDisabled();
+    await picker.getByRole("checkbox").first().check();
+    await expect(renderSelected).toBeEnabled();
+    await expect(renderSelected).toContainText("已选 1 条");
+    await checkLayout();
+    await expect(page.getByText("CPU 编码 · libx264")).toBeVisible();
+
     // Step 3: Set isolated draftsRoot and export multi-timeline JianYing draft
     const rootInputs = page.locator('input.font-mono');
     await rootInputs.first().fill(draftsRoot);
@@ -232,6 +304,29 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     expect(fs.readFileSync(rootContentPath, "utf8").trimStart().startsWith("{")).toBe(true);
     expect(fs.existsSync(path.join(draftFolder, "Timelines", "project.json"))).toBe(true);
     expect(fs.existsSync(path.join(draftFolder, "timeline_layout.json"))).toBe(true);
+
+    // Substitute only the native folder picker. The renderer, IPC, FFmpeg, QC
+    // and export receipts all run against the packaged app and a new temp folder.
+    const outputDir = fs.mkdtempSync(path.join(tempDir, "mp4-"));
+    await app.evaluate(({ dialog }, dir) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    }, outputDir);
+    await renderSelected.click();
+    const result = page.getByRole("region", { name: "MP4 交付结果" });
+    await expect(result).toBeVisible({ timeout: 90_000 });
+    await expect(result).toContainText("已输出 1 条 MP4");
+    await expect(result.getByRole("listitem")).toHaveCount(1);
+    await expect(result.getByRole("listitem")).toContainText("#01");
+    await expect(result).toContainText("音画检查明细");
+    const outputFiles = () => fs.readdirSync(outputDir).filter((file) => file.endsWith(".mp4"));
+    expect(outputFiles()).toHaveLength(1);
+    const written = fs.statSync(path.join(outputDir, outputFiles()[0]));
+    expect(written.size).toBeGreaterThan(0);
+    await picker.getByRole("button", { name: "试导此条" }).first().click();
+    await expect(result).toContainText("已复用", { timeout: 30_000 });
+    expect(outputFiles()).toHaveLength(1);
+    expect(fs.statSync(path.join(outputDir, outputFiles()[0])).mtimeMs).toBe(written.mtimeMs);
+    await checkLayout();
   } finally {
     await app.close();
     try {

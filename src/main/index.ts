@@ -83,13 +83,13 @@ if (!hasSingleInstanceLock) {
           cancelId: 0,
           title: "后台仍有短剧任务运行中",
           message: `当前有 ${runningCount} 个短剧任务正在后台处理。`,
-          detail: "如果立即退出，未完成的任务将被中止（已完成的分析缓存会保留）。确定要退出吗？",
+          detail: "退出会中止当前处理并保留分析缓存。下次打开 MUXI 后，可在后台任务坞用原参数重试。",
         });
         if (choice === 0) {
           event.preventDefault();
           return;
         }
-        sharedJobManager.cancelAllJobs();
+        sharedJobManager.cancelAllJobs("interrupted");
       }
     });
     window.on("closed", () => {
@@ -155,7 +155,7 @@ if (!hasSingleInstanceLock) {
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") {
-      sharedJobManager.cancelAllJobs();
+      sharedJobManager.cancelAllJobs("interrupted");
       cancelActiveDuanjuTask();
       closeAppStore();
       app.quit();
@@ -163,7 +163,7 @@ if (!hasSingleInstanceLock) {
   });
 
   app.on("before-quit", () => {
-    sharedJobManager.cancelAllJobs();
+    sharedJobManager.cancelAllJobs("interrupted");
     cancelActiveDuanjuTask();
     closeAppStore();
   });

@@ -17,7 +17,8 @@ import type {
   ExportMp4ResultDto,
   MashupPlanSessionDto,
 } from "../../../shared/duanju-ipc";
-import { ExportQcSummaryBadge, ExportQcSummaryList } from "./ExportQcSummaryList";
+import { DeliveryEncoding, DeliverySelection } from "./DeliverySelection";
+import { Mp4DeliveryReport } from "./ExportQcSummaryList";
 import { ExportBlockedAlert } from "./ClipHealthBadge";
 import { PublishKitCard } from "./PublishKitCard";
 import type { ToastTone } from "./ToastHost";
@@ -48,10 +49,6 @@ interface MashupStep3DeliverProps {
   onToast?: (message: string, tone?: ToastTone) => void;
 }
 
-function fmtSec(sec: number): string {
-  const s = Math.max(0, Math.round(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
 
 /**
  * I5: 少出片诊断只认可规划器真实瓶颈（session.planWarnings），
@@ -162,14 +159,14 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
     await action();
   };
   return (
-    <div className="space-y-5 ios-page-enter" data-testid="mashup-step3">
-      <div className="flex items-center justify-between gap-3">
+    <div className="delivery-page space-y-5 ios-page-enter" data-testid="mashup-step3">
+      <div className="muxi-page-header ios-card">
         <div className="min-w-0 flex-1">
-          <h1 className="text-[20px] font-bold tracking-tight">
+          <h1 className="muxi-page-title">
             交付混剪成片 · 《{props.session.dramaTitle}》（{props.session.clips.length} 条）
           </h1>
           <p className="text-[12.5px]" style={{ color: "var(--ios-label-2)" }}>
-            既可一键写入剪映专业版多时间线草稿二次精修，也可直接 FFmpeg 批量渲染含去黑边、安全微缩放与 -13 LUFS 响度统一的 MP4。
+            保留可编辑的多时间线草稿，或按评分和时长挑选要导出的 MP4。
           </p>
         </div>
         <button
@@ -297,7 +294,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
         </div>
       )}
 
-      <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3 text-[12px]">
+      <div className="ios-card muxi-surface p-4 flex flex-wrap items-center justify-between gap-3 text-[12px]">
         <label className="flex items-center gap-2 cursor-pointer font-semibold">
           <input
             type="checkbox"
@@ -314,13 +311,13 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
         </span>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="delivery-grid">
         {/* Card 1: JianYing Draft */}
-        <section className="ios-card p-5 space-y-4">
+        <section className="ios-card muxi-surface p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 font-bold text-[15px]">
               <Layers size={18} style={{ color: "var(--ios-blue-text)" }} />
-              <span>出口 1 · 剪映多时间线草稿</span>
+              <h2>剪映多时间线草稿</h2>
             </div>
             <button
               type="button"
@@ -386,7 +383,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
               disabled={props.exporting || blockedAllClips.length > 0 || validationExportBlocked}
               onClick={() => void guardValidationExport(() => props.onExportJianying(includeSubtitleTrack))}
               title={validationExportBlocked ? "请先回到 Step 2 解决红线违规" : undefined}
-              className="ios-btn-primary ios-press flex-1 py-2 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
+              className="ios-btn-primary muxi-cta ios-press flex-1 py-2 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
             >
               {props.exporting ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
               <span>立即写入剪映混剪草稿</span>
@@ -394,13 +391,13 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
           </div>
 
           {props.draftResult && (
-            <div
+            <div role="status"
               className="ios-subcard p-3 space-y-2 text-[12px]"
               style={{ border: "1px solid var(--ios-green)" }}
             >
               <div className="font-semibold flex items-center gap-1.5" style={{ color: "var(--ios-green-text)" }}>
                 <CheckCircle2 size={14} />
-                <span>混剪草稿生成成功！{props.draftResult.timelineCount} 条时间线</span>
+                <span>{props.draftResult.reused ? "已复用混剪草稿 · " : "混剪草稿生成成功！"}{props.draftResult.timelineCount} 条时间线</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -432,99 +429,46 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
         </section>
 
         {/* Card 2: Direct FFmpeg MP4 Render (GPU Hardware Accel + Background Queue + Selective Clips) */}
-        <section className="ios-card p-5 space-y-3.5">
+        <section className="ios-card muxi-surface muxi-surface-purple p-5 space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-[15px]">
               <Film size={18} style={{ color: "var(--ios-ai-text)" }} />
-              <span>出口 2 · GPU 加速后台导出 MP4</span>
+              <h2>后台渲染 MP4</h2>
             </div>
             <span
               className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
               style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
             >
-              支持缩小到后台 · 可勾选单条
+              可勾选单条
             </span>
           </div>
           <p className="text-[11.5px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-            自动启用显卡硬编（NVENC / QSV / AMF，失败无感回退 CPU），渲染期间可随时缩小去剪下一部剧，不再阻塞界面。
+            渲染时可缩小到后台，继续剪辑其他项目。
           </p>
 
-          {/* Clip selection controls */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-semibold" style={{ color: "var(--ios-label-2)" }}>
-                勾选要渲染的成片（已选 {selectedClipNos.length}/{props.session.clips.length} 条）
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedClipNos(props.session.clips.map((c) => c.no))}
-                  className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
-                >
-                  全选
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedClipNos(
-                      props.session.clips
-                        .filter((c) => (c.directorQuality?.totalScore ?? c.originality.totalScore) >= 85)
-                        .map((c) => c.no),
-                    )
-                  }
-                  className="ios-btn-tinted px-2 py-0.5 text-[10.5px] font-semibold"
-                >
-                  仅选高分(≥85)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedClipNos([])}
-                  className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
-                >
-                  清空
-                </button>
-              </div>
-            </div>
-
-            <div className="max-h-48 overflow-y-auto ios-scroll space-y-1 pr-1">
-              {props.session.clips.map((clip) => {
-                const checked = selectedClipNos.includes(clip.no);
-                return (
-                  <div
-                    key={`${props.session.sessionId}-sel-${clip.no}`}
-                    className="ios-subcard px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11.5px]"
-                  >
-                    <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleClip(clip.no)}
-                      />
-                      <span className="font-mono font-bold shrink-0">#{String(clip.no).padStart(2, "0")}</span>
-                      <span className="truncate font-medium">{clip.title}</span>
-                      <span className="font-mono text-[10.5px] shrink-0" style={{ color: "var(--ios-label-3)" }}>
-                        {fmtSec(clip.totalDurationSec)}
-                      </span>
-                      {clip.directorQuality && (
-                        <span className="text-[10.5px] shrink-0" style={{ color: "var(--ios-ai-text)" }}>
-                          导演{clip.directorQuality.totalScore}
-                        </span>
-                      )}
-                    </label>
-                    <button
-                      type="button"
-                      disabled={validationExportBlocked || clip.health?.status === "blocked"}
-                      onClick={() => void guardValidationExport(() => props.onExportMp4([clip.no]))}
-                      title={validationExportBlocked ? "请先回到 Step 2 解决红线违规" : `单独试导第 ${clip.no} 条 MP4`}
-                      className="ios-btn-glass px-2 py-0.5 text-[10.5px] font-medium shrink-0"
-                    >
-                      试导此条
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <DeliveryEncoding env={props.env} />
+          <DeliverySelection
+            clips={props.session.clips}
+            selected={selectedClipNos}
+            onSelect={setSelectedClipNos}
+            onToggle={toggleClip}
+            validationBlocked={validationExportBlocked}
+            onTrial={(no) => guardValidationExport(() => props.onExportMp4([no]))}
+          >
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedClipNos(
+                  props.session.clips
+                    .filter((c) => (c.directorQuality?.totalScore ?? c.originality.totalScore) >= 85)
+                    .map((c) => c.no),
+                )
+              }
+              className="ios-btn-tinted px-2 py-0.5 text-[10.5px] font-semibold"
+            >
+              仅选高分(≥85)
+            </button>
+          </DeliverySelection>
 
           <button
             type="button"
@@ -546,7 +490,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
             >
               <div className="font-semibold flex items-center gap-1.5" style={{ color: "var(--ios-blue-text)" }}>
                 <CheckCircle2 size={14} />
-                <span>已将 {props.mp4QueuedNotice.count} 条 MP4 加入后台 GPU 渲染队列（可在右下角任务坞查看进度）</span>
+                <span>已将 {props.mp4QueuedNotice.count} 条 MP4 加入后台渲染队列，可在任务坞查看进度</span>
               </div>
               <button
                 type="button"
@@ -559,55 +503,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
           )}
 
           {props.mp4Result && (
-            <div
-              className="ios-subcard p-3 space-y-2.5 text-[12px]"
-              style={{
-                border:
-                  props.mp4Result.qcSummary && props.mp4Result.qcSummary.failed > 0
-                    ? "1px solid var(--ios-red)"
-                    : props.mp4Result.qcSummary && props.mp4Result.qcSummary.warned > 0
-                    ? "1px solid var(--ios-orange)"
-                    : "1px solid var(--ios-green)",
-              }}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-semibold flex items-center gap-1.5" style={{ color: "var(--ios-green-text)" }}>
-                  <CheckCircle2 size={14} />
-                  <span>已渲染 {props.mp4Result.exportedFiles.length} 条混剪成片 MP4</span>
-                </div>
-                <ExportQcSummaryBadge
-                  qcSummary={props.mp4Result.qcSummary}
-                  label="成片质检"
-                  passBg="var(--ios-green-tint)"
-                />
-              </div>
-
-              <ExportQcSummaryList
-                files={props.mp4Result.exportedFiles}
-                keyPrefix="mashup-mp4"
-                itemBg="var(--ios-inset)"
-                maxHeightClass="max-h-40"
-              />
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void props.onOpenPath(props.mp4Result!.outputDir)}
-                  className="ios-btn-glass px-2.5 py-1 text-[11.5px]"
-                >
-                  打开成片目录
-                </button>
-                {props.mp4Result.auditBundleDir && (
-                  <button
-                    type="button"
-                    onClick={() => void props.onOpenPath(props.mp4Result!.auditBundleDir!)}
-                    className="ios-btn-glass px-2.5 py-1 text-[11.5px]"
-                  >
-                    打开交付审计包
-                  </button>
-                )}
-              </div>
-            </div>
+            <Mp4DeliveryReport workflow="mashup" result={props.mp4Result} onOpenPath={props.onOpenPath} />
           )}
         </section>
       </div>

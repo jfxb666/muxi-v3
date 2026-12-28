@@ -1,3 +1,4 @@
+import { sessionDelivery } from "./hooks/session-delivery";
 import {
   AlertTriangle,
   Command,
@@ -13,7 +14,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   BatchExportCompletedResultDto,
   RecentSessionSummaryDto,
@@ -60,6 +61,8 @@ export function App() {
     onRefreshRecents: () => wf.refreshRecents(),
   });
   loadMashupById = mashup.loadExistingSession;
+  const seriesDelivery = sessionDelivery(wf.jobs, "export_mp4", wf.session?.sessionId, wf.pendingExport);
+  const mashupDelivery = sessionDelivery(wf.jobs, "mashup_mp4", mashup.session?.sessionId, mashup.mp4QueuedNotice);
 
   // Auto-hydrate Mashup outro paths from persisted Settings once settings finish loading
   useEffect(() => {
@@ -74,6 +77,13 @@ export function App() {
       mashup.setLandscapeOutrosDir(wf.settings.landscapeOutrosDir);
     }
   }, [wf.settings?.defaultOutrosDir, wf.settings?.portraitOutrosDir, wf.settings?.landscapeOutrosDir]);
+
+  const activeFlow = wf.activeView === "mashup" ? mashup : wf;
+  const currentStep = wf.activeView === "home" ? 0 : activeFlow.step;
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [wf.activeView, currentStep]);
 
   const activeSessionId =
     wf.activeView === "mashup"
@@ -379,22 +389,22 @@ export function App() {
     >
       <MuxiSplashScreen ready={Boolean(wf.env)} />
       {/* Apple Unified Frosted Glass 顶部一体导航栏 */}
-      <header className="ios-toolbar ios-window-drag relative shrink-0 flex items-center justify-between px-3 gap-2 z-30">
-        <div className="ios-no-drag flex items-center gap-1.5 shrink-0">
+      <header className="ios-toolbar muxi-toolbar ios-window-drag relative shrink-0 flex items-center justify-between px-3 gap-2 z-30">
+        <div className="toolbar-identity ios-no-drag flex items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={() => wf.setActiveView("home")}
-            className="ios-press flex items-center gap-1.5 rounded-xl pr-1 py-0.5 hover:bg-black/5 transition-colors"
+            className="muxi-toolbar-brand ios-press flex items-center gap-1.5 pr-1 py-0.5 transition-colors"
             title="返回 MUXI 双入口开始页"
           >
             <img
               src={muxiAppIcon}
               alt="MUXI 图标"
-              className="w-7 h-7 rounded-[8px] shrink-0 object-cover shadow-sm"
+              className="w-7 h-7 rounded-[9px] shrink-0 object-cover shadow-sm"
               draggable={false}
             />
             {wf.activeView === "home" && (
-              <span className="font-bold text-[14.5px] tracking-tight whitespace-nowrap">
+              <span className="font-bold text-[14.5px] tracking-[-0.02em] whitespace-nowrap">
                 MUXI 短剧快剪
               </span>
             )}
@@ -404,7 +414,7 @@ export function App() {
             <button
               type="button"
               onClick={() => wf.setActiveView("home")}
-              className="ios-btn-glass ios-press h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 shrink-0"
+              className="muxi-pill-action ios-press h-7 px-2.5 text-[11px] shrink-0"
               title="返回双入口开始页"
             >
               <Home size={11} />
@@ -417,7 +427,8 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setEnvModalOpen(true)}
-                className="ios-press inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer"
+                className="muxi-badge toolbar-env ios-press cursor-pointer"
+                aria-label={wf.env.ffmpegAvailable ? "内置媒体引擎就绪" : "环境缺失 · 点此自动安装"}
                 title="点击打开运行环境体检与一键自动安装中心"
                 style={
                   wf.env.ffmpegAvailable
@@ -435,7 +446,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setUpdateModalOpen(true)}
-                className="ios-btn-glass ios-press inline-flex items-center gap-1 text-[10.5px] font-mono font-semibold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer"
+                className="muxi-badge ios-press font-mono cursor-pointer"
                 title={
                   updateCheckResult?.hasUpdate
                     ? `发现新版本 v${updateCheckResult.latestVersion}，点击查看更新内容并升级`
@@ -454,49 +465,7 @@ export function App() {
           )}
         </div>
 
-        {/* 中央上下文导航：工作流内显示紧凑三步导航，确保 1320px 下绝不挤压左右按钮 */}
-        <nav aria-label="工作流步骤" className="ios-no-drag shrink-0">
-          {wf.activeView === "series" && (
-            <AppleSegmentedControl<StepId>
-              ariaLabel="剪辑步骤"
-              value={wf.step}
-              onChange={(next) => {
-                if (next === 1 || wf.session) wf.setStep(next);
-              }}
-              options={[
-                { value: 1, label: "1. 放入素材", done: Boolean(wf.inspection) },
-                {
-                  value: 2,
-                  label: "2. 预览微调",
-                  disabled: !wf.session,
-                  done: Boolean(wf.session && wf.step === 3),
-                },
-                { value: 3, label: "3. 剪映/导出", disabled: !wf.session },
-              ]}
-            />
-          )}
-          {wf.activeView === "mashup" && (
-            <AppleSegmentedControl<MashupStepId>
-              ariaLabel="混剪步骤"
-              value={mashup.step}
-              onChange={(next) => {
-                if (next === 1 || mashup.session) mashup.setStep(next);
-              }}
-              options={[
-                { value: 1, label: "1. 混剪素材", done: Boolean(mashup.inspection) },
-                {
-                  value: 2,
-                  label: "2. 矩阵体检",
-                  disabled: !mashup.session,
-                  done: Boolean(mashup.session && mashup.step === 3),
-                },
-                { value: 3, label: "3. 剪映/导出", disabled: !mashup.session },
-              ]}
-            />
-          )}
-        </nav>
-
-        <div className="ios-no-drag flex items-center gap-1.5 shrink-0">
+        <div className="toolbar-tools ios-no-drag flex items-center gap-1.5 shrink-0">
           <QuickModelSwitcher
             registry={wf.providerRegistry}
             onSelectPrimaryModel={async (ref) => {
@@ -594,7 +563,7 @@ export function App() {
               className="ios-press h-7 px-2 rounded-full flex items-center gap-1 text-[11px] font-semibold transition-all"
               style={
                 wf.theme === "anime"
-                  ? { background: "linear-gradient(135deg, #38BDF8 0%, #8B5CF6 55%, #EC4899 100%)", color: "#FFFFFF", boxShadow: "0 2px 8px rgba(236, 72, 153, 0.36)" }
+                  ? { background: "var(--ios-segment-thumb)", color: "var(--ios-ai-text)", boxShadow: "var(--ios-segment-shadow)" }
                   : { color: "var(--ios-label-2)" }
               }
             >
@@ -634,11 +603,67 @@ export function App() {
         </div>
       </header>
 
-      {/* 主内容流 */}
-      <main className="flex-1 overflow-y-auto ios-scroll px-6 py-6">
-        <div className="max-w-5xl mx-auto space-y-5">
+      {wf.activeView !== "home" && (
+        <nav aria-label="工作流步骤" className="workflow-nav" data-flow={wf.activeView}>
+          <div className="workflow-context">
+            <strong>{wf.activeView === "mashup" ? "多源混剪" : "短剧切片"}</strong>
+            <span className="truncate" title={activeFlow.session?.dramaTitle}>
+              {currentStep === 1 ? "素材与排片设置" : activeFlow.session?.dramaTitle}
+            </span>
+          </div>
+          {wf.activeView === "series" && (
+            <AppleSegmentedControl<StepId>
+              steps
+              ariaLabel="剪辑步骤"
+              value={wf.step}
+              onChange={(next) => {
+                if (next === 1 || wf.session) wf.setStep(next);
+              }}
+              options={[
+                { value: 1, label: "1. 放入素材", done: Boolean(wf.inspection) },
+                {
+                  value: 2,
+                  label: "2. 预览微调",
+                  disabled: !wf.session,
+                  done: Boolean(wf.session && wf.step === 3),
+                },
+                { value: 3, label: "3. 剪映/导出", disabled: !wf.session },
+              ]}
+            />
+          )}
+          {wf.activeView === "mashup" && (
+            <AppleSegmentedControl<MashupStepId>
+              steps
+              ariaLabel="混剪步骤"
+              value={mashup.step}
+              onChange={(next) => {
+                if (next === 1 || mashup.session) mashup.setStep(next);
+              }}
+              options={[
+                { value: 1, label: "1. 混剪素材", done: Boolean(mashup.inspection) },
+                {
+                  value: 2,
+                  label: "2. 矩阵体检",
+                  disabled: !mashup.session,
+                  done: Boolean(mashup.session && mashup.step === 3),
+                },
+                { value: 3, label: "3. 剪映/导出", disabled: !mashup.session },
+              ]}
+            />
+          )}
+          <span className="workflow-hint" aria-live="polite">
+            {currentStep === 1
+              ? (activeFlow.session ? "已有方案，可返回审片" : "排片后解锁审片和交付")
+              : currentStep === 2 ? "确认切点后进入交付" : "可返回审片继续调整"}
+          </span>
+        </nav>
+      )}
+
+      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto ios-scroll">
+        <div className="muxi-page-shell space-y-5">
           {wf.errorBanner && (
             <div
+              role="alert"
               className="rounded-2xl px-4 py-3 text-[12.5px] flex items-center justify-between gap-3 ios-page-enter"
               style={{
                 background: "var(--ios-red-tint)",
@@ -673,7 +698,7 @@ export function App() {
               <div className="flex items-center gap-2">
                 <AlertTriangle size={15} className="shrink-0" />
                 <span>
-                  检测到新电脑缺少部分本地媒体/语音组件（除剪映外其余均可自动下载安装）。
+                  {!wf.env.ffmpegAvailable ? "缺少 FFmpeg，安装后可检查素材和导出成片。" : "离线语音识别尚未就绪，可在环境体检中安装 Whisper。"}
                 </span>
               </div>
               <button
@@ -760,6 +785,7 @@ export function App() {
               onNextToStep3={() => wf.setStep(3)}
               rerunningAi={wf.rerunningSeriesAi}
               onRerunAi={wf.handleRerunSeriesAi}
+              onUpdateRows={wf.handleUpdateRows}
               onNudge={wf.handleNudge}
               onTitleBlur={wf.handleTitleBlur}
               onAudioGainChange={wf.handleAudioGainChange}
@@ -789,7 +815,9 @@ export function App() {
               setIncludeAuditBundle={wf.setIncludeAuditBundle}
               onOpenRunLog={() => void wf.handleOpenRunLog(wf.session?.sessionId)}
               draftResult={wf.draftResult}
-              mp4Result={wf.mp4Result}
+              mp4Result={seriesDelivery.result}
+              mp4QueuedNotice={seriesDelivery.notice}
+              onExportMp4={wf.handleExportMp4}
               busyLabel={wf.busyLabel}
               jianyingNotice={wf.jianyingNotice}
               refreshingJianying={wf.refreshingJianying}
@@ -915,8 +943,8 @@ export function App() {
               includeAuditBundle={wf.includeAuditBundle}
               setIncludeAuditBundle={wf.setIncludeAuditBundle}
               draftResult={mashup.draftResult}
-              mp4Result={mashup.mp4Result}
-              mp4QueuedNotice={mashup.mp4QueuedNotice}
+              mp4Result={mashupDelivery.result}
+              mp4QueuedNotice={mashupDelivery.notice}
               exporting={mashup.exporting}
               onBackToStep2={() => mashup.setStep(2)}
               onPickDraftsRoot={async () => {
@@ -976,6 +1004,7 @@ export function App() {
         }}
         onOpenLog={(sid) => void wf.handleOpenRunLog(sid)}
         onCancelJob={wf.handleCancelJob}
+        onRetryJob={wf.handleRetryJob}
         onDismissJob={wf.handleDismissJob}
         onBatchExportCompleted={handleBatchExportCompleted}
         onOpenPath={async (target) => {
@@ -1055,8 +1084,8 @@ export function App() {
         }}
         onExportDiagnostics={wf.handleExportDiagnostics}
         onSaveSettings={async () => {
-          await wf.handleSaveSettings();
-          pushToast("通用偏好设置已保存", "success");
+          const saved = await wf.handleSaveSettings();
+          if (saved) pushToast("通用偏好设置已保存", "success");
         }}
       />
 

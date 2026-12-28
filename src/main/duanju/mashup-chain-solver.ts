@@ -1,4 +1,5 @@
 import type {
+  CutMutationDiffDto,
   MashupCandidateEndingDto,
   MashupClipDto,
   MashupClipOrigin,
@@ -40,9 +41,12 @@ import {
   hookBodyLinesRepeat,
   linesRepeatEachOther,
   normalizeTextSimple,
+  resolveCrossSourceBodyStart,
+  resolveCrossSourceHookEnd,
   textOverlapRatio,
 } from "./mashup-seam-gate";
 import { evaluateSpliceContinuity } from "./mashup-splice-aligner";
+import type { EpisodeAudioIndex } from "./audio-envelope";
 import type { SubtitleLine } from "./subtitle-extractor";
 
 /**
@@ -1402,7 +1406,7 @@ export function solveBestChainForPair(options: {
     const chainKey = `${hook.id}|${c.bodyIds.join("+")}@${Math.round(arcStartSec)}|${endKey}`;
     if (usedComboKeys.has(chainKey)) continue;
 
-    if (!best || score > best.score) {
+    if (isBetterChain({ ending: c.ending, score, durationCompliant }, best)) {
       best = {
         hook,
         bodySegs: c.segs,
@@ -1422,6 +1426,18 @@ export function solveBestChainForPair(options: {
     }
   }
   return best;
+}
+
+// 时长、重播、撞尾与组合去重均校验后，单对求解和全组排片保持相同的选尾优先级。
+function isBetterChain(
+  candidate: Pick<BuiltChainCandidate, "ending" | "score" | "durationCompliant">,
+  best: BuiltChainCandidate | null,
+): boolean {
+  if (!best) return true;
+  if (candidate.durationCompliant !== best.durationCompliant) return candidate.durationCompliant;
+  const clean = Boolean(candidate.ending.cleanTail);
+  if (clean !== Boolean(best.ending.cleanTail)) return clean;
+  return candidate.score > best.score;
 }
 
 export function solveMashupMatrixForGroup(options: {
@@ -1446,12 +1462,14 @@ export function solveMashupMatrixForGroup(options: {
   rawMaxSec: number;
   softUpperSec: number;
   subtitlesBySourceId: Map<string, SubtitleLine[]>;
+  audioBySourceId?: Map<string, EpisodeAudioIndex>;
   lufsBySourceId: Map<string, number | null>;
   plannerUsed: "local_rules" | "cloud_ai";
   isVisionUsed: boolean;
   usedComboKeys: Set<string>;
   usedEndings: Array<{ sourceId: string; endSec: number; quote: string }>;
   initialHookUseCount?: Map<string, number>;
+  diffs?: CutMutationDiffDto[];
   avoidFps: PublishedFingerprintRecordDto[];
   warnings: string[];
 }): { clips: MashupClipDto[]; nextClipNo: number } {
@@ -1486,6 +1504,26 @@ export function solveMashupMatrixForGroup(options: {
   } = options;
 
   const canvas = targetCanvasFor(groupOrientation, orientationMode);
+  // 先按换源后的真实起止点求解时长、防撞与复用。保留原候选给同源原子接缝。
+  const crossHooks = new Map<HookCandidate, HookCandidate>();
+  for (const hook of hookPool) {
+    const id = hook.source.id;
+    const trimEnd = resolveCrossSourceHookEnd(
+      hook.trimStart, hook.trimEnd, subtitlesBySourceId.get(id) ?? [], options.audioBySourceId?.get(id),
+    );
+    if (trimEnd !== null && trimEnd <= hook.source.durationSec) {
+      crossHooks.set(hook, trimEnd === hook.trimEnd ? hook : { ...hook, trimEnd });
+    }
+  }
+  const resolvePair = (hook: HookCandidate, body: MashupSourceItemDto, start: number) => {
+    if (hook.source.id === body.id) return { hook, start };
+    const safeHook = crossHooks.get(hook);
+    if (!safeHook) return null;
+    const safeStart = resolveCrossSourceBodyStart(
+      start, subtitlesBySourceId.get(body.id) ?? [], options.audioBySourceId?.get(body.id),
+    );
+    return safeStart === null ? null : { hook: safeHook, start: safeStart };
+  };
   const longestSources = [...groupSources].sort((a, b) => b.usableBodySec - a.usableBodySec);
   const maxAchievableBody = longestSources[0]?.usableBodySec ?? 0;
   const maxHookDur = Math.max(...hookPool.map((h) => h.trimEnd - h.trimStart), 0);
@@ -1538,10 +1576,12 @@ export function solveMashupMatrixForGroup(options: {
           }
           // C6: 同开头复用 ≤2 次且同开头不得配同一结尾 —— 在搜索阶段即硬约束
           if ((hookUseCount.get(h.id) ?? 0) >= 2) continue;
+          const pair = resolvePair(h, ba.body, ba.arcStartSec);
+          if (!pair) continue;
           const cand = solveBestChainForPair({
-            hook: h,
+            hook: pair.hook,
             body: ba.body,
-            arcStartSec: ba.arcStartSec,
+            arcStartSec: pair.start,
             outroDur,
             recipe,
             desiredDur,
@@ -1560,7 +1600,7 @@ export function solveMashupMatrixForGroup(options: {
             bodyArcUseCount,
             avoidFps,
           });
-          if (cand && (!bestCand || cand.score > bestCand.score)) {
+          if (cand && isBetterChain(cand, bestCand)) {
             bestCand = cand;
           }
         }
@@ -1586,11 +1626,14 @@ export function solveMashupMatrixForGroup(options: {
           ...hookPool.filter((hp) => hp.source.id === b.id && !hp.isFlashForward && hp.trimStart <= b.bodyStartSec + 1.0),
           ...hookPool.filter((hp) => hp.source.id === b.id && !hp.isFlashForward),
         ];
-        for (const h of candidateHooks) {
+        for (const original of candidateHooks) {
+          const pair = resolvePair(original, b, b.bodyStartSec);
+          if (!pair) continue;
+          const h = pair.hook;
           // C6: 同开头复用 ≤2 硬约束，兜底同样不得豁免
           if ((hookUseCount.get(h.id) ?? 0) >= 2) continue;
           const hDur = Math.round((h.trimEnd - h.trimStart) * 100) / 100;
-          let fbBodyStart = b.bodyStartSec;
+          let fbBodyStart = pair.start;
           const fbBodyEnd = b.bodyEndSec;
           if (h.source.id === b.id && h.trimStart < fbBodyEnd - 0.5 && h.trimEnd > fbBodyStart + 0.5) {
             fbBodyStart = Math.max(fbBodyStart, h.trimEnd);
@@ -1696,6 +1739,15 @@ export function solveMashupMatrixForGroup(options: {
     const arcKey = `${chosen.primaryBody.id}@${Math.round(chosen.bodySegs[0].trimStartSec / 30)}`;
     bodyArcUseCount.set(arcKey, (bodyArcUseCount.get(arcKey) ?? 0) + 1);
 
+    const original = hookPool.find((h) => h.id === chosen!.hook.id);
+    if (original && original.trimEnd !== chosen.hook.trimEnd) {
+      options.diffs?.push({
+        round: "seam_dedup", clipNo, field: "endAbsSec",
+        beforeValue: `hook ${original.source.id}@${original.trimEnd.toFixed(2)}s`,
+        afterValue: `hook ${original.source.id}@${chosen.hook.trimEnd.toFixed(2)}s`,
+        reason: "跨源前贴按上一句收声、字幕换句和下次起音修整后配对",
+      });
+    }
     const hookDur = Math.round((chosen.hook.trimEnd - chosen.hook.trimStart) * 100) / 100;
     const rawSegments: MashupSegmentDto[] = [
       {

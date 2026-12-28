@@ -361,6 +361,18 @@ export interface EnvironmentStatusDto {
   hardwareEncoderLabel?: string;
 }
 
+export interface RuntimePerformanceDto {
+  cpuThreads: number;
+  cpuModel: string;
+  systemCpuPercent: number | null;
+  totalMemoryBytes: number;
+  freeMemoryBytes: number;
+  mainProcessRssBytes: number;
+  gpuEncoderLabel: string | null;
+  recommendedMediaJobs: number;
+  activeJobs: number;
+}
+
 export interface StorageHealthDto {
   dataDir: string;
   dbSizeBytes: number;
@@ -645,7 +657,8 @@ export interface RunLedgerSummaryDto {
 export interface BackgroundJobDto {
   jobId: string;
   kind: "generate_plan" | "export_draft" | "export_mp4" | "mashup_plan" | "mashup_mp4";
-  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  status: "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
+  canRetry?: boolean;
   dramaTitle: string;
   episodesDir: string;
   stage: ProgressEventDto["stage"];
@@ -657,6 +670,7 @@ export interface BackgroundJobDto {
   createdAt: string;
   elapsedMs: number;
   queuePosition?: number;
+  mp4Result?: ExportMp4ResultDto;
 }
 
 
@@ -730,6 +744,8 @@ export interface ExportJianyingDraftInputDto {
 }
 
 export interface ExportJianyingDraftResultDto {
+  /** 已复用内容与本次导出一致、且磁盘文件仍与上次自检一致的草稿。 */
+  reused?: boolean;
   draftName: string;
   draftPath: string;
   draftsRoot: string;
@@ -772,6 +788,7 @@ export interface ExportMp4ResultDto {
     clipNo: number;
     filePath: string;
     durationSec: number;
+    reused?: boolean;
     qc?: ExportedFileQcDto;
   }>;
   qcSummary?: {

@@ -3,8 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import {
   AI_VENDOR_PRESETS,
+  ipcRequestSchemas,
   type AiVendorId,
   type AiVendorProfileDto,
   type AnalysisMode,
@@ -28,6 +30,7 @@ import {
   type VisionQualityMode,
 } from "../../shared/duanju-ipc";
 import { classifyAiModel } from "../duanju/ai-models";
+import { restoreJobState, type JobInput } from "../duanju/job-manager";
 import { detectDefaultOutrosDir, detectJianyingDraftsRoot } from "../media/bundled-paths";
 
 let dbInstance: DatabaseSync | null = null;
@@ -88,6 +91,7 @@ export function getAppStoreDb(): DatabaseSync {
       episodes_dir TEXT NOT NULL,
       session_id TEXT,
       payload_json TEXT NOT NULL,
+      recovery_json TEXT,
       updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS published_fingerprints (
@@ -140,6 +144,10 @@ export function getAppStoreDb(): DatabaseSync {
     }
   } catch {
     // ignore if already migrated
+  }
+  const jobColumns = db.prepare("PRAGMA table_info(job_history)").all();
+  if (!jobColumns.some((column) => column.name === "recovery_json")) {
+    db.exec("ALTER TABLE job_history ADD COLUMN recovery_json TEXT");
   }
   dbInstance = db;
   return db;
@@ -640,12 +648,33 @@ export function saveAssetBankEntries(entries: AssetBankEntryDto[]): AssetBankEnt
 
 // ---------------- v1.0 Job History Persistence & Storage Health ----------------
 
-export function upsertJobHistory(job: BackgroundJobDto): void {
+// Recovery parameters are main-process only. Reuse the IPC parsers to discard unrelated fields.
+const recoverySchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("generate_plan"), input: ipcRequestSchemas.enqueuePlanJob }),
+  z.object({ kind: z.literal("mashup_plan"), input: ipcRequestSchemas.enqueueMashupPlanJob }),
+  z.object({ kind: z.literal("export_mp4"), input: ipcRequestSchemas.enqueueExportMp4Job, sessionDigest: z.string() }),
+  z.object({ kind: z.literal("mashup_mp4"), input: ipcRequestSchemas.enqueueMashupMp4Job, sessionDigest: z.string() }),
+]);
+
+function exportSessionDigest(sessionId: string, kind: BackgroundJobDto["kind"]): string {
+  const row = getAppStoreDb().prepare(
+    "SELECT payload_json FROM plan_sessions WHERE session_id = ? AND workflow_kind = ?",
+  ).get(sessionId, kind === "mashup_mp4" ? "mashup" : "series");
+  if (typeof row?.payload_json !== "string") throw new Error("找不到原排片会话，请重新排片后再导出");
+  return crypto.createHash("sha256").update(row.payload_json).digest("hex");
+}
+
+export function upsertJobHistory(job: BackgroundJobDto, input?: JobInput): void {
   const db = getAppStoreDb();
   const now = new Date().toISOString();
+  const request = input ? recoverySchema.parse({
+    kind: job.kind,
+    input: { ...input, jobId: undefined },
+    sessionDigest: "sessionId" in input ? exportSessionDigest(input.sessionId, job.kind) : undefined,
+  }) : null;
   db.prepare(
-    `INSERT INTO job_history (job_id, kind, status, drama_title, episodes_dir, session_id, payload_json, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO job_history (job_id, kind, status, drama_title, episodes_dir, session_id, payload_json, recovery_json, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(job_id) DO UPDATE SET
        kind = excluded.kind,
        status = excluded.status,
@@ -653,6 +682,8 @@ export function upsertJobHistory(job: BackgroundJobDto): void {
        episodes_dir = excluded.episodes_dir,
        session_id = excluded.session_id,
        payload_json = excluded.payload_json,
+       recovery_json = CASE WHEN excluded.status IN ('completed', 'cancelled') THEN NULL
+                            ELSE COALESCE(excluded.recovery_json, job_history.recovery_json) END,
        updated_at = excluded.updated_at`,
   ).run(
     job.jobId,
@@ -662,42 +693,74 @@ export function upsertJobHistory(job: BackgroundJobDto): void {
     job.episodesDir,
     job.sessionId ?? null,
     JSON.stringify(job),
+    request ? JSON.stringify(request) : null,
     now,
   );
-  // Keep latest 50 history rows to prevent unbounded growth
+  let pendingTerminalFlush = false;
+  if (!job.mp4Result && (job.kind === "export_mp4" || job.kind === "mashup_mp4")) {
+    const row = db.prepare("SELECT payload_json FROM job_history WHERE job_id = ?").get(job.jobId) as
+      | { payload_json: string }
+      | undefined;
+    if (row?.payload_json) {
+      try {
+        const previous = JSON.parse(row.payload_json) as BackgroundJobDto;
+        if (previous.mp4Result) {
+          db.prepare("UPDATE job_history SET payload_json = ? WHERE job_id = ?").run(row.payload_json, job.jobId);
+          pendingTerminalFlush = true;
+        }
+      } catch {
+        // ignore corrupted row
+      }
+    }
+  }
+  // Cap terminal history only. Pending and interrupted jobs survive arbitrarily large batches.
+  if (job.status === "queued" || job.status === "running" || job.status === "interrupted") return;
+  if (!pendingTerminalFlush) {
   db.prepare(
     `DELETE FROM job_history
-     WHERE job_id NOT IN (
-       SELECT job_id FROM job_history ORDER BY updated_at DESC LIMIT 50
+     WHERE job_id IN (
+       SELECT job_id FROM job_history WHERE status NOT IN ('queued', 'running', 'interrupted')
+       ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET 50
      )`,
   ).run();
+  }
+}
+
+function parseRecoveryRequest(raw: string) {
+  try {
+    return recoverySchema.safeParse(JSON.parse(raw)).data;
+  } catch {
+    // A damaged request must not hide a readable job summary on restart.
+    return undefined;
+  }
 }
 
 export function listJobHistory(limit = 30): BackgroundJobDto[] {
   const db = getAppStoreDb();
   const rows = db
     .prepare(
-      `SELECT job_id, payload_json FROM job_history ORDER BY updated_at DESC LIMIT ?`,
+      `SELECT job_id, payload_json, recovery_json FROM job_history
+       WHERE status IN ('queued', 'running', 'interrupted') OR job_id IN (
+         SELECT job_id FROM job_history WHERE status NOT IN ('queued', 'running', 'interrupted')
+         ORDER BY updated_at DESC, rowid DESC LIMIT ?
+       ) ORDER BY updated_at DESC, rowid DESC`,
     )
-    .all(limit) as Array<{ job_id: string; payload_json: string }>;
+    .all(limit) as Array<{ job_id: string; payload_json: string; recovery_json: string | null }>;
 
   const result: BackgroundJobDto[] = [];
   for (const row of rows) {
     try {
       const parsed = JSON.parse(row.payload_json) as BackgroundJobDto;
-      if (parsed.status === "running" || parsed.status === "queued") {
-        const normalized: BackgroundJobDto = {
-          ...parsed,
-          status: "cancelled",
-          message: "上次应用退出时未完成，已自动归档",
-          detail: undefined,
-          queuePosition: undefined,
-        };
-        upsertJobHistory(normalized);
-        result.push(normalized);
+      if (parsed.jobId !== row.job_id) continue;
+      if (row.recovery_json) {
+        const request = parseRecoveryRequest(row.recovery_json);
+        parsed.canRetry = request?.kind === parsed.kind;
       } else {
-        result.push(parsed);
+        delete parsed.canRetry;
       }
+      const normalized = restoreJobState(parsed);
+      if (normalized.status !== parsed.status) upsertJobHistory(normalized);
+      result.push(normalized);
     } catch {
       // ignore corrupted row
     }
@@ -708,6 +771,19 @@ export function listJobHistory(limit = 30): BackgroundJobDto[] {
 export function deleteJobHistory(jobId: string): void {
   const db = getAppStoreDb();
   db.prepare("DELETE FROM job_history WHERE job_id = ?").run(jobId);
+}
+
+export function loadJobRecovery(jobId: string): z.infer<typeof recoverySchema> {
+  const row = getAppStoreDb().prepare(
+    "SELECT kind, recovery_json FROM job_history WHERE job_id = ? AND status IN ('interrupted', 'failed')",
+  ).get(jobId);
+  if (typeof row?.recovery_json !== "string") throw new Error("任务已运行、已移除或缺少重试参数");
+  const job = parseRecoveryRequest(row.recovery_json);
+  if (!job || job.kind !== row.kind) throw new Error("任务参数已失效，请重新提交");
+  if ("sessionDigest" in job && job.sessionDigest !== exportSessionDigest(job.input.sessionId, job.kind)) {
+    throw new Error("排片方案已变更，请重新审片后导出");
+  }
+  return job;
 }
 
 function measurePathBytes(targetPath: string): number {

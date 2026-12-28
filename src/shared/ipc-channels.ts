@@ -1,5 +1,6 @@
 export const IPC_CHANNELS = {
   getEnvironment: "muxi:env:get",
+  getRuntimePerformance: "muxi:env:performance",
   auditRuntimeEnv: "muxi:env:audit",
   installRuntimeEnv: "muxi:env:install",
   openJianyingDownload: "muxi:env:openJianyingDownload",
@@ -87,6 +88,7 @@ export const IPC_CHANNELS = {
   enqueueExportMp4Job: "muxi:jobs:enqueueMp4",
   listJobs: "muxi:jobs:list",
   cancelJob: "muxi:jobs:cancel",
+  retryJob: "muxi:jobs:retry",
   dismissJob: "muxi:jobs:dismiss",
   batchExportCompletedJobs: "muxi:jobs:batchExport",
   jobUpdateEvent: "muxi:jobs:update",
@@ -95,3 +97,6 @@ export const IPC_CHANNELS = {
   windowStateEvent: "muxi:window:state",
   progressEvent: "muxi:duanju:progress",
 } as const;
+
+export type IpcEventKey = Extract<keyof typeof IPC_CHANNELS, `${string}Event`>;
+export type IpcRequestKey = Exclude<keyof typeof IPC_CHANNELS, IpcEventKey>;

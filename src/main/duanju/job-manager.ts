@@ -79,11 +79,36 @@ interface InternalJob {
   dto: BackgroundJobDto;
   controller: AbortController;
   startedMs: number;
+  lastCheckpointMs: number;
+}
+
+export type JobInput = GeneratePlanInputDto | GenerateMashupPlanInputDto | ExportMp4InputDto;
+
+type JobExecutor<Input, Result> = (options: {
+  jobId: string;
+  input: Input;
+  signal: AbortSignal;
+  aiPool: AsyncSemaphore;
+  mediaPool: AsyncSemaphore;
+  onProgress: (event: ProgressEventDto) => void;
+}) => Promise<Result>;
+
+/** Reopening a queue never launches work automatically. Older rows lack the original options. */
+export function restoreJobState(job: BackgroundJobDto): BackgroundJobDto {
+  if (job.status !== "queued" && job.status !== "running") return job;
+  return {
+    ...job,
+    status: job.canRetry ? "interrupted" : "cancelled",
+    message: job.canRetry ? "上次应用退出时未完成，可用原参数重试" : "上次应用退出时未完成，已自动归档",
+    detail: undefined,
+    queuePosition: undefined,
+  };
 }
 
 export interface JobManagerCallbacks {
   onJobListChanged?: (jobs: BackgroundJobDto[]) => void;
   onProgress?: (event: ProgressEventDto) => void;
+  onJobCheckpoint?: (job: BackgroundJobDto, input?: JobInput) => void;
   onJobTerminal?: (job: BackgroundJobDto) => void;
   onJobDismissed?: (jobId: string) => void;
 }
@@ -92,10 +117,7 @@ export class JobManager {
   private readonly jobs = new Map<string, InternalJob>();
   public readonly aiPool: AsyncSemaphore;
   public readonly mediaPool: AsyncSemaphore;
-  private onJobListChanged?: (jobs: BackgroundJobDto[]) => void;
-  private onProgress?: (event: ProgressEventDto) => void;
-  private onJobTerminal?: (job: BackgroundJobDto) => void;
-  private onJobDismissed?: (jobId: string) => void;
+  private callbacks: JobManagerCallbacks = {};
 
   constructor(maxAi = 3, maxMedia = 2) {
     this.aiPool = new AsyncSemaphore(maxAi);
@@ -103,30 +125,19 @@ export class JobManager {
   }
 
   setCallbacks(cbs: JobManagerCallbacks): void {
-    this.onJobListChanged = cbs.onJobListChanged;
-    this.onProgress = cbs.onProgress;
-    this.onJobTerminal = cbs.onJobTerminal;
-    this.onJobDismissed = cbs.onJobDismissed;
+    this.callbacks = cbs;
   }
 
   hydrateFromStore(storedJobs: BackgroundJobDto[]): void {
     for (const raw of storedJobs) {
       if (!raw?.jobId || this.jobs.has(raw.jobId)) continue;
-      const normalized: BackgroundJobDto =
-        raw.status === "running" || raw.status === "queued"
-          ? {
-              ...raw,
-              status: "cancelled",
-              message: "上次应用退出时未完成，已自动归档",
-              detail: undefined,
-              queuePosition: undefined,
-            }
-          : { ...raw, queuePosition: undefined };
+      const normalized = restoreJobState(raw);
       const parsedTs = Date.parse(normalized.createdAt);
       this.jobs.set(normalized.jobId, {
         dto: normalized,
         controller: new AbortController(),
         startedMs: Number.isFinite(parsedTs) ? parsedTs : Date.now(),
+        lastCheckpointMs: 0,
       });
     }
     this.emit();
@@ -167,7 +178,7 @@ export class JobManager {
   }
 
   private emit(): void {
-    this.onJobListChanged?.(this.listJobs());
+    this.callbacks.onJobListChanged?.(this.listJobs());
   }
 
   private createJob(
@@ -175,12 +186,21 @@ export class JobManager {
     dramaTitle: string,
     episodesDir: string,
     initialStage: ProgressEventDto["stage"],
+    input: JobInput,
+    retryJobId?: string,
   ): InternalJob {
-    const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
+    if (retryJobId) {
+      const previous = this.jobs.get(retryJobId)?.dto;
+      if (!previous?.canRetry || previous.kind !== kind || (previous.status !== "failed" && previous.status !== "interrupted")) {
+        throw new Error("任务已经启动或无法重试");
+      }
+    }
+    const jobId = retryJobId ?? `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
     const now = Date.now();
     const internal: InternalJob = {
       controller: new AbortController(),
       startedMs: now,
+      lastCheckpointMs: now,
       dto: {
         jobId,
         kind,
@@ -192,265 +212,141 @@ export class JobManager {
         message: "已加入后台队列，准备启动…",
         createdAt: new Date(now).toISOString(),
         elapsedMs: 0,
+        ...("sessionId" in input ? { sessionId: input.sessionId } : {}),
       },
     };
+    // Commit the request before starting work so a crash cannot leave a job with no retry data.
+    this.callbacks.onJobCheckpoint?.({ ...internal.dto }, input);
     this.jobs.set(jobId, internal);
     this.emit();
     return internal;
   }
 
-  private updateJob(jobId: string, patch: Partial<BackgroundJobDto>): void {
-    const item = this.jobs.get(jobId);
-    if (!item) return;
+  private updateJob(item: InternalJob, patch: Partial<BackgroundJobDto>): void {
+    // Ignore late results from a previous attempt, including callbacks after exit/cancellation.
+    if (this.jobs.get(item.dto.jobId) !== item || (item.dto.status !== "running" && item.dto.status !== "queued")) return;
+    const previous = item.dto;
     item.dto = {
       ...item.dto,
       ...patch,
       elapsedMs: Math.max(0, Date.now() - item.startedMs),
     };
-    if (
-      item.dto.status === "completed" ||
-      item.dto.status === "failed" ||
-      item.dto.status === "cancelled"
-    ) {
-      try {
-        this.onJobTerminal?.({ ...item.dto });
-      } catch {
-        // never break job state transitions on persistence error
+    if (item.dto.status === "running" || item.dto.status === "queued") {
+      // Persist stage boundaries promptly, coalesce rapid FFmpeg/OCR progress updates.
+      const now = Date.now();
+      if (previous.status !== item.dto.status || previous.stage !== item.dto.stage || now - item.lastCheckpointMs >= 5000) {
+        item.lastCheckpointMs = now;
+        this.callbacks.onJobCheckpoint?.({ ...item.dto });
       }
+    } else {
+      if (item.dto.status === "failed" || item.dto.status === "interrupted") {
+        item.dto.canRetry = Boolean(this.callbacks.onJobCheckpoint);
+        item.dto.detail = undefined;
+      }
+      this.callbacks.onJobTerminal?.({ ...item.dto });
     }
     this.emit();
   }
 
-  enqueuePlanJob(
-    input: GeneratePlanInputDto,
-    executor: (opts: {
-      jobId: string;
-      input: GeneratePlanInputDto;
-      signal: AbortSignal;
-      aiPool: AsyncSemaphore;
-      mediaPool: AsyncSemaphore;
-      onProgress: (evt: ProgressEventDto) => void;
-    }) => Promise<CutPlanSessionDto>,
+  private runJob<Input extends JobInput, Result>(
+    job: InternalJob,
+    input: Input,
+    executor: JobExecutor<Input, Result>,
+    startMessage: string,
+    completed: (result: Result) => Pick<BackgroundJobDto, "sessionId" | "message" | "dramaTitle" | "detail" | "mp4Result">,
   ): { jobId: string; job: BackgroundJobDto } {
-    const title = input.customDramaTitle?.trim() || path.basename(input.episodesDir.trim()) || "未命名短剧";
-    const internal = this.createJob("generate_plan", title, input.episodesDir.trim(), "probe");
-    const { jobId } = internal.dto;
-
-    void (async () => {
+    const { jobId } = job.dto;
+    const signal = job.controller.signal;
+    const run = async () => {
       try {
-        this.updateJob(jobId, { status: "running", message: "正在启动排片任务…", percent: 4 });
-        const session = await executor({
+        this.updateJob(job, { status: "running", message: startMessage, percent: job.dto.stage === "mp4" ? 2 : 4 });
+        const result = await executor({
           jobId,
           input: { ...input, jobId },
-          signal: internal.controller.signal,
+          signal,
           aiPool: this.aiPool,
           mediaPool: this.mediaPool,
-          onProgress: (evt) => {
-            const withJob: ProgressEventDto = { ...evt, jobId };
-            this.updateJob(jobId, {
-              status: "running",
-              stage: evt.stage,
-              percent: evt.percent,
-              message: evt.message,
-              detail: evt.detail,
-            });
-            this.onProgress?.(withJob);
+          onProgress: (event) => {
+            if (signal.aborted || job.dto.status !== "running") return;
+            const { stage, percent, message, detail } = event;
+            this.updateJob(job, { stage, percent, message, detail });
+            this.callbacks.onProgress?.({ ...event, jobId });
           },
         });
-        this.updateJob(jobId, {
-          status: "completed",
-          dramaTitle: session.dramaTitle,
-          sessionId: session.sessionId,
-          percent: 100,
-          message: `已完成 ${session.rows.length} 条排片，点击去审片`,
-          detail: undefined,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (internal.controller.signal.aborted || msg.includes("TASK_CANCELLED")) {
-          this.updateJob(jobId, {
-            status: "cancelled",
-            message: "已取消任务",
-            detail: undefined,
-          });
+        this.updateJob(job, { status: "completed", percent: 100, detail: undefined, ...completed(result) });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (signal.aborted || message.includes("TASK_CANCELLED")) {
+          this.updateJob(job, { status: "cancelled", message: "已取消任务", detail: undefined });
         } else {
-          this.updateJob(jobId, {
-            status: "failed",
-            error: msg,
-            message: `任务失败：${msg.slice(0, 80)}`,
-          });
+          this.updateJob(job, { status: "failed", error: message, message: `任务失败：${message.slice(0, 80)}` });
         }
       }
-    })();
+    };
+    void run();
+    return { jobId, job: { ...job.dto } };
+  }
 
-    return { jobId, job: { ...internal.dto } };
+  enqueuePlanJob(
+    input: GeneratePlanInputDto,
+    executor: JobExecutor<GeneratePlanInputDto, CutPlanSessionDto>,
+    retryJobId?: string,
+  ) {
+    const title = input.customDramaTitle?.trim() || path.basename(input.episodesDir.trim()) || "未命名短剧";
+    const job = this.createJob("generate_plan", title, input.episodesDir.trim(), "probe", input, retryJobId);
+    return this.runJob(job, input, executor, "正在启动排片任务…", (session) => ({
+      dramaTitle: session.dramaTitle,
+      sessionId: session.sessionId,
+      message: `已完成 ${session.rows.length} 条排片，点击去审片`,
+    }));
+  }
+
+  enqueueMashupPlanJob(
+    input: GenerateMashupPlanInputDto,
+    executor: JobExecutor<GenerateMashupPlanInputDto, MashupPlanSessionDto>,
+    retryJobId?: string,
+  ) {
+    const title = input.customDramaTitle?.trim() || path.basename(input.sourcesDir.trim()) || "混剪剧目";
+    const job = this.createJob("mashup_plan", title, input.sourcesDir.trim(), "probe", input, retryJobId);
+    return this.runJob(job, input, executor, "正在启动多源混剪分析…", (session) => ({
+      dramaTitle: session.dramaTitle,
+      sessionId: session.sessionId,
+      message: `已完成 ${session.clips.length} 条混剪规划，点击去审片`,
+    }));
   }
 
   enqueueExportMp4Job(
     input: ExportMp4InputDto,
     dramaTitle: string,
     outputDir: string,
-    executor: (opts: {
-      jobId: string;
-      input: ExportMp4InputDto;
-      signal: AbortSignal;
-      mediaPool: AsyncSemaphore;
-      onProgress: (evt: ProgressEventDto) => void;
-    }) => Promise<ExportMp4ResultDto>,
-  ): { jobId: string; job: BackgroundJobDto } {
-    const internal = this.createJob("export_mp4", dramaTitle, outputDir, "mp4");
-    const { jobId } = internal.dto;
-
-    void (async () => {
-      try {
-        this.updateJob(jobId, { status: "running", message: "正在排队等待媒体渲染槽位…", percent: 2 });
-        const res = await executor({
-          jobId,
-          input: { ...input, jobId },
-          signal: internal.controller.signal,
-          mediaPool: this.mediaPool,
-          onProgress: (evt) => {
-            const withJob: ProgressEventDto = { ...evt, jobId };
-            this.updateJob(jobId, {
-              status: "running",
-              stage: evt.stage,
-              percent: evt.percent,
-              message: evt.message,
-              detail: evt.detail,
-            });
-            this.onProgress?.(withJob);
-          },
-        });
-        this.updateJob(jobId, {
-          status: "completed",
-          sessionId: input.sessionId,
-          percent: 100,
-          message: `已导出 ${res.exportedFiles.length} 条 MP4 成片`,
-          detail: res.outputDir,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (internal.controller.signal.aborted || msg.includes("TASK_CANCELLED")) {
-          this.updateJob(jobId, { status: "cancelled", message: "已取消导出" });
-        } else {
-          this.updateJob(jobId, { status: "failed", error: msg, message: `导出失败：${msg.slice(0, 80)}` });
-        }
-      }
-    })();
-
-    return { jobId, job: { ...internal.dto } };
-  }
-
-  enqueueMashupPlanJob(
-    input: GenerateMashupPlanInputDto,
-    executor: (opts: {
-      jobId: string;
-      input: GenerateMashupPlanInputDto;
-      signal: AbortSignal;
-      aiPool: AsyncSemaphore;
-      mediaPool: AsyncSemaphore;
-      onProgress: (evt: ProgressEventDto) => void;
-    }) => Promise<MashupPlanSessionDto>,
-  ): { jobId: string; job: BackgroundJobDto } {
-    const title = input.customDramaTitle?.trim() || path.basename(input.sourcesDir.trim()) || "混剪剧目";
-    const internal = this.createJob("mashup_plan", title, input.sourcesDir.trim(), "probe");
-    const { jobId } = internal.dto;
-
-    void (async () => {
-      try {
-        this.updateJob(jobId, { status: "running", message: "正在启动多源混剪分析…", percent: 4 });
-        const session = await executor({
-          jobId,
-          input: { ...input, jobId },
-          signal: internal.controller.signal,
-          aiPool: this.aiPool,
-          mediaPool: this.mediaPool,
-          onProgress: (evt) => {
-            const withJob: ProgressEventDto = { ...evt, jobId };
-            this.updateJob(jobId, {
-              status: "running",
-              stage: evt.stage,
-              percent: evt.percent,
-              message: evt.message,
-              detail: evt.detail,
-            });
-            this.onProgress?.(withJob);
-          },
-        });
-        this.updateJob(jobId, {
-          status: "completed",
-          dramaTitle: session.dramaTitle,
-          sessionId: session.sessionId,
-          percent: 100,
-          message: `已完成 ${session.clips.length} 条混剪规划，点击去审片`,
-          detail: undefined,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (internal.controller.signal.aborted || msg.includes("TASK_CANCELLED")) {
-          this.updateJob(jobId, { status: "cancelled", message: "已取消混剪任务" });
-        } else {
-          this.updateJob(jobId, { status: "failed", error: msg, message: `混剪失败：${msg.slice(0, 80)}` });
-        }
-      }
-    })();
-
-    return { jobId, job: { ...internal.dto } };
+    executor: JobExecutor<ExportMp4InputDto, ExportMp4ResultDto>,
+    retryJobId?: string,
+  ) {
+    const job = this.createJob("export_mp4", dramaTitle, outputDir, "mp4", input, retryJobId);
+    return this.runJob(job, input, executor, "正在排队等待媒体渲染槽位…", (result) => ({
+      dramaTitle,
+      sessionId: input.sessionId,
+      message: `已导出 ${result.exportedFiles.length} 条 MP4 成片`,
+      detail: result.outputDir,
+      mp4Result: result,
+    }));
   }
 
   enqueueMashupMp4Job(
     input: ExportMp4InputDto,
     dramaTitle: string,
     outputDir: string,
-    executor: (opts: {
-      jobId: string;
-      input: ExportMp4InputDto;
-      signal: AbortSignal;
-      mediaPool: AsyncSemaphore;
-      onProgress: (evt: ProgressEventDto) => void;
-    }) => Promise<ExportMp4ResultDto>,
-  ): { jobId: string; job: BackgroundJobDto } {
-    const internal = this.createJob("mashup_mp4", dramaTitle, outputDir, "mp4");
-    const { jobId } = internal.dto;
-
-    void (async () => {
-      try {
-        this.updateJob(jobId, { status: "running", message: "正在排队等待媒体渲染槽位…", percent: 2 });
-        const res = await executor({
-          jobId,
-          input: { ...input, jobId },
-          signal: internal.controller.signal,
-          mediaPool: this.mediaPool,
-          onProgress: (evt) => {
-            const withJob: ProgressEventDto = { ...evt, jobId };
-            this.updateJob(jobId, {
-              status: "running",
-              stage: evt.stage,
-              percent: evt.percent,
-              message: evt.message,
-              detail: evt.detail,
-            });
-            this.onProgress?.(withJob);
-          },
-        });
-        this.updateJob(jobId, {
-          status: "completed",
-          sessionId: input.sessionId,
-          percent: 100,
-          message: `已渲染 ${res.exportedFiles.length} 条混剪 MP4`,
-          detail: res.outputDir,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (internal.controller.signal.aborted || msg.includes("TASK_CANCELLED")) {
-          this.updateJob(jobId, { status: "cancelled", message: "已取消渲染" });
-        } else {
-          this.updateJob(jobId, { status: "failed", error: msg, message: `渲染失败：${msg.slice(0, 80)}` });
-        }
-      }
-    })();
-
-    return { jobId, job: { ...internal.dto } };
+    executor: JobExecutor<ExportMp4InputDto, ExportMp4ResultDto>,
+    retryJobId?: string,
+  ) {
+    const job = this.createJob("mashup_mp4", dramaTitle, outputDir, "mp4", input, retryJobId);
+    return this.runJob(job, input, executor, "正在排队等待媒体渲染槽位…", (result) => ({
+      dramaTitle,
+      sessionId: input.sessionId,
+      message: `已渲染 ${result.exportedFiles.length} 条混剪 MP4`,
+      detail: result.outputDir,
+      mp4Result: result,
+    }));
   }
 
   cancelJob(jobId: string): boolean {
@@ -458,7 +354,7 @@ export class JobManager {
     if (!item) return false;
     if (item.dto.status !== "queued" && item.dto.status !== "running") return false;
     item.controller.abort();
-    this.updateJob(jobId, { status: "cancelled", message: "正在取消任务…" });
+    this.updateJob(item, { status: "cancelled", message: "已取消任务", detail: undefined });
     return true;
   }
 
@@ -470,10 +366,15 @@ export class JobManager {
     return this.cancelJob(running[0].dto.jobId);
   }
 
-  cancelAllJobs(): void {
+  cancelAllJobs(status: "cancelled" | "interrupted" = "cancelled"): void {
     for (const item of this.jobs.values()) {
       if (item.dto.status === "running" || item.dto.status === "queued") {
         item.controller.abort();
+        this.updateJob(item, {
+          status,
+          message: status === "interrupted" ? "上次应用退出时未完成，可用原参数重试" : "已取消任务",
+          detail: undefined,
+        });
       }
     }
   }
@@ -484,7 +385,7 @@ export class JobManager {
     if (item.dto.status === "running" || item.dto.status === "queued") return false;
     this.jobs.delete(jobId);
     try {
-      this.onJobDismissed?.(jobId);
+      this.callbacks.onJobDismissed?.(jobId);
     } catch {
       // ignore storage cleanup errors
     }

@@ -53,6 +53,7 @@ import {
   verifyAndEnrichRationales,
 } from "./cut-planner";
 import { exportSessionDeliveryBundle } from "./delivery-bundle";
+import { exportAuditOnce, exportDraftOnce } from "./export-receipt";
 import { sanitizeJianyingDraftName } from "./jianying-draft-verifier";
 import { writeMultiTimelineJianyingDraft } from "./jianying-direct-writer";
 import { type AsyncSemaphore, sharedJobManager } from "./job-manager";
@@ -913,7 +914,7 @@ export async function generateCutPlanSession(
 export async function rerunSeriesAiReview(
   input: {
     sessionId: string;
-    analysisMode?: "auto" | "vision_direct" | "text_ai";
+    analysisMode?: AnalysisMode;
     lockedRowNos?: number[];
   },
   onProgress?: (event: ProgressEventDto) => void,
@@ -967,39 +968,48 @@ export async function exportSessionToJianyingDraft(
     message: `正在生成 ${session.rows.length} 条多时间线明文剪映草稿…`,
   });
 
-  let hardenedPath = session.overlay?.hardenedPngPath ?? null;
-  if (session.templatePngPath && (!hardenedPath || !fs.existsSync(hardenedPath))) {
-    const refreshed = await hardenTemplateOverlay({
-      templatePngPath: session.templatePngPath,
-      canvasWidth: session.inspection.dominantWidth,
-      canvasHeight: session.inspection.dominantHeight,
-      sampleVideoPath: session.inspection.episodes[0]?.filePath ?? null,
-    });
-    hardenedPath = refreshed.hardenedPngPath;
-  }
-
-  const res = await writeMultiTimelineJianyingDraft({
+  const res = await exportDraftOnce({
     draftsRoot,
     draftName,
-    canvasWidth: session.inspection.dominantWidth,
-    canvasHeight: session.inspection.dominantHeight,
-    fps: session.inspection.dominantFps,
-    rows: session.rows,
-    episodes: session.inspection.episodes,
-    outros: session.inspection.outros,
-    hardenedOverlaySourcePath: hardenedPath,
-    includeSubtitleTrack: Boolean(input.includeSubtitleTrack),
-    anchors: session.anchors,
+    session,
+    includeSubtitleTrack: input.includeSubtitleTrack,
+    write: async () => {
+      let hardenedPath = session.overlay?.hardenedPngPath ?? null;
+      if (session.templatePngPath && (!hardenedPath || !fs.existsSync(hardenedPath))) {
+        const refreshed = await hardenTemplateOverlay({
+          templatePngPath: session.templatePngPath,
+          canvasWidth: session.inspection.dominantWidth,
+          canvasHeight: session.inspection.dominantHeight,
+          sampleVideoPath: session.inspection.episodes[0]?.filePath ?? null,
+        });
+        hardenedPath = refreshed.hardenedPngPath;
+      }
+      return writeMultiTimelineJianyingDraft({
+        draftsRoot,
+        draftName,
+        canvasWidth: session.inspection.dominantWidth,
+        canvasHeight: session.inspection.dominantHeight,
+        fps: session.inspection.dominantFps,
+        rows: session.rows,
+        episodes: session.inspection.episodes,
+        outros: session.inspection.outros,
+        hardenedOverlaySourcePath: hardenedPath,
+        includeSubtitleTrack: Boolean(input.includeSubtitleTrack),
+        anchors: session.anchors,
+      });
+    },
   });
 
-  try {
-    recordPublishedFingerprints(
-      session.dramaTitle,
-      "series",
-      session.rows.map((r) => buildSeriesPublishedFingerprint(r)),
-    );
-  } catch {
-    // non-fatal fingerprint record
+  if (!res.reused) {
+    try {
+      recordPublishedFingerprints(
+        session.dramaTitle,
+        "series",
+        session.rows.map((r) => buildSeriesPublishedFingerprint(r)),
+      );
+    } catch {
+      // non-fatal fingerprint record
+    }
   }
 
   // Never pollute JianYing draftsRoot with a sibling audit folder (keeps JianYing list & E2E clean!)
@@ -1023,10 +1033,11 @@ export async function exportSessionToJianyingDraft(
       auditBaseRoot,
     );
     try {
-      const bundleRes = await exportSessionDeliveryBundle({
+      const bundleRes = await exportAuditOnce({
         session,
         targetDir: targetAuditDir,
-        includeContactSheets: true,
+        draftName: session.draftName,
+        write: () => exportSessionDeliveryBundle({ session, targetDir: targetAuditDir, includeContactSheets: true }),
       });
       auditBundleDir = bundleRes.bundleDir;
       auditFiles = bundleRes.files;
@@ -1045,110 +1056,128 @@ export async function exportSessionToJianyingDraft(
   return { ...res, auditBundleDir, auditFiles };
 }
 
+let foregroundMp4: { key: string; signal: AbortSignal; result: Promise<ExportMp4ResultDto> } | undefined;
+
 export async function exportSessionToMp4(
   input: ExportMp4InputDto,
   onProgress?: (event: ProgressEventDto) => void,
   runtime?: { signal?: AbortSignal; mediaPool?: AsyncSemaphore; jobId?: string },
 ): Promise<ExportMp4ResultDto> {
-  const signal = runtime?.signal ?? beginCancelableTask();
-  // I-1: beginCancelableTask() 之后的全部逻辑（会话加载、选集/体检校验、模板硬化等）
-  // 必须全部纳入 try/finally，任何前置抛错都立即清理 activeAbortController，
-  // 避免控制器泄漏导致后续 cancelActiveDuanjuTask() 误报 true 并屏蔽后台任务取消。
+  const session = loadPlanSession(input.sessionId);
+  if (!session) throw new Error("找不到排片会话，请先生成排片");
+  if (runtime?.signal) return renderSessionMp4(session, input, runtime.signal, onProgress, runtime);
+
+  // A repeated foreground click must not abort the export it is trying to resume.
+  const key = crypto.createHash("sha256").update(JSON.stringify([input, session])).digest("hex");
+  if (foregroundMp4?.key === key && !foregroundMp4.signal.aborted) return foregroundMp4.result;
+  const signal = beginCancelableTask();
+  const result = renderSessionMp4(session, input, signal, onProgress, runtime);
+  foregroundMp4 = { key, signal, result };
   try {
-    const runMedia = <T>(fn: () => Promise<T>) =>
-      runtime?.mediaPool ? runtime.mediaPool.run(fn, signal) : fn();
-    const settings = getAppSettings();
-    const session = loadPlanSession(input.sessionId);
-    if (!session) throw new Error("找不到排片会话，请先生成排片");
-
-    const selectedRows =
-      input.clipNumbers && input.clipNumbers.length > 0
-        ? session.rows.filter((r) => input.clipNumbers!.includes(r.no))
-        : session.rows;
-
-    if (selectedRows.length === 0) {
-      throw new Error("没有选中任何要导出的成片");
-    }
-    assertNoBlockedClipsForExport(session.rows, input.clipNumbers);
-
-    let hardenedPath = session.overlay?.hardenedPngPath ?? null;
-    if (session.templatePngPath && (!hardenedPath || !fs.existsSync(hardenedPath))) {
-      const refreshed = await hardenTemplateOverlay({
-        templatePngPath: session.templatePngPath,
-        canvasWidth: session.inspection.dominantWidth,
-        canvasHeight: session.inspection.dominantHeight,
-      });
-      hardenedPath = refreshed.hardenedPngPath;
-    }
-
-    const res = await runMedia(() =>
-      exportDirectMp4Clips({
-        outputDir: input.outputDir,
-        dramaTitle: session.dramaTitle,
-        canvasWidth: session.inspection.dominantWidth,
-        canvasHeight: session.inspection.dominantHeight,
-        fps: session.inspection.dominantFps,
-        rows: selectedRows,
-        episodes: session.inspection.episodes,
-        outros: session.inspection.outros,
-        hardenedOverlayPath: hardenedPath,
-        fileNamingTemplate: input.fileNamingTemplate || settings.fileNamingTemplate,
-        signal,
-        onClipExported: (exported) => {
-          // I8: 每条 MP4 成片成功落盘后立即登记发布指纹（与剪映草稿导出保持同一指纹格式），
-          // 彻底避免批次中途失败时已导出成片漏登指纹。
-          const row = selectedRows.find((r) => r.no === exported.clipNo);
-          if (!row) return;
-          try {
-            recordPublishedFingerprints(session.dramaTitle, "series", [
-              buildSeriesPublishedFingerprint(row),
-            ]);
-          } catch {
-            // non-fatal fingerprint record
-          }
-        },
-        onProgress: (percent, detail) => {
-          onProgress?.({
-            ...(runtime?.jobId ? { jobId: runtime.jobId } : {}),
-            stage: "mp4",
-            percent,
-            message: detail,
-          });
-        },
-      }),
-    );
-
-    let auditBundleDir: string | null = null;
-    let auditFiles: string[] = [];
-    const wantAudit =
-      input.includeAuditBundle !== undefined
-        ? input.includeAuditBundle
-        : settings.exportAuditBundleByDefault && !input.clipNumbers?.length;
-    if (wantAudit) {
-      const outputRoot = path.resolve(input.outputDir);
-      const safeName = sanitizeJianyingDraftName(session.draftName, session.sessionId);
-      const targetAuditDir = assertAuditTargetInsideBaseRoot(
-        path.join(outputRoot, `${safeName}-交付审计包`),
-        outputRoot,
-      );
-      try {
-        const bundleRes = await exportSessionDeliveryBundle({
-          session,
-          targetDir: targetAuditDir,
-          includeContactSheets: true,
-          signal,
-        });
-        auditBundleDir = bundleRes.bundleDir;
-        auditFiles = bundleRes.files;
-      } catch (err) {
-        // I-2: 非致命但绝不静默吞错，记录真实失败原因便于排查审计包缺失。
-        logDiagnostic("warn", "export.audit_bundle_failed", "MP4 成片已导出，但审计交付包生成失败", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-    return { ...res, auditBundleDir, auditFiles };
+    return await result;
   } finally {
-    if (!runtime?.signal) endCancelableTask(signal);
+    if (foregroundMp4?.signal === signal) foregroundMp4 = undefined;
+    endCancelableTask(signal);
   }
+}
+
+async function renderSessionMp4(
+  session: CutPlanSessionDto,
+  input: ExportMp4InputDto,
+  signal: AbortSignal,
+  onProgress?: (event: ProgressEventDto) => void,
+  runtime?: { mediaPool?: AsyncSemaphore; jobId?: string },
+): Promise<ExportMp4ResultDto> {
+  const runMedia = <T>(fn: () => Promise<T>) =>
+    runtime?.mediaPool ? runtime.mediaPool.run(fn, signal) : fn();
+  const settings = getAppSettings();
+
+  const selectedRows =
+    input.clipNumbers && input.clipNumbers.length > 0
+      ? session.rows.filter((r) => input.clipNumbers!.includes(r.no))
+      : session.rows;
+
+  if (selectedRows.length === 0) {
+    throw new Error("没有选中任何要导出的成片");
+  }
+  assertNoBlockedClipsForExport(session.rows, input.clipNumbers);
+
+  let hardenedPath = session.overlay?.hardenedPngPath ?? null;
+  if (session.templatePngPath && (!hardenedPath || !fs.existsSync(hardenedPath))) {
+    const refreshed = await hardenTemplateOverlay({
+      templatePngPath: session.templatePngPath,
+      canvasWidth: session.inspection.dominantWidth,
+      canvasHeight: session.inspection.dominantHeight,
+    });
+    hardenedPath = refreshed.hardenedPngPath;
+  }
+
+  const res = await runMedia(() =>
+    exportDirectMp4Clips({
+      sessionId: session.sessionId,
+      outputDir: input.outputDir,
+      dramaTitle: session.dramaTitle,
+      canvasWidth: session.inspection.dominantWidth,
+      canvasHeight: session.inspection.dominantHeight,
+      fps: session.inspection.dominantFps,
+      rows: selectedRows,
+      episodes: session.inspection.episodes,
+      outros: session.inspection.outros,
+      hardenedOverlayPath: hardenedPath,
+      fileNamingTemplate: input.fileNamingTemplate || settings.fileNamingTemplate,
+      signal,
+      onClipExported: (exported) => {
+        // I8: 每条 MP4 成片成功落盘后立即登记发布指纹（与剪映草稿导出保持同一指纹格式），
+        // 彻底避免批次中途失败时已导出成片漏登指纹。
+        const row = selectedRows.find((r) => r.no === exported.clipNo);
+        if (!row) return;
+        try {
+          recordPublishedFingerprints(session.dramaTitle, "series", [
+            buildSeriesPublishedFingerprint(row),
+          ]);
+        } catch {
+          // non-fatal fingerprint record
+        }
+      },
+      onProgress: (percent, detail) => {
+        onProgress?.({
+          ...(runtime?.jobId ? { jobId: runtime.jobId } : {}),
+          stage: "mp4",
+          percent,
+          message: detail,
+        });
+      },
+    }),
+  );
+
+  let auditBundleDir: string | null = null;
+  let auditFiles: string[] = [];
+  const wantAudit =
+    input.includeAuditBundle !== undefined
+      ? input.includeAuditBundle
+      : settings.exportAuditBundleByDefault && !input.clipNumbers?.length;
+  if (wantAudit) {
+    const outputRoot = path.resolve(input.outputDir);
+    const safeName = sanitizeJianyingDraftName(session.draftName, session.sessionId);
+    const targetAuditDir = assertAuditTargetInsideBaseRoot(
+      path.join(outputRoot, `${safeName}-交付审计包`),
+      outputRoot,
+    );
+    try {
+      const bundleRes = await exportAuditOnce({
+        session,
+        targetDir: targetAuditDir,
+        draftName: session.draftName,
+        write: () => exportSessionDeliveryBundle({ session, targetDir: targetAuditDir, includeContactSheets: true, signal }),
+      });
+      auditBundleDir = bundleRes.bundleDir;
+      auditFiles = bundleRes.files;
+    } catch (err) {
+      // I-2: 非致命但绝不静默吞错，记录真实失败原因便于排查审计包缺失。
+      logDiagnostic("warn", "export.audit_bundle_failed", "MP4 成片已导出，但审计交付包生成失败", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return { ...res, auditBundleDir, auditFiles };
 }

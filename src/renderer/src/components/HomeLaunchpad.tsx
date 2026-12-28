@@ -52,43 +52,52 @@ export function HomeLaunchpad({
   const runningJobs = jobs.filter((j) => j.status === "running" || j.status === "queued");
 
   return (
-    <div className="space-y-6 ios-page-enter" data-testid="home-launchpad">
+    <div className="home-launchpad space-y-6 ios-page-enter" data-testid="home-launchpad">
       {/* Hero Banner */}
-      <section className="ios-card p-6 relative overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-2 max-w-2xl">
+      <section className="home-hero ios-card relative overflow-hidden">
+        <div className="home-hero-glow home-hero-glow-blue" aria-hidden="true" />
+        <div className="home-hero-glow home-hero-glow-purple" aria-hidden="true" />
+        <div className="home-hero-grid" aria-hidden="true" />
+        <div className="home-hero-content">
+          <div className="space-y-3 max-w-2xl relative">
             <button
               type="button"
               onClick={() => onOpenUpdateCenter?.()}
-              className="ios-press inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full cursor-pointer"
+              className="home-eyebrow ios-press inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full cursor-pointer"
               style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
               title="点击检查 GitHub 新版本并查看完整版本更新日志"
             >
               <Sparkles size={11} />
-              <span>MUXI v{env?.appVersion || "2.0.0"} · MCN 商业旗舰短剧与混剪工作台</span>
+              <span>MUXI {env?.appVersion ? `v${env.appVersion}` : "工作台"}</span>
               {hasUpdateAvailable && (
                 <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9.5px] font-bold bg-[var(--ios-purple)] text-white">
                   有更新
                 </span>
               )}
             </button>
-            <h1 className="text-[24px] font-bold tracking-tight leading-snug">
-              选择今天的工作流，一键批量出片
+            <h1 className="text-[clamp(26px,3vw,38px)] font-bold tracking-[-0.035em] leading-[1.12]">
+              从哪种素材开始？
             </h1>
-            <p className="text-[13px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-              支持「原片短剧高光切片」与「多源同行素材爆款混剪」双引擎并行运转；任务可随时缩小到后台，多部剧并发排队不卡顿。
+            <p className="max-w-xl text-[13.5px] leading-[1.75]" style={{ color: "var(--ios-label-2)" }}>
+              按素材选择工作流，审片后可写入剪映草稿或导出 MP4。
             </p>
+            <div className="home-hero-note flex items-center gap-2 text-[11px]" style={{ color: "var(--ios-label-3)" }}>
+              <span className="home-live-dot" aria-hidden="true" />
+              <span>{runningJobs.length ? `后台正在处理 ${runningJobs.length} 个任务，可继续新建项目` : "支持本地离线排片，生成后可继续微调"}</span>
+            </div>
           </div>
 
-          <div className="flex flex-col items-end gap-2">
+          <div className="home-hero-actions flex flex-col items-end gap-3 relative">
             <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              {env?.ffmpegAvailable && (
               <span
                 className="text-[11px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1"
                 style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
               >
                 <ShieldCheck size={12} />
-                <span>04 原片 PCM 闸门就绪</span>
+                <span>FFmpeg 就绪</span>
               </span>
+              )}
               {env?.whisperAvailable && (
                 <span
                   className="text-[11px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1"
@@ -159,26 +168,41 @@ export function HomeLaunchpad({
             </div>
           </div>
         </div>
+
+        <div className="home-metrics" aria-label="工作台概览">
+          <div className="home-metric">
+            <span className="home-metric-value">{recentSessions.length}</span>
+            <span className="home-metric-label">历史项目</span>
+          </div>
+          <div className="home-metric">
+            <span className="home-metric-value">{runningJobs.length}</span>
+            <span className="home-metric-label">进行中任务</span>
+          </div>
+          <div className="home-metric">
+            <span className="home-metric-value">{hookGeneCount}</span>
+            <span className="home-metric-label">投流基因</span>
+          </div>
+          <div className="home-metric home-metric-status" data-ready={Boolean(env?.ffmpegAvailable)}>
+            <span className="home-metric-status-dot" aria-hidden="true" />
+            <span className="home-metric-value home-metric-status-value">{!env ? "检测中" : env.ffmpegAvailable ? "就绪" : "待配置"}</span>
+            <span className="home-metric-label">本地引擎</span>
+          </div>
+        </div>
       </section>
 
       {/* Dual Entry Cards */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <section className="home-workflows grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Entry 1: Original Short Drama Slicer */}
         <button
           type="button"
           data-testid="launch-series-btn"
           onClick={onEnterSeries}
-          className="ios-card ios-press text-left p-6 flex flex-col justify-between gap-5 group transition-all hover:scale-[1.008]"
-          style={{ border: "1px solid var(--ios-separator-strong)" }}
+          className="home-workflow-card home-workflow-card-blue ios-card ios-press text-left p-6 flex flex-col justify-between gap-5 group transition-all"
         >
           <div className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div
-                className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm"
-                style={{
-                  background: "linear-gradient(135deg, #2563EB 0%, #38BDF8 100%)",
-                  color: "#FFFFFF",
-                }}
+                className="home-workflow-icon w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm"
               >
                 <Scissors size={22} />
               </div>
@@ -186,21 +210,24 @@ export function HomeLaunchpad({
                 className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
                 style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
               >
-                入口 1 · 经典成熟产线
+                按集编号的原片
               </span>
             </div>
 
             <div className="space-y-1.5">
-              <h2 className="text-[18px] font-bold tracking-tight">原片短剧切片</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-[20px] font-bold tracking-tight">原片短剧切片</h2>
+                <span className="home-workflow-arrow" aria-hidden="true"><ArrowRight size={14} /></span>
+              </div>
               <p className="text-[12.5px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-                适合拿到几十集干净短剧原片（`1.mp4…N.mp4`），由 AI 全剧分层通读或视觉直看，按「高光开头 + 悬念断章 + 真静音戛然而止」批量产出 15 条成片。
+                导入整部剧的分集目录，沿剧情顺序截取高光开头与悬念结尾。
               </p>
             </div>
 
-            <ul className="space-y-1 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
-              <li>• 二刷防撞库 + 单卡锁定局部重排 + 总目录多剧通宵入队</li>
-              <li>• Step 2 5 秒真实音画试看 + 0.02s 可视 PCM 音频波形精修</li>
-              <li>• 爆款海报压字封面 + 剪映可编辑台词字幕轨 + 运营表 .csv</li>
+            <ul className="home-feature-list space-y-2 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
+              <li><span>01</span>识别分集顺序和总时长，按需叠加模板与片尾</li>
+              <li><span>02</span>试听开头与结尾，用波形微调人声切点</li>
+              <li><span>03</span>锁定满意的片段，重新生成其余方案</li>
             </ul>
           </div>
 
@@ -218,17 +245,13 @@ export function HomeLaunchpad({
           type="button"
           data-testid="launch-mashup-btn"
           onClick={onEnterMashup}
-          className="ios-card ios-press text-left p-6 flex flex-col justify-between gap-5 group transition-all hover:scale-[1.008]"
+          className="home-workflow-card home-workflow-card-purple ios-card ios-press text-left p-6 flex flex-col justify-between gap-5 group transition-all"
           style={{ border: "1.5px solid var(--ios-purple)" }}
         >
           <div className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div
-                className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm"
-                style={{
-                  background: "linear-gradient(135deg, #7C3AED 0%, #EC4899 100%)",
-                  color: "#FFFFFF",
-                }}
+                className="home-workflow-icon w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm"
               >
                 <Layers size={22} />
               </div>
@@ -236,21 +259,24 @@ export function HomeLaunchpad({
                 className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
                 style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
               >
-                入口 2 · 全新过原创混剪
+                同一部剧的多个视频
               </span>
             </div>
 
             <div className="space-y-1.5">
-              <h2 className="text-[18px] font-bold tracking-tight">多源爆款混剪</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-[20px] font-bold tracking-tight">多源爆款混剪</h2>
+                <span className="home-workflow-arrow" aria-hidden="true"><ArrowRight size={14} /></span>
+              </div>
               <p className="text-[12.5px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-                适合拖入同剧多条抖音素材（或整目录 10 部剧批量入队）：自动去重下载、去双黑边、跨源对齐扒前贴、剥离同行片尾、三档过原创深度混剪。
+                导入同剧的多个版本，匹配前贴和正片，在相同剧情处切换素材。
               </p>
             </div>
 
-            <ul className="space-y-1 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
-              <li>• 深度过原创三板斧 + 跨源响度拉齐 + 切点防残影闪帧</li>
-              <li>• 零 Key 3 秒悬念配音前贴 + 自动闪避 BGM + 4 套花字预设</li>
-              <li>• 爆款海报压字封面 + 投流基因库飞轮 + 剪映可编辑字幕轨</li>
+            <ul className="home-feature-list space-y-2 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
+              <li><span>01</span>检查画幅和可用时长，识别素材之间的重合片段</li>
+              <li><span>02</span>核对换源点、音量变化和结尾，切换备选方案</li>
+              <li><span>03</span>添加标题、配音或音乐，逐条检查成片</li>
             </ul>
           </div>
 
@@ -266,18 +292,22 @@ export function HomeLaunchpad({
 
       {/* Active Background Jobs summary if any */}
       {runningJobs.length > 0 && (
-        <section className="ios-card p-4 space-y-2">
-          <div className="text-[12.5px] font-semibold flex items-center gap-2">
+        <section className="home-jobs ios-card p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-[12.5px] font-semibold flex items-center gap-2">
             <Film size={14} style={{ color: "var(--ios-blue-text)" }} />
             <span>后台并发任务进行中（{runningJobs.length}）</span>
+            </div>
+            <span className="text-[10.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>实时同步</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {runningJobs.map((j) => (
               <div
                 key={j.jobId}
-                className="ios-subcard px-3 py-2 flex items-center justify-between gap-2 text-[12px]"
+                className="home-job-row ios-subcard px-3 py-2.5 flex items-center justify-between gap-3 text-[12px]"
               >
-                <span className="font-semibold truncate">
+                <span className="home-job-pulse" aria-hidden="true" />
+                <span className="font-semibold truncate flex-1">
                   {j.kind.startsWith("mashup") ? "[混剪] " : "[短剧] "}
                   {j.dramaTitle}
                 </span>
@@ -291,11 +321,11 @@ export function HomeLaunchpad({
       )}
 
       {/* Recent Projects across both workflows */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
+      <section className="home-recent space-y-2.5">
+        <div className="flex items-end justify-between px-1">
           <div className="text-[13px] font-semibold flex items-center gap-1.5">
             <Clock size={14} style={{ color: "var(--ios-label-3)" }} />
-            <span>最近项目（点击秒回审片与导出）</span>
+            <span>最近项目</span>
           </div>
           <span className="text-[11.5px]" style={{ color: "var(--ios-label-3)" }}>
             共 {recentSessions.length} 条记录
@@ -303,8 +333,9 @@ export function HomeLaunchpad({
         </div>
 
         {recentSessions.length === 0 ? (
-          <div className="ios-card p-6 text-center text-[12.5px]" style={{ color: "var(--ios-label-3)" }}>
-            还没有历史项目，点击上方任一入口开始第一部短剧切片或爆款混剪吧！
+          <div className="muxi-empty">
+            <strong>还没有项目</strong>
+            <span>完成首次排片后，可从这里继续审片或导出。</span>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -315,7 +346,7 @@ export function HomeLaunchpad({
                   key={item.sessionId}
                   type="button"
                   onClick={() => onOpenRecent(item)}
-                  className="ios-card ios-press p-3.5 text-left space-y-2 transition-all hover:-translate-y-0.5 hover:shadow-md"
+                  className="home-recent-card ios-card ios-press p-4 text-left space-y-2.5 transition-all"
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span
@@ -332,7 +363,10 @@ export function HomeLaunchpad({
                       {item.clipCount} 条
                     </span>
                   </div>
-                  <div className="font-semibold text-[13.5px] truncate">《{item.dramaTitle}》</div>
+                  <div className="flex items-center gap-2">
+                    <div className="home-recent-icon" aria-hidden="true"><Film size={13} /></div>
+                    <div className="font-semibold text-[13.5px] truncate">《{item.dramaTitle}》</div>
+                  </div>
                   <div className="text-[11px] font-mono truncate" style={{ color: "var(--ios-label-3)" }}>
                     {item.episodesDir}
                   </div>

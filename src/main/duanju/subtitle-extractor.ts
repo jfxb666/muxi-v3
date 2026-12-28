@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { EpisodeItemDto } from "../../shared/duanju-ipc";
 import { resolveWhisperPaths, resolveWinOcrScriptPath } from "../media/bundled-paths";
-import { runFfmpeg } from "../media/ffmpeg";
+import { extractVideoFramePng, runFfmpeg } from "../media/ffmpeg";
 
 export interface SubtitleLine {
   episodeNum: number;
@@ -293,13 +293,52 @@ function runPowerShellWinOcr(
   });
 }
 
+/** 单批识别片尾整帧，保留画面中央的引导词，不套用对白裁切和字幕合并。 */
+export async function readLocalFrameTexts(filePath: string, times: number[], signal?: AbortSignal): Promise<string[]> {
+  const script = resolveWinOcrScriptPath();
+  if (!script || !times.length) return [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-tail-ocr-"));
+  try {
+    const items: Array<{ ep: number; sec: number; path: string }> = [];
+    for (const sec of times) {
+      if (signal?.aborted) throw new Error("TASK_CANCELLED");
+      const png = path.join(dir, `frame-${items.length}.png`);
+      await extractVideoFramePng(filePath, sec, png, signal);
+      if (fs.existsSync(png)) items.push({ ep: 1, sec, path: png });
+    }
+    if (!items.length) return [];
+    const result = await runPowerShellWinOcr(script, items, dir, "zh", signal);
+    return result.items.map((item) => item.text);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** 只解码末尾几秒，在原片时间轴上复核引导口播，避免改写整集字幕缓存。 */
+export async function readLocalWhisperTail(
+  filePath: string, durationSec: number, signal?: AbortSignal,
+): Promise<SubtitleLine[]> {
+  const whisper = resolveWhisperPaths();
+  if (!whisper) return [];
+  const start = Math.max(0, Math.floor(durationSec) - 8);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "muxi-tail-asr-"));
+  try {
+    const tail = { filePath, episodeNum: 1, durationSec: durationSec - start, absStartSec: start };
+    const result = await transcribeSingleEpisodeWhisper(tail, whisper, dir, "zh", 4, signal, start);
+    return result.lines;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function transcribeSingleEpisodeWhisper(
-  ep: EpisodeItemDto,
+  ep: Pick<EpisodeItemDto, "filePath" | "episodeNum" | "durationSec" | "absStartSec">,
   whisper: { cliPath: string; modelPath: string },
   workDir: string,
   lang: string,
   threads: number,
   signal?: AbortSignal,
+  seekSec = 0,
 ): Promise<{ detectedLang?: string; lines: SubtitleLine[] }> {
   const wavPath = path.join(workDir, `ep_${ep.episodeNum}.wav`);
   const outPrefix = path.join(workDir, `ep_${ep.episodeNum}_asr`);
@@ -308,8 +347,9 @@ async function transcribeSingleEpisodeWhisper(
   let detectedLang: string | undefined;
 
   try {
+    const seek = seekSec > 0 ? ["-ss", String(seekSec)] : [];
     await runFfmpeg(
-      ["-y", "-v", "error", "-i", ep.filePath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath],
+      ["-y", "-v", "error", ...seek, "-i", ep.filePath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath],
       signal,
     );
     await new Promise<void>((resolve, reject) => {

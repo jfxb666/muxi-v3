@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  checkForGitHubUpdates,
   downloadAndLaunchGitHubUpdate,
   extractExpectedSha256,
   isAllowedGitHubReleasePageUrl,
@@ -34,6 +35,32 @@ afterEach(() => {
 });
 
 describe("v2.3.2 release hardening", () => {
+  it("only offers automatic installation when official SHA-256 sources agree", async () => {
+    const name = "MUXI-Setup-2.3.2.exe";
+    const prefix = "https://github.com/jfxb666/muxi-v3/releases/download/v2.3.2/";
+    const hash = "a".repeat(64);
+    const check = async (digest: string, sums: string) => {
+      const release = {
+        tag_name: "v2.3.2",
+        body: name + " sha256: " + hash,
+        assets: [
+          { name, browser_download_url: prefix + name, digest },
+          { name: "SHA256SUMS.txt", browser_download_url: prefix + "SHA256SUMS.txt" },
+        ],
+      };
+      const result = await checkForGitHubUpdates("2.3.1", async (url) =>
+        String(url).endsWith("SHA256SUMS.txt") ? new Response(sums) : Response.json(release),
+      );
+      expect(result.hasUpdate).toBe(true);
+      return result.installerAsset?.expectedSha256;
+    };
+    const valid = hash + "  " + name;
+    expect(await check("sha256:" + hash, valid)).toBe(hash);
+    expect(await check("sha256:" + "b".repeat(64), valid)).toBeNull();
+    expect(await check("sha256:" + hash, "")).toBeNull();
+    expect(await check("sha256:" + hash, valid + "\n" + "b".repeat(64) + "  " + name)).toBeNull();
+  });
+
   it.runIf(process.platform === "win32")("blocks an unsigned Windows executable before launch", async () => {
     const dir = makeTempDir("muxi-signing-");
     setStoreDataDirForTests(dir);

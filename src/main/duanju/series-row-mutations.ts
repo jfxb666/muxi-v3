@@ -187,6 +187,7 @@ export function nudgeSessionClipSentence(input: NudgeClipInputDto): CutPlanSessi
   });
   updatedRow.openThumbDataUrl = row.openThumbDataUrl ?? null;
   updatedRow.endThumbDataUrl = row.endThumbDataUrl ?? null;
+  updatedRow.audioGainDb = row.audioGainDb;
   updatedRow.locked = row.locked;
 
   const nextRows = [...session.rows];
@@ -269,6 +270,7 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
       });
       rebuilt.openThumbDataUrl = prev.openThumbDataUrl ?? null;
       rebuilt.endThumbDataUrl = prev.endThumbDataUrl ?? null;
+      rebuilt.audioGainDb = prev.audioGainDb;
       rebuilt.locked = prev.locked;
       const nextRows = [...session.rows];
       nextRows[rowIdx] = rebuilt;
@@ -342,6 +344,7 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
       input.audioGainDb !== undefined
         ? clampUserVolumeOffsetDb(input.audioGainDb)
         : prev.audioGainDb,
+    locked: input.locked !== undefined ? input.locked : prev.locked,
   };
 
   // I6/I-4: 精确修剪后按「实际变化」同步锚点 ID；非锚点落点必须显式置 null，
@@ -429,9 +432,24 @@ export async function refreshSessionClipThumbnails(
     extractFrameThumbDataUrl(session.inspection.episodes, openSec),
     extractFrameThumbDataUrl(session.inspection.episodes, endSec),
   ]);
-  const nextRows = [...session.rows];
-  nextRows[idx] = { ...row, openThumbDataUrl: openThumb, endThumbDataUrl: endThumb };
-  const updated: CutPlanSessionDto = { ...session, rows: nextRows };
+  const latest = loadPlanSession(sessionId);
+  if (!latest) return session;
+  const latestIdx = latest.rows.findIndex((r) => r.no === clipNo);
+  if (latestIdx === -1) return latest;
+  const latestRow = latest.rows[latestIdx];
+  if (
+    Math.abs(latestRow.startAbsSec - row.startAbsSec) > 0.001 ||
+    Math.abs(latestRow.endAbsSec - row.endAbsSec) > 0.001
+  ) {
+    return latest;
+  }
+  const nextRows = [...latest.rows];
+  nextRows[latestIdx] = {
+    ...latestRow,
+    openThumbDataUrl: openThumb ?? latestRow.openThumbDataUrl ?? null,
+    endThumbDataUrl: endThumb ?? latestRow.endThumbDataUrl ?? null,
+  };
+  const updated: CutPlanSessionDto = { ...latest, rows: nextRows };
   savePlanSession(updated);
   return updated;
 }
@@ -534,6 +552,7 @@ export async function spawnSessionClipVariant(
   ]);
   variantRow.openThumbDataUrl = openThumb ?? sourceRow.openThumbDataUrl ?? null;
   variantRow.endThumbDataUrl = endThumb;
+  variantRow.audioGainDb = sourceRow.audioGainDb;
 
   const nextRows = [...session.rows, variantRow]
     .sort((a, b) => a.startAbsSec - b.startAbsSec || a.endAbsSec - b.endAbsSec)
@@ -688,6 +707,8 @@ export async function swapSessionClipEnding(
   const endSec = Math.max(updatedRow.startAbsSec + 0.25, updatedRow.endAbsSec - 0.85);
   updatedRow.openThumbDataUrl = row.openThumbDataUrl ?? null;
   updatedRow.endThumbDataUrl = await extractFrameThumbDataUrl(session.inspection.episodes, endSec);
+  updatedRow.audioGainDb = row.audioGainDb;
+  updatedRow.locked = row.locked;
 
   const nextRows = [...session.rows];
   nextRows[rowIdx] = updatedRow;

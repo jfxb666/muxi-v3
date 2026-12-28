@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type {
   CutRowDto,
@@ -14,7 +13,8 @@ import {
   runFfmpeg,
 } from "../media/ffmpeg";
 import { getAppSettings } from "../storage/app-store";
-import { auditExportedMp4, summarizeExportQc } from "./export-qc";
+import { summarizeExportQc } from "./export-qc";
+import { deliverMp4 } from "./mp4-delivery";
 import { clampUserVolumeOffsetDb } from "./mashup-policy";
 import { expandContinuousRangeToClips } from "./timeline-probe";
 
@@ -83,6 +83,7 @@ export function formatOutputFileName(options: {
 }
 
 export async function exportDirectMp4Clips(options: {
+  sessionId?: string;
   outputDir: string;
   dramaTitle: string;
   canvasWidth: number;
@@ -167,125 +168,121 @@ export async function exportDirectMp4Clips(options: {
       `正在渲染第 ${row.no} 条成片 (${idx + 1}/${rows.length})…`,
     );
 
-    const tempWork = fs.mkdtempSync(path.join(os.tmpdir(), `muxi-mp4-${row.no}-`));
-    try {
-      const slices = expandContinuousRangeToClips(episodes, row.startAbsSec, row.endAbsSec);
-      const partFiles: string[] = [];
+    const slices = expandContinuousRangeToClips(episodes, row.startAbsSec, row.endAbsSec);
+    const outro = row.outroId ? outroById.get(row.outroId) : undefined;
+    const expectedDurationSec = row.endAbsSec - row.startAbsSec + (outro?.durationSec ?? 0);
+    const rendered = await deliverMp4({
+      filePath: plannedOutputPaths[idx],
+      clipNo: row.no,
+      expectedDurationSec,
+      recipe: {
+        mode: "series", sessionId: options.sessionId, hardware: settings.enableHardwareAccel,
+        canvasWidth, canvasHeight, fps, gain: row.audioGainDb, overlayPath, outro,
+        slices: slices.map((slice) => ({ ...slice, hasAudio: epByNum.get(slice.episodeNum)?.hasAudio })),
+      },
+      sources: [...slices.map((slice) => slice.filePath), overlayPath, outro?.filePath],
+      signal,
+      render: async (finalMp4) => {
+        const tempWork = path.dirname(finalMp4);
+        const partFiles: string[] = [];
 
-      for (let sIdx = 0; sIdx < slices.length; sIdx++) {
-        const sl = slices[sIdx];
-        const ep = epByNum.get(sl.episodeNum);
-        const epHasAudio = ep ? ep.hasAudio : true;
-        const partPath = path.join(tempWork, `body_${String(sIdx + 1).padStart(3, "0")}.mp4`);
+        for (let sIdx = 0; sIdx < slices.length; sIdx++) {
+          const sl = slices[sIdx];
+          const ep = epByNum.get(sl.episodeNum);
+          const epHasAudio = ep ? ep.hasAudio : true;
+          const partPath = path.join(tempWork, `body_${String(sIdx + 1).padStart(3, "0")}.mp4`);
 
-        const args = ["-y", "-v", "error", "-ss", sl.sourceStartSec.toFixed(3), "-i", sl.filePath];
-        if (overlayPath) {
-          args.push("-i", overlayPath);
-        }
-        if (!epHasAudio) {
-          args.push("-f", "lavfi", "-t", sl.durationSec.toFixed(3), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
-        }
-
-        args.push("-t", sl.durationSec.toFixed(3));
-        const baseScale = `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`;
-        if (overlayPath) {
-          args.push(
-            "-filter_complex",
-            `[0:v]${baseScale}[bg];[1:v]scale=${canvasWidth}:${canvasHeight}[ov];[bg][ov]overlay=0:0[vout]`,
-            "-map", "[vout]",
-          );
-        } else {
-          args.push("-vf", baseScale, "-map", "0:v:0");
-        }
-
-        if (!epHasAudio) {
-          const audioInIdx = overlayPath ? 2 : 1;
-          args.push("-map", `${audioInIdx}:a:0`);
-        } else {
-          args.push("-map", "0:a:0?");
-          const rowGain = clampUserVolumeOffsetDb(row.audioGainDb ?? 0);
-          if (Math.abs(rowGain) >= 0.1) {
-            args.push("-af", `volume=${rowGain.toFixed(1)}dB,alimiter=limit=0.89:attack=5:release=50`);
+          const args = ["-y", "-v", "error", "-ss", sl.sourceStartSec.toFixed(3), "-i", sl.filePath];
+          if (overlayPath) {
+            args.push("-i", overlayPath);
           }
+          if (!epHasAudio) {
+            args.push("-f", "lavfi", "-t", sl.durationSec.toFixed(3), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+          }
+
+          args.push("-t", sl.durationSec.toFixed(3));
+          const baseScale = `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`;
+          if (overlayPath) {
+            args.push(
+              "-filter_complex",
+              `[0:v]${baseScale}[bg];[1:v]scale=${canvasWidth}:${canvasHeight}[ov];[bg][ov]overlay=0:0[vout]`,
+              "-map", "[vout]",
+            );
+          } else {
+            args.push("-vf", baseScale, "-map", "0:v:0");
+          }
+
+          if (!epHasAudio) {
+            const audioInIdx = overlayPath ? 2 : 1;
+            args.push("-map", `${audioInIdx}:a:0`);
+          } else {
+            args.push("-map", "0:a:0?");
+            const rowGain = clampUserVolumeOffsetDb(row.audioGainDb ?? 0);
+            if (Math.abs(rowGain) >= 0.1) {
+              args.push("-af", `volume=${rowGain.toFixed(1)}dB,alimiter=limit=0.89:attack=5:release=50`);
+            }
+          }
+
+          await runEncodeWithFallback(args, [
+            "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
+            "-video_track_timescale", "90000",
+            partPath,
+          ]);
+          partFiles.push(partPath);
         }
 
-        await runEncodeWithFallback(args, [
-          "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
-          "-video_track_timescale", "90000",
-          partPath,
-        ]);
-        partFiles.push(partPath);
-      }
-
-      // Render outro without overlay
-      const outro = row.outroId ? outroById.get(row.outroId) : undefined;
-      if (outro && fs.existsSync(outro.filePath)) {
-        const outroInfo = await probeMedia(outro.filePath);
-        const outroPart = path.join(tempWork, "outro.mp4");
-        const args = ["-y", "-v", "error", "-i", outro.filePath];
-        if (!outroInfo.hasAudio) {
-          args.push("-f", "lavfi", "-t", outro.durationSec.toFixed(3), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+        // Render outro without overlay
+        if (outro && fs.existsSync(outro.filePath)) {
+          const outroInfo = await probeMedia(outro.filePath);
+          const outroPart = path.join(tempWork, "outro.mp4");
+          const args = ["-y", "-v", "error", "-i", outro.filePath];
+          if (!outroInfo.hasAudio) {
+            args.push("-f", "lavfi", "-t", outro.durationSec.toFixed(3), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+          }
+          args.push(
+            "-vf",
+            `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
+            "-map", "0:v:0",
+            "-map", outroInfo.hasAudio ? "0:a:0?" : "1:a:0",
+          );
+          await runEncodeWithFallback(args, [
+            "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
+            "-video_track_timescale", "90000",
+            "-shortest",
+            outroPart,
+          ]);
+          partFiles.push(outroPart);
         }
-        args.push(
-          "-vf",
-          `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
-          "-map", "0:v:0",
-          "-map", outroInfo.hasAudio ? "0:a:0?" : "1:a:0",
-        );
-        await runEncodeWithFallback(args, [
-          "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
-          "-video_track_timescale", "90000",
-          "-shortest",
-          outroPart,
-        ]);
-        partFiles.push(outroPart);
-      }
 
-      const finalMp4 = plannedOutputPaths[idx];
-
-      if (partFiles.length === 1) {
-        fs.copyFileSync(partFiles[0], finalMp4);
-      } else {
-        const listFile = path.join(tempWork, "concat.txt");
-        fs.writeFileSync(
-          listFile,
-          partFiles.map((p) => `file '${escapeConcatFile(p)}'`).join("\n"),
-          "utf8",
-        );
-        await runFfmpeg(
-          [
-            "-y", "-v", "error",
-            "-f", "concat", "-safe", "0", "-i", listFile,
-            "-c", "copy", "-movflags", "+faststart",
-            finalMp4,
-          ],
-          signal,
-        );
-      }
-
-      const finalProbe = await probeMedia(finalMp4);
-      const expectedDurationSec =
-        Math.max(0, row.endAbsSec - row.startAbsSec) + (outro ? outro.durationSec : 0);
-      const qc = await auditExportedMp4({
-        filePath: finalMp4,
-        expectedDurationSec,
-        signal,
-      });
-      exportedFiles.push({
-        clipNo: row.no,
-        filePath: finalMp4,
-        durationSec: finalProbe.durationSec,
-        qc,
-      });
-      // I-3: 仅在 probeMedia / auditExportedMp4 校验完成并写入 exportedFiles 后回调，
-      // 避免未进入导出结果的成片提前登记发布指纹。
+        if (partFiles.length === 1) {
+          fs.renameSync(partFiles[0], finalMp4);
+        } else {
+          const listFile = path.join(tempWork, "concat.txt");
+          fs.writeFileSync(
+            listFile,
+            partFiles.map((p) => `file '${escapeConcatFile(p)}'`).join("\n"),
+            "utf8",
+          );
+          await runFfmpeg(
+            [
+              "-y", "-v", "error",
+              "-f", "concat", "-safe", "0", "-i", listFile,
+              "-c", "copy", "-movflags", "+faststart",
+              finalMp4,
+            ],
+            signal,
+          );
+        }
+        return (await probeMedia(finalMp4)).durationSec;
+      },
+    });
+    exportedFiles.push(rendered);
+    if (!rendered.reused) {
       onClipExported?.({
         clipNo: row.no,
-        filePath: finalMp4,
-        fileName: path.basename(finalMp4),
+        filePath: rendered.filePath,
+        fileName: path.basename(rendered.filePath),
       });
-    } finally {
-      try { fs.rmSync(tempWork, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   }
 

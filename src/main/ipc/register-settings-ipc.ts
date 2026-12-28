@@ -1,26 +1,6 @@
 import { app, BrowserWindow, dialog, nativeTheme, shell } from "electron";
 import fs from "node:fs";
 import {
-  aiTelemetryQuerySchema,
-  clearAppCachesSchema,
-  downloadUpdateSchema,
-  encryptedBackupSchema,
-  fetchAiModelsSchema,
-  fetchProviderModelsSchema,
-  importLocalMagpieSchema,
-  importProvidersPayloadSchema,
-  installEnvComponentsSchema,
-  IPC_CHANNELS,
-  pickDirectorySchema,
-  pickFileSchema,
-  saveAiRoutingSchema,
-  saveSettingsSchema,
-  setWindowThemeSchema,
-  testProviderModelSchema,
-  upsertAiProviderSchema,
-  windowControlSchema,
-} from "../../shared/duanju-ipc";
-import {
   deleteAiProvider,
   detectLocalMagpieConfig,
   exportProvidersRedactedJson,
@@ -46,6 +26,7 @@ import {
   OFFICIAL_JIANYING_URL,
 } from "../media/env-bootstrap";
 import { detectHardwareH264Encoder } from "../media/ffmpeg";
+import { createRuntimeSampler } from "../media/runtime-performance";
 import { applyCustomProxyToElectronSession } from "../net/system-fetch";
 import {
   clearAppCaches,
@@ -69,12 +50,11 @@ import {
 
 /** 运行环境、系统对话框、设置、AI 模型中心、AI 遥测、备份迁移、自动更新与窗口控制 IPC 注册器 */
 export function registerSettingsIpcHandlers(): void {
-  handleTrusted(IPC_CHANNELS.getEnvironment, async () => {
+  handleTrusted("getEnvironment", async () => {
     const base = getEnvironmentStatus(app.getVersion());
+    if (!base.ffmpegAvailable) return base;
     const settings = getAppSettings();
-    const hw = base.ffmpegAvailable
-      ? await detectHardwareH264Encoder(settings.enableHardwareAccel !== false)
-      : { encoder: "libx264", label: "CPU 软编 (libx264)" };
+    const hw = await detectHardwareH264Encoder(settings.enableHardwareAccel !== false);
     return {
       ...base,
       hardwareEncoder: hw.encoder,
@@ -82,30 +62,35 @@ export function registerSettingsIpcHandlers(): void {
     };
   });
 
-  handleTrusted(IPC_CHANNELS.auditRuntimeEnv, async () => auditRuntimeEnvironment());
+  const sampleRuntime = createRuntimeSampler();
+  handleTrusted("getRuntimePerformance", async () => {
+    // Report actual capability independently of the export preference.
+    const available = await detectHardwareH264Encoder();
+    return sampleRuntime(sharedJobManager.runningCount(), available.encoder === "libx264" ? null : available.label);
+  });
 
-  handleTrusted(IPC_CHANNELS.installRuntimeEnv, async (_event, rawArg) => {
-    const parsed = installEnvComponentsSchema.parse(rawArg);
+  handleTrusted("auditRuntimeEnv", async () => auditRuntimeEnvironment());
+
+  handleTrusted("installRuntimeEnv", async (_event, parsed) => {
     return installRuntimeEnvironment({
       components: parsed?.components,
       onProgress: broadcastEnvInstallProgress,
     });
   });
 
-  handleTrusted(IPC_CHANNELS.openJianyingDownload, async () => {
+  handleTrusted("openJianyingDownload", async () => {
     await shell.openExternal(OFFICIAL_JIANYING_URL);
     return { ok: true };
   });
 
-  handleTrusted(IPC_CHANNELS.getStorageHealth, () => getStorageHealth());
+  handleTrusted("getStorageHealth", () => getStorageHealth());
 
-  handleTrusted(IPC_CHANNELS.clearAppCaches, (_event, rawArg) => {
-    const scope = clearAppCachesSchema.parse(rawArg);
+  handleTrusted("clearAppCaches", (_event, scope) => {
     return clearAppCaches(scope);
   });
 
-  handleTrusted(IPC_CHANNELS.pickDirectory, async (event, rawArg) => {
-    const opts = pickDirectorySchema.parse(rawArg) ?? {};
+  handleTrusted("pickDirectory", async (event, input) => {
+    const opts = input ?? {};
     const win = BrowserWindow.fromWebContents(event.sender);
     const dialogOpts: Electron.OpenDialogOptions = {
       title: opts.title || "选择文件夹",
@@ -116,8 +101,8 @@ export function registerSettingsIpcHandlers(): void {
     return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
   });
 
-  handleTrusted(IPC_CHANNELS.pickFile, async (event, rawArg) => {
-    const opts = pickFileSchema.parse(rawArg) ?? {};
+  handleTrusted("pickFile", async (event, input) => {
+    const opts = input ?? {};
     const win = BrowserWindow.fromWebContents(event.sender);
     const dialogOpts: Electron.OpenDialogOptions = {
       title: opts.title || "选择文件",
@@ -128,8 +113,7 @@ export function registerSettingsIpcHandlers(): void {
     return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
   });
 
-  handleTrusted(IPC_CHANNELS.openPath, async (_event, rawArg) => {
-    const targetPath = String(rawArg ?? "").trim();
+  handleTrusted("openPath", async (_event, targetPath) => {
     if (!targetPath || !fs.existsSync(targetPath)) {
       return { ok: false, error: "路径不存在" };
     }
@@ -137,8 +121,7 @@ export function registerSettingsIpcHandlers(): void {
     return err ? { ok: false, error: err } : { ok: true };
   });
 
-  handleTrusted(IPC_CHANNELS.exportEncryptedBackup, async (event, rawArg) => {
-    const parsed = encryptedBackupSchema.parse(rawArg);
+  handleTrusted("exportEncryptedBackup", async (event, parsed) => {
     let targetPath = parsed.filePath;
     if (targetPath === "__PICK__") {
       const win = BrowserWindow.fromWebContents(event.sender);
@@ -157,8 +140,7 @@ export function registerSettingsIpcHandlers(): void {
     return exportEncryptedBackup({ passphrase: parsed.passphrase, filePath: targetPath });
   });
 
-  handleTrusted(IPC_CHANNELS.importEncryptedBackup, async (event, rawArg) => {
-    const parsed = encryptedBackupSchema.parse(rawArg);
+  handleTrusted("importEncryptedBackup", async (event, parsed) => {
     let targetPath = parsed.filePath;
     if (targetPath === "__PICK__") {
       const win = BrowserWindow.fromWebContents(event.sender);
@@ -176,11 +158,10 @@ export function registerSettingsIpcHandlers(): void {
     return importEncryptedBackup({ passphrase: parsed.passphrase, filePath: targetPath });
   });
 
-  handleTrusted(IPC_CHANNELS.checkForUpdates, async () => checkForGitHubUpdates(app.getVersion()));
+  handleTrusted("checkForUpdates", async () => checkForGitHubUpdates(app.getVersion()));
 
   let installingUpdate = false;
-  handleTrusted(IPC_CHANNELS.downloadUpdate, async (_event, rawArg) => {
-    const parsed = downloadUpdateSchema.parse(rawArg);
+  handleTrusted("downloadUpdate", async (_event, parsed) => {
     if (installingUpdate) throw new Error("更新正在进行中");
     installingUpdate = true;
     try {
@@ -205,17 +186,16 @@ export function registerSettingsIpcHandlers(): void {
     }
   });
 
-  handleTrusted(IPC_CHANNELS.openReleasePage, async (_event, rawArg) => {
-    const candidate = typeof rawArg === "string" && rawArg.trim() ? rawArg.trim() : GITHUB_RELEASES_URL;
+  handleTrusted("openReleasePage", async (_event, input) => {
+    const candidate = input || GITHUB_RELEASES_URL;
     const safeUrl = isAllowedGitHubReleasePageUrl(candidate) ? candidate : GITHUB_RELEASES_URL;
     await shell.openExternal(safeUrl);
     return { ok: true };
   });
 
-  handleTrusted(IPC_CHANNELS.getSettings, () => getAppSettings());
+  handleTrusted("getSettings", () => getAppSettings());
 
-  handleTrusted(IPC_CHANNELS.saveSettings, (_event, rawArg) => {
-    const parsed = saveSettingsSchema.parse(rawArg);
+  handleTrusted("saveSettings", (_event, parsed) => {
     const saved = saveAppSettings(parsed);
     sharedJobManager.setLimits(saved.maxConcurrentAiJobs, saved.maxConcurrentMediaJobs);
     if (parsed.httpProxyUrl !== undefined) {
@@ -224,68 +204,58 @@ export function registerSettingsIpcHandlers(): void {
     return saved;
   });
 
-  handleTrusted(IPC_CHANNELS.testAiConnection, async () => testAiProviderConnection());
+  handleTrusted("testAiConnection", async () => testAiProviderConnection());
 
-  handleTrusted(IPC_CHANNELS.fetchAiModels, async (_event, rawArg) => {
-    const parsed = rawArg ? fetchAiModelsSchema.parse(rawArg) : undefined;
+  handleTrusted("fetchAiModels", async (_event, parsed) => {
     return fetchAiModelList(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.exportDiagnostics, (_event, rawArg) => {
-    const targetDir = typeof rawArg === "string" && rawArg.trim() ? rawArg.trim() : undefined;
+  handleTrusted("exportDiagnostics", (_event, input) => {
+    const targetDir = input || undefined;
     return exportAppDiagnostics(targetDir, app.getVersion());
   });
 
-  handleTrusted(IPC_CHANNELS.getAiProviderRegistry, () => getAiProviderRegistry());
+  handleTrusted("getAiProviderRegistry", () => getAiProviderRegistry());
 
-  handleTrusted(IPC_CHANNELS.saveAiProvider, (_event, rawArg) => {
-    const parsed = upsertAiProviderSchema.parse(rawArg);
+  handleTrusted("saveAiProvider", (_event, parsed) => {
     return upsertAiProvider(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.deleteAiProvider, (_event, rawArg) => {
-    const providerId = String(rawArg ?? "").trim();
+  handleTrusted("deleteAiProvider", (_event, providerId) => {
     return deleteAiProvider(providerId);
   });
 
-  handleTrusted(IPC_CHANNELS.saveAiRouting, (_event, rawArg) => {
-    const parsed = saveAiRoutingSchema.parse(rawArg);
+  handleTrusted("saveAiRouting", (_event, parsed) => {
     return saveAiRouting(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.testAiProviderModel, async (_event, rawArg) => {
-    const parsed = testProviderModelSchema.parse(rawArg);
+  handleTrusted("testAiProviderModel", async (_event, parsed) => {
     return testProviderModelConnection(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.fetchProviderModels, async (_event, rawArg) => {
-    const parsed = fetchProviderModelsSchema.parse(rawArg ?? {});
+  handleTrusted("fetchProviderModels", async (_event, parsed) => {
     return fetchModelsForProvider(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.detectLocalMagpie, () => detectLocalMagpieConfig());
+  handleTrusted("detectLocalMagpie", () => detectLocalMagpieConfig());
 
-  handleTrusted(IPC_CHANNELS.importLocalMagpie, (_event, rawArg) => {
-    const parsed = importLocalMagpieSchema.parse(rawArg);
+  handleTrusted("importLocalMagpie", (_event, parsed) => {
     return importFromLocalMagpie(parsed.providerIds, parsed.configPath);
   });
 
-  handleTrusted(IPC_CHANNELS.importProvidersPayload, (_event, rawArg) => {
-    const parsed = importProvidersPayloadSchema.parse(rawArg);
+  handleTrusted("importProvidersPayload", (_event, parsed) => {
     return importProvidersFromPayload(parsed.payload);
   });
 
-  handleTrusted(IPC_CHANNELS.exportProvidersJson, () => exportProvidersRedactedJson());
+  handleTrusted("exportProvidersJson", () => exportProvidersRedactedJson());
 
-  handleTrusted(IPC_CHANNELS.getAiTelemetry, (_event, rawArg) => {
-    const parsed = aiTelemetryQuerySchema.parse(rawArg);
+  handleTrusted("getAiTelemetry", (_event, parsed) => {
     return getAiTelemetrySummary(parsed);
   });
 
-  handleTrusted(IPC_CHANNELS.resetAiTelemetry, () => resetAiTelemetry());
+  handleTrusted("resetAiTelemetry", () => resetAiTelemetry());
 
-  handleTrusted(IPC_CHANNELS.setWindowTheme, (event, rawArg) => {
-    const theme = setWindowThemeSchema.catch("light").parse(rawArg);
+  handleTrusted("setWindowTheme", (event, theme) => {
     nativeTheme.themeSource = theme === "dark" ? "dark" : "light";
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) {
@@ -303,8 +273,7 @@ export function registerSettingsIpcHandlers(): void {
     }
   });
 
-  handleTrusted(IPC_CHANNELS.windowControl, (event, rawArg) => {
-    const action = windowControlSchema.parse(rawArg);
+  handleTrusted("windowControl", (event, action) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win || win.isDestroyed()) return { maximized: false };
     if (action === "minimize") {

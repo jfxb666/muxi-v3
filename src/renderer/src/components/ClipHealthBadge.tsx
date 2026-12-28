@@ -1,8 +1,53 @@
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
 import type {
   BatchHealthSummaryDto,
+  ClipHealthGateCode,
   ClipHealthReportDto,
 } from "../../../shared/duanju-ipc";
+
+const gateLabels: Record<ClipHealthGateCode, string> = {
+  splice_continuity: "换源连续性",
+  seam_repeat: "接缝重复",
+  tail_silence_black: "片尾静音与黑帧",
+  loudness_jump: "响度突变",
+  duration_bounds: "时长范围",
+  audio_cut_clean: "人声切点",
+  source_integrity: "素材完整性",
+};
+
+function GateReport({ summary }: { summary: BatchHealthSummaryDto }) {
+  const rows = Object.entries(summary.gatePassRates ?? {})
+    .map(([gate, counts]) => ({
+      gate, ...counts, total: counts.passed + counts.repaired + counts.blocked,
+    }))
+    .filter((row) => row.total > 0)
+    .sort((a, b) => b.blocked - a.blocked || b.repaired - a.repaired);
+  if (!rows.length) return null;
+  return (
+    <details className="quality-report">
+      <summary>分项通过率 · {rows.length} 项检查</summary>
+      <div className="overflow-x-auto ios-scroll">
+        <table>
+          <caption className="sr-only">各项检查按实际检测次数统计，未复检不计入分母</caption>
+          <thead>
+            <tr><th>检查项</th><th>通过 / 已检查</th><th>待确认</th><th>拦截</th><th>通过率</th></tr>
+          </thead>
+          <tbody>
+            {rows.map(({ gate, passed, repaired, blocked, total }) => (
+              <tr key={gate}>
+                <th scope="row">{gateLabels[gate as ClipHealthGateCode] ?? gate}</th>
+                <td>{passed} / {total}</td>
+                <td className={repaired ? "tone-warn" : undefined}>{repaired}</td>
+                <td className={blocked ? "tone-danger" : undefined}>{blocked}</td>
+                <td>{Math.round((passed / total) * 100)}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
 
 export function BatchHealthBanner({
   summary,
@@ -133,6 +178,7 @@ export function BatchHealthBanner({
           </button>
         )}
       </div>
+      {summary && checkedCount > 0 && <GateReport summary={summary} />}
     </div>
   );
 }
