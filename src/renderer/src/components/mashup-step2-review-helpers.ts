@@ -234,4 +234,3 @@ export function formatEndingHookBadge(
   const parts = [category || "中等钩子", scoreText].filter(Boolean);
   return { tone: "medium", text: parts.join(" · ") };
 }
-
