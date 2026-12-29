@@ -13,7 +13,10 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent } from "react";
+import { buildStep1Issues, DisabledReasonHint, GateBlockerBanner } from "./GateBlockerBanner";
+import { ProductionModeSwitch, Step1AdvancedSettings, useStep1Mode } from "./WorkflowShell";
+import { resolveMashupDuration } from "../hooks/useMashupWorkflow";
 import type {
   AssetBankEntryDto,
   EnvironmentStatusDto,
@@ -113,6 +116,8 @@ interface MashupStep1InputsProps {
   onAddAssetToBank: (kind: "outro" | "hook") => Promise<void>;
   onDeleteAssetFromBank: (id: string) => Promise<void>;
   onOpenSettings: () => void;
+  onOpenEnvSetup?: () => void;
+  busyLabel?: string | null;
 }
 
 const DURATION_PRESETS = [
@@ -125,7 +130,7 @@ const DURATION_PRESETS = [
 
 function fmtMmSs(sec: number): string {
   const s = Math.max(0, Math.round(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
 /**
@@ -163,6 +168,9 @@ export function applyTargetExactDurationRange(
 }
 
 export function MashupStep1Inputs(props: MashupStep1InputsProps) {
+  const mode = useStep1Mode();
+  const reasonId = useId();
+  const outroRef = useRef<HTMLInputElement>(null);
   const [showBank, setShowBank] = useState(false);
   const [dropOver, setDropOver] = useState<MashupDropSlot>(null);
 
@@ -206,8 +214,10 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
   };
 
   const hookAssets = props.assetBank.filter((a) => a.kind === "hook");
-  const effectiveMinSec = Math.max(120, props.minDurationSec);
-  const effectiveMaxSec = Math.max(effectiveMinSec + 15, props.maxDurationSec);
+  const { lower: effectiveMinSec, upper: effectiveMaxSec, latest } = resolveMashupDuration(props);
+  const overrun = latest > effectiveMaxSec
+    ? `句尾可顺延至 ${fmtMmSs(latest)}` : `严禁顺延，最晚 ${fmtMmSs(latest)}`;
+  const durationSummary = `名义区间 ${fmtMmSs(effectiveMinSec)} – ${fmtMmSs(effectiveMaxSec)} · ${overrun}`;
   const maxAvailSec = props.inspection?.estimatedMaxDurationSec ?? null;
   const usesDirector = props.useAiRanking && props.aiQualityMode !== "fast_rules";
   const durationRisk = maxAvailSec !== null && maxAvailSec < effectiveMinSec;
@@ -224,195 +234,22 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
     props.setMaxDurationSec(total);
   };
 
+  const issues = buildStep1Issues({
+    workflow: "mashup", sourceDir: props.sourcesDir, enableOutro: props.enableOutro,
+    outroPaths: [props.outrosDir, props.portraitOutrosDir, props.landscapeOutrosDir],
+    env: props.env, busyLabel: props.busyLabel, onPickSource: props.onPickSourcesDir,
+    onShowOutro: () => outroRef.current?.focus(), onOpenEnvSetup: props.onOpenEnvSetup,
+  });
+  const blockedReason = issues.find((issue) => issue.severity === "blocker")?.reason;
+  const batchReason = props.batchEnqueueBusy ? "正在逐部加入队列"
+    : props.selectedBatchPaths.length ? undefined : "请先勾选要入队的剧目";
+
   return (
-    <div className="workflow-inputs space-y-5 ios-page-enter" data-testid="mashup-step1">
-      {/* Hero Header */}
-      <div className="muxi-page-header ios-card">
-        <div className="space-y-1">
-          <span className="muxi-eyebrow muxi-eyebrow-purple">
-            <Layers size={11} />
-            <span>多源爆款混剪</span>
-          </span>
-          <h1 className="muxi-page-title mt-2.5 flex items-center gap-2">
-            <span>组合多源素材，设定成片时长</span>
-          </h1>
-          <p className="muxi-page-subtitle">
-            选择同一部剧的多个视频。先检查可用时长，再选择排片模式。
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-expanded={showBank}
-            onClick={() => setShowBank((v) => !v)}
-            className="muxi-pill-action ios-press text-[12px]"
-          >
-            <BookmarkPlus size={13} />
-            <span>前贴/片尾库 ({props.assetBank.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void props.onPickBatchRootDir()}
-            className="ios-btn-tinted ios-press px-3.5 py-1.5 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
-          >
-            <FolderTree size={13} />
-            <span>多剧父目录批量入队</span>
-          </button>
-        </div>
+    <div className="workflow-inputs space-y-4 ios-page-enter" data-testid="mashup-step1">
+      <div className="input-section-title">
+        <h2>组合多源素材，设定成片时长</h2>
+        <ProductionModeSwitch {...mode} />
       </div>
-
-      {/* Optional Asset Bank */}
-      {showBank && (
-        <section className="ios-card muxi-surface p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-semibold">本地前贴 & 片尾资产库（勾选可参与本次混剪）</span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void props.onAddAssetToBank("hook")}
-                className="ios-btn-tinted px-2.5 py-1 text-[11.5px] font-semibold"
-              >
-                + 收藏爆款前贴
-              </button>
-              <button
-                type="button"
-                onClick={() => void props.onAddAssetToBank("outro")}
-                className="ios-btn-glass px-2.5 py-1 text-[11.5px] font-medium"
-              >
-                + 收藏自有片尾
-              </button>
-            </div>
-          </div>
-          {props.assetBank.length === 0 ? (
-            <p className="text-[12px]" style={{ color: "var(--ios-label-3)" }}>
-              暂无收藏素材，可点上方按钮把高转化通用前贴/自有尾卡永久沉淀进库。
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {props.assetBank.map((ast) => {
-                const checked = props.selectedExtraHookIds.includes(ast.id);
-                return (
-                  <div
-                    key={ast.id}
-                    className="ios-subcard px-3 py-2 flex items-center justify-between gap-2 text-[11.5px]"
-                  >
-                    <label className="flex items-center gap-2 min-w-0 cursor-pointer">
-                      {ast.kind === "hook" && (
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) =>
-                            props.setSelectedExtraHookIds(
-                              e.target.checked
-                                ? [...props.selectedExtraHookIds, ast.id]
-                                : props.selectedExtraHookIds.filter((x) => x !== ast.id),
-                            )
-                          }
-                        />
-                      )}
-                      <span
-                        className="text-[10px] font-semibold px-1.5 py-0.5 rounded"
-                        style={
-                          ast.kind === "hook"
-                            ? { background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }
-                            : { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
-                        }
-                      >
-                        {ast.kind === "hook" ? "前贴" : "片尾"}
-                      </span>
-                      <span className="font-semibold truncate">{ast.label}</span>
-                      <span className="text-[10.5px]" style={{ color: "var(--ios-label-3)" }}>
-                        {ast.orientation === "landscape" ? "横屏" : "竖屏"} · {ast.durationSec.toFixed(1)}s
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => void props.onDeleteAssetFromBank(ast.id)}
-                      className="p-1 opacity-60 hover:opacity-100"
-                      title="移出资产库"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Batch Multi-Drama Queue Drawer */}
-      {props.batchFolders.length > 0 && (
-        <section className="ios-card muxi-surface muxi-surface-purple p-4 space-y-3" style={{ border: "1.5px solid var(--ios-purple)" }}>
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-[13.5px] font-bold">
-                批量多剧队列：发现 {props.batchFolders.length} 个剧目子文件夹
-              </div>
-              {props.batchMessage && (
-                <div className="text-[12px]" style={{ color: "var(--ios-blue-text)" }}>
-                  {props.batchMessage}
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              disabled={props.selectedBatchPaths.length === 0 || props.batchEnqueueBusy}
-              onClick={() => void props.onEnqueueBatchJobs()}
-              className="ios-btn-primary ios-press px-4 py-2 text-[12.5px] font-semibold disabled:opacity-40"
-            >
-              {props.batchEnqueueBusy && <Loader2 size={12} className="animate-spin inline mr-1" />}
-              一键全部加入后台并发队列 ({props.selectedBatchPaths.length} 部剧)
-            </button>
-          </div>
-          {props.batchEnqueueResult && (
-            <div
-              className="rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
-              style={{ background: "var(--ios-subcard)", color: "var(--ios-label-2)" }}
-              data-testid="mashup-batch-result"
-            >
-              <div className="font-semibold">
-                成功 {props.batchEnqueueResult.succeeded.length} 部 / 失败 {props.batchEnqueueResult.failed.length} 部
-              </div>
-              <div>{props.batchEnqueueResult.message}</div>
-            </div>
-          )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-56 overflow-y-auto ios-scroll">
-            {props.batchFolders.map((item) => {
-              const checked = props.selectedBatchPaths.includes(item.folderPath);
-              return (
-                <label
-                  key={item.folderPath}
-                  className="ios-subcard px-3 py-2 flex items-center justify-between gap-2 text-[12px] cursor-pointer"
-                  style={checked ? { boxShadow: "inset 0 0 0 1px var(--ios-blue)" } : undefined}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) =>
-                        props.setSelectedBatchPaths(
-                          e.target.checked
-                            ? [...props.selectedBatchPaths, item.folderPath]
-                            : props.selectedBatchPaths.filter((x) => x !== item.folderPath),
-                        )
-                      }
-                    />
-                    <span className="font-semibold truncate">《{item.guessedDramaTitle}》</span>
-                    <span className="text-[10.5px] font-mono shrink-0" style={{ color: "var(--ios-label-3)" }}>
-                      [{item.folderName}]
-                    </span>
-                  </span>
-                  <span className="text-[11px] shrink-0 tabular-nums" style={{ color: "var(--ios-label-2)" }}>
-                    {item.videoCount} 源 · {item.totalSizeMb}MB
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       {/* Card 1: Source Footage & Outro Pool */}
       <section
@@ -438,42 +275,28 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
           <span>{props.inspecting ? "检查中…" : props.inspection
             ? `已检查 ${props.inspection.totalFiles} 个文件` : "可拖入素材文件夹"}</span>
         </div>
-        <div className="mashup-paths grid grid-cols-12 gap-3 items-end">
-          <div className="col-span-8 space-y-1">
-            <label className="text-[12px] font-semibold block" htmlFor="mashup-sources">素材目录 · 必填</label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                id="mashup-sources"
-                value={props.sourcesDir}
-                onChange={(e) => props.setSourcesDir(e.target.value)}
-                onBlur={() => {
-                  if (props.sourcesDir.trim()) void props.onInspect(props.sourcesDir);
-                }}
-                placeholder="拖入、选择或粘贴包含同剧多条原片的文件夹路径…"
-                className="ios-input flex-1 px-3 py-2 text-[12.5px] font-mono select-text"
-              />
-              <button
-                type="button"
-                onClick={() => void props.onPickSourcesDir()}
-                className="ios-btn-tinted ios-press px-3.5 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 shrink-0"
-              >
-                <FolderOpen size={14} />
-                <span>选择目录</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="col-span-4 space-y-1">
-            <label className="text-[12px] font-semibold block" htmlFor="mashup-title">剧名（用于导出命名）</label>
+        <div className="space-y-1">
+          <label className="text-[12px] font-semibold block" htmlFor="mashup-sources">素材目录 · 必填</label>
+          <div className="flex gap-2">
             <input
               type="text"
-              id="mashup-title"
-              value={props.customDramaTitle}
-              onChange={(e) => props.setCustomDramaTitle(e.target.value)}
-              placeholder="自动从文件名识别，可手改"
-              className="ios-input w-full px-3 py-2 text-[12.5px] select-text"
+              id="mashup-sources"
+              value={props.sourcesDir}
+              onChange={(e) => props.setSourcesDir(e.target.value)}
+              onBlur={() => {
+                if (props.sourcesDir.trim()) void props.onInspect(props.sourcesDir);
+              }}
+              placeholder="拖入、选择或粘贴包含同剧多条原片的文件夹路径…"
+              className="ios-input min-w-0 flex-1 px-3 py-2 text-[12.5px] font-mono select-text"
             />
+            <button
+              type="button"
+              onClick={() => void props.onPickSourcesDir()}
+              className="ios-btn-tinted ios-press px-3.5 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 shrink-0"
+            >
+              <FolderOpen size={14} />
+              <span>选择目录</span>
+            </button>
           </div>
         </div>
 
@@ -514,7 +337,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-[12.5px] font-bold">自有 CTA 片尾设置</span>
-              {props.enableOutro && props.inspection && (
+              {props.enableOutro && props.inspection && props.inspection.outros.length > 0 && (
                 <span
                   className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
                   style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
@@ -527,6 +350,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                aria-pressed={props.enableOutro}
                 onClick={() => {
                   props.setEnableOutro(true);
                   triggerOutroInspect({});
@@ -542,6 +366,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
               </button>
               <button
                 type="button"
+                aria-pressed={!props.enableOutro}
                 onClick={() => {
                   props.setEnableOutro(false);
                   if (props.sourcesDir.trim()) void props.onInspect(props.sourcesDir, { enableOutro: false });
@@ -565,6 +390,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                   剥离同行尾卡后，根据每条素材横竖画幅自动匹配对应的竖屏 / 横屏片尾：
                 </span>
                 <select
+                  aria-label="片尾画幅匹配方式"
                   value={props.outroSelectionMode}
                   onChange={(e) => {
                     const mode = e.target.value as MashupOutroSelectionMode;
@@ -620,6 +446,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                   </div>
                   <input
                     type="text"
+                    aria-label="竖屏片尾视频文件或文件夹路径"
                     value={props.portraitOutrosDir}
                     onChange={(e) => props.setPortraitOutrosDir(e.target.value)}
                     onBlur={() =>
@@ -660,6 +487,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                   </div>
                   <input
                     type="text"
+                    aria-label="横屏片尾视频文件或文件夹路径"
                     value={props.landscapeOutrosDir}
                     onChange={(e) => props.setLandscapeOutrosDir(e.target.value)}
                     onBlur={() =>
@@ -684,6 +512,8 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
                 </span>
                 <input
                   type="text"
+                  ref={outroRef}
+                  aria-label="统一片尾池目录"
                   value={props.outrosDir}
                   onChange={(e) => props.setOutrosDir(e.target.value)}
                   onBlur={() => props.outrosDir.trim() && triggerOutroInspect({})}
@@ -711,7 +541,7 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
             className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
             style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
           >
-            {fmtMmSs(effectiveMinSec)} – {fmtMmSs(effectiveMaxSec)} · 句尾可顺延 {props.softMaxOverrunSec}s
+            {durationSummary}
           </span>
         </div>
 
@@ -753,269 +583,10 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
           })}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-          <label className="md:col-span-3 space-y-1">
-            <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-              时长控制模式
-            </span>
-            <select
-              value={props.durationMode}
-              onChange={(e) => {
-                const nextMode = e.target.value as MashupDurationMode;
-                props.setDurationMode(nextMode);
-                if (nextMode === "target_exact") {
-                  applyTargetExactDurationRange(
-                    props,
-                    props.targetDurationSec,
-                    props.durationToleranceSec,
-                  );
-                }
-              }}
-              className="ios-input w-full px-2.5 py-1.5 text-[12px]"
-            >
-              <option value="strict_range">严格区间硬控（推荐）</option>
-              <option value="staggered_ladder">区间内短/中/长阶梯错落</option>
-              <option value="target_exact">统一精准时长（±容差）</option>
-            </select>
-          </label>
-
-          {props.durationMode === "target_exact" ? (
-            <>
-              <label className="md:col-span-3 space-y-1">
-                <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-                  目标时长（秒，≥120）
-                </span>
-                <input
-                  type="number"
-                  min={120}
-                  max={900}
-                  step={10}
-                  value={props.targetDurationSec}
-                  onChange={(e) => {
-                    const v = Math.max(120, Number(e.target.value) || 180);
-                    props.setTargetDurationSec(v);
-                    applyTargetExactDurationRange(props, v, props.durationToleranceSec);
-                  }}
-                  className="ios-input w-full px-2.5 py-1.5 text-[12px] tabular-nums font-mono"
-                />
-              </label>
-              <label className="md:col-span-2 space-y-1">
-                <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-                  容差 (±秒)
-                </span>
-                <input
-                  type="number"
-                  min={5}
-                  max={90}
-                  step={5}
-                  value={props.durationToleranceSec}
-                  onChange={(e) => {
-                    const tolerance = Math.max(5, Math.min(90, Number(e.target.value) || 15));
-                    props.setDurationToleranceSec(tolerance);
-                    applyTargetExactDurationRange(props, props.targetDurationSec, tolerance);
-                  }}
-                  className="ios-input w-full px-2.5 py-1.5 text-[12px] tabular-nums font-mono"
-                />
-              </label>
-            </>
-          ) : (
-            <>
-              <div className="md:col-span-3 space-y-1">
-                <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-                  最短硬下限（≥2分00秒）
-                </span>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={2}
-                    max={15}
-                    value={Math.floor(effectiveMinSec / 60)}
-                    onChange={(e) => setMinParts(Number(e.target.value) || 2, effectiveMinSec % 60)}
-                    className="ios-input w-14 px-2 py-1.5 text-[12px] tabular-nums text-center font-mono"
-                  />
-                  <span className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>分</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={59}
-                    step={5}
-                    value={effectiveMinSec % 60}
-                    onChange={(e) => setMinParts(Math.floor(effectiveMinSec / 60), Number(e.target.value) || 0)}
-                    className="ios-input w-14 px-2 py-1.5 text-[12px] tabular-nums text-center font-mono"
-                  />
-                  <span className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>秒</span>
-                </div>
-              </div>
-
-              <div className="md:col-span-3 space-y-1">
-                <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-                  目标最长上限
-                </span>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={2}
-                    max={25}
-                    value={Math.floor(effectiveMaxSec / 60)}
-                    onChange={(e) => setMaxParts(Number(e.target.value) || 4, effectiveMaxSec % 60)}
-                    className="ios-input w-14 px-2 py-1.5 text-[12px] tabular-nums text-center font-mono"
-                  />
-                  <span className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>分</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={59}
-                    step={5}
-                    value={effectiveMaxSec % 60}
-                    onChange={(e) => setMaxParts(Math.floor(effectiveMaxSec / 60), Number(e.target.value) || 0)}
-                    className="ios-input w-14 px-2 py-1.5 text-[12px] tabular-nums text-center font-mono"
-                  />
-                  <span className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>秒</span>
-                </div>
-              </div>
-            </>
-          )}
-
-          <label className="md:col-span-3 space-y-1">
-            <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-              上限小幅顺延缓冲（保完整悬念）
-            </span>
-            <select
-              value={props.softMaxOverrunSec}
-              onChange={(e) => props.setSoftMaxOverrunSec(Number(e.target.value))}
-              className="ios-input w-full px-2.5 py-1.5 text-[12px]"
-            >
-              <option value={0}>严卡上限 (+0秒)</option>
-              <option value={15}>小幅顺延 (+15秒)</option>
-              <option value={20}>自然悬念缓冲 (+20秒 · 推荐)</option>
-              <option value={30}>宽松顺延 (+30秒)</option>
-            </select>
-          </label>
-        </div>
-
-        {durationRisk && (
-          <div
-            className="rounded-xl px-3 py-2 text-[11.5px] flex items-center gap-2"
-            style={{ background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }}
-          >
-            <AlertTriangle size={14} className="shrink-0" />
-            <span>
-              当前目录最长单源约 {fmtMmSs(props.inspection?.maxSingleSourceSec ?? 0)}（含前贴/片尾上限约 {fmtMmSs(maxAvailSec ?? 0)}），低于你设定的最短时长 {fmtMmSs(effectiveMinSec)}，建议补充更长的源片，或在不低于 2:00 的前提下调低时长下限。
-            </span>
-          </div>
-        )}
-      </section>
-
-      {/* Card 3: AI Director Depth, Compatibility Splice Policy & Launch */}
-      <section className="ios-card p-5 space-y-4">
-        <div className="input-section-title">
-          <h2><span>03</span>选择分析模式与画幅</h2>
-          {props.env && !props.env.aiConfigured && (
-            <button
-              type="button"
-              onClick={props.onOpenSettings}
-              className="text-[11.5px] font-semibold px-2.5 py-1 rounded-full ios-press"
-              style={{ background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }}
-            >
-              未配置云端模型 · 打开设置
-            </button>
-          )}
-        </div>
-
-        {/* AI Quality Mode Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-          {[
-            {
-              id: "director_deep" as const,
-              icon: Cpu,
-              title: "满血 AI 导演（推荐）",
-              desc: "结合语音和字幕分析剧情，按时长配对并复核切点。",
-            },
-            {
-              id: "vision_director" as const,
-              icon: Eye,
-              title: "视觉+文本双模态导演",
-              desc: "增加前贴与结尾的画面复核，需使用支持视觉的模型。",
-            },
-            {
-              id: "fast_rules" as const,
-              icon: Layers,
-              title: "离线本地快速模式",
-              desc: "依据本地字幕、静音和时长规则排片，无需云端模型。",
-            },
-          ].map((opt) => {
-            const Icon = opt.icon;
-            const active =
-              (props.useAiRanking ? props.aiQualityMode : "fast_rules") === opt.id;
-            return (
-              <button
-                key={opt.id}
-                aria-pressed={active}
-                type="button"
-                onClick={() => {
-                  props.setAiQualityMode(opt.id);
-                  props.setUseAiRanking(opt.id !== "fast_rules");
-                }}
-                className="analysis-choice ios-press text-left p-3 rounded-2xl space-y-1"
-                style={
-                  active
-                    ? {
-                        background: "var(--ios-ai-tint)",
-                        boxShadow: "inset 0 0 0 1.5px var(--ios-purple)",
-                      }
-                    : {
-                        background: "var(--ios-inset)",
-                        boxShadow: "inset 0 0 0 1px var(--ios-separator)",
-                      }
-                }
-              >
-                <div className="text-[12.5px] font-bold flex items-center gap-1.5">
-                  <Icon size={13} />
-                  <span>{opt.title}</span>
-                </div>
-                <div className="text-[11px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-                  {opt.desc}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Secondary strategy controls */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t" style={{ borderColor: "var(--ios-separator)" }}>
+        <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1">
             <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-              中段换源策略（防廉价拼接感）
-            </span>
-            <select
-              value={props.splicePolicy}
-              onChange={(e) => props.setSplicePolicy(e.target.value as MashupSplicePolicy)}
-              className="ios-input w-full px-2.5 py-1.5 text-[12px]"
-            >
-              <option value="smart_compatible">智能兼容 + 长源顺延续长（推荐）</option>
-              <option value="relay_extend_only">仅在不够长时顺延接力长合集</option>
-              <option value="no_mid_splice">纯高清单主源（零中段硬切）</option>
-            </select>
-          </label>
-
-          <label className="space-y-1">
-            <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-              去重渲染强度
-            </span>
-            <select
-              value={props.depthMode}
-              onChange={(e) => props.setDepthMode(e.target.value as MashupDepthMode)}
-              className="ios-input w-full px-2.5 py-1.5 text-[12px]"
-            >
-              <option value="deep_remix">深度去重（保调微变速+101–103%微缩放+色域）</option>
-              <option value="hook_swap">极速原画（1.00x 原画直出）</option>
-              <option value="long_mine">长合集深挖（多档倒叙高光）</option>
-            </select>
-          </label>
-
-          <label className="space-y-1">
-            <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
-              画幅策略（根治双黑边）
+              画幅策略
             </span>
             <select
               value={props.orientationMode}
@@ -1043,33 +614,490 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <div className="flex flex-wrap items-center gap-4 text-[12px]">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={props.enableTransitionWhoosh}
-                onChange={(e) => props.setEnableTransitionWhoosh(e.target.checked)}
-              />
-              <span>前贴切换垫入轻转场音效</span>
-            </label>
-            {hookAssets.length > 0 && props.selectedExtraHookIds.length > 0 && (
-              <span className="text-[11px] font-semibold" style={{ color: "var(--ios-ai-text)" }}>
-                + 已挂载 {props.selectedExtraHookIds.length} 条库内前贴
-              </span>
-            )}
+        {durationRisk && (
+          <div
+            className="rounded-xl px-3 py-2 text-[11.5px] flex items-center gap-2"
+            style={{ background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }}
+          >
+            <AlertTriangle size={14} className="shrink-0" />
+            <span>
+              当前目录最长单源约 {fmtMmSs(props.inspection?.maxSingleSourceSec ?? 0)}（含前贴/片尾上限约 {fmtMmSs(maxAvailSec ?? 0)}），低于你设定的最短时长 {fmtMmSs(effectiveMinSec)}，建议补充更长的源片，或在不低于 2:00 的前提下调低时长下限。
+            </span>
           </div>
-        </div>
-
-        <div className="text-[11px] flex items-center gap-1.5" style={{ color: "var(--ios-label-3)" }}>
-          <ShieldCheck size={12} />
-          <span>排片时可缩小到后台，继续处理其他项目。</span>
-        </div>
+        )}
       </section>
 
+      <Step1AdvancedSettings
+        mode={mode.value}
+        summary={`${usesDirector ? "AI 导演" : "离线本地"} · 时长控制、换源策略、前贴与批量排片`}
+      >
+        <section className="ios-card p-5 space-y-4">
+          <div className="input-section-title">
+            <h2>剧名与自定义时长</h2>
+          </div>
+          <div className="space-y-1">
+            <label className="text-[12px] font-semibold block" htmlFor="mashup-title">剧名（用于导出命名）</label>
+            <input
+              type="text"
+              id="mashup-title"
+              value={props.customDramaTitle}
+              onChange={(e) => props.setCustomDramaTitle(e.target.value)}
+              placeholder="自动从文件名识别，可手改"
+              className="ios-input w-full px-3 py-2 text-[12.5px] select-text"
+            />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <label className="md:col-span-3 space-y-1">
+              <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                时长控制模式
+              </span>
+              <select
+                value={props.durationMode}
+                onChange={(e) => {
+                  const nextMode = e.target.value as MashupDurationMode;
+                  props.setDurationMode(nextMode);
+                  if (nextMode === "target_exact") {
+                    applyTargetExactDurationRange(
+                      props,
+                      props.targetDurationSec,
+                      props.durationToleranceSec,
+                    );
+                  }
+                }}
+                className="ios-input w-full px-2.5 py-1.5 text-[12px]"
+              >
+                <option value="strict_range">严格区间（推荐）</option>
+                <option value="staggered_ladder">区间内短/中/长阶梯错落</option>
+                <option value="target_exact">统一精准时长（±容差）</option>
+              </select>
+            </label>
+
+            {props.durationMode === "target_exact" ? (
+              <>
+                <label className="md:col-span-3 space-y-1">
+                  <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                    目标时长（秒，≥120）
+                  </span>
+                  <input
+                    type="number"
+                    min={120}
+                    max={900}
+                    step={10}
+                    value={props.targetDurationSec}
+                    onChange={(e) => {
+                      const v = Math.max(120, Number(e.target.value) || 180);
+                      props.setTargetDurationSec(v);
+                      applyTargetExactDurationRange(props, v, props.durationToleranceSec);
+                    }}
+                    className="ios-input w-full px-2.5 py-1.5 text-[12px] tabular-nums font-mono"
+                  />
+                </label>
+                <label className="md:col-span-2 space-y-1">
+                  <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                    容差 (±秒)
+                  </span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={90}
+                    step={5}
+                    value={props.durationToleranceSec}
+                    onChange={(e) => {
+                      const tolerance = Math.max(5, Math.min(90, Number(e.target.value) || 15));
+                      props.setDurationToleranceSec(tolerance);
+                      applyTargetExactDurationRange(props, props.targetDurationSec, tolerance);
+                    }}
+                    className="ios-input w-full px-2.5 py-1.5 text-[12px] tabular-nums font-mono"
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <div className="md:col-span-3 space-y-1">
+                  <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                    最短硬下限（≥2分00秒）
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={2}
+                      max={15}
+                      value={Math.floor(effectiveMinSec / 60)}
+                      onChange={(e) => setMinParts(Number(e.target.value) || 2, effectiveMinSec % 60)}
+                      className="ios-input w-14 px-2 py-1.5 text-[12px] tabular-nums text-center font-mono"
+                    />
+                    <span className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>分</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={59}
+                      step={5}
+                      value={effectiveMinSec % 60}
+                      onChange={(e) => setMinParts(Math.floor(effectiveMinSec / 60), Number(e.target.value) || 0)}
+                      className="ios-input w-14 px-2 py-1.5 text-[12px] tabular-nums text-center font-mono"
+                    />
+                    <span className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>秒</span>
+                  </div>
+                </div>
+
+                <div className="md:col-span-3 space-y-1">
+                  <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                    目标最长上限
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={2}
+                      max={25}
+                      value={Math.floor(effectiveMaxSec / 60)}
+                      onChange={(e) => setMaxParts(Number(e.target.value) || 4, effectiveMaxSec % 60)}
+                      className="ios-input w-14 px-2 py-1.5 text-[12px] tabular-nums text-center font-mono"
+                    />
+                    <span className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>分</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={59}
+                      step={5}
+                      value={effectiveMaxSec % 60}
+                      onChange={(e) => setMaxParts(Math.floor(effectiveMaxSec / 60), Number(e.target.value) || 0)}
+                      className="ios-input w-14 px-2 py-1.5 text-[12px] tabular-nums text-center font-mono"
+                    />
+                    <span className="text-[11px]" style={{ color: "var(--ios-label-3)" }}>秒</span>
+                  </div>
+                </div>
+              </>
+            )}
+
+            <label className="md:col-span-3 space-y-1">
+              <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                上限小幅顺延缓冲（保完整悬念）
+              </span>
+              <select
+                value={props.softMaxOverrunSec}
+                onChange={(e) => props.setSoftMaxOverrunSec(Number(e.target.value))}
+                className="ios-input w-full px-2.5 py-1.5 text-[12px]"
+              >
+                <option value={0}>严卡上限 (+0秒)</option>
+                <option value={15}>小幅顺延 (+15秒)</option>
+                <option value={20}>自然悬念缓冲 (+20秒 · 推荐)</option>
+                <option value={30}>宽松顺延 (+30秒)</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <section className="ios-card p-5 space-y-4">
+          <div className="input-section-title">
+            <h2>分析模式与换源策略</h2>
+            {props.env && !props.env.aiConfigured && (
+              <button
+                type="button"
+                onClick={props.onOpenSettings}
+                className="text-[11.5px] font-semibold px-2.5 py-1 rounded-full ios-press"
+                style={{ background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }}
+              >
+                未配置云端模型 · 打开设置
+              </button>
+            )}
+          </div>
+
+          {/* AI Quality Mode Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {[
+              {
+                id: "director_deep" as const,
+                icon: Cpu,
+                title: "满血 AI 导演（推荐）",
+                desc: "结合语音和字幕分析剧情，按时长配对并复核切点。",
+              },
+              {
+                id: "vision_director" as const,
+                icon: Eye,
+                title: "视觉+文本双模态导演",
+                desc: "增加前贴与结尾的画面复核，需使用支持视觉的模型。",
+              },
+              {
+                id: "fast_rules" as const,
+                icon: Layers,
+                title: "离线本地快速模式",
+                desc: "依据本地字幕、静音和时长规则排片，无需云端模型。",
+              },
+            ].map((opt) => {
+              const Icon = opt.icon;
+              const active =
+                (props.useAiRanking ? props.aiQualityMode : "fast_rules") === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  aria-pressed={active}
+                  type="button"
+                  onClick={() => {
+                    props.setAiQualityMode(opt.id);
+                    props.setUseAiRanking(opt.id !== "fast_rules");
+                  }}
+                  className="analysis-choice ios-press text-left p-3 rounded-2xl space-y-1"
+                  style={
+                    active
+                      ? {
+                          background: "var(--ios-ai-tint)",
+                          boxShadow: "inset 0 0 0 1.5px var(--ios-purple)",
+                        }
+                      : {
+                          background: "var(--ios-inset)",
+                          boxShadow: "inset 0 0 0 1px var(--ios-separator)",
+                        }
+                  }
+                >
+                  <div className="text-[12.5px] font-bold flex items-center gap-1.5">
+                    <Icon size={13} />
+                    <span>{opt.title}</span>
+                  </div>
+                  <div className="text-[11px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
+                    {opt.desc}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Secondary strategy controls */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t" style={{ borderColor: "var(--ios-separator)" }}>
+            <label className="space-y-1">
+              <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                中段换源策略（防廉价拼接感）
+              </span>
+              <select
+                value={props.splicePolicy}
+                onChange={(e) => props.setSplicePolicy(e.target.value as MashupSplicePolicy)}
+                className="ios-input w-full px-2.5 py-1.5 text-[12px]"
+              >
+                <option value="smart_compatible">智能兼容 + 长源顺延续长（推荐）</option>
+                <option value="relay_extend_only">仅在不够长时顺延接力长合集</option>
+                <option value="no_mid_splice">纯高清单主源（零中段硬切）</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-[11px] font-semibold block" style={{ color: "var(--ios-label-2)" }}>
+                去重渲染强度
+              </span>
+              <select
+                value={props.depthMode}
+                onChange={(e) => props.setDepthMode(e.target.value as MashupDepthMode)}
+                className="ios-input w-full px-2.5 py-1.5 text-[12px]"
+              >
+                <option value="deep_remix">深度去重（保调微变速+101–103%微缩放+色域）</option>
+                <option value="hook_swap">极速原画（1.00x 原画直出）</option>
+                <option value="long_mine">长合集深挖（多档倒叙高光）</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <div className="flex flex-wrap items-center gap-4 text-[12px]">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={props.enableTransitionWhoosh}
+                  onChange={(e) => props.setEnableTransitionWhoosh(e.target.checked)}
+                />
+                <span>前贴切换垫入轻转场音效</span>
+              </label>
+              {hookAssets.length > 0 && props.selectedExtraHookIds.length > 0 && (
+                <span className="text-[11px] font-semibold" style={{ color: "var(--ios-ai-text)" }}>
+                  + 已挂载 {props.selectedExtraHookIds.length} 条库内前贴
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="text-[11px] flex items-center gap-1.5" style={{ color: "var(--ios-label-3)" }}>
+            <ShieldCheck size={12} />
+            <span>排片时可缩小到后台，继续处理其他项目。</span>
+          </div>
+        </section>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={showBank}
+            onClick={() => setShowBank((v) => !v)}
+            className="muxi-pill-action ios-press text-[12px]"
+          >
+            <BookmarkPlus size={13} />
+            <span>前贴/片尾库 ({props.assetBank.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void props.onPickBatchRootDir()}
+            className="ios-btn-tinted ios-press px-3.5 py-1.5 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
+          >
+            <FolderTree size={13} />
+            <span>多剧父目录批量入队</span>
+          </button>
+        </div>
+
+        {/* Optional Asset Bank */}
+        {showBank && (
+          <section className="ios-card muxi-surface p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold">本地前贴 & 片尾资产库（勾选可参与本次混剪）</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void props.onAddAssetToBank("hook")}
+                  className="ios-btn-tinted px-2.5 py-1 text-[11.5px] font-semibold"
+                >
+                  + 收藏爆款前贴
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void props.onAddAssetToBank("outro")}
+                  className="ios-btn-glass px-2.5 py-1 text-[11.5px] font-medium"
+                >
+                  + 收藏自有片尾
+                </button>
+              </div>
+            </div>
+            {props.assetBank.length === 0 ? (
+              <p className="text-[12px]" style={{ color: "var(--ios-label-3)" }}>
+                暂无收藏素材，可点上方按钮把高转化通用前贴/自有尾卡永久沉淀进库。
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {props.assetBank.map((ast) => {
+                  const checked = props.selectedExtraHookIds.includes(ast.id);
+                  return (
+                    <div
+                      key={ast.id}
+                      className="ios-subcard px-3 py-2 flex items-center justify-between gap-2 text-[11.5px]"
+                    >
+                      <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                        {ast.kind === "hook" && (
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              props.setSelectedExtraHookIds(
+                                e.target.checked
+                                  ? [...props.selectedExtraHookIds, ast.id]
+                                  : props.selectedExtraHookIds.filter((x) => x !== ast.id),
+                              )
+                            }
+                          />
+                        )}
+                        <span
+                          className="text-[10px] font-semibold px-1.5 py-0.5 rounded"
+                          style={
+                            ast.kind === "hook"
+                              ? { background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }
+                              : { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
+                          }
+                        >
+                          {ast.kind === "hook" ? "前贴" : "片尾"}
+                        </span>
+                        <span className="font-semibold truncate">{ast.label}</span>
+                        <span className="text-[10.5px]" style={{ color: "var(--ios-label-3)" }}>
+                          {ast.orientation === "landscape" ? "横屏" : "竖屏"} · {ast.durationSec.toFixed(1)}s
+                        </span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void props.onDeleteAssetFromBank(ast.id)}
+                        className="p-1 opacity-60 hover:opacity-100"
+                        title="移出资产库"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Batch Multi-Drama Queue Drawer */}
+        {props.batchFolders.length > 0 && (
+          <section className="ios-card muxi-surface muxi-surface-purple p-4 space-y-3" style={{ border: "1.5px solid var(--ios-purple)" }}>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[13.5px] font-bold">
+                  批量多剧队列：发现 {props.batchFolders.length} 个剧目子文件夹
+                </div>
+                {props.batchMessage && (
+                  <div className="text-[12px]" style={{ color: "var(--ios-blue-text)" }}>
+                    {props.batchMessage}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(batchReason)}
+                title={batchReason}
+                aria-describedby={batchReason ? `${reasonId}-batch` : undefined}
+                onClick={() => void props.onEnqueueBatchJobs()}
+                className="ios-btn-primary ios-press px-4 py-2 text-[12.5px] font-semibold disabled:opacity-40"
+              >
+                {props.batchEnqueueBusy && <Loader2 size={12} className="animate-spin inline mr-1" />}
+                一键全部加入后台并发队列 ({props.selectedBatchPaths.length} 部剧)
+              </button>
+            </div>
+            <DisabledReasonHint id={`${reasonId}-batch`} reason={batchReason} />
+            {props.batchEnqueueResult && (
+              <div
+                className="rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
+                style={{ background: "var(--ios-subcard)", color: "var(--ios-label-2)" }}
+                data-testid="mashup-batch-result"
+              >
+                <div className="font-semibold">
+                  成功 {props.batchEnqueueResult.succeeded.length} 部 / 失败 {props.batchEnqueueResult.failed.length} 部
+                </div>
+                <div>{props.batchEnqueueResult.message}</div>
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-56 overflow-y-auto ios-scroll">
+              {props.batchFolders.map((item) => {
+                const checked = props.selectedBatchPaths.includes(item.folderPath);
+                return (
+                  <label
+                    key={item.folderPath}
+                    className="ios-subcard px-3 py-2 flex items-center justify-between gap-2 text-[12px] cursor-pointer"
+                    style={checked ? { boxShadow: "inset 0 0 0 1px var(--ios-blue)" } : undefined}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          props.setSelectedBatchPaths(
+                            e.target.checked
+                              ? [...props.selectedBatchPaths, item.folderPath]
+                              : props.selectedBatchPaths.filter((x) => x !== item.folderPath),
+                          )
+                        }
+                      />
+                      <span className="font-semibold truncate">《{item.guessedDramaTitle}》</span>
+                      <span className="text-[10.5px] font-mono shrink-0" style={{ color: "var(--ios-label-3)" }}>
+                        [{item.folderName}]
+                      </span>
+                    </span>
+                    <span className="text-[11px] shrink-0 tabular-nums" style={{ color: "var(--ios-label-2)" }}>
+                      {item.videoCount} 源 · {item.totalSizeMb}MB
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </Step1AdvancedSettings>
+
+      <GateBlockerBanner issues={issues} reasonId={reasonId} />
       <div className="launch-bar" role="group" aria-label="混剪排片确认">
         <div role="status">
-          <strong>{props.clipCount} 条混剪 · 单条 {fmtMmSs(effectiveMinSec)} – {fmtMmSs(effectiveMaxSec)}</strong>
+          <strong>{props.clipCount} 条混剪 · 单条{durationSummary}</strong>
           <p className={durationRisk ? "tone-warn" : undefined}>
             {!props.sourcesDir.trim() ? "选择同剧素材目录后即可排片" : props.inspecting ? "正在检查可用时长…"
               : durationRisk ? "可用时长不足，请调整时长下限或补充素材"
@@ -1078,7 +1106,9 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
         </div>
         <button
           type="button"
-          disabled={!props.sourcesDir.trim()}
+          disabled={Boolean(blockedReason)}
+          title={blockedReason}
+          aria-describedby={blockedReason ? reasonId : undefined}
           onClick={() => void props.onGeneratePlan()}
           className="ios-btn-primary muxi-cta ios-press px-6 py-2.5 text-[13.5px] font-semibold flex items-center gap-2 disabled:opacity-40"
         >

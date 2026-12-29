@@ -1125,6 +1125,7 @@ export function solveBestChainForPair(options: {
         if (overlapsHookRange(body.id, arcStartSec, cutPrimary)) continue;
         if (overlapsHookRange(partner.id, partnerStart, e.endSec)) continue;
         if (startsAheadOfFlashHook(body.id, arcStartSec)) continue;
+        if (startsAheadOfFlashHook(partner.id, partnerStart)) continue;
         candidates.push({
           segs: [
             {

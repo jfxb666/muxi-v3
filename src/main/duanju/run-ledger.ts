@@ -429,6 +429,7 @@ export function appendUserMutationDiff(
           coverageAudit: existing.coverageAudit,
           diffs: [...existing.diffs],
           warnings: existing.warnings,
+          ...(existing.aiTelemetry ? { aiTelemetry: existing.aiTelemetry } : {}),
         }
       : {
           sessionId: session.sessionId,

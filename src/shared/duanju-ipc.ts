@@ -8,3 +8,4 @@ export * from "./ipc/series-types";
 export * from "./ipc/mashup-types";
 export * from "./ipc/schemas";
 export * from "./ipc/bridge";
+export * from "./ui-error";

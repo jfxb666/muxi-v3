@@ -62,6 +62,12 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
           .map((element) => [element.tagName, element.clientWidth, element.scrollWidth]));
       expect(overflow).toEqual([]);
     };
+    const enableProMode = async () => {
+      const pro = page.getByRole("group", { name: "生产模式" }).getByRole("button", { name: "专业模式" });
+      if ((await pro.count()) > 0 && (await pro.first().getAttribute("aria-pressed")) !== "true") {
+        await pro.first().click();
+      }
+    };
     for (const [name, theme] of [["深色外观", "dark"], ["二次元黄昏星海主题", "anime"], ["浅色外观", "light"]]) {
       await page.getByRole("button", { name }).click();
       await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", theme);
@@ -86,13 +92,14 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(hardware).toBeChecked();
     await hardware.uncheck();
     await page.getByRole("button", { name: "保存通用偏好" }).click();
-    await expect(page.getByText("通用偏好设置已保存")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "设置分类" }).getByRole("status")).toContainText("通用偏好设置已保存");
     await checkLayout();
     await page.getByRole("button", { name: "关闭弹窗" }).click();
 
     // Verify Entry 2 (Multi-Source Mashup Remixer) renders and navigates back to Home cleanly
     await page.getByTestId("launch-mashup-btn").click();
     await expect(page.getByTestId("mashup-step1")).toBeVisible({ timeout: 10_000 });
+    await enableProMode();
     await expect(page.getByText(/时长硬约束控制台/)).toBeVisible();
     await expect(page.getByText(/满血 AI 导演（推荐）/)).toBeVisible();
     await checkLayout();
@@ -104,6 +111,7 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
 
     // Step 1: Bundled media engine must show ready even on stripped PATH
     await expect(page.getByText("内置媒体引擎就绪")).toBeVisible({ timeout: 20_000 });
+    await enableProMode();
 
     await checkLayout();
 

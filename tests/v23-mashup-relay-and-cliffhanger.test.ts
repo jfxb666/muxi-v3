@@ -916,6 +916,14 @@ describe("v2.3 §4 强悬念结尾引擎 + C1/C2 + I1/I2/I3/I4/I7", () => {
     expect(exact.hardMinSec).toBe(140);
     expect(exact.softUpperSec).toBe(180);
     expect(exact.bounds.maxDurationSec).toBe(160);
+    const clampedExact = resolveEffectiveDurationBounds({
+      durationMode: "target_exact",
+      targetDurationSec: 10,
+      durationToleranceSec: 1,
+      minDurationSec: 100,
+      maxDurationSec: 200,
+    });
+    expect(clampedExact.rawMaxSec).toBeGreaterThanOrEqual(clampedExact.rawMinSec);
     const strict = resolveEffectiveDurationBounds({
       durationMode: "strict_range",
       minDurationSec: 100,
@@ -1904,6 +1912,8 @@ describe("v2.3 §4 强悬念结尾引擎 + C1/C2 + I1/I2/I3/I4/I7", () => {
     expect(afterEdit.totalDurationSec).toBeCloseTo(computeWallClockDurationSec(afterEdit.segments, afterEdit.dedupRecipe.speedRatio), 2);
     expect(afterEdit.totalDurationSec).toBeCloseTo(6 + (100.28 - 8), 2);
     expect(afterEdit.endText).toBe("真正的账还没算清楚呢！");
+    expect(afterEdit.audioCheckOk).toBe(false);
+    expect(afterEdit.audioCheckStatus).toBe("unverified");
     expect(afterEdit.endingHook).toBeDefined();
     expect(afterEdit.endingHook!.endLineText).toBe(afterEdit.endText);
     expect(afterEdit.endingHook!.score).toBeGreaterThan(0);

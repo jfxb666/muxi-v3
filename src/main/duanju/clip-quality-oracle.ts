@@ -335,9 +335,16 @@ export async function auditAndRepairMashupClips(options: {
     if (cached) return cached;
     if (skipAudioDecode) return null;
     if (!fs.existsSync(src.filePath)) return null;
-    const vec = await compute10HzEnergyVector(src.filePath, Math.min(900, src.durationSec), signal);
-    energyVecs.set(src.id, vec);
-    return vec;
+    try {
+      const vec = await compute10HzEnergyVector(src.filePath, Math.min(900, src.durationSec), signal);
+      energyVecs.set(src.id, vec);
+      return vec;
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === "TASK_CANCELLED")) throw err;
+      // A failed decode is evidence failure. Do not cache an empty vector or
+      // silently substitute the planner's precomputed correlation as a pass.
+      return null;
+    }
   };
 
   for (const clip of clips) {
@@ -548,8 +555,9 @@ export async function auditAndRepairMashupClips(options: {
         return b.score - a.score;
       });
       const chosenEndCandidate = endingCandidates[0];
-      const chosenEnd = chosenEndCandidate ? chosenEndCandidate.endSec : cleanEnd;
-      const chosenQuote = chosenEndCandidate ? chosenEndCandidate.quote : quoteForEnd(chosenEnd);
+      if (!chosenEndCandidate) return null;
+      const chosenEnd = chosenEndCandidate.endSec;
+      const chosenQuote = chosenEndCandidate.quote;
       if (!hasAudioEnv && (chosenEnd < candStart + minExtendLen || overlapsFlashHookDrop(chosenEnd))) return null;
       if (chosenEnd < candStart + minExtendLen) return null;
       const beforeDesc = `${prev.sourceId}+${firstDropped.sourceId}`;
@@ -689,6 +697,8 @@ export async function auditAndRepairMashupClips(options: {
           );
           if (
             altMatch &&
+            altMatch.peakR >= 0.62 &&
+            altMatch.peakR >= audioMatch.peakR - 0.05 &&
             Math.abs(altMatch.alignedB - next.trimStartSec) <
               Math.abs(audioMatch.alignedB - next.trimStartSec)
           ) {
@@ -1070,11 +1080,16 @@ export async function auditAndRepairMashupClips(options: {
       // never let lagging Whisper end-timestamps push a verified waveform match off its peak!
       if (isMidSplice && audioLockedSpliceKeys.has(`${prev.sourceId}@${next.sourceId}@${prev.trimEndSec.toFixed(2)}`)) continue;
 
+      const isHookToBodySeam = prev.role === "hook" && next.role === "body" && !isMidSplice;
       const prevSubs = (subtitlesBySourceId.get(prev.sourceId) ?? [])
         .filter(
           (l) =>
             l.absEndSec >= prev.trimEndSec - 4.0 &&
-            (isMidSplice ? isPlayedSpliceLine(l, prev.trimEndSec) : l.absStartSec <= prev.trimEndSec + 0.3),
+            (isMidSplice
+              ? isPlayedSpliceLine(l, prev.trimEndSec)
+              : isHookToBodySeam
+                ? l.absStartSec < prev.trimEndSec
+                : l.absStartSec <= prev.trimEndSec + 0.3),
         )
         .slice(-2);
 
@@ -1097,7 +1112,6 @@ export async function auditAndRepairMashupClips(options: {
       let worstOverlapRatio = 0;
       let firstNonOverlapLine: import("./subtitle-extractor").SubtitleLine | undefined;
       // Only a contiguous repeat prefix may be removed; never swallow a unique line between repeats.
-      const isHookToBodySeam = prev.role === "hook" && next.role === "body" && !isMidSplice;
       const repeatFn = isHookToBodySeam ? hookBodyLinesRepeat : linesRepeatEachOther;
       for (const nl of nextHead) {
         if (isMidSplice && nl.absStartSec > next.trimStartSec + 1.0 && lastOverlapEnd < 0) break;
@@ -1181,8 +1195,13 @@ export async function auditAndRepairMashupClips(options: {
           // Auto-compensate hook->body duration deficit by extending the last body segment cleanly within bodyEndSec!
           const tailBody = [...clip.segments].reverse().find((s) => s.role !== "outro");
           const tailSrc = tailBody ? sourceById.get(tailBody.sourceId) : undefined;
+          const hookForTail = clip.segments[0]?.role === "hook" ? clip.segments[0] : undefined;
+          const sameSourceFlashTail = Boolean(
+            tailBody && hookForTail && tailBody.sourceId === hookForTail.sourceId &&
+            isFlashForwardHookSeg(clip, hookForTail, sources),
+          );
           const deficitRaw = (hardMinSec - newTotal) * clip.dedupRecipe.speedRatio + 0.4;
-          const targetTailEnd = tailBody && tailSrc
+          let targetTailEnd = tailBody && tailSrc
             ? refineCutInAudioSilence(
                 Math.min(tailSrc.bodyEndSec, tailBody.trimEndSec + deficitRaw),
                 audioBySourceId.get(tailSrc.id),
@@ -1190,6 +1209,9 @@ export async function auditAndRepairMashupClips(options: {
                 tailSrc.bodyEndSec,
               )
             : 0;
+          if (sameSourceFlashTail && hookForTail) {
+            targetTailEnd = Math.min(targetTailEnd, hookForTail.trimStartSec + 0.5);
+          }
           const gainOut = tailBody ? (targetTailEnd - tailBody.trimEndSec) / clip.dedupRecipe.speedRatio : 0;
           if (
             tailBody &&

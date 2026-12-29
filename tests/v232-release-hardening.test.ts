@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { runInNewContext } from "node:vm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { exportProvidersRedactedJson, getAiProviderRegistry, upsertAiProvider } from "../src/main/duanju/ai-provider-registry";
 import {
   checkForGitHubUpdates,
   downloadAndLaunchGitHubUpdate,
@@ -22,6 +24,7 @@ function makeTempDir(prefix: string): string {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   closeAppStore();
   setStoreDataDirForTests(null);
   while (tempDirs.length > 0) {
@@ -109,6 +112,71 @@ describe("v2.3.2 release hardening", () => {
   it("requires code signing in the release electron-builder profile", () => {
     const config = fs.readFileSync(path.join(process.cwd(), "electron-builder.release.config.cjs"), "utf8");
     expect(config).toContain("forceCodeSigning: true");
+  });
+
+  it("sets the output directory only in the release profile to avoid merging build arrays twice", () => {
+    const workflow = fs.readFileSync(".github/workflows/release.yml", "utf8");
+    const config = fs.readFileSync("electron-builder.release.config.cjs", "utf8");
+    expect(workflow).toContain("--config electron-builder.release.config.cjs");
+    expect(workflow).not.toContain("--config.directories.output");
+
+    const build = {
+      directories: { output: "default", buildResources: "icons" },
+      files: ["dist/**"],
+      extraResources: ["whisper"],
+      publish: [{ provider: "github" }],
+      win: { target: "nsis" },
+    };
+    const loadPackage = (name: string) => {
+      expect(name).toBe("./package.json");
+      return { build };
+    };
+    const profile = { exports: {}, require: loadPackage };
+    runInNewContext(config, { module: profile, require: loadPackage });
+    expect(profile.exports).toEqual({
+      ...build,
+      directories: { output: "out-release", buildResources: "icons" },
+      win: { target: "nsis", forceCodeSigning: true },
+    });
+  });
+
+  it("uses an exact changelog tag, workspace paths and a newline-terminated checksum", () => {
+    const workflow = fs.readFileSync(".github/workflows/release.yml", "utf8");
+    expect(workflow).toContain("## $escapedTag(?:\\s|$)");
+    expect(workflow).toContain('Join-Path $PWD "CHANGELOG.md"');
+    expect(workflow).toContain('Join-Path $PWD "out-release/RELEASE_NOTES.md"');
+    expect(workflow).not.toMatch(/SHA256SUMS\.txt[^\n]*-NoNewline/);
+  });
+
+  it("redacts sensitive provider headers without changing the stored headers", () => {
+    const dir = makeTempDir("muxi-provider-export-");
+    vi.spyOn(os, "homedir").mockReturnValue(dir);
+    setStoreDataDirForTests(dir);
+    const names = ["Authorization", "X-Api-Key", "x-TOKEN", "X-Secret-Id", "Cookie", "X-Signature"];
+    const customHeaders = {
+      ...Object.fromEntries(names.map((name) => [name, "test-value-alpha"])),
+      "X-Region": "west",
+    };
+    upsertAiProvider({
+      id: "headers-test",
+      name: "Header export",
+      kind: "custom",
+      apiFormat: "openai_chat",
+      baseUrl: "https://example.org/v1",
+      keys: [],
+      models: [],
+      customHeaders,
+      enabled: true,
+    });
+    const { json } = exportProvidersRedactedJson();
+    expect(json).not.toContain("test-value-alpha");
+    const { providers } = JSON.parse(json);
+    expect(providers.find((p: { id: string }) => p.id === "headers-test").headers).toEqual({
+      ...Object.fromEntries(names.map((name) => [name, "[REDACTED]"])),
+      "X-Region": "west",
+    });
+    const stored = getAiProviderRegistry().providers.find((p) => p.id === "headers-test");
+    expect(stored?.customHeaders).toEqual(customHeaders);
   });
 
   it("refuses to launch an installer when the release has no expected SHA-256", async () => {

@@ -1,9 +1,12 @@
 import { NoReviewMatches, ReviewFilters } from "./ReviewFilters";
+import { ReviewTriageBar, useReviewTriage } from "./ReviewTriageBar";
 import { formatBoundaryScore } from "./review-quality";
+import { locksAfterPartialBatch, reconcileLockedClipNos } from "./mashup-step2-review-helpers";
 import { useReviewShortcuts } from "../hooks/useReviewShortcuts";
 import { ArrowRight, Loader2, Lock, Unlock } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { CutPlanSessionDto, SeriesClipPatch } from "../../../shared/duanju-ipc";
+import { toSafeUiError } from "../../../shared/ui-error";
 import { SeriesClipRationale } from "./SeriesClipRationale";
 import { SeriesDirectorOverview } from "./SeriesDirectorOverview";
 import { SeriesPreviewModals } from "./SeriesPreviewModals";
@@ -64,44 +67,41 @@ export function Step2Review({
   const repairingAllRef = useRef(false);
   const [batchAudioBusy, setBatchAudioBusy] = useState(false);
   const batchAudioBusyRef = useRef(false);
-  const [highlightedNo, setHighlightedNo] = useState<number | null>(null);
   const [expandedRationaleNo, setExpandedRationaleNo] = useState<number | null>(null);
   const [reportExpanded, setReportExpanded] = useState(false);
   const preview = useSeriesPreview(session.sessionId, onToast);
   const safeTotal = Math.max(1, session.inspection.totalDurationSec);
-  const { videoPreview, setVideoPreview, lightboxFrame, setLightboxFrame, loadingFrame, handleToggleAudio } = preview;
-  const [lockedRowNos, setLockedRowNos] = useState<number[]>(() =>
+  const { videoPreview, lightboxFrame, loadingFrame, handleToggleAudio, closePreview } = preview;
+  const [localLocks, setLockedRowNos] = useState<number[]>(() =>
     session.rows.filter((r) => r.locked).map((r) => r.no),
   );
   const lockBusyRef = useRef(false);
+  const lockSessionIdRef = useRef(session.sessionId);
+  const pendingLockBatch = useRef<number[] | null>(null);
   const [lockBusy, setLockBusy] = useState(false);
   const [clearingFp, setClearingFp] = useState(false);
   const [waveformTarget, setWaveformTarget] = useState<{ clipNo: number; target: "open" | "end" } | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [filterMode, setFilterMode] = useState<
-    "all" | "locked" | "unlocked" | "ai" | "gate" | "blocked" | "repaired"
-  >("all");
+  const review = useReviewTriage<"unlocked" | "ai" | "gate">(session, localLocks);
+  const { lockedNos: lockedRowNos, selectedNo: highlightedNo, filterMode, setFilterMode, resetFilters } = review;
+  const filteredRows = review.visible.map(item => session.rows[item.index]);
+  const busyId = useId();
+  const busyReason = rerunningAi ? "正在重排方案，请等待完成。"
+    : lockBusy ? "正在保存锁定状态，请等待完成。"
+    : repairingAll ? "正在批量修复和复检，请等待完成。"
+    : repairingClipNo !== null ? `正在修复和复检第 ${repairingClipNo} 条，请等待完成。`
+    : batchAudioBusy ? "正在同步音量，请等待完成。"
+    : clearingFp ? "正在清空防撞库，请等待完成。" : undefined;
+  const busyProps = { disabled: Boolean(busyReason), title: busyReason, "aria-describedby": busyReason ? busyId : undefined };
 
-  useEffect(() => {
-    setLockedRowNos((current) => {
-      const available = new Set(session.rows.map((r) => r.no));
-      return Array.from(new Set([
-        ...current.filter((no) => available.has(no)),
-        ...session.rows.filter((r) => r.locked).map((r) => r.no),
-      ])).sort((a, b) => a - b);
-    });
+  useLayoutEffect(() => {
+    const sessionChanged = lockSessionIdRef.current !== session.sessionId;
+    lockSessionIdRef.current = session.sessionId;
+    const batch = pendingLockBatch.current;
+    setLockedRowNos((current) => reconcileLockedClipNos(current, sessionChanged, session.rows, batch));
   }, [session.sessionId, session.rows]);
 
-  useEffect(() => {
-    if (filterMode === "blocked" && (session.healthSummary?.blockedCount ?? 0) === 0) {
-      setFilterMode("all");
-    } else if (filterMode === "repaired" && (session.healthSummary?.repairedWarnCount ?? 0) === 0) {
-      setFilterMode("all");
-    }
-  }, [filterMode, session.healthSummary?.blockedCount, session.healthSummary?.repairedWarnCount]);
-
   const toggleLockRow = (clipNo: number, nextLocked?: boolean) => {
-    if (lockBusyRef.current || !session.rows.some((r) => r.no === clipNo)) return;
+    if (busyReason || lockBusyRef.current || !session.rows.some((r) => r.no === clipNo)) return;
     const targetLocked = nextLocked ?? !lockedRowNos.includes(clipNo);
     lockBusyRef.current = true;
     setLockBusy(true);
@@ -115,7 +115,7 @@ export function Step2Review({
         setLockedRowNos((prev) =>
           targetLocked ? prev.filter((n) => n !== clipNo) : [...prev, clipNo].sort((a, b) => a - b),
         );
-        onToast?.(`锁定状态保存失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+        onToast?.(`锁定状态保存失败：${toSafeUiError(err).safeMessage}`, "warn");
       })
       .finally(() => {
         lockBusyRef.current = false;
@@ -124,21 +124,25 @@ export function Step2Review({
   };
 
   const toggleAllLocks = () => {
-    const nextLocked = lockedRowNos.length < session.rows.length;
-    const targetNos = nextLocked ? session.rows.map((r) => r.no) : [];
-    if (lockBusyRef.current) return;
+    if (busyReason || lockBusyRef.current) return;
+    const allNos = session.rows.map((row) => row.no);
+    const nextLocked = lockedRowNos.length < allNos.length;
+    const succeeded = new Set<number>();
+    pendingLockBatch.current = allNos;
     lockBusyRef.current = true;
     setLockBusy(true);
-    setLockedRowNos(targetNos);
+    setLockedRowNos(nextLocked ? allNos : []);
     void (async () => {
       try {
-        for (const clipNo of session.rows.map((r) => r.no)) {
+        for (const clipNo of allNos) {
           await onUpdateRows({ clipNo, locked: nextLocked });
+          succeeded.add(clipNo);
         }
       } catch (err) {
-        setLockedRowNos(session.rows.filter((r) => r.locked).map((r) => r.no));
-        onToast?.(`批量锁定保存失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+        setLockedRowNos(locksAfterPartialBatch(allNos, lockedRowNos, succeeded, nextLocked));
+        onToast?.(`批量锁定保存失败：${toSafeUiError(err).safeMessage}`, "warn");
       } finally {
+        pendingLockBatch.current = null;
         lockBusyRef.current = false;
         setLockBusy(false);
       }
@@ -151,7 +155,7 @@ export function Step2Review({
       const res = await window.muxi.clearPublishedFingerprints(session.dramaTitle, "series");
       onToast?.(`已清空《${session.dramaTitle}》历史防撞库指纹（${res.cleared} 条），下次排片可全量重刷`, "success");
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
       setClearingFp(false);
     }
@@ -159,8 +163,12 @@ export function Step2Review({
 
   const runClipRepair = async (clipNo: number) => {
     if (!onRepairClipHealth) return;
-    if (repairingAllRef.current || repairingClipRef.current !== null) {
-      onToast?.("已有修复/复检任务正在处理，请等待完成后再操作", "info");
+    if (busyReason || lockBusyRef.current || repairingAllRef.current || repairingClipRef.current !== null) {
+      onToast?.(busyReason ?? "请等待当前操作完成。", "info");
+      return;
+    }
+    if (lockedRowNos.includes(clipNo)) {
+      onToast?.(`请先解锁第 ${clipNo} 条再修复。`, "info");
       return;
     }
     repairingClipRef.current = clipNo;
@@ -170,7 +178,7 @@ export function Step2Review({
       onToast?.(`第 ${clipNo} 条已完成体检与自动修复/复检`, "success");
     } catch (err) {
       onToast?.(
-        `第 ${clipNo} 条修复/复检失败：${err instanceof Error ? err.message : String(err)}`,
+        `第 ${clipNo} 条修复/复检失败：${toSafeUiError(err).safeMessage}`,
         "warn",
       );
     } finally {
@@ -181,17 +189,23 @@ export function Step2Review({
 
   const runRepairAll = async () => {
     if (!onRepairAllHealth) return;
-    if (repairingAllRef.current || repairingClipRef.current !== null) {
-      onToast?.("已有修复/复检任务正在处理，请等待完成后再操作", "info");
+    if (busyReason || lockBusyRef.current || repairingAllRef.current || repairingClipRef.current !== null) {
+      onToast?.(busyReason ?? "请等待当前操作完成。", "info");
       return;
     }
     repairingAllRef.current = true;
     setRepairingAll(true);
     try {
-      await onRepairAllHealth();
+      // 短剧整批接口会改动所有未通过的行。存在锁定项时只逐条提交未锁定的目标。
+      if (lockedRowNos.length) {
+        if (!onRepairClipHealth || !review.repairableNos.length) return;
+        for (const no of review.repairableNos) await onRepairClipHealth(no);
+      } else {
+        await onRepairAllHealth();
+      }
       onToast?.("整批修复/复检已完成，请按最新体检结果处理剩余拦截或提醒", "success");
     } catch (err) {
-      onToast?.(`整批修复/复检失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+      onToast?.(`整批修复/复检失败：${toSafeUiError(err).safeMessage}`, "warn");
     } finally {
       repairingAllRef.current = false;
       setRepairingAll(false);
@@ -213,7 +227,7 @@ export function Step2Review({
         "success",
       );
     } catch (err) {
-      onToast?.(`批量音量同步失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+      onToast?.(`批量音量同步失败：${toSafeUiError(err).safeMessage}`, "warn");
     } finally {
       batchAudioBusyRef.current = false;
       setBatchAudioBusy(false);
@@ -226,14 +240,6 @@ export function Step2Review({
     openReuseCount.set(key, (openReuseCount.get(key) ?? 0) + 1);
   }
 
-  const handleSelectClip = (clipNo: number) => {
-    setHighlightedNo(clipNo);
-    const el = document.getElementById(`muxi-clip-card-${clipNo}`);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  };
-
   const sourceLabel =
     session.subtitleSource === "vision_direct"
       ? "视觉模型直看（免 OCR）"
@@ -245,38 +251,17 @@ export function Step2Review({
 
   const avgQuality = formatBoundaryScore(session.rows);
 
-  const resetFilters = () => {
-    setFilterMode("all");
-    setSearchQuery("");
-  };
-
-  const filteredRows = session.rows.filter((row) => {
-    if (filterMode === "locked" && !lockedRowNos.includes(row.no)) return false;
-    if (filterMode === "unlocked" && lockedRowNos.includes(row.no)) return false;
-    if (filterMode === "ai" && row.origin !== "ai_selected") return false;
-    if (filterMode === "gate" && row.origin !== "audio_gate_repaired") return false;
-    if (filterMode === "blocked" && row.health?.status !== "blocked") return false;
-    if (filterMode === "repaired" && row.health?.status !== "repaired_warn") return false;
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      row.title.toLowerCase().includes(q) ||
-      (row.openText || "").toLowerCase().includes(q) ||
-      (row.endText || "").toLowerCase().includes(q) ||
-      (row.storyArc || "").toLowerCase().includes(q) ||
-      String(row.no) === q
-    );
-  });
-
   useReviewShortcuts({
     visible: filteredRows,
     selected: highlightedNo,
-    select: handleSelectClip,
-    preview: (row) => void handleToggleAudio(row, "end"),
+    select: review.selectClip,
+    preview: (row) => {
+      if (!busyReason) void handleToggleAudio(row, "end");
+    },
     toggleLock: toggleLockRow,
     repair: onRepairClipHealth ? runClipRepair : undefined,
-    previewOpen: Boolean(videoPreview || lightboxFrame),
-    closePreview: () => videoPreview ? setVideoPreview(null) : setLightboxFrame(null),
+    previewOpen: Boolean(videoPreview || lightboxFrame || loadingFrame),
+    closePreview,
   });
 
   return (
@@ -291,6 +276,12 @@ export function Step2Review({
         reportExpanded={reportExpanded}
         onToggleReportExpanded={() => setReportExpanded((v) => !v)}
         lockedRowNos={lockedRowNos}
+        pendingCount={review.pendingCount}
+        healthSummary={review.healthSummary}
+        repairableCount={review.repairableNos.length}
+        busyReason={busyReason}
+        busyId={busyId}
+        repairDisabledReason={lockedRowNos.length && !onRepairClipHealth ? "当前仅支持整批复检，请先解锁全部成片。" : undefined}
         clearingFp={clearingFp}
         rerunningAi={rerunningAi}
         repairingAll={repairingAll}
@@ -299,38 +290,31 @@ export function Step2Review({
         onRerunAi={onRerunAi}
         onOpenRunLog={onOpenRunLog}
         onResetFingerprints={handleResetFingerprints}
-        onSelectClip={handleSelectClip}
+        onSelectClip={review.selectClip}
         onFilterBlocked={() => setFilterMode("blocked")}
         onFilterRepaired={() => setFilterMode("repaired")}
         onRepairAll={onRepairAllHealth ? () => void runRepairAll() : undefined}
       />
 
+      <ReviewTriageBar {...review.barProps} />
       <ReviewFilters
         options={[
-          { id: "all", label: `全部 (${session.rows.length})` },
-          { id: "locked", label: `已锁 (${lockedRowNos.length})` },
-          { id: "unlocked", label: `未锁 (${Math.max(0, session.rows.length - lockedRowNos.length)})` },
+          { id: "unlocked", label: `未锁 (${review.unlockedCount})` },
           { id: "ai", label: "AI 严选" },
           { id: "gate", label: "04 精修" },
-          ...(session.healthSummary && session.healthSummary.blockedCount > 0
-            ? [{ id: "blocked" as const, label: `拦截 (${session.healthSummary.blockedCount})` }]
-            : []),
-          ...(session.healthSummary && session.healthSummary.repairedWarnCount > 0
-            ? [{ id: "repaired" as const, label: `已修复 (${session.healthSummary.repairedWarnCount})` }]
-            : []),
         ]}
         value={filterMode}
-        query={searchQuery}
+        query={review.searchQuery}
         placeholder="搜标题 / 开头句 / 结尾句…"
         visible={filteredRows.length}
         total={session.rows.length}
-        onQuery={setSearchQuery}
+        onQuery={review.setSearchQuery}
         onChange={setFilterMode}
         onReset={resetFilters}
       >
         <button
           type="button"
-          disabled={lockBusy}
+          {...busyProps}
           onClick={toggleAllLocks}
           className="ios-btn-glass ios-press px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1"
         >
@@ -344,18 +328,22 @@ export function Step2Review({
       </ReviewFilters>
 
       {/* 成片剪辑卡片列表 */}
-      <div className="space-y-3">
+      <fieldset {...busyProps} aria-label="短剧成片" className="min-w-0 space-y-3">
         {filteredRows.length === 0 ? (
           <NoReviewMatches onReset={resetFilters} />
-        ) : filteredRows.map((row) => {
+        ) : review.visible.map(item => {
+          const row = session.rows[item.index];
           const isHighlighted = highlightedNo === row.no;
           return (
             <article
               id={`muxi-clip-card-${row.no}`}
               key={row.no}
-              onClick={() => setHighlightedNo(row.no)}
+              tabIndex={-1}
+              aria-current={isHighlighted || undefined}
+              onClick={() => review.highlight(row.no)}
+              onFocus={() => review.highlight(row.no)}
               aria-label={`第 ${row.no} 条切片`}
-            className="review-card ios-card ios-card-interactive p-4 space-y-3"
+              className="review-card ios-card ios-card-interactive p-4 space-y-3"
               style={
                 isHighlighted
                   ? {
@@ -365,14 +353,33 @@ export function Step2Review({
                   : undefined
               }
             >
+              {item.violation && <p className="tone-danger text-[12px] break-words">硬规则阻塞 · {item.violation}</p>}
+              {item.status === "pending" && row.health?.status === "pass" && (
+                <div className="tone-warn text-[12px] flex flex-wrap items-center gap-2">
+                  <span>待复核 · {item.warning ?? "请试听确认音频切点"}</span>
+                  {!item.locked && onRepairClipHealth && (
+                    <button
+                      type="button"
+                      {...busyProps}
+                      className="ios-btn-tinted ios-press px-2"
+                      onClick={() => void runClipRepair(row.no)}
+                    >
+                      重新复检第 {row.no} 条
+                    </button>
+                  )}
+                </div>
+              )}
+              {item.locked && (row.health?.status !== "pass" || item.status === "pending") && (
+                <p className="tone-warn text-[12px]">已锁定，请先解锁再修复或复检。</p>
+              )}
               <SeriesClipHeader
                 session={session}
                 safeTotal={safeTotal}
                 row={row}
-                locked={lockedRowNos.includes(row.no)}
+                locked={item.locked}
                 repairing={repairingClipNo === row.no}
                 reuseCount={openReuseCount.get(row.startAnchorId || row.openText) ?? 1}
-                onRepair={onRepairClipHealth ? () => void runClipRepair(row.no) : undefined}
+                onRepair={onRepairClipHealth && !item.locked ? () => void runClipRepair(row.no) : undefined}
                 toggleLockRow={toggleLockRow}
                 onUpdateRows={onUpdateRows}
                 stopAudioPlayback={preview.stopAudioPlayback}
@@ -410,10 +417,10 @@ export function Step2Review({
                     onBatchAudioGainChange ? (
                       <button
                         type="button"
-                        disabled={batchAudioBusy}
+                        {...busyProps}
                         onClick={() => void runBatchAudioGain(row.audioGainDb ?? 0)}
                         className="ios-btn-tinted px-2 py-0.5 text-[10.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
-                        title="把当前条的音量增益一键应用到本剧所有条"
+                        title={busyReason ?? "把当前条的音量增益一键应用到本剧所有条"}
                       >
                         {batchAudioBusy && <Loader2 size={10} className="animate-spin" />}
                         <span>{batchAudioBusy ? `正在同步 ${session.rows.length} 条…` : "应用到全部条"}</span>
@@ -425,13 +432,14 @@ export function Step2Review({
             </article>
           );
         })}
-      </div>
+      </fieldset>
 
       {/* 底部主操作 */}
       <div className="review-footer">
         <span>筛选仅影响显示，交付包含全部 {session.rows.length} 条方案。</span>
         <button
           type="button"
+          {...busyProps}
           onClick={onNextToStep3}
           className="ios-btn-primary ios-press px-7 py-3.5 text-[14px] font-semibold flex items-center gap-2"
         >
@@ -443,10 +451,10 @@ export function Step2Review({
       <SeriesPreviewModals
         lightboxFrame={lightboxFrame}
         loadingFrame={loadingFrame}
-        onCloseLightbox={() => setLightboxFrame(null)}
+        onCloseLightbox={closePreview}
         onToggleAudio={handleToggleAudio}
         videoPreview={videoPreview}
-        onCloseVideoPreview={() => setVideoPreview(null)}
+        onCloseVideoPreview={closePreview}
       />
     </div>
   );

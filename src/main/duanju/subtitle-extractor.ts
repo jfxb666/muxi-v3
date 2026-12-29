@@ -303,7 +303,14 @@ export async function readLocalFrameTexts(filePath: string, times: number[], sig
     for (const sec of times) {
       if (signal?.aborted) throw new Error("TASK_CANCELLED");
       const png = path.join(dir, `frame-${items.length}.png`);
-      await extractVideoFramePng(filePath, sec, png, signal);
+      try {
+        await extractVideoFramePng(filePath, sec, png, signal);
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.message === "TASK_CANCELLED")) throw err;
+        // One EOF or corrupt frame must not discard OCR results from the rest
+        // of the sampled tail.
+        continue;
+      }
       if (fs.existsSync(png)) items.push({ ep: 1, sec, path: png });
     }
     if (!items.length) return [];
@@ -345,6 +352,7 @@ async function transcribeSingleEpisodeWhisper(
   const jsonPath = `${outPrefix}.json`;
   const lines: SubtitleLine[] = [];
   let detectedLang: string | undefined;
+  let exitCode: number | null = null;
 
   try {
     const seek = seekSec > 0 ? ["-ss", String(seekSec)] : [];
@@ -366,8 +374,9 @@ async function transcribeSingleEpisodeWhisper(
         signal?.removeEventListener("abort", onAbort);
         reject(e);
       });
-      proc.on("close", () => {
+      proc.on("close", (code) => {
         signal?.removeEventListener("abort", onAbort);
+        exitCode = code;
         if (signal?.aborted) {
           reject(new Error("TASK_CANCELLED"));
           return;
@@ -397,6 +406,9 @@ async function transcribeSingleEpisodeWhisper(
           text: txt,
         });
       }
+    }
+    if (exitCode !== null && exitCode !== 0 && lines.length === 0) {
+      throw new Error(`Whisper exited with code ${exitCode} without usable transcription output`);
     }
   } finally {
     try { fs.unlinkSync(wavPath); } catch { /* ignore */ }

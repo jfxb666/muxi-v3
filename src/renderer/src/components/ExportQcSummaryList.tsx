@@ -1,6 +1,32 @@
 import { AlertTriangle, CheckCircle2, ShieldCheck, XCircle } from "lucide-react";
 import type { ExportMp4ResultDto } from "../../../shared/duanju-ipc";
 
+type OutputFile = ExportMp4ResultDto["exportedFiles"][number];
+
+function qcStatus({ qc }: OutputFile) {
+  if (!qc) return "unchecked";
+  // Older scans sometimes marked a timeout as passed despite recording an issue.
+  return qc.status === "pass" && qc.issues?.length ? "warn" : qc.status;
+}
+
+export function summarizeDeliveryQc(result: ExportMp4ResultDto) {
+  const { exportedFiles, qcSummary } = result;
+  const counts = { pass: 0, fail: 0, warn: 0, unchecked: 0, reused: 0 };
+  for (const file of exportedFiles) {
+    counts[qcStatus(file)]++;
+    if (file.reused) counts.reused++;
+  }
+  const total = Math.max(exportedFiles.length, qcSummary?.total ?? 0);
+  const failed = Math.max(counts.fail, qcSummary?.failed ?? 0);
+  // A missing per-file result is not proof of a pass, even with an all-green legacy summary.
+  const warned = Math.max(counts.warn, (qcSummary?.warned ?? 0) - counts.unchecked);
+  const passed = Math.max(0, Math.min(counts.pass, total - failed - warned - counts.unchecked));
+  return {
+    summary: { total, failed, warned, passed },
+    unchecked: counts.unchecked, reused: counts.reused, missingFailures: failed - counts.fail,
+  };
+}
+
 function formatDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -43,22 +69,25 @@ export function ExportQcSummaryList({
   keyPrefix,
   itemBg = "var(--ios-inset)",
   maxHeightClass = "max-h-40",
+  onLocateClip,
 }: {
   files: ExportMp4ResultDto["exportedFiles"];
   keyPrefix: string;
   itemBg?: string;
   maxHeightClass?: string;
+  onLocateClip?: (clipNo: number) => void;
 }) {
   if (!files.length) return null;
   const rank = { fail: 0, warn: 1, unchecked: 2, pass: 3 };
   const ordered = [...files].sort((a, b) =>
-    rank[a.qc?.status ?? "unchecked"] - rank[b.qc?.status ?? "unchecked"],
+    rank[qcStatus(a)] - rank[qcStatus(b)],
   );
   return (
     <ul aria-label="逐条质检结果" className={`qc-list ${maxHeightClass} overflow-y-auto ios-scroll`}>
-      {ordered.map(({ qc, clipNo, filePath, durationSec, reused }) => {
+      {ordered.map((file) => {
+        const { qc, clipNo, filePath, durationSec, reused } = file;
         const name = filePath.split(/[/\\]/).pop() || filePath;
-        const status = qc?.status ?? "unchecked";
+        const status = qcStatus(file);
         const labels = { pass: "质检通过", warn: "轻微告警", fail: "异常需重导", unchecked: "未质检" };
         const Icon = status === "pass" ? CheckCircle2 : status === "fail" ? XCircle : AlertTriangle;
         return (
@@ -75,6 +104,14 @@ export function ExportQcSummaryList({
               {qc && <span>{(qc.fileSizeBytes / (1024 * 1024)).toFixed(1)} MiB</span>}
               {qc && <span>时长偏差 {qc.durationDeltaSec.toFixed(2)}s</span>}
             </div>
+            {status === "fail" && onLocateClip && (
+              <button
+                type="button" className="ios-btn-tinted ios-press px-3 py-1"
+                onClick={() => onLocateClip(clipNo)}
+              >
+                定位第 {clipNo} 条
+              </button>
+            )}
             {qc && (
               <>
                 {qc.issues.length > 0 && <p>{qc.issues.join("；")}</p>}
@@ -96,27 +133,33 @@ export function ExportQcSummaryList({
   );
 }
 
-export function Mp4DeliveryReport({ result, onOpenPath, workflow }: {
+export function Mp4DeliveryReport({ result, onOpenPath, workflow, onLocateClip }: {
+  onLocateClip?: (clipNo: number) => void;
   result: ExportMp4ResultDto;
   onOpenPath: (path: string) => Promise<void>;
   workflow: "series" | "mashup";
 }) {
-  const { exportedFiles: files, qcSummary, outputDir, auditBundleDir } = result;
-  const failed = Boolean(qcSummary?.failed) || files.some((f) => f.qc?.status === "fail");
-  const warnings = Boolean(qcSummary?.warned) || files.some((f) => f.qc?.status === "warn");
-  const unchecked = files.some((f) => !f.qc) || !files.length;
-  const tone = failed ? "fail" : warnings ? "warn" : unchecked ? "unchecked" : "pass";
+  const { exportedFiles: files, outputDir, auditBundleDir } = result;
+  const { summary, unchecked, reused, missingFailures } = summarizeDeliveryQc(result);
+  const failed = summary.failed > 0;
+  const warnings = summary.warned > 0;
+  const tone = failed ? "fail" : warnings ? "warn" : unchecked || !files.length ? "unchecked" : "pass";
   return (
-    <section className="delivery-report" data-status={tone} aria-label="MP4 交付结果">
+    <section tabIndex={-1} className="delivery-report" data-status={tone} aria-label="MP4 交付结果">
       <div className="qc-file" role="status">
         <strong>已输出 {files.length} 条 MP4</strong>
-        <ExportQcSummaryBadge qcSummary={qcSummary} />
+        <ExportQcSummaryBadge qcSummary={summary} />
+        <span>其中复用 {reused} · 未质检 {unchecked}</span>
       </div>
       {(failed || warnings) && (
         <p>{failed ? "请先检查异常文件，修正后单独重导。" : "请复看告警片段，确认音画符合预期。"}</p>
       )}
-      <ExportQcSummaryList files={files} keyPrefix={workflow} maxHeightClass="max-h-64" itemBg="var(--ios-card-solid)" />
-      <div title={outputDir} className="font-mono truncate select-text">{outputDir}</div>
+      {missingFailures > 0 && <p>汇总中另有 {missingFailures} 条异常缺少明细，请核对输出目录或重新质检。</p>}
+      <ExportQcSummaryList
+        files={files} keyPrefix={workflow} maxHeightClass="max-h-64" itemBg="var(--ios-card-solid)"
+        onLocateClip={onLocateClip}
+      />
+      <div className="font-mono select-text [overflow-wrap:anywhere]">{outputDir}</div>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="ios-btn-glass px-3" onClick={() => void onOpenPath(outputDir)}>
           {workflow === "series" ? "打开视频输出目录" : "打开成片目录"}

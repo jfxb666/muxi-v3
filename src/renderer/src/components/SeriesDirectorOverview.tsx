@@ -15,6 +15,7 @@ import {
   Sparkles,
   Zap,
 } from "lucide-react";
+import { useId } from "react";
 import type { CutPlanSessionDto } from "../../../shared/duanju-ipc";
 import { DramaCoverageTimeline, fmtMinSec } from "./AppleUi";
 import { BatchHealthBanner } from "./ClipHealthBadge";
@@ -28,6 +29,12 @@ interface SeriesDirectorOverviewProps {
   reportExpanded: boolean;
   onToggleReportExpanded: () => void;
   lockedRowNos: number[];
+  healthSummary?: CutPlanSessionDto["healthSummary"];
+  pendingCount?: number;
+  repairableCount?: number;
+  repairDisabledReason?: string;
+  busyReason?: string;
+  busyId?: string;
   clearingFp: boolean;
   rerunningAi?: boolean;
   repairingAll: boolean;
@@ -51,6 +58,12 @@ export function SeriesDirectorOverview({
   reportExpanded,
   onToggleReportExpanded,
   lockedRowNos,
+  healthSummary = session.healthSummary,
+  pendingCount,
+  repairableCount,
+  repairDisabledReason,
+  busyReason,
+  busyId,
   clearingFp,
   rerunningAi,
   repairingAll,
@@ -64,6 +77,18 @@ export function SeriesDirectorOverview({
   onFilterRepaired,
   onRepairAll,
 }: SeriesDirectorOverviewProps) {
+  const reasonId = useId();
+  const rerunReason = busyReason ?? (rerunningAi ? "正在重排方案，请等待完成。"
+    : !session.rows.length ? "请先生成排片方案。"
+    : lockedRowNos.length >= session.rows.length ? "全部成片已锁定，请先解锁要重排的成片。" : undefined);
+  const busyProps = { disabled: Boolean(busyReason), title: busyReason, "aria-describedby": busyReason ? busyId : undefined };
+  const rerunProps = {
+    disabled: Boolean(rerunReason),
+    "aria-describedby": busyReason ? busyId : rerunReason ? reasonId : undefined,
+    title: rerunReason ?? (lockedRowNos.length
+      ? `保留已锁定的 ${lockedRowNos.length} 条，仅重排剩余 ${session.rows.length - lockedRowNos.length} 条`
+      : session.plannerUsed === "cloud_ai" ? "复用本地缓存，用当前 AI 模型重新排片" : "使用本地规则重新排片（免重跑 OCR）"),
+  };
   return (
     <section className="ios-card muxi-surface p-5 space-y-4">
       <div className="space-y-1.5">
@@ -72,6 +97,11 @@ export function SeriesDirectorOverview({
             <h1 className="muxi-page-title">
               《{session.dramaTitle}》· {session.rows.length} 条排片方案
             </h1>
+            {pendingCount != null && repairableCount != null && (
+              <span className="text-[12px] tabular-nums">
+                待处理 {pendingCount} 条 · 可批量复检 {repairableCount} 条
+              </span>
+            )}
             <span
               className="hidden md:inline-flex items-center text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0"
               style={{ background: "var(--ios-inset)", color: "var(--ios-label-3)" }}
@@ -159,17 +189,10 @@ export function SeriesDirectorOverview({
             {!session.directorReport && !session.aiSummary && onRerunAi && (
               <button
                 type="button"
-                disabled={Boolean(rerunningAi) || lockedRowNos.length >= session.rows.length}
+                {...rerunProps}
                 onClick={() => void onRerunAi(lockedRowNos)}
                 className="muxi-pill-action ios-press py-1 text-[11px] disabled:opacity-50"
                 style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-                title={
-                  lockedRowNos.length >= session.rows.length
-                    ? "全部条目已锁定，无需重排"
-                    : lockedRowNos.length > 0
-                    ? `保留已锁定的 ${lockedRowNos.length} 条，仅重排剩余 ${Math.max(0, session.rows.length - lockedRowNos.length)} 条`
-                    : "使用本地规则重新排片（免重跑 OCR）"
-                }
               >
                 {rerunningAi ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
                 <span>
@@ -185,6 +208,7 @@ export function SeriesDirectorOverview({
             )}
             <button
               type="button"
+              {...busyProps}
               onClick={onBackToStep1}
               className="ios-btn-glass ios-press px-3.5 py-2 text-[12.5px] font-medium flex items-center gap-1.5 whitespace-nowrap"
             >
@@ -193,6 +217,7 @@ export function SeriesDirectorOverview({
             </button>
             <button
               type="button"
+              {...busyProps}
               onClick={onNextToStep3}
               className="ios-btn-primary ios-press px-4.5 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 whitespace-nowrap"
             >
@@ -205,6 +230,8 @@ export function SeriesDirectorOverview({
         <p className="text-[12.5px]" style={{ color: "var(--ios-label-3)" }}>
           先检查未通过的切点，再试听首尾。锁定满意的方案，重排时可保留这些条目。
         </p>
+        {busyReason && <p id={busyId} role="status" className="tone-warn text-[12px]">{busyReason}</p>}
+        {!busyReason && onRerunAi && rerunReason && <p id={reasonId} className="tone-warn text-[12px]">{rerunReason}</p>}
       </div>
 
       {/* 一体化 Apple Health 统计横条 */}
@@ -261,9 +288,11 @@ export function SeriesDirectorOverview({
         </div>
       </div>
 
-      {session.healthSummary && (
+      {healthSummary && healthSummary.total > 0 && (
         <BatchHealthBanner
-          summary={session.healthSummary}
+          summary={healthSummary}
+          repairableCount={repairableCount}
+          disabledReason={busyReason ?? repairDisabledReason}
           onFilterBlocked={onFilterBlocked}
           onFilterRepaired={onFilterRepaired}
           repairingAll={repairingAll}
@@ -360,7 +389,10 @@ export function SeriesDirectorOverview({
                       <span>二刷防撞库：已避让历史 {session.avoidedPublishedCount} 条</span>
                       <button
                         type="button"
-                        disabled={clearingFp}
+                        {...busyProps}
+                        disabled={clearingFp || Boolean(busyReason)}
+                        aria-label="重置短剧历史防撞库"
+                        title={busyReason ?? "重置短剧历史防撞库"}
                         onClick={() => void onResetFingerprints()}
                         className="underline ml-1 hover:opacity-80 disabled:opacity-40"
                       >
@@ -379,17 +411,10 @@ export function SeriesDirectorOverview({
               {onRerunAi && (
                 <button
                   type="button"
-                  disabled={Boolean(rerunningAi) || lockedRowNos.length >= session.rows.length}
+                  {...rerunProps}
                   onClick={() => void onRerunAi(lockedRowNos)}
                   className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
                   style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
-                  title={
-                    lockedRowNos.length >= session.rows.length
-                      ? "全部条目已锁定，无需重排"
-                      : lockedRowNos.length > 0
-                      ? `保留已锁定的 ${lockedRowNos.length} 条，仅用当前 AI 重排剩余 ${Math.max(0, session.rows.length - lockedRowNos.length)} 条`
-                      : "复用本地字幕与音频缓存，直接用当前选中的云端 AI 模型重新排片（免重跑 OCR）"
-                  }
                 >
                   {rerunningAi ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
                   <span>
@@ -418,6 +443,9 @@ export function SeriesDirectorOverview({
                 <button
                   type="button"
                   onClick={onToggleReportExpanded}
+                  aria-expanded={reportExpanded}
+                  aria-label={reportExpanded ? "收起总纲" : "展开剧情"}
+                  title={reportExpanded ? "收起总纲" : "展开剧情"}
                   className="ios-press px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1"
                   style={{ background: "var(--ios-card)", color: "var(--ios-label-2)" }}
                 >

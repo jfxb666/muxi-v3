@@ -672,6 +672,20 @@ export function upsertJobHistory(job: BackgroundJobDto, input?: JobInput): void 
     input: { ...input, jobId: undefined },
     sessionDigest: "sessionId" in input ? exportSessionDigest(input.sessionId, job.kind) : undefined,
   }) : null;
+  let payload = job;
+  if (!job.mp4Result && (job.kind === "export_mp4" || job.kind === "mashup_mp4")) {
+    const row = db.prepare("SELECT payload_json FROM job_history WHERE job_id = ?").get(job.jobId);
+    if (typeof row?.payload_json === "string") {
+      try {
+        const previous = JSON.parse(row.payload_json) as BackgroundJobDto;
+        if (previous.kind === job.kind && previous.mp4Result) {
+          payload = { ...job, mp4Result: previous.mp4Result };
+        }
+      } catch {
+        // Replace a damaged record with the latest job status.
+      }
+    }
+  }
   db.prepare(
     `INSERT INTO job_history (job_id, kind, status, drama_title, episodes_dir, session_id, payload_json, recovery_json, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -692,30 +706,12 @@ export function upsertJobHistory(job: BackgroundJobDto, input?: JobInput): void 
     job.dramaTitle,
     job.episodesDir,
     job.sessionId ?? null,
-    JSON.stringify(job),
+    JSON.stringify(payload),
     request ? JSON.stringify(request) : null,
     now,
   );
-  let pendingTerminalFlush = false;
-  if (!job.mp4Result && (job.kind === "export_mp4" || job.kind === "mashup_mp4")) {
-    const row = db.prepare("SELECT payload_json FROM job_history WHERE job_id = ?").get(job.jobId) as
-      | { payload_json: string }
-      | undefined;
-    if (row?.payload_json) {
-      try {
-        const previous = JSON.parse(row.payload_json) as BackgroundJobDto;
-        if (previous.mp4Result) {
-          db.prepare("UPDATE job_history SET payload_json = ? WHERE job_id = ?").run(row.payload_json, job.jobId);
-          pendingTerminalFlush = true;
-        }
-      } catch {
-        // ignore corrupted row
-      }
-    }
-  }
   // Cap terminal history only. Pending and interrupted jobs survive arbitrarily large batches.
   if (job.status === "queued" || job.status === "running" || job.status === "interrupted") return;
-  if (!pendingTerminalFlush) {
   db.prepare(
     `DELETE FROM job_history
      WHERE job_id IN (
@@ -723,7 +719,6 @@ export function upsertJobHistory(job: BackgroundJobDto, input?: JobInput): void 
        ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET 50
      )`,
   ).run();
-  }
 }
 
 function parseRecoveryRequest(raw: string) {

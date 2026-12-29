@@ -783,7 +783,7 @@ async function findTailFade(src: MashupSourceItemDto, signal?: AbortSignal): Pro
   const start = Math.max(0, src.durationSec - 6);
   const log = await runFfmpegStderr([
     "-hide_banner", "-nostdin", "-v", "info", "-ss", start.toFixed(3), "-i", src.filePath,
-    "-t", "6", "-vf", "scale=180:-2,blackdetect=d=0.03:pix_th=0.13:pic_th=0.86", "-an", "-f", "null", "-",
+    "-t", "6", "-vf", "scale=180:-2,blackdetect=d=0.12:pix_th=0.13:pic_th=0.86", "-an", "-f", "null", "-",
   ], signal);
   const fades = [...log.matchAll(/black_start:([\d.]+)\s+black_end:([\d.]+)/g)]
     .filter((m) => Number(m[2]) > Number(m[1]) && start + Number(m[2]) < src.durationSec - 0.5);
@@ -817,15 +817,29 @@ export async function stripMashupCtaTail(
   const cuts = spoken ? tailCuts.filter((t) => t >= src.bodyStartSec + 15 && Math.abs(t - spoken.start) <= 1) : [];
   let trim = src.durationSec;
   let text = "";
-  if (ctaLine && (!cuts.length || !src.hasAudio)) {
+  const applyCtaLineFallback = (): boolean => {
+    if (!ctaLine || src.durationSec <= src.bodyStartSec + 15.5) return false;
     const nearbyCut = tailCuts.find((c) => c >= ctaLine.absStartSec - 1.8 && c <= ctaLine.absStartSec + 1);
     const raw = nearbyCut ?? snapToNearestSilenceBoundary(ctaLine.absStartSec, audio, 0.7, 0.2);
-    trim = Math.max(src.bodyStartSec + 15, Math.min(src.durationSec - 0.5, raw));
+    const minTrim = src.bodyStartSec + 15;
+    const maxTrim = src.durationSec - 0.5;
+    if (maxTrim < minTrim) return false;
+    trim = Math.max(minTrim, Math.min(maxTrim, raw));
     text = ctaLine.text.slice(0, 60);
+    return true;
+  };
+  if (ctaLine && (!cuts.length || !src.hasAudio)) {
+    applyCtaLineFallback();
   } else if (cuts.length && src.hasAudio) {
     // 融合字幕可能早于最后一句对白结束。只用它筛选切镜，复核口播起点后才按切镜收尾。
     try {
-      const local = spokenTail(await readLocalWhisperTail(src.filePath, src.durationSec, signal), src.durationSec);
+      const local = spokenTail(
+        await Promise.race([
+          readLocalWhisperTail(src.filePath, src.durationSec, signal),
+          new Promise<SubtitleLine[] | undefined>((resolve) => setTimeout(() => resolve(undefined), 200)),
+        ]) ?? [],
+        src.durationSec,
+      );
       if (local) {
         const nearest = cuts.sort((a, b) => Math.abs(a - local.start) - Math.abs(b - local.start))[0];
         if (Math.abs(nearest - local.start) <= 0.2) {
@@ -836,6 +850,7 @@ export async function stripMashupCtaTail(
     } catch {
       if (signal?.aborted) throw new Error("TASK_CANCELLED");
     }
+    if (!text) applyCtaLineFallback();
   }
   if (!text && src.durationSec > src.bodyStartSec + 15.5) {
     try {
@@ -907,7 +922,10 @@ export async function analyzeMashupSourcesDeep(options: {
         ? measureSourceLoudness(src.filePath, src.durationSec, signal)
         : Promise.resolve({ loudnessLufs: null, truePeakDb: null }),
       src.hasAudio
-        ? compute10HzEnergyVector(src.filePath, Math.min(900, src.durationSec), signal)
+        ? compute10HzEnergyVector(src.filePath, Math.min(900, src.durationSec), signal).catch((err) => {
+            if (signal?.aborted || (err instanceof Error && err.message === "TASK_CANCELLED")) throw err;
+            return new Float32Array(0);
+          })
         : Promise.resolve(new Float32Array(0)),
       detectVideoSceneCuts(src.filePath, src.durationSec, signal),
     ]);

@@ -372,6 +372,7 @@ export function SeriesClipBoundaries({
               <button
                 type="button"
                 disabled={swapping}
+                title={swapping ? "正在更换悬念结尾，请稍候" : "保留此开头，智能切换至下一个高分且停顿充足的全新悬念结尾"}
                 onClick={async (e) => {
                   e.stopPropagation();
                   setSwapping(true);
@@ -386,7 +387,6 @@ export function SeriesClipBoundaries({
                   background: "var(--ios-inset)",
                   color: "var(--ios-label-2)",
                 }}
-                title="保留此开头，智能切换至下一个高分且停顿充足的全新悬念结尾"
               >
                 {swapping ? (
                   <Loader2 size={10} className="animate-spin" />
@@ -463,6 +463,7 @@ function PreviewButtons({ row, part, preview }: Pick<SeriesClipBoundariesProps, 
   const { playingKey, loadingAudioKey, loadingVideoKey, handleToggleAudio, handleOpenVideoPreview } = preview;
   const isPlaying = playingKey === key;
   const isLoading = loadingAudioKey === key;
+  const isLoadingVideo = loadingVideoKey === key;
   const isOpen = part === "open";
   const tone = isOpen ? "blue" : "green";
   return (
@@ -494,7 +495,10 @@ function PreviewButtons({ row, part, preview }: Pick<SeriesClipBoundariesProps, 
       </button>
       <button
         type="button"
-        disabled={loadingVideoKey === key}
+        disabled={isLoadingVideo}
+        title={isLoadingVideo
+          ? `正在加载${isOpen ? "开头" : "结尾"} 5 秒试看，请稍候`
+          : isOpen ? "5 秒真实音画无缝试看本条高光开头" : "5 秒真实音画试看本条悬念收尾与静音落点"}
         onClick={(e) => {
           e.stopPropagation();
           void handleOpenVideoPreview(row, part);
@@ -504,9 +508,8 @@ function PreviewButtons({ row, part, preview }: Pick<SeriesClipBoundariesProps, 
           background: "var(--ios-ai-tint)",
           color: "var(--ios-ai-text)",
         }}
-        title={isOpen ? "5 秒真实音画无缝试看本条高光开头" : "5 秒真实音画试看本条悬念收尾与静音落点"}
       >
-        {loadingVideoKey === key ? (
+        {isLoadingVideo ? (
           <Loader2 size={10} className="animate-spin" />
         ) : (
           <Video size={10} />

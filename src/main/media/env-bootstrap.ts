@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type {
   EnvAuditReportDto,
   EnvComponentId,
@@ -28,6 +30,41 @@ const FFMPEG_DOWNLOAD_URLS = [
   "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
   "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
 ];
+const FFMPEG_HOSTS = new Set([
+  "www.gyan.dev", "gyan.dev", "github.com", "release-assets.githubusercontent.com",
+  "objects.githubusercontent.com", "github-releases.githubusercontent.com",
+]);
+
+async function fetchFfmpegAsset(url: URL, signal: AbortSignal): Promise<Response> {
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    if (url.protocol !== "https:" || url.port || url.username || url.password || !FFMPEG_HOSTS.has(url.hostname)) {
+      throw new Error("FFmpeg 下载地址不受信任");
+    }
+    const response = await fetch(url.href, { redirect: "manual", signal });
+    if (response.ok) return response;
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (!location || ![301, 302, 303, 307, 308].includes(response.status)) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    url = new URL(location, url);
+  }
+  throw new Error("FFmpeg 下载重定向次数过多");
+}
+
+// Both release URLs roll forward. Require the matching publisher checksum on every attempt.
+async function fetchFfmpegChecksum(archive: URL, signal: AbortSignal): Promise<string> {
+  const manifest = archive.hostname === "github.com";
+  const url = manifest ? new URL("checksums.sha256", archive) : new URL(archive.href + ".sha256");
+  const response = await fetchFfmpegAsset(url, signal);
+  const text = (await response.text()).trim();
+  const name = path.posix.basename(archive.pathname);
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^([a-f\d]{64})(?:\s+\*?(?:\.\/)?(\S+))?$/i.exec(line.trim());
+    if (match && (match[2] === name || (!manifest && !match[2]))) return match[1];
+  }
+  throw new Error("未找到 FFmpeg 压缩包对应的 SHA-256 校验值");
+}
 
 const WHISPER_BIN_URL =
   "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip";
@@ -63,6 +100,7 @@ export function verifyFileSha256(filePath: string, expectedHex: string): Promise
 function runPowerShellAsync(
   script: string,
   timeoutMs = 5000,
+  env?: NodeJS.ProcessEnv,
 ): Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean }> {
   return new Promise((resolve) => {
     if (process.platform !== "win32") {
@@ -75,7 +113,7 @@ function runPowerShellAsync(
     const proc = spawn(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-      { windowsHide: true },
+      { windowsHide: true, env: { ...process.env, ...env } },
     );
     const finish = (code: number, timedOut: boolean) => {
       if (settled) return;
@@ -146,52 +184,39 @@ async function downloadFileWithProgress(options: {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10 * 60 * 1000);
       try {
-        const resp = await fetch(url, { redirect: "follow", signal: controller.signal });
+        const { signal } = controller;
+        const archive = options.componentId === "ffmpeg" ? new URL(url) : null;
+        const expected = archive ? await fetchFfmpegChecksum(archive, signal) : null;
+        const resp = archive ? await fetchFfmpegAsset(archive, signal) : await fetch(url, { signal });
         if (!resp.ok || !resp.body) {
           throw new Error(`HTTP ${resp.status}`);
         }
         const totalBytes = Number(resp.headers.get("content-length") || 0);
-        const reader = resp.body.getReader();
-        const out = fs.createWriteStream(partPath);
+        const source = Readable.fromWeb(resp.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
         let downloaded = 0;
         let lastEmitMs = 0;
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) {
-              downloaded += value.byteLength;
-              out.write(Buffer.from(value));
-              const now = Date.now();
-              if (now - lastEmitMs > 250) {
-                lastEmitMs = now;
-                const ratio = totalBytes > 0 ? Math.min(1, downloaded / totalBytes) : 0.5;
-                const pct = Math.round(
-                  options.startPercent + (options.endPercent - options.startPercent) * ratio,
-                );
-                const mbDone = (downloaded / (1024 * 1024)).toFixed(1);
-                const mbTotal = totalBytes > 0 ? ` / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB` : " MB";
-                options.onProgress?.({
-                  componentId: options.componentId,
-                  stage: "downloading",
-                  percent: pct,
-                  message: `正在下载 ${options.label}（${mbDone}${mbTotal}）`,
-                });
-              }
+        await pipeline(source, async function* (chunks: AsyncIterable<Buffer>) {
+          for await (const chunk of chunks) {
+            downloaded += chunk.byteLength;
+            const now = Date.now();
+            if (now - lastEmitMs > 250) {
+              lastEmitMs = now;
+              const ratio = totalBytes > 0 ? Math.min(1, downloaded / totalBytes) : 0.5;
+              const pct = Math.round(options.startPercent + (options.endPercent - options.startPercent) * ratio);
+              const mbDone = (downloaded / (1024 * 1024)).toFixed(1);
+              const mbTotal = totalBytes > 0 ? ` / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB` : " MB";
+              options.onProgress?.({
+                componentId: options.componentId,
+                stage: "downloading",
+                percent: pct,
+                message: `正在下载 ${options.label}（${mbDone}${mbTotal}）`,
+              });
             }
+            yield chunk;
           }
-          await new Promise<void>((res, rej) => {
-            out.end(() => res());
-            out.on("error", rej);
-          });
-        } catch (err) {
-          out.destroy();
-          throw err;
-        }
-
-        if (fs.existsSync(options.destPath)) {
-          fs.unlinkSync(options.destPath);
+        }, fs.createWriteStream(partPath), { signal });
+        if (expected && !(await verifyFileSha256(partPath, expected))) {
+          throw new Error("FFmpeg 压缩包 SHA-256 校验失败");
         }
         fs.renameSync(partPath, options.destPath);
         return;
@@ -229,11 +254,10 @@ function findFileRecursive(rootDir: string, targetFileNameLower: string): string
 
 async function expandZipWindows(zipPath: string, destDir: string): Promise<void> {
   fs.mkdirSync(destDir, { recursive: true });
-  const escZip = zipPath.replace(/'/g, "''");
-  const escDst = destDir.replace(/'/g, "''");
   const res = await runPowerShellAsync(
-    `Expand-Archive -LiteralPath '${escZip}' -DestinationPath '${escDst}' -Force`,
+    "Expand-Archive -LiteralPath $env:MUXI_ZIP -DestinationPath $env:MUXI_DEST -Force -ErrorAction Stop",
     120_000,
+    { MUXI_ZIP: zipPath, MUXI_DEST: destDir },
   );
   if (res.code !== 0) {
     throw new Error(`解压失败：${res.stderr.slice(0, 200) || `exit ${res.code}`}`);
@@ -263,11 +287,8 @@ async function installFfmpegAuto(onProgress?: (evt: EnvInstallProgressDto) => vo
       percent: 80,
       message: "正在解压 FFmpeg 与 FFprobe…",
     });
-    try {
-      if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
+    // Never select stale binaries from a failed previous extraction.
+    fs.rmSync(extractDir, { recursive: true, force: true, maxRetries: 3 });
     await expandZipWindows(zipPath, extractDir);
 
     const srcFfmpeg = findFileRecursive(extractDir, "ffmpeg.exe");
@@ -525,10 +546,29 @@ export async function auditRuntimeEnvironment(): Promise<EnvAuditReportDto> {
 /**
  * 一键自动安装缺失组件（除剪映外全部自动下载、校验、解压并即时生效）。
  */
-export async function installRuntimeEnvironment(options?: {
+interface InstallOptions {
   components?: Array<"ffmpeg" | "whisper" | "win_ocr">;
   onProgress?: (evt: EnvInstallProgressDto) => void;
-}): Promise<EnvInstallResultDto> {
+}
+
+let activeInstall: { key: string; result: Promise<EnvInstallResultDto> } | undefined;
+
+export function installRuntimeEnvironment(options?: InstallOptions): Promise<EnvInstallResultDto> {
+  const key = [...(options?.components ?? [])].sort().join(",");
+  if (activeInstall) {
+    if (key === activeInstall.key) return activeInstall.result;
+    // A different request must wait for the shared runtime directories to be released.
+    const next = () => installRuntimeEnvironment(options);
+    return activeInstall.result.then(next, next);
+  }
+  const result = Promise.resolve().then(() => runRuntimeInstall(options)).finally(() => {
+    activeInstall = undefined;
+  });
+  activeInstall = { key, result };
+  return result;
+}
+
+async function runRuntimeInstall(options?: InstallOptions): Promise<EnvInstallResultDto> {
   const onProgress = options?.onProgress;
   onProgress?.({
     componentId: "all",

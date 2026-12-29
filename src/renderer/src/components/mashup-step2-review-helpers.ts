@@ -8,6 +8,7 @@ import type {
 } from "../../../shared/duanju-ipc";
 
 export function fmtSec(sec: number): string {
+  if (!Number.isFinite(sec)) return "--";
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
@@ -61,14 +62,23 @@ export function reconcileLockedClipNos(
   current: number[],
   sessionChanged: boolean,
   clips: Array<{ no: number; locked?: boolean }>,
+  pendingBatch?: readonly number[] | null,
 ): number[] {
-  if (sessionChanged) return clips.filter((clip) => clip.locked).map((clip) => clip.no);
-  const available = new Set(clips.map((clip) => clip.no));
+  // 编号会随删除或衍生重排。只有同一批次逐条写入期间可以忽略中间快照。
+  if (!sessionChanged && pendingBatch?.length === clips.length &&
+      clips.every((clip, index) => clip.no === pendingBatch[index])) return current;
   const persisted = clips.filter((clip) => clip.locked).map((clip) => clip.no);
-  return Array.from(new Set([
-    ...current.filter((clipNo) => available.has(clipNo)),
-    ...persisted,
-  ])).sort((a, b) => a - b);
+  return !sessionChanged && persisted.length === current.length && persisted.every((no, i) => no === current[i])
+    ? current : persisted;
+}
+
+export function locksAfterPartialBatch(
+  allNos: number[],
+  previous: number[],
+  succeeded: ReadonlySet<number>,
+  nextLocked: boolean,
+): number[] {
+  return allNos.filter((no) => succeeded.has(no) ? nextLocked : previous.includes(no));
 }
 
 /** I5: 少出片诊断只认规划器落库的真实瓶颈，不把 validation.warnings 当成少出片原因。 */

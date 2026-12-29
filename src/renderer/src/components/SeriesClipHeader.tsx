@@ -24,7 +24,9 @@ export function SeriesClipHeader({
 }: SeriesClipHeaderProps) {
   const [mutating, setMutating] = useState(false);
   const [outroBusy, setOutroBusy] = useState(false);
-  const maxed = reuseCount >= 2;
+  const mutationReason = mutating ? "正在更新成片，请稍候" : undefined;
+  const variantReason = reuseCount >= 2 ? "该高光开头已复用达上限（最多 2 条）" : mutationReason;
+  const deleteReason = session.rows.length <= 1 ? "至少保留 1 条成片，无法删除最后一条" : mutationReason;
   const startPct = Math.max(0, Math.min(98, (row.startAbsSec / safeTotal) * 100));
   const spanPct = Math.max(
     2,
@@ -122,6 +124,7 @@ export function SeriesClipHeader({
                 aria-label={`第 ${row.no} 条片尾`}
                 value={row.outroId ?? "__NONE__"}
                 disabled={outroBusy}
+                title={outroBusy ? "正在更新片尾，请稍候" : undefined}
                 onChange={(e) => {
                   const outroId = e.target.value === "__NONE__" ? null : e.target.value;
                   if (outroId === row.outroId) return;
@@ -143,7 +146,8 @@ export function SeriesClipHeader({
           )}
           <button
             type="button"
-            disabled={maxed || mutating}
+            disabled={Boolean(variantReason)}
+            title={variantReason ?? "保留此爆款开头，自动配一个全新悬念结尾生成变体"}
             onClick={async (e) => {
               e.stopPropagation();
               setMutating(true);
@@ -154,11 +158,6 @@ export function SeriesClipHeader({
               }
             }}
             className="ios-btn-glass ios-press px-2.5 py-1 rounded-full text-[11.5px] font-medium flex items-center gap-1 disabled:opacity-40"
-            title={
-              maxed
-                ? "该高光开头已复用达上限（最多 2 条）"
-                : "保留此爆款开头，自动配一个全新悬念结尾生成变体"
-            }
           >
             {mutating ? (
               <Loader2 size={11} className="animate-spin" />
@@ -205,7 +204,9 @@ export function SeriesClipHeader({
 
           <button
             type="button"
-            disabled={session.rows.length <= 1 || mutating}
+            disabled={Boolean(deleteReason)}
+            aria-label={`删除第 ${row.no} 条`}
+            title={deleteReason ?? "删除此条方案"}
             onClick={async (e) => {
               e.stopPropagation();
               stopAudioPlayback();
@@ -216,8 +217,6 @@ export function SeriesClipHeader({
                 setMutating(false);
               }
             }}
-            aria-label={`删除第 ${row.no} 条`}
-            title={session.rows.length <= 1 ? "至少保留 1 条成片" : "删除此条方案"}
             className="clip-delete ios-btn-glass ios-press w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-35"
             style={{ color: "var(--ios-label-3)" }}
           >

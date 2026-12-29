@@ -2,7 +2,7 @@ import { Clock, Film, Lock, ShieldCheck, Sparkles, Trash2, Unlock, Volume2 } fro
 import type { MashupClipDto, MashupClipPatch, MashupPlanSessionDto, MashupRelayHopDto } from "../../../shared/duanju-ipc";
 import { ClipHealthBadge, ClipHealthChecklist } from "./ClipHealthBadge";
 import { fmtSec, getRelayMaterialBadge, originLabel } from "./mashup-step2-review-helpers";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import type { MashupPreviewActions } from "./MashupStep2Review";
 import { MashupClipLogic } from "./MashupClipLogic";
 
@@ -15,6 +15,9 @@ interface MashupClipCardProps {
   locked: boolean;
   repairing: boolean;
   sessionMutationBusy: boolean;
+  busyReason?: string;
+  violation?: string;
+  needsReview?: boolean;
   onFocus: (clipNo: number) => void;
   onRepair?: () => void;
   toggleLockClip: (clipNo: number) => void;
@@ -25,9 +28,15 @@ interface MashupClipCardProps {
 
 export function MashupClipCard({
   session, clip, preview, isFocused, expanded, locked, repairing, sessionMutationBusy,
+  busyReason, violation, needsReview,
   onFocus, onRepair, toggleLockClip, toggleExpand, runUpdateClip, children,
 }: MashupClipCardProps) {
   const { onPreviewAudio, onPreviewVideo, loadingVideoPreview } = preview;
+  const reasonId = useId();
+  const reason = busyReason ?? (sessionMutationBusy || repairing ? "正在更新混剪方案，请等待完成。" : undefined);
+  const videoReason = reason ?? (loadingVideoPreview ? "正在生成试看，请等待完成。" : undefined);
+  const busyProps = { disabled: Boolean(reason), "aria-describedby": reason ? reasonId : undefined };
+  const videoProps = { disabled: Boolean(videoReason), "aria-describedby": videoReason ? reasonId : undefined };
   const origBadge = originLabel(clip.origin);
   const origBadgeStyle =
     origBadge.tone === "ai"
@@ -49,6 +58,9 @@ export function MashupClipCard({
   return (
     <article
       id={`muxi-mashup-card-${clip.no}`}
+      tabIndex={-1}
+      aria-current={isFocused || undefined}
+      onFocus={() => onFocus(clip.no)}
       onClick={() => onFocus(clip.no)}
       aria-label={`第 ${clip.no} 条混剪`}
       className="review-card mashup-card ios-card muxi-surface p-4 space-y-3 transition-shadow"
@@ -59,6 +71,8 @@ export function MashupClipCard({
       }
     >
       <div className="space-y-3">
+        {violation && <p className="tone-danger text-[12px] break-words">硬规则阻塞 · {violation}</p>}
+        {videoReason && <p id={reasonId} className="tone-warn text-[12px]">{videoReason}</p>}
         <div
           data-testid="mashup-card-primary"
           className="flex flex-col sm:flex-row items-start gap-3 min-w-0 w-full"
@@ -105,7 +119,8 @@ export function MashupClipCard({
               <input
                 key={`${session.sessionId}-${clip.no}-${clip.title}`}
                 type="text"
-                disabled={sessionMutationBusy}
+                {...busyProps}
+                title={reason}
                 aria-label={`第 ${clip.no} 条混剪标题`}
                 defaultValue={clip.title}
                 onBlur={(e) => {
@@ -169,13 +184,18 @@ export function MashupClipCard({
                 health={clip.health}
                 repairing={repairing}
                 mutationBusy={sessionMutationBusy}
+                needsReview={needsReview}
+                disabledReason={reason ?? (locked ? "请先解锁这条成片再修复或复检。" : undefined)}
+                disabledReasonId={reason ? reasonId : undefined}
                 onRepair={onRepair}
               />
             </div>
 
             <ClipHealthChecklist health={clip.health} />
 
-            <MashupClipLogic clip={clip} session={session} relayHops={relayHops} preview={preview} />
+            <fieldset {...busyProps} title={reason} className="contents">
+              <MashupClipLogic clip={clip} session={session} relayHops={relayHops} preview={preview} />
+            </fieldset>
           </div>
         </div>
 
@@ -188,7 +208,7 @@ export function MashupClipCard({
         >
           <button
             type="button"
-            disabled={sessionMutationBusy}
+            {...busyProps}
             aria-pressed={locked}
             onClick={() => toggleLockClip(clip.no)}
             className="ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1"
@@ -197,21 +217,21 @@ export function MashupClipCard({
                 ? { background: "var(--ios-orange-tint)", color: "var(--ios-orange-text)" }
                 : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
             }
-            title={
+            title={reason ?? (
               locked
                 ? "已锁定：点击「仅重排未锁定」时原样保留此条"
                 : "锁定满意混剪条目，重审时仅重排其余条目"
-            }
+            )}
           >
             {locked ? <Lock size={11} /> : <Unlock size={11} />}
             <span>{locked ? "已锁定" : "锁定"}</span>
           </button>
           <button
             type="button"
-            disabled={loadingVideoPreview}
+            {...videoProps}
             onClick={() => void onPreviewVideo(clip.no, "hook_splice")}
             className="ios-btn-tinted px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
-            title="5 秒真实音画无缝试看（含去黑边与微缩放）：前贴最后 2.5s → 正片前 2.5s"
+            title={videoReason ?? "5 秒真实音画无缝试看（含去黑边与微缩放）：前贴最后 2.5s → 正片前 2.5s"}
           >
             <Film size={11} />
             <span>看前贴衔接</span>
@@ -219,18 +239,18 @@ export function MashupClipCard({
           {clip.midSpliceCount > 0 && (
             <button
               type="button"
-              disabled={loadingVideoPreview}
+              {...videoProps}
               onClick={() =>
                 relayHops.length >= 2
                   ? void onPreviewVideo(clip.no, "mid_splice", 1)
                   : void onPreviewVideo(clip.no, "mid_splice")
               }
               className="ios-btn-tinted px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
-              title={
+              title={videoReason ?? (
                 relayHops.length >= 2
                   ? "5 秒真实音画无缝试看：第 1 棒 正片1尾 2.5s → 正片2头 2.5s（其余棒见换源接力卡）"
                   : "5 秒真实音画无缝试看：主源尾 2.5s → 接力源头 2.5s"
-              }
+              )}
             >
               <Film size={11} />
               <span>{relayHops.length >= 2 ? "看第 1 棒" : "看换源衔接"}</span>
@@ -238,19 +258,20 @@ export function MashupClipCard({
           )}
           <button
             type="button"
-            disabled={loadingVideoPreview}
+            {...videoProps}
             onClick={() => void onPreviewVideo(clip.no, "end")}
             className="ios-btn-glass px-2.5 py-1 text-[11px] flex items-center gap-1 disabled:opacity-50"
-            title="试看悬念收尾最后 4.5s 真实画面与声音"
+            title={videoReason ?? "试看悬念收尾最后 4.5s 真实画面与声音"}
           >
             <Film size={11} />
             <span>看悬念尾</span>
           </button>
           <button
             type="button"
+            {...busyProps}
             onClick={() => void onPreviewAudio(clip.no, "hook_splice")}
             className="ios-btn-glass px-2.5 py-1 text-[11px] flex items-center gap-1"
-            title="快速纯音频试听：前贴最后 2.5s → 正片前 2.5s"
+            title={reason ?? "快速纯音频试听：前贴最后 2.5s → 正片前 2.5s"}
           >
             <Volume2 size={11} />
             <span>听音频</span>
@@ -266,12 +287,12 @@ export function MashupClipCard({
           </button>
           <button
             type="button"
-            disabled={sessionMutationBusy}
+            {...busyProps}
             onClick={() => void runUpdateClip(clip.no, { deleteClip: true })}
             className="p-1.5 rounded-lg"
             style={{ background: "var(--ios-red-tint)", color: "var(--ios-red-text)" }}
             aria-label={`删除第 ${clip.no} 条`}
-            title={`删除第 ${clip.no} 条`}
+            title={reason ?? `删除第 ${clip.no} 条`}
           >
             <Trash2 size={12} />
           </button>

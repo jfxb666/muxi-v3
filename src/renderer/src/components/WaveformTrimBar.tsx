@@ -1,9 +1,11 @@
 import { Check, Loader2, Waves, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   AppWorkflowKind,
   ClipWaveformResultDto,
 } from "../../../shared/duanju-ipc";
+import { toSafeUiError } from "../../../shared/ui-error";
+import { DisabledReasonHint } from "./GateBlockerBanner";
 
 interface WaveformTrimBarProps {
   sessionId: string;
@@ -45,7 +47,7 @@ export function WaveformTrimBar({
       })
       .catch((err) => {
         if (!alive) return;
-        setError(err instanceof Error ? err.message : String(err));
+        setError(toSafeUiError(err).safeMessage);
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -87,6 +89,9 @@ export function WaveformTrimBar({
     ? Math.max(0, Math.min(100, ((data.currentCutSec - data.windowStartSec) / span) * 100))
     : 50;
   const delta = data ? draftSec - data.currentCutSec : 0;
+  const hintId = useId();
+  const applyReason = applying ? "正在应用精准切点，请稍候"
+    : Math.abs(delta) < 0.01 ? "请先调整切点，至少移动 0.01 秒" : undefined;
 
   return (
     <div
@@ -192,9 +197,12 @@ export function WaveformTrimBar({
                 </button>
               ))}
             </div>
+            <DisabledReasonHint id={hintId} reason={applyReason} />
             <button
               type="button"
-              disabled={applying || Math.abs(delta) < 0.01}
+              disabled={Boolean(applyReason)}
+              title={applyReason}
+              aria-describedby={applyReason ? hintId : undefined}
               onClick={() => void handleApply()}
               className="ios-btn-primary ios-press px-3 py-1 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-40"
             >

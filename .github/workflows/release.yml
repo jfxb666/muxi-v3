@@ -61,7 +61,7 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.MUXI_WINDOWS_CERT_PASSWORD }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CSC_LINK) -or [string]::IsNullOrWhiteSpace($env:CSC_KEY_PASSWORD)) { throw "Missing MUXI_WINDOWS_CERT_BASE64 or MUXI_WINDOWS_CERT_PASSWORD repository secrets" }
-          npx electron-builder --win nsis --publish never --config electron-builder.release.config.cjs '--config.directories.output=out-release'
+          npx electron-builder --win nsis --publish never --config electron-builder.release.config.cjs
 
       - name: Verify Authenticode signature
         shell: pwsh
@@ -83,17 +83,17 @@ jobs:
         run: |
           $exe = Get-Item -LiteralPath "out-release/MUXI-Setup-$env:MUXI_VERSION.exe"
           $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($exe.Name)" | Out-File -FilePath out-release/SHA256SUMS.txt -Encoding ascii -NoNewline
+          "$hash  $($exe.Name)" | Out-File -FilePath out-release/SHA256SUMS.txt -Encoding ascii
           Write-Host "SHA256=$($hash) FILE=$($exe.Name)"
 
           $tag = $env:GITHUB_REF_NAME
-          $changelog = [System.IO.File]::ReadAllText("CHANGELOG.md", [System.Text.Encoding]::UTF8)
+          $changelog = [System.IO.File]::ReadAllText((Join-Path $PWD "CHANGELOG.md"), [System.Text.Encoding]::UTF8)
           $escapedTag = [regex]::Escape($tag)
-          $m = [regex]::Match($changelog, "(?s)(## $escapedTag\b.*?)(?=\r?\n## v|\z)")
+          $m = [regex]::Match($changelog, "(?s)(## $escapedTag(?:\s|$).*?)(?=\r?\n## v|\z)")
           $notesCore = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "MUXI $tag Release" }
           $bt = [char]96
           $body = "$notesCore`n`n### 安装包完整性校验 (SHA-256)`n- ${bt}$($exe.Name)${bt} — ${bt}sha256: $hash${bt}`n"
-          [System.IO.File]::WriteAllText("out-release/RELEASE_NOTES.md", $body, [System.Text.UTF8Encoding]::new($false))
+          [System.IO.File]::WriteAllText((Join-Path $PWD "out-release/RELEASE_NOTES.md"), $body, [System.Text.UTF8Encoding]::new($false))
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

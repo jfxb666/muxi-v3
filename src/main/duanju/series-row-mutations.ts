@@ -28,6 +28,68 @@ import { locateAtAbsSec } from "./timeline-probe";
 import { extractFrameThumbDataUrl } from "./vision-storyboard";
 
 /**
+ * Async row mutations do their media work outside this queue.  Only the short
+ * read/merge/write section is serialized, so a slow frame extraction never
+ * blocks an unrelated UI mutation for the same session.
+ */
+const seriesSessionWriteTails = new Map<string, Promise<void>>();
+
+function withSeriesSessionWriteLock<T>(
+  sessionId: string,
+  fn: () => T | PromiseLike<T>,
+): Promise<T> {
+  const previous = seriesSessionWriteTails.get(sessionId) ?? Promise.resolve();
+  let release!: () => void;
+  const turn = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => turn);
+  seriesSessionWriteTails.set(sessionId, tail);
+
+  return previous.then(fn).finally(() => {
+    release();
+    if (seriesSessionWriteTails.get(sessionId) === tail) {
+      seriesSessionWriteTails.delete(sessionId);
+    }
+  });
+}
+
+function sameSeriesRowStart(a: CutRowDto, b: CutRowDto): boolean {
+  if (a.startAnchorId && b.startAnchorId) return a.startAnchorId === b.startAnchorId;
+  return a.openText === b.openText && Math.abs(a.startAbsSec - b.startAbsSec) <= 0.01;
+}
+
+/**
+ * Locate the row from the snapshot used before an await.  `no` is preferred
+ * when it still points at the same opening, then anchor/time identity is used
+ * so deletion and renumbering cannot accidentally target a different row.
+ */
+function findLatestSeriesRowIndex(
+  rows: CutRowDto[],
+  original: CutRowDto,
+  requireOriginalEnding: boolean,
+): number {
+  const matches = (row: CutRowDto) =>
+    sameSeriesRowStart(row, original) &&
+    (!requireOriginalEnding ||
+      (original.endAnchorId
+        ? row.endAnchorId === original.endAnchorId
+        : row.endText === original.endText && Math.abs(row.endAbsSec - original.endAbsSec) <= 0.01));
+  const sameNo = rows.findIndex((row) => row.no === original.no && matches(row));
+  if (sameNo >= 0) return sameNo;
+  const exact = rows.findIndex(
+    (row) =>
+      matches(row),
+  );
+  if (exact >= 0) return exact;
+
+  if (!requireOriginalEnding) {
+    return rows.findIndex((row) => sameSeriesRowStart(row, original));
+  }
+  return -1;
+}
+
+/**
  * 短剧切片 Step 2 交互微调与体检自愈深模块（前/后句微调、波形精修、衍生变体、换结尾、删除与单条/批量一键修复）。
  */
 
@@ -228,6 +290,42 @@ export function nudgeSessionClipSentence(input: NudgeClipInputDto): CutPlanSessi
   return updatedSession;
 }
 
+function retainedAnchorGap(anchor: SentenceAnchorDto, endAbsSec: number): number {
+  const retained = Math.round((endAbsSec - anchor.absEndSec) * 1000) / 1000;
+  return Math.max(0, Math.min(anchor.postSilenceSec, retained));
+}
+
+function recheckTrimmedEnd(session: CutPlanSessionDto, row: CutRowDto, updateText: boolean): void {
+  row.endAnchorId = null;
+  row.audioCheckOk = false;
+  row.postSpeechGapSec = 0;
+  row.audioNote = "切点已手动调整，尚未完成音频实测，请复检或试听";
+
+  // 最近的句子只用于定位。通过条件是实际吸附点及剪入成片的留白，不能沿用旧 PCM 结论。
+  const episodes = session.inspection.episodes;
+  const anchor = findNearestEndAnchor(session.anchors, episodes, row.endAbsSec)?.anchor;
+  if (!anchor || row.endAbsSec <= anchor.absEndSec) return;
+  if (anchor.nextVoiceAbsSec !== null && row.endAbsSec >= anchor.nextVoiceAbsSec) return;
+  const episode = episodes.find((ep) => ep.episodeNum === anchor.episodeNum);
+  if (!episode || row.endAbsSec > episode.absStartSec + episode.durationSec) return;
+
+  const snapped = snapEndSec(anchor, episode);
+  const exactHit = row.endAbsSec === snapped.endAbsSec;
+  const withinPause = row.endAbsSec <= anchor.absEndSec + anchor.postSilenceSec;
+  if (!exactHit && !withinPause) return;
+  const gap = retainedAnchorGap(anchor, row.endAbsSec);
+  row.postSpeechGapSec = gap;
+  if (gap < 0.35) {
+    row.audioNote = `尾点停顿不足（${gap.toFixed(2)}s），请复检`;
+    return;
+  }
+  if (!exactHit || !withinPause || !snapped.ok) return;
+  row.endAnchorId = anchor.id;
+  row.audioCheckOk = true;
+  row.audioNote = `锚点包络确认句尾留白 +${gap.toFixed(2)}s`;
+  if (updateText) row.endText = anchor.text;
+}
+
 export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessionDto {
   const session = loadPlanSession(input.sessionId);
   if (!session) throw new Error("找不到排片会话");
@@ -235,6 +333,14 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
   const rowIdx = session.rows.findIndex((r) => r.no === input.clipNo);
   if (rowIdx === -1) throw new Error(`找不到第 ${input.clipNo} 条成片`);
   const prev = session.rows[rowIdx];
+  // 记录缺失不代表用户关闭了片尾，保留原选择供会话导出预检。
+  const outroId = input.outroId !== undefined ? input.outroId : prev.outroId;
+  const outro = outroId ? session.inspection.outros.find((o) => o.id === outroId) ?? null : null;
+  const sameOutro = outroId && outroId === prev.outroId;
+  const outroFileName = outro?.fileName ?? (sameOutro ? prev.outroFileName : null);
+  const outroDurationSec = outro
+    ? Math.round(outro.durationSec * 100) / 100
+    : sameOutro ? prev.outroDurationSec : 0;
 
   if (input.startAnchorId || input.endAnchorId) {
     const startAnc =
@@ -244,7 +350,7 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
       (prev.startAnchorId
         ? session.anchors.find((a) => a.id === prev.startAnchorId)
         : undefined) ??
-      session.anchors[0];
+      findNearestStartAnchor(session.anchors, session.inspection.episodes, prev.startAbsSec)?.anchor;
     const endAnc =
       (input.endAnchorId
         ? session.anchors.find((a) => a.id === input.endAnchorId)
@@ -252,12 +358,8 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
       (prev.endAnchorId
         ? session.anchors.find((a) => a.id === prev.endAnchorId)
         : undefined) ??
-      session.anchors[session.anchors.length - 1];
+      findNearestEndAnchor(session.anchors, session.inspection.episodes, prev.endAbsSec)?.anchor;
     if (startAnc && endAnc && endAnc.absEndSec > startAnc.absStartSec + 3) {
-      const outroId = input.outroId !== undefined ? input.outroId : prev.outroId;
-      const outro = outroId
-        ? session.inspection.outros.find((o) => o.id === outroId) ?? null
-        : null;
       const rebuilt = buildRowFromAnchors({
         no: prev.no,
         title: input.title ?? prev.title,
@@ -268,6 +370,12 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
         episodes: session.inspection.episodes,
         outro,
       });
+      if (outroId && !outro) {
+        rebuilt.outroId = outroId;
+        rebuilt.outroFileName = outroFileName;
+        rebuilt.outroDurationSec = outroDurationSec;
+        rebuilt.totalDurationSec = Math.round((rebuilt.bodyDurationSec + outroDurationSec) * 100) / 100;
+      }
       rebuilt.openThumbDataUrl = prev.openThumbDataUrl ?? null;
       rebuilt.endThumbDataUrl = prev.endThumbDataUrl ?? null;
       rebuilt.audioGainDb = prev.audioGainDb;
@@ -314,15 +422,9 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
       ? Math.max(startAbsSec + 1, input.endAbsSec)
       : Math.max(startAbsSec + 1, prev.endAbsSec);
 
-  const outroId = input.outroId !== undefined ? input.outroId : prev.outroId;
-  const outro = outroId
-    ? session.inspection.outros.find((o) => o.id === outroId) ?? null
-    : null;
-
   const startLoc = locateAtAbsSec(session.inspection.episodes, startAbsSec);
   const endLoc = locateAtAbsSec(session.inspection.episodes, endAbsSec);
   const bodyDurationSec = Math.round((endAbsSec - startAbsSec) * 100) / 100;
-  const outroDurationSec = outro ? Math.round(outro.durationSec * 100) / 100 : 0;
 
   const nextRow = {
     ...prev,
@@ -330,8 +432,8 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
     startAbsSec: Math.round(startAbsSec * 100) / 100,
     endAbsSec: Math.round(endAbsSec * 100) / 100,
     bodyDurationSec,
-    outroId: outro?.id ?? null,
-    outroFileName: outro?.fileName ?? null,
+    outroId,
+    outroFileName,
     outroDurationSec,
     totalDurationSec: Math.round((bodyDurationSec + outroDurationSec) * 100) / 100,
     startEpisodeNum: startLoc.episode.episodeNum,
@@ -349,7 +451,9 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
 
   // I6/I-4: 精确修剪后按「实际变化」同步锚点 ID；非锚点落点必须显式置 null，
   // 避免后续微调读取旧锚点跳回旧位置。仅改 startAbsSec 把 endAbsSec 顶高时同样要重算 endAnchorId。
-  if (Math.abs(nextRow.startAbsSec - prev.startAbsSec) > 0.001) {
+  const startChanged = nextRow.startAbsSec !== prev.startAbsSec;
+  const endChanged = nextRow.endAbsSec !== prev.endAbsSec;
+  if (startChanged) {
     const matchedStart = findNearestStartAnchor(
       session.anchors,
       session.inspection.episodes,
@@ -372,22 +476,8 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
     }
   }
 
-  if (Math.abs(nextRow.endAbsSec - prev.endAbsSec) > 0.001) {
-    const matchedEnd = findNearestEndAnchor(
-      session.anchors,
-      session.inspection.episodes,
-      nextRow.endAbsSec,
-    );
-    if (matchedEnd && matchedEnd.distance <= 0.45) {
-      nextRow.endAnchorId = matchedEnd.anchor.id;
-      nextRow.postSpeechGapSec = Math.min(0.45, matchedEnd.anchor.postSilenceSec);
-      nextRow.audioCheckOk = matchedEnd.anchor.postSilenceSec >= 0.25;
-      if (input.endText === undefined) {
-        nextRow.endText = matchedEnd.anchor.text;
-      }
-    } else {
-      nextRow.endAnchorId = null;
-    }
+  if (startChanged || endChanged) {
+    recheckTrimmedEnd(session, nextRow, endChanged && input.endText === undefined);
   }
 
   const nextRows = [...session.rows];
@@ -554,39 +644,108 @@ export async function spawnSessionClipVariant(
   variantRow.endThumbDataUrl = endThumb;
   variantRow.audioGainDb = sourceRow.audioGainDb;
 
-  const nextRows = [...session.rows, variantRow]
-    .sort((a, b) => a.startAbsSec - b.startAbsSec || a.endAbsSec - b.endAbsSec)
-    .map((r, idx) => ({ ...r, no: idx + 1 }));
-  const healthSummary = refreshSeriesRowsHealthForSession(session, nextRows, false);
-
-  const validation = validateCutPlan(
-    nextRows,
-    {
+  return withSeriesSessionWriteLock(input.sessionId, () => {
+    const latest = loadPlanSession(input.sessionId);
+    if (!latest) throw new Error("找不到排片会话");
+    const sourceIdx = findLatestSeriesRowIndex(latest.rows, sourceRow, true);
+    if (sourceIdx < 0) throw new Error("异步衍生冲突：目标行在等待期间已被删除，未写入");
+    const latestSource = latest.rows[sourceIdx];
+    const latestSameOpenCount = latest.rows.filter(
+      (candidate) =>
+        candidate.openText === latestSource.openText ||
+        (latestSource.startAnchorId && candidate.startAnchorId === latestSource.startAnchorId),
+    ).length;
+    if (latestSameOpenCount >= 2) {
+      throw new Error("同一开头的衍生变体已达到上限，未写入");
+    }
+    let variantForCommit = variantRow;
+    if (latest.rows.some((row, idx) => idx !== sourceIdx &&
+      (row.endAnchorId === variantRow.endAnchorId || row.endText === variantRow.endText))) {
+      const latestStartAnchor =
+        (latestSource.startAnchorId
+          ? latest.anchors.find((anchor) => anchor.id === latestSource.startAnchorId)
+          : undefined) ??
+        findNearestStartAnchor(latest.anchors, latest.inspection.episodes, latestSource.startAbsSec)?.anchor;
+      const usedEndIds = new Set(latest.rows.map((row) => row.endAnchorId).filter(Boolean));
+      const usedEndTexts = new Set(latest.rows.map((row) => row.endText));
+      const fallbackEnd = latestStartAnchor
+        ? latest.anchors
+            .filter((candidate) => {
+              if (candidate.absEndSec <= latestStartAnchor.absStartSec + 5) return false;
+              if (usedEndIds.has(candidate.id) || usedEndTexts.has(candidate.text)) return false;
+              const duration = candidate.absEndSec + 0.38 - latestStartAnchor.absStartSec;
+              return duration >= minBody && duration <= maxBody;
+            })
+            .sort((a, b) => b.cliffhangerScore - a.cliffhangerScore)[0]
+        : undefined;
+      if (!latestStartAnchor || !fallbackEnd) {
+        throw new Error("异步衍生冲突：候选结尾已被其他行占用，未写入");
+      }
+      variantForCommit = buildRowFromAnchors({
+        no: latest.rows.length + 1,
+        title: `${latestSource.title.slice(0, 12)}变体`,
+        origin: "user_edited",
+        openTextOverride: latestSource.openText,
+        openScore: latestSource.openScore,
+        openReason: latestSource.openReason
+          ? `${latestSource.openReason}（同开头变体）`
+          : "同款爆款开头复用变体",
+        startAnchor: latestStartAnchor,
+        endAnchor: fallbackEnd,
+        allAnchors: latest.anchors,
+        episodes: latest.inspection.episodes,
+        outro: latest.inspection.outros.length > 0
+          ? latest.inspection.outros[latest.rows.length % latest.inspection.outros.length]
+          : null,
+      });
+      variantForCommit.openThumbDataUrl = latestSource.openThumbDataUrl ?? null;
+      variantForCommit.endThumbDataUrl = null;
+      variantForCommit.audioGainDb = latestSource.audioGainDb;
+    }
+    const mergedVariant: CutRowDto = {
+      ...variantForCommit,
+      title: `${latestSource.title.slice(0, 12)}变体`,
+      openText: latestSource.openText,
+      openScore: latestSource.openScore,
+      openReason: latestSource.openReason
+        ? `${latestSource.openReason}（同开头变体）`
+        : "同款爆款开头复用变体",
+      openThumbDataUrl: variantForCommit === variantRow
+        ? openThumb ?? latestSource.openThumbDataUrl ?? null
+        : variantForCommit.openThumbDataUrl ?? latestSource.openThumbDataUrl ?? null,
+      audioGainDb: latestSource.audioGainDb,
+    };
+    const nextRows = [...latest.rows, mergedVariant]
+      .sort((a, b) => a.startAbsSec - b.startAbsSec || a.endAbsSec - b.endAbsSec)
+      .map((row, idx) => ({ ...row, no: idx + 1 }));
+    const healthSummary = refreshSeriesRowsHealthForSession(latest, nextRows, false);
+    const validation = validateCutPlan(nextRows, {
       clipCount: nextRows.length,
-      minDurationSec: session.minDurationSec,
-      maxDurationSec: session.maxDurationSec,
-      pacingStrategy: session.pacingStrategyUsed,
-    },
-    session.inspection.totalDurationSec,
-  );
-
-  const updatedSession: CutPlanSessionDto = {
-    ...session,
-    clipCountTarget: nextRows.length,
-    rows: nextRows,
-    healthSummary,
-    validation,
-  };
-  savePlanSession(updatedSession);
-  appendUserMutationDiff(updatedSession, {
+      minDurationSec: latest.minDurationSec,
+      maxDurationSec: latest.maxDurationSec,
+      pacingStrategy: latest.pacingStrategyUsed,
+    }, latest.inspection.totalDurationSec);
+    const updatedSession: CutPlanSessionDto = {
+      ...latest,
+      clipCountTarget: nextRows.length,
+      rows: nextRows,
+      healthSummary,
+      validation,
+    };
+    savePlanSession(updatedSession);
+    const committedVariant = nextRows.find(
+      (row) => row.endAnchorId === mergedVariant.endAnchorId && row.startAnchorId === mergedVariant.startAnchorId,
+    ) ?? mergedVariant;
+    appendUserMutationDiff(updatedSession, {
     round: "user_spawn_variant",
-    clipNo: variantRow.no,
+    clipNo: committedVariant.no,
     field: "spawn",
-    beforeValue: `复用 #${sourceRow.no} 开头`,
-    afterValue: `${variantRow.startAbsSec.toFixed(2)}–${variantRow.endAbsSec.toFixed(2)}s`,
+    beforeValue: `复用 #${latestSource.no} 开头`,
+    afterValue: `${committedVariant.startAbsSec.toFixed(2)}–${committedVariant.endAbsSec.toFixed(2)}s`,
     reason: "用户点击衍生同开头不同悬念结尾变体",
   });
-  return updatedSession;
+    return updatedSession;
+  });
 }
 
 /**
@@ -710,36 +869,124 @@ export async function swapSessionClipEnding(
   updatedRow.audioGainDb = row.audioGainDb;
   updatedRow.locked = row.locked;
 
-  const nextRows = [...session.rows];
-  nextRows[rowIdx] = updatedRow;
-  const healthSummary = refreshSeriesRowsHealthForSession(session, nextRows, false);
-
-  const validation = validateCutPlan(
-    nextRows,
-    {
+  // Media extraction above used the initial snapshot. Re-read while holding
+  // the short write lock and patch only the ending fields on the latest row.
+  return withSeriesSessionWriteLock(input.sessionId, () => {
+    const latest = loadPlanSession(input.sessionId);
+    if (!latest) throw new Error("找不到排片会话");
+    const latestIdx = findLatestSeriesRowIndex(latest.rows, row, true);
+    if (latestIdx < 0) {
+      throw new Error("异步换尾冲突：目标行在等待期间已被删除，未写入");
+    }
+    const latestRow = latest.rows[latestIdx];
+    let endingRow = updatedRow;
+    if (latest.rows.some((candidate, idx) => idx !== latestIdx &&
+      (candidate.endAnchorId === endingRow.endAnchorId || candidate.endText === endingRow.endText))) {
+      // Another queued operation may have claimed the preselected ending.
+      // Pick the best currently-unused one so both row-level mutations commit.
+      const latestStartAnchor =
+        (latestRow.startAnchorId
+          ? latest.anchors.find((anchor) => anchor.id === latestRow.startAnchorId)
+          : undefined) ??
+        findNearestStartAnchor(latest.anchors, latest.inspection.episodes, latestRow.startAbsSec)?.anchor;
+      const usedEndIds = new Set(latest.rows.map((candidate) => candidate.endAnchorId).filter(Boolean));
+      const usedEndTexts = new Set(latest.rows.map((candidate) => candidate.endText));
+      const fallbackEnd = latestStartAnchor
+        ? latest.anchors
+            .filter((candidate) => {
+              if (candidate.absEndSec <= latestStartAnchor.absStartSec + 5) return false;
+              if (usedEndIds.has(candidate.id) || usedEndTexts.has(candidate.text)) return false;
+              const duration = candidate.absEndSec + 0.38 - latestStartAnchor.absStartSec;
+              return duration >= minBody && duration <= maxBody;
+            })
+            .sort((a, b) => b.cliffhangerScore - a.cliffhangerScore)[0]
+        : undefined;
+      if (!latestStartAnchor || !fallbackEnd) {
+        throw new Error("异步换尾冲突：候选结尾已被其他行占用，未写入");
+      }
+      endingRow = buildRowFromAnchors({
+        no: latestRow.no,
+        title: latestRow.title,
+        origin: "user_edited",
+        openTextOverride: latestRow.openText,
+        openScore: latestRow.openScore,
+        openReason: latestRow.openReason,
+        startAnchor: latestStartAnchor,
+        endAnchor: fallbackEnd,
+        allAnchors: latest.anchors,
+        episodes: latest.inspection.episodes,
+        outro: latestRow.outroId
+          ? latest.inspection.outros.find((outroItem) => outroItem.id === latestRow.outroId) ?? null
+          : null,
+      });
+      endingRow.openThumbDataUrl = latestRow.openThumbDataUrl ?? null;
+      endingRow.endThumbDataUrl = latestRow.endThumbDataUrl ?? null;
+      endingRow.audioGainDb = latestRow.audioGainDb;
+      endingRow.locked = latestRow.locked;
+    }
+    const preserveLatestStart =
+      latestRow.startAbsSec !== row.startAbsSec || latestRow.startAnchorId !== row.startAnchorId;
+    const mergedStart = preserveLatestStart
+      ? {
+          startAnchorId: latestRow.startAnchorId,
+          startAbsSec: latestRow.startAbsSec,
+          startEpisodeNum: latestRow.startEpisodeNum,
+          startLocalSec: latestRow.startLocalSec,
+          startLeadSec: latestRow.startLeadSec,
+        }
+      : {
+          startAnchorId: endingRow.startAnchorId,
+          startAbsSec: endingRow.startAbsSec,
+          startEpisodeNum: endingRow.startEpisodeNum,
+          startLocalSec: endingRow.startLocalSec,
+          startLeadSec: endingRow.startLeadSec,
+        };
+    const bodyDurationSec = Math.round((endingRow.endAbsSec - mergedStart.startAbsSec) * 100) / 100;
+    const mergedRow: CutRowDto = {
+      ...latestRow,
+      ...mergedStart,
+      endAnchorId: endingRow.endAnchorId,
+      endAbsSec: endingRow.endAbsSec,
+      endEpisodeNum: endingRow.endEpisodeNum,
+      endLocalSec: endingRow.endLocalSec,
+      endText: endingRow.endText,
+      endZh: endingRow.endZh,
+      endScore: endingRow.endScore,
+      endReason: endingRow.endReason,
+      postSpeechGapSec: endingRow.postSpeechGapSec,
+      audioCheckOk: endingRow.audioCheckOk,
+      audioNote: endingRow.audioNote,
+      bodyDurationSec,
+      totalDurationSec: Math.round((bodyDurationSec + latestRow.outroDurationSec) * 100) / 100,
+      endThumbDataUrl: endingRow.endThumbDataUrl,
+      origin: "user_edited",
+    };
+    const nextRows = [...latest.rows];
+    nextRows[latestIdx] = mergedRow;
+    const healthSummary = refreshSeriesRowsHealthForSession(latest, nextRows, false);
+    const validation = validateCutPlan(nextRows, {
       clipCount: nextRows.length,
-      minDurationSec: session.minDurationSec,
-      maxDurationSec: session.maxDurationSec,
-      pacingStrategy: session.pacingStrategyUsed,
-    },
-    session.inspection.totalDurationSec,
-  );
-  const updatedSession: CutPlanSessionDto = {
-    ...session,
-    rows: nextRows,
-    healthSummary,
-    validation,
-  };
-  savePlanSession(updatedSession);
+      minDurationSec: latest.minDurationSec,
+      maxDurationSec: latest.maxDurationSec,
+      pacingStrategy: latest.pacingStrategyUsed,
+    }, latest.inspection.totalDurationSec);
+    const updatedSession: CutPlanSessionDto = {
+      ...latest,
+      rows: nextRows,
+      healthSummary,
+      validation,
+    };
+    savePlanSession(updatedSession);
   appendUserMutationDiff(updatedSession, {
     round: "user_swap_ending",
-    clipNo: row.no,
+    clipNo: mergedRow.no,
     field: "endAnchor",
     beforeValue: `${row.endAbsSec.toFixed(2)}s (「${row.endText.slice(0, 24)}」)`,
-    afterValue: `${updatedRow.endAbsSec.toFixed(2)}s (「${updatedRow.endText.slice(0, 24)}」)`,
+    afterValue: `${mergedRow.endAbsSec.toFixed(2)}s (「${mergedRow.endText.slice(0, 24)}」)`,
     reason: "用户点击「换个结尾」切换为更高分安全静音结尾",
   });
-  return updatedSession;
+    return updatedSession;
+  });
 }
 
 export async function repairSeriesRowHealth(
@@ -751,7 +998,8 @@ export async function repairSeriesRowHealth(
   const idx = session.rows.findIndex((r) => r.no === clipNo);
   if (idx < 0) throw new Error(`找不到第 ${clipNo} 条成片`);
 
-  const row = session.rows[idx];
+  const original = session.rows[idx];
+  const row = { ...original };
   const { minTotalSec: minTotal, maxTotalSec: maxTotal } = computeSeriesGateBounds(session);
 
   const fp = computeDramaFingerprint(session.inspection.episodes);
@@ -773,7 +1021,6 @@ export async function repairSeriesRowHealth(
   });
 
   const repairedRow = gateRes.rows[0] ?? row;
-  session.rows[idx] = repairedRow;
 
   const oracleDiffs: import("../../shared/duanju-ipc").CutMutationDiffDto[] = [];
   await auditAndRepairSeriesRows({
@@ -787,37 +1034,37 @@ export async function repairSeriesRowHealth(
   });
 
   // If still blocked due to ending/audio/duration OR shares a duplicate ending, swap to a clean unused anchor inside bounds
-  const hasDuplicateEnding = session.rows.some(
-    (r) =>
-      r.no !== clipNo &&
-      ((repairedRow.endAnchorId && r.endAnchorId === repairedRow.endAnchorId) ||
-        (repairedRow.endText && r.endText === repairedRow.endText)),
-  );
-  if (repairedRow.health?.status === "blocked" || hasDuplicateEnding) {
-    const usedEndIds = new Set(
-      session.rows.filter((r) => r.no !== clipNo).map((r) => r.endAnchorId).filter(Boolean),
-    );
+  let latest = loadPlanSession(sessionId);
+  if (!latest) throw new Error("找不到排片会话");
+  const others = latest.rows.filter((r) => r.no !== clipNo);
+  const usedEndIds = new Set(others.map((r) => r.endAnchorId).filter(Boolean));
+  const usedEndTexts = new Set(others.map((r) => r.endText.trim()).filter(Boolean));
+  const total = session.inspection.totalDurationSec;
+  const paddedEnd = (anchor: SentenceAnchorDto) => Math.min(total, Math.round((anchor.absEndSec + 0.38) * 100) / 100);
+  if (repairedRow.health?.status === "blocked" || usedEndIds.has(repairedRow.endAnchorId) ||
+      usedEndTexts.has(repairedRow.endText.trim())) {
     const cleanCand = session.anchors
       .filter((a) => {
-        const endAbs = a.absEndSec + 0.38;
+        const endAbs = paddedEnd(a);
         const tot = endAbs - repairedRow.startAbsSec + repairedRow.outroDurationSec;
         return (
           tot >= minTotal &&
           tot <= maxTotal &&
           a.postSilenceSec >= 0.4 &&
-          !usedEndIds.has(a.id)
+          !usedEndIds.has(a.id) &&
+          !usedEndTexts.has(a.text.trim())
         );
       })
       .sort((a, b) => b.cliffhangerScore - a.cliffhangerScore)[0];
     if (cleanCand) {
       repairedRow.endAnchorId = cleanCand.id;
-      repairedRow.endAbsSec = Math.round((cleanCand.absEndSec + 0.38) * 100) / 100;
+      repairedRow.endAbsSec = paddedEnd(cleanCand);
       const endLoc = locateAtAbsSec(session.inspection.episodes, repairedRow.endAbsSec);
       repairedRow.endEpisodeNum = endLoc.episode.episodeNum;
       repairedRow.endLocalSec = endLoc.localSec;
       repairedRow.endText = cleanCand.text;
-      repairedRow.postSpeechGapSec = Math.min(0.45, cleanCand.postSilenceSec);
-      repairedRow.audioCheckOk = true;
+      repairedRow.postSpeechGapSec = retainedAnchorGap(cleanCand, repairedRow.endAbsSec);
+      repairedRow.audioCheckOk = repairedRow.postSpeechGapSec >= 0.35;
       repairedRow.audioNote = `体检官一键换至干净句尾（+${repairedRow.postSpeechGapSec.toFixed(2)}s）`;
       repairedRow.bodyDurationSec = Math.round((repairedRow.endAbsSec - repairedRow.startAbsSec) * 100) / 100;
       repairedRow.totalDurationSec = Math.round((repairedRow.bodyDurationSec + repairedRow.outroDurationSec) * 100) / 100;
@@ -830,18 +1077,35 @@ export async function repairSeriesRowHealth(
         diffs: [],
         checkVisualTail: true,
       });
+      // Another repair may have claimed this ending while the second visual check ran.
+      latest = loadPlanSession(sessionId);
+      if (!latest) throw new Error("找不到排片会话");
+      if (latest.rows.some((r) => r.no !== clipNo &&
+          (r.endAnchorId === cleanCand.id || r.endText.trim() === cleanCand.text.trim()))) return latest;
     }
   }
 
-  // Re-evaluate batch-wide uniqueness across all rows while preserving visual black-tail findings on repairedRow
+  // Async probes can overlap edits, deletion or renumbering. Only commit to the same unchanged row.
+  const latestIdx = latest.rows.findIndex((r) => r.no === clipNo);
+  const rowKey = (r: CutRowDto) => JSON.stringify({ ...r, health: undefined });
+  if (latestIdx < 0 || rowKey(latest.rows[latestIdx]) !== rowKey(original)) return latest;
+  if (repairedRow.endAbsSec > total) {
+    repairedRow.endAbsSec = total;
+    const endLoc = locateAtAbsSec(session.inspection.episodes, total);
+    repairedRow.endEpisodeNum = endLoc.episode.episodeNum;
+    repairedRow.endLocalSec = endLoc.localSec;
+    repairedRow.bodyDurationSec = Math.round((total - repairedRow.startAbsSec) * 100) / 100;
+    repairedRow.totalDurationSec = Math.round((repairedRow.bodyDurationSec + repairedRow.outroDurationSec) * 100) / 100;
+  }
+  latest.rows[latestIdx] = repairedRow;
+  // The evaluator mutates health in place. Preserve other rows' full visual checks.
   const visualTailCheck = repairedRow.health?.checks.find(
     (c) => c.gate === "tail_silence_black" && c.metric?.includes("黑尾"),
   );
   evaluateSeriesRowsHealthSync({
-    rows: session.rows,
-    episodes: session.inspection.episodes,
-    minTotalSec: minTotal,
-    maxTotalSec: maxTotal,
+    rows: latest.rows.map((r) => r === repairedRow ? r : { ...r }),
+    episodes: latest.inspection.episodes,
+    ...computeSeriesGateBounds(latest),
     allowAutoTrim: false,
   });
   if (visualTailCheck && repairedRow.health) {
@@ -859,22 +1123,22 @@ export async function repairSeriesRowHealth(
     };
   }
 
-  for (const d of [...gateRes.diffs, ...oracleDiffs]) {
-    appendUserMutationDiff(session, d);
-  }
-  session.healthSummary = summarizeBatchHealth(session.rows);
-  session.validation = validateCutPlan(
-    session.rows,
+  latest.healthSummary = summarizeBatchHealth(latest.rows);
+  latest.validation = validateCutPlan(
+    latest.rows,
     {
-      clipCount: session.clipCountTarget,
-      minDurationSec: session.minDurationSec,
-      maxDurationSec: session.maxDurationSec,
-      pacingStrategy: session.pacingStrategyUsed ?? "balanced",
+      clipCount: latest.clipCountTarget,
+      minDurationSec: latest.minDurationSec,
+      maxDurationSec: latest.maxDurationSec,
+      pacingStrategy: latest.pacingStrategyUsed ?? "balanced",
     },
-    session.inspection.totalDurationSec,
+    latest.inspection.totalDurationSec,
   );
-  savePlanSession(session);
-  return session;
+  savePlanSession(latest);
+  for (const d of [...gateRes.diffs, ...oracleDiffs]) {
+    appendUserMutationDiff(latest, d);
+  }
+  return latest;
 }
 
 export async function repairAllSeriesRowsHealth(sessionId: string): Promise<CutPlanSessionDto> {

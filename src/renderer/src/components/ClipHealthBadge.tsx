@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
+import { useId } from "react";
 import type {
   BatchHealthSummaryDto,
   ClipHealthGateCode,
@@ -57,6 +58,8 @@ export function BatchHealthBanner({
   onRepairAll,
   repairingAll,
   mutationBusy = false,
+  disabledReason,
+  repairableCount,
 }: {
   summary?: BatchHealthSummaryDto;
   uncheckedCount?: number;
@@ -65,7 +68,10 @@ export function BatchHealthBanner({
   onRepairAll?: () => void;
   repairingAll?: boolean;
   mutationBusy?: boolean;
+  disabledReason?: string;
+  repairableCount?: number;
 }) {
+  const reasonId = useId();
   const uncheckedCount = summary?.uncheckedCount ?? uncheckedCountFallback ?? 0;
   const readyCount = summary?.readyCount ?? 0;
   const repairedWarnCount = summary?.repairedWarnCount ?? 0;
@@ -74,6 +80,9 @@ export function BatchHealthBanner({
   const hasRepaired = repairedWarnCount > 0;
   const hasUnchecked = uncheckedCount > 0;
   const pendingCount = blockedCount + repairedWarnCount + uncheckedCount;
+  const reason = disabledReason ?? (repairingAll ? "正在批量修复和复检，请等待完成。"
+    : mutationBusy ? "正在更新方案，请等待完成。"
+    : repairableCount === 0 ? "待复检成片均已锁定，请先解锁。" : undefined);
   const checkedCount = Math.max(0, (summary?.total ?? uncheckedCount) - uncheckedCount);
 
   return (
@@ -113,7 +122,7 @@ export function BatchHealthBanner({
           <ShieldCheck size={16} className="shrink-0" />
         )}
         <span className="font-bold">成片体检官：</span>
-        <span className="font-semibold">可直接发 {readyCount} 条</span>
+        <span className="font-semibold">体检通过 {readyCount} 条</span>
         <span>·</span>
         <span className="font-semibold">自动修复待确认 {repairedWarnCount} 条</span>
         <span>·</span>
@@ -129,13 +138,16 @@ export function BatchHealthBanner({
         {summary && checkedCount > 0 && (
           <span className="opacity-80">（已复检均分 {summary.avgHealthScore}/100）</span>
         )}
+        <span>是否可直接发还需核对硬规则。</span>
       </div>
 
       <div className="flex items-center gap-1.5 flex-wrap">
         {pendingCount > 0 && onRepairAll && (
           <button
             type="button"
-            disabled={repairingAll || mutationBusy}
+            disabled={Boolean(reason)}
+            title={reason}
+            aria-describedby={reason ? reasonId : undefined}
             onClick={onRepairAll}
             data-testid="batch-repair-all-btn"
             className="ios-press px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
@@ -149,6 +161,8 @@ export function BatchHealthBanner({
             <span>
               {repairingAll
                 ? "批量处理中…"
+                : repairableCount != null && repairableCount < pendingCount
+                ? `修复/复检未锁定项 (${repairableCount})`
                 : hasBlocked
                 ? `一键修复/复检全部 (${pendingCount})`
                 : hasUnchecked
@@ -157,6 +171,7 @@ export function BatchHealthBanner({
             </span>
           </button>
         )}
+        {pendingCount > 0 && onRepairAll && reason && <span id={reasonId}>{reason}</span>}
         {hasBlocked && onFilterBlocked && (
           <button
             type="button"
@@ -188,12 +203,22 @@ export function ClipHealthBadge({
   repairing,
   onRepair,
   mutationBusy = false,
+  disabledReason,
+  disabledReasonId,
+  needsReview,
 }: {
   health?: ClipHealthReportDto;
   repairing?: boolean;
   onRepair?: () => void;
   mutationBusy?: boolean;
+  disabledReason?: string;
+  disabledReasonId?: string;
+  needsReview?: boolean;
 }) {
+  const reasonId = useId();
+  const reason = disabledReason ?? (repairing ? "正在修复和复检，请等待完成。"
+    : mutationBusy ? "正在更新方案，请等待完成。" : undefined);
+  const showRepair = onRepair && (needsReview || health?.status !== "pass");
   const style =
     !health
       ? { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
@@ -242,10 +267,11 @@ export function ClipHealthBadge({
         )}
         <span>{label}</span>
       </span>
-      {(!health || health.status !== "pass") && onRepair && (
+      {showRepair && (
         <button
           type="button"
-          disabled={repairing || mutationBusy}
+          disabled={Boolean(reason)}
+          aria-describedby={reason ? disabledReasonId ?? reasonId : undefined}
           onClick={(e) => {
             e.stopPropagation();
             onRepair();
@@ -256,13 +282,13 @@ export function ClipHealthBadge({
               ? { background: "var(--ios-red)", color: "#FFFFFF" }
               : { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
           }
-          title={
+          title={reason ?? (
             !health
               ? "按当前成片体检规则重新检测这条旧会话内容"
               : health.status === "blocked"
               ? "调用成片体检官重新检测并尝试一键自动修复"
               : "重新执行成片体检官完整复检并尝试优化提醒项"
-          }
+          )}
         >
           {repairing ? <Loader2 size={10} className="animate-spin" /> : <Wrench size={10} />}
           <span>
@@ -278,6 +304,7 @@ export function ClipHealthBadge({
           </span>
         </button>
       )}
+      {showRepair && reason && !disabledReasonId && <span id={reasonId} className="text-[11px]">{reason}</span>}
     </span>
   );
 }

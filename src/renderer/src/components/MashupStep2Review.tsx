@@ -1,4 +1,5 @@
 import { NoReviewMatches } from "./ReviewFilters";
+import { ReviewTriageBar, useReviewTriage } from "./ReviewTriageBar";
 import { useReviewShortcuts } from "../hooks/useReviewShortcuts";
 import {
   AlertTriangle,
@@ -11,7 +12,7 @@ import {
   ShieldCheck,
   Wrench,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   MashupAiQualityMode,
   MashupClipPatch,
@@ -21,12 +22,13 @@ import type {
   SynthesizeHookVoiceoverResultDto,
 } from "../../../shared/duanju-ipc";
 import { BatchHealthBanner } from "./ClipHealthBadge";
-import { MashupReviewToolbar, type MashupReviewFilterMode } from "./MashupReviewToolbar";
+import { MashupReviewToolbar } from "./MashupReviewToolbar";
 import { MashupSourceForensicsPanel } from "./MashupSourceForensicsPanel";
 import { MashupVideoPreviewModal } from "./MashupVideoPreviewModal";
 import type { ToastTone } from "./ToastHost";
-import { useMashupSessionMutationBusy } from "../hooks/useMashupWorkflow";
-import { fmtSec, getPlanShortfallWarnings, reconcileLockedClipNos } from "./mashup-step2-review-helpers";
+import { getMashupReviewAvailability, useMashupSessionMutationLabel } from "../hooks/useMashupWorkflow";
+import { toSafeUiError } from "../../../shared/ui-error";
+import { fmtSec, getPlanShortfallWarnings, locksAfterPartialBatch, reconcileLockedClipNos } from "./mashup-step2-review-helpers";
 import { useMashupClipEditor } from "../hooks/useMashupClipEditor";
 import { MashupClipCard } from "./MashupClipCard";
 import { MashupClipEditor } from "./MashupClipEditor";
@@ -78,6 +80,12 @@ export type MashupPreviewActions = Pick<MashupStep2ReviewProps,
   "loadingVideoPreview" | "onPreviewAudio" | "onPreviewVideo"
 >;
 
+type ReviewMutation = {
+  label: string;
+  kind: "single" | "batch" | "repair" | "repairAll" | "fingerprints";
+  clipNo?: number;
+};
+
 export function MashupStep2Review({
   session,
   playingNote,
@@ -106,63 +114,71 @@ export function MashupStep2Review({
   const [rerunMode, setRerunMode] = useState<MashupAiQualityMode>(
     session.aiQualityMode === "vision_director" ? "vision_director" : "director_deep",
   );
-  const [lockedClipNos, setLockedClipNos] = useState<number[]>(() =>
+  const [localLocks, setLockedClipNos] = useState<number[]>(() =>
     session.clips.filter((c) => c.locked).map((c) => c.no),
   );
-  const [clearingFp, setClearingFp] = useState(false);
+  const review = useReviewTriage<"unlocked" | "attention">(session, localLocks);
+  const { lockedNos: lockedClipNos, unlockedCount, filterMode, setFilterMode, selectedNo: focusedClipNo } = review;
+  const visibleClips = review.visible.map(item => session.clips[item.index]);
   const editor = useMashupClipEditor();
   const preview = { onPreviewAudio, onPreviewVideo, loadingVideoPreview };
-  const [searchQuery, setSearchQuery] = useState("");
-  const [filterMode, setFilterMode] = useState<MashupReviewFilterMode>("all");
-  const [repairingClipNo, setRepairingClipNo] = useState<number | null>(null);
-  const [repairingAll, setRepairingAll] = useState(false);
   const [validationRepairAttempted, setValidationRepairAttempted] = useState(false);
   const [validationRepairError, setValidationRepairError] = useState<string | null>(null);
-  const repairingClipRef = useRef<number | null>(null);
-  const repairingAllRef = useRef(false);
-  const [focusedClipNo, setFocusedClipNo] = useState<number | null>(null);
-  const [batchBusy, setBatchBusy] = useState(false);
-  const batchBusyRef = useRef(false);
   const [batchProgress, setBatchProgress] = useState<{
     label: string;
     completed: number;
     total: number;
   } | null>(null);
   const lockSessionIdRef = useRef(session.sessionId);
-  const workflowMutationBusy = useMashupSessionMutationBusy();
-  const singleMutationRef = useRef(false);
-  const [singleMutationBusy, setSingleMutationBusy] = useState(false);
-  const sessionMutationBusy =
-    workflowMutationBusy ||
-    singleMutationBusy ||
-    batchBusy ||
-    repairingAll ||
-    repairingClipNo !== null ||
-    editor.voBusyClip !== null;
+  const pendingLockBatch = useRef<number[] | null>(null);
+  const workflowLabel = useMashupSessionMutationLabel();
+  const [mutation, setMutation] = useState<ReviewMutation | null>(null);
+  const mutationRef = useRef(false);
+  const busyId = useId();
+  const rerunId = useId();
+  const repairId = useId();
+  const batchBusy = mutation?.kind === "batch";
+  const repairingAll = mutation?.kind === "repairAll";
+  const clearingFp = mutation?.kind === "fingerprints";
+  const { busyReason, rerunReason } = getMashupReviewAvailability({
+    total: review.items.length, unlockedCount, rerunningAi,
+    mutationLabel: workflowLabel ?? mutation?.label ?? (editor.voBusyClip !== null ? "合成配音" : undefined),
+  });
+  const sessionMutationBusy = Boolean(busyReason);
+  const busyProps = { disabled: sessionMutationBusy, title: busyReason, "aria-describedby": busyReason ? busyId : undefined };
+
+  // 同一事件循环内也要拦住快捷键和重复点击，工作流自身的写锁仍是最终保护。
+  function beginMutation(next: ReviewMutation) {
+    if (mutationRef.current || busyReason) {
+      onToast?.(busyReason ?? "请等待当前操作完成。", "info");
+      return false;
+    }
+    mutationRef.current = true;
+    setMutation(next);
+    return true;
+  }
+
+  function endMutation() {
+    mutationRef.current = false;
+    setMutation(null);
+  }
 
   async function runSingleMutation<T>(action: () => Promise<T>, label: string): Promise<T | undefined> {
-    if (
-      workflowMutationBusy ||
-      singleMutationRef.current ||
-      batchBusyRef.current ||
-      repairingAllRef.current ||
-      repairingClipRef.current !== null
-    ) {
-      onToast?.(`${label}未执行：另一项会话变更正在进行，请等待完成后再操作`, "info");
-      return undefined;
-    }
-    singleMutationRef.current = true;
-    setSingleMutationBusy(true);
+    if (!beginMutation({ kind: "single", label })) return undefined;
     try {
       return await action();
     } catch (err) {
-      onToast?.(`${label}失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+      onToast?.(`${label}失败：${toSafeUiError(err).safeMessage}`, "warn");
       return undefined;
     } finally {
-      singleMutationRef.current = false;
-      setSingleMutationBusy(false);
+      endMutation();
     }
   }
+
+  const runRerun = async (mode?: MashupAiQualityMode) => {
+    if (rerunReason) return;
+    await runSingleMutation(() => onRerunAi(mode, lockedClipNos), "AI 重审");
+  };
 
   const runUpdateClip = async (
     clipNo: number,
@@ -175,28 +191,6 @@ export function MashupStep2Review({
     return updated === true;
   };
 
-  const visibleClips = session.clips.filter((clip) => {
-    if (filterMode === "locked" && !lockedClipNos.includes(clip.no)) return false;
-    if (filterMode === "unlocked" && lockedClipNos.includes(clip.no)) return false;
-    if (
-      filterMode === "attention" &&
-      clip.durationCompliant !== false &&
-      clip.audioCheckOk &&
-      clip.audioCheckStatus !== "unverified" &&
-      clip.audioCheckStatus !== "failed"
-    ) return false;
-    if (filterMode === "blocked" && clip.health?.status !== "blocked") return false;
-    if (filterMode === "repaired" && clip.health?.status !== "repaired_warn") return false;
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      clip.title.toLowerCase().includes(q) ||
-      (clip.hookText || "").toLowerCase().includes(q) ||
-      (clip.endText || "").toLowerCase().includes(q) ||
-      String(clip.no) === q
-    );
-  });
-
   const runBatchPatch = async (
     label: string,
     patch: Parameters<NonNullable<MashupStep2ReviewProps["onBatchUpdateClips"]>>[0],
@@ -208,26 +202,15 @@ export function MashupStep2Review({
     },
   ) => {
     if (!onBatchUpdateClips) return;
-    if (
-      batchBusyRef.current ||
-      workflowMutationBusy ||
-      singleMutationRef.current ||
-      repairingAllRef.current ||
-      repairingClipRef.current !== null
-    ) {
-      onToast?.("上一项批量处理尚未完成，请等待当前进度结束后再操作", "info");
-      return;
-    }
     if (session.clips.length === 0) {
       onToast?.("当前没有可批量处理的混剪条", "warn");
       return;
     }
-    batchBusyRef.current = true;
-    setBatchBusy(true);
+    if (!beginMutation({ kind: "batch", label: "批量逐条更新" })) return;
     setBatchProgress({ label, completed: 0, total: session.clips.length });
     let completedCount = 0;
-    callbacks?.onStart?.();
     try {
+      callbacks?.onStart?.();
       await onBatchUpdateClips(patch, (nextCompleted, total) => {
         completedCount = nextCompleted;
         setBatchProgress({ label, completed: nextCompleted, total });
@@ -237,11 +220,10 @@ export function MashupStep2Review({
       callbacks?.onSuccess?.(completedCount);
       onToast?.(`${label}（已同步应用到全部 ${session.clips.length} 条）`, "success");
     } catch (err) {
-      onToast?.(`批量处理失败：${err instanceof Error ? err.message : String(err)}`, "warn");
+      onToast?.(`批量处理失败：${toSafeUiError(err).safeMessage}`, "warn");
       callbacks?.onError?.(completedCount, err);
     } finally {
-      batchBusyRef.current = false;
-      setBatchBusy(false);
+      endMutation();
       setBatchProgress(null);
     }
   };
@@ -253,22 +235,24 @@ export function MashupStep2Review({
     }
     const allClipNos = session.clips.map((clip) => clip.no);
     const nextLocked = lockedClipNos.length < allClipNos.length;
-    const previousLocked = new Set(lockedClipNos);
     const succeeded = new Set<number>();
     const label = nextLocked ? "全部锁定" : "全部解锁";
     await runBatchPatch(label, { locked: nextLocked }, {
-      onStart: () => setLockedClipNos(nextLocked ? allClipNos : []),
+      onStart: () => {
+        pendingLockBatch.current = allClipNos;
+        setLockedClipNos(nextLocked ? allClipNos : []);
+      },
       onProgress: (completed) => {
         succeeded.clear();
         allClipNos.slice(0, completed).forEach((clipNo) => succeeded.add(clipNo));
       },
-      onSuccess: () => setLockedClipNos(nextLocked ? allClipNos : []),
+      onSuccess: () => {
+        pendingLockBatch.current = null;
+        setLockedClipNos(nextLocked ? allClipNos : []);
+      },
       onError: (completed) => {
-        setLockedClipNos(
-          allClipNos.filter((clipNo) =>
-            succeeded.has(clipNo) ? nextLocked : previousLocked.has(clipNo),
-          ),
-        );
+        pendingLockBatch.current = null;
+        setLockedClipNos(locksAfterPartialBatch(allClipNos, lockedClipNos, succeeded, nextLocked));
         onToast?.(
           `${label}仅成功持久化 ${completed}/${allClipNos.length} 条，已回滚 ${allClipNos.length - completed} 个未成功项的本地锁态，请解决错误后重试`,
           "warn",
@@ -279,48 +263,29 @@ export function MashupStep2Review({
 
   const runClipRepair = async (clipNo: number) => {
     if (!onRepairClipHealth) return;
-    if (
-      repairingAllRef.current ||
-      repairingClipRef.current !== null ||
-      workflowMutationBusy ||
-      singleMutationRef.current ||
-      batchBusyRef.current
-    ) {
-      onToast?.("已有修复/复检任务正在处理，请等待完成后再操作", "info");
+    if (lockedClipNos.includes(clipNo)) {
+      onToast?.(`请先解锁第 ${clipNo} 条再修复。`, "info");
       return;
     }
-    repairingClipRef.current = clipNo;
-    setRepairingClipNo(clipNo);
+    if (!beginMutation({ kind: "repair", label: `修复/复检第 ${clipNo} 条`, clipNo })) return;
     try {
       await onRepairClipHealth(clipNo);
       onToast?.(`第 ${clipNo} 条已完成体检与自动修复/复检`, "success");
     } catch (err) {
       onToast?.(
-        `第 ${clipNo} 条修复/复检失败：${err instanceof Error ? err.message : String(err)}`,
+        `第 ${clipNo} 条修复/复检失败：${toSafeUiError(err).safeMessage}，请重试或查看运行日志。`,
         "warn",
       );
     } finally {
-      repairingClipRef.current = null;
-      setRepairingClipNo(null);
+      endMutation();
     }
   };
 
   const repairAllHandler = onRepairAllClipsHealth ?? onRepairAllHealth;
+  const repairAllReason = rerunReason ?? (!repairAllHandler ? "缺少整批复检接口，请逐条复检。" : undefined);
 
   const runRepairAll = async () => {
-    if (!repairAllHandler) return;
-    if (
-      repairingAllRef.current ||
-      repairingClipRef.current !== null ||
-      workflowMutationBusy ||
-      singleMutationRef.current ||
-      batchBusyRef.current
-    ) {
-      onToast?.("已有修复/复检任务正在处理，请等待完成后再操作", "info");
-      return;
-    }
-    repairingAllRef.current = true;
-    setRepairingAll(true);
+    if (!repairAllHandler || repairAllReason || !beginMutation({ kind: "repairAll", label: "整批修复/复检" })) return;
     setValidationRepairError(null);
     setValidationRepairAttempted(false);
     try {
@@ -328,33 +293,20 @@ export function MashupStep2Review({
       setValidationRepairAttempted(true);
       onToast?.("整批修复/复检已完成，请以最新硬规则校验结果为准", "success");
     } catch (err) {
-      const message = `整批修复/复检失败：${err instanceof Error ? err.message : String(err)}`;
+      const message = `整批修复/复检失败：${toSafeUiError(err).safeMessage}，请重试或查看运行日志。`;
       setValidationRepairError(message);
       onToast?.(message, "warn");
     } finally {
-      repairingAllRef.current = false;
-      setRepairingAll(false);
+      endMutation();
     }
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const sessionChanged = lockSessionIdRef.current !== session.sessionId;
     lockSessionIdRef.current = session.sessionId;
-    setLockedClipNos((current) => {
-      const next = reconcileLockedClipNos(current, sessionChanged, session.clips);
-      return next.length === current.length && next.every((clipNo, index) => clipNo === current[index])
-        ? current
-        : next;
-    });
+    const batch = pendingLockBatch.current;
+    setLockedClipNos((current) => reconcileLockedClipNos(current, sessionChanged, session.clips, batch));
   }, [session.sessionId, session.clips]);
-
-  useEffect(() => {
-    if (filterMode === "blocked" && (session.healthSummary?.blockedCount ?? 0) === 0) {
-      setFilterMode("all");
-    } else if (filterMode === "repaired" && (session.healthSummary?.repairedWarnCount ?? 0) === 0) {
-      setFilterMode("all");
-    }
-  }, [filterMode, session.healthSummary?.blockedCount, session.healthSummary?.repairedWarnCount]);
 
   useEffect(() => {
     const uniqueEndingCount =
@@ -375,7 +327,7 @@ export function MashupStep2Review({
   ]);
 
   const toggleLockClip = (no: number) => {
-    if (sessionMutationBusy || singleMutationRef.current || !session.clips.some((clip) => clip.no === no)) return;
+    if (sessionMutationBusy || mutationRef.current || !session.clips.some((clip) => clip.no === no)) return;
     const wasLocked = lockedClipNos.includes(no);
     const nextLocked = !wasLocked;
     setLockedClipNos((prev) => (nextLocked ? [...prev, no] : prev.filter((clipNo) => clipNo !== no)));
@@ -391,45 +343,28 @@ export function MashupStep2Review({
   useReviewShortcuts({
     visible: visibleClips,
     selected: focusedClipNo,
-    select: (no) => {
-      setFocusedClipNo(no);
-      document.getElementById(`muxi-mashup-card-${no}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    select: review.selectClip,
+    preview: (clip) => {
+      if (!sessionMutationBusy && !mutationRef.current) {
+        void onPreviewAudio(clip.no, clip.midSpliceCount > 0 ? "mid_splice" : "hook_splice");
+      }
     },
-    preview: (clip) => void onPreviewAudio(clip.no, clip.midSpliceCount > 0 ? "mid_splice" : "hook_splice"),
     toggleLock: toggleLockClip,
     repair: onRepairClipHealth ? runClipRepair : undefined,
     previewOpen: Boolean(videoPreview),
   });
 
   const handleResetFingerprints = async () => {
-    setClearingFp(true);
+    if (!beginMutation({ kind: "fingerprints", label: "重置防撞库" })) return;
     try {
       const res = await window.muxi.clearPublishedFingerprints(session.dramaTitle, "mashup");
       onToast?.(`已清空《${session.dramaTitle}》混剪历史防撞库指纹（${res.cleared} 条）`, "success");
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
-      setClearingFp(false);
+      endMutation();
     }
   };
-
-  const unlockedCount = Math.max(0, session.clips.length - lockedClipNos.length);
-  const uncheckedClipCount = session.healthSummary?.uncheckedCount ??
-    session.clips.filter((clip) => !clip.health).length;
-  const checkedHealth = session.clips.flatMap((clip) => clip.health ? [clip.health] : []);
-  const displayHealthSummary = session.healthSummary || uncheckedClipCount > 0
-    ? {
-        total: session.clips.length,
-        readyCount: checkedHealth.filter((health) => health.status === "pass").length,
-        repairedWarnCount: checkedHealth.filter((health) => health.status === "repaired_warn").length,
-        blockedCount: checkedHealth.filter((health) => health.status === "blocked").length,
-        avgHealthScore: checkedHealth.length > 0
-          ? Math.round(checkedHealth.reduce((sum, health) => sum + health.score, 0) / checkedHealth.length)
-          : 0,
-        uncheckedCount: uncheckedClipCount,
-        gatePassRates: session.healthSummary?.gatePassRates ?? {},
-      }
-    : undefined;
 
   const activeSources = session.sources.filter((s) => !s.isDuplicateOfId);
   const toggleExpand = (no: number) =>
@@ -456,7 +391,7 @@ export function MashupStep2Review({
         : uniqueEndingCount < session.clips.length
           ? `唯一结尾仅 ${uniqueEndingCount}/${session.clips.length} 条`
           : "旧会话未提供违规明细";
-    const lockedCount = session.clips.filter((clip) => clip.locked).length;
+    const lockedCount = lockedClipNos.length;
     const lockedHint =
       lockedCount > 0
         ? `（已锁定 ${lockedCount} 条不会被自动移动，请先解锁后重试）`
@@ -533,7 +468,9 @@ export function MashupStep2Review({
                 <span>二刷防撞库：已避让历史 {session.avoidedPublishedCount} 条</span>
                 <button
                   type="button"
-                  disabled={clearingFp || sessionMutationBusy}
+                  {...busyProps}
+                  aria-label="重置混剪历史防撞库"
+                  title={busyReason ?? "重置混剪历史防撞库"}
                   onClick={() => void handleResetFingerprints()}
                   className="underline ml-1 hover:opacity-80 disabled:opacity-40"
                 >
@@ -547,7 +484,7 @@ export function MashupStep2Review({
         <div className="flex items-center gap-2 flex-wrap justify-end">
           <button
             type="button"
-            disabled={sessionMutationBusy}
+            {...busyProps}
             onClick={onBackToStep1}
             className="ios-btn-glass ios-press px-3 py-1.5 text-[12px] font-medium flex items-center gap-1"
           >
@@ -556,14 +493,15 @@ export function MashupStep2Review({
           </button>
           <button
             type="button"
-            disabled={rerunningAi || sessionMutationBusy || (lockedClipNos.length > 0 && unlockedCount === 0)}
-            onClick={() => void runSingleMutation(() => onRerunAi(rerunMode, lockedClipNos), "AI 重审")}
+            disabled={Boolean(rerunReason)}
+            aria-describedby={busyReason ? busyId : rerunReason ? rerunId : undefined}
+            onClick={() => void runRerun(rerunMode)}
             className="ios-btn-tinted ios-press px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
-            title={
+            title={rerunReason ?? (
               lockedClipNos.length > 0
                 ? `保留已锁定的 ${lockedClipNos.length} 条，仅用当前 AI 重排剩余 ${unlockedCount} 条`
                 : "复用本地音视频与双轨字幕缓存，直接用当前选中的云端 AI 模型重新审核排片（免重跑 8 分钟分析）"
-            }
+            )}
           >
             {rerunningAi ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
             <span>
@@ -584,10 +522,9 @@ export function MashupStep2Review({
           </button>
           <button
             type="button"
-            disabled={sessionMutationBusy}
+            {...busyProps}
             onClick={onNextToStep3}
             className="ios-btn-primary ios-press px-5 py-1.5 text-[12.5px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
-            title={sessionMutationBusy ? "会话变更完成后才能进入导出，避免导出中间态" : undefined}
           >
             <span>下一步：剪映草稿 / 批量导出</span>
             <ArrowRight size={14} />
@@ -595,6 +532,8 @@ export function MashupStep2Review({
         </div>
       </div>
 
+      {busyReason && <p role="status" id={busyId} className="tone-warn text-[12px]">{busyReason}</p>}
+      {!busyReason && rerunReason && <p id={rerunId} className="tone-warn text-[12px]">{rerunReason}</p>}
       {countShortfall && (
         <div
           role="status"
@@ -628,7 +567,7 @@ export function MashupStep2Review({
           </div>
           <button
             type="button"
-            disabled={sessionMutationBusy}
+            {...busyProps}
             onClick={onBackToStep1}
             className="ios-press px-3 py-1 rounded-full text-[11.5px] font-bold shrink-0 disabled:opacity-50"
             style={{ background: "var(--ios-orange)", color: "#FFFFFF" }}
@@ -668,15 +607,12 @@ export function MashupStep2Review({
             <button
               type="button"
               data-testid="mashup-step2-validation-repair-all-btn"
-              disabled={repairingAll || sessionMutationBusy || !repairAllHandler}
+              disabled={Boolean(repairAllReason)}
+              aria-describedby={repairAllReason ? repairId : undefined}
               onClick={() => void runRepairAll()}
               className="ios-press px-3 py-1.5 rounded-full text-[12px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
               style={{ background: "var(--ios-red)", color: "#FFFFFF" }}
-              title={
-                repairAllHandler
-                  ? "自动避让重复结尾/组合冲突并立即复检硬规则"
-                  : "当前缺少一键自动避让接口"
-              }
+              title={repairAllReason ?? "自动避让重复结尾/组合冲突并立即复检硬规则"}
             >
               {repairingAll ? (
                 <Loader2 size={13} className="animate-spin" />
@@ -692,6 +628,7 @@ export function MashupStep2Review({
               </span>
             </button>
           </div>
+          {repairAllReason && <p id={repairId}>{repairAllReason}</p>}
           <div data-testid="mashup-step2-validation-violations" className="space-y-1.5">
             {validationViolations.map((violation, index) => (
               <div key={`${index}-${violation}`} className="flex items-start gap-2">
@@ -731,10 +668,11 @@ export function MashupStep2Review({
       )}
 
       {/* Independent Clip Quality Oracle Batch Banner */}
-      {displayHealthSummary && (
+      {review.items.length > 0 && (
         <BatchHealthBanner
-          summary={displayHealthSummary}
-          uncheckedCount={uncheckedClipCount}
+          summary={review.healthSummary}
+          repairableCount={review.repairableNos.length}
+          disabledReason={repairAllReason}
           onFilterBlocked={() => setFilterMode("blocked")}
           onFilterRepaired={() => setFilterMode("repaired")}
           repairingAll={repairingAll}
@@ -743,7 +681,7 @@ export function MashupStep2Review({
         />
       )}
 
-      <fieldset disabled={sessionMutationBusy} className="contents">
+      <fieldset {...busyProps} className="contents">
         <MashupSourceForensicsPanel
           session={session}
           activeSources={activeSources}
@@ -757,9 +695,7 @@ export function MashupStep2Review({
           lockedClipNos={lockedClipNos}
           unlockedCount={unlockedCount}
           playingNote={playingNote}
-          onRerunAi={async (mode, locks) => {
-            await runSingleMutation(() => onRerunAi(mode, locks), "AI 重审");
-          }}
+          onRerunAi={runRerun}
           onUpdateSourceBoundary={async (sourceId, patch) => {
             await runSingleMutation(() => onUpdateSourceBoundary(sourceId, patch), "源素材分界点更新");
           }}
@@ -767,16 +703,19 @@ export function MashupStep2Review({
       </fieldset>
 
       {/* v2.0 Batch Pro Packaging & Review Filter Toolbar */}
+      <ReviewTriageBar {...review.barProps} />
       <MashupReviewToolbar
         session={session}
         batchBusy={batchBusy}
         sessionMutationBusy={sessionMutationBusy}
+        busyReason={busyReason}
         batchProgress={batchProgress}
         expandedClipNos={expandedClipNos}
         lockedClipNos={lockedClipNos}
         unlockedCount={unlockedCount}
+        attentionCount={review.items.filter(item => item.attention).length}
         visibleCount={visibleClips.length}
-        searchQuery={searchQuery}
+        searchQuery={review.searchQuery}
         filterMode={filterMode}
         hasBatchUpdate={Boolean(onBatchUpdateClips)}
         onRunBatchPatch={runBatchPatch}
@@ -788,15 +727,15 @@ export function MashupStep2Review({
           )
         }
         onToggleLockAll={runBatchLockAll}
-        onSearchChange={setSearchQuery}
+        onSearchChange={review.setSearchQuery}
         onFilterModeChange={setFilterMode}
       />
 
       {/* Mashup Clip Cards */}
       <div className="space-y-3">
         {visibleClips.length === 0 ? (
-          <NoReviewMatches onReset={() => { setFilterMode("all"); setSearchQuery(""); }} />
-        ) : visibleClips.map((clip) => (
+          <NoReviewMatches onReset={review.resetFilters} />
+        ) : visibleClips.map((clip, index) => (
           <MashupClipCard
             key={`${session.sessionId}-${clip.no}`}
             session={session}
@@ -804,10 +743,13 @@ export function MashupStep2Review({
             preview={preview}
             isFocused={focusedClipNo === clip.no}
             expanded={expandedClipNos.includes(clip.no)}
-            locked={lockedClipNos.includes(clip.no)}
-            repairing={repairingClipNo === clip.no}
+            locked={review.visible[index].locked}
+            violation={review.visible[index].violation}
+            needsReview={review.visible[index].status === "pending"}
+            repairing={mutation?.kind === "repair" && mutation.clipNo === clip.no}
             sessionMutationBusy={sessionMutationBusy}
-            onFocus={setFocusedClipNo}
+            busyReason={busyReason}
+            onFocus={review.highlight}
             onRepair={onRepairClipHealth ? () => void runClipRepair(clip.no) : undefined}
             toggleLockClip={toggleLockClip}
             toggleExpand={toggleExpand}

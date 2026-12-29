@@ -23,6 +23,7 @@ import type {
 } from "../../../shared/duanju-ipc";
 import { AppleSwitch, fmtMinSec, JianyingTrackPreview } from "./AppleUi";
 import { ExportBlockedAlert } from "./ClipHealthBadge";
+import { DeliveryButton, DeliveryPreflightPanel, useDeliveryPreflight } from "./DeliveryPreflightPanel";
 import { DeliveryEncoding, DeliverySelection } from "./DeliverySelection";
 import { Mp4DeliveryReport } from "./ExportQcSummaryList";
 import { PublishKitCard } from "./PublishKitCard";
@@ -39,6 +40,7 @@ interface Step3DeliverProps {
   setIncludeAuditBundle: (v: boolean) => void;
   onOpenRunLog?: () => void;
   draftResult: ExportJianyingDraftResultDto | null;
+  staleTargets?: string;
   mp4Result: ExportMp4ResultDto | null;
   busyLabel: string | null;
   jianyingNotice: string | null;
@@ -68,6 +70,7 @@ export function Step3Deliver({
   setIncludeAuditBundle,
   onOpenRunLog,
   draftResult,
+  staleTargets,
   mp4Result,
   busyLabel,
   jianyingNotice,
@@ -92,7 +95,13 @@ export function Step3Deliver({
   const jianyingRunning = Boolean(env?.jianyingRunning);
   const canLaunchJianying = Boolean(env?.jianyingExePath);
   const blockedRows = session.rows.filter((r) => r.health?.status === "blocked");
-  const blockedSelectedRows = blockedRows.filter((r) => selectedClipNos.includes(r.no));
+  const delivery = useDeliveryPreflight({
+    session, env, selectedClipNos, draftNameInput, draftsRootInput, includeAuditBundle, setIncludeAuditBundle,
+    draftResult, mp4Result, mp4QueuedNotice, onBackToStep2,
+    includeSubtitleTrack,
+    busyReason: busyLabel ? `${busyLabel} 请等待当前任务完成` : undefined,
+  });
+  const { validationBlocked, validationBlockTitle, validationReasonLines } = delivery.validation!;
 
   useEffect(() => {
     setSelectedClipNos(session.rows.map((r) => r.no));
@@ -143,7 +152,40 @@ export function Step3Deliver({
         </div>
       </div>
 
+      {staleTargets && (
+        <div role="status" className="ios-card tone-warn px-4 py-3 text-[13px]">
+          <strong>方案已修改，需重新导出</strong> · {staleTargets}
+        </div>
+      )}
       <ExportBlockedAlert blockedItems={blockedRows} onBackToFix={onBackToStep2} />
+
+      {validationBlocked && (
+        <section
+          role="alert"
+          aria-label="整批校验阻断"
+          className="ios-card p-4 space-y-2"
+          style={{
+            border: "1px solid var(--ios-red-border)",
+            background: "var(--ios-red-tint)",
+            color: "var(--ios-red-text)",
+          }}
+        >
+          <div className="font-semibold text-[13px]">{validationBlockTitle}</div>
+          <ul className="list-disc pl-5 text-[12px] leading-relaxed">
+            {validationReasonLines.map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}
+          </ul>
+          <button
+            type="button"
+            onClick={onBackToStep2}
+            className="ios-btn-tinted ios-press px-3 py-1.5 text-[12px] font-semibold"
+            title="返回审片修复整批规则冲突"
+          >
+            返回审片修复
+          </button>
+        </section>
+      )}
+
+      <DeliveryPreflightPanel {...delivery.panel} onOpenPath={onOpenPath} onViewLog={onOpenRunLog} />
 
       <div className="delivery-grid">
         {/* 主交付卡片（左 7/12）：剪映专业版多时间线草稿 */}
@@ -191,17 +233,16 @@ export function Step3Deliver({
                     color: jianyingRunning ? "var(--ios-orange-text)" : "var(--ios-green-text)",
                   }}
                 >
-                  {jianyingRunning
+                  {!env ? "剪映状态待检测" : jianyingRunning
                     ? "剪映专业版运行中（建议先关闭再写入）"
-                    : "剪映专业版未运行（可直接安全写入草稿）"}
+                    : "剪映专业版未运行"}
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
+              <div className="flex flex-wrap items-center gap-1.5">
+                <DeliveryButton
                   onClick={() => void onRefreshJianyingStatus()}
-                  disabled={refreshingJianying}
+                  disabledReason={refreshingJianying ? "正在重新检测剪映，请稍候" : undefined}
                   className="ios-press px-2.5 py-1 rounded-full text-[11.5px] font-medium flex items-center gap-1"
                   style={{
                     background: "var(--ios-card)",
@@ -212,13 +253,12 @@ export function Step3Deliver({
                 >
                   <RefreshCw size={11} className={refreshingJianying ? "animate-spin" : ""} />
                   <span>刷新状态</span>
-                </button>
+                </DeliveryButton>
 
                 {jianyingRunning ? (
-                  <button
-                    type="button"
+                  <DeliveryButton
                     onClick={() => void onCloseJianying()}
-                    disabled={closingJianying}
+                    disabledReason={closingJianying ? "正在关闭剪映，请稍候" : undefined}
                     className="ios-press px-2.5 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1"
                     style={{
                       background: "var(--ios-red)",
@@ -229,7 +269,7 @@ export function Step3Deliver({
                   >
                     <Power size={11} />
                     <span>{closingJianying ? "正在关闭…" : "一键关闭剪映"}</span>
-                  </button>
+                  </DeliveryButton>
                 ) : (
                   canLaunchJianying && (
                     <button
@@ -278,6 +318,7 @@ export function Step3Deliver({
                   剪映草稿名称
                 </label>
                 <input
+                  ref={delivery.draftField}
                   id="muxi-draft-name"
                   type="text"
                   value={draftNameInput}
@@ -347,15 +388,17 @@ export function Step3Deliver({
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={Boolean(busyLabel) || blockedRows.length > 0}
-              onClick={() => void onExportJianying(includeSubtitleTrack)}
+            <DeliveryButton
+              disabledReason={delivery.draft.disabledReason || (closingJianying ? "正在关闭剪映，请稍候" : undefined)}
+              onClick={() => {
+                delivery.startDelivery("jianying");
+                void onExportJianying(includeSubtitleTrack);
+              }}
               className="ios-btn-primary muxi-cta ios-press w-full py-3 text-[14px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
             >
               <Download size={16} />
               <span>立即写入剪映草稿（{session.rows.length} 条时间线）</span>
-            </button>
+            </DeliveryButton>
 
             {/* 写入成功 Apple Green Card */}
             {draftResult && (
@@ -417,13 +460,13 @@ export function Step3Deliver({
                   </button>
                 </div>
 
-                {draftResult.backedUpEncryptedPath && (
+                {draftResult.backedUpEncryptedPath && !draftResult.reused && (
                   <div
-                    className="text-[11.5px] truncate"
+                    className="text-[11.5px] break-all select-text"
                     style={{ color: "var(--ios-orange-text)" }}
                     title={draftResult.backedUpEncryptedPath}
                   >
-                    旧加密草稿已安全备份：{draftResult.backedUpEncryptedPath}
+                    已备份同名旧草稿 · {draftResult.backedUpEncryptedPath}
                   </div>
                 )}
 
@@ -497,7 +540,7 @@ export function Step3Deliver({
         </section>
 
         {/* 辅交付卡片（右 5/12）：直接批量渲染 MP4 */}
-        <section className="ios-card muxi-surface p-5 flex flex-col justify-between gap-4">
+        <section ref={delivery.mp4Section} tabIndex={-1} aria-label="MP4 渲染设置" className="ios-card muxi-surface p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3.5">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
@@ -556,7 +599,17 @@ export function Step3Deliver({
               selected={selectedClipNos}
               onSelect={setSelectedClipNos}
               onToggle={toggleClip}
-              onTrial={(no) => onExportMp4([no])}
+              disabledReason={delivery.trialDisabledReason}
+              trialReason={delivery.trialReason}
+              onTrial={async (no) => {
+                const reason = delivery.trialReason(no);
+                if (reason) {
+                  onToast?.(reason, "warn");
+                  return;
+                }
+                delivery.startDelivery("mp4", [no]);
+                await onExportMp4([no]);
+              }}
             />
 
             {mp4QueuedNotice && (
@@ -583,32 +636,32 @@ export function Step3Deliver({
               </div>
             )}
 
-            {mp4Result && <Mp4DeliveryReport workflow="series" result={mp4Result} onOpenPath={onOpenPath} />}
+            {mp4Result && <Mp4DeliveryReport onLocateClip={delivery.locateClip} workflow="series" result={mp4Result} onOpenPath={onOpenPath} />}
           </div>
 
           <div className="space-y-2">
-            <button
-              type="button"
-              disabled={
-                Boolean(busyLabel) ||
-                selectedClipNos.length === 0 ||
-                blockedSelectedRows.length > 0
-              }
-              onClick={() => void onExportMp4(selectedClipNos)}
+            <DeliveryButton
+              disabledReason={delivery.selected.disabledReason}
+              onClick={() => {
+                delivery.startDelivery("mp4");
+                void onExportMp4(selectedClipNos);
+              }}
               className="ios-btn-primary ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
             >
               <Video size={15} />
               <span>选择目录并后台渲染已选 {selectedClipNos.length} 条 MP4</span>
-            </button>
-            <button
-              type="button"
-              disabled={Boolean(busyLabel) || blockedRows.length > 0}
-              onClick={() => void onExportAllMp4()}
+            </DeliveryButton>
+            <DeliveryButton
+              disabledReason={delivery.all.disabledReason}
+              onClick={() => {
+                delivery.startDelivery("mp4", session.rows.map((row) => row.no));
+                void onExportAllMp4();
+              }}
               className="ios-btn-glass ios-press w-full py-3 text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
             >
               <Video size={15} />
               <span>选择目录并渲染全部 {session.rows.length} 条 MP4</span>
-            </button>
+            </DeliveryButton>
           </div>
         </section>
       </div>

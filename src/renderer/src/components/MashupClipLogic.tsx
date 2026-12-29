@@ -515,11 +515,11 @@ export function MashupClipLogic({ clip, session, relayHops, preview }: MashupCli
                         type="button"
                         data-testid={`mashup-relay-hop-watch-${hopNo}`}
                         disabled={loadingVideoPreview}
+                        title={loadingVideoPreview ? "正在生成视频试看，请稍候" : `试看第 ${hopNo} 棒换源接点：5 秒真实音画`}
                         onClick={() =>
                           void triggerRelayHopPreview(onPreviewVideo, clip.no, hopNo)
                         }
                         className="ios-btn-tinted px-2 py-0.5 text-[10.5px] font-semibold flex items-center gap-1 disabled:opacity-50"
-                        title={`试看第 ${hopNo} 棒换源接点：5 秒真实音画`}
                       >
                         <Film size={10} />
                         <span>看第 {hopNo} 棒</span>

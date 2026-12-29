@@ -10,21 +10,28 @@ import type {
   SentenceAnchorDto,
 } from "../src/shared/duanju-ipc";
 import { buildRowFromAnchors } from "../src/main/duanju/cut-planner";
+import * as audioGate from "../src/main/duanju/audio-gate-verifier";
+import * as quality from "../src/main/duanju/clip-quality-oracle";
 import { batchExportCompletedSessions } from "../src/main/duanju/batch-session-exporter";
 import {
   cancelActiveDuanjuTask,
   exportSessionToJianyingDraft,
   exportSessionToMp4,
   nudgeSessionClipSentence,
+  repairSeriesRowHealth,
   spawnSessionClipVariant,
   swapSessionClipEnding,
   updateSessionClipRow,
 } from "../src/main/duanju/cut-series";
 import { exportSessionDeliveryBundle } from "../src/main/duanju/delivery-bundle";
 import * as exportQc from "../src/main/duanju/export-qc";
+import * as receipts from "../src/main/duanju/export-receipt";
 import { sanitizeJianyingDraftName } from "../src/main/duanju/jianying-draft-verifier";
 import { writeMultiTimelineJianyingDraft } from "../src/main/duanju/jianying-direct-writer";
 import { sharedJobManager } from "../src/main/duanju/job-manager";
+import { deliverMp4 } from "../src/main/duanju/mp4-delivery";
+import * as hardener from "../src/main/duanju/overlay-hardener";
+import { loadRunLedger, saveRunLedger } from "../src/main/duanju/run-ledger";
 import * as mp4Exporter from "../src/main/duanju/mp4-exporter";
 import { exportDirectMp4Clips, formatOutputFileName } from "../src/main/duanju/mp4-exporter";
 import { exportPublishKit } from "../src/main/duanju/publish-kit";
@@ -34,6 +41,7 @@ import {
   clearPublishedFingerprints,
   closeAppStore,
   listPublishedFingerprints,
+  loadPlanSession,
   resolveDataDir,
   savePlanSession,
   setStoreDataDirForTests,
@@ -196,6 +204,190 @@ afterEach(() => {
       // ignore temp cleanup races on Windows
     }
   }
+});
+
+function exportFixture() {
+  const tmpDir = makeTempDir("muxi-export-regression-");
+  setStoreDataDirForTests(path.join(tmpDir, "userdata"));
+  const session = makeSeriesSession({ tmpDir, sessionId: "series-export" });
+  const input = { sessionId: session.sessionId, draftsRoot: path.join(tmpDir, "drafts"), includeAuditBundle: false };
+  return { tmpDir, session, input };
+}
+
+function mockEncoder() {
+  vi.spyOn(ffmpeg, "detectHardwareH264Encoder").mockResolvedValue({ encoder: "h264_nvenc", label: "GPU" });
+  vi.spyOn(ffmpeg, "probeMedia").mockResolvedValue({
+    durationSec: 33.44, width: 1080, height: 1920, fps: 30, hasAudio: true, videoCodec: "h264", audioCodec: "aac",
+  });
+  vi.spyOn(exportQc, "auditExportedMp4").mockResolvedValue(makeQcPass());
+  return vi.spyOn(ffmpeg, "runFfmpeg").mockImplementation(async (args) => {
+    const out = args[args.length - 1];
+    if (out.endsWith("outro.mp4") && args.includes("h264_nvenc")) throw new Error("GPU failed");
+    fs.writeFileSync(out, Buffer.alloc(2048, 1));
+  });
+}
+
+describe("模板与成片交付", () => {
+  it("同路径替换模板后草稿和 MP4 只用新加固图，源图和加固图都参与回执", async () => {
+    const { tmpDir, session, input } = exportFixture();
+    vi.spyOn(os, "tmpdir").mockReturnValue(tmpDir);
+    const source = path.join(tmpDir, "template.png");
+    session.inspection.dominantWidth = 64;
+    session.inspection.dominantHeight = 96;
+    const replaceTemplate = (value: number) => {
+      ffmpeg.writeRgbaPng(source, 64, 96, new Uint8Array(64 * 96 * 4).fill(value));
+      fs.utimesSync(source, value, value);
+    };
+    replaceTemplate(80);
+    session.templatePngPath = source;
+    session.overlay = await hardener.hardenTemplateOverlay({ templatePngPath: source, canvasWidth: 64, canvasHeight: 96 });
+    savePlanSession(session);
+    const refresh = vi.spyOn(hardener, "hardenTemplateOverlay");
+    const draft = await exportSessionToJianyingDraft(input);
+    expect(refresh).not.toHaveBeenCalled();
+    replaceTemplate(125);
+    expect((await exportSessionToJianyingDraft(input)).reused).not.toBe(true);
+    const refreshed = await refresh.mock.results[0].value;
+    const draftAsset = path.join(draft.draftPath, "muxi_assets", "overlay_64x96.png");
+    expect(fs.readFileSync(draftAsset)).toEqual(fs.readFileSync(refreshed.hardenedPngPath));
+    expect(fs.readFileSync(draftAsset)).not.toEqual(fs.readFileSync(session.overlay.hardenedPngPath));
+    expect((await exportSessionToJianyingDraft(input)).reused).toBe(true);
+    fs.utimesSync(refreshed.hardenedPngPath, 150, 150);
+    expect((await exportSessionToJianyingDraft(input)).reused).not.toBe(true);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    replaceTemplate(210);
+    const encode = mockEncoder();
+    const mp4 = { sessionId: session.sessionId, outputDir: tmpDir, includeAuditBundle: false };
+    await exportSessionToMp4(mp4);
+    const next = await refresh.mock.results[1].value;
+    expect(encode.mock.calls[0][0]).toContain(next.hardenedPngPath);
+    expect((await exportSessionToMp4(mp4)).exportedFiles[0].reused).toBe(true);
+    fs.utimesSync(next.hardenedPngPath, 220, 220);
+    expect((await exportSessionToMp4(mp4)).exportedFiles[0].reused).not.toBe(true);
+    fs.unlinkSync(source);
+    await expect(exportSessionToMp4(mp4)).rejects.toThrow("找不到模板图片");
+  });
+
+  it("片尾硬编失败后从第一段统一软编再拼接，缺失片尾从质检时长中扣除", async () => {
+    const { tmpDir, session } = exportFixture();
+    const outro = { id: "t1", filePath: path.join(tmpDir, "tail.mp4"), fileName: "tail.mp4", durationSec: 3, width: 1080, height: 1920 };
+    fs.writeFileSync(outro.filePath, "tail");
+    const encode = mockEncoder();
+    const options = {
+      outputDir: tmpDir, dramaTitle: "测试", canvasWidth: 1080, canvasHeight: 1920, fps: 30,
+      episodes: session.inspection.episodes, rows: [{ ...session.rows[0], outroId: outro.id }],
+      outros: [outro], hardenedOverlayPath: null, templatePngPath: path.join(tmpDir, "source.png"),
+    };
+    fs.writeFileSync(options.templatePngPath, "source");
+    await exportDirectMp4Clips(options);
+    expect(encode.mock.calls.map(([args]) => [
+      path.basename(args[args.length - 1]), args.find((a) => ["libx264", "h264_nvenc", "copy"].includes(a)),
+    ])).toEqual([
+      ["body_001.mp4", "h264_nvenc"], ["outro.mp4", "h264_nvenc"],
+      ["body_001.mp4", "libx264"], ["outro.mp4", "libx264"], ["clip.mp4", "copy"],
+    ]);
+    fs.unlinkSync(outro.filePath);
+    await exportDirectMp4Clips(options);
+    const qc = vi.mocked(exportQc.auditExportedMp4).mock.calls;
+    expect(qc[0][0].expectedDurationSec - qc[1][0].expectedDurationSec).toBeCloseTo(3);
+    fs.appendFileSync(options.templatePngPath, "v2");
+    expect((await exportDirectMp4Clips(options)).exportedFiles[0].reused).not.toBe(true);
+  });
+
+  it("Windows 清理临时目录失败时仍上报原取消错误", async () => {
+    const { tmpDir } = exportFixture();
+    const cleanup = vi.spyOn(fs.promises, "rm").mockRejectedValueOnce(new Error("EBUSY"));
+    await expect(deliverMp4({
+      filePath: path.join(tmpDir, "clip.mp4"), clipNo: 1, expectedDurationSec: 10, recipe: {}, sources: [],
+      render: async () => { throw new Error("TASK_CANCELLED"); },
+    })).rejects.toThrow("TASK_CANCELLED");
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("截断时日期里的相同数字不能代替序号", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 0, 2));
+    for (const no of [1, 2]) {
+      const name = formatOutputFileName({ template: "{MMDD}-{drama}-{no2}-{title}", dramaTitle: "剧".repeat(100), title: "标题", no });
+      expect(name).toMatch(new RegExp("-0" + no + "$"));
+      expect(name.length).toBeLessThanOrEqual(88);
+    }
+  });
+
+  it("接受显式用户目录，拒绝系统目录、根目录以及路径中的目录链接", async () => {
+    const { tmpDir, session, input } = exportFixture();
+    savePlanSession(session);
+    const audit = vi.spyOn(receipts, "exportAuditOnce").mockImplementation(async ({ targetDir }) => ({ bundleDir: targetDir, files: [] }));
+    const exportTo = (auditOutputDir: string) => exportSessionToJianyingDraft({ ...input, includeAuditBundle: true, auditOutputDir });
+    const link = path.join(tmpDir, "junction");
+    const userDir = path.join(tmpDir, "user");
+    fs.mkdirSync(userDir);
+    fs.symlinkSync(userDir, link, "junction");
+    const root = path.parse(tmpDir).root;
+    const systemDir = process.platform === "win32" ? path.join(root, "Windows", "System32") : "/etc";
+    for (const dir of [root, systemDir, link, path.join(link, "nested")]) {
+      await expect(exportTo(dir)).rejects.toThrow(/根目录|系统目录|符号链接/);
+    }
+    expect(audit).not.toHaveBeenCalled();
+    expect((await exportTo(userDir)).auditBundleDir).toBe(userDir);
+  });
+});
+
+describe("短剧锚点与异步体检", () => {
+  it("单侧换锚从精剪时间恢复另一侧锚点，修改记录保留 AI 遥测", () => {
+    const { session } = exportFixture();
+    const { sessionId } = session;
+    Object.assign(session.rows[0], { startAnchorId: null, startAbsSec: 31.2 });
+    savePlanSession(session);
+    const updated = updateSessionClipRow({ sessionId, clipNo: 1, endAnchorId: "anc_6" });
+    expect(updated.rows[0].startAnchorId).toBe("anc_3");
+    const aiTelemetry = {
+      calls: 1, succeeded: 1, failed: 0, successRatePct: 100, jsonRepairedCount: 0, finishLengthCount: 0,
+      fallbackCount: 0, promptTokens: 1, completionTokens: 2, totalTokens: 3, avgLatencyMs: 8, degradedReasons: [],
+    };
+    saveRunLedger({ ...loadRunLedger(sessionId)!, aiTelemetry });
+    Object.assign(updated.rows[0], { endAnchorId: null, endAbsSec: 52.2 });
+    savePlanSession(updated);
+    const next = updateSessionClipRow({ sessionId, clipNo: 1, startAnchorId: "anc_2" });
+    expect(next.rows[0].endAnchorId).toBe("anc_5");
+    expect(loadRunLedger(sessionId)?.aiTelemetry).toEqual(aiTelemetry);
+  });
+
+  it("体检避开同文不同 ID 的结尾，钳制片尾并保留检测期间的其他行编辑", async () => {
+    const { session } = exportFixture();
+    const { sessionId, rows, anchors } = session;
+    rows.push({ ...rows[0], no: 2 });
+    session.clipCountTarget = 2;
+    anchors[4].text = rows[1].endText;
+    anchors[4].cliffhangerScore = 120;
+    Object.assign(anchors[6], { absEndSec: 99.64, cliffhangerScore: 100 });
+    savePlanSession(session);
+    vi.spyOn(audioGate, "verifyAndRepairCutPlanAudioGate").mockImplementation(async ({ rows }) => ({
+      rows, diffs: [], roundsRun: 1, initialViolations: 0, remainingViolations: 0, auditItems: [],
+    }));
+    let probes = 0;
+    vi.spyOn(quality, "auditAndRepairSeriesRows").mockImplementation(async ({ rows }) => {
+      if (++probes === 2) {
+        const latest = loadPlanSession(sessionId)!;
+        latest.rows[1].title = "并发编辑";
+        latest.rows[1].locked = true;
+        savePlanSession(latest);
+      }
+      return { rows, summary: quality.summarizeBatchHealth(rows) };
+    });
+    await repairSeriesRowHealth(sessionId, 1);
+    const result = loadPlanSession(sessionId)!;
+    expect(result.rows[0]).toMatchObject({ endAnchorId: "anc_7", endAbsSec: 100, endText: anchors[6].text });
+    expect(result.rows[1]).toEqual({ ...session.rows[1], title: "并发编辑", locked: true });
+
+    vi.mocked(quality.auditAndRepairSeriesRows).mockImplementationOnce(async ({ rows }) => {
+      updateSessionClipRow({ sessionId, clipNo: 1, title: "本行新标题", endAbsSec: 70 });
+      return { rows, summary: quality.summarizeBatchHealth(rows) };
+    });
+    const concurrent = await repairSeriesRowHealth(sessionId, 1);
+    expect(concurrent.rows[0]).toMatchObject({ title: "本行新标题", endAbsSec: 70 });
+  });
 });
 
 describe("v2.4.1 剪映草稿幂等导出", () => {

@@ -651,8 +651,10 @@ export async function verifyAlternatePcmEnding(
 export function invalidateMashupClipAudioEvidence(
   clip: MashupClipDto,
   reason = "raw PCM evidence invalidated after final-boundary mutation; awaiting final recheck",
+  origin: "automatic" | "manual" = "automatic",
 ): void {
-  if (clip.locked) return;
+  // 锁定保护自动重排与修复。用户手动改动切点后，原切点的实测结果已失效。
+  if (clip.locked && origin === "automatic") return;
   clip.audioCheckOk = false;
   clip.audioCheckStatus = "unverified";
   clip.audioNote = reason;
@@ -813,7 +815,13 @@ export async function auditMashupClipsOnRawPcm(options: {
           clip.audioNote = "原片 PCM 解码样本不足（<5 帧），无法实测收尾静音（未实测）";
           continue;
         }
-        const cutF = Math.min(frames - 1, Math.max(0, requestedFrame));
+        if (requestedFrame >= frames) {
+          clip.audioCheckOk = false;
+          clip.audioCheckStatus = "unverified";
+          clip.audioNote = `PCM 复核请求帧 ${requestedFrame} 超出可解码范围（总帧 ${frames}），尾点超出可解码范围，请检查原片后复检`;
+          continue;
+        }
+        const cutF = Math.max(0, requestedFrame);
         const activeAtCut = dbs[cutF] > thresholdDb;
         if (!activeAtCut) {
           const initialVerdict = evaluateDecodedPcmCut(dbs, thresholdDb, cutF);

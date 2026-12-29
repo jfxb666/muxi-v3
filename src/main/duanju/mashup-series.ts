@@ -43,8 +43,15 @@ import {
   runWithAiTelemetry,
 } from "./ai-telemetry";
 import { assertNoBlockedClipsForExport } from "./clip-quality-oracle";
+import { exportQcStatus } from "./export-qc";
 import { analyzeMashupSourcesDeep } from "./mashup-analyzer";
-import { planMashupClips, resolveEffectiveDurationBounds, validateMashupPlan } from "./mashup-planner";
+import {
+  classifyMashupClipAudio,
+  isMashupClipAudioVerified,
+  planMashupClips,
+  resolveEffectiveDurationBounds,
+  validateMashupPlan,
+} from "./mashup-planner";
 import * as mashupRenderer from "./mashup-renderer";
 import { loadSessionAnalysisCache, withMashupSessionTransaction } from "./mashup-clip-mutations";
 import { getLedgerPaths, loadRunLedger } from "./run-ledger";
@@ -86,7 +93,57 @@ export function sanitizeMashupDraftName(raw: string, fallback = "未命名混剪
   return sanitizeJianyingDraftName(raw, fallback);
 }
 
+/** 手选目录独立校验，自动生成的审计包还必须位于指定输出根目录之下。 */
+export function assertSafeMashupAuditOutputDir(rawDir: string, outputDir?: string): string {
+  if (!rawDir.trim()) throw new Error("混剪审计包输出目录不能为空");
+  const resolvedBundleDir = path.resolve(rawDir.trim());
+  if (outputDir !== undefined) {
+    const resolvedOutDir = path.resolve(outputDir);
+    const rel = path.relative(resolvedOutDir, resolvedBundleDir);
+    if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw new Error(`混剪审计包输出路径越界，已拒绝导出：${resolvedBundleDir}`);
+    }
+  }
+  const root = path.parse(resolvedBundleDir).root;
+  const protectedRoots = [
+    process.env.WINDIR,
+    process.env.SystemRoot,
+    process.env.ProgramFiles,
+    process.env["ProgramFiles(x86)"],
+    process.env.ProgramData,
+    ...(process.platform === "win32"
+      ? ["Windows", "Program Files", "Program Files (x86)", "ProgramData", "System Volume Information", "$Recycle.Bin"]
+          .map((name) => path.join(root, name))
+      : ["/bin", "/boot", "/dev", "/etc", "/proc", "/sbin", "/sys", "/usr", "/System", "/Library"]),
+  ];
+  if (resolvedBundleDir === root || protectedRoots.some((base) => {
+    if (!base) return false;
+    const rel = path.relative(base, resolvedBundleDir);
+    return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  })) {
+    throw new Error(`拒绝将混剪审计包写入根目录或系统目录：${resolvedBundleDir}`);
+  }
+  // 直接检查每层目录项，包括目标尚不存在的目录链接。
+  for (let current = resolvedBundleDir; current !== root; current = path.dirname(current)) {
+    if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`拒绝将混剪审计包写入符号链接路径：${current}`);
+    }
+  }
+  return resolvedBundleDir;
+}
 
+function resolveMashupAuditTarget(
+  enabled: boolean,
+  explicitDir: string | undefined,
+  defaultRoot: string,
+  bundleName: string,
+): string | null {
+  if (explicitDir?.trim()) {
+    const selected = assertSafeMashupAuditOutputDir(explicitDir);
+    return enabled ? selected : null;
+  }
+  return enabled ? assertSafeMashupAuditOutputDir(path.resolve(defaultRoot, bundleName), defaultRoot) : null;
+}
 
 function fmtMmSs(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -110,6 +167,7 @@ function buildMashupRunLedger(
   audioGateRounds = 1,
 ): { ledger: RunLedgerDto; summary: RunLedgerSummaryDto } {
   const totalElapsedMs = Math.max(1, Date.now() - startedMs);
+  const audioPassCount = session.clips.filter(isMashupClipAudioVerified).length;
   const lines: string[] = [];
   lines.push(`# ${session.draftName} · 多源爆款混剪完整运行日志`);
   lines.push("");
@@ -126,7 +184,7 @@ function buildMashupRunLedger(
   lines.push(`| 时长红线约束 | 模式 \`${session.durationMode ?? "strict_range"}\` · 下限 **≥${fmtMmSs(session.minDurationSec)}** · 目标上限 **${fmtMmSs(session.maxDurationSec)}**（允许顺延 +${session.softMaxOverrunSec ?? 20}s）· 违规 **${session.validation.durationViolations ?? 0}** 条 |`);
   lines.push(`| 成片产出 | **${session.clips.length} 条**（唯一组合 ${session.validation.uniqueCombos}/${session.clips.length} · 唯一结尾 ${session.validation.uniqueEndings ?? session.clips.length}/${session.clips.length}），内容导演均分 **${session.validation.avgDirectorQualityScore ?? 0}** · 原创度均分 **${session.validation.avgOriginalityScore}** |`);
   lines.push(`| 自动体检治理 | 剔除重复/低清副本 **${session.validation.duplicateSourcesSkipped}** 条 · 矫正黑边 **${session.validation.blackBarSourcesFixed}** 条 · 剥离同行片尾 **${session.validation.ctaStrippedCount}** 条 |`);
-  lines.push(`| 音频与响度 | 04 原片 PCM 复核通过 **${session.validation.audioPassCount}/${session.clips.length}** · EBU R128 统一规范 **-13.0 LUFS / -1.0 dBTP** |`);
+  lines.push(`| 音频与响度 | 04 原片 PCM 复核通过 **${audioPassCount}/${session.clips.length}** · EBU R128 统一规范 **-13.0 LUFS / -1.0 dBTP** |`);
   lines.push(`| 规划器 | \`${session.plannerUsed}\`${session.aiModelUsed ? ` · 模型 \`${session.aiModelUsed}\`` : ""}${session.aiDegradedReason ? ` · ⚠ ${session.aiDegradedReason}` : ""} |`);
   lines.push("");
 
@@ -199,7 +257,7 @@ function buildMashupRunLedger(
     for (const rej of c.rejectedComboNotes ?? []) {
       lines.push(`  - 淘汰对比：${rej.label} —— ${rej.whyWeaker}`);
     }
-    lines.push(`- **音频复核**：${c.audioCheckOk ? "✓" : "⚠"} ${c.audioNote}`);
+    lines.push(`- **音频复核**：${isMashupClipAudioVerified(c) ? "✓" : "⚠"} ${c.audioNote}`);
     lines.push("");
   }
 
@@ -219,7 +277,7 @@ function buildMashupRunLedger(
       cjkNoiseFilteredCount: 0,
       fallbackRowNumbers: [],
       audioGateRounds,
-      audioGateViolationsLeft: session.clips.filter((c) => !c.audioCheckOk).length,
+      audioGateViolationsLeft: session.clips.length - audioPassCount,
       subtitleEngine: "mashup-align",
     },
     diffs,
@@ -650,6 +708,9 @@ export async function rerunMashupAiReview(
     analysisFingerprint: analysis.analysisFingerprint,
     analysisSourceEpisodeMap: analysis.analysisSourceEpisodeMap,
   };
+  if (updated.outros.length !== 1 && "outroFilePath" in updated) {
+    delete updated.outroFilePath;
+  }
   // M7: 本次重审未产生任何云端 AI 调用（降级本地规则）时，绝不残留上一次旧遥测数据
   if (aiTelemetry.calls > 0) {
     updated.aiTelemetry = aiTelemetry;
@@ -667,7 +728,10 @@ export async function rerunMashupAiReview(
         ...updated,
         revision: current.revision,
       };
-      // M7: Object.assign 不会删除旧 key，必须显式清理降级重审后的残留旧遥测
+      // 事务保存的是重新读取的 current。Object.assign 不会同步已删除的旧字段。
+      if (updated.outros.length !== 1 && "outroFilePath" in current) {
+        delete current.outroFilePath;
+      }
       if (aiTelemetry.calls === 0) {
         delete current.aiTelemetry;
         delete committedUpdated.aiTelemetry;
@@ -697,6 +761,13 @@ function assertMashupValidationForExport(
     throw new Error(`混剪导出被业务红线拦截：${validation.violations.join("；") || "没有可导出的有效成片"}`);
   }
 }
+
+const audioTsvValues = {
+  pass: "OK",
+  failed: "FAIL",
+  unverified: "UNVERIFIED",
+  legacy: "LEGACY_UNVERIFIED",
+};
 
 export function writeMashupAuditBundle(
   session: MashupPlanSessionDto,
@@ -731,7 +802,7 @@ export function writeMashupAuditBundle(
         c.dedupRecipe.speedRatio.toFixed(3),
         c.dedupRecipe.zoomRatio.toFixed(3),
         c.originality.totalScore,
-        c.audioCheckOk ? "OK" : "WARN",
+        audioTsvValues[classifyMashupClipAudio(c)],
       ].join("\t"),
     ),
   ];
@@ -757,7 +828,8 @@ export function exportMashupAuditBundle(input: {
 }): ExportDeliveryBundleResultDto {
   const session = loadMashupSession(input.sessionId);
   if (!session) throw new Error("找不到混剪会话，请先生成混剪方案");
-  const bundle = writeMashupAuditBundle(session, input.targetDir);
+  const targetDir = assertSafeMashupAuditOutputDir(input.targetDir);
+  const bundle = writeMashupAuditBundle(session, targetDir);
   const zipPath = bundle.files.find((file) => file.endsWith("-原始记录.zip")) || "";
   return {
     bundleDir: bundle.bundleDir,
@@ -766,6 +838,35 @@ export function exportMashupAuditBundle(input: {
     zipPath,
     darkFrameWarnings: [],
   };
+}
+
+async function exportMashupAuditAfterDelivery(
+  session: MashupPlanSessionDto,
+  targetDir: string | null,
+  draftName: string,
+  delivered: "剪映混剪草稿" | "混剪 MP4",
+): Promise<Pick<ExportMp4ResultDto, "auditBundleDir" | "auditFiles">> {
+  if (!targetDir) return {};
+  try {
+    // 主文件写入期间，原目录可能已被替换为链接。
+    assertSafeMashupAuditOutputDir(targetDir);
+    // 仅给审计回执的输入摘要加版本，避免复用旧版按布尔值标记 OK 的 TSV。
+    // 保存的会话、ZIP 原始记录和主草稿复用条件保持不变。
+    const receiptInput = { ...session, mashupAuditFormatVersion: 2 };
+    const bundle = await exportAuditOnce({
+      session: receiptInput,
+      targetDir,
+      draftName,
+      write: () => writeMashupAuditBundle(session, targetDir, draftName),
+    });
+    return { auditBundleDir: bundle.bundleDir, auditFiles: bundle.files };
+  } catch (err) {
+    logDiagnostic("warn", "export.audit_bundle_failed", `${delivered}已写出，但审计包生成失败`, {
+      sessionId: session.sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { auditBundleDir: null, auditFiles: [] };
+  }
 }
 
 export async function exportMashupSessionToJianyingDraft(
@@ -779,6 +880,12 @@ export async function exportMashupSessionToJianyingDraft(
   const settings = getAppSettings();
   const draftsRoot = input.draftsRoot?.trim() || settings.draftsRoot;
   const draftName = sanitizeMashupDraftName(input.draftName?.trim() || session.draftName);
+  const auditDir = resolveMashupAuditTarget(
+    input.includeAuditBundle ?? settings.exportAuditBundleByDefault,
+    input.auditOutputDir,
+    path.join(resolveDataDir(), "deliverables"),
+    `${draftName}-混剪审计包`,
+  );
 
   onProgress?.({ stage: "draft", percent: 20, message: `正在写入剪映多时间线混剪草稿「${draftName}」…` });
   const draft = {
@@ -808,27 +915,13 @@ export async function exportMashupSessionToJianyingDraft(
     }
   }
 
-  const shouldBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
-  if (shouldBundle) {
-    const auditDir =
-      input.auditOutputDir?.trim() ||
-      path.join(resolveDataDir(), "deliverables", `${result.draftName}-混剪审计包`);
-    const bundle = await exportAuditOnce({
-      session,
-      targetDir: auditDir,
-      draftName: result.draftName,
-      write: () => writeMashupAuditBundle(session, auditDir, result.draftName),
-    });
-    result.auditBundleDir = bundle.bundleDir;
-    result.auditFiles = bundle.files;
-  }
-
+  const audit = await exportMashupAuditAfterDelivery(session, auditDir, result.draftName, "剪映混剪草稿");
   onProgress?.({ stage: "draft", percent: 100, message: `剪映混剪草稿「${result.draftName}」已生成！` });
-  return result;
+  return { ...result, ...audit };
 }
 
 export async function exportMashupSessionToMp4(
-  input: ExportMp4InputDto,
+  input: ExportMp4InputDto & Pick<ExportJianyingDraftInputDto, "auditOutputDir">,
   onProgress?: (event: ProgressEventDto) => void,
   runtime?: MashupRuntimeOptions,
 ): Promise<ExportMp4ResultDto> {
@@ -838,6 +931,13 @@ export async function exportMashupSessionToMp4(
   // A subset is a delivery selection, not a way to bypass batch-wide uniqueness rules.
   assertMashupValidationForExport(session, session.clips);
   const settings = getAppSettings();
+  const safeDraftName = sanitizeMashupDraftName(session.draftName);
+  const bundleDir = resolveMashupAuditTarget(
+    input.includeAuditBundle ?? settings.exportAuditBundleByDefault,
+    input.auditOutputDir,
+    input.outputDir,
+    `${safeDraftName}-交付审计包`,
+  );
   const runMedia = <T>(fn: () => Promise<T>) =>
     runtime?.mediaPool ? runtime.mediaPool.run(fn, runtime.signal) : fn();
 
@@ -878,27 +978,14 @@ export async function exportMashupSessionToMp4(
     }),
   );
 
-  // 兜底：对成功返回但未通过回调登记过的成片（如旧实现/测试桩）补记指纹，已登条号自动跳过
-  const exportedNos = new Set(res.exportedFiles.filter((f) => !f.reused).map((f) => f.clipNo));
+  // 兜底：对成功返回、非复用且未质检失败但未通过回调登记过的成片（如旧实现/测试桩）补记指纹，已登条号自动跳过
+  const exportedNos = new Set(
+    res.exportedFiles
+      .filter((f) => !f.reused && exportQcStatus(f.qc) !== "fail")
+      .map((f) => f.clipNo),
+  );
   recordFingerprintsFor(session.clips.filter((c) => exportedNos.has(c.no)));
 
-  const shouldBundle = input.includeAuditBundle ?? settings.exportAuditBundleByDefault;
-  if (shouldBundle) {
-    const safeDraftName = sanitizeMashupDraftName(session.draftName);
-    const resolvedOutDir = path.resolve(res.outputDir);
-    const bundleDir = path.join(res.outputDir, `${safeDraftName}-交付审计包`);
-    const resolvedBundleDir = path.resolve(bundleDir);
-    if (!resolvedBundleDir.startsWith(resolvedOutDir + path.sep)) {
-      throw new Error(`混剪审计包输出路径越界，已拒绝导出：${resolvedBundleDir}`);
-    }
-    const bundle = await exportAuditOnce({
-      session,
-      targetDir: bundleDir,
-      draftName: safeDraftName,
-      write: () => writeMashupAuditBundle(session, bundleDir, safeDraftName),
-    });
-    res.auditBundleDir = bundle.bundleDir;
-    res.auditFiles = bundle.files;
-  }
-  return res;
+  const audit = await exportMashupAuditAfterDelivery(session, bundleDir, safeDraftName, "混剪 MP4");
+  return { ...res, ...audit };
 }

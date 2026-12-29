@@ -16,6 +16,7 @@ import type {
   EnvComponentId,
   EnvInstallProgressDto,
 } from "../../../shared/duanju-ipc";
+import { redactUiMessage, toSafeUiError } from "../../../shared/ui-error";
 import { AppleSheet } from "./AppleUi";
 import type { ToastTone } from "./ToastHost";
 
@@ -35,6 +36,7 @@ export function EnvSetupModal({
   const [report, setReport] = useState<EnvAuditReportDto | null>(null);
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const installReason = installing ? "正在安装运行环境组件，请稍候" : undefined;
   const [progress, setProgress] = useState<EnvInstallProgressDto | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -45,7 +47,7 @@ export function EnvSetupModal({
       const r = await window.muxi.auditRuntimeEnvironment();
       setReport(r);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(toSafeUiError(err).safeMessage);
     } finally {
       setChecking(false);
     }
@@ -83,12 +85,12 @@ export function EnvSetupModal({
           "success",
         );
       } else {
-        const failedText = res.failed.map((f) => `${f.id}: ${f.error}`).join("；");
+        const failedText = res.failed.map((f) => `${f.id}: ${redactUiMessage(f.error)}`).join("；");
         setErrorMsg(failedText);
         onToast?.(`部分组件未能自动安装，请查看详情`, "warn");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = toSafeUiError(err).safeMessage;
       setErrorMsg(msg);
       onToast?.(msg, "warn");
     } finally {
@@ -167,6 +169,7 @@ export function EnvSetupModal({
           <button
             type="button"
             disabled={checking || installing}
+            title={installReason ?? (checking ? "正在检测运行环境，请稍候" : undefined)}
             onClick={() => void runAudit()}
             className="ios-btn-glass ios-press mr-auto px-3 py-2 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
           >
@@ -178,6 +181,7 @@ export function EnvSetupModal({
             <button
               type="button"
               disabled={installing}
+              title={installReason}
               onClick={() => void handleInstall()}
               className="ios-btn-primary ios-press px-4 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
             >
@@ -193,6 +197,7 @@ export function EnvSetupModal({
           <button
             type="button"
             disabled={installing}
+            title={installReason}
             onClick={onClose}
             className="ios-btn-glass ios-press px-4 py-2 text-[12.5px] font-semibold disabled:opacity-40"
           >
@@ -316,6 +321,7 @@ export function EnvSetupModal({
                     <button
                       type="button"
                       disabled={installing}
+                      title={installReason}
                       onClick={() => {
                         if (isAutoInstallId(comp.id)) void handleInstall([comp.id]);
                       }}

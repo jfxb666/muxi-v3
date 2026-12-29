@@ -5,6 +5,7 @@ import type {
   CoverPosterStyle,
   ExportPublishKitResultDto,
 } from "../../../shared/duanju-ipc";
+import { toSafeUiError } from "../../../shared/ui-error";
 import type { ToastTone } from "./ToastHost";
 
 interface PublishKitCardProps {
@@ -24,6 +25,7 @@ export function PublishKitCard({
   onToast,
 }: PublishKitCardProps) {
   const [exporting, setExporting] = useState(false);
+  const exportReason = exporting ? "正在导出发布运营套件，请稍候" : undefined;
   const [coverStyle, setCoverStyle] = useState<CoverPosterStyle>("viral_yellow");
   const [result, setResult] = useState<ExportPublishKitResultDto | null>(null);
 
@@ -45,7 +47,7 @@ export function PublishKitCard({
         "success",
       );
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
       setExporting(false);
     }
@@ -78,7 +80,7 @@ export function PublishKitCard({
             onChange={(e) => setCoverStyle(e.target.value as CoverPosterStyle)}
             disabled={exporting}
             className="ios-input px-2.5 py-2 text-[12px] font-medium"
-            title="选择爆款封面自动压字海报模板"
+            title={exportReason ?? "选择爆款封面自动压字海报模板"}
           >
             <option value="viral_yellow">封面：爆款黄黑大字</option>
             <option value="alert_red">封面：高能红白警报</option>
@@ -88,6 +90,7 @@ export function PublishKitCard({
           <button
             type="button"
             disabled={exporting}
+            title={exportReason}
             onClick={() => void handleExport()}
             className="ios-btn-tinted ios-press px-4 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
           >

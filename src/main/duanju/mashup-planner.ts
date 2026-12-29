@@ -61,6 +61,19 @@ import {
 import { computeWallClockDurationSec } from "./mashup-policy";
 import type { SubtitleLine } from "./subtitle-extractor";
 
+type MashupClipAudio = Pick<MashupClipDto, "audioCheckStatus" | "audioCheckOk">;
+
+/** 历史记录只有布尔值，无法证明尾点已经实测。 */
+export function classifyMashupClipAudio(clip: MashupClipAudio): "pass" | "failed" | "unverified" | "legacy" {
+  if (clip.audioCheckStatus === undefined) return "legacy";
+  if (clip.audioCheckStatus === "unverified") return "unverified";
+  return clip.audioCheckStatus === "pass" && clip.audioCheckOk === true ? "pass" : "failed";
+}
+
+export function isMashupClipAudioVerified(clip: MashupClipAudio): boolean {
+  return classifyMashupClipAudio(clip) === "pass";
+}
+
 export interface EffectiveDurationBounds {
   durationMode: MashupDurationMode;
   targetDurationSec?: number;
@@ -99,7 +112,7 @@ export function resolveEffectiveDurationBounds(input: {
   // 下界不得低于 minDurationSec（与 HEAD/规划器其他入口保持一致，避免 target_exact 目标偏小时突破最短时长红线）
   const rawMinSec = isExact ? Math.max(input.minDurationSec, input.targetDurationSec! - durationToleranceSec) : input.minDurationSec;
   const rawMaxSec = isExact
-    ? input.targetDurationSec! + durationToleranceSec
+    ? Math.max(rawMinSec, input.targetDurationSec! + durationToleranceSec)
     : Math.max(rawMinSec + 15, input.maxDurationSec);
   const hardMinSec = Math.round(rawMinSec);
   const softUpperSec = Math.round(rawMaxSec + softMaxOverrunSec);
@@ -738,12 +751,13 @@ function evaluatePrecomputedEndingAudioForResolvedCut(
 function syncClipAudioHealthFromFinalPcm(clip: MashupClipDto): void {
   if (clip.locked || !clip.health) return;
   const existing = clip.health.checks.filter((c) => c.gate !== "audio_cut_clean");
-  const passed = clip.audioCheckOk && clip.audioCheckStatus === "pass";
+  const audioStatus = classifyMashupClipAudio(clip);
+  const passed = audioStatus === "pass";
   existing.push({
     gate: "audio_cut_clean",
     label: "audio cut cleanliness",
     status: passed ? "pass" : "repaired_warn",
-    metric: passed ? "raw PCM verified" : clip.audioCheckStatus === "failed" ? "raw PCM failed" : "raw PCM unverified",
+    metric: passed ? "raw PCM verified" : audioStatus === "failed" ? "raw PCM failed" : "raw PCM unverified",
     message: clip.audioNote || "raw PCM final cut recheck pending",
   });
   clip.health = buildHealthReport(existing);
@@ -1226,7 +1240,7 @@ export function validateMashupPlan(
         violations.push(`第 ${c.no} 条时长 ${c.totalDurationSec.toFixed(1)}s 超出上限+缓冲 ${maxAllowedSec}s`);
       }
     }
-    if (!c.audioCheckOk) {
+    if (!isMashupClipAudioVerified(c)) {
       warnings.push(`第 ${c.no} 条音频复核提醒：${c.audioNote}`);
     }
   }
@@ -1299,7 +1313,7 @@ export function validateMashupPlan(
     ctaStrippedCount: ctaStripped,
     avgOriginalityScore: avgOrig,
     avgDirectorQualityScore: avgDir,
-    audioPassCount: clips.filter((c) => c.audioCheckStatus === "pass" && c.audioCheckOk).length,
+    audioPassCount: clips.filter(isMashupClipAudioVerified).length,
     violations,
     warnings,
   };
@@ -1491,7 +1505,7 @@ export async function planMashupClips(options: {
       `ff_${lk.hookSourceId}_${(hookSeg?.trimStartSec ?? 0).toFixed(1)}`,
       `ff_loc_${lk.hookSourceId}_${(hookSeg?.trimStartSec ?? 0).toFixed(1)}`,
       `open_${lk.hookSourceId}`,
-      ...(lk.hookSourceId.startsWith("bank_") ? [`bank_${lk.hookSourceId}`] : []),
+      ...(lk.hookSourceId.startsWith("bank_") ? [lk.hookSourceId] : []),
     ];
     for (const id of lockedHookIds) initialHookUseCount.set(id, (initialHookUseCount.get(id) ?? 0) + 1);
     const lastBody = [...lk.segments].reverse().find((s) => s.role !== "outro");

@@ -47,7 +47,7 @@ import {
   validateMashupPlan,
 } from "./mashup-planner";
 import { clampUserVolumeOffsetDb, computeEffectiveGainDb, rebalanceClipSegmentGains } from "./mashup-policy";
-import { findRealEndTextForSegment } from "./mashup-seam-gate";
+import { findRealEndTextForSegment, invalidateMashupClipAudioEvidence } from "./mashup-seam-gate";
 import { renderMashupTransitionPreviewMp4 } from "./mashup-renderer";
 import type { SubtitleLine } from "./subtitle-extractor";
 import { extractAudioSnippetDataUrl, extractFrameThumbDataUrl } from "./vision-storyboard";
@@ -402,9 +402,11 @@ export async function updateMashupSourceBoundary(input: {
   // Update affected clip segments
   for (const clip of session.clips) {
     let touched = false;
+    let boundaryChanged = false;
     for (const seg of clip.segments) {
       if (seg.sourceId !== src.id) continue;
       touched = true;
+      const { trimStartSec, trimEndSec } = seg;
       if (seg.role === "hook" && seg.trimStartSec === 0 && src.hookEndSec >= 1.5) {
         seg.trimEndSec = src.hookEndSec;
         seg.durationSec = Math.round(Math.max(0.5, seg.trimEndSec - seg.trimStartSec) * 100) / 100;
@@ -418,6 +420,7 @@ export async function updateMashupSourceBoundary(input: {
         }
         seg.durationSec = Math.round(Math.max(1, seg.trimEndSec - seg.trimStartSec) * 100) / 100;
       }
+      boundaryChanged ||= seg.trimStartSec !== trimStartSec || seg.trimEndSec !== trimEndSec;
     }
     clip.totalDurationSec =
       Math.round(
@@ -428,6 +431,9 @@ export async function updateMashupSourceBoundary(input: {
       ) / 100;
     if (touched || !clip.health) {
       refreshMashupClipDurationHealthSync(clip, durBounds.minDurationSec, softUpperSec);
+    }
+    if (boundaryChanged) {
+      invalidateMashupClipAudioEvidence(clip, "原片边界已调整，请重新复核音频切点", "manual");
     }
     if (touched && !clip.locked) {
       // Fix Pass A：刷新受影响未锁条目的 endingHook / relayHops
@@ -888,6 +894,7 @@ export async function updateMashupClip(input: {
 
     // I3: 统一人工编辑 reconciler —— 任何结构性人工修改都重建来源/桥接/真实台词并清空过期 AI 判词
     if (structuralEdit) {
+      invalidateMashupClipAudioEvidence(clip, "成片片段已调整，请重新复核音频切点", "manual");
       reconcileUserEditedClip(clip, session, cache);
     } else {
       clip.totalDurationSec = computeWallClockDurationSec(clip.segments, clip.dedupRecipe.speedRatio);
@@ -1079,6 +1086,7 @@ async function repairUnlockedMashupClipInTransaction(
                 resultingTotalSec: Math.round(totalForEnd(ce.endSec) * 100) / 100,
               }));
             clip.origin = "user_edited";
+            invalidateMashupClipAudioEvidence(clip, "audio evidence invalidated after splice-tail removal");
             repairDiffs.push({
               round: "oracle_repair",
               clipNo: clip.no,
@@ -1117,6 +1125,7 @@ async function repairUnlockedMashupClipInTransaction(
           lastBody.durationSec = Math.round((validCand.endSec - lastBody.trimStartSec) * 100) / 100;
           clip.endText = validCand.text;
           clip.origin = "user_edited";
+          invalidateMashupClipAudioEvidence(clip, "audio evidence invalidated after repaired final boundary");
           repairDiffs.push({
             round: "oracle_repair",
             clipNo: clip.no,
@@ -1172,6 +1181,7 @@ async function repairUnlockedMashupClipInTransaction(
             );
             clip.segments = rebalanceClipSegmentGains(clip.segments, lufsMap);
             clip.origin = "user_edited";
+            invalidateMashupClipAudioEvidence(clip, "audio evidence invalidated after fallback hook replacement");
             repairDiffs.push({
               round: "oracle_repair",
               clipNo: clip.no,

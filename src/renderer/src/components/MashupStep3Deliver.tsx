@@ -1,3 +1,4 @@
+import { toSafeUiError } from "../../../shared/ui-error";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -17,6 +18,7 @@ import type {
   ExportMp4ResultDto,
   MashupPlanSessionDto,
 } from "../../../shared/duanju-ipc";
+import { DeliveryButton, DeliveryPreflightPanel, useDeliveryPreflight } from "./DeliveryPreflightPanel";
 import { DeliveryEncoding, DeliverySelection } from "./DeliverySelection";
 import { Mp4DeliveryReport } from "./ExportQcSummaryList";
 import { ExportBlockedAlert } from "./ClipHealthBadge";
@@ -33,6 +35,7 @@ interface MashupStep3DeliverProps {
   includeAuditBundle: boolean;
   setIncludeAuditBundle: (b: boolean) => void;
   draftResult: ExportJianyingDraftResultDto | null;
+  staleTargets?: string;
   mp4Result: ExportMp4ResultDto | null;
   mp4QueuedNotice: { outputDir: string; count: number } | null;
   exporting: boolean;
@@ -88,7 +91,6 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
       prev.includes(no) ? prev.filter((x) => x !== no) : [...prev, no].sort((a, b) => a - b),
     );
   const blockedAllClips = props.session.clips.filter((c) => c.health?.status === "blocked");
-  const blockedSelectedClips = blockedAllClips.filter((c) => selectedClipNos.includes(c.no));
   const uniqueEndingCount = props.session.validation.uniqueEndings ?? props.session.clips.length;
   const uniquenessPassed =
     props.session.validation.passed &&
@@ -96,6 +98,14 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
     uniqueEndingCount >= props.session.clips.length;
   const validationExportBlocked = !uniquenessPassed;
   const repairingAllBusy = repairingValidation || Boolean(props.repairingAll);
+  const delivery = useDeliveryPreflight({
+    session: props.session, env: props.env, selectedClipNos, draftNameInput: props.draftNameInput,
+    draftsRootInput: props.draftsRootInput, includeAuditBundle: props.includeAuditBundle,
+    setIncludeAuditBundle: props.setIncludeAuditBundle, onBackToStep2: props.onBackToStep2,
+    draftResult: props.draftResult, mp4Result: props.mp4Result, mp4QueuedNotice: props.mp4QueuedNotice,
+    includeSubtitleTrack,
+    busyReason: props.exporting ? "正在写入草稿，请等待完成" : repairingAllBusy ? "正在更新方案，请等待任务完成" : undefined,
+  });
   const targetClipCount = props.session.targetClipCount ?? 0;
   const countShortfall =
     targetClipCount > 0 && props.session.clips.length < targetClipCount;
@@ -143,7 +153,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
       setRepairAttempted(true);
       props.onToast?.("一键自动避让冲突并复检已完成，请以最新硬规则校验结果为准", "success");
     } catch (err) {
-      const message = `一键自动避让冲突失败：${err instanceof Error ? err.message : String(err)}`;
+      const message = `一键自动避让冲突失败：${toSafeUiError(err).safeMessage}`;
       setRepairError(message);
       props.onToast?.(message, "warn");
     } finally {
@@ -179,6 +189,11 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
         </button>
       </div>
 
+      {props.staleTargets && (
+        <div role="status" className="ios-card tone-warn px-4 py-3 text-[13px]">
+          <strong>方案已修改，需重新导出</strong> · {props.staleTargets}
+        </div>
+      )}
       {countShortfall && (
         <div
           role="status"
@@ -232,10 +247,9 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
             请先回到 Step 2 解决红线违规，或直接点击下方按钮一键自动避让冲突并复检；复检通过后红框会自动消失并解锁导出。
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <DeliveryButton
               data-testid="mashup-validation-repair-all-btn"
-              disabled={repairingAllBusy || !props.onRepairAllClipsHealth}
+              disabledReason={repairingAllBusy ? "正在更新方案，请稍候" : !props.onRepairAllClipsHealth ? "请返回审片手动修复" : undefined}
               onClick={() => void runRepairAllConflicts()}
               className="ios-press px-3 py-1.5 rounded-full text-[12px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
               style={{ background: "var(--ios-red)", color: "#FFFFFF" }}
@@ -255,7 +269,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
                   ? "正在自动避让冲突并复检…"
                   : "一键自动避让冲突并复检"}
               </span>
-            </button>
+            </DeliveryButton>
             {props.onRepairAllClipsHealth && (
               <span className="text-[11px] opacity-90">
                 仅自动移动未锁定条目的结尾/组合，已锁定条目保持不变
@@ -311,6 +325,8 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
         </span>
       </div>
 
+      <DeliveryPreflightPanel {...delivery.panel} onOpenPath={props.onOpenPath} />
+
       <div className="delivery-grid">
         {/* Card 1: JianYing Draft */}
         <section className="ios-card muxi-surface p-5 space-y-4">
@@ -334,6 +350,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
               <span className="text-[11.5px] font-semibold" style={{ color: "var(--ios-label-2)" }}>草稿名称</span>
               <input
                 type="text"
+                ref={delivery.draftField}
                 value={props.draftNameInput}
                 onChange={(e) => props.setDraftNameInput(e.target.value)}
                 className="ios-input w-full px-3 py-1.5 text-[12.5px] select-text"
@@ -378,16 +395,17 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
                 一键关闭剪映
               </button>
             )}
-            <button
-              type="button"
-              disabled={props.exporting || blockedAllClips.length > 0 || validationExportBlocked}
-              onClick={() => void guardValidationExport(() => props.onExportJianying(includeSubtitleTrack))}
-              title={validationExportBlocked ? "请先回到 Step 2 解决红线违规" : undefined}
+            <DeliveryButton
+              disabledReason={delivery.draft.disabledReason}
+              onClick={() => {
+                delivery.startDelivery("jianying");
+                void guardValidationExport(() => props.onExportJianying(includeSubtitleTrack));
+              }}
               className="ios-btn-primary muxi-cta ios-press flex-1 py-2 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
             >
               {props.exporting ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
               <span>立即写入剪映混剪草稿</span>
-            </button>
+            </DeliveryButton>
           </div>
 
           {props.draftResult && (
@@ -399,6 +417,15 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
                 <CheckCircle2 size={14} />
                 <span>{props.draftResult.reused ? "已复用混剪草稿 · " : "混剪草稿生成成功！"}{props.draftResult.timelineCount} 条时间线</span>
               </div>
+              {props.draftResult.backedUpEncryptedPath && !props.draftResult.reused && (
+                <div
+                  className="text-[11.5px] break-all select-text"
+                  style={{ color: "var(--ios-orange-text)" }}
+                  title={props.draftResult.backedUpEncryptedPath}
+                >
+                  已备份同名旧草稿 · {props.draftResult.backedUpEncryptedPath}
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -429,7 +456,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
         </section>
 
         {/* Card 2: Direct FFmpeg MP4 Render (GPU Hardware Accel + Background Queue + Selective Clips) */}
-        <section className="ios-card muxi-surface muxi-surface-purple p-5 space-y-3.5">
+        <section ref={delivery.mp4Section} tabIndex={-1} aria-label="MP4 渲染设置" className="ios-card muxi-surface muxi-surface-purple p-5 space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-[15px]">
               <Film size={18} style={{ color: "var(--ios-ai-text)" }} />
@@ -452,15 +479,19 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
             selected={selectedClipNos}
             onSelect={setSelectedClipNos}
             onToggle={toggleClip}
-            validationBlocked={validationExportBlocked}
-            onTrial={(no) => guardValidationExport(() => props.onExportMp4([no]))}
+            disabledReason={delivery.trialDisabledReason}
+            trialReason={delivery.trialReason}
+            onTrial={(no) => {
+              delivery.startDelivery("mp4", [no]);
+              return guardValidationExport(() => props.onExportMp4([no]));
+            }}
           >
             <button
               type="button"
               onClick={() =>
                 setSelectedClipNos(
                   props.session.clips
-                    .filter((c) => (c.directorQuality?.totalScore ?? c.originality.totalScore) >= 85)
+                    .filter((c) => !delivery.trialReason(c.no) && (c.directorQuality?.totalScore ?? c.originality.totalScore) >= 85)
                     .map((c) => c.no),
                 )
               }
@@ -470,18 +501,19 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
             </button>
           </DeliverySelection>
 
-          <button
-            type="button"
-            disabled={selectedClipNos.length === 0 || blockedSelectedClips.length > 0 || validationExportBlocked}
-            onClick={() => void guardValidationExport(() => props.onExportMp4(selectedClipNos))}
-            title={validationExportBlocked ? "请先回到 Step 2 解决红线违规" : undefined}
+          <DeliveryButton
+            disabledReason={delivery.selected.disabledReason}
+            onClick={() => {
+              delivery.startDelivery("mp4");
+              void guardValidationExport(() => props.onExportMp4(selectedClipNos));
+            }}
             className="ios-btn-primary ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
           >
             <Film size={14} />
             <span>
               选择目录并后台渲染已选 {selectedClipNos.length} 条 MP4
             </span>
-          </button>
+          </DeliveryButton>
 
           {props.mp4QueuedNotice && (
             <div
@@ -503,7 +535,7 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
           )}
 
           {props.mp4Result && (
-            <Mp4DeliveryReport workflow="mashup" result={props.mp4Result} onOpenPath={props.onOpenPath} />
+            <Mp4DeliveryReport onLocateClip={delivery.locateClip} workflow="mashup" result={props.mp4Result} onOpenPath={props.onOpenPath} />
           )}
         </section>
       </div>

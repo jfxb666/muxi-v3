@@ -16,6 +16,7 @@ import type {
   UpdateDownloadProgressDto,
 } from "../../../shared/duanju-ipc";
 import { MUXI_RELEASE_HISTORY, type ReleaseTier } from "../../../shared/release-notes";
+import { redactUiMessage, toSafeUiError } from "../../../shared/ui-error";
 import { AppleSheet } from "./AppleUi";
 import type { ToastTone } from "./ToastHost";
 
@@ -54,6 +55,7 @@ export function UpdateCenterModal({
   const [checkResult, setCheckResult] = useState<UpdateCheckResultDto | null>(initialCheckResult);
   const [checking, setChecking] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const downloadReason = downloading ? "正在下载更新包，请稍候" : undefined;
   const [dlProgress, setDlProgress] = useState<UpdateDownloadProgressDto | null>(null);
   const [expandedVersions, setExpandedVersions] = useState<Record<string, boolean>>({
     [MUXI_RELEASE_HISTORY[0]?.version ?? "1.2.0"]: true,
@@ -83,7 +85,7 @@ export function UpdateCenterModal({
         onToast?.(`当前 v${res.currentVersion} 已是最新正式版本`, "success");
       }
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
       setChecking(false);
     }
@@ -104,9 +106,9 @@ export function UpdateCenterModal({
         fileName: checkResult.installerAsset.name,
         expectedSha256: checkResult.installerAsset.expectedSha256 ?? null,
       });
-      onToast?.(res.message, res.ok ? "success" : "warn");
+      onToast?.(redactUiMessage(res.message), res.ok ? "success" : "warn");
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
       setDownloading(false);
     }
@@ -138,6 +140,7 @@ export function UpdateCenterModal({
           <button
             type="button"
             disabled={checking || downloading}
+            title={downloadReason ?? (checking ? "正在检查更新，请稍候" : undefined)}
             onClick={() => void handleCheckUpdates()}
             className="ios-btn-tinted ios-press px-4 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
           >
@@ -147,6 +150,7 @@ export function UpdateCenterModal({
           <button
             type="button"
             disabled={downloading}
+            title={downloadReason}
             onClick={onClose}
             className="ios-btn-glass ios-press px-4 py-2 text-[12.5px] font-semibold disabled:opacity-40"
           >
@@ -183,7 +187,7 @@ export function UpdateCenterModal({
                     : checkResult?.status === "no_release_yet"
                     ? `当前运行版本 v${currentVersion}（GitHub 暂未发布远程 Release 安装包）`
                     : checkResult?.status === "error"
-                    ? checkResult.errorMessage || "检查 GitHub 更新失败"
+                    ? redactUiMessage(checkResult.errorMessage || "检查 GitHub 更新失败")
                     : `当前运行版本 v${currentVersion}${checkResult ? " · 已是最新正式版本" : ""}`}
                 </div>
                 <div className="text-[11px] opacity-80 mt-0.5">
@@ -222,7 +226,7 @@ export function UpdateCenterModal({
               {downloading && dlProgress && (
                 <div className="space-y-1.5 text-[11.5px]">
                   <div className="flex items-center justify-between">
-                    <span className="font-medium">{dlProgress.message}</span>
+                    <span className="font-medium">{redactUiMessage(dlProgress.message)}</span>
                     <span className="font-mono font-bold">{dlProgress.percent}%</span>
                   </div>
                   <div className="w-full h-2 rounded-full overflow-hidden" style={{ background: "var(--ios-inset)" }}>
@@ -239,6 +243,7 @@ export function UpdateCenterModal({
                   <button
                     type="button"
                     disabled={downloading}
+                    title={downloadReason}
                     onClick={() => void handleDownloadAndInstall()}
                     className="ios-btn-primary ios-press px-4 py-2 text-[12.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
                   >

@@ -144,40 +144,39 @@ export async function generateAndAttachMashupVoiceover(
 
   const outDir = path.join(resolveDataDir(), "tts_hooks");
   fs.mkdirSync(outDir, { recursive: true });
-  const hash = crypto
-    .createHash("sha1")
-    .update(`${session.sessionId}_${clip.no}_${input.text}_${input.rate ?? 1.15}`)
-    .digest("hex")
-    .slice(0, 12);
-  const outPath = path.join(outDir, `vo_${clip.no}_${hash}.wav`);
+  const tempPath = path.join(outDir, `.${crypto.randomUUID()}.tmp.wav`);
 
   try {
     const res = await (runtime.synthesizeAudio ?? synthesizeHookVoiceoverAudio)({
       text: input.text,
-      outputPath: outPath,
+      outputPath: tempPath,
       rate: input.rate,
       voiceHint: input.voiceHint,
     });
 
-    clip.origin = "user_edited";
+    // Read our own bytes before publication. Different audio must never overwrite a live WAV
+    // (including when saving the session fails after the rename).
+    const wavBuf = fs.readFileSync(tempPath);
+    const hash = crypto.createHash("sha256").update(session.sessionId).update(wavBuf).digest("hex");
+    const outPath = path.join(outDir, `vo_${clip.no}_${hash}.wav`);
     const { session: committed } = await withMashupSessionTransaction(
       input.sessionId,
       input.expectedRevision,
       (current) => {
         const target = current.clips.find((c) => c.no === input.clipNo);
         if (!target) throw new Error(`找不到第 ${input.clipNo} 条混剪`);
-        target.voiceoverFilePath = res.filePath;
+        fs.renameSync(tempPath, outPath);
+        target.voiceoverFilePath = outPath;
         target.voiceoverText = input.text.trim();
         target.voiceoverVolumeDb = target.voiceoverVolumeDb ?? 0;
         target.origin = "user_edited";
       },
     );
 
-    const wavBuf = fs.readFileSync(res.filePath);
     const audioDataUrl = `data:audio/wav;base64,${wavBuf.toString("base64")}`;
 
     return {
-      filePath: res.filePath,
+      filePath: outPath,
       durationSec: res.durationSec,
       engine: res.engine,
       text: input.text.trim(),
@@ -185,9 +184,8 @@ export async function generateAndAttachMashupVoiceover(
       session: committed,
     };
   } catch (error) {
-    // A failed commit must not leave an orphan WAV behind (notably on revision conflicts).
     try {
-      fs.rmSync(outPath, { force: true });
+      fs.rmSync(tempPath, { force: true });
     } catch {
       // Preserve the original synthesis/transaction error if cleanup is unavailable.
     }

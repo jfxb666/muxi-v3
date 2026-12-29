@@ -6,6 +6,7 @@ import type {
   BatchExportCompletedInputDto,
   BatchExportCompletedResultDto,
   CutPlanSessionDto,
+  ExportMp4ResultDto,
   MashupPlanSessionDto,
   ProgressEventDto,
 } from "../../shared/duanju-ipc";
@@ -20,6 +21,7 @@ import {
 } from "../storage/app-store";
 import { redactSensitiveText } from "../storage/diagnostic-log";
 import { exportSessionToJianyingDraft, exportSessionToMp4 } from "./cut-series";
+import { exportQcStatus, summarizeExportQc } from "./export-qc";
 import { sanitizeJianyingDraftName } from "./jianying-draft-verifier";
 import {
   exportMashupSessionToJianyingDraft,
@@ -29,6 +31,20 @@ import {
 /**
  * 后台队列跨模式一键批量交付（短剧切片 + 多源混剪）与本地素材资产库管理模块。
  */
+
+function resolveBatchMp4Directory(
+  outputRoot: string,
+  ses: CutPlanSessionDto | MashupPlanSessionDto,
+  label: "短剧" | "混剪",
+): string {
+  const safeFolder = sanitizeJianyingDraftName(ses.draftName, ses.sessionId);
+  const rootPrefix = outputRoot.endsWith(path.sep) ? outputRoot : outputRoot + path.sep;
+  const subOut = path.resolve(outputRoot, safeFolder);
+  if (subOut === outputRoot || !subOut.startsWith(rootPrefix)) {
+    throw new Error(`${label}批量交付输出目录越界，已拒绝导出：${subOut}`);
+  }
+  return subOut;
+}
 
 /**
  * 批量队列一键交付：一次性把后台队列里所有已完成的剧目（支持混剪与短剧切片混合）
@@ -50,8 +66,46 @@ export async function batchExportCompletedSessions(
     fs.mkdirSync(outputRoot, { recursive: true });
   }
 
-  const results: BatchExportCompletedResultDto["results"] = [];
+  type BatchItem = BatchExportCompletedResultDto["results"][number] & Pick<ExportMp4ResultDto, "qcSummary">;
+  const results: BatchItem[] = [];
   const reportRows: string[] = [];
+  const qcDetails: string[] = [];
+
+  function recordMp4(ses: CutPlanSessionDto | MashupPlanSessionDto, res: ExportMp4ResultDto) {
+    const qcSummary = res.qcSummary ?? summarizeExportQc(res.exportedFiles);
+    const { failed, warned = 0, passed } = qcSummary;
+    const counts = `${failed} 条失败 / ${warned} 条警告 / ${passed} 条通过`;
+    const ok = failed === 0;
+    const mashup = "clips" in ses;
+    const quality = mashup
+      ? `导演 ${ses.validation.avgDirectorQualityScore ?? "-"} / 原创 ${ses.validation.avgOriginalityScore} / 违规 ${ses.validation.durationViolations ?? 0}`
+      : `音频 ${ses.validation.audioPassCount}/${ses.rows.length}`;
+    let status = mashup && ses.aiDegradedReason ? "⚠ 降级导出" : "✅ 成功";
+    if (!ok) status = "❌ 失败（MP4 质检未通过）";
+    else if (warned > 0) status = "⚠ 质检警告";
+
+    for (const { clipNo, filePath, qc } of res.exportedFiles) {
+      // 仅有汇总时不能推断具体异常文件。
+      const fileStatus = exportQcStatus(qc);
+      if (fileStatus === "pass" || (!qc && res.qcSummary)) continue;
+      const label = fileStatus === "fail" ? "失败" : "警告";
+      const reason = qc ? qc.issues?.join("，") || "请复查此文件" : "未核验，请人工复看";
+      qcDetails.push(`- ${label} · 《${ses.dramaTitle}》第 ${clipNo} 条 · \`${filePath}\` · ${reason}`);
+    }
+
+    results.push({
+      sessionId: ses.sessionId,
+      dramaTitle: ses.dramaTitle,
+      ok,
+      targetPath: res.outputDir,
+      clipCount: res.exportedFiles.length,
+      qcSummary,
+      ...(!ok && { error: `MP4 质检未通过：${counts}，请打开单剧详情定位异常文件` }),
+    });
+    reportRows.push(
+      `| ${results.length} | 《${ses.dramaTitle}》 | ${mashup ? "多源混剪" : "短剧切片"} | ${res.exportedFiles.length} 条 | ${quality} · 质检 ${counts} | ${status} | \`${res.outputDir}\` |`,
+    );
+  }
 
   for (let i = 0; i < input.items.length; i++) {
     const item = input.items[i];
@@ -93,23 +147,13 @@ export async function batchExportCompletedSessions(
             `| ${i + 1} | 《${ses.dramaTitle}》 | 多源混剪 | ${ses.clips.length} 条 | 导演 ${ses.validation.avgDirectorQualityScore ?? "-"} / 原创 ${ses.validation.avgOriginalityScore} / 违规 ${ses.validation.durationViolations ?? 0} | ${ses.aiDegradedReason ? "⚠ 降级导出" : "✅ 成功"} | \`${res.draftPath}\` |`,
           );
         } else {
-          const safeFolder = ses.draftName.replace(/[<>:"/\\|?*]+/g, "_").trim() || ses.sessionId;
-          const subOut = path.join(outputRoot, safeFolder);
+          const subOut = resolveBatchMp4Directory(outputRoot, ses, "混剪");
           const res = await exportMashupSessionToMp4({
             sessionId: ses.sessionId,
             outputDir: subOut,
             includeAuditBundle,
           });
-          results.push({
-            sessionId: ses.sessionId,
-            dramaTitle: ses.dramaTitle,
-            ok: true,
-            targetPath: res.outputDir,
-            clipCount: res.exportedFiles.length,
-          });
-          reportRows.push(
-            `| ${i + 1} | 《${ses.dramaTitle}》 | 多源混剪 | ${res.exportedFiles.length} 条 | 导演 ${ses.validation.avgDirectorQualityScore ?? "-"} / 原创 ${ses.validation.avgOriginalityScore} / 违规 ${ses.validation.durationViolations ?? 0} | ${ses.aiDegradedReason ? "⚠ 降级导出" : "✅ 成功"} | \`${res.outputDir}\` |`,
-          );
+          recordMp4(ses, res);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -152,29 +196,13 @@ export async function batchExportCompletedSessions(
             `| ${i + 1} | 《${ses.dramaTitle}》 | 短剧切片 | ${res.timelineCount} 条 | 音频 ${ses.validation.audioPassCount}/${ses.rows.length} | ✅ 成功 | \`${res.draftPath}\` |`,
           );
         } else {
-          // Minor #10: 短剧子目录名复用统一草稿净化规则并硬断言不越出 outputRoot（兼容盘符根如 D:\）
-          const safeFolder = sanitizeJianyingDraftName(ses.draftName, ses.sessionId);
-          const resolvedRoot = path.resolve(outputRoot);
-          const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
-          const subOut = path.resolve(resolvedRoot, safeFolder);
-          if (!subOut.startsWith(rootPrefix)) {
-            throw new Error(`短剧批量交付输出目录越界，已拒绝导出：${subOut}`);
-          }
+          const subOut = resolveBatchMp4Directory(outputRoot, ses, "短剧");
           const res = await exportSessionToMp4({
             sessionId: ses.sessionId,
             outputDir: subOut,
             includeAuditBundle,
           });
-          results.push({
-            sessionId: ses.sessionId,
-            dramaTitle: ses.dramaTitle,
-            ok: true,
-            targetPath: res.outputDir,
-            clipCount: res.exportedFiles.length,
-          });
-          reportRows.push(
-            `| ${i + 1} | 《${ses.dramaTitle}》 | 短剧切片 | ${res.exportedFiles.length} 条 | 音频 ${ses.validation.audioPassCount}/${ses.rows.length} | ✅ 成功 | \`${res.outputDir}\` |`,
-          );
+          recordMp4(ses, res);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -200,23 +228,26 @@ export async function batchExportCompletedSessions(
 
   const successCount = results.filter((r) => r.ok).length;
   const failedCount = results.length - successCount;
+  const warned = results.reduce((sum, item) => sum + (item.qcSummary?.warned ?? 0), 0);
+  const warningText = warned > 0 ? ` · 质检警告 ${warned} 条` : "";
   const md = [
     `# MUXI 批量交付总汇总表（${input.target === "mp4" ? "批量成品 MP4" : "剪映多时间线草稿"}）`,
     "",
-    `> 生成时间：${now.toISOString()} · 总计 **${results.length}** 部剧 · 成功 **${successCount}** · 失败 **${failedCount}**`,
+    `> 生成时间：${now.toISOString()} · 总计 **${results.length}** 部剧 · 成功 **${successCount}** · 失败 **${failedCount}**${warningText}`,
     `> 输出根目录：\`${outputRoot}\``,
     "",
     "| # | 剧名 | 模式 | 产出条数 | 质量摘要 | 状态 | 交付路径 / 说明 |",
     "|---|---|---|---|---|---|---|",
     ...reportRows,
     "",
+    ...(qcDetails.length ? ["## MP4 质检异常明细", "", ...qcDetails, ""] : []),
   ].join("\n");
   fs.writeFileSync(summaryReportPath, redactSensitiveText(md), "utf8");
 
   onProgress?.({
     stage: input.target === "mp4" ? "mp4" : "draft",
     percent: 100,
-    message: `批量交付完成：成功 ${successCount}/${results.length} 部剧`,
+    message: `批量交付完成：成功 ${successCount} 部 · 失败 ${failedCount} 部${warningText}`,
   });
 
   return {

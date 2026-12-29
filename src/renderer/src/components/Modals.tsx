@@ -25,6 +25,7 @@ import type {
   RecentSessionSummaryDto,
   StorageHealthDto,
 } from "../../../shared/duanju-ipc";
+import { toSafeUiError } from "../../../shared/ui-error";
 import { AppleSheet } from "./AppleUi";
 import { ProviderRegistryPanel } from "./ProviderRegistryPanel";
 import { RuntimePerformance } from "./RuntimePerformance";
@@ -127,17 +128,20 @@ export function SettingsSheet({
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab ?? "ai");
 
   useEffect(() => {
-    if (open && initialTab) {
-      setActiveTab(initialTab);
-    }
+    if (open) setActiveTab(initialTab ?? "ai");
   }, [open, initialTab]);
   const [storageHealth, setStorageHealth] = useState<StorageHealthDto | null>(null);
   const [loadingStorage, setLoadingStorage] = useState(false);
-  const [clearingScope, setClearingScope] = useState<string | null>(null);
+  const [clearingScope, setClearingScope] = useState<"previews" | "all" | null>(null);
   const [backupPassphrase, setBackupPassphrase] = useState("");
   const [backupBusy, setBackupBusy] = useState<"export" | "import" | null>(null);
   const [hookGenes, setHookGenes] = useState<HookPerformanceGeneDto[]>([]);
   const [genesBusy, setGenesBusy] = useState(false);
+  const clearReason = clearingScope === "previews" ? "正在清理临时预览，请稍候"
+    : clearingScope === "all" ? "正在清理全部缓存，请稍候" : undefined;
+  const backupReason = backupBusy === "export" ? "正在加密导出迁移包，请稍候"
+    : backupBusy === "import" ? "正在解密还原迁移包，请稍候" : undefined;
+  const genesReason = genesBusy ? "正在处理投流基因库任务，请稍候" : undefined;
 
   const refreshHookGenes = async () => {
     try {
@@ -164,7 +168,7 @@ export function SettingsSheet({
         "success",
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = toSafeUiError(err).safeMessage;
       if (!msg.includes("已取消")) onToast?.(msg, "warn");
     } finally {
       setGenesBusy(false);
@@ -184,7 +188,7 @@ export function SettingsSheet({
       setHookGenes(res.topGenes);
       onToast?.(`已导入 ${res.importedCount} 条示例投流基因，AI 导演将优先选高留存句式`, "success");
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
       setGenesBusy(false);
     }
@@ -196,6 +200,8 @@ export function SettingsSheet({
       const res = await window.muxi.clearHookGenes();
       setHookGenes([]);
       onToast?.(`已清空投流基因库（${res.cleared} 条）`, "info");
+    } catch (err) {
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
       setGenesBusy(false);
     }
@@ -208,7 +214,7 @@ export function SettingsSheet({
       setHookGenes(res.topGenes);
       onToast?.(`已从本地历史高分/锁定成片提炼 ${res.importedCount} 条种子基因，已同步反哺 AI 与本地规则！`, "success");
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
       setGenesBusy(false);
     }
@@ -220,7 +226,7 @@ export function SettingsSheet({
       const res = await window.muxi.exportAnalyticsTemplate("__PICK__");
       onToast?.(`已导出含追踪码的回填模板（${res.rowCount} 条）：${res.filePath}`, "success");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = toSafeUiError(err).safeMessage;
       if (!msg.includes("已取消")) onToast?.(msg, "warn");
     } finally {
       setGenesBusy(false);
@@ -243,7 +249,7 @@ export function SettingsSheet({
         "success",
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = toSafeUiError(err).safeMessage;
       if (!msg.includes("已取消")) onToast?.(msg, "warn");
     } finally {
       setBackupBusy(null);
@@ -268,7 +274,7 @@ export function SettingsSheet({
         "success",
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = toSafeUiError(err).safeMessage;
       if (!msg.includes("已取消")) onToast?.(msg, "warn");
     } finally {
       setBackupBusy(null);
@@ -305,7 +311,7 @@ export function SettingsSheet({
         "success",
       );
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : String(err), "warn");
+      onToast?.(toSafeUiError(err).safeMessage, "warn");
     } finally {
       setClearingScope(null);
     }
@@ -339,6 +345,7 @@ export function SettingsSheet({
           <button
             type="button"
             disabled={saving}
+            title={saving ? "正在保存设置，请稍候" : undefined}
             aria-busy={saving}
             onClick={async () => {
               setSaving(true);
@@ -654,6 +661,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={loadingStorage}
+                    title={loadingStorage ? "正在刷新存储与缓存信息，请稍候" : undefined}
                     onClick={() => void refreshStorageHealth()}
                     className="ios-btn-glass px-2.5 py-1 text-[11px] flex items-center gap-1"
                   >
@@ -687,6 +695,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={Boolean(clearingScope)}
+                    title={clearReason}
                     onClick={() => void handleClearCache("previews")}
                     className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] font-medium flex items-center gap-1.5 disabled:opacity-40"
                   >
@@ -696,6 +705,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={Boolean(clearingScope)}
+                    title={clearReason}
                     onClick={() => void handleClearCache("all")}
                     className="danger-action ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
                   >
@@ -727,6 +737,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={Boolean(backupBusy)}
+                    title={backupReason}
                     onClick={() => void handleExportEncryptedBackup()}
                     className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
                   >
@@ -736,6 +747,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={Boolean(backupBusy)}
+                    title={backupReason}
                     onClick={() => void handleImportEncryptedBackup()}
                     className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
                   >
@@ -819,6 +831,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={genesBusy}
+                    title={genesReason}
                     onClick={() => void handleImportAnalyticsCsvFile()}
                     className="ios-btn-primary ios-press px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
                   >
@@ -828,6 +841,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={genesBusy}
+                    title={genesReason}
                     onClick={() => void handleSeedHookGenes()}
                     className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-40"
                   >
@@ -836,6 +850,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={genesBusy}
+                    title={genesReason}
                     onClick={() => void handleExportAnalyticsTemplate()}
                     className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1 disabled:opacity-40"
                   >
@@ -845,6 +860,7 @@ export function SettingsSheet({
                   <button
                     type="button"
                     disabled={genesBusy}
+                    title={genesReason}
                     onClick={() => void handleImportDemoAnalytics()}
                     className="ios-btn-glass ios-press px-3 py-1.5 text-[11.5px] font-medium disabled:opacity-40"
                   >
@@ -854,6 +870,7 @@ export function SettingsSheet({
                     <button
                       type="button"
                       disabled={genesBusy}
+                      title={genesReason}
                       onClick={() => void handleClearHookGenes()}
                       className="danger-action ios-press px-3 py-1.5 text-[11.5px] ml-auto disabled:opacity-40"
                     >

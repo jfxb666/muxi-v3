@@ -13,7 +13,7 @@ import {
   runFfmpeg,
 } from "../media/ffmpeg";
 import { getAppSettings } from "../storage/app-store";
-import { summarizeExportQc } from "./export-qc";
+import { exportQcStatus, summarizeExportQc } from "./export-qc";
 import { deliverMp4 } from "./mp4-delivery";
 import { clampUserVolumeOffsetDb } from "./mashup-policy";
 import { expandContinuousRangeToClips } from "./timeline-probe";
@@ -46,15 +46,14 @@ export function formatOutputFileName(options: {
     tpl = `${tpl}-{no}`;
   }
   const hasTrailingNo = /([_\-\s.]?)\{no2?\}$/.test(tpl);
-  let rendered = tpl
+  // Track the actual placeholder through sanitization. The date or title may contain the same digits.
+  const parts = tpl.split(/\{no2?\}/g).map((part) => part
     .replace(/\{MMDD\}/g, dateTag)
-    .replace(/\{drama\}/g, options.dramaTitle)
-    .replace(/\{no\}/g, noPadded)
-    .replace(/\{no2\}/g, noPadded)
-    .replace(/\{title\}/g, options.title);
-  rendered = rendered
+    .replace(/\{drama\}/g, () => options.dramaTitle)
+    .replace(/\{title\}/g, () => options.title)
     .replace(/[<>:"/\\|?*]/g, "_")
-    .replace(/\s+/g, " ")
+    .replace(/\s+/g, " "));
+  const rendered = parts.join(noPadded)
     .trim()
     .replace(/(?:\.mp4)+$/i, "")
     .trim();
@@ -74,7 +73,7 @@ export function formatOutputFileName(options: {
     return `${head}${noSuffix}`;
   }
   const naive = rendered.slice(0, 88).trimEnd();
-  if (!naive.includes(noPadded)) {
+  if (parts[0].trimStart().length + noPadded.length > naive.length) {
     const forcedSuffix = `-${noPadded}`;
     const head = rendered.slice(0, Math.max(1, 88 - forcedSuffix.length)).trimEnd();
     return `${head}${forcedSuffix}`;
@@ -92,6 +91,8 @@ export async function exportDirectMp4Clips(options: {
   rows: CutRowDto[];
   episodes: EpisodeItemDto[];
   outros: OutroItemDto[];
+  onMissingOutro?: (row: CutRowDto, outro?: OutroItemDto) => never;
+  templatePngPath?: string | null;
   hardenedOverlayPath: string | null;
   fileNamingTemplate?: string;
   onProgress?: (percent: number, detail: string) => void;
@@ -147,19 +148,6 @@ export async function exportDirectMp4Clips(options: {
   const settings = getAppSettings();
   const hw = await detectHardwareH264Encoder(settings.enableHardwareAccel !== false);
 
-  const runEncodeWithFallback = async (prefixArgs: string[], suffixArgs: string[]) => {
-    try {
-      await runFfmpeg([...prefixArgs, ...buildH264VideoEncodeArgs(hw.encoder, "series"), ...suffixArgs], signal);
-    } catch (err) {
-      if (err instanceof Error && err.message === "TASK_CANCELLED") throw err;
-      if (hw.encoder !== "libx264") {
-        await runFfmpeg([...prefixArgs, ...buildH264VideoEncodeArgs("libx264", "series"), ...suffixArgs], signal);
-      } else {
-        throw err;
-      }
-    }
-  };
-
   for (let idx = 0; idx < rows.length; idx++) {
     if (signal?.aborted) throw new Error("TASK_CANCELLED");
     const row = rows[idx];
@@ -169,7 +157,9 @@ export async function exportDirectMp4Clips(options: {
     );
 
     const slices = expandContinuousRangeToClips(episodes, row.startAbsSec, row.endAbsSec);
-    const outro = row.outroId ? outroById.get(row.outroId) : undefined;
+    const outroCandidate = row.outroId ? outroById.get(row.outroId) : undefined;
+    const outro = outroCandidate && fs.existsSync(outroCandidate.filePath) ? outroCandidate : undefined;
+    if (row.outroId && !outro) options.onMissingOutro?.(row, outroCandidate);
     const expectedDurationSec = row.endAbsSec - row.startAbsSec + (outro?.durationSec ?? 0);
     const rendered = await deliverMp4({
       filePath: plannedOutputPaths[idx],
@@ -180,12 +170,16 @@ export async function exportDirectMp4Clips(options: {
         canvasWidth, canvasHeight, fps, gain: row.audioGainDb, overlayPath, outro,
         slices: slices.map((slice) => ({ ...slice, hasAudio: epByNum.get(slice.episodeNum)?.hasAudio })),
       },
-      sources: [...slices.map((slice) => slice.filePath), overlayPath, outro?.filePath],
+      sources: [
+        ...slices.map((slice) => slice.filePath),
+        options.templatePngPath,
+        hardenedOverlayPath,
+        outro?.filePath,
+      ],
       signal,
       render: async (finalMp4) => {
         const tempWork = path.dirname(finalMp4);
-        const partFiles: string[] = [];
-
+        const parts: Array<{ args: string[]; filePath: string; shortest?: boolean }> = [];
         for (let sIdx = 0; sIdx < slices.length; sIdx++) {
           const sl = slices[sIdx];
           const ep = epByNum.get(sl.episodeNum);
@@ -193,13 +187,10 @@ export async function exportDirectMp4Clips(options: {
           const partPath = path.join(tempWork, `body_${String(sIdx + 1).padStart(3, "0")}.mp4`);
 
           const args = ["-y", "-v", "error", "-ss", sl.sourceStartSec.toFixed(3), "-i", sl.filePath];
-          if (overlayPath) {
-            args.push("-i", overlayPath);
-          }
+          if (overlayPath) args.push("-i", overlayPath);
           if (!epHasAudio) {
             args.push("-f", "lavfi", "-t", sl.durationSec.toFixed(3), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
           }
-
           args.push("-t", sl.durationSec.toFixed(3));
           const baseScale = `scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease,pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`;
           if (overlayPath) {
@@ -211,10 +202,8 @@ export async function exportDirectMp4Clips(options: {
           } else {
             args.push("-vf", baseScale, "-map", "0:v:0");
           }
-
           if (!epHasAudio) {
-            const audioInIdx = overlayPath ? 2 : 1;
-            args.push("-map", `${audioInIdx}:a:0`);
+            args.push("-map", `${overlayPath ? 2 : 1}:a:0`);
           } else {
             args.push("-map", "0:a:0?");
             const rowGain = clampUserVolumeOffsetDb(row.audioGainDb ?? 0);
@@ -222,17 +211,11 @@ export async function exportDirectMp4Clips(options: {
               args.push("-af", `volume=${rowGain.toFixed(1)}dB,alimiter=limit=0.89:attack=5:release=50`);
             }
           }
-
-          await runEncodeWithFallback(args, [
-            "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
-            "-video_track_timescale", "90000",
-            partPath,
-          ]);
-          partFiles.push(partPath);
+          parts.push({ args, filePath: partPath });
         }
 
         // Render outro without overlay
-        if (outro && fs.existsSync(outro.filePath)) {
+        if (outro) {
           const outroInfo = await probeMedia(outro.filePath);
           const outroPart = path.join(tempWork, "outro.mp4");
           const args = ["-y", "-v", "error", "-i", outro.filePath];
@@ -245,15 +228,31 @@ export async function exportDirectMp4Clips(options: {
             "-map", "0:v:0",
             "-map", outroInfo.hasAudio ? "0:a:0?" : "1:a:0",
           );
-          await runEncodeWithFallback(args, [
-            "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
-            "-video_track_timescale", "90000",
-            "-shortest",
-            outroPart,
-          ]);
-          partFiles.push(outroPart);
+          parts.push({ args, filePath: outroPart, shortest: true });
         }
 
+        let useSoftware = hw.encoder === "libx264";
+        const encodeParts = async () => {
+          const videoArgs = buildH264VideoEncodeArgs(useSoftware ? "libx264" : hw.encoder, "series");
+          for (const part of parts) {
+            await runFfmpeg([
+              ...part.args, ...videoArgs,
+              "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
+              "-video_track_timescale", "90000",
+              ...(part.shortest ? ["-shortest"] : []),
+              part.filePath,
+            ], signal);
+          }
+        };
+        try {
+          await encodeParts();
+        } catch (err) {
+          if (useSoftware || signal?.aborted || (err instanceof Error && err.message === "TASK_CANCELLED")) throw err;
+          // concat -c copy requires every part (including the outro) to use one encoder.
+          useSoftware = true;
+          await encodeParts();
+        }
+        const partFiles = parts.map((part) => part.filePath);
         if (partFiles.length === 1) {
           fs.renameSync(partFiles[0], finalMp4);
         } else {
@@ -277,7 +276,7 @@ export async function exportDirectMp4Clips(options: {
       },
     });
     exportedFiles.push(rendered);
-    if (!rendered.reused) {
+    if (!rendered.reused && exportQcStatus(rendered.qc) !== "fail") {
       onClipExported?.({
         clipNo: row.no,
         filePath: rendered.filePath,

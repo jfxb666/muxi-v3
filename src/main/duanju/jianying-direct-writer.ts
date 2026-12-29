@@ -45,7 +45,7 @@ function buildSingleTimelineContent(options: {
   fps: number;
   row: CutRowDto;
   episodes: EpisodeItemDto[];
-  outroById: Map<string, OutroItemDto>;
+  outro?: OutroItemDto;
   hardenedOverlayPath: string | null;
   hardenedOverlayReady?: boolean;
   subtitleCues?: Array<{ startUs: number; endUs: number; text: string }>;
@@ -57,7 +57,7 @@ function buildSingleTimelineContent(options: {
     fps,
     row,
     episodes,
-    outroById,
+    outro,
     hardenedOverlayPath,
     hardenedOverlayReady,
     subtitleCues,
@@ -124,8 +124,7 @@ function buildSingleTimelineContent(options: {
   const bodyDurationUs = cursorUs;
 
   // Append outro clip to main VideoTrack if configured
-  const outro = row.outroId ? outroById.get(row.outroId) : undefined;
-  if (outro && fs.existsSync(outro.filePath)) {
+  if (outro) {
     const outroDurUs = Math.max(10_000, Math.round(outro.durationSec * 1_000_000));
     const outroMatId = ensureVideoMaterial(outro.filePath, outro.durationSec, outro.width, outro.height);
     const speedId = hexId();
@@ -347,6 +346,7 @@ export async function writeMultiTimelineJianyingDraft(options: {
   rows: CutRowDto[];
   episodes: EpisodeItemDto[];
   outros: OutroItemDto[];
+  onMissingOutro?: (row: CutRowDto, outro?: OutroItemDto) => never;
   hardenedOverlaySourcePath: string | null;
   includeSubtitleTrack?: boolean;
   anchors?: SentenceAnchorDto[];
@@ -399,7 +399,9 @@ export async function writeMultiTimelineJianyingDraft(options: {
       timelineIds.push(tid);
       timelineNames.push(tName);
       const rowOutro = row.outroId ? outroById.get(row.outroId) : undefined;
-      expectOutroByTimeline.push(Boolean(rowOutro && fs.existsSync(rowOutro.filePath)));
+      const outro = rowOutro && fs.existsSync(rowOutro.filePath) ? rowOutro : undefined;
+      if (row.outroId && !outro) options.onMissingOutro?.(row, rowOutro);
+      expectOutroByTimeline.push(Boolean(outro));
 
       const tDir = path.join(timelinesRoot, tid);
       fs.mkdirSync(tDir, { recursive: true });
@@ -426,7 +428,7 @@ export async function writeMultiTimelineJianyingDraft(options: {
         fps: options.fps,
         row,
         episodes: options.episodes,
-        outroById,
+        outro,
         hardenedOverlayPath: draftOverlayPath,
         hardenedOverlayReady: Boolean(draftOverlayPath),
         subtitleCues,

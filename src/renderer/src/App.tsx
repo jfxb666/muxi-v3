@@ -1,11 +1,10 @@
-import { sessionDelivery } from "./hooks/session-delivery";
+import { toSafeUiError } from "../../shared/ui-error";
 import {
   AlertTriangle,
   Command,
   Copy,
   FileText,
   History,
-  Home,
   Minus,
   Moon,
   Settings,
@@ -14,19 +13,22 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
+  BatchExportCompletedInputDto,
   BatchExportCompletedResultDto,
+  ExportMp4ResultDto,
   RecentSessionSummaryDto,
   UpdateCheckResultDto,
 } from "../../shared/duanju-ipc";
 import muxiAppIcon from "./assets/muxi-app-icon.png";
-import { AppleProgressHud, AppleSegmentedControl } from "./components/AppleUi";
+import { AppleProgressHud } from "./components/AppleUi";
+import { buildEnvironmentIssues } from "./components/GateBlockerBanner";
 import { MuxiSplashScreen } from "./components/CinematicLoader";
 import { CommandPaletteModal, type CommandPaletteAction } from "./components/CommandPaletteModal";
 import { EnvSetupModal } from "./components/EnvSetupModal";
 import { HomeLaunchpad } from "./components/HomeLaunchpad";
-import { JobDock } from "./components/JobDock";
+import { batchSelectionIssue, completedPlanSessions, JobDock } from "./components/JobDock";
 import { MashupStep1Inputs } from "./components/MashupStep1Inputs";
 import { MashupStep2Review } from "./components/MashupStep2Review";
 import { MashupStep3Deliver } from "./components/MashupStep3Deliver";
@@ -38,8 +40,54 @@ import { Step2Review } from "./components/Step2Review";
 import { Step3Deliver } from "./components/Step3Deliver";
 import { ToastHost, type ToastItem, type ToastTone } from "./components/ToastHost";
 import { UpdateCenterModal } from "./components/UpdateCenterModal";
-import { type MashupStepId, useMashupWorkflow } from "./hooks/useMashupWorkflow";
-import { type StepId, useMuxiWorkflow } from "./hooks/useMuxiWorkflow";
+import { WorkflowShell } from "./components/WorkflowShell";
+import { useMashupWorkflow } from "./hooks/useMashupWorkflow";
+import { useMuxiWorkflow } from "./hooks/useMuxiWorkflow";
+import { selectCurrentInspection } from "./hooks/useUnifiedProjectState";
+
+type AppToast = Omit<ToastItem, "tone"> & { tone: ToastTone | "error" };
+
+export function batchExportToast(result: BatchExportCompletedResultDto): Pick<AppToast, "message" | "tone"> {
+  const { successCount, failedCount } = result;
+  // 旧版批量结果和剪映草稿没有逐剧 MP4 质检摘要。
+  const items: Array<typeof result.results[number] & Pick<ExportMp4ResultDto, "qcSummary">> = result.results;
+  const warned = items.reduce((sum, item) => sum + (item.qcSummary?.warned ?? 0), 0);
+  const tone = successCount === 0 ? "error" : failedCount > 0 || warned > 0 ? "info" : "success";
+  const warningText = warned > 0 ? `，质检警告 ${warned} 条` : "";
+  return {
+    tone,
+    message: `批量交付${tone === "error" ? "失败" : "完成"}：成功 ${successCount} 部，失败 ${failedCount} 部${warningText}`,
+  };
+}
+
+export function AppToastHost({ toasts }: { toasts: AppToast[] }) {
+  const errors = toasts.filter((toast) => toast.tone === "error");
+  const standard = toasts.filter((toast): toast is ToastItem => toast.tone !== "error");
+  return (
+    <>
+      <ToastHost toasts={standard} />
+      {errors.length > 0 && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[75] flex flex-col items-center gap-2 pointer-events-none">
+          {errors.map((toast) => (
+            <div
+              key={toast.id}
+              role="alert"
+              className="ios-page-enter px-4 py-2 rounded-full text-[12.5px] font-semibold flex items-center gap-2 shadow-lg"
+              style={{
+                background: "var(--ios-card-solid)",
+                border: "1px solid var(--ios-red-border)",
+                color: "var(--ios-red-text)",
+              }}
+            >
+              <AlertTriangle size={14} className="shrink-0" />
+              {toast.message}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
 export function App() {
   let loadMashupById: ((sid: string) => Promise<boolean>) | null = null;
@@ -47,22 +95,25 @@ export function App() {
   const wf = useMuxiWorkflow({
     onMashupJobCompleted: (sessionId) => {
       void (async () => {
-        if (loadMashupById) {
-          const ok = await loadMashupById(sessionId);
-          if (ok) wf.setActiveView("mashup");
+        try {
+          if (loadMashupById) {
+            const ok = await loadMashupById(sessionId);
+            if (ok) wf.setActiveView("mashup");
+          }
+        } catch (error) {
+          wf.setErrorBanner(toSafeUiError(error).safeMessage);
         }
       })();
     },
   });
 
   const mashup = useMashupWorkflow({
+    jobs: wf.jobs,
     onStartBackgroundJob: (jobId, label) => wf.startForegroundBackgroundJob(jobId, label),
     onError: (msg) => wf.setErrorBanner(msg),
     onRefreshRecents: () => wf.refreshRecents(),
   });
   loadMashupById = mashup.loadExistingSession;
-  const seriesDelivery = sessionDelivery(wf.jobs, "export_mp4", wf.session?.sessionId, wf.pendingExport);
-  const mashupDelivery = sessionDelivery(wf.jobs, "mashup_mp4", mashup.session?.sessionId, mashup.mp4QueuedNotice);
 
   // Auto-hydrate Mashup outro paths from persisted Settings once settings finish loading
   useEffect(() => {
@@ -79,11 +130,17 @@ export function App() {
   }, [wf.settings?.defaultOutrosDir, wf.settings?.portraitOutrosDir, wf.settings?.landscapeOutrosDir]);
 
   const activeFlow = wf.activeView === "mashup" ? mashup : wf;
-  const currentStep = wf.activeView === "home" ? 0 : activeFlow.step;
-  const mainRef = useRef<HTMLElement>(null);
+  const seriesInspection = selectCurrentInspection(wf.episodesDir, wf.inspection);
+  const mashupInspection = selectCurrentInspection(mashup.sourcesDir, mashup.inspection);
+  const projectName = activeFlow.step === 1
+    ? activeFlow.customDramaTitle.trim() || (wf.activeView === "mashup" ? mashupInspection?.dramaTitle : wf.project.title)
+    : activeFlow.session?.dramaTitle;
+  const mediaReady = wf.env?.ffmpegAvailable && wf.env.ffprobeAvailable;
+
+  const reviewingMashup = wf.activeView === "mashup" && mashup.step === 2;
   useEffect(() => {
-    if (mainRef.current) mainRef.current.scrollTop = 0;
-  }, [wf.activeView, currentStep]);
+    if (!reviewingMashup) mashup.closeVideoPreview();
+  }, [reviewingMashup, mashup.closeVideoPreview]);
 
   const activeSessionId =
     wf.activeView === "mashup"
@@ -98,7 +155,7 @@ export function App() {
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId | undefined>(undefined);
   const [hookGeneCount, setHookGeneCount] = useState(0);
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [toasts, setToasts] = useState<AppToast[]>([]);
 
   const openSettingsAtTab = useCallback(
     (tab?: SettingsTabId) => {
@@ -107,6 +164,11 @@ export function App() {
     },
     [wf],
   );
+
+  const closeSettings = useCallback(() => {
+    setSettingsInitialTab(undefined);
+    wf.setSettingsOpen(false);
+  }, [wf.setSettingsOpen]);
 
   const refreshHookGeneCount = useCallback(async () => {
     try {
@@ -121,7 +183,7 @@ export function App() {
     void refreshHookGeneCount();
   }, [refreshHookGeneCount, wf.settingsOpen]);
 
-  const pushToast = useCallback((message: string, tone: ToastTone = "info") => {
+  const pushToast = useCallback((message: string, tone: AppToast["tone"] = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
     setTimeout(() => {
@@ -165,7 +227,8 @@ export function App() {
           setCmdPaletteOpen(false);
           return;
         }
-        if (mashup.videoPreview) {
+        if (reviewingMashup && (mashup.videoPreview || mashup.loadingVideoPreview)) {
+          e.preventDefault();
           mashup.closeVideoPreview();
           return;
         }
@@ -178,7 +241,7 @@ export function App() {
           return;
         }
         if (wf.settingsOpen) {
-          wf.setSettingsOpen(false);
+          closeSettings();
           return;
         }
         if (wf.historyOpen) {
@@ -195,7 +258,7 @@ export function App() {
 
       if ((e.ctrlKey || e.metaKey) && e.key === ",") {
         e.preventDefault();
-        if (wf.settingsOpen) wf.setSettingsOpen(false);
+        if (wf.settingsOpen) closeSettings();
         else openSettingsAtTab("ai");
         return;
       }
@@ -220,9 +283,12 @@ export function App() {
     cmdPaletteOpen,
     envModalOpen,
     updateModalOpen,
+    reviewingMashup,
+    mashup.loadingVideoPreview,
     mashup.videoPreview,
     mashup.closeVideoPreview,
     openSettingsAtTab,
+    closeSettings,
     wf.runLogOpen,
     wf.settingsOpen,
     wf.historyOpen,
@@ -331,29 +397,25 @@ export function App() {
     [activeSessionId, hookGeneCount, openSettingsAtTab, wf],
   );
 
-  const handleBatchExportCompleted = async (target: "jianying" | "mp4") => {
-    const doneMap = new Map<string, { sessionId: string; workflowKind: "series" | "mashup" }>();
-    for (const job of wf.jobs) {
-      if (job.status === "completed" && job.sessionId && (job.kind === "generate_plan" || job.kind === "mashup_plan")) {
-        doneMap.set(job.sessionId, {
-          sessionId: job.sessionId,
-          workflowKind: job.kind === "mashup_plan" ? "mashup" : "series",
-        });
-      }
-    }
-    const items = [...doneMap.values()];
-    if (items.length === 0) return;
-
-    let outputDir: string | undefined;
-    if (target === "mp4") {
-      const picked = await window.muxi.pickDirectory("选择批量交付总输出目录（每部剧自动创建子文件夹）");
-      if (!picked) return;
-      outputDir = picked;
+  const handleBatchExportCompleted = async (
+    target: "jianying" | "mp4",
+    items: BatchExportCompletedInputDto["items"] = completedPlanSessions(wf.jobs),
+  ) => {
+    const issue = batchSelectionIssue(items);
+    if (issue) {
+      pushToast(issue, "warn");
+      return;
     }
 
     setBatchExporting(true);
     wf.setErrorBanner(null);
     try {
+      let outputDir: string | undefined;
+      if (target === "mp4") {
+        const picked = await window.muxi.pickDirectory("选择批量交付总输出目录（每部剧自动创建子文件夹）");
+        if (!picked) return;
+        outputDir = picked;
+      }
       const res = await window.muxi.batchExportCompletedJobs({
         items,
         target,
@@ -362,10 +424,11 @@ export function App() {
         includeAuditBundle: wf.includeAuditBundle,
       });
       setBatchExportResult(res);
-      pushToast(`批量交付完成：成功 ${res.successCount}/${res.totalCount} 部短剧`, "success");
+      const toast = batchExportToast(res);
+      pushToast(toast.message, toast.tone);
       await wf.refreshRecents();
     } catch (err) {
-      wf.setErrorBanner(err instanceof Error ? err.message : String(err));
+      wf.setErrorBanner(toSafeUiError(err).safeMessage);
     } finally {
       setBatchExporting(false);
     }
@@ -381,6 +444,68 @@ export function App() {
       wf.setActiveView("series");
     }
   };
+
+  const openEnvSetup = () => setEnvModalOpen(true);
+  // 第一步由表单根据实际选用的分析模式展示门禁，避免同一个问题播报两次。
+  const notices = wf.env && (wf.activeView === "home" || activeFlow.step !== 1)
+    ? buildEnvironmentIssues({ env: wf.env, onOpenEnvSetup: openEnvSetup, skipSubtitles: wf.activeView !== "home" })
+    : undefined;
+  const tasks = (
+    <>
+      <AppleProgressHud
+        busyLabel={wf.busyLabel}
+        progress={wf.progress}
+        dramaTitle={wf.jobs.find((j) => j.jobId === wf.foregroundJobId)?.dramaTitle || wf.customDramaTitle || mashup.customDramaTitle || undefined}
+        onCancel={() => void wf.handleCancelForegroundJob()}
+        onMinimize={
+          wf.foregroundJobId
+            ? () => {
+                wf.handleMinimizeForegroundJob();
+                pushToast("任务已转入后台运行，可继续开启下一部短剧", "info");
+              }
+            : undefined
+        }
+      />
+
+      <JobDock
+        jobs={wf.jobs}
+        hiddenWhileHudOpen={Boolean(wf.busyLabel)}
+        batchExporting={batchExporting}
+        batchExportResult={batchExportResult}
+        onOpenSession={(sid, kind) => {
+          if (kind === "mashup_plan" || kind === "mashup_mp4") {
+            void (async () => {
+              const ok = await mashup.loadExistingSession(sid);
+              if (ok) wf.setActiveView("mashup");
+            })();
+          } else {
+            void (async () => {
+              await wf.handleLoadRecent(sid);
+              wf.setActiveView("series");
+            })();
+          }
+        }}
+        onOpenLog={(sid) => void wf.handleOpenRunLog(sid)}
+        onCancelJob={wf.handleCancelJob}
+        onRetryJob={wf.handleRetryJob}
+        onDismissJob={wf.handleDismissJob}
+        onBatchExportCompleted={handleBatchExportCompleted}
+        onOpenPath={async (target) => {
+          await window.muxi.openPath(target);
+        }}
+      />
+
+      <RunLogDrawer
+        open={wf.runLogOpen}
+        onClose={() => wf.setRunLogOpen(false)}
+        ledger={wf.runLedger}
+        loading={wf.loadingRunLedger}
+        exporting={wf.exportingBundle}
+        exportMessage={wf.bundleExportMessage}
+        onExportBundle={wf.handleExportAuditBundle}
+      />
+    </>
+  );
 
   return (
     <div
@@ -410,37 +535,25 @@ export function App() {
             )}
           </button>
 
-          {wf.activeView !== "home" && (
-            <button
-              type="button"
-              onClick={() => wf.setActiveView("home")}
-              className="muxi-pill-action ios-press h-7 px-2.5 text-[11px] shrink-0"
-              title="返回双入口开始页"
-            >
-              <Home size={11} />
-              <span>首页</span>
-            </button>
-          )}
-
           {wf.env && (
             <>
               <button
                 type="button"
-                onClick={() => setEnvModalOpen(true)}
+                onClick={openEnvSetup}
                 className="muxi-badge toolbar-env ios-press cursor-pointer"
-                aria-label={wf.env.ffmpegAvailable ? "内置媒体引擎就绪" : "环境缺失 · 点此自动安装"}
+                aria-label={mediaReady ? "内置媒体引擎就绪" : "环境缺失 · 点此自动安装"}
                 title="点击打开运行环境体检与一键自动安装中心"
                 style={
-                  wf.env.ffmpegAvailable
+                  mediaReady
                     ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
                     : { background: "var(--ios-red-tint)", color: "var(--ios-red-text)" }
                 }
               >
                 <span
                   className="w-1.5 h-1.5 rounded-full"
-                  style={{ background: wf.env.ffmpegAvailable ? "var(--ios-green)" : "var(--ios-red)" }}
+                  style={{ background: mediaReady ? "var(--ios-green)" : "var(--ios-red)" }}
                 />
-                <span>{wf.env.ffmpegAvailable ? "内置媒体引擎就绪" : "环境缺失 · 点此自动安装"}</span>
+                <span>{mediaReady ? "内置媒体引擎就绪" : "环境缺失 · 点此自动安装"}</span>
               </button>
 
               <button
@@ -465,7 +578,7 @@ export function App() {
           )}
         </div>
 
-        <div className="toolbar-tools ios-no-drag flex items-center gap-1.5 shrink-0">
+        <div className="toolbar-tools ios-no-drag flex max-w-full items-center gap-1.5 shrink-0">
           <QuickModelSwitcher
             registry={wf.providerRegistry}
             onSelectPrimaryModel={async (ref) => {
@@ -483,7 +596,7 @@ export function App() {
             title="打开全局快速命令面板与最近项目搜索 (Ctrl+K)"
           >
             <Command size={12} />
-            <kbd className="font-mono text-[10.5px] opacity-80">Ctrl+K</kbd>
+            <kbd className="max-[620px]:sr-only font-mono text-[10.5px] opacity-80">Ctrl+K</kbd>
           </button>
 
           <button
@@ -491,7 +604,7 @@ export function App() {
             onClick={() => void wf.handleOpenRunLog(activeSessionId)}
             disabled={!activeSessionId}
             className="ios-btn-glass ios-press h-8 px-2.5 rounded-full text-[12px] font-medium flex items-center gap-1 disabled:opacity-40"
-            title="查看完整运行日志、改动前后 Diff 与 AI 选点审计 (Ctrl+L)"
+            title={activeSessionId ? "查看完整运行日志、改动前后 Diff 与 AI 选点审计 (Ctrl+L)" : "请先生成方案或打开历史项目以查看运行日志"}
           >
             <FileText size={13} />
             <span>运行日志</span>
@@ -509,7 +622,7 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => wf.setSettingsOpen(true)}
+            onClick={() => openSettingsAtTab()}
             className="ios-btn-glass ios-press h-8 px-2.5 rounded-full text-[12px] font-medium flex items-center gap-1"
             title="设置与 Magpie 多自定义 AI 模型中心 (Ctrl+,)"
           >
@@ -603,435 +716,297 @@ export function App() {
         </div>
       </header>
 
-      {wf.activeView !== "home" && (
-        <nav aria-label="工作流步骤" className="workflow-nav" data-flow={wf.activeView}>
-          <div className="workflow-context">
-            <strong>{wf.activeView === "mashup" ? "多源混剪" : "短剧切片"}</strong>
-            <span className="truncate" title={activeFlow.session?.dramaTitle}>
-              {currentStep === 1 ? "素材与排片设置" : activeFlow.session?.dramaTitle}
-            </span>
-          </div>
-          {wf.activeView === "series" && (
-            <AppleSegmentedControl<StepId>
-              steps
-              ariaLabel="剪辑步骤"
-              value={wf.step}
-              onChange={(next) => {
-                if (next === 1 || wf.session) wf.setStep(next);
-              }}
-              options={[
-                { value: 1, label: "1. 放入素材", done: Boolean(wf.inspection) },
-                {
-                  value: 2,
-                  label: "2. 预览微调",
-                  disabled: !wf.session,
-                  done: Boolean(wf.session && wf.step === 3),
-                },
-                { value: 3, label: "3. 剪映/导出", disabled: !wf.session },
-              ]}
-            />
-          )}
-          {wf.activeView === "mashup" && (
-            <AppleSegmentedControl<MashupStepId>
-              steps
-              ariaLabel="混剪步骤"
-              value={mashup.step}
-              onChange={(next) => {
-                if (next === 1 || mashup.session) mashup.setStep(next);
-              }}
-              options={[
-                { value: 1, label: "1. 混剪素材", done: Boolean(mashup.inspection) },
-                {
-                  value: 2,
-                  label: "2. 矩阵体检",
-                  disabled: !mashup.session,
-                  done: Boolean(mashup.session && mashup.step === 3),
-                },
-                { value: 3, label: "3. 剪映/导出", disabled: !mashup.session },
-              ]}
-            />
-          )}
-          <span className="workflow-hint" aria-live="polite">
-            {currentStep === 1
-              ? (activeFlow.session ? "已有方案，可返回审片" : "排片后解锁审片和交付")
-              : currentStep === 2 ? "确认切点后进入交付" : "可返回审片继续调整"}
-          </span>
-        </nav>
-      )}
+      <WorkflowShell
+        activeView={wf.activeView}
+        step={activeFlow.step}
+        projectName={projectName}
+        inspected={Boolean(wf.activeView === "mashup" ? mashupInspection : seriesInspection)}
+        hasSession={Boolean(activeFlow.session)}
+        onStepChange={activeFlow.setStep}
+        onHome={() => wf.setActiveView("home")}
+        errorBanner={wf.errorBanner}
+        onClearError={() => wf.setErrorBanner(null)}
+        notices={notices}
+        tasks={tasks}
+      >
+        {/* View 0: Dual-Entry Home Launchpad */}
+        {wf.activeView === "home" && (
+          <HomeLaunchpad
+            env={wf.env}
+            recentSessions={wf.recentSessions}
+            jobs={wf.jobs}
+            hookGeneCount={hookGeneCount}
+            seriesResume={wf.session ? { title: wf.session.dramaTitle, step: wf.step } : undefined}
+            mashupResume={mashup.session ? { title: mashup.session.dramaTitle, step: mashup.step } : undefined}
+            onEnterSeries={() => wf.setActiveView("series")}
+            onEnterMashup={() => wf.setActiveView("mashup")}
+            onOpenRecent={(item) => void handleOpenRecentItem(item)}
+            onOpenSettings={() => openSettingsAtTab("ai")}
+            onOpenAnalytics={() => openSettingsAtTab("analytics")}
+            onOpenCommandPalette={() => setCmdPaletteOpen(true)}
+            onOpenEnvSetup={openEnvSetup}
+            onOpenUpdateCenter={() => setUpdateModalOpen(true)}
+            hasUpdateAvailable={Boolean(updateCheckResult?.hasUpdate)}
+          />
+        )}
 
-      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto ios-scroll">
-        <div className="muxi-page-shell space-y-5">
-          {wf.errorBanner && (
-            <div
-              role="alert"
-              className="rounded-2xl px-4 py-3 text-[12.5px] flex items-center justify-between gap-3 ios-page-enter"
-              style={{
-                background: "var(--ios-red-tint)",
-                border: "1px solid var(--ios-red-border)",
-                color: "var(--ios-red-text)",
-              }}
-            >
-              <div className="flex items-center gap-2 select-text">
-                <AlertTriangle size={15} className="shrink-0" />
-                <span>{wf.errorBanner}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => wf.setErrorBanner(null)}
-                className="p-1 rounded-full hover:bg-black/5"
-                aria-label="关闭错误提示"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
+        {/* View 1: Original Short Drama Slicer */}
+        {wf.activeView === "series" && wf.step === 1 && (
+          <Step1Inputs
+            env={wf.env}
+            episodesDir={wf.episodesDir}
+            setEpisodesDir={wf.setEpisodesDir}
+            customDramaTitle={wf.customDramaTitle}
+            setCustomDramaTitle={wf.setCustomDramaTitle}
+            templatePngPath={wf.templatePngPath}
+            setTemplatePngPath={wf.setTemplatePngPath}
+            enableTemplate={wf.enableTemplate}
+            setEnableTemplate={wf.setEnableTemplate}
+            outrosDir={wf.outrosDir}
+            setOutrosDir={wf.setOutrosDir}
+            enableOutro={wf.enableOutro}
+            setEnableOutro={wf.setEnableOutro}
+            clipCount={wf.clipCount}
+            setClipCount={wf.setClipCount}
+            minDurationMin={wf.minDurationMin}
+            setMinDurationMin={wf.setMinDurationMin}
+            maxDurationMin={wf.maxDurationMin}
+            setMaxDurationMin={wf.setMaxDurationMin}
+            analysisMode={wf.analysisMode}
+            setAnalysisMode={wf.setAnalysisMode}
+            thinkingDepth={wf.thinkingDepth}
+            setThinkingDepth={wf.setThinkingDepth}
+            visionQuality={wf.visionQuality}
+            setVisionQuality={wf.setVisionQuality}
+            pacingStrategy={wf.pacingStrategy}
+            setPacingStrategy={wf.setPacingStrategy}
+            inspection={seriesInspection}
+            inspecting={wf.inspecting}
+            overlayPreview={wf.overlayPreview}
+            previewingOverlay={wf.previewingOverlay}
+            busyLabel={wf.busyLabel}
+            onInspect={wf.triggerInspect}
+            onPreviewOverlay={(p) => wf.triggerOverlayPreview(p)}
+            onClearOverlay={wf.clearOverlay}
+            onPickEpisodesDir={wf.handlePickEpisodesDir}
+            onPickTemplatePng={wf.handlePickTemplatePng}
+            onPickOutrosDir={wf.handlePickOutrosDir}
+            onCreateDemo={wf.handleCreateDemo}
+            onGeneratePlan={wf.handleGeneratePlan}
+            onOpenEnvSetup={openEnvSetup}
+            onOpenSettings={() => wf.setSettingsOpen(true)}
+            onToast={pushToast}
+          />
+        )}
 
-          {wf.env && (!wf.env.ffmpegAvailable || !wf.env.whisperAvailable) && (
-            <div
-              className="rounded-2xl px-4 py-3 text-[12.5px] flex flex-wrap items-center justify-between gap-3 ios-page-enter"
-              style={{
-                background: "var(--ios-orange-tint)",
-                border: "1px solid var(--ios-orange-border)",
-                color: "var(--ios-orange-text)",
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <AlertTriangle size={15} className="shrink-0" />
-                <span>
-                  {!wf.env.ffmpegAvailable ? "缺少 FFmpeg，安装后可检查素材和导出成片。" : "离线语音识别尚未就绪，可在环境体检中安装 Whisper。"}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEnvModalOpen(true)}
-                className="ios-btn-primary ios-press px-3 py-1 text-[11.5px] font-semibold"
-              >
-                一键自动安装环境
-              </button>
-            </div>
-          )}
+        {wf.activeView === "series" && wf.step === 2 && wf.session && (
+          <Step2Review
+            key={wf.session.sessionId}
+            session={wf.session}
+            onBackToStep1={() => wf.setStep(1)}
+            onNextToStep3={() => wf.setStep(3)}
+            rerunningAi={wf.rerunningSeriesAi}
+            onRerunAi={wf.handleRerunSeriesAi}
+            onUpdateRows={wf.handleUpdateRows}
+            onNudge={wf.handleNudge}
+            onTitleBlur={wf.handleTitleBlur}
+            onAudioGainChange={wf.handleAudioGainChange}
+            onBatchAudioGainChange={wf.handleBatchAudioGainChange}
+            onSpawnVariant={wf.handleSpawnVariant}
+            onSwapEnding={wf.handleSwapEnding}
+            onSwitchOpenAnchor={wf.handleSwitchOpenAnchor}
+            onExactTrim={wf.handleExactTrim}
+            onOpenRunLog={() => void wf.handleOpenRunLog(wf.session?.sessionId)}
+            onDeleteClip={wf.handleDeleteClip}
+            onRepairClipHealth={wf.handleRepairClipHealth}
+            onRepairAllHealth={wf.handleRepairAllHealth}
+            onExportSingleMp4={(no) => wf.handleExportMp4([no])}
+            onToast={pushToast}
+          />
+        )}
 
-          {/* View 0: Dual-Entry Home Launchpad */}
-          {wf.activeView === "home" && (
-            <HomeLaunchpad
-              env={wf.env}
-              recentSessions={wf.recentSessions}
-              jobs={wf.jobs}
-              hookGeneCount={hookGeneCount}
-              onEnterSeries={() => wf.setActiveView("series")}
-              onEnterMashup={() => wf.setActiveView("mashup")}
-              onOpenRecent={(item) => void handleOpenRecentItem(item)}
-              onOpenSettings={() => openSettingsAtTab("ai")}
-              onOpenAnalytics={() => openSettingsAtTab("analytics")}
-              onOpenCommandPalette={() => setCmdPaletteOpen(true)}
-              onOpenEnvSetup={() => setEnvModalOpen(true)}
-              onOpenUpdateCenter={() => setUpdateModalOpen(true)}
-              hasUpdateAvailable={Boolean(updateCheckResult?.hasUpdate)}
-            />
-          )}
+        {wf.activeView === "series" && wf.step === 3 && wf.session && (
+          <Step3Deliver
+            session={wf.session}
+            env={wf.env}
+            draftNameInput={wf.draftNameInput}
+            setDraftNameInput={wf.setDraftNameInput}
+            draftsRootInput={wf.draftsRootInput}
+            setDraftsRootInput={wf.setDraftsRootInput}
+            includeAuditBundle={wf.includeAuditBundle}
+            setIncludeAuditBundle={wf.setIncludeAuditBundle}
+            onOpenRunLog={() => void wf.handleOpenRunLog(wf.session?.sessionId)}
+            draftResult={wf.draftResult}
+            staleTargets={wf.staleTargets}
+            mp4Result={wf.mp4Result}
+            mp4QueuedNotice={wf.pendingExport}
+            onExportMp4={wf.handleExportMp4}
+            busyLabel={wf.busyLabel}
+            jianyingNotice={wf.jianyingNotice}
+            refreshingJianying={wf.refreshingJianying}
+            closingJianying={wf.closingJianying}
+            onRefreshJianyingStatus={() => wf.handleRefreshJianyingStatus(false)}
+            onCloseJianying={wf.handleCloseJianying}
+            onLaunchJianying={wf.handleLaunchJianying}
+            onBackToStep2={() => wf.setStep(2)}
+            onPickDraftsRoot={async () => {
+              const p = await window.muxi.pickDirectory("选择剪映 JianyingPro Drafts 目录", wf.draftsRootInput);
+              if (p) wf.setDraftsRootInput(p);
+            }}
+            onExportJianying={(includeSub) => wf.handleExportJianying(includeSub)}
+            onExportAllMp4={() => wf.handleExportMp4()}
+            onOpenPath={async (target) => {
+              await window.muxi.openPath(target);
+            }}
+            onToast={pushToast}
+          />
+        )}
 
-          {/* View 1: Original Short Drama Slicer */}
-          {wf.activeView === "series" && wf.step === 1 && (
-            <Step1Inputs
-              env={wf.env}
-              episodesDir={wf.episodesDir}
-              setEpisodesDir={wf.setEpisodesDir}
-              customDramaTitle={wf.customDramaTitle}
-              setCustomDramaTitle={wf.setCustomDramaTitle}
-              templatePngPath={wf.templatePngPath}
-              setTemplatePngPath={wf.setTemplatePngPath}
-              enableTemplate={wf.enableTemplate}
-              setEnableTemplate={wf.setEnableTemplate}
-              outrosDir={wf.outrosDir}
-              setOutrosDir={wf.setOutrosDir}
-              enableOutro={wf.enableOutro}
-              setEnableOutro={wf.setEnableOutro}
-              clipCount={wf.clipCount}
-              setClipCount={wf.setClipCount}
-              minDurationMin={wf.minDurationMin}
-              setMinDurationMin={wf.setMinDurationMin}
-              maxDurationMin={wf.maxDurationMin}
-              setMaxDurationMin={wf.setMaxDurationMin}
-              analysisMode={wf.analysisMode}
-              setAnalysisMode={wf.setAnalysisMode}
-              thinkingDepth={wf.thinkingDepth}
-              setThinkingDepth={wf.setThinkingDepth}
-              visionQuality={wf.visionQuality}
-              setVisionQuality={wf.setVisionQuality}
-              pacingStrategy={wf.pacingStrategy}
-              setPacingStrategy={wf.setPacingStrategy}
-              inspection={wf.inspection}
-              inspecting={wf.inspecting}
-              overlayPreview={wf.overlayPreview}
-              previewingOverlay={wf.previewingOverlay}
-              busyLabel={wf.busyLabel}
-              onInspect={wf.triggerInspect}
-              onPreviewOverlay={(p) => wf.triggerOverlayPreview(p)}
-              onClearOverlay={wf.clearOverlay}
-              onPickEpisodesDir={wf.handlePickEpisodesDir}
-              onPickTemplatePng={wf.handlePickTemplatePng}
-              onPickOutrosDir={wf.handlePickOutrosDir}
-              onCreateDemo={wf.handleCreateDemo}
-              onGeneratePlan={wf.handleGeneratePlan}
-              onOpenSettings={() => wf.setSettingsOpen(true)}
-              onToast={pushToast}
-            />
-          )}
+        {/* View 2: Multi-Source Mashup Remixer */}
+        {wf.activeView === "mashup" && mashup.step === 1 && (
+          <MashupStep1Inputs
+            env={wf.env}
+            busyLabel={wf.busyLabel}
+            sourcesDir={mashup.sourcesDir}
+            setSourcesDir={mashup.setSourcesDir}
+            customDramaTitle={mashup.customDramaTitle}
+            setCustomDramaTitle={mashup.setCustomDramaTitle}
+            outrosDir={mashup.outrosDir}
+            setOutrosDir={mashup.setOutrosDir}
+            portraitOutrosDir={mashup.portraitOutrosDir}
+            setPortraitOutrosDir={mashup.setPortraitOutrosDir}
+            landscapeOutrosDir={mashup.landscapeOutrosDir}
+            setLandscapeOutrosDir={mashup.setLandscapeOutrosDir}
+            enableOutro={mashup.enableOutro}
+            setEnableOutro={mashup.setEnableOutro}
+            outroSelectionMode={mashup.outroSelectionMode}
+            setOutroSelectionMode={mashup.setOutroSelectionMode}
+            depthMode={mashup.depthMode}
+            setDepthMode={mashup.setDepthMode}
+            orientationMode={mashup.orientationMode}
+            setOrientationMode={mashup.setOrientationMode}
+            aiQualityMode={mashup.aiQualityMode}
+            setAiQualityMode={mashup.setAiQualityMode}
+            splicePolicy={mashup.splicePolicy}
+            setSplicePolicy={mashup.setSplicePolicy}
+            durationMode={mashup.durationMode}
+            setDurationMode={mashup.setDurationMode}
+            clipCount={mashup.clipCount}
+            setClipCount={mashup.setClipCount}
+            minDurationSec={mashup.minDurationSec}
+            setMinDurationSec={mashup.setMinDurationSec}
+            maxDurationSec={mashup.maxDurationSec}
+            setMaxDurationSec={mashup.setMaxDurationSec}
+            softMaxOverrunSec={mashup.softMaxOverrunSec}
+            setSoftMaxOverrunSec={mashup.setSoftMaxOverrunSec}
+            targetDurationSec={mashup.targetDurationSec}
+            setTargetDurationSec={mashup.setTargetDurationSec}
+            durationToleranceSec={mashup.durationToleranceSec}
+            setDurationToleranceSec={mashup.setDurationToleranceSec}
+            enableTransitionWhoosh={mashup.enableTransitionWhoosh}
+            setEnableTransitionWhoosh={mashup.setEnableTransitionWhoosh}
+            useAiRanking={mashup.useAiRanking}
+            setUseAiRanking={mashup.setUseAiRanking}
+            inspection={mashupInspection}
+            inspecting={mashup.inspecting}
+            batchFolders={mashup.batchFolders}
+            selectedBatchPaths={mashup.selectedBatchPaths}
+            setSelectedBatchPaths={mashup.setSelectedBatchPaths}
+            batchMessage={mashup.batchMessage}
+            assetBank={mashup.assetBank}
+            selectedExtraHookIds={mashup.selectedExtraHookIds}
+            setSelectedExtraHookIds={mashup.setSelectedExtraHookIds}
+            onRefreshAssetBank={mashup.refreshAssetBank}
+            batchEnqueueBusy={mashup.batchEnqueueBusy}
+            batchEnqueueResult={mashup.batchEnqueueResult}
+            onInspect={mashup.triggerInspect}
+            onPickSourcesDir={mashup.handlePickSourcesDir}
+            onPickBatchRootDir={mashup.handlePickBatchRootDir}
+            onPickOutrosDir={mashup.handlePickOutrosDir}
+            onPickPortraitOutros={mashup.handlePickPortraitOutros}
+            onPickLandscapeOutros={mashup.handlePickLandscapeOutros}
+            onGeneratePlan={mashup.handleGenerateMashupPlan}
+            onEnqueueBatchJobs={mashup.handleEnqueueBatchJobs}
+            onAddAssetToBank={mashup.handleAddAssetToBank}
+            onDeleteAssetFromBank={mashup.handleDeleteAssetFromBank}
+            onOpenEnvSetup={openEnvSetup}
+            onOpenSettings={() => wf.setSettingsOpen(true)}
+          />
+        )}
 
-          {wf.activeView === "series" && wf.step === 2 && wf.session && (
-            <Step2Review
-              session={wf.session}
-              onBackToStep1={() => wf.setStep(1)}
-              onNextToStep3={() => wf.setStep(3)}
-              rerunningAi={wf.rerunningSeriesAi}
-              onRerunAi={wf.handleRerunSeriesAi}
-              onUpdateRows={wf.handleUpdateRows}
-              onNudge={wf.handleNudge}
-              onTitleBlur={wf.handleTitleBlur}
-              onAudioGainChange={wf.handleAudioGainChange}
-              onBatchAudioGainChange={wf.handleBatchAudioGainChange}
-              onSpawnVariant={wf.handleSpawnVariant}
-              onSwapEnding={wf.handleSwapEnding}
-              onSwitchOpenAnchor={wf.handleSwitchOpenAnchor}
-              onExactTrim={wf.handleExactTrim}
-              onOpenRunLog={() => void wf.handleOpenRunLog(wf.session?.sessionId)}
-              onDeleteClip={wf.handleDeleteClip}
-              onRepairClipHealth={wf.handleRepairClipHealth}
-              onRepairAllHealth={wf.handleRepairAllHealth}
-              onExportSingleMp4={(no) => wf.handleExportMp4([no])}
-              onToast={pushToast}
-            />
-          )}
+        {wf.activeView === "mashup" && mashup.step === 2 && mashup.session && (
+          <MashupStep2Review
+            key={mashup.session.sessionId}
+            session={mashup.session}
+            playingNote={mashup.playingNote}
+            videoPreview={mashup.videoPreview}
+            loadingVideoPreview={mashup.loadingVideoPreview}
+            rerunningAi={mashup.rerunningAi}
+            onBackToStep1={() => mashup.setStep(1)}
+            onNextToStep3={() => mashup.setStep(3)}
+            onOpenRunLog={() => void wf.handleOpenRunLog(mashup.session?.sessionId)}
+            onRerunAi={mashup.handleRerunMashupAi}
+            onUpdateSourceBoundary={mashup.handleUpdateSourceBoundary}
+            onUpdateClip={mashup.handleUpdateClip}
+            onRepairClipHealth={mashup.handleRepairClipHealth}
+            onRepairAllHealth={mashup.handleRepairAllHealth}
+            onRepairAllClipsHealth={mashup.handleRepairAllHealth}
+            onBatchUpdateClips={mashup.handleBatchUpdateMashupClips}
+            onSynthesizeVoiceover={mashup.handleSynthesizeVoiceover}
+            onPreviewAudio={mashup.handlePreviewAudio}
+            onPreviewVideo={mashup.handlePreviewVideo}
+            onCloseVideoPreview={mashup.closeVideoPreview}
+            onToast={pushToast}
+          />
+        )}
 
-          {wf.activeView === "series" && wf.step === 3 && wf.session && (
-            <Step3Deliver
-              session={wf.session}
-              env={wf.env}
-              draftNameInput={wf.draftNameInput}
-              setDraftNameInput={wf.setDraftNameInput}
-              draftsRootInput={wf.draftsRootInput}
-              setDraftsRootInput={wf.setDraftsRootInput}
-              includeAuditBundle={wf.includeAuditBundle}
-              setIncludeAuditBundle={wf.setIncludeAuditBundle}
-              onOpenRunLog={() => void wf.handleOpenRunLog(wf.session?.sessionId)}
-              draftResult={wf.draftResult}
-              mp4Result={seriesDelivery.result}
-              mp4QueuedNotice={seriesDelivery.notice}
-              onExportMp4={wf.handleExportMp4}
-              busyLabel={wf.busyLabel}
-              jianyingNotice={wf.jianyingNotice}
-              refreshingJianying={wf.refreshingJianying}
-              closingJianying={wf.closingJianying}
-              onRefreshJianyingStatus={() => wf.handleRefreshJianyingStatus(false)}
-              onCloseJianying={wf.handleCloseJianying}
-              onLaunchJianying={wf.handleLaunchJianying}
-              onBackToStep2={() => wf.setStep(2)}
-              onPickDraftsRoot={async () => {
-                const p = await window.muxi.pickDirectory("选择剪映 JianyingPro Drafts 目录", wf.draftsRootInput);
-                if (p) wf.setDraftsRootInput(p);
-              }}
-              onExportJianying={(includeSub) => wf.handleExportJianying(includeSub)}
-              onExportAllMp4={() => wf.handleExportMp4()}
-              onOpenPath={async (target) => {
-                await window.muxi.openPath(target);
-              }}
-              onToast={pushToast}
-            />
-          )}
-
-          {/* View 2: Multi-Source Mashup Remixer */}
-          {wf.activeView === "mashup" && mashup.step === 1 && (
-            <MashupStep1Inputs
-              env={wf.env}
-              sourcesDir={mashup.sourcesDir}
-              setSourcesDir={mashup.setSourcesDir}
-              customDramaTitle={mashup.customDramaTitle}
-              setCustomDramaTitle={mashup.setCustomDramaTitle}
-              outrosDir={mashup.outrosDir}
-              setOutrosDir={mashup.setOutrosDir}
-              portraitOutrosDir={mashup.portraitOutrosDir}
-              setPortraitOutrosDir={mashup.setPortraitOutrosDir}
-              landscapeOutrosDir={mashup.landscapeOutrosDir}
-              setLandscapeOutrosDir={mashup.setLandscapeOutrosDir}
-              enableOutro={mashup.enableOutro}
-              setEnableOutro={mashup.setEnableOutro}
-              outroSelectionMode={mashup.outroSelectionMode}
-              setOutroSelectionMode={mashup.setOutroSelectionMode}
-              depthMode={mashup.depthMode}
-              setDepthMode={mashup.setDepthMode}
-              orientationMode={mashup.orientationMode}
-              setOrientationMode={mashup.setOrientationMode}
-              aiQualityMode={mashup.aiQualityMode}
-              setAiQualityMode={mashup.setAiQualityMode}
-              splicePolicy={mashup.splicePolicy}
-              setSplicePolicy={mashup.setSplicePolicy}
-              durationMode={mashup.durationMode}
-              setDurationMode={mashup.setDurationMode}
-              clipCount={mashup.clipCount}
-              setClipCount={mashup.setClipCount}
-              minDurationSec={mashup.minDurationSec}
-              setMinDurationSec={mashup.setMinDurationSec}
-              maxDurationSec={mashup.maxDurationSec}
-              setMaxDurationSec={mashup.setMaxDurationSec}
-              softMaxOverrunSec={mashup.softMaxOverrunSec}
-              setSoftMaxOverrunSec={mashup.setSoftMaxOverrunSec}
-              targetDurationSec={mashup.targetDurationSec}
-              setTargetDurationSec={mashup.setTargetDurationSec}
-              durationToleranceSec={mashup.durationToleranceSec}
-              setDurationToleranceSec={mashup.setDurationToleranceSec}
-              enableTransitionWhoosh={mashup.enableTransitionWhoosh}
-              setEnableTransitionWhoosh={mashup.setEnableTransitionWhoosh}
-              useAiRanking={mashup.useAiRanking}
-              setUseAiRanking={mashup.setUseAiRanking}
-              inspection={mashup.inspection}
-              inspecting={mashup.inspecting}
-              batchFolders={mashup.batchFolders}
-              selectedBatchPaths={mashup.selectedBatchPaths}
-              setSelectedBatchPaths={mashup.setSelectedBatchPaths}
-              batchMessage={mashup.batchMessage}
-              assetBank={mashup.assetBank}
-              selectedExtraHookIds={mashup.selectedExtraHookIds}
-              setSelectedExtraHookIds={mashup.setSelectedExtraHookIds}
-              onRefreshAssetBank={mashup.refreshAssetBank}
-              onInspect={(dir) => mashup.triggerInspect(dir)}
-              onPickSourcesDir={mashup.handlePickSourcesDir}
-              onPickBatchRootDir={mashup.handlePickBatchRootDir}
-              onPickOutrosDir={mashup.handlePickOutrosDir}
-              onPickPortraitOutros={mashup.handlePickPortraitOutros}
-              onPickLandscapeOutros={mashup.handlePickLandscapeOutros}
-              onGeneratePlan={mashup.handleGenerateMashupPlan}
-              onEnqueueBatchJobs={mashup.handleEnqueueBatchJobs}
-              onAddAssetToBank={mashup.handleAddAssetToBank}
-              onDeleteAssetFromBank={mashup.handleDeleteAssetFromBank}
-              onOpenSettings={() => wf.setSettingsOpen(true)}
-            />
-          )}
-
-          {wf.activeView === "mashup" && mashup.step === 2 && mashup.session && (
-            <MashupStep2Review
-              session={mashup.session}
-              playingNote={mashup.playingNote}
-              videoPreview={mashup.videoPreview}
-              loadingVideoPreview={mashup.loadingVideoPreview}
-              rerunningAi={mashup.rerunningAi}
-              onBackToStep1={() => mashup.setStep(1)}
-              onNextToStep3={() => mashup.setStep(3)}
-              onOpenRunLog={() => void wf.handleOpenRunLog(mashup.session?.sessionId)}
-              onRerunAi={mashup.handleRerunMashupAi}
-              onUpdateSourceBoundary={mashup.handleUpdateSourceBoundary}
-              onUpdateClip={mashup.handleUpdateClip}
-              onRepairClipHealth={mashup.handleRepairClipHealth}
-              onRepairAllHealth={mashup.handleRepairAllHealth}
-              onRepairAllClipsHealth={mashup.handleRepairAllHealth}
-              onBatchUpdateClips={mashup.handleBatchUpdateMashupClips}
-              onSynthesizeVoiceover={mashup.handleSynthesizeVoiceover}
-              onPreviewAudio={mashup.handlePreviewAudio}
-              onPreviewVideo={mashup.handlePreviewVideo}
-              onCloseVideoPreview={mashup.closeVideoPreview}
-              onToast={pushToast}
-            />
-          )}
-
-          {wf.activeView === "mashup" && mashup.step === 3 && mashup.session && (
-            <MashupStep3Deliver
-              session={mashup.session}
-              env={wf.env}
-              draftNameInput={mashup.draftNameInput}
-              setDraftNameInput={mashup.setDraftNameInput}
-              draftsRootInput={wf.draftsRootInput}
-              setDraftsRootInput={wf.setDraftsRootInput}
-              includeAuditBundle={wf.includeAuditBundle}
-              setIncludeAuditBundle={wf.setIncludeAuditBundle}
-              draftResult={mashup.draftResult}
-              mp4Result={mashupDelivery.result}
-              mp4QueuedNotice={mashupDelivery.notice}
-              exporting={mashup.exporting}
-              onBackToStep2={() => mashup.setStep(2)}
-              onPickDraftsRoot={async () => {
-                const p = await window.muxi.pickDirectory("选择剪映 JianyingPro Drafts 目录", wf.draftsRootInput);
-                if (p) wf.setDraftsRootInput(p);
-              }}
-              onRefreshJianying={() => wf.handleRefreshJianyingStatus(false)}
-              onCloseJianying={wf.handleCloseJianying}
-              onLaunchJianying={wf.handleLaunchJianying}
-              onExportJianying={(includeSub) =>
-                mashup.handleExportJianying(wf.draftsRootInput, wf.includeAuditBundle, includeSub)
-              }
-              onExportMp4={(clipNos) => mashup.handleExportMp4(wf.includeAuditBundle, clipNos)}
-              onOpenPath={async (target) => {
-                await window.muxi.openPath(target);
-              }}
-              onRepairAllClipsHealth={mashup.handleRepairAllHealth}
-              repairingAll={mashup.sessionMutationBusy}
-              onToast={pushToast}
-            />
-          )}
-        </div>
-      </main>
-
-      <AppleProgressHud
-        busyLabel={wf.busyLabel}
-        progress={wf.progress}
-        dramaTitle={wf.jobs.find((j) => j.jobId === wf.foregroundJobId)?.dramaTitle || wf.customDramaTitle || mashup.customDramaTitle || undefined}
-        onCancel={() => void wf.handleCancelForegroundJob()}
-        onMinimize={
-          wf.foregroundJobId
-            ? () => {
-                wf.handleMinimizeForegroundJob();
-                pushToast("任务已转入后台运行，可继续开启下一部短剧", "info");
-              }
-            : undefined
-        }
-      />
-
-      <JobDock
-        jobs={wf.jobs}
-        hiddenWhileHudOpen={Boolean(wf.busyLabel)}
-        batchExporting={batchExporting}
-        batchExportResult={batchExportResult}
-        onOpenSession={(sid, kind) => {
-          if (kind === "mashup_plan" || kind === "mashup_mp4") {
-            void (async () => {
-              const ok = await mashup.loadExistingSession(sid);
-              if (ok) wf.setActiveView("mashup");
-            })();
-          } else {
-            void (async () => {
-              await wf.handleLoadRecent(sid);
-              wf.setActiveView("series");
-            })();
-          }
-        }}
-        onOpenLog={(sid) => void wf.handleOpenRunLog(sid)}
-        onCancelJob={wf.handleCancelJob}
-        onRetryJob={wf.handleRetryJob}
-        onDismissJob={wf.handleDismissJob}
-        onBatchExportCompleted={handleBatchExportCompleted}
-        onOpenPath={async (target) => {
-          await window.muxi.openPath(target);
-        }}
-      />
-
-      <RunLogDrawer
-        open={wf.runLogOpen}
-        onClose={() => wf.setRunLogOpen(false)}
-        ledger={wf.runLedger}
-        loading={wf.loadingRunLedger}
-        exporting={wf.exportingBundle}
-        exportMessage={wf.bundleExportMessage}
-        onExportBundle={wf.handleExportAuditBundle}
-      />
+        {wf.activeView === "mashup" && mashup.step === 3 && mashup.session && (
+          <MashupStep3Deliver
+            session={mashup.session}
+            env={wf.env}
+            draftNameInput={mashup.draftNameInput}
+            setDraftNameInput={mashup.setDraftNameInput}
+            draftsRootInput={wf.draftsRootInput}
+            setDraftsRootInput={wf.setDraftsRootInput}
+            includeAuditBundle={wf.includeAuditBundle}
+            setIncludeAuditBundle={wf.setIncludeAuditBundle}
+            draftResult={mashup.draftResult}
+            staleTargets={mashup.staleTargets}
+            mp4Result={mashup.mp4Result}
+            mp4QueuedNotice={mashup.mp4QueuedNotice}
+            exporting={mashup.exporting}
+            onBackToStep2={() => mashup.setStep(2)}
+            onPickDraftsRoot={async () => {
+              const p = await window.muxi.pickDirectory("选择剪映 JianyingPro Drafts 目录", wf.draftsRootInput);
+              if (p) wf.setDraftsRootInput(p);
+            }}
+            onRefreshJianying={() => wf.handleRefreshJianyingStatus(false)}
+            onCloseJianying={wf.handleCloseJianying}
+            onLaunchJianying={wf.handleLaunchJianying}
+            onExportJianying={(includeSub) =>
+              mashup.handleExportJianying(wf.draftsRootInput, wf.includeAuditBundle, includeSub)
+            }
+            onExportMp4={(clipNos) => mashup.handleExportMp4(wf.includeAuditBundle, clipNos)}
+            onOpenPath={async (target) => {
+              await window.muxi.openPath(target);
+            }}
+            onRepairAllClipsHealth={mashup.handleRepairAllHealth}
+            repairingAll={mashup.sessionMutationBusy}
+            onToast={pushToast}
+          />
+        )}
+      </WorkflowShell>
 
       <SettingsSheet
         open={wf.settingsOpen}
         initialTab={settingsInitialTab}
-        onClose={() => wf.setSettingsOpen(false)}
+        onClose={closeSettings}
         env={wf.env}
         settings={wf.settings}
         providerRegistry={wf.providerRegistry}
         onRegistryUpdated={(next) => void wf.handleRegistryUpdated(next)}
         onOpenUpdateCenter={() => {
-          wf.setSettingsOpen(false);
+          closeSettings();
           setUpdateModalOpen(true);
         }}
         onToast={pushToast}
@@ -1120,7 +1095,7 @@ export function App() {
         onOpenRecent={(item) => void handleOpenRecentItem(item)}
       />
 
-      <ToastHost toasts={toasts} />
+      <AppToastHost toasts={toasts} />
     </div>
   );
 }

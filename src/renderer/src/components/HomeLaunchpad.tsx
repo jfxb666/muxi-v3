@@ -17,12 +17,23 @@ import type {
   EnvironmentStatusDto,
   RecentSessionSummaryDto,
 } from "../../../shared/duanju-ipc";
+import type { WorkflowStepId } from "@shared/workflow-state";
+
+type ResumePoint = { title: string; step: WorkflowStepId };
+
+function entryLabel(fallback: string, resume?: ResumePoint) {
+  if (!resume) return fallback;
+  const action = resume.step === 1 ? "继续设置" : resume.step === 2 ? "继续审片" : "继续交付";
+  return resume.title.trim() ? `${action} · ${resume.title}` : action;
+}
 
 interface HomeLaunchpadProps {
   env: EnvironmentStatusDto | null;
   recentSessions: RecentSessionSummaryDto[];
   jobs: BackgroundJobDto[];
   hookGeneCount?: number;
+  seriesResume?: ResumePoint;
+  mashupResume?: ResumePoint;
   onEnterSeries: () => void;
   onEnterMashup: () => void;
   onOpenRecent: (item: RecentSessionSummaryDto) => void;
@@ -39,6 +50,8 @@ export function HomeLaunchpad({
   recentSessions,
   jobs,
   hookGeneCount = 0,
+  seriesResume,
+  mashupResume,
   onEnterSeries,
   onEnterMashup,
   onOpenRecent,
@@ -50,6 +63,7 @@ export function HomeLaunchpad({
   hasUpdateAvailable,
 }: HomeLaunchpadProps) {
   const runningJobs = jobs.filter((j) => j.status === "running" || j.status === "queued");
+  const mediaReady = Boolean(env?.ffmpegAvailable && env.ffprobeAvailable);
 
   return (
     <div className="home-launchpad space-y-6 ios-page-enter" data-testid="home-launchpad">
@@ -182,9 +196,9 @@ export function HomeLaunchpad({
             <span className="home-metric-value">{hookGeneCount}</span>
             <span className="home-metric-label">投流基因</span>
           </div>
-          <div className="home-metric home-metric-status" data-ready={Boolean(env?.ffmpegAvailable)}>
+          <div className="home-metric home-metric-status" data-ready={mediaReady}>
             <span className="home-metric-status-dot" aria-hidden="true" />
-            <span className="home-metric-value home-metric-status-value">{!env ? "检测中" : env.ffmpegAvailable ? "就绪" : "待配置"}</span>
+            <span className="home-metric-value home-metric-status-value">{!env ? "检测中" : mediaReady ? "就绪" : "待配置"}</span>
             <span className="home-metric-label">本地引擎</span>
           </div>
         </div>
@@ -235,7 +249,7 @@ export function HomeLaunchpad({
             className="flex items-center justify-between pt-3 border-t text-[13px] font-semibold"
             style={{ borderColor: "var(--ios-separator)", color: "var(--ios-blue-text)" }}
           >
-            <span>进入原片短剧切片</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{entryLabel("进入原片短剧切片", seriesResume)}</span>
             <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
           </div>
         </button>
@@ -284,7 +298,7 @@ export function HomeLaunchpad({
             className="flex items-center justify-between pt-3 border-t text-[13px] font-semibold"
             style={{ borderColor: "var(--ios-separator)", color: "var(--ios-ai-text)" }}
           >
-            <span>进入多源爆款混剪</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{entryLabel("进入多源爆款混剪", mashupResume)}</span>
             <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
           </div>
         </button>

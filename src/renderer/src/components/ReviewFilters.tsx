@@ -18,10 +18,10 @@ export function ReviewFilters<T extends string>({
   options, value, query, placeholder, visible, total, onQuery, onChange, onReset, children,
 }: FilterProps<T>) {
   return (
-    <section className="review-filters ios-card" aria-label="审片筛选">
+    <section className="review-filters ios-card" aria-label="成片搜索与专项筛选">
       <div className="review-search">
         <label>
-          <Search size={15} />
+          <Search size={15} aria-hidden="true" />
           <input
             type="search"
             aria-label="搜索成片"
@@ -40,9 +40,9 @@ export function ReviewFilters<T extends string>({
         <span className="review-shortcuts">↑↓ 切条 · Space 试听 · L 锁定 · R 修复</span>
         {children}
       </div>
-      <div className="review-choices" role="group" aria-label="筛选条件">
+      <div className="review-choices" role="group" aria-label="专项筛选">
         {options.map(({ id, label }) => (
-          <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>
+          <button key={id} type="button" aria-pressed={value === id} className="aria-pressed:underline underline-offset-4" onClick={() => onChange(id)}>
             {label}
           </button>
         ))}

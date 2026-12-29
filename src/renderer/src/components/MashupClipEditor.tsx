@@ -1,5 +1,6 @@
 import { Loader2, Mic, Music, Scissors, Type, Waves, Zap } from "lucide-react";
 import type { MashupClipDto, MashupClipPatch, MashupDepthMode, MashupPlanSessionDto } from "../../../shared/duanju-ipc";
+import { toSafeUiError } from "../../../shared/ui-error";
 import { VolumeGainSlider } from "./VolumeGainSlider";
 import { WaveformTrimBar } from "./WaveformTrimBar";
 import { fmtSec } from "./mashup-step2-review-helpers";
@@ -26,6 +27,8 @@ export function MashupClipEditor({
     voBusyClip, setVoBusyClip,
     voAudioPreviewByClip, setVoAudioPreviewByClip,
   } = editor;
+  const voiceoverReason = voBusyClip !== null ? `正在合成第 ${voBusyClip} 条配音，请稍候` : undefined;
+  const editorReason = sessionMutationBusy ? voiceoverReason ?? "正在更新混剪成片，请稍候" : undefined;
   const rejectedComboNotes = (clip.rejectedComboNotes ?? []).filter(
     (note) => Boolean(note.label?.trim() && note.whyWeaker?.trim()),
   );
@@ -36,6 +39,7 @@ export function MashupClipEditor({
   return (
     <fieldset
       disabled={sessionMutationBusy}
+      title={editorReason}
       id={`mashup-editor-${clip.no}`}
       aria-label={`第 ${clip.no} 条精修`}
       className="clip-editor pt-3 border-t space-y-3 min-w-0"
@@ -435,6 +439,7 @@ export function MashupClipEditor({
             <button
               type="button"
               disabled={voBusyClip === clip.no}
+              title={voBusyClip === clip.no ? voiceoverReason : editorReason}
               onClick={async () => {
                 const line = (
                   voDraftByClip[clip.no] ??
@@ -467,7 +472,7 @@ export function MashupClipEditor({
                     );
                   }
                 } catch (err) {
-                  onToast?.(err instanceof Error ? err.message : String(err), "warn");
+                  onToast?.(toSafeUiError(err).safeMessage, "warn");
                 } finally {
                   setVoBusyClip(null);
                 }

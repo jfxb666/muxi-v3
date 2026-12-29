@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, nativeTheme, shell } from "electron";
 import fs from "node:fs";
+import path from "node:path";
 import {
   deleteAiProvider,
   detectLocalMagpieConfig,
@@ -47,6 +48,11 @@ import {
   broadcastUpdateDownloadProgress,
   handleTrusted,
 } from "./ipc-helpers";
+
+const SAFE_OUTPUT_EXTENSIONS = new Set([
+  ".mp4", ".mov", ".mkv", ".wav", ".mp3", ".md", ".csv", ".tsv", ".json", ".txt",
+  ".zip", ".jpg", ".jpeg", ".png", ".webp",
+]);
 
 /** 运行环境、系统对话框、设置、AI 模型中心、AI 遥测、备份迁移、自动更新与窗口控制 IPC 注册器 */
 export function registerSettingsIpcHandlers(): void {
@@ -114,8 +120,14 @@ export function registerSettingsIpcHandlers(): void {
   });
 
   handleTrusted("openPath", async (_event, targetPath) => {
-    if (!targetPath || !fs.existsSync(targetPath)) {
+    const info = targetPath && await fs.promises.lstat(targetPath).catch(() => null);
+    if (!info) {
       return { ok: false, error: "路径不存在" };
+    }
+    const isOutput = info.isFile() && SAFE_OUTPUT_EXTENSIONS.has(path.extname(targetPath).toLowerCase());
+    if (!info.isDirectory() && !isOutput) {
+      shell.showItemInFolder(targetPath);
+      return { ok: true };
     }
     const err = await shell.openPath(targetPath);
     return err ? { ok: false, error: err } : { ok: true };
@@ -155,7 +167,12 @@ export function registerSettingsIpcHandlers(): void {
       }
       targetPath = res.filePaths[0];
     }
-    return importEncryptedBackup({ passphrase: parsed.passphrase, filePath: targetPath });
+    const result = await importEncryptedBackup({ passphrase: parsed.passphrase, filePath: targetPath });
+    if ("ok" in result && !result.ok) return result;
+    const settings = getAppSettings();
+    sharedJobManager.setLimits(settings.maxConcurrentAiJobs, settings.maxConcurrentMediaJobs);
+    void applyCustomProxyToElectronSession(settings.httpProxyUrl);
+    return result;
   });
 
   handleTrusted("checkForUpdates", async () => checkForGitHubUpdates(app.getVersion()));

@@ -1,3 +1,4 @@
+import { toSafeUiError } from "../../../shared/ui-error";
 import {
   ArrowRight,
   Brain,
@@ -14,7 +15,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useState, type DragEvent } from "react";
+import { useId, useRef, useState, type DragEvent } from "react";
 import type {
   AnalysisMode,
   EnvironmentStatusDto,
@@ -27,6 +28,8 @@ import type {
 } from "../../../shared/duanju-ipc";
 import { AppleSegmentedControl, AppleSwitch, fmtMinSec } from "./AppleUi";
 import type { ToastTone } from "./ToastHost";
+import { buildStep1Issues, DisabledReasonHint, GateBlockerBanner } from "./GateBlockerBanner";
+import { ProductionModeSwitch, Step1AdvancedSettings, useStep1Mode } from "./WorkflowShell";
 
 export type DurationPresetKey = "120-240" | "180-300" | "240-360" | "custom";
 
@@ -73,10 +76,12 @@ interface Step1InputsProps {
   onGeneratePlan: () => Promise<void>;
   onEnqueueSeriesBatch?: (items: SeriesBatchFolderItemDto[]) => Promise<void>;
   onOpenSettings: () => void;
+  onOpenEnvSetup?: () => void;
   onToast?: (message: string, tone?: ToastTone) => void;
 }
 
 type DropSlot = "episodes" | "template" | "outros" | null;
+type BatchFailure = { folderPath: string; title: string; error: string };
 
 function extractDroppedPath(e: DragEvent): string | null {
   const file = e.dataTransfer.files?.[0];
@@ -90,6 +95,12 @@ function getDurationPresetKey(minMin: number, maxMin: number): DurationPresetKey
   if (Math.abs(minMin - 3) < 0.01 && Math.abs(maxMin - 5) < 0.01) return "180-300";
   if (Math.abs(minMin - 4) < 0.01 && Math.abs(maxMin - 6) < 0.01) return "240-360";
   return "custom";
+}
+
+function revealSetting(input: HTMLInputElement | null) {
+  const panel = input?.closest("details");
+  if (panel) panel.open = true;
+  input?.focus();
 }
 
 export function Step1Inputs({
@@ -135,23 +146,28 @@ export function Step1Inputs({
   onGeneratePlan,
   onEnqueueSeriesBatch,
   onOpenSettings,
+  onOpenEnvSetup,
   onToast,
 }: Step1InputsProps) {
+  const mode = useStep1Mode();
+  const reasonId = useId();
+  const templateRef = useRef<HTMLInputElement>(null);
+  const outroRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState<DropSlot>(null);
   const [batchFolders, setBatchFolders] = useState<SeriesBatchFolderItemDto[]>([]);
   const [selectedBatchPaths, setSelectedBatchPaths] = useState<string[]>([]);
   const [enqueuedBatchPaths, setEnqueuedBatchPaths] = useState<string[]>([]);
-  const [batchFailures, setBatchFailures] = useState<Array<{ title: string; error: string }>>([]);
+  const [batchFailures, setBatchFailures] = useState<BatchFailure[]>([]);
   const [scanningBatch, setScanningBatch] = useState(false);
   const [enqueuingBatch, setEnqueuingBatch] = useState(false);
   const [enqueueProgress, setEnqueueProgress] = useState<{ done: number; total: number } | null>(null);
   const [batchResult, setBatchResult] = useState<string | null>(null);
 
   const handleScanSeriesBatch = async () => {
-    const root = await window.muxi.pickDirectory("选择包含多部短剧子文件夹的总素材目录");
-    if (!root) return;
     setScanningBatch(true);
     try {
+      const root = await window.muxi.pickDirectory("选择包含多部短剧子文件夹的总素材目录");
+      if (!root) return;
       const items = await window.muxi.scanSeriesBatchRoot(root);
       setBatchFolders(items);
       setSelectedBatchPaths(items.map((x) => x.folderPath));
@@ -164,6 +180,8 @@ export function Step1Inputs({
       } else {
         onToast?.(`扫描到 ${items.length} 部原片短剧，可勾选后一键批量入队`, "info");
       }
+    } catch (err) {
+      onToast?.(`扫描短剧目录失败：${toSafeUiError(err).safeMessage}`, "warn");
     } finally {
       setScanningBatch(false);
     }
@@ -176,7 +194,7 @@ export function Step1Inputs({
     setBatchResult(null);
     setEnqueueProgress({ done: 0, total: targets.length });
     const succeeded: string[] = [];
-    const failed: Array<{ title: string; error: string }> = [];
+    const failed: BatchFailure[] = [];
     try {
       if (onEnqueueSeriesBatch) {
         for (const item of targets) {
@@ -186,8 +204,9 @@ export function Step1Inputs({
             setEnqueuedBatchPaths((prev) => [...prev, item.folderPath]);
           } catch (err) {
             failed.push({
+              folderPath: item.folderPath,
               title: item.dramaTitle,
-              error: err instanceof Error ? err.message : String(err),
+              error: toSafeUiError(err).safeMessage,
             });
           }
           setEnqueueProgress({ done: succeeded.length + failed.length, total: targets.length });
@@ -215,8 +234,9 @@ export function Step1Inputs({
             setEnqueuedBatchPaths((prev) => [...prev, item.folderPath]);
           } catch (err) {
             failed.push({
+              folderPath: item.folderPath,
               title: item.dramaTitle,
-              error: err instanceof Error ? err.message : String(err),
+              error: toSafeUiError(err).safeMessage,
             });
           }
           setEnqueueProgress({ done: succeeded.length + failed.length, total: targets.length });
@@ -308,614 +328,158 @@ export function Step1Inputs({
     !enableTemplate ? "不加模板" : !templatePngPath.trim() ? "未选模板"
       : previewingOverlay ? "模板检查中" : overlayPreview ? "已预览模板" : "模板待检查",
   );
-  summaryParts.push(
-    enableOutro && inspection && inspection.outros.length > 0
-      ? `${inspection.outros.length} 条片尾轮换`
-      : "不接片尾",
-  );
+  summaryParts.push(!enableOutro ? "不接片尾" : !outrosDir.trim() ? "未选片尾"
+    : inspection?.outros.length ? `${inspection.outros.length} 条片尾轮换` : "片尾待检查");
   if (pacingStrategy !== "balanced") {
     summaryParts.push(pacingLabel);
   }
 
-  return (
-    <div className="workflow-inputs space-y-5 ios-page-enter">
-      {/* Apple Large Title Hero + 对齐网格的新手一键体验条 */}
-      <div className="muxi-page-header ios-card">
-        <div className="min-w-0">
-          <span className="muxi-eyebrow">
-            <Sparkles size={11} />
-            <span>原片短剧切片</span>
-          </span>
-          <h1 className="muxi-page-title mt-2.5">
-            放入短剧素材，一键自动成片
-          </h1>
-          <p className="text-[13px] mt-1" style={{ color: "var(--ios-label-2)" }}>
-            只需分集目录即可排片。模板和片尾可随时开启，生成后可逐条调整。
-          </p>
-        </div>
+  const issues = buildStep1Issues({
+    workflow: "series", sourceDir: episodesDir, enableTemplate, templatePngPath, enableOutro,
+    outroPaths: [outrosDir], env, skipSubtitles: resolvedEffectiveMode === "vision_direct", busyLabel,
+    onPickSource: onPickEpisodesDir, onShowTemplate: () => revealSetting(templateRef.current),
+    onShowOutro: () => revealSetting(outroRef.current), onOpenEnvSetup,
+  });
+  const blockedReason = issues.find((issue) => issue.severity === "blocker")?.reason;
+  const batchReason = enqueuingBatch ? "正在逐部加入队列" : selectedBatchPaths.length ? undefined : "请先勾选要入队的短剧";
 
-        <button
-          type="button"
-          onClick={() => void onCreateDemo()}
-          disabled={Boolean(busyLabel)}
-          className="ios-subcard ios-card-interactive ios-press px-4 py-2.5 flex items-center gap-3 shrink-0 disabled:opacity-40"
-          style={{ borderRadius: "var(--radius-panel)" }}
-        >
-          <span
-            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+  return (
+    <div className="workflow-inputs space-y-4 ios-page-enter">
+      <div className="input-section-title">
+        <h2><span>01</span>放入短剧素材，一键自动成片</h2>
+        <ProductionModeSwitch {...mode} />
+      </div>
+
+      <section
+        aria-busy={inspecting}
+        {...bindDrop("episodes", (p) => {
+          setEpisodesDir(p);
+          void onInspect(p, outrosDir, enableOutro);
+        })}
+        className={`relative ios-card muxi-surface muxi-surface-interactive p-4 space-y-3 ${
+          dragOver === "episodes" ? "ios-card-drop-active" : ""
+        }`}
+        style={{
+          borderColor: inspection ? "var(--ios-green-border)" : undefined,
+        }}
+      >
+        {dragOver === "episodes" && (
+          <div
+            className="pointer-events-none absolute inset-0 z-20 rounded-[22px] flex flex-col items-center justify-center gap-1.5 backdrop-blur-sm"
             style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
           >
-            <Play size={13} fill="currentColor" />
-          </span>
-          <span className="text-left leading-tight">
-            <span
-              className="block text-[12.5px] font-semibold"
-              style={{ color: "var(--ios-blue-text)" }}
-            >
-              一键填入演示短剧素材
+            <Upload size={24} />
+            <span className="text-[13px] font-semibold">松开即可导入原片文件夹</span>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Film size={17} aria-hidden="true" />
+            <h2 className="text-[15px] font-semibold">短剧分集原片文件夹</h2>
+            <span className={`muxi-badge ${inspection ? "muxi-badge-green" : "muxi-badge-blue"}`}>
+              {inspecting ? "正在检查" : inspection ? "已识别" : "必填"}
             </span>
-            <span className="block text-[11px] mt-0.5" style={{ color: "var(--ios-label-3)" }}>
-              新手免 Key 体验 · 4 集 + 模板 + 片尾
-            </span>
-          </span>
-        </button>
-      </div>
-
-      {/* 三张 Apple Bento 拖放素材卡片（模板与片尾带原生 iOS 拨动开关！） */}
-      <div className="input-section-title">
-        <h2><span>01</span>准备素材</h2>
-        <span>支持拖入文件夹或粘贴路径</span>
-      </div>
-      <div className="source-grid">
-        {/* 1. 原片目录（必填） */}
-        <section
-          aria-busy={inspecting}
-          {...bindDrop("episodes", (p) => {
-            setEpisodesDir(p);
-            void onInspect(p, outrosDir, enableOutro);
-          })}
-          className={`relative ios-card muxi-surface muxi-surface-interactive p-5 flex flex-col justify-between gap-4 ${
-            dragOver === "episodes" ? "ios-card-drop-active" : ""
-          }`}
-          style={{
-            borderColor: inspection ? "var(--ios-green-border)" : undefined,
-          }}
-        >
-          {dragOver === "episodes" && (
-            <div
-              className="pointer-events-none absolute inset-0 z-20 rounded-[22px] flex flex-col items-center justify-center gap-1.5 backdrop-blur-sm"
-              style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-            >
-              <Upload size={24} />
-              <span className="text-[13px] font-semibold">松开即可导入原片文件夹</span>
-            </div>
-          )}
-
-          <div className="space-y-3.5">
-            <div className="flex items-center justify-between">
-              <div className="w-10 h-10 ios-squircle ios-icon-blue flex items-center justify-center">
-                <Film size={19} />
-              </div>
-              <span className={`muxi-badge ${inspection ? "muxi-badge-green" : "muxi-badge-blue"}`}>
-                {inspecting ? "正在检查" : inspection ? "已识别" : "必填"}
-              </span>
-            </div>
-
-            <div>
-              <h2 className="text-[16px] font-semibold tracking-tight">短剧分集原片文件夹</h2>
-              <p className="text-[12.5px] mt-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
-                按集号自动拼接，例如 <code>1.mp4 … N.mp4</code>。
-              </p>
-            </div>
-
-            <div className="relative">
-              <input
-                type="text"
-                aria-label="短剧分集原片文件夹"
-                value={episodesDir}
-                title={episodesDir}
-                onChange={(e) => setEpisodesDir(e.target.value)}
-                onBlur={() =>
-                  episodesDir.trim() && void onInspect(episodesDir, outrosDir, enableOutro)
-                }
-                placeholder="拖入或粘贴，如 D:\原素材\婚礼换新娘"
-                className="ios-input w-full pl-3.5 pr-9 py-2.5 text-[12px] select-text"
-              />
-              {episodesDir && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEpisodesDir("");
-                    void onInspect("", outrosDir, enableOutro);
-                  }}
-                  title="清空原片目录"
-                  aria-label="清空原片目录"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center ios-press"
-                  style={{
-                    background: "var(--ios-separator-strong)",
-                    color: "var(--ios-card-solid)",
-                  }}
-                >
-                  <X size={11} strokeWidth={2.5} />
-                </button>
-              )}
-            </div>
-
-            {inspecting && (
-              <div
-                className="text-[12px] flex items-center gap-1.5 px-1"
-                style={{ color: "var(--ios-blue-text)" }}
-              >
-                <Loader2 size={13} className="animate-spin" />
-                <span>正在盘点集数与总时长…</span>
-              </div>
-            )}
-
-            {inspection && !inspecting && (
-              <div
-                className="rounded-2xl p-3 text-[12px] space-y-1 min-h-[76px] flex flex-col justify-center"
-                style={{
-                  background: "var(--ios-green-tint)",
-                  border: "1px solid var(--ios-green-border)",
-                }}
-              >
-                <div
-                  className="font-semibold flex items-center gap-1.5 tabular-nums"
-                  style={{ color: "var(--ios-green-text)" }}
-                >
-                  <CheckCircle2 size={14} className="shrink-0" />
-                  <span className="truncate">
-                    已识别 {inspection.episodes.length} 集 · 总长{" "}
-                    {fmtMinSec(inspection.totalDurationSec)}
-                  </span>
-                </div>
-                <div className="tabular-nums text-[11.5px]" style={{ color: "var(--ios-label-2)" }}>
-                  画幅 {inspection.dominantWidth}×{inspection.dominantHeight} @{" "}
-                  {inspection.dominantFps}fps
-                </div>
-                {inspection.missingEpisodes.length > 0 && (
-                  <div className="text-[11.5px]" style={{ color: "var(--ios-orange-text)" }}>
-                    提示：缺第 {inspection.missingEpisodes.slice(0, 6).join(", ")} 集序号
-                  </div>
-                )}
-              </div>
-            )}
-
+          </div>
+          <button
+            type="button"
+            onClick={() => void onCreateDemo()}
+            disabled={Boolean(busyLabel)}
+            title={busyLabel || "填入 4 集演示短剧、模板和片尾"}
+            aria-describedby={busyLabel ? reasonId : undefined}
+            className="ios-btn-glass ios-press flex items-center gap-1.5 px-3 py-1.5 text-[12px]"
+          >
+            <Play size={12} fill="currentColor" aria-hidden="true" />
+            一键填入演示短剧素材
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 flex-[1_1_260px]">
             <input
               type="text"
-              value={customDramaTitle}
-              onChange={(e) => setCustomDramaTitle(e.target.value)}
-              placeholder="剧名（可选，留空由 AI 自动识别）"
-              aria-label="自定义剧名"
-              className="ios-input w-full px-3.5 py-2 text-[12px] select-text"
+              aria-label="短剧分集原片文件夹"
+              value={episodesDir}
+              title={episodesDir}
+              onChange={(e) => setEpisodesDir(e.target.value)}
+              onBlur={() =>
+                episodesDir.trim() && void onInspect(episodesDir, outrosDir, enableOutro)
+              }
+              placeholder="拖入或粘贴，如 D:\原素材\婚礼换新娘"
+              className="ios-input w-full pl-3.5 pr-9 py-2.5 text-[12px] select-text"
             />
+            {episodesDir && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEpisodesDir("");
+                  void onInspect("", outrosDir, enableOutro);
+                }}
+                title="清空原片目录"
+                aria-label="清空原片目录"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center ios-press"
+                style={{
+                  background: "var(--ios-separator-strong)",
+                  color: "var(--ios-card-solid)",
+                }}
+              >
+                <X size={11} strokeWidth={2.5} />
+              </button>
+            )}
           </div>
-
           <button
             type="button"
             onClick={() => void onPickEpisodesDir()}
-            className="ios-btn-tinted ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2"
+            className="ios-btn-tinted ios-press px-4 py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2"
           >
             <FolderOpen size={15} />
             <span>选择原片文件夹</span>
           </button>
-        </section>
-
-        {/* 2. 模板 PNG（带原生 iOS 开关） */}
-        <section
-          {...bindDrop("template", (p) => {
-            setEnableTemplate(true);
-            setTemplatePngPath(p);
-            void onPreviewOverlay(p);
-          })}
-          className={`relative ios-card muxi-surface muxi-surface-interactive p-5 flex flex-col justify-between gap-4 ${
-            dragOver === "template" ? "ios-card-drop-active" : ""
-          }`}
-          style={{
-            borderColor:
-              enableTemplate && overlayPreview ? "var(--ios-green-border)" : undefined,
-          }}
-        >
-          {dragOver === "template" && (
-            <div
-              className="pointer-events-none absolute inset-0 z-20 rounded-[22px] flex flex-col items-center justify-center gap-1.5 backdrop-blur-sm"
-              style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-            >
-              <Upload size={24} />
-              <span className="text-[13px] font-semibold">松开即可自动开启模板并去黑边</span>
-            </div>
-          )}
-
-          <div className="space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div
-                className="w-10 h-10 ios-squircle ios-icon-cyan flex items-center justify-center transition-opacity"
-                style={{ opacity: enableTemplate ? 1 : 0.48 }}
-              >
-                <ImageIcon size={19} />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span
-                  className="text-[11px] font-semibold"
-                  style={{ color: enableTemplate ? "var(--ios-green-text)" : "var(--ios-label-3)" }}
-                >
-                  {enableTemplate ? "已开启" : "已关闭"}
-                </span>
-                <AppleSwitch
-                  checked={enableTemplate}
-                  onChange={(next) => {
-                    setEnableTemplate(next);
-                    if (next && templatePngPath.trim() && !overlayPreview) {
-                      void onPreviewOverlay(templatePngPath);
-                    }
-                  }}
-                  ariaLabel="启用或关闭 9:16 模板叠加"
-                />
-              </div>
-            </div>
-
-            <div className="transition-opacity" style={{ opacity: enableTemplate ? 1 : 0.87 }}>
-              <h2 className="text-[16px] font-semibold tracking-tight">9:16 剧名角标模板 PNG</h2>
-              <p className="text-[12.5px] mt-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
-                {enableTemplate
-                  ? "支持黑底或透明 PNG，自动裁除四周灰边并强制外圈 10px 全透明，只盖正片不盖片尾。"
-                  : "已关闭模板叠加：本次成片将保持纯净原画面，不添加 Overlay 轨道（随时可开启）。"}
-              </p>
-            </div>
-
-            <div
-              className="space-y-3 transition-opacity"
-              style={{ opacity: enableTemplate ? 1 : 0.45 }}
-            >
-              <div className="relative">
-                <input
-                  type="text"
-                  aria-label="模板 PNG 路径"
-                  value={templatePngPath}
-                  title={templatePngPath}
-                  disabled={!enableTemplate}
-                  onChange={(e) => setTemplatePngPath(e.target.value)}
-                  onBlur={() =>
-                    enableTemplate &&
-                    templatePngPath.trim() &&
-                    void onPreviewOverlay(templatePngPath)
-                  }
-                  placeholder={enableTemplate ? "拖入或选择 9:16 模板 PNG" : "开启上方开关后可选择模板"}
-                  className="ios-input w-full pl-3.5 pr-9 py-2.5 text-[12px] select-text disabled:cursor-not-allowed"
-                />
-                {templatePngPath && enableTemplate && (
-                  <button
-                    type="button"
-                    onClick={onClearOverlay}
-                    title="清空模板"
-                    aria-label="清空模板"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center ios-press"
-                    style={{
-                      background: "var(--ios-separator-strong)",
-                      color: "var(--ios-card-solid)",
-                    }}
-                  >
-                    <X size={11} strokeWidth={2.5} />
-                  </button>
-                )}
-              </div>
-
-              {enableTemplate && previewingOverlay && (
-                <div
-                  className="text-[12px] flex items-center gap-1.5 px-1"
-                  style={{ color: "var(--ios-cyan)" }}
-                >
-                  <Loader2 size={13} className="animate-spin" />
-                  <span>正在做边缘去黑边像素加固…</span>
-                </div>
-              )}
-
-              {enableTemplate && overlayPreview && (
-                <div
-                  className="rounded-2xl p-2.5 flex items-center gap-2.5 min-h-[76px]"
-                  style={{
-                    background: "var(--ios-green-tint)",
-                    border: "1px solid var(--ios-green-border)",
-                  }}
-                >
-                  <img
-                    src={overlayPreview.previewDataUrl}
-                    alt="去黑边预览"
-                    className="w-9 h-[58px] object-cover rounded-[8px] shrink-0 shadow-sm"
-                    style={{ border: "1.5px solid var(--ios-separator-strong)" }}
-                  />
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <div
-                      className="text-[11.5px] font-semibold leading-tight truncate"
-                      style={{ color: "var(--ios-green-text)" }}
-                      title={`外圈 10px 透明度 = ${overlayPreview.outer10pxMaxAlpha}（零黑边）`}
-                    >
-                      ✓ 外圈 10px 透明度 = {overlayPreview.outer10pxMaxAlpha}（零黑边）
-                    </div>
-                    <div className="text-[11px] leading-snug" style={{ color: "var(--ios-label-2)" }}>
-                      {overlayPreview.wasOpaqueBlackBg ? "黑底自动抠图" : "透明边缘清洗"}
-                      {(overlayPreview.croppedBorders.right > 0 ||
-                        overlayPreview.croppedBorders.left > 0 ||
-                        overlayPreview.croppedBorders.top > 0 ||
-                        overlayPreview.croppedBorders.bottom > 0) &&
-                        ` · 裁灰边 R${overlayPreview.croppedBorders.right}/L${overlayPreview.croppedBorders.left}px`}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void onPickTemplatePng()}
-            className="ios-btn-glass ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2"
-          >
-            <ImageIcon size={15} />
-            <span>{enableTemplate ? "选择模板 PNG" : "开启并选择模板 PNG"}</span>
-          </button>
-        </section>
-
-        {/* 3. 片尾目录（带原生 iOS 开关，彻底杜绝静默默认塞片尾！） */}
-        <section
-          {...bindDrop("outros", (p) => {
-            setEnableOutro(true);
-            setOutrosDir(p);
-            if (episodesDir.trim()) void onInspect(episodesDir, p, true);
-          })}
-          className={`relative ios-card muxi-surface muxi-surface-interactive p-5 flex flex-col justify-between gap-4 ${
-            dragOver === "outros" ? "ios-card-drop-active" : ""
-          }`}
-          style={{
-            borderColor:
-              enableOutro && inspection && inspection.outros.length > 0
-                ? "var(--ios-green-border)"
-                : undefined,
-          }}
-        >
-          {dragOver === "outros" && (
-            <div
-              className="pointer-events-none absolute inset-0 z-20 rounded-[22px] flex flex-col items-center justify-center gap-1.5 backdrop-blur-sm"
-              style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-            >
-              <Upload size={24} />
-              <span className="text-[13px] font-semibold">松开即可自动开启并导入片尾</span>
-            </div>
-          )}
-
-          <div className="space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div
-                className="w-10 h-10 ios-squircle ios-icon-green flex items-center justify-center transition-opacity"
-                style={{ opacity: enableOutro ? 1 : 0.48 }}
-              >
-                <Layers size={19} />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span
-                  className="text-[11px] font-medium"
-                  style={{
-                    color: enableOutro ? "var(--ios-green-text)" : "var(--ios-label-3)",
-                  }}
-                >
-                  {enableOutro ? "已开启" : "已关闭"}
-                </span>
-                <AppleSwitch
-                  checked={enableOutro}
-                  onChange={(next) => {
-                    setEnableOutro(next);
-                    if (episodesDir.trim()) {
-                      void onInspect(episodesDir, next ? outrosDir : "", next);
-                    }
-                  }}
-                  ariaLabel="启用或关闭竖屏片尾轮换"
-                />
-              </div>
-            </div>
-
-            <div className="transition-opacity" style={{ opacity: enableOutro ? 1 : 0.87 }}>
-              <h2 className="text-[16px] font-semibold tracking-tight">竖屏片尾视频文件夹</h2>
-              <p className="text-[12.5px] mt-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
-                {enableOutro
-                  ? "放入多条引流片尾 MP4，自动在成片末尾均匀轮换拼接，片尾保持纯净不压模板。"
-                  : "已关闭片尾拼接：本次成片仅输出正片本身，绝不私自拼接默认片尾（随时可开启）。"}
-              </p>
-            </div>
-
-            <div
-              className="space-y-3 transition-opacity"
-              style={{ opacity: enableOutro ? 1 : 0.45 }}
-            >
-              <div className="relative">
-                <input
-                  type="text"
-                  aria-label="片尾目录"
-                  value={outrosDir}
-                  title={outrosDir}
-                  disabled={!enableOutro}
-                  onChange={(e) => setOutrosDir(e.target.value)}
-                  onBlur={() =>
-                    enableOutro &&
-                    episodesDir.trim() &&
-                    void onInspect(episodesDir, outrosDir, true)
-                  }
-                  placeholder={enableOutro ? "拖入或选择片尾文件夹" : "开启上方开关后可选择片尾"}
-                  className="ios-input w-full pl-3.5 pr-9 py-2.5 text-[12px] select-text disabled:cursor-not-allowed"
-                />
-                {outrosDir && enableOutro && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOutrosDir("");
-                      if (episodesDir.trim()) void onInspect(episodesDir, "", enableOutro);
-                    }}
-                    title="清空片尾"
-                    aria-label="清空片尾"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center ios-press"
-                    style={{
-                      background: "var(--ios-separator-strong)",
-                      color: "var(--ios-card-solid)",
-                    }}
-                  >
-                    <X size={11} strokeWidth={2.5} />
-                  </button>
-                )}
-              </div>
-
-              {enableOutro && inspection && inspection.outros.length > 0 && (
-                <div
-                  className="rounded-2xl p-3 text-[12px] space-y-1 min-h-[76px] flex flex-col justify-center"
-                  style={{
-                    background: "var(--ios-green-tint)",
-                    border: "1px solid var(--ios-green-border)",
-                  }}
-                >
-                  <div
-                    className="font-semibold flex items-center gap-1.5"
-                    style={{ color: "var(--ios-green-text)" }}
-                  >
-                    <CheckCircle2 size={14} className="shrink-0" />
-                    <span>已就绪 {inspection.outros.length} 条片尾自动轮换</span>
-                  </div>
-                  <div className="tabular-nums text-[11.5px]" style={{ color: "var(--ios-label-2)" }}>
-                    时长 {Math.min(...inspection.outros.map((o) => o.durationSec)).toFixed(1)}s –{" "}
-                    {Math.max(...inspection.outros.map((o) => o.durationSec)).toFixed(1)}s
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void onPickOutrosDir()}
-            className="ios-btn-glass ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2"
-          >
-            <FolderOpen size={15} />
-            <span>{enableOutro ? "选择片尾文件夹" : "开启并选择片尾文件夹"}</span>
-          </button>
-        </section>
-      </div>
-
-      {/* v1.1 原片短剧整目录多剧批量排队 */}
-      <section className="ios-card muxi-surface px-5 py-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[12.5px]">
-            <Layers size={14} style={{ color: "var(--ios-blue-text)" }} />
-            <span className="font-bold">批量排片</span>
-            <span className="text-[11.5px]" style={{ color: "var(--ios-label-3)" }}>
-              选择包含多部短剧的总目录，勾选要加入后台的剧目。
-            </span>
-          </div>
-          <button
-            type="button"
-            disabled={scanningBatch || enqueuingBatch}
-            onClick={() => void handleScanSeriesBatch()}
-            className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
-          >
-            {scanningBatch ? <Loader2 size={12} className="animate-spin" /> : <FolderOpen size={12} />}
-            <span>扫描多剧总目录</span>
-          </button>
         </div>
+        {inspecting && (
+          <div
+            className="text-[12px] flex items-center gap-1.5 px-1"
+            style={{ color: "var(--ios-blue-text)" }}
+          >
+            <Loader2 size={13} className="animate-spin" />
+            <span>正在盘点集数与总时长…</span>
+          </div>
+        )}
 
-        {batchFolders.length > 0 && (
-          <div className="space-y-2.5 pt-1 border-t" style={{ borderColor: "var(--ios-separator)" }}>
-            <div className="max-h-40 overflow-y-auto ios-scroll grid grid-cols-1 md:grid-cols-2 gap-1.5 pr-1">
-              {batchFolders.map((item) => {
-                const checked = selectedBatchPaths.includes(item.folderPath);
-                const enqueued = enqueuedBatchPaths.includes(item.folderPath);
-                const failure = batchFailures.find((f) => f.title === item.dramaTitle);
-                return (
-                  <label
-                    key={item.folderPath}
-                    className="ios-subcard px-3 py-2 flex items-center justify-between gap-2 text-[11.5px] cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedBatchPaths((prev) =>
-                            prev.includes(item.folderPath)
-                              ? prev.filter((p) => p !== item.folderPath)
-                              : [...prev, item.folderPath],
-                          )
-                        }
-                      />
-                      <span className="font-semibold truncate" title={item.dramaTitle}>
-                        《{item.dramaTitle}》
-                      </span>
-                    </span>
-                    <span className="text-[10.5px] shrink-0 tabular-nums" style={{ color: "var(--ios-label-3)" }}>
-                      {item.episodeCount} 集{item.detectedTemplatePng ? " · 含模板" : ""}
-                      {enqueued ? " · 已入队" : ""}
-                      {failure ? " · 失败" : ""}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-            {enqueueProgress && (
-              <div
-                className="text-[11.5px] font-semibold flex items-center gap-1.5"
-                style={{ color: "var(--ios-blue-text)" }}
-                data-testid="series-batch-progress"
-              >
-                <Loader2 size={12} className="animate-spin" />
-                <span>正在逐部入队 {enqueueProgress.done}/{enqueueProgress.total} 部，失败不会阻塞后续…</span>
-              </div>
-            )}
-            {batchResult && (
-              <div
-                className="rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
-                style={{ background: "var(--ios-subcard)", color: "var(--ios-label-2)" }}
-                data-testid="series-batch-result"
-              >
-                {batchResult}
-              </div>
-            )}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px]" style={{ color: "var(--ios-label-2)" }}>
-                已勾选 {selectedBatchPaths.length}/{batchFolders.length} 部短剧（沿用下方条数/时长/模式参数）
+        {inspection && !inspecting && (
+          <div
+            className="rounded-2xl p-3 text-[12px] space-y-1 min-h-[76px] flex flex-col justify-center"
+            style={{
+              background: "var(--ios-green-tint)",
+              border: "1px solid var(--ios-green-border)",
+            }}
+          >
+            <div
+              className="font-semibold flex items-center gap-1.5 tabular-nums"
+              style={{ color: "var(--ios-green-text)" }}
+            >
+              <CheckCircle2 size={14} className="shrink-0" />
+              <span className="truncate">
+                已识别 {inspection.episodes.length} 集 · 总长{" "}
+                {fmtMinSec(inspection.totalDurationSec)}
               </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBatchFolders([]);
-                    setSelectedBatchPaths([]);
-                    setEnqueuedBatchPaths([]);
-                    setBatchFailures([]);
-                    setBatchResult(null);
-                  }}
-                  className="ios-btn-glass px-3 py-1.5 text-[11.5px]"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedBatchPaths.length === 0 || enqueuingBatch}
-                  onClick={() => void handleEnqueueSeriesBatch()}
-                  className="ios-btn-primary ios-press px-4 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
-                >
-                  {enqueuingBatch ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                  <span>一键批量入队 ({selectedBatchPaths.length} 部)</span>
-                </button>
-              </div>
             </div>
+            <div className="tabular-nums text-[11.5px]" style={{ color: "var(--ios-label-2)" }}>
+              画幅 {inspection.dominantWidth}×{inspection.dominantHeight} @{" "}
+              {inspection.dominantFps}fps
+            </div>
+            {inspection.missingEpisodes.length > 0 && (
+              <div className="text-[11.5px]" style={{ color: "var(--ios-orange-text)" }}>
+                提示：缺第 {inspection.missingEpisodes.slice(0, 6).join(", ")} 集序号
+              </div>
+            )}
           </div>
         )}
       </section>
 
-      {/* 两行均衡 iOS Grouped 参数 + 分析模式 + 行动栏 */}
       <div className="input-section-title">
         <h2><span>02</span>设定排片参数</h2>
         <span>目标 {clipCount} 条 · 每条 {minDurationMin}–{maxDurationMin} 分钟</span>
       </div>
       <section className="ios-grouped">
-        {/* 第一行：生成条数 + 自定义时长范围 + 投流分布策略 */}
         <div className="px-5 py-3.5 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
           {/* 生成条数 */}
           <div className="space-y-1.5">
@@ -965,7 +529,7 @@ export function Step1Inputs({
             </div>
           </div>
 
-          {/* 单条时长：快捷档位 + 自定义分钟区间输入 */}
+          {/* 单条时长快捷档位 */}
           <div className="space-y-1.5">
             <div className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
               单条时长（分钟）
@@ -993,8 +557,30 @@ export function Step1Inputs({
                   { value: "240-360", label: "4–6 分" },
                 ]}
               />
+            </div>
+          </div>
+        </div>
+      </section>
 
-              {/* 自定义分钟上下限输入胶囊 */}
+      <Step1AdvancedSettings
+        mode={mode.value}
+        summary={`${engineLabel} · ${pacingLabel} · 模板${enableTemplate ? "开启" : "关闭"} · 片尾${enableOutro ? "开启" : "关闭"}`}
+      >
+        <section className="ios-grouped">
+          <div className="flex flex-wrap items-end gap-4 px-5 py-4">
+            <label className="min-w-0 flex-[1_1_200px] space-y-1.5 text-[12px]">
+              <span>自定义剧名</span>
+              <input
+                type="text"
+                value={customDramaTitle}
+                onChange={(e) => setCustomDramaTitle(e.target.value)}
+                placeholder="剧名（可选，留空由 AI 自动识别）"
+                aria-label="自定义剧名"
+                className="ios-input w-full px-3.5 py-2 text-[12px] select-text"
+              />
+            </label>
+            <div className="space-y-1.5">
+              <div className="text-[12px]">自定义时长（分钟）</div>
               <div
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 transition-all"
                 style={
@@ -1044,174 +630,585 @@ export function Step1Inputs({
                 <span className="text-[11.5px] font-medium opacity-85">分</span>
               </div>
             </div>
-          </div>
-
-          {/* 投流排片分布策略 */}
-          <div className="space-y-1.5">
-            <div className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-              排片分布
+            <div className="space-y-1.5">
+              <div className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
+                排片分布
+              </div>
+              <AppleSegmentedControl<PacingStrategy>
+                size="sm"
+                ariaLabel="排片分布策略"
+                value={pacingStrategy}
+                onChange={setPacingStrategy}
+                options={[
+                  { value: "balanced", label: "全剧均匀" },
+                  { value: "front_60_40", label: "前段 6:4" },
+                  { value: "front_70_30", label: "前段 7:3" },
+                ]}
+              />
             </div>
-            <AppleSegmentedControl<PacingStrategy>
-              size="sm"
-              ariaLabel="排片分布策略"
-              value={pacingStrategy}
-              onChange={setPacingStrategy}
-              options={[
-                { value: "balanced", label: "全剧均匀" },
-                { value: "front_60_40", label: "前段 6:4" },
-                { value: "front_70_30", label: "前段 7:3" },
-              ]}
-            />
           </div>
-        </div>
 
-        <div className="muxi-divider" />
+          <div className="muxi-divider" />
 
-        {/* 第二行：智能选片分析模式（自动推荐 / 视觉直看免 OCR / 文本深度思考 / 离线本地） */}
-        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-                分析模式
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  {
-                    id: "auto" as AnalysisMode,
-                    label: "自动推荐",
-                    icon: Sparkles,
-                    requiresAi: false,
-                  },
-                  {
-                    id: "local_offline" as AnalysisMode,
-                    label: "离线本地（免 Key）",
-                    icon: Cpu,
-                    requiresAi: false,
-                  },
-                  {
-                    id: "text_ai" as AnalysisMode,
-                    label: "文本深度（OCR+AI）",
-                    icon: Brain,
-                    requiresAi: true,
-                  },
-                  {
-                    id: "vision_direct" as AnalysisMode,
-                    label: "视觉直看（免 OCR）",
-                    icon: Eye,
-                    requiresAi: true,
-                  },
-                ].map((m) => {
-                  const Icon = m.icon;
-                  const active = analysisMode === m.id;
-                  const locked = m.requiresAi && !env?.aiConfigured;
-                  return (
-                    <button
-                      key={m.id}
-                    aria-pressed={active}
-                      type="button"
-                      onClick={() => {
-                        if (locked) {
-                          onOpenSettings();
-                        } else {
-                          setAnalysisMode(m.id);
+          {/* 第二行：智能选片分析模式（自动推荐 / 视觉直看免 OCR / 文本深度思考 / 离线本地） */}
+          <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
+                  分析模式
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    {
+                      id: "auto" as AnalysisMode,
+                      label: "自动推荐",
+                      icon: Sparkles,
+                      requiresAi: false,
+                    },
+                    {
+                      id: "local_offline" as AnalysisMode,
+                      label: "离线本地（免 Key）",
+                      icon: Cpu,
+                      requiresAi: false,
+                    },
+                    {
+                      id: "text_ai" as AnalysisMode,
+                      label: "文本深度（OCR+AI）",
+                      icon: Brain,
+                      requiresAi: true,
+                    },
+                    {
+                      id: "vision_direct" as AnalysisMode,
+                      label: "视觉直看（免 OCR）",
+                      icon: Eye,
+                      requiresAi: true,
+                    },
+                  ].map((m) => {
+                    const Icon = m.icon;
+                    const active = analysisMode === m.id;
+                    const locked = m.requiresAi && !env?.aiConfigured;
+                    return (
+                      <button
+                        key={m.id}
+                        aria-pressed={active}
+                        type="button"
+                        onClick={() => {
+                          if (locked) {
+                            onOpenSettings();
+                          } else {
+                            setAnalysisMode(m.id);
+                          }
+                        }}
+                        className={`ios-press px-3 py-1 rounded-full text-[12px] font-semibold flex items-center gap-1.5 transition-all ${
+                          active && (m.id === "vision_direct" || m.id === "auto") && env?.aiConfigured
+                            ? "ios-btn-ai"
+                            : ""
+                        }`}
+                        style={
+                          active && !(env?.aiConfigured && (m.id === "vision_direct" || m.id === "auto"))
+                            ? {
+                                background:
+                                  m.id === "local_offline" || !env?.aiConfigured
+                                    ? "var(--ios-green-tint)"
+                                    : "var(--ios-blue-tint)",
+                                color:
+                                  m.id === "local_offline" || !env?.aiConfigured
+                                    ? "var(--ios-green-text)"
+                                    : "var(--ios-blue-text)",
+                                boxShadow: `inset 0 0 0 1px ${
+                                  m.id === "local_offline" || !env?.aiConfigured
+                                    ? "var(--ios-green-border)"
+                                    : "var(--ios-blue-border)"
+                                }`,
+                              }
+                            : !active
+                            ? {
+                                background: "var(--ios-inset)",
+                                color: locked ? "var(--ios-label-3)" : "var(--ios-label-2)",
+                              }
+                            : undefined
                         }
-                      }}
-                      className={`ios-press px-3 py-1 rounded-full text-[12px] font-semibold flex items-center gap-1.5 transition-all ${
-                        active && (m.id === "vision_direct" || m.id === "auto") && env?.aiConfigured
-                          ? "ios-btn-ai"
-                          : ""
-                      }`}
-                      style={
-                        active && !(env?.aiConfigured && (m.id === "vision_direct" || m.id === "auto"))
-                          ? {
-                              background:
-                                m.id === "local_offline" || !env?.aiConfigured
-                                  ? "var(--ios-green-tint)"
-                                  : "var(--ios-blue-tint)",
-                              color:
-                                m.id === "local_offline" || !env?.aiConfigured
-                                  ? "var(--ios-green-text)"
-                                  : "var(--ios-blue-text)",
-                              boxShadow: `inset 0 0 0 1px ${
-                                m.id === "local_offline" || !env?.aiConfigured
-                                  ? "var(--ios-green-border)"
-                                  : "var(--ios-blue-border)"
-                              }`,
-                            }
-                          : !active
-                          ? {
-                              background: "var(--ios-inset)",
-                              color: locked ? "var(--ios-label-3)" : "var(--ios-label-2)",
-                            }
-                          : undefined
-                      }
-                      title={locked ? "点此前往设置配置 API Key 后开启" : m.label}
-                    >
-                      <Icon size={12} />
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
+                        title={locked ? "点此前往设置配置 API Key 后开启" : m.label}
+                      >
+                        <Icon size={12} />
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="text-[11.5px] truncate" style={{ color: "var(--ios-label-3)" }}>
+                {engineExplanation}
               </div>
             </div>
 
-            <div className="text-[11.5px] truncate" style={{ color: "var(--ios-label-3)" }}>
-              {engineExplanation}
-            </div>
+            {/* 视觉直看模式下暴露双档精看切换（省流快速 vs 导演高清精看） */}
+            {resolvedEffectiveMode === "vision_direct" && (
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
+                  看片精度
+                </span>
+                <AppleSegmentedControl<VisionQualityMode>
+                  size="sm"
+                  ariaLabel="视觉看片精度档位"
+                  value={visionQuality}
+                  onChange={setVisionQuality}
+                  options={[
+                    { value: "director", label: "导演高清精看" },
+                    { value: "fast", label: "省流快速" },
+                  ]}
+                />
+              </div>
+            )}
+
+            {/* 文本 AI 模式下暴露思考深度切换 */}
+            {resolvedEffectiveMode === "text_ai" && (
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
+                  思考深度
+                </span>
+                <AppleSegmentedControl<ThinkingDepth>
+                  size="sm"
+                  ariaLabel="AI 思考深度"
+                  value={thinkingDepth}
+                  onChange={setThinkingDepth}
+                  options={[
+                    { value: "deep", label: "两阶段深度思考" },
+                    { value: "fast", label: "快速单轮" },
+                  ]}
+                />
+              </div>
+            )}
+
+            {!env?.aiConfigured && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="ios-btn-ai ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 shrink-0"
+              >
+                <Sparkles size={12} />
+                <span>配 Key 解锁视觉直看 / AI 深度思考</span>
+              </button>
+            )}
           </div>
+        </section>
 
-          {/* 视觉直看模式下暴露双档精看切换（省流快速 vs 导演高清精看） */}
-          {resolvedEffectiveMode === "vision_direct" && (
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-                看片精度
-              </span>
-              <AppleSegmentedControl<VisionQualityMode>
-                size="sm"
-                ariaLabel="视觉看片精度档位"
-                value={visionQuality}
-                onChange={setVisionQuality}
-                options={[
-                  { value: "director", label: "导演高清精看" },
-                  { value: "fast", label: "省流快速" },
-                ]}
-              />
+        <div className="grid gap-4 md:grid-cols-2">
+          <section
+            {...bindDrop("template", (p) => {
+              setEnableTemplate(true);
+              setTemplatePngPath(p);
+              void onPreviewOverlay(p);
+            })}
+            className={`relative ios-card muxi-surface muxi-surface-interactive p-5 flex flex-col justify-between gap-4 ${
+              dragOver === "template" ? "ios-card-drop-active" : ""
+            }`}
+            style={{
+              borderColor:
+                enableTemplate && overlayPreview ? "var(--ios-green-border)" : undefined,
+            }}
+          >
+            {dragOver === "template" && (
+              <div
+                className="pointer-events-none absolute inset-0 z-20 rounded-[22px] flex flex-col items-center justify-center gap-1.5 backdrop-blur-sm"
+                style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+              >
+                <Upload size={24} />
+                <span className="text-[13px] font-semibold">松开即可自动开启模板并去黑边</span>
+              </div>
+            )}
+
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className="w-10 h-10 ios-squircle ios-icon-cyan flex items-center justify-center transition-opacity"
+                  style={{ opacity: enableTemplate ? 1 : 0.48 }}
+                >
+                  <ImageIcon size={19} />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className="text-[11px] font-semibold"
+                    style={{ color: enableTemplate ? "var(--ios-green-text)" : "var(--ios-label-3)" }}
+                  >
+                    {enableTemplate ? "已开启" : "已关闭"}
+                  </span>
+                  <AppleSwitch
+                    checked={enableTemplate}
+                    onChange={(next) => {
+                      setEnableTemplate(next);
+                      if (next && templatePngPath.trim() && !overlayPreview) {
+                        void onPreviewOverlay(templatePngPath);
+                      }
+                    }}
+                    ariaLabel="启用或关闭 9:16 模板叠加"
+                  />
+                </div>
+              </div>
+
+              <div className="transition-opacity" style={{ opacity: enableTemplate ? 1 : 0.87 }}>
+                <h2 className="text-[16px] font-semibold tracking-tight">9:16 剧名角标模板 PNG</h2>
+                <p className="text-[12.5px] mt-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
+                  {enableTemplate
+                    ? "支持黑底或透明 PNG，自动裁除四周灰边并强制外圈 10px 全透明，只盖正片不盖片尾。"
+                    : "已关闭模板叠加：本次成片将保持纯净原画面，不添加 Overlay 轨道（随时可开启）。"}
+                </p>
+              </div>
+
+              <div
+                className="space-y-3 transition-opacity"
+                style={{ opacity: enableTemplate ? 1 : 0.45 }}
+              >
+                <div className="relative">
+                  <input
+                    type="text"
+                    aria-label="模板 PNG 路径"
+                    value={templatePngPath}
+                    ref={templateRef}
+                    title={enableTemplate ? templatePngPath : "请先开启模板叠加"}
+                    disabled={!enableTemplate}
+                    onChange={(e) => setTemplatePngPath(e.target.value)}
+                    onBlur={() =>
+                      enableTemplate &&
+                      templatePngPath.trim() &&
+                      void onPreviewOverlay(templatePngPath)
+                    }
+                    placeholder={enableTemplate ? "拖入或选择 9:16 模板 PNG" : "开启上方开关后可选择模板"}
+                    className="ios-input w-full pl-3.5 pr-9 py-2.5 text-[12px] select-text disabled:cursor-not-allowed"
+                  />
+                  {templatePngPath && enableTemplate && (
+                    <button
+                      type="button"
+                      onClick={onClearOverlay}
+                      title="清空模板"
+                      aria-label="清空模板"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center ios-press"
+                      style={{
+                        background: "var(--ios-separator-strong)",
+                        color: "var(--ios-card-solid)",
+                      }}
+                    >
+                      <X size={11} strokeWidth={2.5} />
+                    </button>
+                  )}
+                </div>
+
+                {enableTemplate && previewingOverlay && (
+                  <div
+                    className="text-[12px] flex items-center gap-1.5 px-1"
+                    style={{ color: "var(--ios-cyan)" }}
+                  >
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>正在做边缘去黑边像素加固…</span>
+                  </div>
+                )}
+
+                {enableTemplate && overlayPreview && (
+                  <div
+                    className="rounded-2xl p-2.5 flex items-center gap-2.5 min-h-[76px]"
+                    style={{
+                      background: "var(--ios-green-tint)",
+                      border: "1px solid var(--ios-green-border)",
+                    }}
+                  >
+                    <img
+                      src={overlayPreview.previewDataUrl}
+                      alt="去黑边预览"
+                      className="w-9 h-[58px] object-cover rounded-[8px] shrink-0 shadow-sm"
+                      style={{ border: "1.5px solid var(--ios-separator-strong)" }}
+                    />
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div
+                        className="text-[11.5px] font-semibold leading-tight truncate"
+                        style={{ color: "var(--ios-green-text)" }}
+                        title={`外圈 10px 透明度 = ${overlayPreview.outer10pxMaxAlpha}（零黑边）`}
+                      >
+                        ✓ 外圈 10px 透明度 = {overlayPreview.outer10pxMaxAlpha}（零黑边）
+                      </div>
+                      <div className="text-[11px] leading-snug" style={{ color: "var(--ios-label-2)" }}>
+                        {overlayPreview.wasOpaqueBlackBg ? "黑底自动抠图" : "透明边缘清洗"}
+                        {(overlayPreview.croppedBorders.right > 0 ||
+                          overlayPreview.croppedBorders.left > 0 ||
+                          overlayPreview.croppedBorders.top > 0 ||
+                          overlayPreview.croppedBorders.bottom > 0) &&
+                          ` · 裁灰边 R${overlayPreview.croppedBorders.right}/L${overlayPreview.croppedBorders.left}px`}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          )}
 
-          {/* 文本 AI 模式下暴露思考深度切换 */}
-          {resolvedEffectiveMode === "text_ai" && (
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[11.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>
-                思考深度
-              </span>
-              <AppleSegmentedControl<ThinkingDepth>
-                size="sm"
-                ariaLabel="AI 思考深度"
-                value={thinkingDepth}
-                onChange={setThinkingDepth}
-                options={[
-                  { value: "deep", label: "两阶段深度思考" },
-                  { value: "fast", label: "快速单轮" },
-                ]}
-              />
-            </div>
-          )}
-
-          {!env?.aiConfigured && (
             <button
               type="button"
-              onClick={onOpenSettings}
-              className="ios-btn-ai ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 shrink-0"
+              onClick={() => void onPickTemplatePng()}
+              className="ios-btn-glass ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2"
             >
-              <Sparkles size={12} />
-              <span>配 Key 解锁视觉直看 / AI 深度思考</span>
+              <ImageIcon size={15} />
+              <span>{enableTemplate ? "选择模板 PNG" : "开启并选择模板 PNG"}</span>
             </button>
-          )}
+          </section>
+
+          {/* 片尾仅在用户开启后参与排片。 */}
+          <section
+            {...bindDrop("outros", (p) => {
+              setEnableOutro(true);
+              setOutrosDir(p);
+              if (episodesDir.trim()) void onInspect(episodesDir, p, true);
+            })}
+            className={`relative ios-card muxi-surface muxi-surface-interactive p-5 flex flex-col justify-between gap-4 ${
+              dragOver === "outros" ? "ios-card-drop-active" : ""
+            }`}
+            style={{
+              borderColor:
+                enableOutro && inspection && inspection.outros.length > 0
+                  ? "var(--ios-green-border)"
+                  : undefined,
+            }}
+          >
+            {dragOver === "outros" && (
+              <div
+                className="pointer-events-none absolute inset-0 z-20 rounded-[22px] flex flex-col items-center justify-center gap-1.5 backdrop-blur-sm"
+                style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
+              >
+                <Upload size={24} />
+                <span className="text-[13px] font-semibold">松开即可自动开启并导入片尾</span>
+              </div>
+            )}
+
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className="w-10 h-10 ios-squircle ios-icon-green flex items-center justify-center transition-opacity"
+                  style={{ opacity: enableOutro ? 1 : 0.48 }}
+                >
+                  <Layers size={19} />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className="text-[11px] font-medium"
+                    style={{
+                      color: enableOutro ? "var(--ios-green-text)" : "var(--ios-label-3)",
+                    }}
+                  >
+                    {enableOutro ? "已开启" : "已关闭"}
+                  </span>
+                  <AppleSwitch
+                    checked={enableOutro}
+                    onChange={(next) => {
+                      setEnableOutro(next);
+                      if (episodesDir.trim()) {
+                        void onInspect(episodesDir, next ? outrosDir : "", next);
+                      }
+                    }}
+                    ariaLabel="启用或关闭竖屏片尾轮换"
+                  />
+                </div>
+              </div>
+
+              <div className="transition-opacity" style={{ opacity: enableOutro ? 1 : 0.87 }}>
+                <h2 className="text-[16px] font-semibold tracking-tight">竖屏片尾视频文件夹</h2>
+                <p className="text-[12.5px] mt-1 leading-relaxed" style={{ color: "var(--ios-label-3)" }}>
+                  {enableOutro
+                    ? "放入多条引流片尾 MP4，自动在成片末尾均匀轮换拼接，片尾保持纯净不压模板。"
+                    : "已关闭片尾拼接：本次成片仅输出正片本身，绝不私自拼接默认片尾（随时可开启）。"}
+                </p>
+              </div>
+
+              <div
+                className="space-y-3 transition-opacity"
+                style={{ opacity: enableOutro ? 1 : 0.45 }}
+              >
+                <div className="relative">
+                  <input
+                    type="text"
+                    aria-label="片尾目录"
+                    value={outrosDir}
+                    ref={outroRef}
+                    title={enableOutro ? outrosDir : "请先开启片尾轮换"}
+                    disabled={!enableOutro}
+                    onChange={(e) => setOutrosDir(e.target.value)}
+                    onBlur={() =>
+                      enableOutro &&
+                      episodesDir.trim() &&
+                      void onInspect(episodesDir, outrosDir, true)
+                    }
+                    placeholder={enableOutro ? "拖入或选择片尾文件夹" : "开启上方开关后可选择片尾"}
+                    className="ios-input w-full pl-3.5 pr-9 py-2.5 text-[12px] select-text disabled:cursor-not-allowed"
+                  />
+                  {outrosDir && enableOutro && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOutrosDir("");
+                        if (episodesDir.trim()) void onInspect(episodesDir, "", enableOutro);
+                      }}
+                      title="清空片尾"
+                      aria-label="清空片尾"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center ios-press"
+                      style={{
+                        background: "var(--ios-separator-strong)",
+                        color: "var(--ios-card-solid)",
+                      }}
+                    >
+                      <X size={11} strokeWidth={2.5} />
+                    </button>
+                  )}
+                </div>
+
+                {enableOutro && inspection && inspection.outros.length > 0 && (
+                  <div
+                    className="rounded-2xl p-3 text-[12px] space-y-1 min-h-[76px] flex flex-col justify-center"
+                    style={{
+                      background: "var(--ios-green-tint)",
+                      border: "1px solid var(--ios-green-border)",
+                    }}
+                  >
+                    <div
+                      className="font-semibold flex items-center gap-1.5"
+                      style={{ color: "var(--ios-green-text)" }}
+                    >
+                      <CheckCircle2 size={14} className="shrink-0" />
+                      <span>已就绪 {inspection.outros.length} 条片尾自动轮换</span>
+                    </div>
+                    <div className="tabular-nums text-[11.5px]" style={{ color: "var(--ios-label-2)" }}>
+                      时长 {Math.min(...inspection.outros.map((o) => o.durationSec)).toFixed(1)}s –{" "}
+                      {Math.max(...inspection.outros.map((o) => o.durationSec)).toFixed(1)}s
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void onPickOutrosDir()}
+              className="ios-btn-glass ios-press w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2"
+            >
+              <FolderOpen size={15} />
+              <span>{enableOutro ? "选择片尾文件夹" : "开启并选择片尾文件夹"}</span>
+            </button>
+          </section>
         </div>
 
-      </section>
+        <section className="ios-card muxi-surface px-5 py-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[12.5px]">
+              <Layers size={14} style={{ color: "var(--ios-blue-text)" }} />
+              <span className="font-bold">批量排片</span>
+              <span className="text-[11.5px]" style={{ color: "var(--ios-label-3)" }}>
+                选择包含多部短剧的总目录，勾选要加入后台的剧目。
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={scanningBatch || enqueuingBatch}
+              title={scanningBatch ? "正在扫描总目录" : enqueuingBatch ? "请等待批量入队完成" : undefined}
+              onClick={() => void handleScanSeriesBatch()}
+              className="ios-btn-tinted ios-press px-3 py-1.5 text-[11.5px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+            >
+              {scanningBatch ? <Loader2 size={12} className="animate-spin" /> : <FolderOpen size={12} />}
+              <span>扫描多剧总目录</span>
+            </button>
+          </div>
 
+          {batchFolders.length > 0 && (
+            <div className="space-y-2.5 pt-1 border-t" style={{ borderColor: "var(--ios-separator)" }}>
+              <div className="max-h-40 overflow-y-auto ios-scroll grid grid-cols-1 md:grid-cols-2 gap-1.5 pr-1">
+                {batchFolders.map((item) => {
+                  const checked = selectedBatchPaths.includes(item.folderPath);
+                  const enqueued = enqueuedBatchPaths.includes(item.folderPath);
+                  const failure = batchFailures.find((f) => f.folderPath === item.folderPath);
+                  return (
+                    <label
+                      key={item.folderPath}
+                      className="ios-subcard px-3 py-2 flex items-center justify-between gap-2 text-[11.5px] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedBatchPaths((prev) =>
+                              prev.includes(item.folderPath)
+                                ? prev.filter((p) => p !== item.folderPath)
+                                : [...prev, item.folderPath],
+                            )
+                          }
+                        />
+                        <span className="font-semibold truncate" title={item.dramaTitle}>
+                          《{item.dramaTitle}》
+                        </span>
+                      </span>
+                      <span className="text-[10.5px] shrink-0 tabular-nums" style={{ color: "var(--ios-label-3)" }}>
+                        {item.episodeCount} 集{item.detectedTemplatePng ? " · 含模板" : ""}
+                        {enqueued ? " · 已入队" : ""}
+                        {failure ? " · 失败" : ""}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              {enqueueProgress && (
+                <div
+                  className="text-[11.5px] font-semibold flex items-center gap-1.5"
+                  style={{ color: "var(--ios-blue-text)" }}
+                  data-testid="series-batch-progress"
+                >
+                  <Loader2 size={12} className="animate-spin" />
+                  <span>正在逐部入队 {enqueueProgress.done}/{enqueueProgress.total} 部，失败不会阻塞后续…</span>
+                </div>
+              )}
+              <DisabledReasonHint id={`${reasonId}-batch`} reason={batchReason} />
+              {batchResult && (
+                <div
+                  className="rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
+                  style={{ background: "var(--ios-subcard)", color: "var(--ios-label-2)" }}
+                  data-testid="series-batch-result"
+                >
+                  {batchResult}
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px]" style={{ color: "var(--ios-label-2)" }}>
+                  已勾选 {selectedBatchPaths.length}/{batchFolders.length} 部短剧（沿用当前条数、时长和分析模式）
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBatchFolders([]);
+                      setSelectedBatchPaths([]);
+                      setEnqueuedBatchPaths([]);
+                      setBatchFailures([]);
+                      setBatchResult(null);
+                    }}
+                    className="ios-btn-glass px-3 py-1.5 text-[11.5px]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(batchReason)}
+                    title={batchReason}
+                    aria-describedby={batchReason ? `${reasonId}-batch` : undefined}
+                    onClick={() => void handleEnqueueSeriesBatch()}
+                    className="ios-btn-primary ios-press px-4 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    {enqueuingBatch ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                    <span>一键批量入队 ({selectedBatchPaths.length} 部)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      </Step1AdvancedSettings>
+
+      <GateBlockerBanner issues={issues} reasonId={reasonId} />
       <div className="launch-bar" role="group" aria-label="短剧排片确认">
         <div role="status">
           <strong>{engineLabel} · 单条 {minDurationMin}–{maxDurationMin} 分钟</strong>
@@ -1222,7 +1219,9 @@ export function Step1Inputs({
         </div>
         <button
           type="button"
-          disabled={!episodesDir.trim() || Boolean(busyLabel)}
+          disabled={Boolean(blockedReason)}
+          title={blockedReason}
+          aria-describedby={blockedReason ? reasonId : undefined}
           onClick={() => void onGeneratePlan()}
           className="ios-btn-primary muxi-cta ios-press px-7 py-3 text-[14px] font-semibold flex items-center gap-2 shrink-0"
         >

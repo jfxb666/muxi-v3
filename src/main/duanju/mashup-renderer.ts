@@ -17,7 +17,7 @@ import {
 } from "../media/ffmpeg";
 import { getAppSettings } from "../storage/app-store";
 import { escapeFfmpegFilterPath, resolveSystemChineseFontPath } from "./cover-poster";
-import { summarizeExportQc } from "./export-qc";
+import { exportQcStatus, summarizeExportQc } from "./export-qc";
 import { deliverMp4 } from "./mp4-delivery";
 import { clampMashupZoomRatio, computeEffectiveGainDb } from "./mashup-policy";
 
@@ -589,7 +589,7 @@ export async function exportMashupMp4Clips(options: {
         },
       });
       exportedFiles.push(rendered);
-      if (rendered.reused) continue;
+      if (rendered.reused || exportQcStatus(rendered.qc) === "fail") continue;
       // I8: 每成功落盘一条立即通知调用方登记发布指纹（中途失败也不丢已交付成片指纹）
       try {
         options.onClipExported?.({ clipNo: clip.no, filePath: rendered.filePath, fileName: path.basename(rendered.filePath) });

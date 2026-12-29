@@ -13,6 +13,7 @@ import type {
   ExportMp4InputDto,
   ExportMp4ResultDto,
   GeneratePlanInputDto,
+  OutroItemDto,
   OverlayPreviewDto,
   PacingStrategy,
   ProgressEventDto,
@@ -58,7 +59,7 @@ import { sanitizeJianyingDraftName } from "./jianying-draft-verifier";
 import { writeMultiTimelineJianyingDraft } from "./jianying-direct-writer";
 import { type AsyncSemaphore, sharedJobManager } from "./job-manager";
 import { exportDirectMp4Clips } from "./mp4-exporter";
-import { hardenTemplateOverlay } from "./overlay-hardener";
+import { buildOverlayCacheLocation, hardenTemplateOverlay } from "./overlay-hardener";
 import { loadRunLedger, RunLedgerBuilder } from "./run-ledger";
 import { populateRowThumbnails } from "./series-preview-media";
 import { extractDramaSubtitles } from "./subtitle-extractor";
@@ -128,15 +129,100 @@ export function cancelActiveDuanjuTask(): boolean {
   return sharedJobManager.cancelLatestRunning();
 }
 
-function assertAuditTargetInsideBaseRoot(targetDir: string, baseRoot: string): string {
-  const resolvedBase = path.resolve(baseRoot);
-  const resolvedTarget = path.resolve(targetDir);
-  // I-2: 兼容盘符根目录（如 D:\ 本身已以分隔符结尾，不可再重复拼接 sep）。
-  const basePrefix = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
-  if (!resolvedTarget.startsWith(basePrefix)) {
-    throw new Error(`审计包输出目录越界，已拒绝写入：${resolvedTarget}`);
+function resolveAuditTarget(targetDir: string, baseRoot?: string): string {
+  const resolved = path.resolve(targetDir);
+  const root = path.parse(resolved).root;
+  if (baseRoot) {
+    const relative = path.relative(baseRoot, resolved);
+    if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+      throw new Error(`审计包输出目录越界，已拒绝写入：${resolved}`);
+    }
   }
-  return resolvedTarget;
+  const systemDirs = [
+    process.env.WINDIR, process.env.SystemRoot, process.env.ProgramFiles,
+    process.env["ProgramFiles(x86)"], process.env.ProgramData,
+    ...(process.platform === "win32"
+      ? ["Windows", "Program Files", "Program Files (x86)", "ProgramData", "System Volume Information", "$Recycle.Bin"]
+          .map((name) => path.join(root, name))
+      : ["/bin", "/boot", "/dev", "/etc", "/proc", "/sbin", "/sys", "/usr", "/System", "/Library"]),
+  ];
+  if (resolved === root || systemDirs.some((dir) => {
+    if (!dir) return false;
+    const relative = path.relative(dir, resolved);
+    return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
+  })) {
+    throw new Error(`审计包不能写入根目录或系统目录：${resolved}`);
+  }
+  // Check parents as well, including when the requested leaf does not exist yet.
+  for (let dir = resolved; dir !== root; dir = path.dirname(dir)) {
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`审计包输出目录不能包含符号链接：${dir}`);
+    }
+  }
+  return resolved;
+}
+
+function resolveSeriesAuditTarget(
+  enabled: boolean,
+  explicitDir: string | undefined,
+  defaultRoot: string,
+  defaultName: string,
+): string | null {
+  const selected = explicitDir?.trim();
+  if (selected) {
+    const target = resolveAuditTarget(selected);
+    return enabled ? target : null;
+  }
+  return enabled ? resolveAuditTarget(path.join(defaultRoot, defaultName), defaultRoot) : null;
+}
+
+async function exportSeriesAuditAfterDelivery(
+  session: CutPlanSessionDto,
+  targetDir: string | null,
+  delivered: "剪映草稿" | "MP4 成片",
+  signal?: AbortSignal,
+): Promise<{ auditBundleDir: string | null; auditFiles: string[] }> {
+  if (!targetDir) return { auditBundleDir: null, auditFiles: [] };
+  try {
+    // 主产物写入可能耗时较长，写包前再核对一次，防止目录已被替换成链接。
+    resolveAuditTarget(targetDir);
+    const bundle = await exportAuditOnce({
+      session,
+      targetDir,
+      draftName: session.draftName,
+      write: () => exportSessionDeliveryBundle({ session, targetDir, includeContactSheets: true, signal }),
+    });
+    return { auditBundleDir: bundle.bundleDir, auditFiles: bundle.files };
+  } catch (err) {
+    logDiagnostic("warn", "export.audit_bundle_failed", `${delivered}已写出，但审计交付包生成失败`, {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { auditBundleDir: null, auditFiles: [] };
+  }
+}
+
+// Update only the export snapshot, so a refresh cannot overwrite concurrent edits.
+async function resolveExportOverlay(session: CutPlanSessionDto, signal?: AbortSignal): Promise<string | null> {
+  const { templatePngPath, inspection, overlay } = session;
+  if (!templatePngPath) return overlay?.hardenedPngPath ?? null;
+  const { dominantWidth: canvasWidth, dominantHeight: canvasHeight } = inspection;
+  const { sourcePngPath, cacheKey, hardenedPngPath: cached } =
+    buildOverlayCacheLocation(templatePngPath, canvasWidth, canvasHeight);
+  if (overlay && fs.lstatSync(cached, { throwIfNoEntry: false })?.isFile()) {
+    overlay.hardenedPngPath = cached;
+    return cached;
+  }
+  const refreshed = await hardenTemplateOverlay({
+    templatePngPath: sourcePngPath, canvasWidth, canvasHeight,
+    sampleVideoPath: signal ? undefined : inspection.episodes[0]?.filePath,
+    signal,
+  });
+  if (buildOverlayCacheLocation(sourcePngPath, canvasWidth, canvasHeight).cacheKey !== cacheKey) {
+    throw new Error("模板在加固期间已变化，请重新导出");
+  }
+  if (overlay) overlay.hardenedPngPath = refreshed.hardenedPngPath;
+  else session.overlay = refreshed;
+  return refreshed.hardenedPngPath;
 }
 
 function buildSeriesPublishedFingerprint(row: CutRowDto): { hookSig: string; endSig: string } {
@@ -159,7 +245,7 @@ export async function exportSessionAuditBundle(input: {
   if (!session) throw new Error("找不到排片会话，请先生成排片");
   return exportSessionDeliveryBundle({
     session,
-    targetDir: input.targetDir,
+    targetDir: resolveAuditTarget(input.targetDir),
     includeContactSheets: input.includeContactSheets ?? true,
   });
 }
@@ -950,6 +1036,216 @@ export async function rerunSeriesAiReview(
   );
 }
 
+type SeriesExportValidationIssue = {
+  rowNos: number[];
+  reason: string;
+  suggestion: string;
+};
+
+function collectSeriesExportValidationIssues(
+  session: CutPlanSessionDto,
+  validationViolations: string[],
+): SeriesExportValidationIssue[] {
+  const rows = session.rows;
+  const issues: SeriesExportValidationIssue[] = [];
+  const addIssue = (rowNos: number[], reason: string, suggestion: string) => {
+    const normalized = [...new Set(rowNos)].sort((a, b) => a - b);
+    const key = `${normalized.join(",")}|${reason}`;
+    if (!issues.some((issue) => `${issue.rowNos.join(",")}|${issue.reason}` === key)) {
+      issues.push({ rowNos: normalized, reason, suggestion });
+    }
+  };
+
+  const byOpenText = new Map<string, CutRowDto[]>();
+  const byEndText = new Map<string, CutRowDto[]>();
+  const byStartAnchorId = new Map<string, CutRowDto[]>();
+  const byEndAnchorId = new Map<string, CutRowDto[]>();
+  for (const row of rows) {
+    if (row.openText.trim()) {
+      const group = byOpenText.get(row.openText) ?? [];
+      group.push(row);
+      byOpenText.set(row.openText, group);
+    }
+    if (row.endText.trim()) {
+      const group = byEndText.get(row.endText) ?? [];
+      group.push(row);
+      byEndText.set(row.endText, group);
+    }
+    if (row.startAnchorId) {
+      const group = byStartAnchorId.get(row.startAnchorId) ?? [];
+      if (!group.some((existing) => existing.no === row.no)) group.push(row);
+      byStartAnchorId.set(row.startAnchorId, group);
+    }
+    if (row.endAnchorId) {
+      const group = byEndAnchorId.get(row.endAnchorId) ?? [];
+      if (!group.some((existing) => existing.no === row.no)) group.push(row);
+      byEndAnchorId.set(row.endAnchorId, group);
+    }
+  }
+
+  for (const [openText, group] of byOpenText) {
+    if (group.length > 2) {
+      addIssue(
+        group.map((row) => row.no),
+        `开头「${openText.slice(0, 16)}」复用 ${group.length} 次，超过最多 2 次的整批红线`,
+        "请返回审片修复：更换其中的开头锚点，使同一开头最多出现两次",
+      );
+    }
+  }
+
+  for (const [endText, group] of byEndText) {
+    if (group.length < 2) continue;
+    const anchorKeys = new Set(
+      group.map((row) => row.endAnchorId || `time:${row.endAbsSec.toFixed(3)}`),
+    );
+    if (anchorKeys.size > 1) {
+      addIssue(
+        group.map((row) => row.no),
+        `结尾文本「${endText.slice(0, 18)}」相同但结尾锚点不同`,
+        "请返回审片修复：为冲突条目选择唯一的结尾锚点和结尾文本组合",
+      );
+    } else {
+      addIssue(
+        group.map((row) => row.no),
+        `结尾钩子「${endText.slice(0, 18)}」重复，违反全局结尾唯一规则`,
+        "请返回审片修复：更换其中一条的结尾锚点或结尾文本",
+      );
+    }
+  }
+
+  for (const [anchorId, group] of byStartAnchorId) {
+    if (group.length > 2) {
+      addIssue(
+        group.map((row) => row.no),
+        `开头锚点 ${anchorId} 复用 ${group.length} 次，超过最多 2 次的整批红线`,
+        "请返回审片修复：更换其中的开头锚点，使同一开头最多出现两次",
+      );
+      continue;
+    }
+    if (group.length === 2) {
+      const openTextSet = new Set(group.map((row) => row.openText.trim()));
+      if (openTextSet.size > 1) {
+        const titleSet = new Set(group.map((row) => row.title.trim()));
+        const titleDetail = titleSet.size > 1 ? "且标题不同" : "";
+        addIssue(
+          group.map((row) => row.no),
+          `开头锚点 ${anchorId} 重复使用且开头文本不一致${titleDetail}`,
+          "请返回审片修复：为重复条目选择不同的开头锚点或统一同开头变体文本",
+        );
+      }
+    }
+  }
+
+  for (const [anchorId, group] of byEndAnchorId) {
+    if (group.length < 2) continue;
+    addIssue(
+      group.map((row) => row.no),
+      `结尾锚点 ${anchorId} 重复使用，违反全局结尾唯一规则`,
+      "请返回审片修复：为重复条目选择不同的结尾锚点",
+    );
+  }
+
+  for (const violation of validationViolations) {
+    const rowNos = new Set<number>();
+    const rowPattern = /第\s*(\d+)(?:\s*[\/,]\s*(\d+))?\s*条/g;
+    for (const match of violation.matchAll(rowPattern)) {
+      rowNos.add(Number(match[1]));
+      if (match[2]) rowNos.add(Number(match[2]));
+    }
+    if (rowNos.size === 0) {
+      for (const row of rows) {
+        if (
+          (row.openText && violation.includes(row.openText.slice(0, 16))) ||
+          (row.endText && violation.includes(row.endText.slice(0, 18)))
+        ) {
+          rowNos.add(row.no);
+        }
+      }
+    }
+    addIssue(
+      rowNos.size > 0 ? [...rowNos] : rows.map((row) => row.no),
+      violation,
+      "返回审片修复该条目后重新执行整批校验",
+    );
+  }
+
+  return issues;
+}
+
+/**
+ * Export gate for original-footage series. Validation is always recomputed for the
+ * complete session. A partial MP4 trial may proceed only when none of the selected
+ * rows participates in a batch-wide conflict. Draft and full MP4 exports always
+ * validate the complete batch.
+ */
+export function assertSeriesValidationForExport(
+  session: CutPlanSessionDto,
+  clipNos?: number[],
+): void {
+  const validation = validateCutPlan(
+    session.rows,
+    {
+      clipCount: session.clipCountTarget || session.rows.length,
+      minDurationSec: session.minDurationSec,
+      maxDurationSec: session.maxDurationSec,
+      pacingStrategy: session.pacingStrategyUsed,
+      maxSameOpening: 2,
+    },
+    session.inspection.totalDurationSec,
+  );
+  const issues = collectSeriesExportValidationIssues(session, validation.violations);
+  if (validation.passed && issues.length === 0) return;
+
+  const targetNos = clipNos && clipNos.length > 0 ? new Set(clipNos) : null;
+  const hitIssues = targetNos
+    ? issues.filter((issue) => issue.rowNos.some((no) => targetNos.has(no)))
+    : issues;
+  if (targetNos && hitIssues.length === 0) return;
+
+  const affectedRows = targetNos
+    ? [...new Set(hitIssues.flatMap((issue) => issue.rowNos).filter((no) => targetNos.has(no)))]
+    : [...new Set(issues.flatMap((issue) => issue.rowNos))];
+  const renderedIssues = (targetNos ? hitIssues : issues).map(
+    (issue) => `第 ${issue.rowNos.join("、")} 条：${issue.reason}。建议${issue.suggestion}`,
+  );
+  const fallback = validation.violations.length > 0 ? validation.violations.join("；") : "未通过整批唯一性规则";
+  const scope = targetNos
+    ? `所选 MP4 条 (第 ${affectedRows.join("、")} 条) 命中整批冲突`
+    : "整批导出命中整批冲突";
+  throw new Error(
+    `原片整批校验未通过，已阻止导出。${scope}。${renderedIssues.join("；") || fallback}。请返回审片修复后重新执行整批校验。`,
+  );
+}
+
+function seriesOutroName(row: CutRowDto, outro?: OutroItemDto): string {
+  return path.basename(outro?.filePath || outro?.fileName || row.outroFileName || row.outroId || "未知片尾");
+}
+
+// 模板处理、等待写入和逐条渲染期间，片尾仍可能被移走。
+function onSeriesOutroLost(row: CutRowDto, outro?: OutroItemDto): never {
+  throw new Error(`第 ${row.no} 条指定的片尾文件已不可用（${seriesOutroName(row, outro)}），请返回审片重新定位片尾或关闭片尾后再导出`);
+}
+
+function assertSeriesOutrosAvailable(session: CutPlanSessionDto, rows: CutRowDto[]): void {
+  const outroById = new Map(session.inspection.outros.map((outro) => [outro.id, outro]));
+  const missing = new Map<string, number[]>();
+  for (const row of rows) {
+    if (!row.outroId) continue;
+    const outro = outroById.get(row.outroId);
+    if (outro?.filePath && fs.statSync(outro.filePath, { throwIfNoEntry: false })?.isFile()) continue;
+    const fileName = seriesOutroName(row, outro);
+    const numbers = missing.get(fileName) ?? [];
+    numbers.push(row.no);
+    missing.set(fileName, numbers);
+  }
+  if (missing.size > 0) {
+    const details = Array.from(missing, ([name, numbers]) =>
+      `第 ${numbers.join("、")} 条指定的片尾文件不存在（${name}）`,
+    );
+    throw new Error(`${details.join("；")}，请返回审片重新定位片尾或关闭片尾后再导出`);
+  }
+}
+
 export async function exportSessionToJianyingDraft(
   input: ExportJianyingDraftInputDto,
   onProgress?: (event: ProgressEventDto) => void,
@@ -957,10 +1253,18 @@ export async function exportSessionToJianyingDraft(
   const session = loadPlanSession(input.sessionId);
   if (!session) throw new Error("找不到排片会话，请先生成排片");
   assertNoBlockedClipsForExport(session.rows);
+  assertSeriesValidationForExport(session);
+  assertSeriesOutrosAvailable(session, session.rows);
 
   const settings = getAppSettings();
   const draftsRoot = input.draftsRoot?.trim() || settings.draftsRoot;
   const draftName = input.draftName?.trim() || session.draftName;
+  const targetAuditDir = resolveSeriesAuditTarget(
+    input.includeAuditBundle ?? settings.exportAuditBundleByDefault,
+    input.auditOutputDir,
+    path.resolve(resolveDataDir(), "deliverables"),
+    sanitizeJianyingDraftName(draftName, session.sessionId),
+  );
 
   onProgress?.({
     stage: "draft",
@@ -968,36 +1272,26 @@ export async function exportSessionToJianyingDraft(
     message: `正在生成 ${session.rows.length} 条多时间线明文剪映草稿…`,
   });
 
+  const hardenedPath = await resolveExportOverlay(session);
   const res = await exportDraftOnce({
     draftsRoot,
     draftName,
     session,
     includeSubtitleTrack: input.includeSubtitleTrack,
-    write: async () => {
-      let hardenedPath = session.overlay?.hardenedPngPath ?? null;
-      if (session.templatePngPath && (!hardenedPath || !fs.existsSync(hardenedPath))) {
-        const refreshed = await hardenTemplateOverlay({
-          templatePngPath: session.templatePngPath,
-          canvasWidth: session.inspection.dominantWidth,
-          canvasHeight: session.inspection.dominantHeight,
-          sampleVideoPath: session.inspection.episodes[0]?.filePath ?? null,
-        });
-        hardenedPath = refreshed.hardenedPngPath;
-      }
-      return writeMultiTimelineJianyingDraft({
-        draftsRoot,
-        draftName,
-        canvasWidth: session.inspection.dominantWidth,
-        canvasHeight: session.inspection.dominantHeight,
-        fps: session.inspection.dominantFps,
-        rows: session.rows,
-        episodes: session.inspection.episodes,
-        outros: session.inspection.outros,
-        hardenedOverlaySourcePath: hardenedPath,
-        includeSubtitleTrack: Boolean(input.includeSubtitleTrack),
-        anchors: session.anchors,
-      });
-    },
+    write: () => writeMultiTimelineJianyingDraft({
+      draftsRoot,
+      draftName,
+      canvasWidth: session.inspection.dominantWidth,
+      canvasHeight: session.inspection.dominantHeight,
+      fps: session.inspection.dominantFps,
+      rows: session.rows,
+      episodes: session.inspection.episodes,
+      outros: session.inspection.outros,
+      onMissingOutro: onSeriesOutroLost,
+      hardenedOverlaySourcePath: hardenedPath,
+      includeSubtitleTrack: Boolean(input.includeSubtitleTrack),
+      anchors: session.anchors,
+    }),
   });
 
   if (!res.reused) {
@@ -1012,54 +1306,22 @@ export async function exportSessionToJianyingDraft(
     }
   }
 
-  // Never pollute JianYing draftsRoot with a sibling audit folder (keeps JianYing list & E2E clean!)
-  let auditBundleDir: string | null = null;
-  let auditFiles: string[] = [];
-  const wantAudit =
-    input.includeAuditBundle !== undefined
-      ? input.includeAuditBundle
-      : settings.exportAuditBundleByDefault;
-  if (wantAudit) {
-    // C4: 复用统一草稿名净化（控制字符 / Windows 非法字符 / .. / CON 等保留名），
-    // 并对生成的审计包目录做严格越界断言。
-    const deliverablesRoot = path.resolve(resolveDataDir(), "deliverables");
-    const safeName = sanitizeJianyingDraftName(draftName, session.sessionId);
-    const explicitAuditDir = input.auditOutputDir?.trim();
-    const auditBaseRoot = explicitAuditDir
-      ? path.dirname(path.resolve(explicitAuditDir))
-      : deliverablesRoot;
-    const targetAuditDir = assertAuditTargetInsideBaseRoot(
-      explicitAuditDir ? path.resolve(explicitAuditDir) : path.join(deliverablesRoot, safeName),
-      auditBaseRoot,
-    );
-    try {
-      const bundleRes = await exportAuditOnce({
-        session,
-        targetDir: targetAuditDir,
-        draftName: session.draftName,
-        write: () => exportSessionDeliveryBundle({ session, targetDir: targetAuditDir, includeContactSheets: true }),
-      });
-      auditBundleDir = bundleRes.bundleDir;
-      auditFiles = bundleRes.files;
-    } catch (err) {
-      logDiagnostic("warn", "export.audit_bundle_failed", "剪映草稿已写出，但审计交付包生成失败", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
+  const audit = await exportSeriesAuditAfterDelivery(session, targetAuditDir, "剪映草稿");
 
   onProgress?.({
     stage: "draft",
     percent: 100,
     message: `剪映草稿已写入并完成 ${res.timelineCount} 条轨道自检`,
   });
-  return { ...res, auditBundleDir, auditFiles };
+  return { ...res, ...audit };
 }
+
+type SeriesMp4Input = ExportMp4InputDto & Pick<ExportJianyingDraftInputDto, "auditOutputDir">;
 
 let foregroundMp4: { key: string; signal: AbortSignal; result: Promise<ExportMp4ResultDto> } | undefined;
 
 export async function exportSessionToMp4(
-  input: ExportMp4InputDto,
+  input: SeriesMp4Input,
   onProgress?: (event: ProgressEventDto) => void,
   runtime?: { signal?: AbortSignal; mediaPool?: AsyncSemaphore; jobId?: string },
 ): Promise<ExportMp4ResultDto> {
@@ -1083,7 +1345,7 @@ export async function exportSessionToMp4(
 
 async function renderSessionMp4(
   session: CutPlanSessionDto,
-  input: ExportMp4InputDto,
+  input: SeriesMp4Input,
   signal: AbortSignal,
   onProgress?: (event: ProgressEventDto) => void,
   runtime?: { mediaPool?: AsyncSemaphore; jobId?: string },
@@ -1101,16 +1363,17 @@ async function renderSessionMp4(
     throw new Error("没有选中任何要导出的成片");
   }
   assertNoBlockedClipsForExport(session.rows, input.clipNumbers);
+  // A partial MP4 trial is allowed only when its selected rows do not participate in a batch conflict.
+  assertSeriesValidationForExport(session, input.clipNumbers);
+  assertSeriesOutrosAvailable(session, selectedRows);
 
-  let hardenedPath = session.overlay?.hardenedPngPath ?? null;
-  if (session.templatePngPath && (!hardenedPath || !fs.existsSync(hardenedPath))) {
-    const refreshed = await hardenTemplateOverlay({
-      templatePngPath: session.templatePngPath,
-      canvasWidth: session.inspection.dominantWidth,
-      canvasHeight: session.inspection.dominantHeight,
-    });
-    hardenedPath = refreshed.hardenedPngPath;
-  }
+  const targetAuditDir = resolveSeriesAuditTarget(
+    input.includeAuditBundle ?? (settings.exportAuditBundleByDefault && !input.clipNumbers?.length),
+    input.auditOutputDir,
+    path.resolve(input.outputDir),
+    `${sanitizeJianyingDraftName(session.draftName, session.sessionId)}-交付审计包`,
+  );
+  const hardenedPath = await resolveExportOverlay(session, signal);
 
   const res = await runMedia(() =>
     exportDirectMp4Clips({
@@ -1123,6 +1386,8 @@ async function renderSessionMp4(
       rows: selectedRows,
       episodes: session.inspection.episodes,
       outros: session.inspection.outros,
+      onMissingOutro: onSeriesOutroLost,
+      templatePngPath: session.templatePngPath,
       hardenedOverlayPath: hardenedPath,
       fileNamingTemplate: input.fileNamingTemplate || settings.fileNamingTemplate,
       signal,
@@ -1150,34 +1415,6 @@ async function renderSessionMp4(
     }),
   );
 
-  let auditBundleDir: string | null = null;
-  let auditFiles: string[] = [];
-  const wantAudit =
-    input.includeAuditBundle !== undefined
-      ? input.includeAuditBundle
-      : settings.exportAuditBundleByDefault && !input.clipNumbers?.length;
-  if (wantAudit) {
-    const outputRoot = path.resolve(input.outputDir);
-    const safeName = sanitizeJianyingDraftName(session.draftName, session.sessionId);
-    const targetAuditDir = assertAuditTargetInsideBaseRoot(
-      path.join(outputRoot, `${safeName}-交付审计包`),
-      outputRoot,
-    );
-    try {
-      const bundleRes = await exportAuditOnce({
-        session,
-        targetDir: targetAuditDir,
-        draftName: session.draftName,
-        write: () => exportSessionDeliveryBundle({ session, targetDir: targetAuditDir, includeContactSheets: true, signal }),
-      });
-      auditBundleDir = bundleRes.bundleDir;
-      auditFiles = bundleRes.files;
-    } catch (err) {
-      // I-2: 非致命但绝不静默吞错，记录真实失败原因便于排查审计包缺失。
-      logDiagnostic("warn", "export.audit_bundle_failed", "MP4 成片已导出，但审计交付包生成失败", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-  return { ...res, auditBundleDir, auditFiles };
+  const audit = await exportSeriesAuditAfterDelivery(session, targetAuditDir, "MP4 成片", signal);
+  return { ...res, ...audit };
 }

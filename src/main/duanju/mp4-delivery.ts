@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ExportMp4ResultDto } from "../../shared/duanju-ipc";
 import { getAppStoreDb } from "../storage/app-store";
-import { auditExportedMp4 } from "./export-qc";
+import { logDiagnostic } from "../storage/diagnostic-log";
+import { auditExportedMp4, exportQcStatus, isReusableExportQc } from "./export-qc";
 import { exportSourceStats, withExportTarget } from "./export-target";
 
 type DeliveredClip = ExportMp4ResultDto["exportedFiles"][number];
@@ -44,7 +45,7 @@ async function readReceipt(key: string, options: Mp4Delivery): Promise<Delivered
   if (!row) return null;
   try {
     const result = JSON.parse(row.result_json) as DeliveredClip;
-    if (result.clipNo !== options.clipNo || !result.qc || result.qc.status === "fail" ||
+    if (result.clipNo !== options.clipNo || !result.qc || !isReusableExportQc(result.qc) ||
         path.dirname(result.filePath) !== path.dirname(options.filePath)) return null;
     const stat = fs.lstatSync(result.filePath);
     if (!stat.isFile() || stat.size !== result.qc.fileSizeBytes) return null;
@@ -88,16 +89,30 @@ export function deliverMp4(options: Mp4Delivery): Promise<DeliveredClip> {
       checkCancelled(signal);
       const qc = await auditExportedMp4({ filePath: staged, expectedDurationSec, signal });
       checkCancelled(signal);
-      const hash = await digestFile(staged, signal);
       if (inputHash !== recipeHash(options)) throw new Error("渲染期间素材已变化，请重新导出");
+      const qcStatus = exportQcStatus(qc);
+      if (qcStatus === "fail") {
+        // Refuse to publish corrupt/failed outputs into the user's delivery folder or cache a receipt.
+        const notPublishedNote = "质检未通过，未发布到输出目录";
+        return {
+          clipNo,
+          filePath,
+          durationSec,
+          qc: {
+            ...qc,
+            issues: qc.issues.includes(notPublishedNote) ? qc.issues : [...qc.issues, notPublishedNote],
+          },
+        };
+      }
+      const hash = await digestFile(staged, signal);
       const { dir, name, ext } = path.parse(filePath);
       for (let index = 1; ; index++) {
         checkCancelled(signal);
         const target = index === 1 ? filePath : path.join(dir, name + "-" + index + ext);
         if (fs.existsSync(target)) continue;
         const clip = { clipNo, filePath: target, durationSec, qc };
-        // Write before publishing. A restart only reuses the receipt if the bytes match.
-        if (qc.status !== "fail") {
+        // Write before publishing. Only completed non-failed receipts may be reused after restart.
+        if (isReusableExportQc(qc)) {
           db.prepare("INSERT OR REPLACE INTO mp4_exports (id, file_hash, result_json) VALUES (?, ?, ?)")
             .run(key, hash, JSON.stringify(clip));
         }
@@ -109,7 +124,12 @@ export function deliverMp4(options: Mp4Delivery): Promise<DeliveredClip> {
         }
       }
     } finally {
-      await fs.promises.rm(workDir, { recursive: true, force: true, maxRetries: 3 });
+      await fs.promises.rm(workDir, { recursive: true, force: true, maxRetries: 3 }).catch((err) => {
+        logDiagnostic("warn", "export.mp4_cleanup", "MP4 临时目录清理失败", {
+          workDir,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     }
   });
 }

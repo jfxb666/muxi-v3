@@ -23,7 +23,8 @@ function inputDigest(session: Session, variant: unknown): string {
     ? [
         ...session.inspection.episodes.map((ep) => ep.filePath),
         ...session.inspection.outros.map((outro) => outro.filePath),
-        session.templatePngPath ?? session.overlay?.hardenedPngPath,
+        session.templatePngPath,
+        session.overlay?.hardenedPngPath,
       ]
     : session.clips.flatMap((clip) => [
         ...clip.segments.map((seg) => seg.filePath), clip.bgmFilePath, clip.voiceoverFilePath,

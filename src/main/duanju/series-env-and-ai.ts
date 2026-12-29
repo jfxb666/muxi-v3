@@ -121,15 +121,19 @@ export async function previewTemplateOverlay(input: {
 }
 
 /**
- * 扫描多部原片短剧的总目录，自动识别包含 >=2 集视频文件的短剧子目录与目录内候选模板 PNG。
+ * 扫描多部原片短剧的总目录，默认要求至少两集，允许调用方显式纳入单集短剧。
  */
-export function scanSeriesBatchRoot(rootDir: string): SeriesBatchFolderItemDto[] {
+export function scanSeriesBatchRoot(
+  rootDir: string,
+  options?: { minEpisodes?: number },
+): SeriesBatchFolderItemDto[] {
   const resolved = path.resolve(rootDir);
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
     return [];
   }
 
-  const videoRe = /\.(mp4|mov|mkv)$/i;
+  const minEpisodes = Math.max(1, Math.ceil(options?.minEpisodes ?? 2));
+  const videoRe = /\.(mp4|mov|mkv|m4v)$/i;
   const out: SeriesBatchFolderItemDto[] = [];
   const entries = fs.readdirSync(resolved, { withFileTypes: true });
   for (const entry of entries) {
@@ -138,7 +142,12 @@ export function scanSeriesBatchRoot(rootDir: string): SeriesBatchFolderItemDto[]
     try {
       const files = fs.readdirSync(subPath, { withFileTypes: true }).filter((f) => f.isFile());
       const videoCount = files.filter((f) => videoRe.test(f.name)).length;
-      if (videoCount < 2) continue;
+      if (videoCount < minEpisodes) {
+        logDiagnostic("info", "series.scan_batch_skipped", "视频数量不足，已跳过该子目录", {
+          folder: entry.name, videoCount, minEpisodes,
+        });
+        continue;
+      }
       const png = files.find((f) => /\.png$/i.test(f.name));
       out.push({
         folderPath: subPath,
@@ -146,8 +155,10 @@ export function scanSeriesBatchRoot(rootDir: string): SeriesBatchFolderItemDto[]
         episodeCount: videoCount,
         detectedTemplatePng: png ? path.join(subPath, png.name) : null,
       });
-    } catch {
-      // skip unreadable subfolders
+    } catch (err) {
+      logDiagnostic("info", "series.scan_batch_skipped", "子目录不可读，已跳过", {
+        folder: entry.name, error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
   return out.sort((a, b) => a.dramaTitle.localeCompare(b.dramaTitle, "zh-CN", { numeric: true }));

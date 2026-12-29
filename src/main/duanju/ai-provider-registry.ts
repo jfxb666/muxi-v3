@@ -1106,7 +1106,12 @@ export function exportProvidersRedactedJson(): {
         supportsReasoning: m.supportsReasoning,
         reasoningEffort: m.reasoningEffort,
       })),
-      headers: p.customHeaders,
+      headers: p.customHeaders && Object.fromEntries(
+        Object.entries(p.customHeaders).map(([name, value]) => [
+          name,
+          /(auth|key|token|secret|cookie|signature)/i.test(name) ? "[REDACTED]" : value,
+        ]),
+      ),
       extraBody: p.extraBodyJson ? (() => { try { return JSON.parse(p.extraBodyJson); } catch { return undefined; } })() : undefined,
     })),
   };

@@ -131,7 +131,8 @@ if (!hasSingleInstanceLock) {
   }
 
   app.on("second-instance", () => {
-    if (!mainWindow) {
+    if (!app.isReady()) return;
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createMainWindow();
       return;
     }

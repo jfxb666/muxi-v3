@@ -167,6 +167,19 @@ export function measureOuterEdgeMaxAlpha(
   return maxA;
 }
 
+export function buildOverlayCacheLocation(templatePngPath: string, canvasWidth: number, canvasHeight: number) {
+  const sourcePngPath = path.resolve(templatePngPath);
+  const stat = fs.statSync(sourcePngPath, { throwIfNoEntry: false });
+  if (!stat?.isFile()) throw new Error(`找不到模板图片：${sourcePngPath}`);
+  const canvas = `${canvasWidth}x${canvasHeight}`;
+  const cacheKey = crypto.createHash("sha1")
+    .update(`${sourcePngPath}|${stat.size}|${stat.mtimeMs}|${canvas}`)
+    .digest("hex").slice(0, 12);
+  const cacheDir = path.join(os.tmpdir(), "muxi-overlays", cacheKey);
+  const hardenedPngPath = path.join(cacheDir, `overlay_${canvas}.png`);
+  return { sourcePngPath, cacheKey, cacheDir, hardenedPngPath };
+}
+
 export async function hardenTemplateOverlay(options: {
   templatePngPath: string;
   outputDir?: string;
@@ -175,23 +188,11 @@ export async function hardenTemplateOverlay(options: {
   sampleVideoPath?: string | null;
   signal?: AbortSignal;
 }): Promise<OverlayPreviewDto> {
-  const sourcePngPath = path.resolve(options.templatePngPath);
-  if (!fs.existsSync(sourcePngPath)) {
-    throw new Error(`找不到模板图片：${sourcePngPath}`);
-  }
-
   const canvasW = options.canvasWidth ?? 1080;
   const canvasH = options.canvasHeight ?? 1920;
-  const fileStat = fs.statSync(sourcePngPath);
-  const cacheKey = crypto
-    .createHash("sha1")
-    .update(`${sourcePngPath}|${fileStat.size}|${fileStat.mtimeMs}|${canvasW}x${canvasH}`)
-    .digest("hex")
-    .slice(0, 12);
-
-  const outDir =
-    options.outputDir ??
-    path.join(os.tmpdir(), "muxi-overlays", cacheKey);
+  const cache = buildOverlayCacheLocation(options.templatePngPath, canvasW, canvasH);
+  const { sourcePngPath } = cache;
+  const outDir = options.outputDir ?? cache.cacheDir;
   fs.mkdirSync(outDir, { recursive: true });
 
   const decoded = await decodeImageRgba(sourcePngPath, options.signal);
@@ -299,7 +300,7 @@ export async function hardenTemplateOverlay(options: {
     minX = 0; maxX = 0; minY = 0; maxY = 0;
   }
 
-  const hardenedPngPath = path.join(outDir, `overlay_${canvasW}x${canvasH}.png`);
+  const hardenedPngPath = path.join(outDir, path.basename(cache.hardenedPngPath));
   writeRgbaPng(hardenedPngPath, canvasW, canvasH, canvas);
 
   // Build composite preview (over real video frame if provided, otherwise dark studio checkerboard)

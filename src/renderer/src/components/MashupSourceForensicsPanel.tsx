@@ -7,11 +7,14 @@ import {
   RefreshCw,
   Volume2,
 } from "lucide-react";
+import { useId } from "react";
 import type {
   MashupAiQualityMode,
   MashupPlanSessionDto,
   MashupSourceItemDto,
 } from "../../../shared/duanju-ipc";
+import { redactUiMessage } from "../../../shared/ui-error";
+import { DisabledReasonHint } from "./GateBlockerBanner";
 
 interface MashupSourceForensicsPanelProps {
   session: MashupPlanSessionDto;
@@ -49,6 +52,11 @@ export function MashupSourceForensicsPanel({
   onRerunAi,
   onUpdateSourceBoundary,
 }: MashupSourceForensicsPanelProps) {
+  const hintId = useId();
+  const busyReason = rerunningAi ? "正在重新审核成片，请稍候" : undefined;
+  const lockedReason = lockedClipNos.length > 0 && unlockedCount === 0
+    ? "当前全部成片已锁定，请先解锁再重审" : undefined;
+  const rerunReason = busyReason ?? lockedReason;
   return (
     <>
       {session.aiDegradedReason && (
@@ -64,10 +72,11 @@ export function MashupSourceForensicsPanel({
             <AlertTriangle size={16} className="shrink-0 mt-0.5" />
             <div className="space-y-0.5 min-w-0">
               <div className="font-bold">本次未成功调用云端 AI 导演，已诚实降级为本地双轨字幕求解器</div>
-              <div className="text-[12px] opacity-90 select-text">{session.aiDegradedReason}</div>
+              <div className="text-[12px] opacity-90 select-text">{redactUiMessage(session.aiDegradedReason)}</div>
               <div className="text-[11px] opacity-80">
                 提示：可先在右上角切换可用模型，再点右侧按钮一键重审，无需重扫素材。
               </div>
+              <DisabledReasonHint id={hintId} reason={lockedReason} />
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -76,13 +85,16 @@ export function MashupSourceForensicsPanel({
               onChange={(e) => onChangeRerunMode(e.target.value as MashupAiQualityMode)}
               className="ios-input px-2 py-1 text-[11.5px]"
               disabled={rerunningAi}
+              title={busyReason}
             >
               <option value="director_deep">满血 AI 导演</option>
               <option value="vision_director">视觉+文本双模态</option>
             </select>
             <button
               type="button"
-              disabled={rerunningAi || (lockedClipNos.length > 0 && unlockedCount === 0)}
+              disabled={Boolean(rerunReason)}
+              title={rerunReason}
+              aria-describedby={lockedReason ? hintId : undefined}
               onClick={() => void onRerunAi(rerunMode, lockedClipNos)}
               className="ios-btn-primary ios-press px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
             >

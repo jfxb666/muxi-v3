@@ -89,7 +89,7 @@ async function inspectRowEndOnRawPcm(
   nextSubFirstAbs: number | null;
   subFrameViolation: boolean;
   reason: string;
-}> {
+} | null> {
   const thresholdDb = noiseFloorDb + 10.0;
   const localEnd = Math.max(0.2, Math.min(ep.durationSec, row.endAbsSec - ep.absStartSec));
   const winStart = Math.max(0, localEnd - 2.5);
@@ -100,21 +100,9 @@ async function inspectRowEndOnRawPcm(
     signal,
   });
   const dbs = computeFrameDbs(pcm);
-  if (dbs.length < 4) {
-    return {
-      ok: true,
-      endAtVoiceDb: -90,
-      thresholdDb,
-      trailingSilenceSec: row.postSpeechGapSec,
-      nextVoiceAfterSec: null,
-      lastVoiceAbsSec: null,
-      nextSubFirstAbs: null,
-      subFrameViolation: false,
-      reason: "窗口采样不足，沿用预计算包络",
-    };
-  }
-
-  const cutFrame = Math.min(dbs.length - 1, Math.max(0, Math.round((localEnd - winStart) / 0.02)));
+  const cutFrame = Math.max(0, Math.round((localEnd - winStart) / 0.02));
+  // 截断窗口的最后一帧不能代替实际切点，也不能作为移动切点后的复检证据。
+  if (dbs.length < 4 || cutFrame >= dbs.length) return null;
   const endAtVoiceDb = Math.round(dbs[cutFrame] * 10) / 10;
   const atCutActive = dbs[cutFrame] > thresholdDb;
 
@@ -319,25 +307,9 @@ export async function verifyAndRepairCutPlanAudioGate(options: {
       const hasRealEndFile = endEp.hasAudio && fs.existsSync(endEp.filePath);
       const hasRealStartFile = startEp.hasAudio && fs.existsSync(startEp.filePath);
 
-      if (!hasRealEndFile) {
-        auditItems.push({
-          clipNo: row.no,
-          ok: row.audioCheckOk,
-          endAtVoiceDb: -90,
-          thresholdDb: endFloor + 10,
-          trailingSilenceSec: row.postSpeechGapSec,
-          nextVoiceAfterSec: null,
-          lastVoiceAbsSec: null,
-          startInVoice: false,
-          subFrameViolation: false,
-          reason: row.audioNote,
-        });
-        continue;
-      }
-
       // Check start boundary on round 1
       let startIssue = false;
-      if (round === 1 && hasRealStartFile) {
+      if (round === 1 && hasRealStartFile && hasRealEndFile) {
         const sCheck = await inspectRowStartOnRawPcm(row, startEp, startFloor, signal);
         const clampedNewStart = sCheck.suggestedStartAbsSec !== null
           ? Math.max(startEp.absStartSec, sCheck.suggestedStartAbsSec)
@@ -370,7 +342,29 @@ export async function verifyAndRepairCutPlanAudioGate(options: {
         }
       }
 
-      const endCheck = await inspectRowEndOnRawPcm(row, endEp, endFloor, subtitles, useSubGuard, signal);
+      const endCheck = hasRealEndFile
+        ? await inspectRowEndOnRawPcm(row, endEp, endFloor, subtitles, useSubGuard, signal)
+        : null;
+      if (!endCheck) {
+        if (hasRealEndFile) {
+          row.audioCheckOk = row.audioCheckOk && row.postSpeechGapSec >= MIN_TAIL_SILENCE_SEC;
+          row.audioNote = "尾点窗口采样不足，已回退至预计算包络，未完成原始 PCM 实测，请复检或试听";
+          if (!row.audioCheckOk) roundViolations++;
+        }
+        auditItems.push({
+          clipNo: row.no,
+          ok: row.audioCheckOk,
+          endAtVoiceDb: -90,
+          thresholdDb: endFloor + 10,
+          trailingSilenceSec: row.postSpeechGapSec,
+          nextVoiceAfterSec: null,
+          lastVoiceAbsSec: null,
+          startInVoice: startIssue,
+          subFrameViolation: false,
+          reason: row.audioNote,
+        });
+        continue;
+      }
       if (endCheck.ok) {
         // Tighten excessive trailing blank silence (>0.55s) before outro so clips never leave dead air!
         if (
@@ -383,7 +377,7 @@ export async function verifyAndRepairCutPlanAudioGate(options: {
             const oldEnd = row.endAbsSec;
             const probeRow = { ...row, endAbsSec: tightEnd };
             const recheck = await inspectRowEndOnRawPcm(probeRow, endEp, endFloor, subtitles, useSubGuard, signal);
-            if (recheck.ok) {
+            if (recheck?.ok) {
               row.endAbsSec = tightEnd;
               const loc = locateAtAbsSec(episodes, tightEnd);
               row.endEpisodeNum = loc.episode.episodeNum;
@@ -461,7 +455,7 @@ export async function verifyAndRepairCutPlanAudioGate(options: {
         const candidateEnd = Math.round(targetPad * 100) / 100;
         const probeRow = { ...row, endAbsSec: candidateEnd };
         const recheck = await inspectRowEndOnRawPcm(probeRow, endEp, endFloor, subtitles, useSubGuard, signal);
-        if (recheck.ok) {
+        if (recheck?.ok) {
           row.endAbsSec = candidateEnd;
           const loc = locateAtAbsSec(episodes, candidateEnd);
           row.endEpisodeNum = loc.episode.episodeNum;
@@ -532,7 +526,7 @@ export async function verifyAndRepairCutPlanAudioGate(options: {
                 reason: `句尾留白 +${(candEndAbs - cand.absEndSec).toFixed(2)}s`,
               };
 
-          if (recheck.ok) {
+          if (recheck?.ok) {
             if (row.endAnchorId) usedEndIds.delete(row.endAnchorId);
             usedEndTexts.delete(oldText);
             usedEndIds.add(cand.id);

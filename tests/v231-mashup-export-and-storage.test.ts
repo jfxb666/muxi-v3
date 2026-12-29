@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  BackgroundJobDto,
   CutPlanSessionDto,
   MashupClipDto,
   MashupPlanSessionDto,
@@ -20,10 +22,14 @@ import {
   formatLocalMmdd,
   rerunMashupAiReview,
 } from "../src/main/duanju/mashup-series";
+import { generateAndAttachMashupVoiceover } from "../src/main/duanju/tts-hook-synthesizer";
+import * as bundledPaths from "../src/main/media/bundled-paths";
+import { installRuntimeEnvironment } from "../src/main/media/env-bootstrap";
 import { runFfmpeg } from "../src/main/media/ffmpeg";
 import {
   closeAppStore,
   getAppSettings,
+  listJobHistory,
   listPublishedFingerprints,
   loadMashupSession,
   recordPublishedFingerprints,
@@ -31,6 +37,7 @@ import {
   saveMashupSession,
   savePlanSession,
   setStoreDataDirForTests,
+  upsertJobHistory,
 } from "../src/main/storage/app-store";
 
 // M7: 仅替换深度分析与规划两个重入口，其余 planner 工具（validateMashupPlan / resolveEffectiveDurationBounds）保持真实实现
@@ -112,6 +119,113 @@ afterEach(() => {
       // ignore temp cleanup races on Windows
     }
   }
+});
+
+describe("配音与交付持久化", () => {
+  it("相同台词的并发合成只提交胜出的 WAV，版本冲突与合成失败不影响已提交音频", async () => {
+    const tmp = initDataDir();
+    const filePath = path.join(tmp, "source.mp4");
+    const sessionId = "concurrent-voice";
+    saveMashupSession(makeSession({
+      sessionId, sourcesDir: tmp, sources: [makeSource("s", filePath)],
+      clips: [makeClip({ no: 1, sourceId: "s", filePath })],
+    }));
+    const input = { sessionId, clipNo: 1, text: "测试旁白", expectedRevision: 0 };
+    const paths: string[] = [];
+    const synthesizeAudio = async ({ outputPath }: { outputPath: string }) => {
+      paths.push(outputPath);
+      fs.writeFileSync(outputPath, "take" + paths.length);
+      if (paths.length === 3) throw new Error("合成失败");
+      return { filePath: outputPath, durationSec: 1, engine: "windows_sapi" as const };
+    };
+    const first = generateAndAttachMashupVoiceover(input, { synthesizeAudio });
+    const second = generateAndAttachMashupVoiceover(input, { synthesizeAudio });
+    const [published] = await Promise.all([first, expect(second).rejects.toThrow("版本冲突")]);
+    await expect(generateAndAttachMashupVoiceover({ ...input, expectedRevision: 1 }, { synthesizeAudio }))
+      .rejects.toThrow("合成失败");
+    expect(new Set(paths).size).toBe(3);
+    expect(paths.every((file) => !fs.existsSync(file))).toBe(true);
+    expect(loadMashupSession(sessionId)?.clips[0].voiceoverFilePath).toBe(published.filePath);
+    expect(fs.readFileSync(published.filePath, "utf8")).toBe("take1");
+    expect(fs.readdirSync(path.dirname(published.filePath))).toEqual([path.basename(published.filePath)]);
+  });
+
+  it.each(["export_mp4", "mashup_mp4"] as const)("%s 终态更新保留上次成片，显式新结果优先", (kind) => {
+    const tmp = initDataDir();
+    const job: BackgroundJobDto = {
+      jobId: "job", kind, status: "completed", dramaTitle: "测试", episodesDir: tmp,
+      stage: "mp4", percent: 100, message: "完成", createdAt: new Date().toISOString(), elapsedMs: 42,
+    };
+    const mp4Result = { outputDir: tmp, exportedFiles: [{ clipNo: 1, filePath: path.join(tmp, "1.mp4"), durationSec: 1 }] };
+    upsertJobHistory({ ...job, mp4Result });
+    upsertJobHistory({ ...job, message: "已交付", elapsedMs: 53 });
+    expect(listJobHistory()[0]).toMatchObject({ message: "已交付", elapsedMs: 53, mp4Result });
+    upsertJobHistory({ ...job, mp4Result: { ...mp4Result, exportedFiles: [] } });
+    expect(listJobHistory()[0].mp4Result?.exportedFiles).toEqual([]);
+  });
+});
+
+function mockRuntime(tmp: string) {
+  vi.spyOn(bundledPaths, "resolveUserRuntimeDir").mockReturnValue(tmp);
+  vi.spyOn(bundledPaths, "resolveFfmpegPath").mockReturnValue(path.join(tmp, "ffmpeg.exe"));
+  vi.spyOn(bundledPaths, "resolveFfprobePath").mockReturnValue(path.join(tmp, "ffprobe.exe"));
+  vi.spyOn(bundledPaths, "checkBinaryExecutable").mockReturnValue(false);
+  vi.spyOn(bundledPaths, "resolveWinOcrScriptPath").mockReturnValue(null);
+  vi.spyOn(bundledPaths, "resolveWhisperPaths").mockReturnValue(null);
+  vi.spyOn(bundledPaths, "detectJianyingExecutablePath").mockReturnValue(null);
+  vi.spyOn(bundledPaths, "detectJianyingDraftsRoot").mockReturnValue(path.join(tmp, "drafts"));
+  return vi.spyOn(globalThis, "fetch");
+}
+
+describe("媒体引擎安装", () => {
+  it("相同安装请求单飞，拒绝跨域与降级重定向，校验失败不解压且释放安装锁", async () => {
+    const tmp = initDataDir();
+    const fetchMock = mockRuntime(tmp);
+    const digest = crypto.createHash("sha256").update("archive").digest("hex");
+    const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
+    fetchMock.mockResolvedValueOnce(redirect("https://github.com.example.org/bad"))
+      .mockResolvedValueOnce(redirect("http://github.com/bad"));
+    const first = installRuntimeEnvironment({ components: ["ffmpeg"] });
+    expect(installRuntimeEnvironment({ components: ["ffmpeg"] })).toBe(first);
+    expect((await first).failed[0].error).toContain("不受信任");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.every(([, init]) => init?.redirect === "manual")).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(new Response(digest))
+      .mockResolvedValueOnce(new Response("corrupt"))
+      .mockResolvedValueOnce(new Response(digest + "  ffmpeg-master-latest-win64-gpl.zip"))
+      .mockResolvedValueOnce(new Response("corrupt"));
+    const failed = await installRuntimeEnvironment({ components: ["ffmpeg"] });
+    expect(failed.failed[0].error).toContain("SHA-256");
+    expect(fs.readdirSync(path.join(tmp, "ffmpeg"))).toEqual([]);
+
+    fetchMock.mockResolvedValueOnce(new Response("missing", { status: 404 }))
+      .mockResolvedValueOnce(new Response(digest + "  ffmpeg-master-latest-win64-gpl.zip"))
+      .mockResolvedValueOnce(redirect("https://release-assets.githubusercontent.com/archive"))
+      .mockResolvedValueOnce(new Response("archive"));
+    const verified = await installRuntimeEnvironment({
+      components: ["ffmpeg"],
+      onProgress(event) {
+        if (event.stage === "extracting") throw new Error("已校验，测试停止解压");
+      },
+    });
+    expect(verified.failed[0].error).toBe("已校验，测试停止解压");
+    expect(fetchMock.mock.calls[8][0]).toContain("ffmpeg-master-latest-win64-gpl.zip");
+  });
+
+  it("输出流打开失败时捕获错误并清理下载，不产生未处理的 error 事件", async () => {
+    const tmp = initDataDir();
+    const part = path.join(tmp, "ffmpeg", "ffmpeg-download.zip.part");
+    fs.mkdirSync(part, { recursive: true });
+    const digest = crypto.createHash("sha256").update("archive").digest("hex");
+    mockRuntime(tmp).mockResolvedValueOnce(new Response(digest))
+      .mockResolvedValueOnce(new Response("archive"))
+      .mockResolvedValueOnce(new Response(digest + " *ffmpeg-master-latest-win64-gpl.zip"))
+      .mockResolvedValueOnce(new Response("archive"));
+    const result = await installRuntimeEnvironment({ components: ["ffmpeg"] });
+    expect(result.failed[0].error).toMatch(/EISDIR|EPERM|EACCES/);
+    expect(fs.statSync(part).isDirectory()).toBe(true);
+  });
 });
 
 function makeSource(

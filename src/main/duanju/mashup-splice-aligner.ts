@@ -233,8 +233,11 @@ export async function compute10HzEnergyVector(
       out[i] = Math.sqrt(sum / hop);
     }
     return out;
-  } catch {
-    return new Float32Array(0);
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.message === "TASK_CANCELLED")) {
+      throw new Error("TASK_CANCELLED");
+    }
+    throw err;
   }
 }
 

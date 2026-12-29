@@ -36,6 +36,7 @@ export function useReviewShortcuts<T extends { no: number }>(actions: ReviewShor
         const next = index + (key === "arrowdown" ? 1 : -1);
         select(visible[Math.max(0, Math.min(next, visible.length - 1))].no);
       } else if (key === " ") {
+        if (target?.closest?.("button, a, summary, [role='button'], [role='link'], audio, video")) return;
         event.preventDefault();
         if (event.repeat) return;
         const clip = visible[index] ?? visible[0];

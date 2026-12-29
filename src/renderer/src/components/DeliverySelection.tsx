@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import type { CutRowDto, EnvironmentStatusDto, MashupClipDto } from "../../../shared/duanju-ipc";
 import { fmtMinSec } from "./AppleUi";
 
@@ -9,61 +9,81 @@ interface DeliverySelectionProps {
   onToggle: (no: number) => void;
   onTrial: (no: number) => Promise<void>;
   validationBlocked?: boolean;
+  disabledReason?: string;
+  trialReason?: (no: number) => string | undefined;
   children?: ReactNode;
 }
 
 export function DeliverySelection({
-  clips, selected, onSelect, onToggle, onTrial, validationBlocked, children,
+  clips, selected, onSelect, onToggle, onTrial, validationBlocked, disabledReason, trialReason, children,
 }: DeliverySelectionProps) {
-  const checked = clips.filter((clip) => selected.includes(clip.no));
-  const blocked = checked.filter((clip) => clip.health?.status === "blocked");
+  const id = useId();
+  const reason = disabledReason || (validationBlocked ? "请先返回审片解决冲突" : undefined);
+  const hint = reason ? id : undefined;
+  const selectedNos = new Set(selected);
+  const checked = clips.filter((clip) => selectedNos.has(clip.no));
+  const rowReason = (clip: CutRowDto | MashupClipDto) => trialReason?.(clip.no)
+    || (clip.health?.status === "blocked" ? "体检未通过，请返回审片修复" : undefined);
+  const blocked = checked.filter(rowReason);
   const duration = checked.reduce((sum, clip) => sum + clip.totalDurationSec, 0);
   return (
     <section className="delivery-selection" aria-label="选择要渲染的成片">
-      <div className="selection-tools">
+      {reason && <p id={id} className="text-[color:var(--ios-label-2)]">{reason}</p>}
+      <fieldset disabled={Boolean(reason)} aria-describedby={hint} className="selection-tools min-w-0">
         <strong>已选 {checked.length} / {clips.length} 条</strong>
-        <button type="button" onClick={() => onSelect(clips.map((clip) => clip.no))}>全选</button>
+        <button type="button" aria-describedby={hint} onClick={() => onSelect(clips.filter((clip) => !rowReason(clip)).map((clip) => clip.no))}>全选可导出条目</button>
         {children}
-        <button type="button" onClick={() => onSelect([])}>清空</button>
-      </div>
+        <button type="button" aria-describedby={hint} onClick={() => onSelect([])}>清空</button>
+      </fieldset>
       <div className="selection-list ios-scroll">
         {clips.map((clip) => {
-          const isBlocked = clip.health?.status === "blocked";
+          const localReason = !reason && rowReason(clip);
+          const message = reason || localReason || undefined;
+          const reasonId = localReason ? `${id}-clip-${clip.no}` : hint;
+          const checked = selectedNos.has(clip.no);
+          // Keep an invalid checked row removable so the user can narrow a partial export.
+          const disabled = Boolean(reason || (!checked && localReason));
           return (
-            <div key={clip.no} data-blocked={isBlocked} className="selection-row">
+            <div key={clip.no} tabIndex={-1} data-blocked={Boolean(localReason)} className="selection-row flex-wrap">
               <label>
                 <input
                   type="checkbox"
-                  checked={selected.includes(clip.no)}
+                  checked={checked}
+                  data-clip-no={clip.no}
+                  disabled={disabled}
+                  aria-describedby={reasonId}
                   onChange={() => onToggle(clip.no)}
                 />
                 <span className="font-mono">#{String(clip.no).padStart(2, "0")}</span>
                 <span className="truncate flex-1" title={clip.title}>{clip.title}</span>
-                {isBlocked ? <strong className="tone-danger">拦截</strong>
+                {localReason ? <strong className="tone-danger">拦截</strong>
                   : "directorQuality" in clip && clip.directorQuality &&
                     <span>导演 {clip.directorQuality.totalScore}</span>}
                 <span className="font-mono">{fmtMinSec(clip.totalDurationSec)}</span>
               </label>
               <button
                 type="button"
-                disabled={validationBlocked || isBlocked}
+                disabled={Boolean(message)}
+                aria-describedby={reasonId}
+                aria-label={`试导此条 · 第 ${clip.no} 条 MP4`}
                 onClick={() => void onTrial(clip.no)}
-                title={validationBlocked ? "请先返回审片解决冲突" : `单独试导第 ${clip.no} 条 MP4`}
+                title={message || `单独试导第 ${clip.no} 条 MP4`}
                 className="ios-btn-glass"
               >
                 试导此条
               </button>
+              {localReason && <span id={reasonId} className="basis-full tone-danger">{localReason}</span>}
             </div>
           );
         })}
       </div>
       <div className="selection-tools" role="status">
         <span>{checked.length ? `预计成片总长 ${fmtMinSec(duration)}` : "请勾选要导出的成片"}</span>
-        {blocked.length > 0 && (
+        {!reason && blocked.length > 0 && (
           <button
             type="button"
             className="tone-danger"
-            onClick={() => onSelect(checked.filter((c) => c.health?.status !== "blocked").map((c) => c.no))}
+            onClick={() => onSelect(checked.filter((c) => !rowReason(c)).map((c) => c.no))}
           >
             取消勾选 {blocked.length} 条被拦截成片
           </button>

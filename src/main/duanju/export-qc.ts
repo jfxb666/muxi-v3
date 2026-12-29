@@ -15,14 +15,15 @@ function runQcScanStderr(
   args: string[],
   timeoutMs = 15_000,
   signal?: AbortSignal,
-): Promise<{ ok: boolean; stderr: string; timedOut: boolean }> {
+): Promise<{ ok: boolean; stderr: string; timedOut: boolean; truncated: boolean }> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
-      resolve({ ok: false, stderr: "", timedOut: false });
+      resolve({ ok: false, stderr: "", timedOut: false, truncated: false });
       return;
     }
     let settled = false;
     let stderr = "";
+    let truncated = false;
     const proc = spawn(resolveFfmpegPath(), args, { windowsHide: true });
 
     const finish = (ok: boolean, timedOut: boolean) => {
@@ -30,31 +31,28 @@ function runQcScanStderr(
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      resolve({ ok, stderr, timedOut });
+      resolve({ ok, stderr, timedOut, truncated });
     };
 
-    const onAbort = () => {
+    const stop = (timedOut: boolean) => {
+      // 先记录终止原因，避免 kill 引发的 error / close 事件覆盖超时。
+      finish(false, timedOut);
       try {
         proc.kill("SIGKILL");
       } catch {
         // ignore
       }
-      finish(false, false);
     };
+    const onAbort = () => stop(false);
     signal?.addEventListener("abort", onAbort, { once: true });
-
-    const timer = setTimeout(() => {
-      try {
-        proc.kill("SIGKILL");
-      } catch {
-        // ignore
-      }
-      finish(false, true);
-    }, timeoutMs);
+    const timer = setTimeout(() => stop(true), timeoutMs);
 
     proc.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
-      if (stderr.length > 96_000) stderr = stderr.slice(-64_000);
+      if (stderr.length > 96_000) {
+        truncated = true;
+        stderr = stderr.slice(-64_000);
+      }
     });
     proc.on("error", () => finish(false, false));
     proc.on("close", (code) => finish(code === 0, false));
@@ -158,7 +156,10 @@ export async function auditExportedMp4(options: {
     status = elevateStatus(status, "warn");
     issues.push("成片缺少音轨");
   }
-  if (expectedDurationSec > 0 && Math.abs(durationDeltaSec) > 3.5) {
+  if (!Number.isFinite(actualDurationSec) || actualDurationSec <= 0) {
+    status = elevateStatus(status, "warn");
+    issues.push("无法读取成片时长，未完成时长核验，请人工复看");
+  } else if (expectedDurationSec > 0 && Math.abs(durationDeltaSec) > 3.5) {
     status = elevateStatus(status, "warn");
     issues.push(
       `时长偏差 ${durationDeltaSec > 0 ? "+" : ""}${durationDeltaSec.toFixed(1)}s（预期 ${expectedDurationSec.toFixed(1)}s）`,
@@ -180,6 +181,10 @@ export async function auditExportedMp4(options: {
 
     const scan = await runQcScanStderr(args, 15_000, options.signal);
     if (scan.ok) {
+      if (scan.truncated) {
+        status = elevateStatus(status, "warn");
+        issues.push("黑屏扫描日志过长被截断，未完成全片核验，请人工复看");
+      }
       for (const m of scan.stderr.matchAll(/black_duration:(\d+(?:\.\d+)?)/g)) {
         const dur = Number(m[1]);
         if (Number.isFinite(dur) && dur > 0) {
@@ -208,8 +213,10 @@ export async function auditExportedMp4(options: {
         status = elevateStatus(status, "warn");
         issues.push(`检测到 ${longSilenceCount} 处长静音（≥2.8s）`);
       }
-    } else if (!options.signal?.aborted) {
-      issues.push(scan.timedOut ? "轻量画面扫描超时已跳过" : "轻量画面扫描已跳过");
+    } else {
+      status = elevateStatus(status, "warn");
+      const reason = scan.timedOut ? "超时" : options.signal?.aborted ? "已取消" : "失败";
+      issues.push(`黑屏扫描${reason}，未完成全片核验，请人工复看`);
     }
   }
 
@@ -229,6 +236,29 @@ export async function auditExportedMp4(options: {
   };
 }
 
+const UNVERIFIED_QC_ISSUE_RE = /未完成|超时|失败|已取消|截断|跳过|无法读取|未读到|未核验/;
+
+export function exportQcStatus(qc?: ExportedFileQcDto): ExportedFileQcDto["status"] {
+  // 历史回执可能把扫描跳过写进 issues，却仍保存了 pass。
+  if (!qc || (qc.status === "pass" && qc.issues?.length)) return "warn";
+  return qc.status;
+}
+
+/**
+ * Only persist/reuse receipts for completed QC checks.
+ * Failed clips are blocked; legacy pass+issues and incomplete/timed-out scans must re-run;
+ * deterministic completed warnings (e.g. a real dark outro) stay reusable to avoid -2.mp4 duplicates.
+ */
+export function isReusableExportQc(qc?: ExportedFileQcDto): boolean {
+  if (!qc) return false;
+  const status = exportQcStatus(qc);
+  if (status === "fail") return false;
+  if (status === "pass") return true;
+  if (qc.status === "pass" && qc.issues?.length) return false;
+  return Boolean(qc.hasVideo) && qc.actualDurationSec > 0
+    && qc.issues.every((issue) => !UNVERIFIED_QC_ISSUE_RE.test(issue));
+}
+
 export function summarizeExportQc(
   files: Array<{ qc?: ExportedFileQcDto }>,
 ): ExportQcSummary {
@@ -236,9 +266,9 @@ export function summarizeExportQc(
   let warned = 0;
   let failed = 0;
   for (const f of files) {
-    if (!f.qc) continue;
-    if (f.qc.status === "pass") passed++;
-    else if (f.qc.status === "warn") warned++;
+    const status = exportQcStatus(f.qc);
+    if (status === "pass") passed++;
+    else if (status === "warn") warned++;
     else failed++;
   }
   return {

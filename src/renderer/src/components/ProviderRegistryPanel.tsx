@@ -13,7 +13,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type {
   AiCustomModelEntryDto,
   AiModelInfoDto,
@@ -23,6 +23,8 @@ import type {
   AiTelemetrySummaryDto,
   MagpieDetectResultDto,
 } from "../../../shared/duanju-ipc";
+import { redactUiMessage, toSafeUiError } from "../../../shared/ui-error";
+import { DisabledReasonHint } from "./GateBlockerBanner";
 
 interface ProviderRegistryPanelProps {
   registry: AiProviderRegistryDto | null;
@@ -65,6 +67,12 @@ export function ProviderRegistryPanel({
   const [payloadText, setPayloadText] = useState("");
   const [aiTelemetry, setAiTelemetry] = useState<AiTelemetrySummaryDto | null>(null);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const magpieHintId = useId();
+  const payloadHintId = useId();
+  const busyReason = busyAction ? "正在处理提供商配置，请稍候" : undefined;
+  const magpieReason = busyReason ?? (magpieCheckedIds.length === 0 ? "请先勾选至少 1 个提供商" : undefined);
+  const payloadReason = busyReason ?? (!payloadText.trim() ? "请先粘贴导入内容" : undefined);
+  const reportError = (err: unknown) => setStatusMsg(toSafeUiError(err).safeMessage);
 
   const loadAiTelemetry = async () => {
     try {
@@ -277,12 +285,8 @@ export function ProviderRegistryPanel({
         baseUrl: editBaseUrl.trim(),
         apiKey: newKeySecret.trim() || undefined,
       });
-      if (res.ok) {
-        setFetchedRemote(res.models);
-        setStatusMsg(res.message);
-      } else {
-        setStatusMsg(res.message);
-      }
+      if (res.ok) setFetchedRemote(res.models);
+      setStatusMsg(res.message);
     } finally {
       setFetchingRemote(false);
     }
@@ -382,6 +386,12 @@ export function ProviderRegistryPanel({
     }
   };
 
+  const handleResetAiTelemetry = async () => {
+    const res = await window.muxi.resetAiTelemetry();
+    setStatusMsg(`已清空 ${res.cleared} 条历史 AI 调用统计记录`);
+    await loadAiTelemetry();
+  };
+
   const configuredCount = providers.filter((p) => p.keys.some((k) => k.hasKey)).length;
   const totalModels = providers.reduce((acc, p) => acc + p.models.length, 0);
   const filteredRemote = fetchedRemote.filter((m) =>
@@ -411,9 +421,9 @@ export function ProviderRegistryPanel({
           <button
             type="button"
             disabled={busyAction}
-            onClick={() => void handleDetectLocalMagpie()}
+            title={busyReason ?? "只读读取本机 ~/.config/magpie/providers.json，勾选后加密导入 MUXI"}
+            onClick={() => void handleDetectLocalMagpie().catch(reportError)}
             className="ios-btn-tinted ios-press px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1"
-            title="只读读取本机 ~/.config/magpie/providers.json，勾选后加密导入 MUXI"
           >
             <Download size={11} />
             <span>从本机 Magpie 导入</span>
@@ -428,7 +438,7 @@ export function ProviderRegistryPanel({
           </button>
           <button
             type="button"
-            onClick={() => void handleExportRedactedJson()}
+            onClick={() => void handleExportRedactedJson().catch(reportError)}
             className="ios-btn-glass ios-press px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1"
           >
             <Upload size={11} />
@@ -469,11 +479,12 @@ export function ProviderRegistryPanel({
                     <input
                       type="checkbox"
                       checked={checked}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const nextChecked = e.target.checked;
                         setMagpieCheckedIds((prev) =>
-                          e.target.checked ? [...prev, item.id] : prev.filter((x) => x !== item.id),
-                        )
-                      }
+                          nextChecked ? [...prev, item.id] : prev.filter((x) => x !== item.id),
+                        );
+                      }}
                     />
                     <span className="font-semibold truncate">{item.name}</span>
                     <span className="font-mono text-[10.5px] truncate" style={{ color: "var(--ios-label-3)" }}>
@@ -487,11 +498,14 @@ export function ProviderRegistryPanel({
               );
             })}
           </div>
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <DisabledReasonHint id={magpieHintId} reason={magpieReason} />
             <button
               type="button"
-              disabled={busyAction || magpieCheckedIds.length === 0}
-              onClick={() => void handleConfirmMagpieImport()}
+              disabled={Boolean(magpieReason)}
+              title={magpieReason}
+              aria-describedby={magpieReason ? magpieHintId : undefined}
+              onClick={() => void handleConfirmMagpieImport().catch(reportError)}
               className="ios-btn-primary ios-press px-4 py-1.5 text-[12px] font-semibold disabled:opacity-40"
             >
               确认加密导入已选 ({magpieCheckedIds.length})
@@ -513,7 +527,8 @@ export function ProviderRegistryPanel({
             placeholder='https://usemagpie.ai/import#name=中转站&chat=https://api.example.com/v1&key=sk-...&models=model-a,model-b  或粘贴 JSON'
             className="ios-input w-full p-2.5 text-[11.5px] font-mono select-text"
           />
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <DisabledReasonHint id={payloadHintId} reason={payloadReason} />
             <button
               type="button"
               onClick={() => setShowPayloadImport(false)}
@@ -523,8 +538,10 @@ export function ProviderRegistryPanel({
             </button>
             <button
               type="button"
-              disabled={busyAction || !payloadText.trim()}
-              onClick={() => void handleImportPayload()}
+              disabled={Boolean(payloadReason)}
+              title={payloadReason}
+              aria-describedby={payloadReason ? payloadHintId : undefined}
+              onClick={() => void handleImportPayload().catch(reportError)}
               className="ios-btn-primary ios-press px-4 py-1 text-[11.5px] font-semibold disabled:opacity-40"
             >
               立即解析并导入
@@ -538,7 +555,7 @@ export function ProviderRegistryPanel({
         <div className="col-span-4 ios-subcard p-2 space-y-1 max-h-[460px] overflow-y-auto ios-scroll">
           <button
             type="button"
-            onClick={() => void handleCreateCustomProvider()}
+            onClick={() => void handleCreateCustomProvider().catch(reportError)}
             className="w-full ios-btn-tinted ios-press px-2.5 py-1.5 rounded-xl text-[11.5px] font-semibold flex items-center justify-center gap-1 mb-1"
           >
             <Plus size={12} />
@@ -593,15 +610,16 @@ export function ProviderRegistryPanel({
                 />
                 <button
                   type="button"
-                  onClick={() => void handleSaveCurrentProvider()}
+                  onClick={() => void handleSaveCurrentProvider().catch(reportError)}
                   disabled={busyAction}
+                  title={busyReason}
                   className="ios-btn-primary ios-press px-3 py-1 text-[11.5px] font-semibold shrink-0"
                 >
                   保存此站
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleDeleteProvider()}
+                  onClick={() => void handleDeleteProvider().catch(reportError)}
                   className="ios-press p-1.5 rounded-lg shrink-0"
                   style={{ background: "var(--ios-red-tint)", color: "var(--ios-red-text)" }}
                   title={selected.kind === "custom" ? "删除此自定义提供商" : "清除此厂商密钥"}
@@ -641,7 +659,7 @@ export function ProviderRegistryPanel({
                         <span>{k.label}: {k.keyMasked || "已存"}</span>
                         <button
                           type="button"
-                          onClick={() => void handleDeleteKey(k.id)}
+                          onClick={() => void handleDeleteKey(k.id).catch(reportError)}
                           className="hover:opacity-70"
                           title="移除此密钥"
                         >
@@ -678,7 +696,8 @@ export function ProviderRegistryPanel({
                   <button
                     type="button"
                     disabled={fetchingRemote}
-                    onClick={() => void handleFetchRemoteModels()}
+                    title={fetchingRemote ? "正在拉取远端模型列表，请稍候" : undefined}
+                    onClick={() => void handleFetchRemoteModels().catch(reportError)}
                     className="ios-press text-[11px] font-semibold flex items-center gap-1"
                     style={{ color: "var(--ios-blue-text)" }}
                   >
@@ -698,13 +717,13 @@ export function ProviderRegistryPanel({
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        void handleBatchAddManualModels();
+                        void handleBatchAddManualModels().catch(reportError);
                       }
                     }}
                   />
                   <button
                     type="button"
-                    onClick={() => void handleBatchAddManualModels()}
+                    onClick={() => void handleBatchAddManualModels().catch(reportError)}
                     className="ios-btn-tinted ios-press px-2.5 py-1 text-[11px] font-semibold shrink-0"
                   >
                     + 添加模型
@@ -731,7 +750,7 @@ export function ProviderRegistryPanel({
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => void handleCycleVisionOverride(m.id)}
+                              onClick={() => void handleCycleVisionOverride(m.id).catch(reportError)}
                               className="px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-0.5"
                               style={
                                 m.supportsVision === true || m.visionVerified === true
@@ -751,7 +770,7 @@ export function ProviderRegistryPanel({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleSetRole("text", ref)}
+                              onClick={() => void handleSetRole("text", ref).catch(reportError)}
                               className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
                               style={
                                 isText
@@ -763,7 +782,7 @@ export function ProviderRegistryPanel({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleSetRole("vision", ref)}
+                              onClick={() => void handleSetRole("vision", ref).catch(reportError)}
                               className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
                               style={
                                 isVis
@@ -775,7 +794,7 @@ export function ProviderRegistryPanel({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleSetRole("fallback", ref)}
+                              onClick={() => void handleSetRole("fallback", ref).catch(reportError)}
                               className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
                               style={
                                 isFb
@@ -788,7 +807,7 @@ export function ProviderRegistryPanel({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleTestModel(m.id)}
+                              onClick={() => void handleTestModel(m.id).catch(reportError)}
                               className="px-1.5 py-0.5 rounded text-[10px] font-medium"
                               style={{ background: "var(--ios-inset)", color: "var(--ios-blue-text)" }}
                             >
@@ -796,7 +815,7 @@ export function ProviderRegistryPanel({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleRemoveModel(m.id)}
+                              onClick={() => void handleRemoveModel(m.id).catch(reportError)}
                               className="px-1 text-[11px]"
                               style={{ color: "var(--ios-label-3)" }}
                               title="移出此模型"
@@ -833,7 +852,7 @@ export function ProviderRegistryPanel({
                           <button
                             key={rm.id}
                             type="button"
-                            onClick={() => void handleToggleRemoteModel(rm.id)}
+                            onClick={() => void handleToggleRemoteModel(rm.id).catch(reportError)}
                             className="w-full text-left px-2 py-1 rounded-lg flex items-center justify-between text-[11px]"
                             style={{
                               background: added ? "var(--ios-blue-tint)" : "transparent",
@@ -934,11 +953,7 @@ export function ProviderRegistryPanel({
             {aiTelemetry && aiTelemetry.totalCalls > 0 && (
               <button
                 type="button"
-                onClick={async () => {
-                  const res = await window.muxi.resetAiTelemetry();
-                  setStatusMsg(`已清空 ${res.cleared} 条历史 AI 调用统计记录`);
-                  await loadAiTelemetry();
-                }}
+                onClick={() => void handleResetAiTelemetry().catch(reportError)}
                 className="ios-btn-glass px-2 py-0.5 text-[10.5px]"
               >
                 清空统计
@@ -981,10 +996,11 @@ export function ProviderRegistryPanel({
 
       {statusMsg && (
         <div
+          role="status"
           className="rounded-xl px-3 py-2 text-[11.5px] font-medium"
           style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
         >
-          {statusMsg}
+          {redactUiMessage(statusMsg)}
         </div>
       )}
     </div>
