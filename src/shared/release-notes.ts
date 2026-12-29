@@ -19,6 +19,45 @@ export interface ReleaseNoteEntry {
  */
 export const MUXI_RELEASE_HISTORY: readonly ReleaseNoteEntry[] = [
   {
+    version: "2.5.0",
+    date: "2026-12-29",
+    title: "统一双入口工作台、交付预检中心与全链路零原始错误加固",
+    tier: "minor",
+    summary:
+      "统一双入口壳层与快速/专业模式，加入审片 Triage、交付预检与回执中心，并完成 P0/P1/P2 全量加固、安全错误契约与全门禁验证。",
+    sections: [
+      {
+        heading: "统一双入口工作台与快速/专业模式",
+        items: [
+          "引入 WorkflowShell 与 HomeLaunchpad，统一短剧与混剪双入口工作台壳层，支持快速模式与专业模式切换。",
+          "Step 1 支持保值折叠与可修复门禁，折叠或切换步骤时保留已填参数，可修复门禁直接定位问题项。",
+        ],
+      },
+      {
+        heading: "审片 Triage 工作台与音频口径统一",
+        items: [
+          "新增 ReviewTriageBar，支持全批计数、问题优先筛选与锁定保护，锁定条目在筛选与批量操作中保持冻结。",
+          "统一混剪音频四态分类，补齐原片自由精剪音频失效与 PCM 诚实提示，避免静默误判。",
+        ],
+      },
+      {
+        heading: "交付预检、回执中心与导出防线",
+        items: [
+          "新增 DeliveryPreflightPanel，支持原片缺失片尾预检与 JobDock 50 部批量勾选，审计包路径安全并实现主辅分离。",
+          "完成 P0-01~04 加固：重排不丢新会话、异步衍生换尾串行写锁、原片整批校验并兼容合法同开头 2 条变体。",
+          "MP4 质检失败禁止发布、禁止回执、禁止写入指纹，且确定性告警可复用。",
+        ],
+      },
+      {
+        heading: "安全错误契约与工程门禁",
+        items: [
+          "新增 src/shared/ui-error.ts 与 handleTrusted 统一边界，诊断包白名单脱敏，渲染层原始错误透传由 135 降至 0，疑似哑禁用由 67 降至 1。",
+          "单测 314 / 集成 195 / 媒体 118 / Golden 99.8+100 / 打包三步 E2E 全部门禁通过。",
+        ],
+      },
+    ],
+  },
+  {
     version: "2.4.0",
     date: "2026-12-28",
     title: "三主题工作台、任务恢复与安全导出",

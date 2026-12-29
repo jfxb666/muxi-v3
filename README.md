@@ -1,11 +1,11 @@
-# MUXI 短剧快剪 (v2.4.0)
+# MUXI 短剧快剪 (v2.5.0)
 
 **人人可用的本地化短剧批量剪辑桌面工具**（Windows · Electron + React + TypeScript + 内置 FFmpeg + Windows 原生离线字幕 OCR）。
 
 无需配置环境变量、无需安装 Python、无需必填 API Key：
 **拖入短剧分集文件夹（+ 可选模板 PNG + 片尾文件夹）→ 自动识别画面台词并卡准“句尾 + 最短静音” → 秒级生成 15 条可编辑多时间线剪映草稿（或直接渲染 MP4 成片）。**
 
-> 当前版本是 `v2.4.0`。历史重型工作台（v0.3.0）已完整归档于分支 `archive/v0.3.0-2026-12-14` 与 `fix/muxi-review-remediations-v1`。
+> 当前版本是 `v2.5.0`。历史重型工作台（v0.3.0）已完整归档于分支 `archive/v0.3.0-2026-12-14` 与 `fix/muxi-review-remediations-v1`。
 
 ## 核心特性
 
@@ -36,7 +36,7 @@ npm run eval:golden    # 隔离临时数据目录，运行混剪与短剧切片�
 npm run eval:golden:real # 在独立临时目录中离线分析 golden/labels.json 对应的本地素材
 npm run eval:golden:compare # 在真实素材评测中加入混剪 AI 导演对比，可能发生云端调用及费用
 npm run electron:dev   # 启动桌面端开发热更新预览
-npm run dist           # 本地打包 Windows 安装包 out/MUXI-Setup-2.4.0.exe
+npm run dist           # 本地打包 Windows 安装包 out/MUXI-Setup-2.5.0.exe
 ```
 
 ## 任务恢复与交付核对
