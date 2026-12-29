@@ -61,6 +61,9 @@ export function useSeriesPreview(sessionId: string, onToast?: (message: string, 
   const [loadingAudioKey, setLoadingAudioKey] = useState<string | null>(null);
   const [loadingVideoKey, setLoadingVideoKey] = useState<string | null>(null);
   const [videoPreview, setVideoPreview] = useState<PreviewClipVideoResultDto | null>(null);
+  const [inlineVideoPreview, setInlineVideoPreview] = useState<PreviewClipVideoResultDto | null>(null);
+  const [loadingInlineVideo, setLoadingInlineVideo] = useState(false);
+  const inlineActiveRef = useRef(false);
   const [lightboxFrame, setLightboxFrame] = useState<
     (PreviewClipFrameResultDto & { row: CutRowDto; part: "open" | "end" }) | null
   >(null);
@@ -68,36 +71,38 @@ export function useSeriesPreview(sessionId: string, onToast?: (message: string, 
   const playback = usePreviewPlayback(sessionId);
   const audioCacheRef = useRef(new Map<string, string>());
 
-  const resetLoading = useCallback(() => {
+  const resetPreview = useCallback(() => {
+    inlineActiveRef.current = false;
     setPlayingKey(null);
     setLoadingAudioKey(null);
     setLoadingVideoKey(null);
     setLoadingFrame(false);
-  }, []);
-
-  const stopAudioPlayback = () => {
-    playback.cancel();
-    resetLoading();
-  };
-
-  const closePreview = () => {
-    stopAudioPlayback();
     setVideoPreview(null);
     setLightboxFrame(null);
+    setInlineVideoPreview(null);
+    setLoadingInlineVideo(false);
+  }, []);
+
+  const closePreview = () => {
+    playback.cancel();
+    resetPreview();
+  };
+
+  const clearInlineVideo = () => {
+    // 选片引发的清理可能晚于新一条的试听或弹窗请求。
+    if (inlineActiveRef.current) closePreview();
   };
 
   useLayoutEffect(() => {
     const cache = audioCacheRef.current;
-    resetLoading();
-    setVideoPreview(null);
-    setLightboxFrame(null);
+    resetPreview();
     return () => cache.clear();
-  }, [sessionId, resetLoading]);
+  }, [sessionId, resetPreview]);
 
   const handleOpenHdFrame = async (row: CutRowDto, part: "open" | "end") => {
     const request = playback.begin(sessionId);
     if (!request) return;
-    resetLoading();
+    resetPreview();
     setLoadingFrame(true);
     try {
       const res = await window.muxi.previewClipFrame({ sessionId, clipNo: row.no, part });
@@ -112,12 +117,12 @@ export function useSeriesPreview(sessionId: string, onToast?: (message: string, 
   const handleToggleAudio = async (row: CutRowDto, part: "open" | "end") => {
     const playKey = `${row.no}-${part}`;
     if (playingKey === playKey) {
-      stopAudioPlayback();
+      closePreview();
       return;
     }
     const request = playback.begin(sessionId);
     if (!request) return;
-    resetLoading();
+    resetPreview();
     const cacheKey = `${sessionId}-${row.no}-${part}-${row.startAbsSec.toFixed(2)}-${row.endAbsSec.toFixed(2)}`;
     const cache = audioCacheRef.current;
     try {
@@ -135,31 +140,42 @@ export function useSeriesPreview(sessionId: string, onToast?: (message: string, 
       setPlayingKey(playKey);
       await request.play(dataUrl, () => setPlayingKey(null));
     } catch {
-      if (request.isCurrent()) stopAudioPlayback();
+      if (request.isCurrent()) closePreview();
     }
   };
 
-  const handleOpenVideoPreview = async (row: CutRowDto, part: "open" | "end") => {
+  const playVideo = async (clipNo: number, part: "open" | "end", inline: boolean) => {
     const request = playback.begin(sessionId);
     if (!request) return;
-    resetLoading();
-    setLoadingVideoKey(`${row.no}-${part}`);
+    resetPreview();
+    inlineActiveRef.current = inline;
+    if (inline) setLoadingInlineVideo(true);
+    else setLoadingVideoKey(`${clipNo}-${part}`);
     try {
-      const res = await window.muxi.previewClipVideo({ sessionId, clipNo: row.no, part });
-      if (request.isCurrent()) setVideoPreview(res);
+      const res = await window.muxi.previewClipVideo({ sessionId, clipNo, part });
+      if (!request.isCurrent()) return;
+      if (inline) setInlineVideoPreview(res);
+      else setVideoPreview(res);
     } catch (err) {
       if (!request.isCurrent()) return;
+      inlineActiveRef.current = false;
       onToast?.(
         `生成 5 秒音画试看失败：${toSafeUiError(err).safeMessage}`,
         "warn",
       );
     } finally {
-      if (request.isCurrent()) setLoadingVideoKey(null);
+      if (request.isCurrent()) {
+        if (inline) setLoadingInlineVideo(false);
+        else setLoadingVideoKey(null);
+      }
     }
   };
+  const handleOpenVideoPreview = (row: CutRowDto, part: "open" | "end") => playVideo(row.no, part, false);
+  const handlePlayInlineVideo = (clipNo: number, part: "open" | "end") => playVideo(clipNo, part, true);
 
   return {
     playingKey, loadingAudioKey, loadingVideoKey, videoPreview, lightboxFrame, loadingFrame, closePreview,
-    handleOpenHdFrame, handleToggleAudio, handleOpenVideoPreview, stopAudioPlayback,
+    handleOpenHdFrame, handleToggleAudio, handleOpenVideoPreview, stopAudioPlayback: closePreview,
+    inlineVideoPreview, loadingInlineVideo, handlePlayInlineVideo, clearInlineVideo,
   };
 }

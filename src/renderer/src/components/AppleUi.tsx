@@ -1,5 +1,5 @@
 import { Check, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { CutRowDto, ProgressEventDto } from "../../../shared/duanju-ipc";
 import { CinemaWaveBars, MuxiPrismOrb } from "./CinematicLoader";
@@ -22,54 +22,52 @@ export interface SegmentOption<T extends string | number> {
   value: T;
   label: string;
   disabled?: boolean;
+  disabledReason?: string;
   done?: boolean;
 }
 
-/**
- * 原生 iOS 风格绿色弹簧拨动开关（用于模板 / 片尾显式开关）。
- */
+/** 显式切换模板或片尾。调用方可提供与当前任务对应的禁用原因。 */
 export function AppleSwitch({
   checked,
   onChange,
   ariaLabel,
   disabled,
+  disabledReason,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   ariaLabel: string;
   disabled?: boolean;
+  disabledReason?: string;
 }) {
-  return (
+  const hint = useId();
+  const control = (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
+      aria-describedby={disabled ? hint : undefined}
       disabled={disabled}
       onClick={() => !disabled && onChange(!checked)}
-      className="relative inline-flex h-[24px] w-[42px] shrink-0 items-center rounded-full p-[2px] transition-colors duration-200 disabled:opacity-40"
-      style={{
-        background: checked ? "var(--ios-green)" : "var(--ios-segment-track)",
-        boxShadow: checked
-          ? "inset 0 0 0 0.5px rgba(0, 0, 0, 0.08)"
-          : "inset 0 0 0 1px var(--ios-separator)",
-      }}
+      className="studio-switch"
     >
-      <span
-        aria-hidden="true"
-        className="pointer-events-none block h-[20px] w-[20px] rounded-full bg-white"
-        style={{
-          transform: `translateX(${checked ? 18 : 0}px)`,
-          boxShadow: "0 2px 5px rgba(0, 0, 0, 0.22), 0 0.5px 1px rgba(0, 0, 0, 0.12)",
-          transition: "transform 240ms var(--ease-spring)",
-        }}
-      />
+      <span aria-hidden="true" />
     </button>
+  );
+  if (!disabled) return control;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      {control}
+      <span id={hint} className="text-[12px] text-[color:var(--ios-label-2)] [overflow-wrap:anywhere]">
+        {disabledReason || "当前配置下无法切换"}
+      </span>
+    </span>
   );
 }
 
 /**
- * 纯正 iOS Segmented Control：带弹簧物理位移滑块；未命中任何档位时优雅隐藏滑块。
+ * 未命中档位时隐藏滑块，键盘切换跳过禁用项。
  */
 export function AppleSegmentedControl<T extends string | number>({
   options,
@@ -86,6 +84,7 @@ export function AppleSegmentedControl<T extends string | number>({
   steps?: boolean;
   ariaLabel?: string;
 }) {
+  const groupId = useId();
   const activeIdx = options.findIndex((o) => o.value === value);
   const hasMatch = activeIdx >= 0;
   const count = Math.max(1, options.length);
@@ -95,7 +94,7 @@ export function AppleSegmentedControl<T extends string | number>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="segment-control relative grid items-center rounded-full p-[3px] select-none"
+      className="segment-control relative grid items-stretch p-[3px] select-none"
       onKeyDown={(event) => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
@@ -114,10 +113,9 @@ export function AppleSegmentedControl<T extends string | number>({
         background: "var(--ios-segment-track)",
       }}
     >
-      {/* 弹簧位移白/玻璃滑块（无匹配值时收起隐藏，杜绝幽灵选中态） */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-full"
+        className="pointer-events-none absolute top-[3px] bottom-[3px]"
         style={{
           left: `${padPx}px`,
           width: `calc((100% - ${padPx * 2}px) / ${count})`,
@@ -125,13 +123,13 @@ export function AppleSegmentedControl<T extends string | number>({
           opacity: hasMatch ? 1 : 0,
           background: "var(--ios-segment-thumb)",
           boxShadow: "var(--ios-segment-shadow)",
-          transition:
-            "transform 280ms var(--ease-spring), opacity 180ms var(--ease-spring), background-color 200ms var(--ease-spring)",
+          transition: "transform 160ms var(--ease-spring), opacity 120ms ease",
         }}
       />
 
-      {options.map((opt) => {
+      {options.map((opt, index) => {
         const isActive = opt.value === value;
+        const hint = opt.disabled ? `${groupId}-hint-${index}` : undefined;
         return (
           <button
             key={String(opt.value)}
@@ -139,15 +137,16 @@ export function AppleSegmentedControl<T extends string | number>({
             role="tab"
             aria-selected={isActive}
             aria-current={steps && isActive ? "step" : undefined}
-            aria-label={steps ? opt.label : undefined}
+            aria-label={steps || opt.disabled ? opt.label : undefined}
+            aria-describedby={hint}
             tabIndex={!hasMatch || isActive || options[activeIdx]?.disabled ? 0 : -1}
             disabled={opt.disabled}
             onClick={() => !opt.disabled && onChange(opt.value)}
-            className={`relative z-10 flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-medium transition-colors disabled:opacity-40 ${
-              size === "sm" ? "px-3.5 py-1.5 text-[12px]" : "px-3.5 py-1.5 text-[12.5px]"
+            className={`relative z-10 flex min-w-0 items-center justify-center gap-1 font-medium transition-colors [overflow-wrap:anywhere] ${
+              size === "sm" ? "py-1 text-[12px]" : "py-1.5 text-[12.5px]"
             }`}
             style={{
-              color: isActive ? "var(--ios-label)" : "var(--ios-label-2)",
+              color: opt.disabled ? "var(--ios-disabled-fg)" : isActive ? "var(--ios-label)" : "var(--ios-label-2)",
             }}
           >
             {steps ? (
@@ -162,7 +161,10 @@ export function AppleSegmentedControl<T extends string | number>({
                 <Check size={9} strokeWidth={3} />
               </span>
             )}
-            <span>{steps ? opt.label.replace(/^\d+\.\s*/, "") : opt.label}</span>
+            <span>
+              {steps ? opt.label.replace(/^\d+\.\s*/, "") : opt.label}
+              {hint && <span id={hint} className="block text-[12px] font-normal">{opt.disabledReason || "当前配置不支持此选项"}</span>}
+            </span>
           </button>
         );
       })}
@@ -171,7 +173,7 @@ export function AppleSegmentedControl<T extends string | number>({
 }
 
 /**
- * 原生 iPadOS / macOS UltraThick Material Modal Sheet，支持 Esc 关闭与弹簧展开。
+ * 保留原生对话框语义与 Esc 关闭。
  */
 export function AppleSheet({
   open,
@@ -214,10 +216,10 @@ export function AppleSheet({
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex items-center justify-between px-6 py-4 shrink-0"
+          className="flex items-center justify-between gap-3 px-5 py-3 shrink-0"
           style={{ borderBottom: "1px solid var(--ios-separator)" }}
         >
-          <div>
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             <h3 className="text-[16px] font-semibold tracking-tight">{title}</h3>
             {subtitle && (
               <p className="text-[12px] mt-0.5" style={{ color: "var(--ios-label-3)" }}>
@@ -229,18 +231,18 @@ export function AppleSheet({
             type="button"
             onClick={onClose}
             aria-label="关闭弹窗"
-            className="w-8 h-8 rounded-full flex items-center justify-center ios-press"
+            className="w-8 h-8 shrink-0 rounded-[var(--radius-control)] flex items-center justify-center ios-press"
             style={{ background: "var(--ios-inset)", color: "var(--ios-label-2)" }}
           >
             <X size={15} />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto ios-scroll px-6 py-5 space-y-5">{children}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto ios-scroll px-5 py-4 space-y-4">{children}</div>
 
         {footer && (
           <div
-            className="px-6 py-4 flex items-center justify-between gap-3 shrink-0"
+            className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 shrink-0"
             style={{
               borderTop: "1px solid var(--ios-separator)",
               background: "var(--ios-subcard)",
@@ -263,7 +265,7 @@ const STAGE_STEPS: Array<{ key: ProgressEventDto["stage"]; label: string }> = [
 ];
 
 /**
- * 电影级光学棱镜毛玻璃任务进度 HUD（支持一键缩小到后台并发运行）。
+ * 前台任务进度与转入后台操作。
  */
 export function AppleProgressHud({
   busyLabel,
@@ -305,37 +307,28 @@ export function AppleProgressHud({
       onClick={() => onMinimize?.()}
     >
       <div
-        className="w-full max-w-lg ios-sheet-panel p-6 space-y-5 relative overflow-hidden"
+        className="w-full max-w-lg ios-sheet-panel p-5 space-y-4 relative overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top subtle iridescent edge highlight */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0 inset-x-0 h-[2px]"
-          style={{
-            background: "linear-gradient(90deg, transparent, var(--ios-blue), var(--ios-purple), var(--ios-cyan), transparent)",
-          }}
-        />
-
-        <div className="flex items-center gap-4">
-          <MuxiPrismOrb size={72} />
+        <div className="flex items-center gap-3">
+          <MuxiPrismOrb size={52} />
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {dramaTitle && (
                 <span
-                  className="text-[11px] font-semibold px-2 py-0.5 rounded-full truncate max-w-[200px]"
+                  className="text-[12px] font-semibold px-2 py-0.5 rounded-[var(--radius-sm)] truncate max-w-full"
                   style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
                 >
                   《{dramaTitle}》
                 </span>
               )}
-              <span className="text-[11px] font-mono tabular-nums" style={{ color: "var(--ios-label-3)" }}>
+              <span className="studio-timecode">
                 已耗时 {Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, "0")}
               </span>
             </div>
             <div className="text-[15.5px] font-bold tracking-tight leading-snug">{busyLabel}</div>
             <p className="text-[12px] leading-relaxed line-clamp-2" style={{ color: "var(--ios-label-2)" }}>
-              {progress ? progress.detail || progress.message : "正在本地解码与深度分析，原视频绝不上传云端…"}
+              {progress ? progress.detail || progress.message : "正在准备任务，稍后会显示处理进度。"}
             </p>
           </div>
           {pct !== null && (
@@ -371,7 +364,7 @@ export function AppleProgressHud({
               return (
                 <div
                   key={st.key}
-                  className="rounded-xl py-1.5 px-2 text-center text-[11px] font-semibold transition-all"
+                  className="rounded-[var(--radius-sm)] py-1.5 px-1 text-center text-[12px] font-semibold transition-colors"
                   style={{
                     background: current
                       ? "var(--ios-ai-tint)"
@@ -393,17 +386,13 @@ export function AppleProgressHud({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <CinemaWaveBars count={12} />
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onCancel}
-              className="px-4 py-1.5 rounded-full text-[12px] font-medium ios-press"
-              style={{
-                background: "var(--ios-inset)",
-                color: "var(--ios-label-2)",
-              }}
+              className="ios-btn-glass px-3 py-1.5 text-[12px] font-medium ios-press"
             >
               取消任务
             </button>
@@ -411,7 +400,7 @@ export function AppleProgressHud({
               <button
                 type="button"
                 onClick={onMinimize}
-                className="ios-btn-primary ios-press px-4 py-1.5 rounded-full text-[12px] font-semibold"
+                className="ios-btn-primary ios-press px-3 py-1.5 text-[12px] font-semibold"
               >
                 缩小到后台 · 新开短剧
               </button>
@@ -424,9 +413,9 @@ export function AppleProgressHud({
 }
 
 const LANE_COLORS = [
-  "linear-gradient(90deg, #007AFF, #2D9CFF)",
-  "linear-gradient(90deg, #5856D6, #9B51E0)",
-  "linear-gradient(90deg, #21B34B, #1D9E42)",
+  "var(--studio-track-blue)",
+  "var(--studio-track-ai)",
+  "var(--studio-track-green)",
 ];
 
 /**
@@ -452,7 +441,7 @@ export function DramaCoverageTimeline({
         <span className="font-medium" style={{ color: "var(--ios-label-2)" }}>
           全剧时间轴错落分布（点击色条直达对应成片）
         </span>
-        <span className="tabular-nums font-mono" style={{ color: "var(--ios-label-3)" }}>
+        <span className="studio-timecode">
           00:00 — {fmtMinSec(safeTotal)}
         </span>
       </div>
@@ -463,7 +452,7 @@ export function DramaCoverageTimeline({
           return (
             <div
               key={laneIdx}
-              className="relative h-[22px] rounded-full overflow-hidden"
+              className="relative h-[22px] rounded-[var(--radius-sm)] overflow-hidden"
               style={{ background: "var(--ios-inset)" }}
             >
               {laneRows.map((row) => {
@@ -479,16 +468,16 @@ export function DramaCoverageTimeline({
                     type="button"
                     onClick={() => onSelectClip(row.no)}
                     title={`#${String(row.no).padStart(2, "0")} ${row.title} · 第${row.startEpisodeNum}集→第${row.endEpisodeNum}集 · 总长 ${fmtMinSec(row.totalDurationSec)}`}
-                    className="absolute top-[2px] bottom-[2px] rounded-full text-[10.5px] font-semibold flex items-center justify-center overflow-hidden ios-press tabular-nums"
+                    aria-label={`定位第 ${row.no} 条成片`}
+                    aria-pressed={selected}
+                    className="absolute top-[2px] bottom-[2px] rounded-[3px] text-[11px] font-semibold flex items-center justify-center overflow-hidden ios-press tabular-nums"
                     style={{
                       left: `${leftPct}%`,
                       width: `${widthPct}%`,
                       background: LANE_COLORS[laneIdx % LANE_COLORS.length],
                       color: "#FFFFFF",
-                      textShadow: "0 1px 2px rgba(0, 0, 0, 0.28)",
-                      opacity: highlightedNo && !selected ? 0.48 : 0.96,
                       boxShadow: selected
-                        ? "0 0 0 2px var(--ios-card-solid), 0 0 0 4px var(--ios-blue)"
+                        ? "inset 0 0 0 2px white, 0 0 0 2px var(--ios-blue-text)"
                         : "none",
                       zIndex: selected ? 5 : 1,
                     }}
@@ -539,12 +528,12 @@ export function JianyingTrackPreview({
                 <div
                   className="flex-[4] h-6 rounded-lg px-2.5 flex items-center justify-between truncate"
                   style={{
-                    background: "linear-gradient(90deg, #1E9CE6, #007AFF)",
+                    background: "var(--studio-track-blue)",
                     color: "#FFFFFF",
                   }}
                 >
                   <span className="truncate">去黑边透明 PNG（仅覆盖正片）</span>
-                  <span className="opacity-90 shrink-0 ml-1">外圈 α=0</span>
+                  <span className="shrink-0 ml-1">外圈 α=0</span>
                 </div>
                 {hasOutro && (
                   <div
@@ -577,18 +566,18 @@ export function JianyingTrackPreview({
             <div
               className="flex-[4] h-7 rounded-lg px-2.5 flex items-center justify-between truncate"
               style={{
-                background: "linear-gradient(90deg, #007AFF, #5856D6)",
+                background: "var(--studio-track-ai)",
                 color: "#FFFFFF",
               }}
             >
               <span className="truncate">跨分集无缝正片 · 句尾真静音戛然而止</span>
-              <span className="opacity-90 shrink-0 ml-1 font-mono">1.0×</span>
+              <span className="shrink-0 ml-1 font-mono">1.0×</span>
             </div>
             {hasOutro && (
               <div
                 className="flex-1 h-7 rounded-lg px-2 flex items-center justify-center truncate"
                 style={{
-                  background: "linear-gradient(90deg, #21B34B, #1D9E42)",
+                  background: "var(--studio-track-green)",
                   color: "#FFFFFF",
                 }}
               >

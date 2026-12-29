@@ -14,7 +14,9 @@ import {
   exportSessionToJianyingDraft,
   exportSessionToMp4,
   generateCutPlanSession,
+  getClipTranscriptWindow,
   getSessionRunLedger,
+  jumpClipBoundaryToAnchor,
   launchJianyingApp,
   nudgeSessionClipSentence,
   previewSessionClipAudio,
@@ -27,7 +29,9 @@ import {
   scanSeriesBatchRoot,
   spawnSessionClipVariant,
   swapSessionClipEnding,
+  updateSessionAnchorText,
   updateSessionClipRow,
+  updateSessionPackaging,
 } from "../duanju/cut-series";
 import { batchExportCompletedSessions, exportMashupAuditBundle } from "../duanju/mashup-series";
 import { exportPublishKit } from "../duanju/publish-kit";
@@ -71,6 +75,11 @@ export function registerSeriesIpcHandlers(): void {
     nudgeSessionClipSentence(parsed);
     return refreshSessionClipThumbnails(parsed.sessionId, parsed.clipNo);
   });
+
+  handleTrusted("getClipTranscriptWindow", (_event, parsed) => getClipTranscriptWindow(parsed));
+  handleTrusted("updateAnchorText", (_event, parsed) => updateSessionAnchorText(parsed));
+  handleTrusted("jumpClipToAnchor", (_event, parsed) => jumpClipBoundaryToAnchor(parsed));
+  handleTrusted("updateSeriesPackaging", (_event, parsed) => updateSessionPackaging(parsed));
 
   handleTrusted("updateClipRow", async (_event, parsed) => {
     updateSessionClipRow(parsed);

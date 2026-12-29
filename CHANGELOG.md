@@ -1,5 +1,43 @@
 # MUXI 短剧快剪 — 版本更新日志 (Changelog)
 
+## v3.0.0 (2026-12-29) · Studio Pro 暗色剪辑台、9:16 实时监看与原片爆款包装去重引擎
+
+> Studio Charcoal 暗色剪辑台与三主题升级 · 首页净化与 4 大投流场景预设 · 9:16 分屏审片台与安全区 HUD · 原片爆款包装去重引擎 · 台词快剪与 4 个新 IPC 通道
+
+### Studio Pro 暗色剪辑台与三主题升级
+- **Studio Charcoal 默认暗色**：首屏默认以 Studio Charcoal 暗色渲染，`theme-init` 与 `useMuxiWorkflow` 共享 `muxi:theme-mode` 偏好；继续完整支持浅色、深色与黄昏星海三套主题，控件、对比度、密度与焦点态统一到 Studio Pro 设计令牌。
+- **首页净化**：重构 `HomeLaunchpad` 与 `WorkflowShell`，收敛入口层级与信息密度，突出短剧切片与混剪两大主入口及 4 大投流场景预设。
+
+### 4 大投流场景预设与安全区配置
+- **场景预设**：新增 `ScenarioPresetSelector` 与 `src/shared/studio-presets.ts`，提供「抖音付费投流爆款」「快手高燃矩阵去重」「视频号/红果沉浸剧情」「剪映精修无损母本」4 套预设，一键映射去重档位、开场花字、烧录字幕、配乐音量与安全区。
+- **安全区配置**：抖音、快手、视频号三套平台安全区参数（顶部/底部/右侧避让与字幕纵向区间）同时驱动 9:16 监看 HUD 与成片花字/字幕排版。
+
+### 9:16 分屏监看与安全区 HUD
+- **共用分屏审片台**：新增 `StudioMonitorPane` 与 `.studio-split-workspace`，接入原片与混剪 Step 2；左侧可筛选队列、右侧吸顶 9:16 监看与检查器，切换条目停旧媒体并清除旧标题字幕，窄屏自动单列。
+- **安全区 HUD**：4 档平台参考线仅用于监看、鼠标事件穿透且不进入导出；横片完整等比显示不拉伸，花字与字幕避让右侧按钮带。
+
+### 原片爆款包装去重引擎
+- **可复现去重档位**：`resolveSeriesDedupParams` 按原条号生成 4 档去重（变速、等比放大、调色与颗粒、智能抽帧），智能抽帧采用 `select='gt(mod(n,17),0)'` 保留显示时间戳并按目标帧率补齐时间轴，避免缩短对白与音画漂移。
+- **3 秒开场花字与 ASS 烧录字幕**：可选 3 秒开场花字与 `viral_yellow` / `clean_white` / `cinema_gold` 三档 ASS 烧录字幕，跨集统一输出时钟，花字与字幕均避让安全区；可编辑字幕轨开关保持独立。
+- **自动闪避 BGM**：以原声侧链经 `sidechaincompress` 压低配乐并限峰，片尾不变速、不叠图文与配乐；配乐失效时明确提示重选或关闭，禁止静默导出错版。
+- **回执防误复用**：将归一化包装、实际去重参数、条号、渲染规则版本、实际花字文案、有效字幕文本与时间、配乐指纹纳入导出配方，改字、改样式或同路径替换配乐均使旧产物失效，禁止误复用。
+
+### 台词快剪串行锁与 4 个新 IPC 通道
+- **台词快剪与行内改错字**：新增 `TranscriptQuickCutPanel`，显示与条目相交台词及上下文，支持点击定位、设为开头/结尾与行内改字并同步锚点及全部引用文案；新增 `getClipTranscriptWindow`、`updateAnchorText`、`jumpClipToAnchor`、`updateSeriesPackaging` 4 个 IPC 通道，完整贯穿共享契约、Zod 校验、preload 与主进程 `handleTrusted` 注册。
+- **串行写锁**：三个写操作与既有换尾、衍生共用 `series-row-mutations.ts` 的 `withSeriesSessionWriteLock`，同会话串行合并、锁内重读校验、异常必释放，不同会话可并行。
+
+### 预览缓存与工程修复
+- **预览 LRU 缓存**：`series-preview-media.ts` 对视频与原帧分别做有界内存 LRU，同键在途请求共享一次解码，仅缓存成功结果，并按会话、素材指纹、输出尺寸与效果参数隔离键值。
+- **混剪抽帧同步修复**：`mashup-renderer.ts` 抽帧滤镜改为 `select='gt(mod(n,17),0)'` 与 `fps=30:start_time=0`，修复时间戳回退与音画漂移。
+- **长中文名截断修复**：`delivery-bundle.ts` 新增 `deliveryBaseName`，按 UTF-8 字节上限 150 截断并跳过孤立代理项，避免长中文草稿名导致交付审计包路径越界。
+- **疑似哑禁用清零**：审片与交付控件补齐禁用原因提示，`audit-product-gates` 疑似哑禁用计数降为 0。
+
+### 实测门禁
+- `npm run typecheck` 0 错误，`npm run lint` 0 警告（`--max-warnings 0`）。
+- Vitest 725/725 通过，Golden Gate 混剪 99.8 / 短剧 100。
+- `audit-product-gates` 五项风险全部为 0。
+- 本机 Windows NSIS 打包 E2E：`$env:MUXI_PACKAGED_DIR='out'; npm run test:e2e` 干净 PATH 实测 1/1 通过（退出码 0）。
+
 ## v2.5.0 (2026-12-29) · 统一双入口工作台、交付预检中心与全链路零原始错误加固
 
 > 统一双入口工作台与快速/专业模式 · 审片 Triage 与音频口径统一 · 交付预检、回执中心与导出防线 · 安全错误契约与工程门禁

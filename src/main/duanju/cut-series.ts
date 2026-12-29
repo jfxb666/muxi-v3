@@ -20,6 +20,7 @@ import type {
   RunLedgerDto,
   VisionQualityMode,
 } from "../../shared/duanju-ipc";
+import { normalizeSeriesPackagingConfig, resolveSeriesDedupParams } from "../../shared/duanju-ipc";
 import {
   getAppSettings,
   getRawApiKey,
@@ -53,7 +54,7 @@ import {
   validateCutPlan,
   verifyAndEnrichRationales,
 } from "./cut-planner";
-import { exportSessionDeliveryBundle } from "./delivery-bundle";
+import { deliveryBaseName, exportSessionDeliveryBundle } from "./delivery-bundle";
 import { exportAuditOnce, exportDraftOnce } from "./export-receipt";
 import { sanitizeJianyingDraftName } from "./jianying-draft-verifier";
 import { writeMultiTimelineJianyingDraft } from "./jianying-direct-writer";
@@ -62,6 +63,7 @@ import { exportDirectMp4Clips } from "./mp4-exporter";
 import { buildOverlayCacheLocation, hardenTemplateOverlay } from "./overlay-hardener";
 import { loadRunLedger, RunLedgerBuilder } from "./run-ledger";
 import { populateRowThumbnails } from "./series-preview-media";
+import { computeSeriesGateBounds } from "./series-row-mutations";
 import { extractDramaSubtitles } from "./subtitle-extractor";
 import { inspectDramaInputs } from "./timeline-probe";
 
@@ -85,6 +87,8 @@ export {
 export {
   computeSeriesGateBounds,
   deleteSessionClipRow,
+  getClipTranscriptWindow,
+  jumpClipBoundaryToAnchor,
   nudgeSessionClipSentence,
   refreshSeriesRowsHealthForSession,
   refreshSessionClipThumbnails,
@@ -92,7 +96,9 @@ export {
   repairSeriesRowHealth,
   spawnSessionClipVariant,
   swapSessionClipEnding,
+  updateSessionAnchorText,
   updateSessionClipRow,
+  updateSessionPackaging,
 } from "./series-row-mutations";
 
 /**
@@ -948,6 +954,8 @@ export async function generateCutPlanSession(
     execution,
     visionQualityUsed: analysisModeUsed === "vision_direct" ? visionQuality : undefined,
     pacingStrategyUsed: pacingStrategy,
+    ...(input.packaging && { packaging: normalizeSeriesPackagingConfig(input.packaging) }),
+    ...(input.scenarioPresetId && { scenarioPresetId: input.scenarioPresetId }),
     cacheHits: {
       audio: audioCacheHit,
       subtitles: subtitlesCacheHit,
@@ -1029,6 +1037,8 @@ export async function rerunSeriesAiReview(
       analysisMode: input.analysisMode ?? "auto",
       visionQuality: existing.visionQualityUsed ?? "director",
       pacingStrategy: existing.pacingStrategyUsed ?? "balanced",
+      packaging: existing.packaging,
+      scenarioPresetId: existing.scenarioPresetId,
       useAiEnhancement: true,
     },
     onProgress,
@@ -1367,11 +1377,27 @@ async function renderSessionMp4(
   assertSeriesValidationForExport(session, input.clipNumbers);
   assertSeriesOutrosAvailable(session, selectedRows);
 
+  const { dedupIntensity } = normalizeSeriesPackagingConfig(session.packaging);
+  if (dedupIntensity !== "off") {
+    const { minTotalSec, maxTotalSec } = computeSeriesGateBounds(session);
+    for (const row of selectedRows) {
+      const { speedRatio } = resolveSeriesDedupParams(dedupIntensity, row.no);
+      const outro = session.inspection.outros.find((item) => item.id === row.outroId);
+      const duration = (row.endAbsSec - row.startAbsSec) / speedRatio + (outro?.durationSec ?? 0);
+      if (duration < minTotalSec || duration > maxTotalSec) {
+        throw new Error(`第 ${row.no} 条变速后总时长 ${duration.toFixed(2)} 秒超出范围，请调整切点或减弱去重`);
+      }
+      if (row.postSpeechGapSec / speedRatio < 0.35) {
+        throw new Error(`第 ${row.no} 条变速后句尾静音不足 0.35 秒，请调整切点或减弱去重`);
+      }
+    }
+  }
+
   const targetAuditDir = resolveSeriesAuditTarget(
     input.includeAuditBundle ?? (settings.exportAuditBundleByDefault && !input.clipNumbers?.length),
     input.auditOutputDir,
     path.resolve(input.outputDir),
-    `${sanitizeJianyingDraftName(session.draftName, session.sessionId)}-交付审计包`,
+    `${deliveryBaseName(session)}-交付审计包`,
   );
   const hardenedPath = await resolveExportOverlay(session, signal);
 
@@ -1384,6 +1410,8 @@ async function renderSessionMp4(
       canvasHeight: session.inspection.dominantHeight,
       fps: session.inspection.dominantFps,
       rows: selectedRows,
+      packaging: session.packaging,
+      anchors: session.anchors,
       episodes: session.inspection.episodes,
       outros: session.inspection.outros,
       onMissingOutro: onSeriesOutroLost,

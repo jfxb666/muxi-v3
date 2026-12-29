@@ -16,7 +16,9 @@ import {
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { buildStep1Issues, DisabledReasonHint, GateBlockerBanner } from "./GateBlockerBanner";
 import { ProductionModeSwitch, Step1AdvancedSettings, useStep1Mode } from "./WorkflowShell";
+import { ScenarioPresetSelector } from "./ScenarioPresetSelector";
 import { resolveMashupDuration } from "../hooks/useMashupWorkflow";
+import { getScenarioPreset } from "../../../shared/duanju-ipc";
 import type {
   AssetBankEntryDto,
   EnvironmentStatusDto,
@@ -28,6 +30,7 @@ import type {
   MashupOutroSelectionMode,
   MashupSourceInspectionDto,
   MashupSplicePolicy,
+  ScenarioPresetId,
 } from "../../../shared/duanju-ipc";
 
 type MashupDropSlot = "sources" | "portraitOutros" | "landscapeOutros" | "outros" | null;
@@ -40,6 +43,8 @@ function extractFirstDroppedPath(e: DragEvent): string | null {
 }
 
 interface MashupStep1InputsProps {
+  activePresetId?: ScenarioPresetId | null;
+  onApplyScenarioPreset?: (presetId: ScenarioPresetId) => void;
   env: EnvironmentStatusDto | null;
   sourcesDir: string;
   setSourcesDir: (v: string) => void;
@@ -169,6 +174,19 @@ export function applyTargetExactDurationRange(
 
 export function MashupStep1Inputs(props: MashupStep1InputsProps) {
   const mode = useStep1Mode();
+  const [localPresetId, setLocalPresetId] = useState<ScenarioPresetId | null>(null);
+  const preset = getScenarioPreset(props.activePresetId === undefined ? localPresetId : props.activePresetId);
+  const applyPreset = (id: ScenarioPresetId) => {
+    if (props.activePresetId === undefined) setLocalPresetId(id);
+    if (props.onApplyScenarioPreset) return props.onApplyScenarioPreset(id);
+    const { mashup } = getScenarioPreset(id);
+    props.setClipCount(mashup.clipCount);
+    props.setMinDurationSec(mashup.minDurationSec);
+    props.setMaxDurationSec(mashup.maxDurationSec);
+    props.setDurationMode(mashup.durationMode);
+    props.setDepthMode(mashup.depthMode);
+    props.setSoftMaxOverrunSec(mashup.softMaxOverrunSec);
+  };
   const reasonId = useId();
   const outroRef = useRef<HTMLInputElement>(null);
   const [showBank, setShowBank] = useState(false);
@@ -216,8 +234,10 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
   const hookAssets = props.assetBank.filter((a) => a.kind === "hook");
   const { lower: effectiveMinSec, upper: effectiveMaxSec, latest } = resolveMashupDuration(props);
   const overrun = latest > effectiveMaxSec
-    ? `句尾可顺延至 ${fmtMmSs(latest)}` : `严禁顺延，最晚 ${fmtMmSs(latest)}`;
+    ? `句尾可顺延至 ${fmtMmSs(latest)}（+${latest - effectiveMaxSec} 秒）` : `严禁顺延，最晚 ${fmtMmSs(latest)}`;
   const durationSummary = `名义区间 ${fmtMmSs(effectiveMinSec)} – ${fmtMmSs(effectiveMaxSec)} · ${overrun}`;
+  const depthLabel = { deep_remix: "深度去重", hook_swap: "极速原画", long_mine: "长合集深挖" }[props.depthMode];
+  const durationLabel = { strict_range: "严格区间", staggered_ladder: "阶梯错落", target_exact: "精准时长" }[props.durationMode];
   const maxAvailSec = props.inspection?.estimatedMaxDurationSec ?? null;
   const usesDirector = props.useAiRanking && props.aiQualityMode !== "fast_rules";
   const durationRisk = maxAvailSec !== null && maxAvailSec < effectiveMinSec;
@@ -250,6 +270,8 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
         <h2>组合多源素材，设定成片时长</h2>
         <ProductionModeSwitch {...mode} />
       </div>
+
+      <ScenarioPresetSelector workflow="mashup" activePresetId={preset?.id} onSelect={applyPreset} />
 
       {/* Card 1: Source Footage & Outro Pool */}
       <section
@@ -1097,7 +1119,9 @@ export function MashupStep1Inputs(props: MashupStep1InputsProps) {
       <GateBlockerBanner issues={issues} reasonId={reasonId} />
       <div className="launch-bar" role="group" aria-label="混剪排片确认">
         <div role="status">
-          <strong>{props.clipCount} 条混剪 · 单条{durationSummary}</strong>
+          <strong>{preset?.label ?? "自定义场景"} · {props.clipCount} 条混剪 · {durationLabel}</strong>
+          <p>{durationSummary}</p>
+          <p>混剪包装 · {depthLabel} · {props.enableTransitionWhoosh ? "转场音效" : "无转场音效"} · {props.enableOutro ? "使用片尾" : "不使用片尾"}</p>
           <p className={durationRisk ? "tone-warn" : undefined}>
             {!props.sourcesDir.trim() ? "选择同剧素材目录后即可排片" : props.inspecting ? "正在检查可用时长…"
               : durationRisk ? "可用时长不足，请调整时长下限或补充素材"

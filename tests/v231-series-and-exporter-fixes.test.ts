@@ -1176,12 +1176,21 @@ describe("MUXI v2.3.1 Phase 1B — 短剧取消 / 精确修剪锚点 / MP4 指�
       includeContactSheets: false,
     });
     expect(bundle.files.length).toBe(4);
+    const suffixes = new Set(["-完整运行日志.md", "-排片表.md", "-plan.tsv", "-原始记录.zip"]);
     for (const f of bundle.files) {
       const resolved = path.resolve(f);
       expect(resolved.startsWith(path.resolve(outDir) + path.sep)).toBe(true);
       const base = path.basename(resolved);
       expect(base).not.toMatch(/[\x00-\x1f\x7f<>:"/\\|?*]/);
-      expect(base.startsWith(safeBase)).toBe(true);
+      expect(Buffer.byteLength(base, "utf8")).toBeLessThanOrEqual(255);
+      const suffix = [...suffixes].find((ending) => base.endsWith(ending));
+      if (!suffix) throw new Error("审计包文件后缀不符或重复");
+      suffixes.delete(suffix);
+      const prefix = base.slice(0, -suffix.length);
+      expect(prefix.trim().length).toBeGreaterThan(0);
+      expect(safeBase.startsWith(prefix)).toBe(true);
+      expect(Buffer.byteLength(prefix, "utf8")).toBeLessThanOrEqual(150);
+      expect(Buffer.from(prefix, "utf8").toString("utf8")).toBe(prefix);
       expect(fs.existsSync(resolved)).toBe(true);
       expect(fs.statSync(resolved).size).toBeGreaterThan(0);
     }

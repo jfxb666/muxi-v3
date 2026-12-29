@@ -34,8 +34,8 @@ export function SeriesClipHeader({
   );
   return (
     <>
-      <div className="clip-heading">
-        <div className="clip-identity">
+      <div className="clip-heading min-w-0">
+        <div className="clip-identity min-w-0">
           <span
             className="w-8 h-8 rounded-[11px] text-[12.5px] font-bold tabular-nums flex items-center justify-center shrink-0"
             style={{
@@ -101,7 +101,7 @@ export function SeriesClipHeader({
           />
         </div>
 
-        <div className="clip-actions" role="group" aria-label={`第 ${row.no} 条操作`}>
+        <div className="clip-actions min-w-0 flex-wrap" role="group" aria-label={`第 ${row.no} 条操作`}>
           <span
             className="px-2.5 py-1 rounded-full flex items-center gap-1 tabular-nums font-medium"
             style={{

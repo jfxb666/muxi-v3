@@ -1,9 +1,35 @@
 import type { IpcRequestKey } from "../ipc-channels";
+import {
+  SAFE_ZONE_PLATFORMS,
+  SCENARIO_PRESETS,
+  SERIES_BGM_VOLUME_DB,
+  SERIES_DEDUP_INTENSITIES,
+  SUBTITLE_BURN_IN_STYLES,
+} from "../studio-presets";
+import { HOOK_TITLE_STYLES } from "./common-types";
 import { z } from "zod";
 
 /** IPC 入参运行时 Zod 契约校验 */
 
 const identifier = z.string().trim().min(1);
+
+export const scenarioPresetIdSchema = z.enum(SCENARIO_PRESETS.map(({ id }) => id));
+
+export const seriesPackagingSchema = z.strictObject({
+  dedupIntensity: z.enum(SERIES_DEDUP_INTENSITIES),
+  enableHookTitleBanner: z.boolean(),
+  hookTitleStyle: z.enum(HOOK_TITLE_STYLES),
+  subtitleBurnInStyle: z.enum(SUBTITLE_BURN_IN_STYLES),
+  bgmFilePath: z.string().trim().min(1).refine((path) => !path.includes("\0")).nullable(),
+  bgmVolumeDb: z.number().min(SERIES_BGM_VOLUME_DB.min).max(SERIES_BGM_VOLUME_DB.max),
+  safeZonePlatform: z.enum(SAFE_ZONE_PLATFORMS),
+});
+
+export const updateSeriesPackagingSchema = z.strictObject({
+  sessionId: identifier,
+  packaging: seriesPackagingSchema,
+  scenarioPresetId: scenarioPresetIdSchema.optional(),
+});
 
 export const generatePlanInputSchema = z.object({
   episodesDir: identifier,
@@ -22,6 +48,8 @@ export const generatePlanInputSchema = z.object({
   thinkingDepth: z.enum(["fast", "deep"]).optional(),
   visionQuality: z.enum(["fast", "director"]).optional(),
   pacingStrategy: z.enum(["balanced", "front_60_40", "front_70_30"]).optional(),
+  packaging: seriesPackagingSchema.optional(),
+  scenarioPresetId: scenarioPresetIdSchema.optional(),
   skipOcr: z.boolean().optional(),
 });
 
@@ -59,6 +87,23 @@ export const nudgeClipInputSchema = z.object({
   clipNo: z.number().int().min(1),
   target: z.enum(["start", "end"]),
   direction: z.union([z.literal(-1), z.literal(1)]),
+});
+
+export const getClipTranscriptWindowSchema = z.strictObject({
+  ...clipRowActionSchema.shape,
+  contextLines: z.number().int().min(0).max(30).optional(),
+});
+
+export const updateAnchorTextSchema = z.strictObject({
+  sessionId: identifier,
+  anchorId: identifier,
+  text: identifier.max(200).refine((text) => !/[\r\n\0]/.test(text)),
+});
+
+export const jumpClipToAnchorSchema = z.strictObject({
+  ...clipRowActionSchema.shape,
+  anchorId: identifier,
+  target: nudgeClipInputSchema.shape.target,
 });
 
 export const updateClipRowSchema = z.object({
@@ -293,7 +338,7 @@ export const updateMashupClipSchema = z.object({
   enableFlashTransition: z.boolean().optional(),
   enableHookTitleBanner: z.boolean().optional(),
   hookTitleText: z.string().max(40).optional(),
-  hookTitleStyle: z.enum(["viral_yellow", "alert_red", "news_white", "cinema_gold"]).optional(),
+  hookTitleStyle: z.enum(HOOK_TITLE_STYLES).optional(),
   bgmFilePath: z.string().nullable().optional(),
   bgmVolumeDb: z.number().min(-30).max(-4).optional(),
   voiceoverFilePath: z.string().nullable().optional(),
@@ -464,6 +509,10 @@ export const ipcRequestSchemas = {
   generatePlan: generatePlanInputSchema,
   rerunSeriesAi: rerunSeriesAiSchema,
   nudgeClipSentence: nudgeClipInputSchema,
+  getClipTranscriptWindow: getClipTranscriptWindowSchema,
+  updateAnchorText: updateAnchorTextSchema,
+  jumpClipToAnchor: jumpClipToAnchorSchema,
+  updateSeriesPackaging: updateSeriesPackagingSchema,
   updateClipRow: updateClipRowSchema,
   spawnClipVariant: clipRowActionSchema,
   swapClipEnding: clipRowActionSchema,

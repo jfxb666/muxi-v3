@@ -5,7 +5,7 @@ import { locksAfterPartialBatch, reconcileLockedClipNos } from "./mashup-step2-r
 import { useReviewShortcuts } from "../hooks/useReviewShortcuts";
 import { ArrowRight, Loader2, Lock, Unlock } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import type { CutPlanSessionDto, SeriesClipPatch } from "../../../shared/duanju-ipc";
+import type { ClipTranscriptWindowDto, CutPlanSessionDto, SeriesClipPatch, SeriesPackagingConfigDto } from "../../../shared/duanju-ipc";
 import { toSafeUiError } from "../../../shared/ui-error";
 import { SeriesClipRationale } from "./SeriesClipRationale";
 import { SeriesDirectorOverview } from "./SeriesDirectorOverview";
@@ -15,6 +15,10 @@ import { VolumeGainSlider } from "./VolumeGainSlider";
 import { SeriesClipBoundaries } from "./SeriesClipBoundaries";
 import { SeriesClipHeader } from "./SeriesClipHeader";
 import { useSeriesPreview } from "../hooks/useSeriesPreview";
+import { StudioMonitorPane, type InlinePreviewValue } from "./StudioMonitorPane";
+import { TranscriptQuickCutPanel } from "./TranscriptQuickCutPanel";
+import { SeriesPackagingBar, sameSeriesPackagingFields } from "./SeriesPackagingBar";
+import { DEFAULT_SERIES_PACKAGING_CONFIG, normalizeSeriesPackagingConfig, type SafeZonePlatform } from "../../../shared/studio-presets";
 
 export interface Step2ReviewProps {
   session: CutPlanSessionDto;
@@ -37,6 +41,15 @@ export interface Step2ReviewProps {
   onRepairAllHealth?: () => Promise<void>;
   onExportSingleMp4: (clipNo: number) => Promise<void>;
   onToast?: (message: string, tone?: ToastTone) => void;
+  packagingConfig?: Partial<SeriesPackagingConfigDto> | null;
+  onUpdatePackaging?: (next: SeriesPackagingConfigDto) => Promise<void> | void;
+  inlineVideoPreview?: InlinePreviewValue | null;
+  loadingInlineVideo?: boolean;
+  onPlayInlineVideo?: (clipNo: number, part: "open" | "end") => Promise<InlinePreviewValue | void> | InlinePreviewValue | void;
+  onClearInlineVideo?: () => void;
+  onLoadTranscriptWindow?: (clipNo: number) => Promise<ClipTranscriptWindowDto>;
+  onUpdateAnchorText?: (anchorId: string, text: string) => Promise<void> | void;
+  onJumpClipToAnchor?: (clipNo: number, anchorId: string, target: "start" | "end") => Promise<void> | void;
 }
 
 export function Step2Review({
@@ -60,6 +73,15 @@ export function Step2Review({
   onRepairAllHealth,
   onExportSingleMp4,
   onToast,
+  packagingConfig,
+  onUpdatePackaging,
+  inlineVideoPreview,
+  loadingInlineVideo,
+  onPlayInlineVideo,
+  onClearInlineVideo,
+  onLoadTranscriptWindow,
+  onUpdateAnchorText,
+  onJumpClipToAnchor,
 }: Step2ReviewProps) {
   const [repairingClipNo, setRepairingClipNo] = useState<number | null>(null);
   const [repairingAll, setRepairingAll] = useState(false);
@@ -70,6 +92,7 @@ export function Step2Review({
   const [expandedRationaleNo, setExpandedRationaleNo] = useState<number | null>(null);
   const [reportExpanded, setReportExpanded] = useState(false);
   const preview = useSeriesPreview(session.sessionId, onToast);
+  const clearInlineVideo = onClearInlineVideo ?? preview.clearInlineVideo;
   const safeTotal = Math.max(1, session.inspection.totalDurationSec);
   const { videoPreview, lightboxFrame, loadingFrame, handleToggleAudio, closePreview } = preview;
   const [localLocks, setLockedRowNos] = useState<number[]>(() =>
@@ -84,6 +107,31 @@ export function Step2Review({
   const review = useReviewTriage<"unlocked" | "ai" | "gate">(session, localLocks);
   const { lockedNos: lockedRowNos, selectedNo: highlightedNo, filterMode, setFilterMode, resetFilters } = review;
   const filteredRows = review.visible.map(item => session.rows[item.index]);
+  const highlightedRow = session.rows.find((item) => item.no === highlightedNo) ?? session.rows[0] ?? null;
+  const [monitorTab, setMonitorTab] = useState<"monitor" | "transcript">("monitor");
+  const normalizedExternalPackaging = normalizeSeriesPackagingConfig(packagingConfig ?? session.packaging ?? DEFAULT_SERIES_PACKAGING_CONFIG);
+  const [localPackaging, setLocalPackaging] = useState(() => normalizedExternalPackaging);
+  const effectivePackaging = localPackaging;
+  useLayoutEffect(() => {
+    setLocalPackaging((current) => sameSeriesPackagingFields(current, normalizedExternalPackaging) ? current : normalizedExternalPackaging);
+  }, [
+    normalizedExternalPackaging.dedupIntensity,
+    normalizedExternalPackaging.enableHookTitleBanner,
+    normalizedExternalPackaging.hookTitleStyle,
+    normalizedExternalPackaging.subtitleBurnInStyle,
+    normalizedExternalPackaging.bgmFilePath,
+    normalizedExternalPackaging.bgmVolumeDb,
+    normalizedExternalPackaging.safeZonePlatform,
+  ]);
+  const updatePackaging = async (next: SeriesPackagingConfigDto) => {
+    setLocalPackaging(next);
+    try {
+      await onUpdatePackaging?.(next);
+    } catch (err) {
+      setLocalPackaging((current) => current === next ? normalizedExternalPackaging : current);
+      throw new Error(toSafeUiError(err).safeMessage);
+    }
+  };
   const busyId = useId();
   const busyReason = rerunningAi ? "正在重排方案，请等待完成。"
     : lockBusy ? "正在保存锁定状态，请等待完成。"
@@ -296,6 +344,13 @@ export function Step2Review({
         onRepairAll={onRepairAllHealth ? () => void runRepairAll() : undefined}
       />
 
+      <SeriesPackagingBar
+        session={session}
+        packaging={effectivePackaging}
+        onUpdatePackaging={updatePackaging}
+        disabledReason={busyReason}
+      />
+
       <ReviewTriageBar {...review.barProps} />
       <ReviewFilters
         options={[
@@ -327,6 +382,7 @@ export function Step2Review({
         </button>
       </ReviewFilters>
 
+      <div className="studio-split-workspace">
       {/* 成片剪辑卡片列表 */}
       <fieldset {...busyProps} aria-label="短剧成片" className="min-w-0 space-y-3">
         {filteredRows.length === 0 ? (
@@ -433,6 +489,51 @@ export function Step2Review({
           );
         })}
       </fieldset>
+
+      <aside className="min-w-0" aria-label="审片工作台">
+        <div className="flex flex-wrap gap-1.5 mb-2" role="tablist" aria-label="监看工作台">
+          <button type="button" role="tab" aria-selected={monitorTab === "monitor"} className="ios-btn-glass ios-press px-2.5 py-1.5 rounded-full text-[11px]" onClick={() => setMonitorTab("monitor")}>监看预览</button>
+          <button type="button" role="tab" aria-selected={monitorTab === "transcript"} className="ios-btn-glass ios-press px-2.5 py-1.5 rounded-full text-[11px]" onClick={() => {
+            clearInlineVideo();
+            setMonitorTab("transcript");
+          }}>台词快剪</button>
+        </div>
+        {monitorTab === "monitor" ? (
+          <StudioMonitorPane
+            session={session}
+            row={highlightedRow}
+            highlightedNo={highlightedNo ?? undefined}
+            packaging={effectivePackaging}
+            locked={highlightedRow ? lockedRowNos.includes(highlightedRow.no) : false}
+            inlineVideoPreview={inlineVideoPreview === undefined ? preview.inlineVideoPreview : inlineVideoPreview}
+            loadingInlineVideo={loadingInlineVideo ?? preview.loadingInlineVideo}
+            onPlayInlineVideo={onPlayInlineVideo ?? preview.handlePlayInlineVideo}
+            onClearInlineVideo={clearInlineVideo}
+            onSafeZonePlatformChange={(platform: SafeZonePlatform) => {
+              void updatePackaging({ ...effectivePackaging, safeZonePlatform: platform })
+                .catch((err) => onToast?.(`安全区保存失败：${toSafeUiError(err).safeMessage}`, "warn"));
+            }}
+            onListen={(part) => { if (highlightedRow) void handleToggleAudio(highlightedRow, part); }}
+            onNudge={(target, direction) => { if (highlightedRow) void onNudge(highlightedRow.no, target, direction); }}
+            onSwapEnding={highlightedRow ? () => void onSwapEnding(highlightedRow.no) : undefined}
+            onToggleLock={highlightedRow ? () => toggleLockRow(highlightedRow.no) : undefined}
+            onRepair={highlightedRow && onRepairClipHealth ? () => void runClipRepair(highlightedRow.no) : undefined}
+            onExportSingleMp4={highlightedRow ? () => void onExportSingleMp4(highlightedRow.no) : undefined}
+            disabledReason={busyReason}
+            repairDisabledReason={highlightedRow && lockedRowNos.includes(highlightedRow.no) ? "当前条已锁定，请先解锁" : undefined}
+          />
+        ) : (
+          <TranscriptQuickCutPanel
+            session={session}
+            row={highlightedRow}
+            locked={highlightedRow ? lockedRowNos.includes(highlightedRow.no) : false}
+            onLoadTranscriptWindow={onLoadTranscriptWindow}
+            onUpdateAnchorText={onUpdateAnchorText}
+            onJumpClipToAnchor={onJumpClipToAnchor}
+          />
+        )}
+      </aside>
+      </div>
 
       {/* 底部主操作 */}
       <div className="review-footer">

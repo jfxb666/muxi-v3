@@ -1,4 +1,5 @@
 import { toSafeUiError } from "../../shared/ui-error";
+import { getScenarioPreset } from "../../shared/studio-presets";
 import {
   AlertTriangle,
   Command,
@@ -307,7 +308,7 @@ export function App() {
       {
         id: "go-series",
         label: "进入「原片短剧切片」工作流",
-        subtitle: "高光开头 + 悬念结尾 + 04 静音闸门批量出片",
+        subtitle: "批量选择高光开头与悬念结尾，在句尾停顿处切片",
         group: "工作流",
         keywords: "series 短剧 切片 原片 排片",
         onSelect: () => wf.setActiveView("series"),
@@ -315,23 +316,23 @@ export function App() {
       {
         id: "go-mashup",
         label: "进入「多源爆款混剪」工作流",
-        subtitle: "深度过原创三板斧 + 跨源响度 + 自动闪避 BGM + 3秒配音",
+        subtitle: "拼接多段素材，平衡音量并添加配乐和配音",
         group: "工作流",
         keywords: "mashup 混剪 二创 过原创 配音",
         onSelect: () => wf.setActiveView("mashup"),
       },
       {
         id: "open-analytics",
-        label: "打开「投流数据飞轮 & 爆款钩子基因库」",
-        subtitle: `导入抖音/快手 CSV 复盘反哺 AI 导演（当前 ${hookGeneCount} 条基因）`,
+        label: "打开投流复盘与高光开头库",
+        subtitle: `导入抖音或快手报表，复盘 ${hookGeneCount} 条开头的投放效果`,
         group: "工具与设置",
         keywords: "analytics csv 飞轮 基因 投流 复盘 抖音 快手",
         onSelect: () => openSettingsAtTab("analytics"),
       },
       {
         id: "open-settings",
-        label: "打开偏好设置 & AI 模型中心",
-        subtitle: "管理多中转站、竖横双片尾、代理与 AES-256-GCM 换机备份",
+        label: "打开偏好设置与 AI 模型中心",
+        subtitle: "管理 AI 服务、横竖屏片尾、网络代理和换机备份",
         group: "工具与设置",
         keywords: "settings 设置 ai 模型 备份 代理 proxy",
         shortcut: "Ctrl+,",
@@ -339,8 +340,8 @@ export function App() {
       },
       {
         id: "open-runlog",
-        label: "查看当前会话完整运行日志与 Diff",
-        subtitle: "审阅 AI 决策判词、04 音频修正记录与打包导出审计包",
+        label: "查看运行日志与改动记录",
+        subtitle: "查看选片理由和音频修正记录，导出审计包",
         group: "工具与设置",
         keywords: "log 日志 diff 审计",
         shortcut: "Ctrl+L",
@@ -359,29 +360,29 @@ export function App() {
       {
         id: "open-env",
         label: "运行环境体检与一键自动安装",
-        subtitle: "检查 FFmpeg / Whisper / WinOCR / GPU 硬编组件",
+        subtitle: "检查媒体引擎、语音识别、字幕识别与硬件加速",
         group: "工具与设置",
         keywords: "env 环境 ffmpeg whisper ocr 安装",
         onSelect: () => setEnvModalOpen(true),
       },
       {
         id: "open-update",
-        label: "检查 GitHub 新版本与更新日志",
-        subtitle: `当前版本 v${wf.env?.appVersion || "2.0.0"}`,
+        label: "检查新版本与更新日志",
+        subtitle: wf.env?.appVersion ? `当前版本 v${wf.env.appVersion}` : "查看可用更新",
         group: "工具与设置",
         keywords: "update 更新 版本 changelog github release",
         onSelect: () => setUpdateModalOpen(true),
       },
       {
         id: "theme-light",
-        label: "切换为「浅色液态玻璃」外观",
+        label: "切换为浅色外观",
         group: "外观主题",
         keywords: "light 浅色 白色 主题 theme",
         onSelect: () => wf.setTheme("light"),
       },
       {
         id: "theme-dark",
-        label: "切换为「深色 OLED」外观",
+        label: "切换为深色外观",
         group: "外观主题",
         keywords: "dark 深色 暗黑 主题 theme",
         onSelect: () => wf.setTheme("dark"),
@@ -515,7 +516,7 @@ export function App() {
       <MuxiSplashScreen ready={Boolean(wf.env)} />
       {/* Apple Unified Frosted Glass 顶部一体导航栏 */}
       <header className="ios-toolbar muxi-toolbar ios-window-drag relative shrink-0 flex items-center justify-between px-3 gap-2 z-30">
-        <div className="toolbar-identity ios-no-drag flex items-center gap-1.5 min-w-0">
+        <div className="toolbar-identity ios-no-drag flex items-center gap-1.5 max-[1110px]:gap-1 min-w-0">
           <button
             type="button"
             onClick={() => wf.setActiveView("home")}
@@ -530,7 +531,7 @@ export function App() {
             />
             {wf.activeView === "home" && (
               <span className="font-bold text-[14.5px] tracking-[-0.02em] whitespace-nowrap">
-                MUXI 短剧快剪
+                MUXI<span className="max-[1110px]:sr-only"> 短剧快剪</span>
               </span>
             )}
           </button>
@@ -563,7 +564,7 @@ export function App() {
                 title={
                   updateCheckResult?.hasUpdate
                     ? `发现新版本 v${updateCheckResult.latestVersion}，点击查看更新内容并升级`
-                    : `当前版本 v${wf.env.appVersion}，点击检查 GitHub 更新或查看更新日志`
+                    : `当前版本 v${wf.env.appVersion}，点击检查更新或查看更新日志`
                 }
               >
                 <span>v{wf.env.appVersion}</span>
@@ -578,7 +579,7 @@ export function App() {
           )}
         </div>
 
-        <div className="toolbar-tools ios-no-drag flex max-w-full items-center gap-1.5 shrink-0">
+        <div className="toolbar-tools ios-no-drag flex max-w-full items-center gap-2 max-[1110px]:gap-1 shrink-0">
           <QuickModelSwitcher
             registry={wf.providerRegistry}
             onSelectPrimaryModel={async (ref) => {
@@ -604,7 +605,7 @@ export function App() {
             onClick={() => void wf.handleOpenRunLog(activeSessionId)}
             disabled={!activeSessionId}
             className="ios-btn-glass ios-press h-8 px-2.5 rounded-full text-[12px] font-medium flex items-center gap-1 disabled:opacity-40"
-            title={activeSessionId ? "查看完整运行日志、改动前后 Diff 与 AI 选点审计 (Ctrl+L)" : "请先生成方案或打开历史项目以查看运行日志"}
+            title={activeSessionId ? "查看运行日志、改动记录与 AI 选片理由 (Ctrl+L)" : "请先生成方案或打开历史项目以查看运行日志"}
           >
             <FileText size={13} />
             <span>运行日志</span>
@@ -624,7 +625,7 @@ export function App() {
             type="button"
             onClick={() => openSettingsAtTab()}
             className="ios-btn-glass ios-press h-8 px-2.5 rounded-full text-[12px] font-medium flex items-center gap-1"
-            title="设置与 Magpie 多自定义 AI 模型中心 (Ctrl+,)"
+            title="偏好设置与 AI 模型中心 (Ctrl+,)"
           >
             <Settings size={13} />
             <span>设置</span>
@@ -740,6 +741,13 @@ export function App() {
             mashupResume={mashup.session ? { title: mashup.session.dramaTitle, step: mashup.step } : undefined}
             onEnterSeries={() => wf.setActiveView("series")}
             onEnterMashup={() => wf.setActiveView("mashup")}
+            onStartWithPreset={(id) => {
+              const preset = getScenarioPreset(id);
+              if (!preset) return;
+              wf.applyScenarioPreset(preset.id);
+              wf.setActiveView("series");
+              wf.setStep(1);
+            }}
             onOpenRecent={(item) => void handleOpenRecentItem(item)}
             onOpenSettings={() => openSettingsAtTab("ai")}
             onOpenAnalytics={() => openSettingsAtTab("analytics")}
@@ -753,6 +761,9 @@ export function App() {
         {/* View 1: Original Short Drama Slicer */}
         {wf.activeView === "series" && wf.step === 1 && (
           <Step1Inputs
+            activePresetId={wf.scenarioPresetId}
+            onApplyScenarioPreset={wf.applyScenarioPreset}
+            packagingConfig={wf.packagingConfig}
             env={wf.env}
             episodesDir={wf.episodesDir}
             setEpisodesDir={wf.setEpisodesDir}
@@ -803,6 +814,11 @@ export function App() {
           <Step2Review
             key={wf.session.sessionId}
             session={wf.session}
+            packagingConfig={wf.packagingConfig}
+            onUpdatePackaging={wf.handleUpdateSeriesPackaging}
+            onLoadTranscriptWindow={wf.loadClipTranscriptWindow}
+            onUpdateAnchorText={wf.handleUpdateAnchorText}
+            onJumpClipToAnchor={wf.handleJumpClipToAnchor}
             onBackToStep1={() => wf.setStep(1)}
             onNextToStep3={() => wf.setStep(3)}
             rerunningAi={wf.rerunningSeriesAi}
@@ -865,6 +881,8 @@ export function App() {
         {/* View 2: Multi-Source Mashup Remixer */}
         {wf.activeView === "mashup" && mashup.step === 1 && (
           <MashupStep1Inputs
+            activePresetId={mashup.mashupPresetId}
+            onApplyScenarioPreset={mashup.applyMashupScenarioPreset}
             env={wf.env}
             busyLabel={wf.busyLabel}
             sourcesDir={mashup.sourcesDir}
@@ -937,6 +955,7 @@ export function App() {
         {wf.activeView === "mashup" && mashup.step === 2 && mashup.session && (
           <MashupStep2Review
             key={mashup.session.sessionId}
+            initialSafeZonePlatform={mashup.mashupSafeZonePlatform}
             session={mashup.session}
             playingNote={mashup.playingNote}
             videoPreview={mashup.videoPreview}

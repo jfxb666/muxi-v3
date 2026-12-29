@@ -1,5 +1,6 @@
 import { useSessionDelivery } from "./session-delivery";
 import { toSafeUiError } from "../../../shared/ui-error";
+import { getScenarioPreset, type SafeZonePlatform, type ScenarioPresetId } from "../../../shared/studio-presets";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePreviewPlayback } from "./useSeriesPreview";
 import type {
@@ -185,6 +186,20 @@ export function useMashupWorkflow(callbacks: MashupCallbacks) {
   const [durationToleranceSec, setDurationToleranceSec] = useState(15);
   const [enableTransitionWhoosh, setEnableTransitionWhoosh] = useState(true);
   const [useAiRanking, setUseAiRanking] = useState(true);
+  const [mashupPresetId, setMashupPresetId] = useState<ScenarioPresetId | null>(null);
+  const [mashupSafeZonePlatform, setMashupSafeZonePlatform] = useState<SafeZonePlatform>("douyin");
+
+  const applyMashupScenarioPreset = (presetId: ScenarioPresetId) => {
+    const { mashup } = getScenarioPreset(presetId);
+    setMashupPresetId(presetId);
+    setClipCount(mashup.clipCount);
+    setMinDurationSec(mashup.minDurationSec);
+    setMaxDurationSec(mashup.maxDurationSec);
+    setDurationMode(mashup.durationMode);
+    setDepthMode(mashup.depthMode);
+    setSoftMaxOverrunSec(mashup.softMaxOverrunSec);
+    setMashupSafeZonePlatform(mashup.safeZonePlatform);
+  };
 
   const [inspection, setInspection] = useState<MashupSourceInspectionDto | null>(null);
   const [inspecting, setInspecting] = useState(false);
@@ -840,6 +855,9 @@ export function useMashupWorkflow(callbacks: MashupCallbacks) {
   return {
     step,
     setStep,
+    mashupPresetId,
+    mashupSafeZonePlatform,
+    applyMashupScenarioPreset,
     sourcesDir,
     setSourcesDir,
     customDramaTitle,

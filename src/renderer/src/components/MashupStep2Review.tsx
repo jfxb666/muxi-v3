@@ -12,13 +12,16 @@ import {
   ShieldCheck,
   Wrench,
 } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { SAFE_ZONE_PLATFORMS, SAFE_ZONE_PROFILES } from "../../../shared/duanju-ipc";
 import type {
   MashupAiQualityMode,
+  MashupClipDto,
   MashupClipPatch,
   MashupBatchPatch,
   MashupPlanSessionDto,
   PreviewClipVideoResultDto,
+  SafeZonePlatform,
   SynthesizeHookVoiceoverResultDto,
 } from "../../../shared/duanju-ipc";
 import { BatchHealthBanner } from "./ClipHealthBadge";
@@ -37,6 +40,7 @@ export * from "./mashup-step2-review-helpers";
 
 export interface MashupStep2ReviewProps {
   session: MashupPlanSessionDto;
+  initialSafeZonePlatform?: SafeZonePlatform;
   playingNote: string | null;
   videoPreview: PreviewClipVideoResultDto | null;
   loadingVideoPreview: boolean;
@@ -86,8 +90,206 @@ type ReviewMutation = {
   clipNo?: number;
 };
 
+const useReviewLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+// 删除或重排可能复用同一条号。切点或来源变更时也要丢弃上一条的帧选择和在途试听。
+function monitorKey(sessionId: string, clip?: MashupClipDto) {
+  return clip ? JSON.stringify([
+    sessionId, clip.no, clip.segments.map((segment) => [segment.sourceId, segment.trimStartSec, segment.trimEndSec]),
+  ]) : null;
+}
+
+type MonitorFrame = {
+  label: string;
+  url?: string | null;
+  hopIndex?: number;
+};
+
+function MashupMonitor({
+  clip, sources, platform, onPlatformChange, preview, busyReason, playingNote,
+}: {
+  clip: MashupClipDto;
+  sources: MashupPlanSessionDto["sources"];
+  platform: SafeZonePlatform;
+  onPlatformChange: (value: SafeZonePlatform) => void;
+  preview: MashupPreviewActions;
+  busyReason?: string;
+  playingNote: string | null;
+}) {
+  const [frameIndex, setFrameIndex] = useState(0);
+  const hintId = useId();
+  const profile = SAFE_ZONE_PROFILES[platform];
+  const [bandStart, bandEnd] = profile.subtitleYRangePct;
+  const landscape = clip.targetWidth && clip.targetHeight
+    ? clip.targetWidth > clip.targetHeight : clip.orientation === "landscape";
+  const bodies = clip.segments.filter((segment) => segment.role === "body");
+  const relays = clip.segments.filter((segment) => segment.role === "body_splice");
+  const frames: MonitorFrame[] = [
+    { label: "前贴", url: clip.openThumbDataUrl },
+    { label: "正片", url: clip.spliceThumbDataUrl },
+    ...relays.map((segment, index) => ({
+      label: relays.length > 1 ? `接力 ${index + 1}` : "接力",
+      // 混剪会话没有逐棒接缝帧，只能展示该棒对应的源片缩略图。
+      url: sources.find((source) => source.id === segment.sourceId)?.thumbDataUrl,
+      hopIndex: index + 1,
+    })),
+    { label: "结尾", url: clip.endThumbDataUrl },
+  ];
+  const frame = frames[frameIndex] ?? frames[0];
+  const bannerText = (clip.dedupRecipe.hookTitleText?.trim() || clip.title).slice(0, 22);
+  const hopIndex = frame.hopIndex ?? 1;
+  const videoReason = preview.loadingVideoPreview ? "正在生成试看，请等待完成。" : undefined;
+  const controls = [
+    {
+      part: "hook_splice", label: "前贴接缝", index: 0,
+      missing: !clip.segments.some((s) => s.role === "hook") || !bodies.length ? "缺少前贴或正片" : undefined,
+    },
+    {
+      part: "mid_splice", label: "中途接力", index: frames.findIndex((item) => item.hopIndex === hopIndex),
+      missing: !relays.length ? "此条无接力" : undefined,
+    },
+    { part: "end", label: "悬念结尾", index: frames.length - 1, missing: !bodies.length ? "缺少正片" : undefined },
+  ] as const;
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-1" aria-live="polite">
+        <h2 className="font-semibold">混剪监看 · 第 {clip.no} 条</h2>
+        <span className="studio-timecode">{landscape ? "16:9" : "9:16"} · {fmtSec(clip.totalDurationSec)}</span>
+      </div>
+      <div
+        role="group"
+        aria-label="安全区参考线"
+        className="segment-control grid grid-cols-4 gap-1 bg-[var(--ios-segment-track)] p-[3px]"
+        onKeyDown={(event) => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+          const index = buttons.findIndex((button) => button === event.target);
+          if (index < 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const step = event.key === "ArrowLeft" ? -1 : 1;
+          const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+            : (index + step + buttons.length) % buttons.length;
+          // 左侧筛选栏有滚动留白，切换同一排的按钮时保持吸顶监看台原位。
+          buttons[next].focus({ preventScroll: true });
+          buttons[next].click();
+        }}
+      >
+        {SAFE_ZONE_PLATFORMS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={platform === id}
+            tabIndex={platform === id ? 0 : -1}
+            onClick={() => onPlatformChange(id)}
+            className="min-w-0 font-semibold"
+          >
+            {SAFE_ZONE_PROFILES[id].label}
+          </button>
+        ))}
+      </div>
+      <div
+        className="studio-phone-frame"
+        data-orientation={landscape ? "landscape" : "portrait"}
+        data-safezone={platform}
+        style={{
+          width: landscape ? undefined : "min(100%, max(144px, (100dvh - 452px) * 9 / 16))",
+          "--studio-safe-top": `${profile.topPct}%`,
+          "--studio-safe-right": `${profile.rightPct}%`,
+          "--studio-safe-bottom": `${profile.bottomPct}%`,
+          "--studio-band-start": `${bandStart}%`,
+          "--studio-band-end": `${bandEnd}%`,
+        } as CSSProperties}
+      >
+        {frame.url ? (
+          <img key={frame.label} src={frame.url} alt={`第 ${clip.no} 条${frame.label}${frame.hopIndex ? "源片参考" : "画面"}`} />
+        ) : (
+          <span className="absolute inset-0 grid place-items-center text-white">{frame.label} · 暂无缩略帧</span>
+        )}
+        {platform !== "off" && (
+          <div className="studio-safezone-hud" aria-hidden="true">
+            <span data-zone="top">{profile.labels.top}</span>
+            <span data-zone="right">{profile.labels.right}</span>
+            <span data-zone="bottom">{profile.labels.bottom}</span>
+          </div>
+        )}
+        {frame === frames[0] && clip.dedupRecipe.enableHookTitleBanner && bannerText && (
+          <div className="studio-live-banner" data-style={clip.dedupRecipe.hookTitleStyle ?? "viral_yellow"}>
+            {bannerText}
+          </div>
+        )}
+      </div>
+      <p className="text-center text-[color:var(--ios-label-2)]">
+        {frame.hopIndex ? "源片参考" : "模拟预览"} · {platform === "off" ? "安全区已关闭"
+          : `${profile.label}安全区 · 字幕 ${bandStart}–${bandEnd}%`}
+      </p>
+      <div role="group" aria-label="切换混剪缩略帧" className="grid grid-flow-col auto-cols-fr gap-1">
+        {frames.map((item, index) => (
+          <button
+            type="button"
+            key={item.label}
+            aria-pressed={frame === item}
+            title={item.hopIndex ? "选择此棒的源片参考图，再点击试看核对实际接力点" : `查看${item.label}画面`}
+            onClick={() => setFrameIndex(index)}
+            className="relative h-13 min-w-0 rounded-md bg-[var(--studio-screen)] aria-pressed:ring-2 aria-pressed:ring-[var(--studio-accent)]"
+          >
+            {item.url && <img src={item.url} alt="" className="h-full w-full rounded-md object-cover" />}
+            <span className="frame-caption">{item.label}</span>
+          </button>
+        ))}
+      </div>
+      <p className="text-center">
+        前贴 {fmtSec(clip.hookDurationSec)} · 正片 {bodies.length} 段 · 接力 {relays.length} 棒
+        {clip.outroId ? " · 含片尾" : ""}
+      </p>
+      <div className="studio-monitor-controls" role="group" aria-label={`第 ${clip.no} 条快捷预览`} style={{ gap: 4 }}>
+        {controls.map(({ part, label, index, missing }) => {
+          const hop = part === "mid_splice" && relays.length > 1 ? hopIndex : undefined;
+          return (
+            <div key={part} className="flex w-full flex-wrap items-center gap-1">
+              <span className="mr-auto">
+                {label}{hop && ` · 第 ${hop} 棒`}
+                {missing && <span id={`${hintId}-${part}`} className="ml-1 text-[color:var(--ios-label-2)]">{missing}</span>}
+              </span>
+              {(["试听", "试看"] as const).map((action) => {
+                const video = action === "试看";
+                const reason = missing ?? busyReason ?? (video ? videoReason : undefined);
+                const describedBy = missing ? `${hintId}-${part}` : busyReason ? hintId : `${hintId}-video`;
+                const play = video ? preview.onPreviewVideo : preview.onPreviewAudio;
+                return (
+                  <button
+                    key={action}
+                    type="button"
+                    disabled={Boolean(reason)}
+                    title={reason ?? `${action}${label}`}
+                    aria-label={`${action}${label}${hop ? `第 ${hop} 棒` : ""}`}
+                    aria-describedby={reason ? describedBy : undefined}
+                    className={video ? "ios-btn-tinted px-3" : "ios-btn-glass px-3"}
+                    onClick={() => {
+                      setFrameIndex(index);
+                      void (hop ? play(clip.no, part, hop) : play(clip.no, part));
+                    }}
+                  >
+                    {action}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+        {busyReason && <p className="tone-warn" id={hintId}>{busyReason}</p>}
+        {videoReason && <p id={`${hintId}-video`}>{videoReason}</p>}
+        {playingNote && !videoReason && <p role="status">{playingNote}</p>}
+      </div>
+    </>
+  );
+}
+
 export function MashupStep2Review({
   session,
+  initialSafeZonePlatform = "douyin",
   playingNote,
   videoPreview,
   loadingVideoPreview,
@@ -110,7 +312,9 @@ export function MashupStep2Review({
 }: MashupStep2ReviewProps) {
   const [showSources, setShowSources] = useState(false);
   const [showDirectorReport, setShowDirectorReport] = useState(Boolean(session.directorReport));
-  const [expandedClipNos, setExpandedClipNos] = useState<number[]>([1]);
+  const [expandedClipNos, setExpandedClipNos] = useState<number[]>([]);
+  const [platform, setPlatform] = useState(initialSafeZonePlatform);
+  useReviewLayoutEffect(() => setPlatform(initialSafeZonePlatform), [session.sessionId, initialSafeZonePlatform]);
   const [rerunMode, setRerunMode] = useState<MashupAiQualityMode>(
     session.aiQualityMode === "vision_director" ? "vision_director" : "director_deep",
   );
@@ -118,10 +322,32 @@ export function MashupStep2Review({
     session.clips.filter((c) => c.locked).map((c) => c.no),
   );
   const review = useReviewTriage<"unlocked" | "attention">(session, localLocks);
-  const { lockedNos: lockedClipNos, unlockedCount, filterMode, setFilterMode, selectedNo: focusedClipNo } = review;
+  const { lockedNos: lockedClipNos, unlockedCount, filterMode, setFilterMode } = review;
   const visibleClips = review.visible.map(item => session.clips[item.index]);
+  const focusedClip = visibleClips.find((clip) => clip.no === review.selectedNo) ?? visibleClips[0];
+  const focusedClipNo = focusedClip?.no ?? null;
+  const focusedKey = monitorKey(session.sessionId, focusedClip);
   const editor = useMashupClipEditor();
-  const preview = { onPreviewAudio, onPreviewVideo, loadingVideoPreview };
+  // 从另一张卡片直接点击试听时，新的请求可能与焦点变更在同一次提交中完成。
+  const previewTarget = useRef<string | null>(null);
+  const previewKey = (no: number) => monitorKey(session.sessionId, visibleClips.find((clip) => clip.no === no));
+  const preview: MashupPreviewActions = {
+    loadingVideoPreview,
+    onPreviewAudio: (no, ...args) => {
+      previewTarget.current = previewKey(no);
+      return onPreviewAudio(no, ...args);
+    },
+    onPreviewVideo: (no, ...args) => {
+      previewTarget.current = previewKey(no);
+      return onPreviewVideo(no, ...args);
+    },
+  };
+  useReviewLayoutEffect(() => {
+    if (previewTarget.current !== null && previewTarget.current !== focusedKey) {
+      previewTarget.current = null;
+      onCloseVideoPreview();
+    }
+  }, [focusedKey, onCloseVideoPreview]);
   const [validationRepairAttempted, setValidationRepairAttempted] = useState(false);
   const [validationRepairError, setValidationRepairError] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<{
@@ -301,7 +527,7 @@ export function MashupStep2Review({
     }
   };
 
-  useLayoutEffect(() => {
+  useReviewLayoutEffect(() => {
     const sessionChanged = lockSessionIdRef.current !== session.sessionId;
     lockSessionIdRef.current = session.sessionId;
     const batch = pendingLockBatch.current;
@@ -346,7 +572,7 @@ export function MashupStep2Review({
     select: review.selectClip,
     preview: (clip) => {
       if (!sessionMutationBusy && !mutationRef.current) {
-        void onPreviewAudio(clip.no, clip.midSpliceCount > 0 ? "mid_splice" : "hook_splice");
+        void preview.onPreviewAudio(clip.no, clip.midSpliceCount > 0 ? "mid_splice" : "hook_splice");
       }
     },
     toggleLock: toggleLockClip,
@@ -702,73 +928,90 @@ export function MashupStep2Review({
         />
       </fieldset>
 
-      {/* v2.0 Batch Pro Packaging & Review Filter Toolbar */}
-      <ReviewTriageBar {...review.barProps} />
-      <MashupReviewToolbar
-        session={session}
-        batchBusy={batchBusy}
-        sessionMutationBusy={sessionMutationBusy}
-        busyReason={busyReason}
-        batchProgress={batchProgress}
-        expandedClipNos={expandedClipNos}
-        lockedClipNos={lockedClipNos}
-        unlockedCount={unlockedCount}
-        attentionCount={review.items.filter(item => item.attention).length}
-        visibleCount={visibleClips.length}
-        searchQuery={review.searchQuery}
-        filterMode={filterMode}
-        hasBatchUpdate={Boolean(onBatchUpdateClips)}
-        onRunBatchPatch={runBatchPatch}
-        onToggleExpandAll={() =>
-          setExpandedClipNos(
-            expandedClipNos.length >= session.clips.length
-              ? []
-              : session.clips.map((c) => c.no),
-          )
-        }
-        onToggleLockAll={runBatchLockAll}
-        onSearchChange={review.setSearchQuery}
-        onFilterModeChange={setFilterMode}
-      />
-
-      {/* Mashup Clip Cards */}
-      <div className="space-y-3">
-        {visibleClips.length === 0 ? (
-          <NoReviewMatches onReset={review.resetFilters} />
-        ) : visibleClips.map((clip, index) => (
-          <MashupClipCard
-            key={`${session.sessionId}-${clip.no}`}
+      <section className="studio-split-workspace" aria-label="混剪分屏审片">
+        <div className="space-y-3">
+          <ReviewTriageBar {...review.barProps} />
+          <MashupReviewToolbar
             session={session}
-            clip={clip}
-            preview={preview}
-            isFocused={focusedClipNo === clip.no}
-            expanded={expandedClipNos.includes(clip.no)}
-            locked={review.visible[index].locked}
-            violation={review.visible[index].violation}
-            needsReview={review.visible[index].status === "pending"}
-            repairing={mutation?.kind === "repair" && mutation.clipNo === clip.no}
+            batchBusy={batchBusy}
             sessionMutationBusy={sessionMutationBusy}
             busyReason={busyReason}
-            onFocus={review.highlight}
-            onRepair={onRepairClipHealth ? () => void runClipRepair(clip.no) : undefined}
-            toggleLockClip={toggleLockClip}
-            toggleExpand={toggleExpand}
-            runUpdateClip={runUpdateClip}
-          >
-            <MashupClipEditor
-              session={session}
-              clip={clip}
-              activeSources={activeSources}
-              editor={editor}
-              sessionMutationBusy={sessionMutationBusy}
-              runSingleMutation={runSingleMutation}
-              runUpdateClip={runUpdateClip}
-              onSynthesizeVoiceover={onSynthesizeVoiceover}
-              onToast={onToast}
+            batchProgress={batchProgress}
+            expandedClipNos={expandedClipNos}
+            lockedClipNos={lockedClipNos}
+            unlockedCount={unlockedCount}
+            attentionCount={review.items.filter(item => item.attention).length}
+            visibleCount={visibleClips.length}
+            searchQuery={review.searchQuery}
+            filterMode={filterMode}
+            hasBatchUpdate={Boolean(onBatchUpdateClips)}
+            onRunBatchPatch={runBatchPatch}
+            onToggleExpandAll={() =>
+              setExpandedClipNos(
+                expandedClipNos.length >= session.clips.length
+                  ? []
+                  : session.clips.map((c) => c.no),
+              )
+            }
+            onToggleLockAll={runBatchLockAll}
+            onSearchChange={review.setSearchQuery}
+            onFilterModeChange={setFilterMode}
+          />
+
+          {/* Mashup Clip Cards */}
+          <div className="space-y-3">
+            {visibleClips.length === 0 ? (
+              <NoReviewMatches onReset={review.resetFilters} />
+            ) : visibleClips.map((clip, index) => (
+              <MashupClipCard
+                key={`${session.sessionId}-${clip.no}`}
+                session={session}
+                clip={clip}
+                preview={preview}
+                isFocused={focusedClipNo === clip.no}
+                expanded={expandedClipNos.includes(clip.no)}
+                locked={review.visible[index].locked}
+                violation={review.visible[index].violation}
+                needsReview={review.visible[index].status === "pending"}
+                repairing={mutation?.kind === "repair" && mutation.clipNo === clip.no}
+                sessionMutationBusy={sessionMutationBusy}
+                busyReason={busyReason}
+                onFocus={review.highlight}
+                onRepair={onRepairClipHealth ? () => void runClipRepair(clip.no) : undefined}
+                toggleLockClip={toggleLockClip}
+                toggleExpand={toggleExpand}
+                runUpdateClip={runUpdateClip}
+              >
+                <MashupClipEditor
+                  session={session}
+                  clip={clip}
+                  activeSources={activeSources}
+                  editor={editor}
+                  sessionMutationBusy={sessionMutationBusy}
+                  runSingleMutation={runSingleMutation}
+                  runUpdateClip={runUpdateClip}
+                  onSynthesizeVoiceover={onSynthesizeVoiceover}
+                  onToast={onToast}
+                />
+              </MashupClipCard>
+            ))}
+          </div>
+        </div>
+        <aside className="studio-monitor-stage" aria-label="混剪监看台" style={{ gap: 6, fontSize: 12 }}>
+          {focusedClip ? (
+            <MashupMonitor
+              key={focusedKey}
+              clip={focusedClip}
+              sources={session.sources}
+              platform={platform}
+              onPlatformChange={setPlatform}
+              preview={preview}
+              busyReason={busyReason}
+              playingNote={playingNote}
             />
-          </MashupClipCard>
-        ))}
-      </div>
+          ) : <p>暂无可监看的混剪条目，请调整筛选条件或返回排片。</p>}
+        </aside>
+      </section>
       <MashupVideoPreviewModal
         videoPreview={videoPreview}
         onClose={onCloseVideoPreview}

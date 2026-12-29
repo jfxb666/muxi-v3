@@ -274,6 +274,7 @@ describe("原片审片", () => {
         playingKey: null, loadingAudioKey: null, loadingVideoKey: "5-open", videoPreview: null, lightboxFrame: null,
         loadingFrame: false, closePreview: noop, handleOpenHdFrame: done, handleToggleAudio: done,
         handleOpenVideoPreview: done, stopAudioPlayback: noop,
+        inlineVideoPreview: null, loadingInlineVideo: false, handlePlayInlineVideo: done, clearInlineVideo: noop,
       },
     }));
     expectDisabled(button("看开头 5s"), "正在加载开头");

@@ -84,7 +84,7 @@ function buildVideoChainForSegment(
   const postExtra: string[] = [];
   if (!isOutro && clip.dedupRecipe.enableSmartFrameDrop) {
     // Drop 1 out of every 17 frames while preserving original PTS timeline -> 0.000s A/V lip-sync drift!
-    postExtra.push("select='not(mod(n,17))'", "setpts=PTS-STARTPTS", "fps=30");
+    postExtra.push("select='gt(mod(n,17),0)'", "fps=30:start_time=0");
   }
   if (!isOutro && clip.dedupRecipe.enableFlashTransition) {
     if (seg.role === "hook" && segOutDur > 0.3) {

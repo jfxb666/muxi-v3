@@ -9,13 +9,43 @@ import type {
 } from "../../shared/duanju-ipc";
 import { runFfmpegBuffer } from "../media/ffmpeg";
 import { loadPlanSession } from "../storage/app-store";
+import { exportSourceStats } from "./export-target";
 import { clampUserVolumeOffsetDb } from "./mashup-policy";
-import { expandContinuousRangeToClips } from "./timeline-probe";
+import { expandContinuousRangeToClips, locateAtAbsSec } from "./timeline-probe";
 import {
   extractAudioSnippetDataUrl,
   extractFrameThumbDataUrl,
   extractHdFrameDataUrl,
 } from "./vision-storyboard";
+
+function previewCache<T>(capacity: number) {
+  const ready = new Map<string, T>();
+  const pending = new Map<string, Promise<T>>();
+  return (key: string, decode: () => Promise<T>): Promise<T> => {
+    const cached = ready.get(key);
+    if (cached !== undefined) {
+      ready.delete(key);
+      ready.set(key, cached);
+      return Promise.resolve(cached);
+    }
+    const active = pending.get(key);
+    if (active) return active;
+    const request = decode().then((result) => {
+      ready.set(key, result);
+      if (ready.size > capacity) ready.delete(ready.keys().next().value!);
+      return result;
+    }).finally(() => pending.delete(key));
+    pending.set(key, request);
+    return request;
+  };
+}
+
+const frameCache = previewCache<Awaited<ReturnType<typeof extractHdFrameDataUrl>>>(48);
+const videoCache = previewCache<string>(24);
+
+function previewKey(input: PreviewClipFrameInputDto, row: CutRowDto) {
+  return [input.sessionId, input.clipNo, input.part, row.startAbsSec, row.endAbsSec, row.audioGainDb ?? 0];
+}
 
 /**
  * 短剧切片预览媒体深模块（首尾缩略图批量抽取、原声音频试听、540×960 高清帧与 5 秒 MP4 音画试看）。
@@ -95,7 +125,12 @@ export async function previewSessionClipFrame(
     input.part === "open"
       ? Math.min(row.endAbsSec, row.startAbsSec + 0.55)
       : Math.max(row.startAbsSec + 0.25, row.endAbsSec - 0.85);
-  const hd = await extractHdFrameDataUrl(session.inspection.episodes, targetSec);
+  const { episode, localSec } = locateAtAbsSec(session.inspection.episodes, targetSec);
+  const key = JSON.stringify([
+    ...previewKey(input, row), episode.episodeNum, targetSec, localSec, 540, 960, exportSourceStats([episode.filePath]),
+  ]);
+  // Cache only decoded media. A correction may have changed the quote without moving the cut.
+  const hd = await frameCache(key, () => extractHdFrameDataUrl(session.inspection.episodes, targetSec));
 
   return {
     imageDataUrl: hd.imageDataUrl,
@@ -187,28 +222,36 @@ export async function previewSessionClipVideo(input: {
     filterParts.push(`[v0]copy[vout]`, `[a0]acopy[aout]`);
   }
 
-  const mp4Buf = await runFfmpegBuffer([
-    "-v", "error",
-    ...inputArgs,
-    "-filter_complex", filterParts.join(";"),
-    "-map", "[vout]",
-    "-map", "[aout]",
-    "-c:v", "libx264",
-    "-profile:v", "baseline",
-    "-level", "3.1",
-    "-preset", "ultrafast",
-    "-crf", "28",
-    "-pix_fmt", "yuv420p",
-    "-c:a", "aac",
-    "-b:a", "96k",
-    "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-    "-f", "mp4",
-    "pipe:1",
+  const key = JSON.stringify([
+    ...previewKey(input, row), previewW, previewH, inputArgs, filterParts,
+    exportSourceStats(slices.map((slice) => slice.filePath)),
   ]);
+  const videoDataUrl = await videoCache(key, async () => {
+    const mp4Buf = await runFfmpegBuffer([
+      "-v", "error",
+      ...inputArgs,
+      "-filter_complex", filterParts.join(";"),
+      "-map", "[vout]",
+      "-map", "[aout]",
+      "-c:v", "libx264",
+      "-profile:v", "baseline",
+      "-level", "3.1",
+      "-preset", "ultrafast",
+      "-crf", "28",
+      "-pix_fmt", "yuv420p",
+      "-c:a", "aac",
+      "-b:a", "96k",
+      "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+      "-f", "mp4",
+      "pipe:1",
+    ]);
+    if (!mp4Buf.byteLength) throw new Error("未能生成音画试看，请重试");
+    return `data:video/mp4;base64,${mp4Buf.toString("base64")}`;
+  });
 
   const totalDur = slices.reduce((acc, s) => acc + s.durationSec, 0);
   return {
-    videoDataUrl: `data:video/mp4;base64,${mp4Buf.toString("base64")}`,
+    videoDataUrl,
     durationSec: Math.round(totalDur * 100) / 100,
     label:
       input.part === "open"

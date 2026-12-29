@@ -1,13 +1,19 @@
 import type {
   BatchHealthSummaryDto,
   ClipRowActionInputDto,
+  ClipTranscriptWindowDto,
   CutPlanSessionDto,
   CutRowDto,
   EpisodeItemDto,
+  GetClipTranscriptWindowInputDto,
+  JumpClipToAnchorInputDto,
   NudgeClipInputDto,
   SentenceAnchorDto,
+  UpdateAnchorTextInputDto,
   UpdateClipRowInputDto,
+  UpdateSeriesPackagingInputDto,
 } from "../../shared/duanju-ipc";
+import { normalizeSeriesPackagingConfig, parseIpcRequest } from "../../shared/duanju-ipc";
 import { loadPlanSession, savePlanSession } from "../storage/app-store";
 import { computeDramaFingerprint, loadCachedAudioIndex, loadCachedSubtitles } from "./analysis-cache";
 import { snapEndSec, snapStartSec } from "./audio-envelope";
@@ -51,6 +57,249 @@ function withSeriesSessionWriteLock<T>(
     if (seriesSessionWriteTails.get(sessionId) === tail) {
       seriesSessionWriteTails.delete(sessionId);
     }
+  });
+}
+
+function requireSeriesSession(sessionId: string): CutPlanSessionDto {
+  const session = loadPlanSession(sessionId);
+  if (!session) throw new Error("找不到排片会话，请重新加载");
+  return session;
+}
+
+function requireSeriesRow(session: CutPlanSessionDto, clipNo: number): CutRowDto {
+  const row = session.rows.find((r) => r.no === clipNo);
+  if (!row) throw new Error(`找不到第 ${clipNo} 条成片，请重新加载`);
+  return row;
+}
+
+function orderedAnchors(session: CutPlanSessionDto): SentenceAnchorDto[] {
+  return [...session.anchors].sort((a, b) => a.absStartSec - b.absStartSec || a.id.localeCompare(b.id));
+}
+
+export function getClipTranscriptWindow(input: GetClipTranscriptWindowInputDto): ClipTranscriptWindowDto {
+  const { sessionId, clipNo, contextLines = 3 } = parseIpcRequest("getClipTranscriptWindow", input);
+  const session = requireSeriesSession(sessionId);
+  const { startAbsSec, endAbsSec, startAnchorId, endAnchorId } = requireSeriesRow(session, clipNo);
+  const episodes = new Map(session.inspection.episodes.map((ep) => [ep.episodeNum, ep]));
+  const anchors = orderedAnchors(session).filter((a) => a.absEndSec > a.absStartSec);
+  // Overlapping sentences need not end in start order. Count outside lines independently.
+  const before = anchors.filter((a) => a.absEndSec <= startAbsSec);
+  const after = anchors.filter((a) => a.absStartSec >= endAbsSec);
+  const context = new Set([...before.slice(Math.max(0, before.length - contextLines)), ...after.slice(0, contextLines)]);
+  return {
+    sessionId, clipNo, startAbsSec, endAbsSec, startAnchorId, endAnchorId,
+    anchors: anchors.flatMap((a) => {
+      const inClip = a.absEndSec > startAbsSec && a.absStartSec < endAbsSec;
+      if (!inClip && !context.has(a)) return [];
+      const ep = episodes.get(a.episodeNum);
+      if (!ep) throw new Error(`第 ${clipNo} 条台词所属分集不存在，请重新加载`);
+      return [{
+        ...a, inClip, isStart: a.id === startAnchorId, isEnd: a.id === endAnchorId,
+        localStartSec: a.absStartSec - ep.absStartSec, localEndSec: a.absEndSec - ep.absStartSec,
+      }];
+    }),
+  };
+}
+
+function requireAnchor(session: CutPlanSessionDto, anchorId: string): SentenceAnchorDto {
+  const anchor = session.anchors.find((a) => a.id === anchorId);
+  if (!anchor) throw new Error("台词锚点不存在，请重新加载");
+  return anchor;
+}
+
+function revalidateSession(session: CutPlanSessionDto): void {
+  session.validation = validateCutPlan(session.rows, {
+    clipCount: session.clipCountTarget,
+    minDurationSec: session.minDurationSec,
+    maxDurationSec: session.maxDurationSec,
+    pacingStrategy: session.pacingStrategyUsed,
+  }, session.inspection.totalDurationSec);
+}
+
+export async function updateSessionAnchorText(input: UpdateAnchorTextInputDto): Promise<CutPlanSessionDto> {
+  const { sessionId, anchorId, text } = parseIpcRequest("updateAnchorText", input);
+  return withSeriesSessionWriteLock(sessionId, () => {
+    const session = requireSeriesSession(sessionId);
+    const anchor = requireAnchor(session, anchorId);
+    for (const row of session.rows) {
+      if (row.locked && (row.startAnchorId === anchorId || row.endAnchorId === anchorId ||
+        (anchor.absEndSec > row.startAbsSec && anchor.absStartSec < row.endAbsSec))) {
+        throw new Error(`台词涉及已锁定的第 ${row.no} 条，请先解锁再改字`);
+      }
+    }
+    const openings = session.rows.filter((r) => r.startAnchorId === anchorId || r.openText.trim() === text);
+    if (openings.length > 2 && openings.some((r) => r.startAnchorId === anchorId && r.openText.trim() !== text)) {
+      throw new Error(`第 ${openings.map((r) => r.no).join("、")} 条改字后开头复用超过两次，请调整文案`);
+    }
+    const endings = session.rows.filter((r) => r.endAnchorId === anchorId || r.endText.trim() === text);
+    if (endings.some((r) => r.endAnchorId !== anchorId) &&
+        endings.some((r) => r.endAnchorId === anchorId && r.endText.trim() !== text)) {
+      throw new Error(`第 ${endings.map((r) => r.no).join("、")} 条改字后结尾重复，请调整文案`);
+    }
+    anchor.text = text;
+    for (const row of session.rows) {
+      if (row.startAnchorId === anchorId) row.openText = text;
+      if (row.endAnchorId === anchorId) row.endText = text;
+    }
+    revalidateSession(session);
+    savePlanSession(session);
+    return session;
+  });
+}
+
+export async function updateSessionPackaging(input: UpdateSeriesPackagingInputDto): Promise<CutPlanSessionDto> {
+  const { sessionId, packaging, scenarioPresetId } = parseIpcRequest("updateSeriesPackaging", input);
+  return withSeriesSessionWriteLock(sessionId, () => {
+    const session = requireSeriesSession(sessionId);
+    session.packaging = normalizeSeriesPackagingConfig(packaging);
+    if (scenarioPresetId !== undefined) session.scenarioPresetId = scenarioPresetId;
+    savePlanSession(session);
+    return session;
+  });
+}
+
+function ensureJumpAllowed(session: CutPlanSessionDto, row: CutRowDto): void {
+  const { minTotalSec, maxTotalSec } = computeSeriesGateBounds(session);
+  if (row.startEpisodeNum > row.endEpisodeNum || row.startAbsSec >= row.endAbsSec ||
+      row.startAbsSec < 0 || row.endAbsSec > session.inspection.totalDurationSec) {
+    throw new Error(`第 ${row.no} 条集序或起点、终点顺序错误，请重新选句`);
+  }
+  if (row.totalDurationSec < minTotalSec || row.totalDurationSec > maxTotalSec) {
+    throw new Error(`第 ${row.no} 条总时长须在 ${minTotalSec}–${maxTotalSec} 秒内，请重新选句`);
+  }
+  const others = session.rows.filter((r) => r.no !== row.no);
+  if (others.some((r) => r.no < row.no ? r.startAbsSec > row.startAbsSec + 0.02 : r.startAbsSec < row.startAbsSec - 0.02)) {
+    throw new Error(`第 ${row.no} 条起点与其他成片集序冲突，请重新选句`);
+  }
+  const duplicate = others.find((r) => (row.endAnchorId && row.endAnchorId === r.endAnchorId) ||
+    r.endAbsSec === row.endAbsSec || r.endText.trim() === row.endText.trim());
+  if (duplicate) throw new Error(`第 ${row.no} 条与第 ${duplicate.no} 条结尾重复，请更换结尾`);
+  const shared = others.filter((r) => (row.startAnchorId && row.startAnchorId === r.startAnchorId) ||
+    r.startAbsSec === row.startAbsSec || r.openText.trim() === row.openText.trim());
+  if (shared.length >= 2) throw new Error(`第 ${row.no} 条开头复用超过两次，请更换开头`);
+}
+
+function jumpCandidate(session: CutPlanSessionDto, input: JumpClipToAnchorInputDto): CutRowDto {
+  const row = requireSeriesRow(session, input.clipNo);
+  if (row.locked) throw new Error(`第 ${row.no} 条已锁定，请先解锁再跳切`);
+  const anchor = requireAnchor(session, input.anchorId);
+  const ep = session.inspection.episodes.find((item) => item.episodeNum === anchor.episodeNum);
+  if (!ep || anchor.absStartSec < ep.absStartSec || anchor.absEndSec > ep.absStartSec + ep.durationSec + 0.001 ||
+      anchor.absEndSec <= anchor.absStartSec) {
+    throw new Error(`第 ${row.no} 条锚点与分集不匹配，请重新加载`);
+  }
+  const next: CutRowDto = {
+    ...row, origin: "user_edited", audioCheckOk: false, postSpeechGapSec: 0,
+    audioNote: "切点已变更，待音频复核", health: undefined, rationale: undefined,
+    openThumbDataUrl: null, endThumbDataUrl: null,
+  };
+  if (input.target === "start") {
+    const ordered = orderedAnchors(session);
+    const prev = ordered[ordered.indexOf(anchor) - 1];
+    const snap = snapStartSec(anchor, prev, ep);
+    next.startAnchorId = anchor.id;
+    next.startAbsSec = snap.startAbsSec;
+    next.startLeadSec = snap.startLeadSec;
+    next.startEpisodeNum = ep.episodeNum;
+    next.startLocalSec = locateAtAbsSec(session.inspection.episodes, next.startAbsSec).localSec;
+    next.openText = anchor.text;
+    next.openScore = anchor.hookScore;
+    next.openZh = next.openReason = undefined;
+  } else {
+    const snap = snapEndSec(anchor, ep);
+    if (!snap.ok || snap.postSpeechGapSec < 0.35) {
+      throw new Error(`第 ${row.no} 条所选句尾静音不足 0.35 秒，请重新选句`);
+    }
+    next.endAnchorId = anchor.id;
+    next.endAbsSec = snap.endAbsSec;
+    next.endEpisodeNum = ep.episodeNum;
+    next.endLocalSec = Math.round((snap.endAbsSec - ep.absStartSec) * 1000) / 1000;
+    next.endText = anchor.text;
+    next.endScore = anchor.cliffhangerScore;
+    next.endZh = next.endReason = undefined;
+  }
+  next.bodyDurationSec = Math.round((next.endAbsSec - next.startAbsSec) * 100) / 100;
+  next.totalDurationSec = Math.round((next.bodyDurationSec + next.outroDurationSec) * 100) / 100;
+  ensureJumpAllowed(session, next);
+  return next;
+}
+
+function sameBoundaries(a: CutRowDto, b: CutRowDto): boolean {
+  return a.startAnchorId === b.startAnchorId && a.endAnchorId === b.endAnchorId &&
+    a.startAbsSec === b.startAbsSec && a.endAbsSec === b.endAbsSec &&
+    a.startEpisodeNum === b.startEpisodeNum && a.endEpisodeNum === b.endEpisodeNum;
+}
+
+export async function jumpClipBoundaryToAnchor(request: JumpClipToAnchorInputDto): Promise<CutPlanSessionDto> {
+  const input = parseIpcRequest("jumpClipToAnchor", request);
+  const { sessionId, clipNo, target } = input;
+  const snapshot = requireSeriesSession(sessionId);
+  const original = requireSeriesRow(snapshot, clipNo);
+  const candidate = jumpCandidate(snapshot, input);
+  const episodes = snapshot.inspection.episodes;
+  const fp = computeDramaFingerprint(episodes);
+  const audioIndex = loadCachedAudioIndex(fp) ?? [];
+  const bounds = computeSeriesGateBounds(snapshot);
+  // Only the chosen sentence is eligible. Never let the batch gate substitute a nearby ending.
+  const gate = await verifyAndRepairCutPlanAudioGate({
+    rows: [candidate], episodes, audioIndex, anchors: [], ...bounds,
+    subtitles: loadCachedSubtitles(fp)?.lines ?? [], subtitleSource: snapshot.subtitleSource,
+    minBody: bounds.minTotalSec - candidate.outroDurationSec,
+    maxBody: bounds.maxTotalSec - candidate.outroDurationSec,
+  });
+  const checked = gate.rows[0];
+  const nextVoice = gate.auditItems[0]?.nextVoiceAfterSec;
+  if (!checked?.audioCheckOk || checked.postSpeechGapSec < 0.35 || (nextVoice != null && nextVoice < 0.05) ||
+      (target === "start" && checked.endAbsSec !== candidate.endAbsSec) ||
+      (target === "end" && checked.startAbsSec !== candidate.startAbsSec)) {
+    throw new Error(`第 ${clipNo} 条音频复核未通过，请检查素材和句尾静音，或重新选句`);
+  }
+  const end = checked.endAnchorId ? requireAnchor(snapshot, checked.endAnchorId) : null;
+  if (end && (checked.endAbsSec < end.absEndSec + 0.35 - 0.001 ||
+      (end.nextVoiceAbsSec !== null && checked.endAbsSec > end.nextVoiceAbsSec - 0.05 + 0.001))) {
+    throw new Error(`第 ${clipNo} 条句尾与下一句间隔不足，请重新选句`);
+  }
+  const audited = { ...checked };
+  await auditAndRepairSeriesRows({ rows: [audited], episodes, audioIndex, ...bounds, diffs: [], checkVisualTail: true });
+  // Oracle auto-trims invalidate the exact cut that was measured above.
+  if (!sameBoundaries(audited, checked) || audited.health?.status === "blocked") {
+    throw new Error(`第 ${clipNo} 条体检未通过，请检查黑尾、静音或重新选句`);
+  }
+  const [openThumbDataUrl, endThumbDataUrl] = await Promise.all([
+    extractFrameThumbDataUrl(episodes, Math.min(checked.endAbsSec, checked.startAbsSec + 0.55)),
+    extractFrameThumbDataUrl(episodes, Math.max(checked.startAbsSec + 0.25, checked.endAbsSec - 0.85)),
+  ]);
+
+  return withSeriesSessionWriteLock(sessionId, () => {
+    const latest = requireSeriesSession(sessionId);
+    const current = requireSeriesRow(latest, clipNo);
+    const anchor = requireAnchor(latest, input.anchorId);
+    const oldAnchor = requireAnchor(snapshot, input.anchorId);
+    if (!sameBoundaries(original, current) || anchor.episodeNum !== oldAnchor.episodeNum ||
+        anchor.absStartSec !== oldAnchor.absStartSec || anchor.absEndSec !== oldAnchor.absEndSec ||
+        anchor.nextVoiceAbsSec !== oldAnchor.nextVoiceAbsSec || latest.createdAt !== snapshot.createdAt ||
+        JSON.stringify(latest.inspection.episodes) !== JSON.stringify(episodes)) {
+      throw new Error(`第 ${clipNo} 条或锚点已变化，请刷新后重新选句`);
+    }
+    // Rebuild from current fields so concurrent text, title, gain, outro and packaging edits survive.
+    const merged = jumpCandidate(latest, input);
+    if (!sameBoundaries(merged, candidate)) throw new Error(`第 ${clipNo} 条切点已变化，请刷新后重试`);
+    const bodyDurationSec = checked.bodyDurationSec;
+    const committed: CutRowDto = {
+      ...merged,
+      startAbsSec: checked.startAbsSec, startLocalSec: checked.startLocalSec, startLeadSec: checked.startLeadSec,
+      endAbsSec: checked.endAbsSec, endLocalSec: checked.endLocalSec, bodyDurationSec,
+      totalDurationSec: Math.round((bodyDurationSec + current.outroDurationSec) * 100) / 100,
+      postSpeechGapSec: checked.postSpeechGapSec, audioCheckOk: checked.audioCheckOk, audioNote: checked.audioNote,
+      health: audited.health, openThumbDataUrl, endThumbDataUrl,
+    };
+    ensureJumpAllowed(latest, committed);
+    latest.rows[latest.rows.indexOf(current)] = committed;
+    revalidateSession(latest);
+    if (!latest.validation.passed) throw new Error(`第 ${clipNo} 条跳切后排片冲突，请检查集序、时长和首尾复用`);
+    latest.healthSummary = summarizeBatchHealth(latest.rows);
+    savePlanSession(latest);
+    return latest;
   });
 }
 
@@ -658,6 +907,8 @@ export async function spawnSessionClipVariant(
     if (latestSameOpenCount >= 2) {
       throw new Error("同一开头的衍生变体已达到上限，未写入");
     }
+    // A spelling correction can land while the thumbnail is decoding.
+    if (variantRow.endAnchorId) variantRow.endText = requireAnchor(latest, variantRow.endAnchorId).text;
     let variantForCommit = variantRow;
     if (latest.rows.some((row, idx) => idx !== sourceIdx &&
       (row.endAnchorId === variantRow.endAnchorId || row.endText === variantRow.endText))) {
@@ -879,6 +1130,7 @@ export async function swapSessionClipEnding(
       throw new Error("异步换尾冲突：目标行在等待期间已被删除，未写入");
     }
     const latestRow = latest.rows[latestIdx];
+    if (updatedRow.endAnchorId) updatedRow.endText = requireAnchor(latest, updatedRow.endAnchorId).text;
     let endingRow = updatedRow;
     if (latest.rows.some((candidate, idx) => idx !== latestIdx &&
       (candidate.endAnchorId === endingRow.endAnchorId || candidate.endText === endingRow.endText))) {

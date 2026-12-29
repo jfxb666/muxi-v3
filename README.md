@@ -1,14 +1,15 @@
-# MUXI 短剧快剪 (v2.5.0)
+# MUXI 短剧快剪 (v3.0.0)
 
 **人人可用的本地化短剧批量剪辑桌面工具**（Windows · Electron + React + TypeScript + 内置 FFmpeg + Windows 原生离线字幕 OCR）。
 
 无需配置环境变量、无需安装 Python、无需必填 API Key：
 **拖入短剧分集文件夹（+ 可选模板 PNG + 片尾文件夹）→ 自动识别画面台词并卡准“句尾 + 最短静音” → 秒级生成 15 条可编辑多时间线剪映草稿（或直接渲染 MP4 成片）。**
 
-> 当前版本是 `v2.5.0`。历史重型工作台（v0.3.0）已完整归档于分支 `archive/v0.3.0-2026-12-14` 与 `fix/muxi-review-remediations-v1`。
+> 当前版本是 `v3.0.0`。历史重型工作台（v0.3.0）已完整归档于分支 `archive/v0.3.0-2026-12-14` 与 `fix/muxi-review-remediations-v1`。
 
 ## 核心特性
 
+- **v3.0.0 Studio Pro 短剧快剪**：默认 Studio Charcoal 暗色剪辑台（仍支持浅色、深色、黄昏星海三主题）与净化首页；内置 4 大投流场景预设、9:16 分屏实时监看与抖音/快手/视频号安全区 HUD；原片 MP4 包装引擎支持可复现去重（`gt(mod(n,17),0)` 智能抽帧）、3 秒开场花字、ASS 烧录字幕与自动闪避 BGM；新增台词快剪与行内改错字，配套 4 个新 IPC 通道、预览 LRU 缓存与串行写锁。
 - **真正开箱即用**：安装包内置 `ffmpeg.exe` / `ffprobe.exe` 与离线画面烧录字幕 OCR（基于 Windows 原生 `Windows.Media.Ocr`），无需配 `PATH`、无需装 Python。
 - **免 Key 离线排片 + 单 Key AI 增强**：默认内置短剧高能词与冲突停顿约束求解器，断网也能一键出 15 条错落分布（3–5 分钟）的合规排片；可选填入 1 个 DeepSeek / 豆包 / 通义 / Kimi / Gemini Key 开启剧情深度选点。
 - **20ms RMS 自适应噪声底音频卡点**：针对短剧全程铺背景音乐（BGM）的特点，用整集 8% 分位自适应噪声底分离人声，起点不吃字、结尾严格卡“句尾 + ≥0.35s 真静音”戛然而止，并在界面支持一键「前一句 / 后一句」微调。
@@ -36,7 +37,7 @@ npm run eval:golden    # 隔离临时数据目录，运行混剪与短剧切片�
 npm run eval:golden:real # 在独立临时目录中离线分析 golden/labels.json 对应的本地素材
 npm run eval:golden:compare # 在真实素材评测中加入混剪 AI 导演对比，可能发生云端调用及费用
 npm run electron:dev   # 启动桌面端开发热更新预览
-npm run dist           # 本地打包 Windows 安装包 out/MUXI-Setup-2.5.0.exe
+npm run dist           # 本地打包 Windows 安装包 out/MUXI-Setup-3.0.0.exe
 ```
 
 ## 任务恢复与交付核对

@@ -21,7 +21,7 @@ export function WorkflowProjectHeader({
 
   return (
     <header className="ios-card ios-no-drag muxi-page-header [overflow-wrap:anywhere]" data-flow={workflow}>
-      <div className="flex-[1_1_200px]">
+      <div className="min-w-0 flex-[1_1_200px]">
         <div className={`muxi-eyebrow${mashup ? " muxi-eyebrow-purple" : ""}`}>
           <Icon size={14} aria-hidden="true" />{mashup ? "多源混剪" : "短剧切片"}
         </div>
@@ -68,10 +68,10 @@ export function WorkflowStageRail({ current, stages, onChange }: WorkflowStageRa
   return (
     <nav
       aria-label="工作流步骤"
-      className="min-w-0 flex-[2_1_350px] text-[12px] [overflow-wrap:anywhere]"
+      className="studio-stage-rail min-w-0 flex-[2_1_350px] text-[12px] [overflow-wrap:anywhere]"
       onKeyDown={moveFocus}
     >
-      <ol className="flex flex-wrap gap-2">
+      <ol className="flex flex-wrap gap-1.5">
         {stages.map(({ id, label, done, disabledReason }) => {
           const active = current === id;
           const hintId = disabledReason ? `${railId}-${id}` : undefined;
@@ -82,8 +82,7 @@ export function WorkflowStageRail({ current, stages, onChange }: WorkflowStageRa
                 aria-current={active ? "step" : undefined}
                 disabled={Boolean(disabledReason)}
                 aria-describedby={hintId}
-                className={`${active ? "ios-btn-tinted" : "ios-btn-glass"} ios-press inline-flex w-full items-center justify-center gap-1.5 px-2 py-1.5 font-semibold`}
-                style={disabledReason ? { color: "var(--ios-label-2)", borderStyle: "dashed" } : undefined}
+                className={`${active ? "ios-btn-tinted" : "ios-btn-glass"} ios-press inline-flex w-full items-center justify-center gap-1.5 px-2 py-1 font-semibold`}
                 onClick={() => onChange(id)}
               >
                 <span className="sr-only">第 {id} 步{done && "，已完成"}，</span>
@@ -91,14 +90,13 @@ export function WorkflowStageRail({ current, stages, onChange }: WorkflowStageRa
                   aria-hidden="true"
                   className="step-index shrink-0"
                   data-done={done && !active}
-                  style={active ? { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" } : undefined}
                 >
                   {done && !active ? <Check size={13} strokeWidth={3} /> : id}
                 </span>
-                <span className={active ? "underline underline-offset-4" : undefined}>{label}</span>
+                <span>{label}</span>
               </button>
               {disabledReason && (
-                  <p id={hintId} className="mt-1 text-[color:var(--ios-label-2)]">{disabledReason}</p>
+                <p id={hintId} className="mt-1 text-[color:var(--ios-label-2)]">{disabledReason}</p>
               )}
             </li>
           );
@@ -152,8 +150,8 @@ export function WorkflowShell({
   ];
   return (
     <>
-      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto ios-scroll">
-        <div className="muxi-page-shell space-y-5">
+      <main ref={mainRef} className="flex-1 min-w-0 min-h-0 overflow-y-auto ios-scroll">
+        <div className="muxi-page-shell space-y-4">
           {activeView !== "home" && (
             <WorkflowProjectHeader
               workflow={activeView} projectName={projectName} compact={step !== 1}
@@ -164,7 +162,7 @@ export function WorkflowShell({
                 onChange={(next) => { if (next === 1 || hasSession) onStepChange(next); }}
               />
               <button
-                type="button" onClick={onHome} className="muxi-pill-action ios-press px-3 py-2 text-[12px]"
+                type="button" onClick={onHome} className="muxi-pill-action ios-press shrink-0"
                 title="返回首页，保留当前项目和步骤"
               >
                 <Home size={14} aria-hidden="true" />首页
@@ -173,14 +171,14 @@ export function WorkflowShell({
           )}
           {errorBanner && (
             <div
-              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-[12.5px] ios-page-enter"
+              className="flex items-center justify-between gap-2 rounded-[var(--radius-panel)] border px-3 py-2 text-[12.5px] ios-page-enter"
               style={{ background: "var(--ios-red-tint)", borderColor: "var(--ios-red-border)", color: "var(--ios-red-text)" }}
             >
               <div role="alert" className="flex min-w-0 items-center gap-2 select-text [overflow-wrap:anywhere]">
                 <AlertTriangle size={15} aria-hidden="true" className="shrink-0" />
                 <span>{errorBanner}</span>
               </div>
-              <button type="button" onClick={onClearError} className="rounded-full p-2 hover:bg-black/5" aria-label="关闭错误提示">
+              <button type="button" onClick={onClearError} className="shrink-0 rounded-[var(--radius-sm)] p-2 hover:bg-[var(--ios-red-tint)]" aria-label="关闭错误提示">
                 <X size={14} aria-hidden="true" />
               </button>
             </div>
@@ -234,7 +232,7 @@ export function Step1AdvancedSettings({
 }: { mode: ProductionMode; summary?: string; children?: ReactNode }) {
   return (
     <details className="min-w-0" open={resolveStep1Visibility(mode).advancedOpen}>
-      <summary className="ios-card ios-press cursor-pointer px-5 py-3 text-[13px] font-semibold">
+      <summary className="ios-card ios-press cursor-pointer px-4 py-2.5 text-[13px] font-semibold">
         高级设置
         {summary && <span className="ml-3 text-[12px] font-normal text-[color:var(--ios-label-2)] [overflow-wrap:anywhere]">{summary}</span>}
       </summary>
@@ -260,17 +258,14 @@ export function ProductionModeSwitch({ value, onChange }: ProductionModeSwitchPr
       <div
         role="group" aria-label="生产模式" aria-describedby={descriptionId}
         onKeyDown={moveFocus}
-        className="segment-control flex flex-wrap gap-1 bg-[var(--ios-segment-track)] p-1"
+        className="segment-control flex flex-wrap gap-1 bg-[var(--ios-segment-track)] p-[3px]"
       >
         {modes.map(({ value: mode, label, Icon }) => (
           <button
             type="button"
             key={mode}
             aria-pressed={value === mode}
-            className="ios-press inline-flex flex-auto items-center justify-center gap-1.5 py-1.5 font-semibold"
-            style={value === mode ? {
-              background: "var(--ios-segment-thumb)", boxShadow: "var(--ios-segment-shadow)",
-            } : { color: "var(--ios-label-2)" }}
+            className="ios-press inline-flex flex-auto items-center justify-center gap-1.5 py-1 font-semibold"
             onClick={() => onChange(mode)}
           >
             <Icon size={14} aria-hidden="true" />{label}

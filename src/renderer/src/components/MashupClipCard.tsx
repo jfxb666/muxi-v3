@@ -63,57 +63,34 @@ export function MashupClipCard({
       onFocus={() => onFocus(clip.no)}
       onClick={() => onFocus(clip.no)}
       aria-label={`第 ${clip.no} 条混剪`}
-      className="review-card mashup-card ios-card muxi-surface p-4 space-y-3 transition-shadow"
+      className="review-card mashup-card ios-card muxi-surface space-y-3 transition-shadow"
       style={
         isFocused
-          ? { boxShadow: "0 0 0 2px var(--ios-blue-border), var(--ios-shadow-card-hover)" }
+          ? { boxShadow: "0 0 0 2px var(--studio-accent), var(--ios-shadow-card-hover)" }
           : undefined
       }
     >
-      <div className="space-y-3">
+      <div className="space-y-2">
         {violation && <p className="tone-danger text-[12px] break-words">硬规则阻塞 · {violation}</p>}
         {videoReason && <p id={reasonId} className="tone-warn text-[12px]">{videoReason}</p>}
         <div
           data-testid="mashup-card-primary"
-          className="flex flex-col sm:flex-row items-start gap-3 min-w-0 w-full"
+          className="flex flex-wrap items-start gap-3 min-w-0 w-full"
         >
-          {/* 3-frame preview strip (with live Hook Title overlay preview when enabled!) */}
           <div className="frame-strip">
             {[
-              { url: clip.openThumbDataUrl, alt: `第 ${clip.no} 条前贴画面`, isOpen: true },
-              { url: clip.spliceThumbDataUrl, alt: `第 ${clip.no} 条正片接点`, isOpen: false },
-              { url: clip.endThumbDataUrl, alt: `第 ${clip.no} 条收尾画面`, isOpen: false },
-            ].map((th, i) =>
-              th.url ? (
-                <div key={i} className="relative rounded-lg overflow-hidden border" style={{ borderColor: "var(--ios-separator)" }}>
-                  <img
-                    src={th.url}
-                    alt={th.alt}
-                    className="w-full h-full object-cover"
-                  />
-                  {th.isOpen && clip.dedupRecipe.enableHookTitleBanner && (
-                    <span
-                      className="pointer-events-none absolute top-1 inset-x-0.5 px-0.5 py-[1px] rounded text-[6.5px] leading-tight font-black text-center truncate"
-                      style={
-                        clip.dedupRecipe.hookTitleStyle === "alert_red"
-                          ? { background: "rgba(220,38,38,0.88)", color: "#fff" }
-                          : clip.dedupRecipe.hookTitleStyle === "news_white"
-                          ? { background: "rgba(255,255,255,0.94)", color: "#111827" }
-                          : clip.dedupRecipe.hookTitleStyle === "cinema_gold"
-                          ? { background: "rgba(17,24,39,0.8)", color: "#FDE68A" }
-                          : { background: "rgba(0,0,0,0.65)", color: "#FFE042" }
-                      }
-                    >
-                      {(clip.dedupRecipe.hookTitleText || clip.title).slice(0, 8)}
-                    </span>
-                  )}
-                  <span className="frame-caption">{["前贴", "衔接", "结尾"][i]}</span>
-                </div>
-              ) : null,
-            )}
+              { url: clip.openThumbDataUrl, label: "前贴", alt: "前贴画面" },
+              { url: clip.spliceThumbDataUrl, label: "衔接", alt: "正片接点" },
+              { url: clip.endThumbDataUrl, label: "结尾", alt: "收尾画面" },
+            ].map(({ url, label, alt }) => url && (
+              <div key={label} className="relative rounded-md overflow-hidden bg-[var(--studio-screen)]">
+                <img src={url} alt={`第 ${clip.no} 条${alt}`} loading="lazy" className="w-full h-full object-cover" />
+                <span className="frame-caption">{label}</span>
+              </div>
+            ))}
           </div>
 
-          <div className="space-y-1.5 min-w-0 flex-1">
+          <div className="space-y-1.5 min-w-0 flex-[1_1_300px]">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold text-[14px]">#{String(clip.no).padStart(2, "0")}</span>
               <input
@@ -191,11 +168,11 @@ export function MashupClipCard({
               />
             </div>
 
+            <div className="grid gap-0.5 text-[12px] text-[color:var(--ios-label-2)]">
+              <p className="truncate" title={clip.hookText}>前贴 · {clip.hookText || "暂无台词"}</p>
+              <p className="truncate" title={clip.endText}>结尾 · {clip.endText || "暂无台词"}</p>
+            </div>
             <ClipHealthChecklist health={clip.health} />
-
-            <fieldset {...busyProps} title={reason} className="contents">
-              <MashupClipLogic clip={clip} session={session} relayHops={relayHops} preview={preview} />
-            </fieldset>
           </div>
         </div>
 
@@ -298,7 +275,14 @@ export function MashupClipCard({
           </button>
         </div>
       </div>
-      {expanded && children}
+      {expanded && (
+        <>
+          <fieldset {...busyProps} title={reason} className="contents">
+            <MashupClipLogic clip={clip} session={session} relayHops={relayHops} preview={preview} />
+          </fieldset>
+          {children}
+        </>
+      )}
     </article>
   );
 }

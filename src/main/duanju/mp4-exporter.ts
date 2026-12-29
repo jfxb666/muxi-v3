@@ -1,18 +1,28 @@
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import type {
-  CutRowDto,
-  EpisodeItemDto,
-  ExportMp4ResultDto,
-  OutroItemDto,
+import {
+  normalizeSeriesPackagingConfig,
+  resolveSeriesDedupParams,
+  SAFE_ZONE_PROFILES,
+  type CutRowDto,
+  type EpisodeItemDto,
+  type ExportMp4ResultDto,
+  type OutroItemDto,
+  type SentenceAnchorDto,
+  type SeriesPackagingConfigDto,
 } from "../../shared/duanju-ipc";
 import {
+  type HardwareH264Encoder,
   buildH264VideoEncodeArgs,
+  decodeMono16kPcm,
   detectHardwareH264Encoder,
   probeMedia,
   runFfmpeg,
 } from "../media/ffmpeg";
 import { getAppSettings } from "../storage/app-store";
+import { escapeFfmpegFilterPath, resolveSystemChineseFontPath } from "./cover-poster";
 import { exportQcStatus, summarizeExportQc } from "./export-qc";
 import { deliverMp4 } from "./mp4-delivery";
 import { clampUserVolumeOffsetDb } from "./mashup-policy";
@@ -81,6 +91,246 @@ export function formatOutputFileName(options: {
   return naive;
 }
 
+type Canvas = { canvasWidth: number; canvasHeight: number; fps: number };
+
+function plainLine(text: string): string {
+  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+async function validateMusic(filePath: string, signal?: AbortSignal): Promise<string> {
+  try {
+    if (!(await fs.promises.stat(filePath)).isFile()) throw new Error();
+    const info = await probeMedia(filePath);
+    if (!info.hasAudio || info.durationSec <= 0) throw new Error();
+    const samples = await decodeMono16kPcm(filePath, { durationSec: 0.15, signal });
+    if (!samples.length) throw new Error();
+    // A replacement can have the same path, size and timestamps. Hash once per batch.
+    const digest = createHash("sha256");
+    for await (const chunk of fs.createReadStream(filePath, { signal })) digest.update(chunk);
+    return digest.digest("hex");
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.message === "TASK_CANCELLED")) throw new Error("TASK_CANCELLED");
+    throw new Error("配乐文件不存在或没有可解码的音轨，请重新选择或关闭配乐");
+  }
+}
+
+function bannerText(row: CutRowDto, columns: number): string {
+  const chars = [...(plainLine(row.title) || plainLine(row.openText))];
+  if (!chars.length) throw new Error(`第 ${row.no} 条缺少开场花字，请补充标题或开头台词`);
+  if (chars.length <= columns) return chars.join("");
+  const second = chars.length > columns * 2 ? [...chars.slice(columns, columns * 2 - 1), "…"] : chars.slice(columns);
+  return chars.slice(0, columns).join("").trimEnd() + "\n" + second.join("").trimStart();
+}
+
+function seriesEffects(
+  row: CutRowDto,
+  packaging: SeriesPackagingConfigDto,
+  anchors: SentenceAnchorDto[],
+  { canvasWidth: width, canvasHeight: height }: Canvas,
+) {
+  const dedup = resolveSeriesDedupParams(packaging.dedupIntensity, row.no);
+  const zone = SAFE_ZONE_PROFILES[packaging.safeZonePlatform];
+  const safeWidth = width * (100 - zone.rightPct) / 100;
+  const bannerSize = Math.max(1, Math.floor(Math.min(width * 0.06, height * 0.075)));
+  const banner = packaging.enableHookTitleBanner
+    ? bannerText(row, Math.max(1, Math.floor(safeWidth * 0.88 / bannerSize)))
+    : "";
+  const bodyOutDur = (row.endAbsSec - row.startAbsSec) / dedup.speedRatio;
+  const cues = packaging.subtitleBurnInStyle === "off" ? [] : anchors.flatMap((anchor) => {
+    const start = (Math.max(anchor.absStartSec, row.startAbsSec) - row.startAbsSec) / dedup.speedRatio;
+    const end = (Math.min(anchor.absEndSec, row.endAbsSec) - row.startAbsSec) / dedup.speedRatio;
+    if (!(end > start) || Math.round(end * 100) <= Math.round(start * 100)) return [];
+    const text = plainLine(anchor.text);
+    if (!text || /^(?:第\d+集\s*\d+(?:\.\d+)?s\s*台词段|(?:画面)?无字幕|暂无字幕|静音切点|[.。…\s]+)$/u.test(text)) return [];
+    return [{ start, end, text }];
+  }).sort((a, b) => a.start - b.start);
+  const fontPath = banner || cues.length ? resolveSystemChineseFontPath() : null;
+  return { version: 4, clipNo: row.no, packaging, dedup, bodyOutDur, banner, bannerSize, fontPath, safeWidth, cues };
+}
+
+type SeriesEffects = ReturnType<typeof seriesEffects>;
+
+function assTimestamp(sec: number): string {
+  const cs = Math.round(sec * 100);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${Math.floor(cs / 360000)}:${pad(Math.floor(cs / 6000) % 60)}:${pad(Math.floor(cs / 100) % 60)}.${pad(cs % 100)}`;
+}
+
+function seriesAss(effects: SeriesEffects, { canvasWidth: width, canvasHeight: height }: Canvas): string {
+  const { packaging, safeWidth, cues } = effects;
+  const { subtitleYRangePct } = SAFE_ZONE_PROFILES[packaging.safeZonePlatform];
+  const [top, bottom] = packaging.safeZonePlatform === "off" ? [78, 92] : subtitleYRangePct;
+  const band = height * (bottom - top) / 100;
+  const x = Math.round(safeWidth / 2);
+  const y = Math.round(height * (top + bottom) / 200);
+  const size = Math.max(1, Math.floor(Math.min(width * 0.054, band * 0.42)));
+  const outline = Math.max(1, Math.round(size / 14));
+  const color = packaging.subtitleBurnInStyle === "viral_yellow" ? "&H0042E0FF"
+    : packaging.subtitleBurnInStyle === "cinema_gold" ? "&H008AE6FD" : "&H00FFFFFF";
+  const font = process.platform === "win32" ? "Microsoft YaHei" : "Noto Sans CJK SC";
+  const events = cues.map(({ start, end, text }) => {
+    // Make override blocks and escape sequences inert before inserting our own line breaks.
+    const chars = [...text.replace(/\\/g, "＼").replace(/{/g, "｛").replace(/}/g, "｝")];
+    const usableWidth = safeWidth * 0.90;
+    const columns = chars.length * size <= usableWidth ? chars.length : Math.ceil(chars.length / 2);
+    const fontSize = Math.max(1, Math.min(size, Math.floor(usableWidth / columns)));
+    const content = chars.slice(0, columns).join("") +
+      (columns < chars.length ? "\\N" + chars.slice(columns).join("") : "");
+    return `Dialogue: 0,${assTimestamp(start)},${assTimestamp(end)},Main,,0,0,0,,{\\pos(${x},${y})\\fs${fontSize}}${content}`;
+  });
+  return [
+    "[Script Info]", "ScriptType: v4.00+", `PlayResX: ${width}`, `PlayResY: ${height}`,
+    "WrapStyle: 2", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    `Style: Main,${font},${size},${color},&H000000FF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,${outline},1,5,0,0,0,1`,
+    "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ...events, "",
+  ].join("\n");
+}
+
+function textFilters(effects: SeriesEffects, canvas: Canvas, tempDir: string): string[] {
+  const { banner, bannerSize, packaging, safeWidth, fontPath, bodyOutDur } = effects;
+  const filters: string[] = [];
+  if (banner) {
+    const file = path.join(tempDir, "title.txt");
+    fs.writeFileSync(file, banner, "utf8");
+    const style = {
+      viral_yellow: "fontcolor=0xFFE042:bordercolor=black:boxcolor=black@0.50",
+      alert_red: "fontcolor=white:bordercolor=0xB91C1C:boxcolor=0xDC2626@0.82",
+      news_white: "fontcolor=0x111827:bordercolor=white:boxcolor=white@0.92",
+      cinema_gold: "fontcolor=0xFDE68A:bordercolor=0x1F2937:boxcolor=black@0.60",
+    }[packaging.hookTitleStyle];
+    const font = fontPath ? `fontfile='${escapeFfmpegFilterPath(fontPath)}'` : "font='Noto Sans CJK SC'";
+    const pad = Math.max(1, Math.round(bannerSize * 0.22));
+    const y = Math.ceil(canvas.canvasHeight * SAFE_ZONE_PROFILES[packaging.safeZonePlatform].topPct / 100) + 2 * pad;
+    filters.push(`drawtext=${font}:textfile='${escapeFfmpegFilterPath(file)}':expansion=none:fontsize=${bannerSize}:${style}` +
+      `:borderw=${Math.ceil(pad / 3)}:box=1:boxborderw=${pad}:line_spacing=${pad}` +
+      `:x=(${safeWidth}-text_w)/2:y=${y}:enable='gte(t,0)*lt(t,${Math.min(3, bodyOutDur)})'`);
+  }
+  if (effects.cues.length) {
+    const file = path.join(tempDir, "captions.ass");
+    fs.writeFileSync(file, seriesAss(effects, canvas), "utf8");
+    filters.push(`ass=filename='${escapeFfmpegFilterPath(file)}'`);
+  }
+  return filters;
+}
+
+type PackagedClip = Canvas & {
+  effects: SeriesEffects;
+  slices: ReturnType<typeof expandContinuousRangeToClips>;
+  epByNum: Map<number, EpisodeItemDto>;
+  overlayPath: string | null;
+  outro?: OutroItemDto;
+  gain: number;
+  encoder: HardwareH264Encoder;
+  finalMp4: string;
+  signal?: AbortSignal;
+};
+
+function packagedGraph(options: PackagedClip, text: string[], outroAudio: boolean): string[] {
+  const { canvasWidth: w, canvasHeight: h, fps, effects, slices, epByNum, overlayPath, outro, gain } = options;
+  const { dedup, packaging, bodyOutDur } = effects;
+  const body = bodyOutDur.toFixed(6);
+  const args = ["-y", "-v", "error", "-filter_complex_threads", "2"];
+  const graph: string[] = [];
+  const format = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo";
+  const silence = "anullsrc=channel_layout=stereo:sample_rate=48000";
+  const alignAudio = (dur: string) => `apad=whole_dur=${dur},atrim=duration=${dur},asetpts=N/SR/TB`;
+  const fit = `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p`;
+  const alignVideo = (dur: string) => `tpad=stop_mode=clone:stop_duration=1,trim=duration=${dur},setpts=PTS-STARTPTS`;
+
+  // Concatenate before retiming. A cross-episode cut has one title, subtitle clock and BGM loop.
+  slices.forEach((slice, i) => {
+    const dur = slice.durationSec.toFixed(6);
+    args.push("-ss", slice.sourceStartSec.toFixed(3), "-t", dur, "-i", slice.filePath);
+    const audio = epByNum.get(slice.episodeNum)?.hasAudio === false ? silence + "," : `[${i}:a:0]`;
+    graph.push(
+      `[${i}:v:0]${fit},settb=AVTB,setpts=PTS-STARTPTS,trim=duration=${dur}[v${i}]`,
+      `${audio}${format},${alignAudio(dur)}[a${i}]`,
+    );
+  });
+  let next = slices.length;
+  graph.push(
+    slices.map((_, i) => `[v${i}]`).join("") + `concat=n=${next}:v=1:a=0[source]`,
+    slices.map((_, i) => `[a${i}]`).join("") + `concat=n=${next}:v=0:a=1[voice]`,
+  );
+  const video: string[] = [];
+  if (dedup.zoomRatio > 1) {
+    const zoomW = Math.round(w * dedup.zoomRatio / 2) * 2;
+    const zoomH = Math.round(h * dedup.zoomRatio / 2) * 2;
+    video.push(`scale=${zoomW}:${zoomH},crop=${w}:${h}:(iw-${w})/2:(ih-${h})*0.32,setsar=1`,
+      `eq=brightness=${dedup.eqBrightness}:contrast=${dedup.eqContrast}:saturation=${dedup.eqSaturation}`);
+  }
+  if (dedup.filmGrainStrength > 0) video.push(`noise=alls=${dedup.filmGrainStrength}:allf=t`);
+  video.push(`setpts=(PTS-STARTPTS)/${dedup.speedRatio}`);
+  // n starts at zero. Fill the first missing frame at t=0 without shifting every surviving PTS earlier.
+  if (dedup.enableSmartFrameDrop) video.push("select='gt(mod(n,17),0)'");
+  video.push(`fps=${fps}:start_time=0`, alignVideo(body));
+  graph.push(`[source]${video.join(",")}[picture]`);
+  if (overlayPath) {
+    args.push("-i", overlayPath);
+    graph.push(`[${next++}:v:0]scale=${w}:${h}[template]`, "[picture][template]overlay=0:0[overlaid]");
+  }
+  graph.push(`[${overlayPath ? "overlaid" : "picture"}]${text.join(",") || "null"}[body_v]`);
+
+  const voice = [`atempo=${dedup.speedRatio}`, `volume=${gain.toFixed(1)}dB`, alignAudio(body)];
+  if (packaging.bgmFilePath) {
+    args.push("-stream_loop", "-1", "-i", packaging.bgmFilePath);
+    // FFmpeg 8 needs both sidechain inputs to terminate on the same sample.
+    graph.push(
+      `[voice]${voice.join(",")},asplit=2[main][side]`,
+      `[${next++}:a:0]${format},volume=${packaging.bgmVolumeDb}dB,${alignAudio(body)}[music]`,
+      "[music][side]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=350[ducked]",
+      "[main][ducked]amix=inputs=2:duration=first:normalize=0[mix]",
+    );
+  } else {
+    graph.push(`[voice]${voice.join(",")}[mix]`);
+  }
+  graph.push("[mix]alimiter=limit=0.89:attack=5:release=50:latency=1[body_a]");
+
+  // The outro enters only after all body effects, in its original clock.
+  if (outro) {
+    const dur = outro.durationSec.toFixed(6);
+    args.push("-t", dur, "-i", outro.filePath);
+    const audio = outroAudio ? `[${next}:a:0]` : silence + ",";
+    graph.push(
+      `[${next}:v:0]${fit},fps=${fps},${alignVideo(dur)}[outro_v]`,
+      `${audio}${format},${alignAudio(dur)}[outro_a]`,
+      `[body_v][outro_v]concat=n=2:v=1:a=0,fps=${fps}[vout]`,
+      "[body_a][outro_a]concat=n=2:v=0:a=1[aout]",
+    );
+  }
+  return [
+    ...args, "-filter_complex", graph.join(";"),
+    "-map", outro ? "[vout]" : "[body_v]", "-map", outro ? "[aout]" : "[body_a]",
+    "-t", (bodyOutDur + (outro?.durationSec ?? 0)).toFixed(6),
+    "-metadata", `comment=muxi-v3-${effects.clipNo}-${randomUUID()}`,
+  ];
+}
+
+async function renderPackagedClip(options: PackagedClip): Promise<number> {
+  const { effects, encoder, signal, finalMp4, outro } = options;
+  const temp = effects.banner || effects.cues.length ? fs.mkdtempSync(path.join(os.tmpdir(), "muxi-series-")) : null;
+  try {
+    const text = temp ? textFilters(effects, options, temp) : [];
+    const args = packagedGraph(options, text, outro ? (await probeMedia(outro.filePath)).hasAudio : false);
+    const encode = (codec: HardwareH264Encoder) => runFfmpeg([
+      ...args, ...buildH264VideoEncodeArgs(codec, "series"),
+      "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k",
+      "-video_track_timescale", "90000", "-movflags", "+faststart", finalMp4,
+    ], signal);
+    try {
+      await encode(encoder);
+    } catch (err) {
+      if (encoder === "libx264" || signal?.aborted || (err instanceof Error && err.message === "TASK_CANCELLED")) throw err;
+      await encode("libx264");
+    }
+    return (await probeMedia(finalMp4)).durationSec;
+  } finally {
+    if (temp) await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
 export async function exportDirectMp4Clips(options: {
   sessionId?: string;
   outputDir: string;
@@ -89,6 +339,8 @@ export async function exportDirectMp4Clips(options: {
   canvasHeight: number;
   fps: number;
   rows: CutRowDto[];
+  packaging?: SeriesPackagingConfigDto;
+  anchors?: SentenceAnchorDto[];
   episodes: EpisodeItemDto[];
   outros: OutroItemDto[];
   onMissingOutro?: (row: CutRowDto, outro?: OutroItemDto) => never;
@@ -145,6 +397,8 @@ export async function exportDirectMp4Clips(options: {
     plannedOutputPaths.push(finalMp4);
   }
 
+  const packaging = normalizeSeriesPackagingConfig(options.packaging);
+  const bgmDigest = packaging.bgmFilePath ? await validateMusic(packaging.bgmFilePath, signal) : undefined;
   const settings = getAppSettings();
   const hw = await detectHardwareH264Encoder(settings.enableHardwareAccel !== false);
 
@@ -160,7 +414,11 @@ export async function exportDirectMp4Clips(options: {
     const outroCandidate = row.outroId ? outroById.get(row.outroId) : undefined;
     const outro = outroCandidate && fs.existsSync(outroCandidate.filePath) ? outroCandidate : undefined;
     if (row.outroId && !outro) options.onMissingOutro?.(row, outroCandidate);
-    const expectedDurationSec = row.endAbsSec - row.startAbsSec + (outro?.durationSec ?? 0);
+    const effects = seriesEffects(row, packaging, options.anchors ?? [], options);
+    const expectedDurationSec = effects.bodyOutDur + (outro?.durationSec ?? 0);
+    if (packaging.subtitleBurnInStyle !== "off" && !effects.cues.length) {
+      onProgress?.(Math.round((idx / rows.length) * 100), `第 ${row.no} 条无有效台词，已跳过字幕烧录`);
+    }
     const rendered = await deliverMp4({
       filePath: plannedOutputPaths[idx],
       clipNo: row.no,
@@ -168,6 +426,7 @@ export async function exportDirectMp4Clips(options: {
       recipe: {
         mode: "series", sessionId: options.sessionId, hardware: settings.enableHardwareAccel,
         canvasWidth, canvasHeight, fps, gain: row.audioGainDb, overlayPath, outro,
+        effects, bgmDigest,
         slices: slices.map((slice) => ({ ...slice, hasAudio: epByNum.get(slice.episodeNum)?.hasAudio })),
       },
       sources: [
@@ -175,9 +434,16 @@ export async function exportDirectMp4Clips(options: {
         options.templatePngPath,
         hardenedOverlayPath,
         outro?.filePath,
+        packaging.bgmFilePath,
       ],
       signal,
       render: async (finalMp4) => {
+        if (packaging.dedupIntensity !== "off" || effects.banner || effects.cues.length || packaging.bgmFilePath) {
+          return renderPackagedClip({
+            canvasWidth, canvasHeight, fps, effects, slices, epByNum, overlayPath, outro,
+            gain: clampUserVolumeOffsetDb(row.audioGainDb ?? 0), encoder: hw.encoder, finalMp4, signal,
+          });
+        }
         const tempWork = path.dirname(finalMp4);
         const parts: Array<{ args: string[]; filePath: string; shortest?: boolean }> = [];
         for (let sIdx = 0; sIdx < slices.length; sIdx++) {

@@ -1,11 +1,19 @@
+export {};
+
 const root = document.documentElement;
-let theme = "light";
+const preference = "muxi:theme-mode";
+let theme = "dark";
 
 try {
-  const savedTheme = localStorage.getItem("muxi:theme-mode");
-  theme = savedTheme === "dark" ? "dark" : "light";
+  const savedTheme = localStorage.getItem(preference);
+  if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "anime") {
+    theme = savedTheme;
+  } else {
+    // useMuxiWorkflow reads the same preference again when React mounts.
+    localStorage.setItem(preference, theme);
+  }
 } catch {
-  // The renderer can still boot with the light theme when storage is unavailable.
+  // Storage can be blocked. Keep the first paint usable in Studio Charcoal.
 }
 
 root.dataset.muxiTheme = theme;

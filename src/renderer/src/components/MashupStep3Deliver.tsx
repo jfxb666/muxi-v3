@@ -19,7 +19,7 @@ import type {
   MashupPlanSessionDto,
 } from "../../../shared/duanju-ipc";
 import { DeliveryButton, DeliveryPreflightPanel, useDeliveryPreflight } from "./DeliveryPreflightPanel";
-import { DeliveryEncoding, DeliverySelection } from "./DeliverySelection";
+import { DeliveryEncoding, DeliveryRecipe, DeliverySelection } from "./DeliverySelection";
 import { Mp4DeliveryReport } from "./ExportQcSummaryList";
 import { ExportBlockedAlert } from "./ClipHealthBadge";
 import { PublishKitCard } from "./PublishKitCard";
@@ -73,6 +73,14 @@ export function getCountShortfallDiagnosis(planWarnings?: string[] | null): {
 }
 
 export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
+  const { clips } = props.session;
+  const recipeLabels = [
+    `智能抽帧 ${clips.filter((clip) => clip.dedupRecipe?.enableSmartFrameDrop).length} 条`,
+    `闪白转场 ${clips.filter((clip) => clip.dedupRecipe?.enableFlashTransition).length} 条`,
+    `开场花字 ${clips.filter((clip) => clip.dedupRecipe?.enableHookTitleBanner).length} 条`,
+    `配乐 BGM ${clips.filter((clip) => clip.bgmFilePath?.trim()).length} 条`,
+    `配音 ${clips.filter((clip) => clip.voiceoverFilePath?.trim()).length} 条`,
+  ];
   const [selectedClipNos, setSelectedClipNos] = useState<number[]>(() =>
     props.session.clips.map((c) => c.no),
   );
@@ -474,6 +482,9 @@ export function MashupStep3Deliver(props: MashupStep3DeliverProps) {
           </p>
 
           <DeliveryEncoding env={props.env} />
+          <DeliveryRecipe labels={recipeLabels}>
+            按本批 {clips.length} 条成片统计。安全区参考线仅供监看，不会写入成片。
+          </DeliveryRecipe>
           <DeliverySelection
             clips={props.session.clips}
             selected={selectedClipNos}

@@ -120,6 +120,21 @@ function buildScheduleMarkdown(session: CutPlanSessionDto): string {
   return redactSensitiveText(lines.join("\n"));
 }
 
+export function deliveryBaseName(session: Pick<CutPlanSessionDto, "draftName" | "sessionId">): string {
+  // 草稿名按 UTF-16 限长，Linux 文件名还要给中文后缀预留 UTF-8 字节。
+  const name = sanitizeJianyingDraftName(session.draftName, session.sessionId);
+  let prefix = "";
+  let bytes = 0;
+  for (const char of name) {
+    // The upstream 80-code-unit limit can leave a lone high surrogate.
+    if (/^[\uD800-\uDFFF]$/u.test(char)) continue;
+    bytes += Buffer.byteLength(char, "utf8");
+    if (bytes > 150) break;
+    prefix += char;
+  }
+  return prefix.trimEnd() || "未命名草稿";
+}
+
 export async function exportSessionDeliveryBundle(options: {
   session: CutPlanSessionDto;
   targetDir: string;
@@ -129,9 +144,7 @@ export async function exportSessionDeliveryBundle(options: {
   const { session, includeContactSheets = true, signal } = options;
   const bundleDir = path.resolve(options.targetDir);
   fs.mkdirSync(bundleDir, { recursive: true });
-  // I-2: 统一复用草稿名净化（控制字符 / Windows 非法字符 / .. / 保留设备名 / 截断 ≤80），
-  // 彻底消除 \n、\t 或 120 字超长 draftName 导致写入抛 ENOENT / 路径过长。
-  const baseName = sanitizeJianyingDraftName(session.draftName, session.sessionId);
+  const baseName = deliveryBaseName(session);
 
   const ledgerObj = loadRunLedger(session.sessionId);
   const runLogMd = ledgerObj

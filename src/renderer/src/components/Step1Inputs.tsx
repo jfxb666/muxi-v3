@@ -16,13 +16,16 @@ import {
   X,
 } from "lucide-react";
 import { useId, useRef, useState, type DragEvent } from "react";
+import { getScenarioPreset, summarizeSeriesPackaging } from "../../../shared/duanju-ipc";
 import type {
   AnalysisMode,
   EnvironmentStatusDto,
   InputInspectionDto,
   OverlayPreviewDto,
   PacingStrategy,
+  ScenarioPresetId,
   SeriesBatchFolderItemDto,
+  SeriesPackagingConfigDto,
   ThinkingDepth,
   VisionQualityMode,
 } from "../../../shared/duanju-ipc";
@@ -30,10 +33,14 @@ import { AppleSegmentedControl, AppleSwitch, fmtMinSec } from "./AppleUi";
 import type { ToastTone } from "./ToastHost";
 import { buildStep1Issues, DisabledReasonHint, GateBlockerBanner } from "./GateBlockerBanner";
 import { ProductionModeSwitch, Step1AdvancedSettings, useStep1Mode } from "./WorkflowShell";
+import { ScenarioPresetSelector } from "./ScenarioPresetSelector";
 
 export type DurationPresetKey = "120-240" | "180-300" | "240-360" | "custom";
 
 interface Step1InputsProps {
+  activePresetId?: ScenarioPresetId | null;
+  onApplyScenarioPreset?: (presetId: ScenarioPresetId) => void;
+  packagingConfig?: SeriesPackagingConfigDto;
   env: EnvironmentStatusDto | null;
   episodesDir: string;
   setEpisodesDir: (v: string) => void;
@@ -104,6 +111,9 @@ function revealSetting(input: HTMLInputElement | null) {
 }
 
 export function Step1Inputs({
+  activePresetId,
+  onApplyScenarioPreset,
+  packagingConfig,
   env,
   episodesDir,
   setEpisodesDir,
@@ -150,6 +160,17 @@ export function Step1Inputs({
   onToast,
 }: Step1InputsProps) {
   const mode = useStep1Mode();
+  const [localPresetId, setLocalPresetId] = useState<ScenarioPresetId | null>(null);
+  const preset = getScenarioPreset(activePresetId === undefined ? localPresetId : activePresetId);
+  const applyPreset = (id: ScenarioPresetId) => {
+    if (activePresetId === undefined) setLocalPresetId(id);
+    if (onApplyScenarioPreset) return onApplyScenarioPreset(id);
+    const { series } = getScenarioPreset(id);
+    setClipCount(series.clipCount);
+    setMinDurationMin(series.minDurationMin);
+    setMaxDurationMin(series.maxDurationMin);
+    setPacingStrategy(series.pacingStrategy);
+  };
   const reasonId = useId();
   const templateRef = useRef<HTMLInputElement>(null);
   const outroRef = useRef<HTMLInputElement>(null);
@@ -229,6 +250,8 @@ export function Step1Inputs({
               thinkingDepth,
               visionQuality,
               pacingStrategy,
+              ...(preset && { scenarioPresetId: preset.id }),
+              ...(packagingConfig && { packaging: packagingConfig }),
             });
             succeeded.push(item.folderPath);
             setEnqueuedBatchPaths((prev) => [...prev, item.folderPath]);
@@ -330,9 +353,6 @@ export function Step1Inputs({
   );
   summaryParts.push(!enableOutro ? "不接片尾" : !outrosDir.trim() ? "未选片尾"
     : inspection?.outros.length ? `${inspection.outros.length} 条片尾轮换` : "片尾待检查");
-  if (pacingStrategy !== "balanced") {
-    summaryParts.push(pacingLabel);
-  }
 
   const issues = buildStep1Issues({
     workflow: "series", sourceDir: episodesDir, enableTemplate, templatePngPath, enableOutro,
@@ -349,6 +369,8 @@ export function Step1Inputs({
         <h2><span>01</span>放入短剧素材，一键自动成片</h2>
         <ProductionModeSwitch {...mode} />
       </div>
+
+      <ScenarioPresetSelector workflow="series" activePresetId={preset?.id} onSelect={applyPreset} />
 
       <section
         aria-busy={inspecting}
@@ -1211,7 +1233,8 @@ export function Step1Inputs({
       <GateBlockerBanner issues={issues} reasonId={reasonId} />
       <div className="launch-bar" role="group" aria-label="短剧排片确认">
         <div role="status">
-          <strong>{engineLabel} · 单条 {minDurationMin}–{maxDurationMin} 分钟</strong>
+          <strong>{preset?.label ?? "自定义场景"} · {engineLabel} · 单条 {minDurationMin}–{maxDurationMin} 分钟 · {pacingLabel}</strong>
+          <p>MP4 包装 · {summarizeSeriesPackaging(packagingConfig).summary}</p>
           <p>
             {!episodesDir.trim() ? "选择或拖入短剧分集原片文件夹后即可排片"
               : inspecting ? "正在核对原片…" : summaryParts.join(" · ")}

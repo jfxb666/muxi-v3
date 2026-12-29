@@ -1,21 +1,13 @@
 import {
-  ArrowRight,
-  BarChart3,
-  Clock,
-  Command,
-  Cpu,
-  Film,
-  Layers,
-  Scissors,
-  Settings,
-  ShieldCheck,
-  Sparkles,
-  Wrench,
+  ArrowRight, ArrowUpRight, BarChart3, ChevronRight, Clock, Command, Film, FolderOpen,
+  Layers, Library, MonitorPlay, PanelsTopLeft, Scissors, Sparkles, Zap, type LucideIcon,
 } from "lucide-react";
-import type {
-  BackgroundJobDto,
-  EnvironmentStatusDto,
-  RecentSessionSummaryDto,
+import {
+  SCENARIO_PRESETS,
+  type BackgroundJobDto,
+  type EnvironmentStatusDto,
+  type RecentSessionSummaryDto,
+  type ScenarioPresetId,
 } from "../../../shared/duanju-ipc";
 import type { WorkflowStepId } from "@shared/workflow-state";
 
@@ -43,6 +35,37 @@ interface HomeLaunchpadProps {
   onOpenEnvSetup: () => void;
   onOpenUpdateCenter?: () => void;
   hasUpdateAvailable?: boolean;
+  onStartWithPreset?: (presetId: string) => void;
+}
+
+const presetIcons = {
+  douyin_ad_burst: Zap,
+  kuaishou_matrix_remix: PanelsTopLeft,
+  channels_story_long: MonitorPlay,
+  jianying_clean_master: Library,
+} satisfies Record<ScenarioPresetId, LucideIcon>;
+
+function WorkflowEntry({ mashup = false, resume }: { mashup?: boolean; resume?: ResumePoint }) {
+  const Icon = mashup ? Layers : Scissors;
+  const name = mashup ? "多源爆款混剪" : "原片短剧切片";
+  return (
+    <>
+      <span className="home-workflow-heading">
+        <span className="home-workflow-icon"><Icon size={21} aria-hidden="true" /></span>
+        <span className="home-workflow-name">{name}</span>
+        <span className="home-track" aria-hidden="true"><i /><i /><i /></span>
+      </span>
+      <span className="home-workflow-description">
+        {mashup
+          ? "导入同一部剧的多个版本，匹配高光开头，在相同剧情处切换素材。"
+          : "导入按集编号的原片，顺着剧情选取高光开头和悬念结尾。"}
+      </span>
+      <span className="home-workflow-next">
+        <span>{entryLabel(`进入${name}`, resume)}</span>
+        <span className="home-workflow-arrow"><ArrowRight size={16} aria-hidden="true" /></span>
+      </span>
+    </>
+  );
 }
 
 export function HomeLaunchpad({
@@ -61,329 +84,162 @@ export function HomeLaunchpad({
   onOpenEnvSetup,
   onOpenUpdateCenter,
   hasUpdateAvailable,
+  onStartWithPreset,
 }: HomeLaunchpadProps) {
-  const runningJobs = jobs.filter((j) => j.status === "running" || j.status === "queued");
+  const runningJobs = jobs.filter((job) => job.status === "running" || job.status === "queued");
   const mediaReady = Boolean(env?.ffmpegAvailable && env.ffprobeAvailable);
+  const engineStatus = !env ? "检测中" : mediaReady ? "就绪" : "待配置";
+  const version = env?.appVersion ? `v${env.appVersion}` : null;
 
   return (
-    <div className="home-launchpad space-y-6 ios-page-enter" data-testid="home-launchpad">
-      {/* Hero Banner */}
-      <section className="home-hero ios-card relative overflow-hidden">
-        <div className="home-hero-glow home-hero-glow-blue" aria-hidden="true" />
-        <div className="home-hero-glow home-hero-glow-purple" aria-hidden="true" />
-        <div className="home-hero-grid" aria-hidden="true" />
+    <div className="home-launchpad ios-page-enter" data-testid="home-launchpad">
+      <section className="studio-cockpit-hero home-hero ios-card" aria-label="工作台概览">
         <div className="home-hero-content">
-          <div className="space-y-3 max-w-2xl relative">
+          <h1 className="muxi-page-title">剪辑工作台</h1>
+          <div className="home-hero-note">
             <button
               type="button"
-              onClick={() => onOpenUpdateCenter?.()}
-              className="home-eyebrow ios-press inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full cursor-pointer"
-              style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
-              title="点击检查 GitHub 新版本并查看完整版本更新日志"
+              className="home-metric-status ios-press"
+              data-ready={env ? mediaReady : undefined}
+              onClick={onOpenEnvSetup}
+              title={["打开环境体检与安装", env?.whisperAvailable && "离线语音识别可用", env?.hardwareEncoderLabel].filter(Boolean).join(" · ")}
             >
-              <Sparkles size={11} />
-              <span>MUXI {env?.appVersion ? `v${env.appVersion}` : "工作台"}</span>
-              {hasUpdateAvailable && (
-                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9.5px] font-bold bg-[var(--ios-purple)] text-white">
-                  有更新
-                </span>
-              )}
+              <span className="home-metric-status-dot" aria-hidden="true" />
+              <span role="status">本地引擎{engineStatus}</span>
+              <ChevronRight size={13} aria-hidden="true" />
             </button>
-            <h1 className="text-[clamp(26px,3vw,38px)] font-bold tracking-[-0.035em] leading-[1.12]">
-              从哪种素材开始？
-            </h1>
-            <p className="max-w-xl text-[13.5px] leading-[1.75]" style={{ color: "var(--ios-label-2)" }}>
-              按素材选择工作流，审片后可写入剪映草稿或导出 MP4。
-            </p>
-            <div className="home-hero-note flex items-center gap-2 text-[11px]" style={{ color: "var(--ios-label-3)" }}>
-              <span className="home-live-dot" aria-hidden="true" />
-              <span>{runningJobs.length ? `后台正在处理 ${runningJobs.length} 个任务，可继续新建项目` : "支持本地离线排片，生成后可继续微调"}</span>
-            </div>
-          </div>
-
-          <div className="home-hero-actions flex flex-col items-end gap-3 relative">
-            <div className="flex items-center gap-1.5 flex-wrap justify-end">
-              {env?.ffmpegAvailable && (
-              <span
-                className="text-[11px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1"
-                style={{ background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }}
-              >
-                <ShieldCheck size={12} />
-                <span>FFmpeg 就绪</span>
-              </span>
-              )}
-              {env?.whisperAvailable && (
-                <span
-                  className="text-[11px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1"
-                  style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-                >
-                  <Cpu size={12} />
-                  <span>内置离线 Whisper 就绪</span>
-                </span>
-              )}
-              {env?.hardwareEncoderLabel && (
-                <span
-                  className="text-[11px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1"
-                  style={
-                    env.hardwareEncoder && env.hardwareEncoder !== "libx264"
-                      ? { background: "var(--ios-green-tint)", color: "var(--ios-green-text)" }
-                      : { background: "var(--ios-inset)", color: "var(--ios-label-2)" }
-                  }
-                >
-                  <span>{env.hardwareEncoderLabel}</span>
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap justify-end">
-              {onOpenCommandPalette && (
-                <button
-                  type="button"
-                  onClick={onOpenCommandPalette}
-                  className="ios-btn-glass ios-press px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5"
-                  title="打开全局快速命令面板 (Ctrl+K)"
-                >
-                  <Command size={12} />
-                  <span>快速跳转</span>
-                  <kbd className="font-mono text-[10px] opacity-75">Ctrl+K</kbd>
-                </button>
-              )}
-              {onOpenAnalytics && (
-                <button
-                  type="button"
-                  onClick={onOpenAnalytics}
-                  className="ios-btn-tinted ios-press px-3 py-1.5 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5"
-                  title="导入抖音/快手投流复盘 CSV，自动提炼爆款钩子基因反哺 AI 导演"
-                >
-                  <BarChart3 size={12} />
-                  <span>{hookGeneCount > 0 ? `投流基因库 (${hookGeneCount})` : "投流数据飞轮"}</span>
-                </button>
-              )}
+            {onOpenUpdateCenter ? (
               <button
                 type="button"
-                onClick={onOpenEnvSetup}
-                className="ios-btn-glass ios-press px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5"
-                title="体检 FFmpeg / Whisper / OCR / 显卡硬编并一键自动补齐缺失组件"
+                className="home-eyebrow ios-press"
+                onClick={onOpenUpdateCenter}
+                title="检查更新并查看版本记录"
               >
-                <Wrench size={12} />
-                <span>环境体检 / 自动安装</span>
+                {version && <span>{version}</span>}
+                <span>{hasUpdateAvailable ? "有更新" : "检查更新"}</span>
               </button>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="ios-btn-glass ios-press px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5"
-              >
-                <Settings size={12} />
-                <span>
-                  {env?.aiConfigured
-                    ? `当前 AI：${env.activeProviderName || env.aiVendorLabel} / ${env.aiModel}`
-                    : "配置 Magpie 风格多自定义 AI 模型（也可纯离线出片）"}
-                </span>
-              </button>
-            </div>
+            ) : version && <span className="home-eyebrow">{version}</span>}
           </div>
         </div>
-
-        <div className="home-metrics" aria-label="工作台概览">
-          <div className="home-metric">
-            <span className="home-metric-value">{recentSessions.length}</span>
-            <span className="home-metric-label">历史项目</span>
-          </div>
-          <div className="home-metric">
-            <span className="home-metric-value">{runningJobs.length}</span>
-            <span className="home-metric-label">进行中任务</span>
-          </div>
-          <div className="home-metric">
-            <span className="home-metric-value">{hookGeneCount}</span>
-            <span className="home-metric-label">投流基因</span>
-          </div>
-          <div className="home-metric home-metric-status" data-ready={mediaReady}>
-            <span className="home-metric-status-dot" aria-hidden="true" />
-            <span className="home-metric-value home-metric-status-value">{!env ? "检测中" : mediaReady ? "就绪" : "待配置"}</span>
-            <span className="home-metric-label">本地引擎</span>
-          </div>
+        <div className="home-hero-actions" role="group" aria-label="工作台快捷操作">
+          {onOpenAnalytics && (
+            <button type="button" onClick={onOpenAnalytics} className="ios-btn-glass ios-press" title="导入投流数据，查看高效开场">
+              <BarChart3 size={15} aria-hidden="true" />
+              投流复盘{hookGeneCount > 0 && <span className="tabular-nums">({hookGeneCount})</span>}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="ios-btn-ai ios-press"
+            title={env?.aiConfigured ? "查看或切换已配置的 AI 模型" : "配置 AI 模型，也可使用本地规则离线排片"}
+          >
+            <Sparkles size={15} aria-hidden="true" />
+            AI 模型中心
+          </button>
         </div>
       </section>
 
-      {/* Dual Entry Cards */}
-      <section className="home-workflows grid grid-cols-1 md:grid-cols-2 gap-5">
-        {/* Entry 1: Original Short Drama Slicer */}
+      <section className="home-workflows" aria-label="按素材开始">
         <button
           type="button"
           data-testid="launch-series-btn"
+          title={entryLabel("进入原片短剧切片", seriesResume)}
           onClick={onEnterSeries}
-          className="home-workflow-card home-workflow-card-blue ios-card ios-press text-left p-6 flex flex-col justify-between gap-5 group transition-all"
+          className="home-workflow-card home-workflow-card-blue ios-card ios-press"
         >
-          <div className="space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div
-                className="home-workflow-icon w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm"
-              >
-                <Scissors size={22} />
-              </div>
-              <span
-                className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
-                style={{ background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }}
-              >
-                按集编号的原片
-              </span>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <h2 className="text-[20px] font-bold tracking-tight">原片短剧切片</h2>
-                <span className="home-workflow-arrow" aria-hidden="true"><ArrowRight size={14} /></span>
-              </div>
-              <p className="text-[12.5px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-                导入整部剧的分集目录，沿剧情顺序截取高光开头与悬念结尾。
-              </p>
-            </div>
-
-            <ul className="home-feature-list space-y-2 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
-              <li><span>01</span>识别分集顺序和总时长，按需叠加模板与片尾</li>
-              <li><span>02</span>试听开头与结尾，用波形微调人声切点</li>
-              <li><span>03</span>锁定满意的片段，重新生成其余方案</li>
-            </ul>
-          </div>
-
-          <div
-            className="flex items-center justify-between pt-3 border-t text-[13px] font-semibold"
-            style={{ borderColor: "var(--ios-separator)", color: "var(--ios-blue-text)" }}
-          >
-            <span className="min-w-0 [overflow-wrap:anywhere]">{entryLabel("进入原片短剧切片", seriesResume)}</span>
-            <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
-          </div>
+          <WorkflowEntry resume={seriesResume} />
         </button>
-
-        {/* Entry 2: Multi-Source Mashup Remixer */}
         <button
           type="button"
           data-testid="launch-mashup-btn"
+          title={entryLabel("进入多源爆款混剪", mashupResume)}
           onClick={onEnterMashup}
-          className="home-workflow-card home-workflow-card-purple ios-card ios-press text-left p-6 flex flex-col justify-between gap-5 group transition-all"
-          style={{ border: "1.5px solid var(--ios-purple)" }}
+          className="home-workflow-card home-workflow-card-purple ios-card ios-press"
         >
-          <div className="space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div
-                className="home-workflow-icon w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm"
-              >
-                <Layers size={22} />
-              </div>
-              <span
-                className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
-                style={{ background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }}
-              >
-                同一部剧的多个视频
-              </span>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <h2 className="text-[20px] font-bold tracking-tight">多源爆款混剪</h2>
-                <span className="home-workflow-arrow" aria-hidden="true"><ArrowRight size={14} /></span>
-              </div>
-              <p className="text-[12.5px] leading-relaxed" style={{ color: "var(--ios-label-2)" }}>
-                导入同剧的多个版本，匹配前贴和正片，在相同剧情处切换素材。
-              </p>
-            </div>
-
-            <ul className="home-feature-list space-y-2 text-[12px]" style={{ color: "var(--ios-label-3)" }}>
-              <li><span>01</span>检查画幅和可用时长，识别素材之间的重合片段</li>
-              <li><span>02</span>核对换源点、音量变化和结尾，切换备选方案</li>
-              <li><span>03</span>添加标题、配音或音乐，逐条检查成片</li>
-            </ul>
-          </div>
-
-          <div
-            className="flex items-center justify-between pt-3 border-t text-[13px] font-semibold"
-            style={{ borderColor: "var(--ios-separator)", color: "var(--ios-ai-text)" }}
-          >
-            <span className="min-w-0 [overflow-wrap:anywhere]">{entryLabel("进入多源爆款混剪", mashupResume)}</span>
-            <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
-          </div>
+          <WorkflowEntry mashup resume={mashupResume} />
         </button>
       </section>
 
-      {/* Active Background Jobs summary if any */}
-      {runningJobs.length > 0 && (
-        <section className="home-jobs ios-card p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-[12.5px] font-semibold flex items-center gap-2">
-            <Film size={14} style={{ color: "var(--ios-blue-text)" }} />
-            <span>后台并发任务进行中（{runningJobs.length}）</span>
-            </div>
-            <span className="text-[10.5px] font-medium" style={{ color: "var(--ios-label-3)" }}>实时同步</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {runningJobs.map((j) => (
-              <div
-                key={j.jobId}
-                className="home-job-row ios-subcard px-3 py-2.5 flex items-center justify-between gap-3 text-[12px]"
+      {onStartWithPreset && (
+        <section className="scenario-preset-grid" aria-label="按场景快速启动">
+          {SCENARIO_PRESETS.map((preset) => {
+            const Icon = presetIcons[preset.id];
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className="scenario-preset-card ios-press"
+                data-preset-id={preset.id}
+                onClick={() => onStartWithPreset(preset.id)}
               >
+                <Icon size={18} aria-hidden="true" />
+                <span>{preset.label}<small>{preset.tagline}</small></span>
+              </button>
+            );
+          })}
+        </section>
+      )}
+
+      {runningJobs.length > 0 && (
+        <section className="home-jobs ios-card" aria-label="后台任务">
+          <h2 className="home-section-title"><Film size={15} aria-hidden="true" />后台任务 · {runningJobs.length}</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {runningJobs.map((job) => (
+              <div key={job.jobId} className="home-job-row ios-subcard">
                 <span className="home-job-pulse" aria-hidden="true" />
-                <span className="font-semibold truncate flex-1">
-                  {j.kind.startsWith("mashup") ? "[混剪] " : "[短剧] "}
-                  {j.dramaTitle}
+                <span className="truncate flex-1" title={job.dramaTitle}>
+                  {job.kind.startsWith("mashup") ? "混剪" : "切片"} · {job.dramaTitle}
                 </span>
-                <span className="tabular-nums font-semibold shrink-0" style={{ color: "var(--ios-blue-text)" }}>
-                  {j.percent}%
-                </span>
+                <strong className="tabular-nums">{job.status === "queued" ? "排队中" : `${job.percent}%`}</strong>
               </div>
             ))}
           </div>
         </section>
       )}
 
-      {/* Recent Projects across both workflows */}
-      <section className="home-recent space-y-2.5">
-        <div className="flex items-end justify-between px-1">
-          <div className="text-[13px] font-semibold flex items-center gap-1.5">
-            <Clock size={14} style={{ color: "var(--ios-label-3)" }} />
-            <span>最近项目</span>
-          </div>
-          <span className="text-[11.5px]" style={{ color: "var(--ios-label-3)" }}>
-            共 {recentSessions.length} 条记录
-          </span>
+      <section className="home-recent" aria-label="最近项目">
+        <div className="home-recent-heading">
+          <h2 className="home-section-title">
+            <Clock size={15} aria-hidden="true" />
+            最近项目
+            {recentSessions.length > 0 && <span className="tabular-nums">共 {recentSessions.length} 条</span>}
+          </h2>
+          {onOpenCommandPalette && (
+            <button type="button" onClick={onOpenCommandPalette} className="ios-press" title="搜索项目或跳转到常用操作">
+              <Command size={14} aria-hidden="true" />快速跳转<kbd>Ctrl+K</kbd>
+            </button>
+          )}
         </div>
-
         {recentSessions.length === 0 ? (
           <div className="muxi-empty">
+            <FolderOpen size={22} aria-hidden="true" />
             <strong>还没有项目</strong>
-            <span>完成首次排片后，可从这里继续审片或导出。</span>
+            <span>从上方选择素材类型，首次排片后就能在这里继续审片或导出。</span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="home-recent-list">
             {recentSessions.slice(0, 6).map((item) => {
               const isMashup = item.workflowKind === "mashup";
+              const Icon = isMashup ? Layers : Scissors;
               return (
                 <button
                   key={item.sessionId}
                   type="button"
+                  className="home-recent-card ios-card ios-press"
                   onClick={() => onOpenRecent(item)}
-                  className="home-recent-card ios-card ios-press p-4 text-left space-y-2.5 transition-all"
+                  title={`${item.dramaTitle} · ${item.episodesDir}`}
+                  data-flow={isMashup ? "mashup" : "series"}
                 >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span
-                      className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
-                      style={
-                        isMashup
-                          ? { background: "var(--ios-ai-tint)", color: "var(--ios-ai-text)" }
-                          : { background: "var(--ios-blue-tint)", color: "var(--ios-blue-text)" }
-                      }
-                    >
-                      {isMashup ? "多源混剪" : "短剧切片"}
+                  <span className="home-recent-icon"><Icon size={15} aria-hidden="true" /></span>
+                  <span className="min-w-0">
+                    <strong className="block truncate">{item.dramaTitle}</strong>
+                    <span className="home-recent-meta">
+                      {isMashup ? "多源混剪" : "短剧切片"} · {item.clipCount} 条
                     </span>
-                    <span className="text-[11px] font-semibold tabular-nums" style={{ color: "var(--ios-label-2)" }}>
-                      {item.clipCount} 条
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="home-recent-icon" aria-hidden="true"><Film size={13} /></div>
-                    <div className="font-semibold text-[13.5px] truncate">《{item.dramaTitle}》</div>
-                  </div>
-                  <div className="text-[11px] font-mono truncate" style={{ color: "var(--ios-label-3)" }}>
-                    {item.episodesDir}
-                  </div>
+                    <span className="block truncate font-mono">{item.episodesDir}</span>
+                  </span>
+                  <ArrowUpRight size={15} aria-hidden="true" />
                 </button>
               );
             })}

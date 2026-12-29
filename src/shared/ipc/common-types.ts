@@ -272,7 +272,8 @@ export interface AiTelemetrySummaryDto {
 
 
 export type CoverPosterStyle = "raw" | "viral_yellow" | "alert_red" | "cinema_gold";
-export type HookTitleStyle = "viral_yellow" | "alert_red" | "news_white" | "cinema_gold";
+export const HOOK_TITLE_STYLES = ["viral_yellow", "alert_red", "news_white", "cinema_gold"] as const;
+export type HookTitleStyle = (typeof HOOK_TITLE_STYLES)[number];
 
 export type AiCapabilityKind = "video_native" | "vision_frames" | "text_reasoning" | "text_chat";
 

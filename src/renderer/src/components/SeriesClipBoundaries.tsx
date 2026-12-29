@@ -94,7 +94,7 @@ export function SeriesClipBoundaries({
           {/* 右侧三层呼吸内容区 */}
           <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5 gap-2">
             {/* 层 1：标题 + 星级 + 前后句微调 */}
-            <div className="boundary-title">
+            <div className="boundary-title min-w-0 flex-wrap">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span
                   className="text-[12.5px] font-bold shrink-0"

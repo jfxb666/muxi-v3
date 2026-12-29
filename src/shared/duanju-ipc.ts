@@ -3,6 +3,7 @@
  * 按领域拆分为 ./ipc/{common-types,series-types,mashup-types,schemas,bridge}.ts。
  */
 export * from "./ipc-channels";
+export * from "./studio-presets";
 export * from "./ipc/common-types";
 export * from "./ipc/series-types";
 export * from "./ipc/mashup-types";

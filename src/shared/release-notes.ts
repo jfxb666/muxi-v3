@@ -19,6 +19,51 @@ export interface ReleaseNoteEntry {
  */
 export const MUXI_RELEASE_HISTORY: readonly ReleaseNoteEntry[] = [
   {
+    version: "3.0.0",
+    date: "2026-12-29",
+    title: "Studio Pro 暗色剪辑台、9:16 实时监看与原片爆款包装去重引擎",
+    tier: "major",
+    summary:
+      "Studio Charcoal 默认暗色与三主题升级，首页净化，4 大投流场景预设与 9:16 安全区 HUD，原片去重/3 秒开场花字/ASS 字幕/自动闪避 BGM 包装引擎与回执防误复用，以及台词快剪、4 个新 IPC 通道、预览 LRU 缓存与串行写锁。",
+    sections: [
+      {
+        heading: "Studio Pro 暗色剪辑台与场景预设",
+        items: [
+          "Studio Charcoal 成为默认暗色主题，完整保留浅色、深色与黄昏星海三套外观，并统一 Studio Pro 设计令牌、密度与焦点态。",
+          "首页净化并新增 ScenarioPresetSelector：抖音付费投流爆款、快手高燃矩阵去重、视频号/红果沉浸剧情、剪映精修无损母本 4 套投流场景预设。",
+        ],
+      },
+      {
+        heading: "9:16 分屏审片台与安全区 HUD",
+        items: [
+          "StudioMonitorPane 接入原片与混剪 Step 2，左侧筛选队列、右侧吸顶 9:16 监看与检查器，切换条目自动停旧媒体并清除旧文案。",
+          "抖音、快手、视频号 3 套安全区配置同时驱动监看 HUD 与成片排版，HUD 不进入导出，横片等比完整显示。",
+        ],
+      },
+      {
+        heading: "原片爆款包装去重引擎",
+        items: [
+          "4 档可复现去重（变速、缩放、调色颗粒、select='gt(mod(n,17),0)' 智能抽帧），跨集统一输出时钟。",
+          "支持 3 秒开场花字、ASS 烧录字幕与 sidechaincompress 自动闪避 BGM，包装/字幕/配乐指纹纳入回执，改动后旧产物禁止误复用。",
+        ],
+      },
+      {
+        heading: "台词快剪、IPC 通道与工程修复",
+        items: [
+          "新增台词快剪面板与行内改错字，新增 getClipTranscriptWindow、updateAnchorText、jumpClipToAnchor、updateSeriesPackaging 4 个 IPC 通道并共用串行写锁。",
+          "新增预览视频与原帧有界 LRU 缓存，修复混剪抽帧时间戳同步与 delivery-bundle.ts 长中文名 UTF-8 150 字节截断，疑似哑禁用清零 0。",
+        ],
+      },
+      {
+        heading: "实测门禁",
+        items: [
+          "typecheck 0 错误、lint 0 警告、Vitest 725/725、Golden 混剪 99.8 / 短剧 100、audit-product-gates 五项风险全 0。",
+          "本机 Windows NSIS 打包产物在干净 PATH 下通过 packaged-three-step E2E 1/1（退出码 0）。",
+        ],
+      },
+    ],
+  },
+  {
     version: "2.5.0",
     date: "2026-12-29",
     title: "统一双入口工作台、交付预检中心与全链路零原始错误加固",

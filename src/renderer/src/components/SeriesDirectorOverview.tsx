@@ -90,7 +90,7 @@ export function SeriesDirectorOverview({
       : session.plannerUsed === "cloud_ai" ? "复用本地缓存，用当前 AI 模型重新排片" : "使用本地规则重新排片（免重跑 OCR）"),
   };
   return (
-    <section className="ios-card muxi-surface p-5 space-y-4">
+    <section className="ios-card muxi-surface p-5 space-y-4 min-w-0">
       <div className="space-y-1.5">
         <div className="review-heading">
           <div className="flex flex-wrap items-center gap-2 min-w-0">

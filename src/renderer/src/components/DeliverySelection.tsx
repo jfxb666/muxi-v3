@@ -42,7 +42,7 @@ export function DeliverySelection({
           const reasonId = localReason ? `${id}-clip-${clip.no}` : hint;
           const checked = selectedNos.has(clip.no);
           // Keep an invalid checked row removable so the user can narrow a partial export.
-          const disabled = Boolean(reason || (!checked && localReason));
+          const checkboxDisabled = Boolean(reason || (!checked && localReason));
           return (
             <div key={clip.no} tabIndex={-1} data-blocked={Boolean(localReason)} className="selection-row flex-wrap">
               <label>
@@ -50,7 +50,8 @@ export function DeliverySelection({
                   type="checkbox"
                   checked={checked}
                   data-clip-no={clip.no}
-                  disabled={disabled}
+                  disabled={checkboxDisabled}
+                  title={message}
                   aria-describedby={reasonId}
                   onChange={() => onToggle(clip.no)}
                 />
@@ -90,6 +91,18 @@ export function DeliverySelection({
         )}
       </div>
     </section>
+  );
+}
+
+export function DeliveryRecipe({ labels, children }: { labels: string[]; children: ReactNode }) {
+  return (
+    <div className="ios-subcard grid gap-2 p-3 text-[12px]">
+      <h3 className="font-semibold">当前 MP4 包装与去重清单</h3>
+      <div className="flex flex-wrap gap-1.5">
+        {labels.map((label) => <span key={label} className="muxi-badge muxi-badge-blue">{label}</span>)}
+      </div>
+      <p className="text-[color:var(--ios-label-2)]">{children}</p>
+    </div>
   );
 }
 

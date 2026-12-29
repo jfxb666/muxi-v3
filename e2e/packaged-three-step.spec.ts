@@ -48,18 +48,27 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(csp).toHaveAttribute("content", /script-src 'self';/);
     await expect(csp).toHaveAttribute("content", /connect-src 'self';/);
 
-    // v0.6 Step 0: Unified Dual-Entry Launchpad loads cleanly on boot
+    // The isolated profile must stay dark after React mounts.
     await expect(page.getByTestId("home-launchpad")).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('html[data-resolved-theme="dark"]')).toBeVisible();
     await expect(page.getByTestId("launch-series-btn")).toBeVisible();
     await expect(page.getByTestId("launch-mashup-btn")).toBeVisible();
+    const homePresets = page.getByRole("region", { name: "按场景快速启动" });
+    await expect(homePresets.locator(".scenario-preset-card")).toHaveCount(4);
+    for (const name of ["抖音付费投流爆款", "快手高燃矩阵去重", "视频号/红果沉浸剧情", "剪映精修无损母本"]) {
+      await expect(homePresets.getByRole("button", { name })).toBeVisible();
+    }
 
     // Keep keyboard and window controls usable at the minimum supported desktop size.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1020, 700));
     const checkLayout = async () => {
       const overflow = await page.evaluate(() =>
-        Array.from(document.querySelectorAll("main, header, nav, [role='dialog'], .review-card, .delivery-grid > section"))
-          .filter((element) => element.scrollWidth > element.clientWidth + 2)
-          .map((element) => [element.tagName, element.clientWidth, element.scrollWidth]));
+        Array.from(document.querySelectorAll([
+          "html, body, main, header, nav, [role='dialog']", ".scenario-preset-grid, .review-card, .delivery-grid > section",
+          ".studio-split-workspace, .studio-split-workspace > *, .studio-monitor-stage, .packaging-bar, .transcript-drawer",
+        ].join(", ")))
+          .filter((element) => element.scrollWidth > element.clientWidth)
+          .map((element) => [element.tagName, element.className, element.clientWidth, element.scrollWidth]));
       expect(overflow).toEqual([]);
     };
     const enableProMode = async () => {
@@ -68,14 +77,14 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
         await pro.first().click();
       }
     };
-    for (const [name, theme] of [["深色外观", "dark"], ["二次元黄昏星海主题", "anime"], ["浅色外观", "light"]]) {
+    for (const [name, theme] of [["浅色外观", "light"], ["二次元黄昏星海主题", "anime"], ["深色外观", "dark"]]) {
       await page.getByRole("button", { name }).click();
       await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", theme);
       await checkLayout();
     }
 
-    // Verify Magpie-style Multi-Provider Settings modal opens & allows adding a custom provider
-    await page.getByRole("button", { name: "设置" }).click();
+    // Keep the existing provider panel test id independent of toolbar copy.
+    await page.getByRole("button", { name: "设置", exact: true }).click();
     await expect(page.getByTestId("magpie-provider-panel")).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "添加自定义提供商" }).click();
     await expect(page.getByText(/已新增自定义提供商槽位/)).toBeVisible({ timeout: 10_000 });
@@ -100,14 +109,24 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await page.getByTestId("launch-mashup-btn").click();
     await expect(page.getByTestId("mashup-step1")).toBeVisible({ timeout: 10_000 });
     await enableProMode();
+    const mashupPresets = page.getByRole("group", { name: "投流场景预设" });
+    await expect(mashupPresets.getByRole("button")).toHaveCount(4);
+    await page.locator("#mashup-title").fill("混剪测试");
+    const matrix = mashupPresets.getByRole("button", { name: /快手高燃矩阵去重/ });
+    await matrix.click();
+    await expect(matrix).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#mashup-title")).toHaveValue("混剪测试");
     await expect(page.getByText(/时长硬约束控制台/)).toBeVisible();
     await expect(page.getByText(/满血 AI 导演（推荐）/)).toBeVisible();
     await checkLayout();
     await page.getByRole("button", { name: "首页" }).click();
     await expect(page.getByTestId("home-launchpad")).toBeVisible({ timeout: 10_000 });
 
-    // Enter Entry 1 (Original Short Drama Slicer)
-    await page.getByTestId("launch-series-btn").click();
+    // Open Step 1 directly from a home preset.
+    await homePresets.getByRole("button", { name: /抖音付费投流爆款/ }).click();
+    const presets = page.getByRole("group", { name: "投流场景预设" });
+    await expect(presets).toBeVisible();
+    await expect(presets.getByRole("button", { name: /抖音付费投流爆款/ })).toHaveAttribute("aria-pressed", "true");
 
     // Step 1: Bundled media engine must show ready even on stripped PATH
     await expect(page.getByText("内置媒体引擎就绪")).toBeVisible({ timeout: 20_000 });
@@ -127,6 +146,28 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(page.getByText(/外圈 10px 透明度 = 0（零黑边）/)).toBeVisible({ timeout: 20_000 });
     await expect(templateSwitch).toHaveAttribute("aria-checked", "true");
     await expect(outroSwitch).toHaveAttribute("aria-checked", "true");
+
+    // Preserve every input through two preset changes. Restore clean packaging and four demo clips.
+    const title = page.getByLabel("自定义剧名");
+    const count = page.getByLabel("自定义生成条数");
+    await title.fill("演示短剧_婚礼换新娘");
+    const paths = [page.getByLabel("短剧分集原片文件夹"), page.getByLabel("模板 PNG 路径"), page.getByLabel("片尾目录")];
+    const originals = await Promise.all(paths.map((input) => input.inputValue()));
+    expect(originals.every(Boolean)).toBe(true);
+    for (const [name, amount] of [["快手高燃矩阵去重", "20"], ["剪映精修无损母本", "15"]]) {
+      const preset = presets.getByRole("button", { name });
+      await preset.click();
+      await expect(preset).toHaveAttribute("aria-pressed", "true");
+      await expect(count).toHaveValue(amount);
+      await expect(title).toHaveValue("演示短剧_婚礼换新娘");
+      for (const [index, input] of paths.entries()) await expect(input).toHaveValue(originals[index]);
+      await expect(templateSwitch).toHaveAttribute("aria-checked", "true");
+      await expect(outroSwitch).toHaveAttribute("aria-checked", "true");
+    }
+    await title.clear();
+    await count.fill("4");
+    await expect(count).toHaveValue("4");
+    await checkLayout();
 
     // Switch pacing strategy to front_70_30 (黄金前段 7:3)
     await page.getByRole("tab", { name: "前段 7:3" }).click();
@@ -155,8 +196,9 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     // Step 2: Plan preview, pacing badge, open/end frame thumbnails, audio preview, spawn variant & delete
     await expect(page.getByText(/《演示短剧_婚礼换新娘》· 4 条排片方案/)).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("黄金前段 7:3")).toBeVisible();
-    await expect(page.locator('img[alt="第 1 条开头画面"]')).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator('img[alt="第 1 条结尾画面"]')).toBeVisible({ timeout: 10_000 });
+    const firstCard = page.locator("#muxi-clip-card-1");
+    await expect(firstCard.locator('img[alt="第 1 条开头画面"]')).toBeVisible({ timeout: 10_000 });
+    await expect(firstCard.locator('img[alt="第 1 条结尾画面"]')).toBeVisible({ timeout: 10_000 });
 
     // v2.1 Oracle #1: Batch & per-clip Independent Clip Quality Oracle badges visible
     await expect(page.getByTestId("batch-health-banner")).toBeVisible({ timeout: 10_000 });
@@ -164,6 +206,39 @@ test("clean Windows PATH user drives packaged MUXI.exe across all 3 steps to a r
     await expect(page.getByTestId("clip-health-badge").first()).toBeVisible({ timeout: 10_000 });
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1020, 700));
+    const workspace = page.locator(".studio-split-workspace");
+    const desk = workspace.getByRole("complementary", { name: "审片工作台" });
+    const stage = desk.getByRole("region", { name: "监看预览" });
+    await expect(workspace).toBeVisible();
+    await expect(stage).toBeVisible();
+    expect(await stage.evaluate((node) => node.getBoundingClientRect().left)).toBeGreaterThan(
+      await firstCard.evaluate((node) => node.getBoundingClientRect().right),
+    );
+    await expect(page.getByRole("region", { name: "全局包装条" })).toContainText("全局包装");
+    const zones = stage.getByRole("group", { name: "安全区参考平台" });
+    await expect(stage.locator(".studio-phone-frame")).toHaveAttribute("data-safezone", "off");
+    for (const [name, id] of [["抖音", "douyin"], ["快手", "kuaishou"], ["视频号", "channels"], ["关闭", "off"]]) {
+      const platform = zones.getByRole("button", { name, exact: true });
+      await platform.click();
+      await expect(platform).toHaveAttribute("aria-pressed", "true");
+      await expect(stage.locator(".studio-phone-frame")).toHaveAttribute("data-safezone", id);
+      await expect(stage.locator(".studio-safezone-hud")).toHaveCount(id === "off" ? 0 : 1);
+      await checkLayout();
+    }
+    await stage.getByRole("button", { name: "播开头 5s" }).click();
+    await expect(stage.locator("video")).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByRole("dialog", { name: /声画预览/ })).toHaveCount(0);
+    await desk.getByRole("tab", { name: "台词快剪" }).click();
+    const transcript = desk.getByRole("region", { name: "台词快剪" });
+    await expect(transcript).toBeVisible();
+    await expect(transcript.getByText("加载中…")).toBeHidden();
+    await expect(transcript.getByRole("button", { name: "改字" }).first()).toBeEnabled();
+    await expect(transcript.getByRole("button", { name: "设为开头" }).first()).toBeEnabled();
+    await expect(transcript).not.toContainText("台词窗口加载失败");
+    await checkLayout();
+    await desk.getByRole("tab", { name: "监看预览" }).click();
+    await expect(stage).toBeVisible();
+    await expect(stage.locator("video")).toHaveCount(0);
     await checkLayout();
     const report = page.getByTestId("batch-health-banner");
     await report.getByText(/分项通过率/).click();

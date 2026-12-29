@@ -15,6 +15,7 @@ import {
   Video,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { summarizeSeriesPackaging } from "../../../shared/duanju-ipc";
 import type {
   CutPlanSessionDto,
   EnvironmentStatusDto,
@@ -24,7 +25,7 @@ import type {
 import { AppleSwitch, fmtMinSec, JianyingTrackPreview } from "./AppleUi";
 import { ExportBlockedAlert } from "./ClipHealthBadge";
 import { DeliveryButton, DeliveryPreflightPanel, useDeliveryPreflight } from "./DeliveryPreflightPanel";
-import { DeliveryEncoding, DeliverySelection } from "./DeliverySelection";
+import { DeliveryEncoding, DeliveryRecipe, DeliverySelection } from "./DeliverySelection";
 import { Mp4DeliveryReport } from "./ExportQcSummaryList";
 import { PublishKitCard } from "./PublishKitCard";
 import type { ToastTone } from "./ToastHost";
@@ -566,6 +567,9 @@ export function Step3Deliver({
               自动跨集拼接{session.overlay ? "、叠加模板" : ""}{hasOutro ? "并追加片尾" : ""}，无需打开剪映。
             </p>
             <DeliveryEncoding env={env} />
+            <DeliveryRecipe labels={summarizeSeriesPackaging(session.packaging).labels}>
+              剪映草稿保持无损母本，包装仅应用于 MP4 正片。
+            </DeliveryRecipe>
 
             {/* 交付规格分组表 */}
             <div className="ios-subcard overflow-hidden text-[12px]">
@@ -582,7 +586,7 @@ export function Step3Deliver({
               <div className="px-3.5 py-2.5 flex justify-between items-center">
                 <span style={{ color: "var(--ios-label-3)" }}>模板叠加</span>
                 <span className="font-semibold">
-                  {session.overlay ? "已开启（外圈 α=0 零黑边）" : "已关闭（纯净原画面）"}
+                  {session.overlay ? "已开启（外圈 α=0 零黑边）" : "已关闭"}
                 </span>
               </div>
               <div className="ios-grouped-divider" />

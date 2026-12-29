@@ -1,6 +1,10 @@
 import { toSafeUiError } from "../../../shared/ui-error";
+import {
+  DEFAULT_SERIES_PACKAGING_CONFIG, getScenarioPreset, normalizeSeriesPackagingConfig,
+  type ScenarioPresetId, type SeriesPackagingConfigDto,
+} from "../../../shared/studio-presets";
 import { useSessionDelivery } from "./session-delivery";
-import { createElement, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkflowStepId, WorkflowView } from "@shared/workflow-state";
 import { useUnifiedProjectState } from "./useUnifiedProjectState";
 import { createRoot } from "react-dom/client";
@@ -101,10 +105,10 @@ export function useMuxiWorkflow(options?: {
     try {
       const saved = localStorage.getItem("muxi:theme-mode");
       if (saved === "dark" || saved === "anime" || saved === "light") return saved;
-      return "light";
     } catch {
-      return "light";
+      // 存储不可用时沿用首屏主题。
     }
+    return "dark";
   });
 
   const [env, setEnv] = useState<EnvironmentStatusDto | null>(null);
@@ -126,6 +130,18 @@ export function useMuxiWorkflow(options?: {
   const [thinkingDepth, setThinkingDepth] = useState<ThinkingDepth>("deep");
   const [visionQuality, setVisionQuality] = useState<VisionQualityMode>("director");
   const [pacingStrategy, setPacingStrategy] = useState<PacingStrategy>("balanced");
+  const [scenarioPresetId, setScenarioPresetId] = useState<ScenarioPresetId | null>(null);
+  const [packagingConfig, setPackagingConfig] = useState<SeriesPackagingConfigDto>(DEFAULT_SERIES_PACKAGING_CONFIG);
+
+  const applyScenarioPreset = (presetId: ScenarioPresetId) => {
+    const { series } = getScenarioPreset(presetId);
+    setScenarioPresetId(presetId);
+    setClipCount(series.clipCount);
+    setMinDurationMin(series.minDurationMin);
+    setMaxDurationMin(series.maxDurationMin);
+    setPacingStrategy(series.pacingStrategy);
+    setPackagingConfig(series.packaging);
+  };
 
   const [inspection, setInspection] = useState<InputInspectionDto | null>(null);
   const [inspecting, setInspecting] = useState(false);
@@ -142,9 +158,16 @@ export function useMuxiWorkflow(options?: {
   // 重排切换后，原会话迟到的导出回执也不能重新填入已清空的交付状态。
   const isDeliverySessionCurrent = () => session?.sessionId === activeSessionIdRef.current;
 
+  const activateSession = (next: CutPlanSessionDto) => {
+    activeSessionIdRef.current = next.sessionId;
+    setSession(next);
+    setPackagingConfig(normalizeSeriesPackagingConfig(next.packaging));
+    setScenarioPresetId(getScenarioPreset(next.scenarioPresetId)?.id ?? null);
+  };
+
   const applySessionUpdate = (updated: CutPlanSessionDto) => {
     delivery.invalidate(updated.sessionId);
-    setSession((current) => current?.sessionId === updated.sessionId ? updated : current);
+    if (activeSessionIdRef.current === updated.sessionId) activateSession(updated);
   };
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressEventDto | null>(null);
@@ -517,6 +540,8 @@ export function useMuxiWorkflow(options?: {
         thinkingDepth,
         visionQuality,
         pacingStrategy,
+        packaging: packagingConfig,
+        scenarioPresetId: scenarioPresetId ?? undefined,
       };
       if (typeof window.muxi.enqueuePlanJob === "function") {
         const { jobId } = await window.muxi.enqueuePlanJob(payload);
@@ -529,8 +554,7 @@ export function useMuxiWorkflow(options?: {
       setBusyLabel("正在按所选模式分析短剧并对齐句尾静音…");
       setProgress({ stage: "probe", percent: 3, message: "准备分析短剧素材…" });
       const res = await window.muxi.generatePlan(payload);
-      activeSessionIdRef.current = res.sessionId;
-      setSession(res);
+      activateSession(res);
       setDraftNameInput(res.draftName);
       setStep(2);
       const recents = await window.muxi.listRecentSessions();
@@ -644,8 +668,7 @@ export function useMuxiWorkflow(options?: {
       return;
     }
     if (activation) {
-      activeSessionIdRef.current = activation.session.sessionId;
-      setSession(activation.session);
+      activateSession(activation.session);
       setDraftNameInput(activation.draftNameInput);
       setJianyingNotice(activation.jianyingNotice);
       setStep(2);
@@ -659,6 +682,36 @@ export function useMuxiWorkflow(options?: {
     }
     showRerunToast(message, activation ? "success" : "info");
   };
+
+  const sessionId = session?.sessionId;
+  // 快剪面板按此回调的引用加载台词，后台任务刷新不应打断正在编辑的文本。
+  const loadClipTranscriptWindow = useCallback(async (clipNo: number) => {
+    if (!sessionId) throw new Error("请先打开排片方案");
+    try {
+      return await window.muxi.getClipTranscriptWindow({ sessionId, clipNo });
+    } catch (err) {
+      throw new Error(toSafeUiError(err).safeMessage);
+    }
+  }, [sessionId]);
+
+  const saveReviewEdit = async (save: (id: string) => Promise<CutPlanSessionDto>) => {
+    if (!sessionId || !isDeliverySessionCurrent()) throw new Error("请先打开排片方案");
+    setErrorBanner(null);
+    try {
+      applySessionUpdate(await save(sessionId));
+    } catch (err) {
+      // 由发起编辑的面板显示错误并保留输入，避免误报保存成功。
+      throw new Error(toSafeUiError(err).safeMessage);
+    }
+  };
+  const handleUpdateSeriesPackaging = (next: SeriesPackagingConfigDto) =>
+    saveReviewEdit((sessionId) => window.muxi.updateSeriesPackaging({
+      sessionId, packaging: next, scenarioPresetId: scenarioPresetId ?? undefined,
+    }));
+  const handleUpdateAnchorText = (anchorId: string, text: string) =>
+    saveReviewEdit((sessionId) => window.muxi.updateAnchorText({ sessionId, anchorId, text }));
+  const handleJumpClipToAnchor = (clipNo: number, anchorId: string, target: "start" | "end") =>
+    saveReviewEdit((sessionId) => window.muxi.jumpClipToAnchor({ sessionId, clipNo, anchorId, target }));
 
   const handleUpdateRows = async (patch: SeriesClipPatch) => {
     if (!session) return;
@@ -1003,12 +1056,11 @@ export function useMuxiWorkflow(options?: {
       setCustomDramaTitle(loaded.dramaTitle);
       setClipCount(loaded.clipCountTarget || loaded.rows.length);
       setAnalysisMode(loaded.analysisModeUsed ?? "auto");
-      activeSessionIdRef.current = loaded.sessionId;
       inspectRequestSeqRef.current += 1;
       overlayRequestSeqRef.current += 1;
       setInspecting(false);
       setPreviewingOverlay(false);
-      setSession(loaded);
+      activateSession(loaded);
       setEpisodesDir(loaded.episodesDir);
       setTemplatePngPath(loaded.templatePngPath ?? "");
       setEnableTemplate(Boolean(loaded.templatePngPath));
@@ -1195,6 +1247,9 @@ export function useMuxiWorkflow(options?: {
     setVisionQuality,
     pacingStrategy,
     setPacingStrategy,
+    scenarioPresetId,
+    packagingConfig,
+    applyScenarioPreset,
     inspection,
     inspecting,
     overlayPreview,
@@ -1278,6 +1333,10 @@ export function useMuxiWorkflow(options?: {
     handleExportAuditBundle,
     rerunningSeriesAi,
     handleRerunSeriesAi,
+    handleUpdateSeriesPackaging,
+    loadClipTranscriptWindow,
+    handleUpdateAnchorText,
+    handleJumpClipToAnchor,
     handleUpdateRows,
     handleSwitchOpenAnchor,
     handleExactTrim,

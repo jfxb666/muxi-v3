@@ -50,17 +50,22 @@ import type {
 } from "./common-types";
 import type {
   ClipRowActionInputDto,
+  ClipTranscriptWindowDto,
   CutPlanSessionDto,
   ExportDeliveryBundleInputDto,
   ExportDeliveryBundleResultDto,
   GeneratePlanInputDto,
+  GetClipTranscriptWindowInputDto,
   InputInspectionDto,
+  JumpClipToAnchorInputDto,
   NudgeClipInputDto,
   OverlayPreviewDto,
   PreviewClipAudioInputDto,
   PreviewClipFrameInputDto,
   PreviewClipFrameResultDto,
+  UpdateAnchorTextInputDto,
   UpdateClipRowInputDto,
+  UpdateSeriesPackagingInputDto,
 } from "./series-types";
 import type {
   AssetBankEntryDto,
@@ -111,6 +116,10 @@ export interface DuanjuBridge {
   generatePlan(input: GeneratePlanInputDto): Promise<CutPlanSessionDto>;
   rerunSeriesAi(input: IpcRequest<"rerunSeriesAi">): Promise<CutPlanSessionDto>;
   nudgeClipSentence(input: NudgeClipInputDto): Promise<CutPlanSessionDto>;
+  getClipTranscriptWindow(input: GetClipTranscriptWindowInputDto): Promise<ClipTranscriptWindowDto>;
+  updateAnchorText(input: UpdateAnchorTextInputDto): Promise<CutPlanSessionDto>;
+  jumpClipToAnchor(input: JumpClipToAnchorInputDto): Promise<CutPlanSessionDto>;
+  updateSeriesPackaging(input: UpdateSeriesPackagingInputDto): Promise<CutPlanSessionDto>;
   updateClipRow(input: UpdateClipRowInputDto): Promise<CutPlanSessionDto>;
   spawnClipVariant(input: ClipRowActionInputDto): Promise<CutPlanSessionDto>;
   swapClipEnding(input: ClipRowActionInputDto): Promise<CutPlanSessionDto>;
