@@ -22,6 +22,10 @@ import type {
 } from "../../shared/duanju-ipc";
 import { normalizeSeriesPackagingConfig, resolveSeriesDedupParams } from "../../shared/duanju-ipc";
 import {
+  collectSeriesExportValidationIssues,
+  normalizeSharedOpeningTexts,
+} from "../../shared/series-validation";
+import {
   getAppSettings,
   getRawApiKey,
   listPublishedFingerprints,
@@ -64,6 +68,7 @@ import { buildOverlayCacheLocation, hardenTemplateOverlay } from "./overlay-hard
 import { loadRunLedger, RunLedgerBuilder } from "./run-ledger";
 import { populateRowThumbnails } from "./series-preview-media";
 import { computeSeriesGateBounds } from "./series-row-mutations";
+import { computeSeriesValidation } from "./series-validation";
 import { extractDramaSubtitles } from "./subtitle-extractor";
 import { inspectDramaInputs } from "./timeline-probe";
 
@@ -892,6 +897,8 @@ export async function generateCutPlanSession(
       .sort((a, b) => a.startAbsSec - b.startAbsSec || a.endAbsSec - b.endAbsSec)
       .map((r, idx) => ({ ...r, no: idx + 1 }));
   }
+  // 同一开头锚点的变体必须共用一句开头文案，否则视觉复核逐条写的描述会让导出闸门自相冲突。
+  rows = normalizeSharedOpeningTexts(rows).rows;
 
   let avoidedPublishedCount = 0;
   if (avoidPublishedFingerprints.length > 0) {
@@ -920,7 +927,7 @@ export async function generateCutPlanSession(
       ? detectedDramaTitle.trim()
       : inspection.dramaTitle;
 
-  const validation = validateCutPlan(rows, plannerConfig, inspection.totalDurationSec);
+  const validation = computeSeriesValidation(rows, plannerConfig, inspection.totalDurationSec);
   // Minor #9: 默认草稿名日期标签使用本地 MMDD（与 MP4/发布套件本地日期保持一致）。
   const now = new Date();
   const dateTag = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
@@ -1046,142 +1053,6 @@ export async function rerunSeriesAiReview(
   );
 }
 
-type SeriesExportValidationIssue = {
-  rowNos: number[];
-  reason: string;
-  suggestion: string;
-};
-
-function collectSeriesExportValidationIssues(
-  session: CutPlanSessionDto,
-  validationViolations: string[],
-): SeriesExportValidationIssue[] {
-  const rows = session.rows;
-  const issues: SeriesExportValidationIssue[] = [];
-  const addIssue = (rowNos: number[], reason: string, suggestion: string) => {
-    const normalized = [...new Set(rowNos)].sort((a, b) => a - b);
-    const key = `${normalized.join(",")}|${reason}`;
-    if (!issues.some((issue) => `${issue.rowNos.join(",")}|${issue.reason}` === key)) {
-      issues.push({ rowNos: normalized, reason, suggestion });
-    }
-  };
-
-  const byOpenText = new Map<string, CutRowDto[]>();
-  const byEndText = new Map<string, CutRowDto[]>();
-  const byStartAnchorId = new Map<string, CutRowDto[]>();
-  const byEndAnchorId = new Map<string, CutRowDto[]>();
-  for (const row of rows) {
-    if (row.openText.trim()) {
-      const group = byOpenText.get(row.openText) ?? [];
-      group.push(row);
-      byOpenText.set(row.openText, group);
-    }
-    if (row.endText.trim()) {
-      const group = byEndText.get(row.endText) ?? [];
-      group.push(row);
-      byEndText.set(row.endText, group);
-    }
-    if (row.startAnchorId) {
-      const group = byStartAnchorId.get(row.startAnchorId) ?? [];
-      if (!group.some((existing) => existing.no === row.no)) group.push(row);
-      byStartAnchorId.set(row.startAnchorId, group);
-    }
-    if (row.endAnchorId) {
-      const group = byEndAnchorId.get(row.endAnchorId) ?? [];
-      if (!group.some((existing) => existing.no === row.no)) group.push(row);
-      byEndAnchorId.set(row.endAnchorId, group);
-    }
-  }
-
-  for (const [openText, group] of byOpenText) {
-    if (group.length > 2) {
-      addIssue(
-        group.map((row) => row.no),
-        `开头「${openText.slice(0, 16)}」复用 ${group.length} 次，超过最多 2 次的整批红线`,
-        "请返回审片修复：更换其中的开头锚点，使同一开头最多出现两次",
-      );
-    }
-  }
-
-  for (const [endText, group] of byEndText) {
-    if (group.length < 2) continue;
-    const anchorKeys = new Set(
-      group.map((row) => row.endAnchorId || `time:${row.endAbsSec.toFixed(3)}`),
-    );
-    if (anchorKeys.size > 1) {
-      addIssue(
-        group.map((row) => row.no),
-        `结尾文本「${endText.slice(0, 18)}」相同但结尾锚点不同`,
-        "请返回审片修复：为冲突条目选择唯一的结尾锚点和结尾文本组合",
-      );
-    } else {
-      addIssue(
-        group.map((row) => row.no),
-        `结尾钩子「${endText.slice(0, 18)}」重复，违反全局结尾唯一规则`,
-        "请返回审片修复：更换其中一条的结尾锚点或结尾文本",
-      );
-    }
-  }
-
-  for (const [anchorId, group] of byStartAnchorId) {
-    if (group.length > 2) {
-      addIssue(
-        group.map((row) => row.no),
-        `开头锚点 ${anchorId} 复用 ${group.length} 次，超过最多 2 次的整批红线`,
-        "请返回审片修复：更换其中的开头锚点，使同一开头最多出现两次",
-      );
-      continue;
-    }
-    if (group.length === 2) {
-      const openTextSet = new Set(group.map((row) => row.openText.trim()));
-      if (openTextSet.size > 1) {
-        const titleSet = new Set(group.map((row) => row.title.trim()));
-        const titleDetail = titleSet.size > 1 ? "且标题不同" : "";
-        addIssue(
-          group.map((row) => row.no),
-          `开头锚点 ${anchorId} 重复使用且开头文本不一致${titleDetail}`,
-          "请返回审片修复：为重复条目选择不同的开头锚点或统一同开头变体文本",
-        );
-      }
-    }
-  }
-
-  for (const [anchorId, group] of byEndAnchorId) {
-    if (group.length < 2) continue;
-    addIssue(
-      group.map((row) => row.no),
-      `结尾锚点 ${anchorId} 重复使用，违反全局结尾唯一规则`,
-      "请返回审片修复：为重复条目选择不同的结尾锚点",
-    );
-  }
-
-  for (const violation of validationViolations) {
-    const rowNos = new Set<number>();
-    const rowPattern = /第\s*(\d+)(?:\s*[\/,]\s*(\d+))?\s*条/g;
-    for (const match of violation.matchAll(rowPattern)) {
-      rowNos.add(Number(match[1]));
-      if (match[2]) rowNos.add(Number(match[2]));
-    }
-    if (rowNos.size === 0) {
-      for (const row of rows) {
-        if (
-          (row.openText && violation.includes(row.openText.slice(0, 16))) ||
-          (row.endText && violation.includes(row.endText.slice(0, 18)))
-        ) {
-          rowNos.add(row.no);
-        }
-      }
-    }
-    addIssue(
-      rowNos.size > 0 ? [...rowNos] : rows.map((row) => row.no),
-      violation,
-      "返回审片修复该条目后重新执行整批校验",
-    );
-  }
-
-  return issues;
-}
-
 /**
  * Export gate for original-footage series. Validation is always recomputed for the
  * complete session. A partial MP4 trial may proceed only when none of the selected
@@ -1203,7 +1074,7 @@ export function assertSeriesValidationForExport(
     },
     session.inspection.totalDurationSec,
   );
-  const issues = collectSeriesExportValidationIssues(session, validation.violations);
+  const issues = collectSeriesExportValidationIssues(session.rows, validation.violations);
   if (validation.passed && issues.length === 0) return;
 
   const targetNos = clipNos && clipNos.length > 0 ? new Set(clipNos) : null;

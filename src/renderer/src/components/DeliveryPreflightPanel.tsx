@@ -3,8 +3,14 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type {
-  CutPlanSessionDto, CutRowDto, EnvironmentStatusDto, ExportJianyingDraftResultDto, ExportMp4ResultDto, MashupPlanSessionDto,
+  CutPlanSessionDto, EnvironmentStatusDto, ExportJianyingDraftResultDto, ExportMp4ResultDto, MashupPlanSessionDto,
 } from "../../../shared/duanju-ipc";
+import {
+  collectSeriesExportValidationIssues,
+  dedupeSeriesValidationIssues,
+  formatSeriesValidationIssue,
+  type SeriesExportValidationIssue,
+} from "../../../shared/series-validation";
 import { evaluateDeliveryPreflight } from "../../../shared/workflow-state";
 import { projectMashupSnapshot, projectSeriesSnapshot } from "../hooks/useUnifiedProjectState";
 
@@ -60,103 +66,36 @@ interface DeliveryInputs {
 
 /** P0-03: drafts use the entire plan. Partial MP4 requests use the original row numbers. */
 function seriesValidation(session: CutPlanSessionDto) {
-  const validationRowsByViolation = (violation: string): number[] => {
-    const found = new Set<number>();
-    const rowPattern = /第\s*(\d+)(?:\s*[\/,]\s*(\d+))?\s*条/g;
-    for (const match of violation.matchAll(rowPattern)) {
-      found.add(Number(match[1]));
-      if (match[2]) found.add(Number(match[2]));
-    }
-    if (found.size === 0) {
-      for (const row of session.rows) {
-        if (
-          (row.openText && violation.includes(row.openText.slice(0, 16))) ||
-          (row.endText && violation.includes(row.endText.slice(0, 18)))
-        ) {
-          found.add(row.no);
-        }
-      }
-    }
-    return [...found].sort((a, b) => a - b);
-  };
+  const issues: SeriesExportValidationIssue[] = dedupeSeriesValidationIssues(
+    collectSeriesExportValidationIssues(session.rows, session.validation.violations),
+  );
   const validationConflictRows = new Set<number>();
-  const addValidationConflictGroup = (rows: CutRowDto[]) => {
-    if (rows.length > 1) rows.forEach((row) => validationConflictRows.add(row.no));
-  };
-  const openingGroups = new Map<string, CutRowDto[]>();
-  const endingGroups = new Map<string, CutRowDto[]>();
-  const startAnchorGroups = new Map<string, CutRowDto[]>();
-  const endAnchorGroups = new Map<string, CutRowDto[]>();
-  for (const row of session.rows) {
-    if (row.openText.trim()) {
-      const group = openingGroups.get(row.openText) ?? [];
-      group.push(row);
-      openingGroups.set(row.openText, group);
-    }
-    if (row.endText.trim()) {
-      const group = endingGroups.get(row.endText) ?? [];
-      group.push(row);
-      endingGroups.set(row.endText, group);
-    }
-    if (row.startAnchorId) {
-      const group = startAnchorGroups.get(row.startAnchorId) ?? [];
-      if (!group.some((existing) => existing.no === row.no)) group.push(row);
-      startAnchorGroups.set(row.startAnchorId, group);
-    }
-    if (row.endAnchorId) {
-      const group = endAnchorGroups.get(row.endAnchorId) ?? [];
-      if (!group.some((existing) => existing.no === row.no)) group.push(row);
-      endAnchorGroups.set(row.endAnchorId, group);
-    }
+  for (const issue of issues) {
+    issue.rowNos.forEach((no) => validationConflictRows.add(no));
   }
-  const validationDerivedReasonLines: string[] = [];
-  for (const group of openingGroups.values()) {
-    if (group.length > 2) {
-      addValidationConflictGroup(group);
-      validationDerivedReasonLines.push(`第 ${group.map((r) => r.no).join("、")} 条：开头重复使用超过两次`);
-    }
-  }
-  for (const group of endingGroups.values()) {
-    if (group.length > 1) {
-      addValidationConflictGroup(group);
-      validationDerivedReasonLines.push(`第 ${group.map((r) => r.no).join("、")} 条：结尾重复使用`);
-    }
-  }
-  for (const group of startAnchorGroups.values()) {
-    if (group.length > 2) {
-      addValidationConflictGroup(group);
-      validationDerivedReasonLines.push(`第 ${group.map((r) => r.no).join("、")} 条：开头锚点重复使用超过两次`);
-    } else if (group.length === 2 && new Set(group.map((r) => r.openText.trim())).size > 1) {
-      addValidationConflictGroup(group);
-      validationDerivedReasonLines.push(`第 ${group.map((r) => r.no).join("、")} 条：开头锚点重复使用且开头文本不一致`);
-    }
-  }
-  for (const group of endAnchorGroups.values()) {
-    if (group.length > 1) {
-      addValidationConflictGroup(group);
-      validationDerivedReasonLines.push(`第 ${group.map((r) => r.no).join("、")} 条：结尾锚点重复使用`);
-    }
-  }
-  // An unlocated violation applies to the whole batch, including when another issue has row numbers.
-  const violations = session.validation.violations.map((violation) => {
-    const found = validationRowsByViolation(violation);
-    const nos = found.length ? found : session.rows.map((row) => row.no);
-    nos.forEach((no) => validationConflictRows.add(no));
-    return `第 ${nos.join("、")} 条：${violation}`;
-  });
+  const validationReasonLines = issues.map(formatSeriesValidationIssue);
   const { passed, maxOpeningReuse, uniqueEndings } = session.validation;
-  const validationBlocked = !passed || validationConflictRows.size > 0 ||
+  const validationBlocked = !passed || issues.length > 0 ||
     maxOpeningReuse > 2 || uniqueEndings < session.rows.length;
   if (validationBlocked && validationConflictRows.size === 0) {
     session.rows.forEach((row) => validationConflictRows.add(row.no));
   }
   const validationAffectedNos = [...validationConflictRows].sort((a, b) => a - b);
-  const validationReasonLines = [...validationDerivedReasonLines, ...violations];
   const validationBlockTitle = !validationBlocked ? ""
     : validationAffectedNos.length
       ? `整批校验未通过，涉及第 ${validationAffectedNos.join("、")} 条。返回审片修复后重新整批校验。`
       : "整批校验未通过，请返回审片生成有效成片。";
-  return { validationBlocked, validationConflictRows, validationBlockTitle, validationReasonLines };
+  const shownReasons = validationReasonLines.slice(0, 3);
+  const validationDetail = validationBlocked && shownReasons.length
+    ? `${validationBlockTitle} ${shownReasons.join("；")}${validationReasonLines.length > 3 ? "；…" : ""}`
+    : validationBlockTitle;
+  return {
+    validationBlocked,
+    validationConflictRows,
+    validationBlockTitle,
+    validationDetail,
+    validationReasonLines,
+  };
 }
 
 function pathKey(path: string) {
@@ -240,9 +179,10 @@ export function buildDeliveryPreflight(input: DeliveryInputs) {
   const selectedItems = snapshot.reviewItems.filter((_, index) => selectedNos.has(clips[index].no));
   const validation = "rows" in session ? seriesValidation(session) : undefined;
   const conflict = validation?.validationBlockTitle;
+  const conflictDetail = validation?.validationDetail ?? conflict;
   const planCheck = snapshot.preflight.checks.find(({ id }) => id === "plan");
   const plan: PreflightCheck = conflict
-    ? { id: "plan", label: "整批校验", status: "blocker", detail: conflict }
+    ? { id: "plan", label: "整批校验", status: "blocker", detail: conflictDetail }
     : planCheck ?? { id: "plan", label: "方案校验", status: "unchecked", detail: "请返回审片复检" };
   const selectedPlan: PreflightCheck = conflict && !selectedClipNos.some((no) => validation?.validationConflictRows.has(no))
     ? { ...plan, status: "warning", detail: "整批校验未通过，所选条目未命中冲突，允许试导。" }

@@ -12,6 +12,7 @@ import type {
   RejectedCandidateEvidenceDto,
   SentenceAnchorDto,
 } from "../../shared/duanju-ipc";
+import { normalizeSharedOpeningTexts } from "../../shared/series-validation";
 import { snapEndSec, snapStartSec } from "./audio-envelope";
 import { locateAtAbsSec } from "./timeline-probe";
 
@@ -368,7 +369,7 @@ export function verifyAndEnrichRationales(options: {
     return next;
   });
 
-  return { rows, strippedHallucinations };
+  return { rows: normalizeSharedOpeningTexts(rows).rows, strippedHallucinations };
 }
 
 /**

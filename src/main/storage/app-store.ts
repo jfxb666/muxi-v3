@@ -5,6 +5,10 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
+  mergeExportGateViolations,
+  normalizeSharedOpeningTexts,
+} from "../../shared/series-validation";
+import {
   AI_VENDOR_PRESETS,
   ipcRequestSchemas,
   type AiVendorId,
@@ -581,7 +585,37 @@ export function loadPlanSession(sessionId: string): CutPlanSessionDto | null {
     .get(sessionId) as { payload_json: string; workflow_kind?: string } | undefined;
   if (!row || row.workflow_kind === "mashup") return null;
   try {
-    return JSON.parse(row.payload_json) as CutPlanSessionDto;
+    const session = JSON.parse(row.payload_json) as CutPlanSessionDto;
+    if (!Array.isArray(session.rows)) return session;
+    const normalized = normalizeSharedOpeningTexts(session.rows);
+    let changed = normalized.changes.length > 0;
+    if (changed) {
+      session.rows = normalized.rows;
+      if (session.validation) {
+        const openCounts = new Map<string, number>();
+        for (const item of session.rows) {
+          const key = item.openText.trim();
+          openCounts.set(key, (openCounts.get(key) ?? 0) + 1);
+        }
+        session.validation = {
+          ...session.validation,
+          uniqueOpenings: openCounts.size,
+          maxOpeningReuse: Math.max(0, ...openCounts.values()),
+        };
+      }
+    }
+    if (session.validation) {
+      const merged = mergeExportGateViolations(session.validation, session.rows);
+      if (merged !== session.validation) {
+        session.validation = merged;
+        changed = true;
+      }
+    }
+    if (!changed) return session;
+    // 无痛自愈历史会话，不改变 updated_at，避免“最近项目”排序跳动。
+    db.prepare("UPDATE plan_sessions SET payload_json = ? WHERE session_id = ?")
+      .run(JSON.stringify(session), sessionId);
+    return session;
   } catch {
     return null;
   }

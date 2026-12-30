@@ -14,6 +14,7 @@ import type {
   UpdateSeriesPackagingInputDto,
 } from "../../shared/duanju-ipc";
 import { normalizeSeriesPackagingConfig, parseIpcRequest } from "../../shared/duanju-ipc";
+import { normalizeSharedOpeningTexts } from "../../shared/series-validation";
 import { loadPlanSession, savePlanSession } from "../storage/app-store";
 import { computeDramaFingerprint, loadCachedAudioIndex, loadCachedSubtitles } from "./analysis-cache";
 import { snapEndSec, snapStartSec } from "./audio-envelope";
@@ -25,11 +26,11 @@ import {
 } from "./clip-quality-oracle";
 import {
   buildRowFromAnchors,
-  validateCutPlan,
   verifyAndEnrichRationales,
 } from "./cut-planner";
 import { clampUserVolumeOffsetDb } from "./mashup-policy";
 import { appendUserMutationDiff } from "./run-ledger";
+import { computeSeriesValidation } from "./series-validation";
 import { locateAtAbsSec } from "./timeline-probe";
 import { extractFrameThumbDataUrl } from "./vision-storyboard";
 
@@ -107,8 +108,14 @@ function requireAnchor(session: CutPlanSessionDto, anchorId: string): SentenceAn
   return anchor;
 }
 
+function normalizeSeriesRowOpenings(rows: CutRowDto[]): CutRowDto[] {
+  const normalized = normalizeSharedOpeningTexts(rows);
+  return normalized.changes.length > 0 ? normalized.rows : rows;
+}
+
 function revalidateSession(session: CutPlanSessionDto): void {
-  session.validation = validateCutPlan(session.rows, {
+  session.rows = normalizeSeriesRowOpenings(session.rows);
+  session.validation = computeSeriesValidation(session.rows, {
     clipCount: session.clipCountTarget,
     minDurationSec: session.minDurationSec,
     maxDurationSec: session.maxDurationSec,
@@ -501,11 +508,10 @@ export function nudgeSessionClipSentence(input: NudgeClipInputDto): CutPlanSessi
   updatedRow.audioGainDb = row.audioGainDb;
   updatedRow.locked = row.locked;
 
-  const nextRows = [...session.rows];
-  nextRows[rowIdx] = updatedRow;
+  const nextRows = normalizeSeriesRowOpenings([...session.rows].map((item, index) => index === rowIdx ? updatedRow : item));
   const healthSummary = refreshSeriesRowsHealthForSession(session, nextRows, false);
 
-  const validation = validateCutPlan(
+  const validation = computeSeriesValidation(
     nextRows,
     {
       clipCount: session.clipCountTarget,
@@ -636,9 +642,10 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
         anchors: session.anchors,
         episodes: session.inspection.episodes,
       });
-      const healthSummary = refreshSeriesRowsHealthForSession(session, enriched.rows, false);
-      const validation = validateCutPlan(
-        enriched.rows,
+      const normalizedRows = normalizeSeriesRowOpenings(enriched.rows);
+      const healthSummary = refreshSeriesRowsHealthForSession(session, normalizedRows, false);
+      const validation = computeSeriesValidation(
+        normalizedRows,
         {
           clipCount: session.clipCountTarget,
           minDurationSec: session.minDurationSec,
@@ -648,7 +655,7 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
       );
       const updatedSession: CutPlanSessionDto = {
         ...session,
-        rows: enriched.rows,
+        rows: normalizedRows,
         healthSummary,
         validation,
       };
@@ -731,10 +738,19 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
 
   const nextRows = [...session.rows];
   nextRows[rowIdx] = nextRow;
-  const healthSummary = refreshSeriesRowsHealthForSession(session, nextRows, false);
+  if (input.openText !== undefined && nextRow.startAnchorId) {
+    const nextText = nextRow.openText;
+    for (let index = 0; index < nextRows.length; index++) {
+      if (index !== rowIdx && nextRows[index].startAnchorId === nextRow.startAnchorId) {
+        nextRows[index] = { ...nextRows[index], openText: nextText };
+      }
+    }
+  }
+  const normalizedRows = normalizeSeriesRowOpenings(nextRows);
+  const healthSummary = refreshSeriesRowsHealthForSession(session, normalizedRows, false);
 
-  const validation = validateCutPlan(
-    nextRows,
+  const validation = computeSeriesValidation(
+    normalizedRows,
     {
       clipCount: session.clipCountTarget,
       minDurationSec: session.minDurationSec,
@@ -745,7 +761,7 @@ export function updateSessionClipRow(input: UpdateClipRowInputDto): CutPlanSessi
 
   const updatedSession: CutPlanSessionDto = {
     ...session,
-    rows: nextRows,
+    rows: normalizedRows,
     healthSummary,
     validation,
   };
@@ -966,11 +982,11 @@ export async function spawnSessionClipVariant(
         : variantForCommit.openThumbDataUrl ?? latestSource.openThumbDataUrl ?? null,
       audioGainDb: latestSource.audioGainDb,
     };
-    const nextRows = [...latest.rows, mergedVariant]
+    const nextRows = normalizeSeriesRowOpenings([...latest.rows, mergedVariant]
       .sort((a, b) => a.startAbsSec - b.startAbsSec || a.endAbsSec - b.endAbsSec)
-      .map((row, idx) => ({ ...row, no: idx + 1 }));
+      .map((row, idx) => ({ ...row, no: idx + 1 })));
     const healthSummary = refreshSeriesRowsHealthForSession(latest, nextRows, false);
-    const validation = validateCutPlan(nextRows, {
+    const validation = computeSeriesValidation(nextRows, {
       clipCount: nextRows.length,
       minDurationSec: latest.minDurationSec,
       maxDurationSec: latest.maxDurationSec,
@@ -1012,9 +1028,9 @@ export function deleteSessionClipRow(input: ClipRowActionInputDto): CutPlanSessi
   if (filtered.length === session.rows.length) {
     throw new Error(`找不到第 ${input.clipNo} 条成片`);
   }
-  const nextRows = filtered.map((r, idx) => ({ ...r, no: idx + 1 }));
+  const nextRows = normalizeSeriesRowOpenings(filtered.map((r, idx) => ({ ...r, no: idx + 1 })));
   const healthSummary = refreshSeriesRowsHealthForSession(session, nextRows, false);
-  const validation = validateCutPlan(
+  const validation = computeSeriesValidation(
     nextRows,
     {
       clipCount: nextRows.length,
@@ -1215,8 +1231,9 @@ export async function swapSessionClipEnding(
     };
     const nextRows = [...latest.rows];
     nextRows[latestIdx] = mergedRow;
-    const healthSummary = refreshSeriesRowsHealthForSession(latest, nextRows, false);
-    const validation = validateCutPlan(nextRows, {
+    const normalizedRows = normalizeSeriesRowOpenings(nextRows);
+    const healthSummary = refreshSeriesRowsHealthForSession(latest, normalizedRows, false);
+    const validation = computeSeriesValidation(normalizedRows, {
       clipCount: nextRows.length,
       minDurationSec: latest.minDurationSec,
       maxDurationSec: latest.maxDurationSec,
@@ -1224,7 +1241,7 @@ export async function swapSessionClipEnding(
     }, latest.inspection.totalDurationSec);
     const updatedSession: CutPlanSessionDto = {
       ...latest,
-      rows: nextRows,
+      rows: normalizedRows,
       healthSummary,
       validation,
     };
@@ -1375,8 +1392,9 @@ export async function repairSeriesRowHealth(
     };
   }
 
+  latest.rows = normalizeSeriesRowOpenings(latest.rows);
   latest.healthSummary = summarizeBatchHealth(latest.rows);
-  latest.validation = validateCutPlan(
+  latest.validation = computeSeriesValidation(
     latest.rows,
     {
       clipCount: latest.clipCountTarget,

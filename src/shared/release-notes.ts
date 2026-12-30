@@ -19,6 +19,38 @@ export interface ReleaseNoteEntry {
  */
 export const MUXI_RELEASE_HISTORY: readonly ReleaseNoteEntry[] = [
   {
+    version: "3.0.1",
+    date: "2026-12-30",
+    title: "修复同开头变体文案冲突导致无法写入剪映",
+    tier: "patch",
+    summary:
+      "修复视觉直看排片在复用同一开头锚点时写入不同开头文案、导致导出闸门误拦截「立即写入剪映草稿」且审片页无可修复入口的问题；历史会话加载时自动归一化文案，审片与交付预检同步展示真实阻塞原因。",
+    sections: [
+      {
+        heading: "剪映写入修复",
+        items: [
+          "排片收口与行变更自动统一同一开头锚点下所有成片的开头文案，保留合法的同开头复用 ≤2 次与全局结尾唯一规则。",
+          "加载历史会话时自动归一化同开头文案并回写数据库，不改变 updated_at 与最近项目排序。",
+        ],
+      },
+      {
+        heading: "审片与交付预检",
+        items: [
+          "computeSeriesValidation 将导出闸门独有的锚点冲突并入 session.validation.violations，审片卡按条高亮并展示真实原因。",
+          "交付预检禁用原因展示具体冲突原因（如“开头锚点 anc_142 重复使用且开头文本不一致”）；编辑开头文案自动同步所有同开头变体。",
+          "抽取 src/shared/series-validation.ts 统一主进程与渲染层校验逻辑，消除重复实现漂移。",
+        ],
+      },
+      {
+        heading: "实测门禁",
+        items: [
+          "npm run verify 六阶段全绿：typecheck 0 错误、ESLint 0 警告、Vitest 全量通过（新增 tests/unit/v301-shared-opening-repair.test.ts 7 项）。",
+          "真实故障会话数据在独立临时剪映草稿目录验证：全部时间线草稿生成成功且草稿自检通过（verify.ok = true）。",
+        ],
+      },
+    ],
+  },
+  {
     version: "3.0.0",
     date: "2026-12-29",
     title: "Studio Pro 暗色剪辑台、9:16 实时监看与原片爆款包装去重引擎",
